@@ -41,7 +41,7 @@ to migrate or something. just code and develop."
 | Legacy cash-sale module | Replaced by the cash Sale. | After C6 the web no longer creates legacy cash sales; the legacy screens and routes stay read-only until C8 removes them. C6 (built) refines this: a legacy draft can only be discarded, and a confirmed legacy sale still finishes its head-office processing, so its 1215 / 2216 postings are closed rather than left open. The legacy API routes are unchanged until C8. |
 | AD-1 | Interim path: an order-type Sale with a full advance. | C3d (cash paid now, delivered later) is not built. |
 | AD-2, AD-16 | Contract liability (`unearned_revenue`), released at **dispatch**. | F4 deferral is built (stage C2b). |
-| AD-3 | Period-end accrual for delivered, not invoiced. | Stage C7b, after the core. P7 per delivery stays available where the revenue policy already uses it. |
+| AD-3 | Period-end accrual for delivered, not invoiced. | Built in stage C7b (V740): §3.8. P7 per delivery cannot be switched on today, and the accrual refuses to run under it, so revenue is never counted twice. |
 | AD-4, AD-5 | Tax points as designed (§3); every sale invoice, the zero-total final invoice and reversal credit notes are fiscalised through the outbox. | C3a (cash sales); C4b (order-type invoices and credit notes; built, V738). |
 | AD-6, AD-7, AD-8 | Approved: P4 + P8 + P11 for cash; one gap-free invoice series per organization; walk-in partner per branch with `requireTaxNumberAbove`. | — |
 | AD-9 | Existing returns accounts; restock at the original issue cost; damaged to quarantine, scrap to the scrap account; refund over the original tender by default; customer-credit retention with permission. | — |
@@ -415,12 +415,78 @@ F2  CASH PAID NOW, DELIVERED LATER (gated AD-1)
     A: invoice at confirm → Cr contract liability; release at dispatch (as F4 option A)
     C: interim = order + full advance (J1 Mode R with deduction, or J1-D Mode D)
     B: bill-and-hold (not recommended)
-F3  ORDER DELIVERED THEN INVOICED: P4 at dispatch, P8 at invoice; period-end unbilled accrual gap → AD-3
+F3  ORDER DELIVERED THEN INVOICED: P4 at dispatch, P8 at invoice; period-end accrual of delivered, not invoiced → §3.8
 F4  ORDER INVOICED BEFORE DELIVERY: §3.6 (AD-2)
 F5  ADVANCE / DOWN PAYMENT: J1–J3 (Mode R deduction or Mode D application)
 F6  RETURN → CREDIT NOTE → SETTLEMENT: J4-B; three separate records (§7)
 F7  POS (unchanged): checkout journal + receipt; async stock job; refund = GL reversal + payout + disposition
 ```
+
+### 3.8 F3 — delivered, not invoiced at a period end (AD-3)
+
+**As built (C7b, V740; AD-3 = period-end accrual, approved 2026-11-28)**:
+
+- **Quantity** per sale line. Every figure is taken as of the end of the period-end day in the organization's time
+  zone, so the run can be made days later and still describe that day:
+  - A = max(D − R − W − N, 0);
+  - D = net dispatched: trip loads dispatched by then, less what came back on them by then (POD bring-back, whole-load
+    return);
+  - R = goods received back on returns by then (received − rejected);
+  - W = quantities credited without a return (write-off claims closed by then with a credit note or a refund);
+  - N = net invoiced: regular invoice links less credit-note links. A document counts only if its journal was posted by
+    then and not reversed by then.
+  - A mirrors the C2b deferral T (§3.6): a line is invoiced ahead of its deliveries (deferred) or delivered ahead of
+    its invoices (accrued), never both.
+- **Amount** = A × the line's net unit price (`lineSubtotal ÷ quantity`: after line and order discounts, without tax)
+  × the sale's rate. The rate is 1 in the functional currency; otherwise the stated rate, else the rate table, as the
+  invoice would resolve it. A foreign sale with no rate at all is listed as a problem, and posting is refused until it
+  is fixed.
+- **Entries**, posted together in one transaction (`POST /sales/unbilled-accruals`, `journal_entry:post`,
+  Idempotency-Key required):
+
+| Entry | Date | Dr | Cr | Journal source |
+|---|---|---|---|---|
+| Accrual | period end | `unbilled_receivable` (1215), per customer and branch | the revenue account the invoice will use (the product category's income account, else `sales_revenue`), per customer and branch | `sales_unbilled_accrual` |
+| Reversal | `reverseOn` (default: the next day) | the same revenue accounts | `unbilled_receivable` | `sales_unbilled_accrual_reversal` |
+
+  No VAT: the tax point stays at the invoice (AD-4). The invoice in the next period posts P8 as usual, so each period
+  carries the revenue of the goods it delivered.
+- **Example** (common data of §3.3): 10 units dispatched on 30 Nov, invoiced on 3 Dec.
+
+| Date | Entry | Dr | Cr |
+|---|---|---|---|
+| 30 Nov | P4 at dispatch: COGS / Inventory | 600.00 | 600.00 |
+| 30 Nov | Accrual: 1215 / revenue | 1,000.00 | 1,000.00 |
+| 1 Dec | Reversal: revenue / 1215 | 1,000.00 | 1,000.00 |
+| 3 Dec | P8 invoice: AR 1,180.00 / revenue 1,000.00, VAT 180.00 | 1,180.00 | 1,180.00 |
+
+  November: revenue 1,000.00 against COGS 600.00. December: revenue −1,000.00 + 1,000.00 = 0. The 1215 balance is 0
+  from 1 Dec. Without the accrual, November would carry the COGS and December the revenue.
+- **Records**: `SalesUnbilledAccrual` (number `UBA-<year>-nnnn`; one posted accrual per organization and period end,
+  enforced by a partial unique index and an advisory lock) and `SalesUnbilledAccrualLine` (each sale line with its D,
+  R, W and N, the accrued quantity, rate, unit amount and amount). Both under row-level security.
+- **Cancel** (`POST /sales/unbilled-accruals/:id/cancel`, `journal_entry:reverse`, reason required): reverses both
+  entries with `PostingService.reverse` (each on its entry's date while that period is open, else today). The row
+  stays, as `cancelled`, and the day is free for a new accrual. A second accrual for a day that has one is refused:
+  "Revenue delivered but not invoiced by <day> is already accrued (<number>); cancel that accrual first".
+- **Read**: the list, the preview (`GET /sales/unbilled-accruals/preview?periodEnd=`) and the detail need
+  `report:accounting`. `periodEnd` cannot be after today; `reverseOn` must be after `periodEnd`. Both days must be open
+  for posting (fiscal period, books lock, future-posting limit), as for any entry.
+- **Excluded**:
+  - lines without a product, and services: there is no delivery record;
+  - deliveries billed by a historical Fleet goods invoice outside the Sale's invoice links (a delivery order with
+    `goodsInvoiceId` and no `SalesInvoiceLink`);
+  - organizations whose revenue policy is `at_ownership_transfer` (P7, revenue at delivery). The accrual is refused
+    there ("The period-end accrual applies only while revenue is recognised at the invoice"), because delivered goods
+    already carry revenue. That policy cannot be switched on today (`SalesSettingsService`).
+- **R5f**: the revenue bridge (C7) classifies both journal sources on its `unbilled_accrual` line. The bridge for the
+  period-end day shows the accrual, and the unexplained difference stays 0 (`SalesUnbilledAccrualIT` AC-1).
+- **Not in C7b**:
+  - no automatic month-end job: the accountant previews and posts the accrual on Sales → Reporting → Unbilled Revenue
+    Accruals;
+  - goods returned but not yet credited are not reversed by the accrual (A is never negative); the credit note reduces
+    revenue when it posts;
+  - the accrual is in the functional currency and is not revalued (it reverses the next day).
 
 ---
 
@@ -2042,7 +2108,7 @@ redesign.
 | ~~**C5** Migration + consumers + rollout tooling~~ | **Dropped by the owner (2026-11-28)**: no historical migration; legacy demo data is cleared at deploy. §10 and §11 stay as the reference if a real migration is ever needed. | — |
 | **C6** Web (built, no migration) | screens incl. approval submit / withdraw, tender panel (card, change), handover block, return serial / lot entry, outcome and settlement badges | build · i18n · e2e smoke F1 / F3 / F5 / F6 · no console errors |
 | **C7** Reporting | §9 | R5a–R5g = 0 · RP-1 and RP-2 bridges explained |
-| **C7b** Period-end accrual of delivered, not invoiced (AD-3) | §3.7 F3 | accrual and next-period reversal ITs · R5f |
+| **C7b** Period-end accrual of delivered, not invoiced (AD-3) | §3.8 (built, V740) | accrual and next-period reversal ITs · R5f: `SalesUnbilledAccrualIT` (5) |
 | **Release** | C1a–C7b, when the owner asks for a deploy | standard pre-deploy dump; legacy cash-sale demo data cleared only after the owner confirms; WAL archiving enabled (OD-13); RP-3 after go-live |
 | **C8** Cleanup (next release) | drop legacy tables and code; command journal off after release closure | owner verification · one release elapsed · no reads of legacy tables · fresh backup |
 | Not built | C3d cash delivered later (AD-1 chose the interim path); C4f freight on the invoice (OD-4: no); kernel in-transaction outbox (OD-12: separate ADR) | — |
