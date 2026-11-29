@@ -1119,3 +1119,23 @@ kernel approval engine, not a direct check. A4 now has **no deviations**.
 - `InvoiceLedgerWritersTest`.
 - `SalesWeighbridgeIT` now expects billable 0 before the POD.
 
+
+## Sales order detail: actions menu and customer copies (2026-11-29, owner request, no migration)
+
+- The order's **Actions** menu offers **Create invoice** (confirmed or done orders not fully invoiced, with
+  `sales:invoice:create`; the same `POST /sales/orders/{id}/invoices {mode: regular}` call as the Billing tab),
+  **Download PDF**, **Download Excel** and **Send to WhatsApp**. *New delivery* left the menu; deliveries are added from
+  the Delivery & fulfilment tab.
+- `GET /sales/orders/{id}/pdf` (`sales:order:read`): the customer PDF in the quotation layout from Sales settings,
+  titled "SALES ORDER" (customer, date, customer ref, quotation, delivery address, salesperson when the layout shows it;
+  lines, totals, terms; internal notes never print). `GET /sales/orders/{id}/xlsx` (`sales:order:read`): the header
+  facts, one row per line (code, description, quantity, unit, unit price, discount, tax, subtotal, total, delivered,
+  invoiced) and the totals. Both cover only orders the caller can see (404 otherwise); the file is named after the
+  order number. Spring-only routes (the sales module has no Nest counterpart).
+- **Send to WhatsApp** opens a wa.me click-to-chat link with the order number, lines and total prefilled, addressed to
+  the customer's phone (local numbers get the org's calling code) when the user can read partners; WhatsApp cannot
+  carry the PDF through a link, so the user attaches the downloaded PDF there if needed. Nothing goes through our server.
+- Order detail layout: the inline *Add delivery* card and the *Requested date* field left the Delivery & fulfilment tab
+  (the deliveries table's *Add delivery* button opens the full form); *Priority* left the header; *Salesperson* moved to
+  the Other info tab. Stored priority / requested-date values are kept.
+- Tests: `SalesOrderDocumentIT` (PDF + workbook content, 403 without `sales:order:read`, 404 for an unknown order).

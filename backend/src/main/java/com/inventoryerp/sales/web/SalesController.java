@@ -9,6 +9,7 @@ import com.inventoryerp.sales.application.SaleFiscalService;
 import com.inventoryerp.sales.application.SalesBillingService;
 import com.inventoryerp.sales.application.SalesFulfilmentService;
 import com.inventoryerp.sales.application.SalesOrderChangeService;
+import com.inventoryerp.sales.application.SalesOrderDocumentService;
 import com.inventoryerp.sales.application.SalesOrderService;
 import com.inventoryerp.sales.application.SalesQuotationService;
 import com.inventoryerp.sales.application.SalesQuotationTemplateService;
@@ -17,7 +18,9 @@ import com.inventoryerp.sales.application.SalesSettingsService;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -223,11 +226,13 @@ public final class SalesController {
         private final CustomerDepositService deposits;
         private final SaleFiscalService fiscal;
         private final SalesSettingsService settings;
+        private final SalesOrderDocumentService documents;
 
         public OrderController(SalesOrderService svc, SalesOrderChangeService changes, SalesAtpService atp,
                 SalesFulfilmentService fulfilment, SalesBillingService billing, CustomerDepositService deposits,
-                SaleFiscalService fiscal, SalesSettingsService settings) {
+                SaleFiscalService fiscal, SalesSettingsService settings, SalesOrderDocumentService documents) {
             this.settings = settings;
+            this.documents = documents;
             this.billing = billing;
             this.deposits = deposits;
             this.fiscal = fiscal;
@@ -254,6 +259,27 @@ public final class SalesController {
         @RequirePermissions(Permissions.SALES__ORDER_READ)
         public Map<String, Object> get(@PathVariable String id) {
             return svc.get(id);
+        }
+
+        /** Customer PDF of the order (quotation layout, titled "SALES ORDER"). */
+        @GetMapping("/{id}/pdf")
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
+        public ResponseEntity<byte[]> pdf(@PathVariable String id) {
+            return file(documents.pdf(id), documents.number(id) + ".pdf", "application/pdf");
+        }
+
+        /** Excel copy of the order: header facts, lines and totals. */
+        @GetMapping("/{id}/xlsx")
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
+        public ResponseEntity<byte[]> xlsx(@PathVariable String id) {
+            return file(documents.xlsx(id), documents.number(id) + ".xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        }
+
+        private static ResponseEntity<byte[]> file(byte[] content, String name, String type) {
+            String safe = name.replaceAll("[^A-Za-z0-9._-]", "-");
+            return ResponseEntity.ok().header(HttpHeaders.CONTENT_TYPE, type)
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + safe + "\"").body(content);
         }
 
         @GetMapping("/{id}/revisions")

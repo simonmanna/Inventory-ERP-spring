@@ -187,21 +187,14 @@ const confirmAndDeliverSteps = (): TourStep[] => [
     route: '/sales/orders/:id',
     anchor: 'sales.order.deliveries',
     title: tx('Delivery plan'),
-    body: tx('The strip at the top shows the requested date and how far the order is: scheduled, dispatched, delivered. Below it, choose the delivery method, address and dispatch warehouse.'),
-    advanceOn: 'next',
-  },
-  {
-    route: '/sales/orders/:id',
-    anchor: 'sales.order.add-delivery',
-    title: tx('Add a delivery'),
-    body: tx('Enter what goes out on this trip, the date, vehicle and driver, then click "Add delivery". An order can go out in several deliveries; each one gets its own delivery note number. This box is shown while something is left to schedule.'),
+    body: tx('The strip at the top shows how far the order is: scheduled, dispatched, delivered. Below it, choose the delivery method, address and dispatch warehouse.'),
     advanceOn: 'next',
   },
   {
     route: '/sales/orders/:id',
     anchor: 'sales.order.delivery-list',
     title: tx('Dispatch and confirm each delivery'),
-    body: tx('Every row is one delivery with its delivery note (DN-…). Open the ⋮ menu on a row: "Dispatch (issue stock)" when the goods leave the warehouse, "Mark in transit" on the road, and "Confirm delivery" with what the customer actually received.'),
+    body: tx('Every row is one delivery with its delivery note (DN-…). Click "Add delivery" above the list to plan a trip (date, vehicle, driver and quantities). Open the ⋮ menu on a row: "Dispatch (issue stock)" when the goods leave the warehouse, "Mark in transit" on the road, and "Confirm delivery" with what the customer actually received.'),
     advanceOn: 'next',
   },
   {

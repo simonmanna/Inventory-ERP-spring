@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { RecordChatter } from '@/features/communication/record-chatter';
 import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Copy, FileMinus, FileSignature, FileText, FolderKanban, History, Pause, Play, Plus, Receipt, Scissors, Trash2, Truck, Undo2, UserPlus, XCircle } from 'lucide-react';
+import { ChevronDown, Copy, FileDown, FileMinus, FileSpreadsheet, MessageCircle, FileSignature, FileText, FolderKanban, History, Pause, Play, Plus, Receipt, Scissors, Trash2, Truck, Undo2, UserPlus, XCircle } from 'lucide-react';
 import { PartnerCreateDialog } from '@/pages/partners/PartnerCreateDialog';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
@@ -45,7 +45,9 @@ import { useBaseCurrency } from '@/features/sales/deposits';
 import { NewReturnDialog } from './ReturnsPages';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { FromSalesOrderDialog } from '@/features/projects/from-sales-order-dialog';
-import { MilestonesPanel, NewDeliveryDialog } from './DeliveriesPages';
+import { MilestonesPanel } from './DeliveriesPages';
+import { idempotentPost } from '@/lib/idempotent-request';
+import { openWhatsapp, whatsappNumber } from '@/lib/whatsapp';
 import { OrderDeliveryTab } from './delivery/OrderDeliveryTab';
 import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
 import { OrderStageStepper } from './delivery/delivery-ui';
@@ -100,7 +102,7 @@ export function SalesOrderPage() {
   const [handover, setHandover] = useState<HandoverForm>(() => emptyHandover('delivery'));
   const [lines, setLines] = useState<DraftOrderLine[]>([blankLine()]);
   const [dirty, setDirty] = useState(false);
-  const [dialog, setDialog] = useState<'hold' | 'cancel' | 'change' | 'close' | 'revisions' | 'return' | 'delivery' | 'project' | null>(null);
+  const [dialog, setDialog] = useState<'hold' | 'cancel' | 'change' | 'close' | 'revisions' | 'return' | 'project' | null>(null);
   const [reason, setReason] = useState('');
   const [closeLine, setCloseLine] = useState<string | null>(null);
   const [tab, setTab] = useState('lines');
@@ -118,6 +120,13 @@ export function SalesOrderPage() {
 
   // ADR-S094 §4.2: a draft waiting for approval keeps its content until it is withdrawn
   const editable = isNew || (o?.status === 'draft' && o.approvalStatus !== 'pending' && has(P.orderWrite));
+  const timezone = useAuthStore((s) => s.organization?.timezone);
+  const partnerPhone = useQuery({
+    queryKey: ['sales', 'order-partner-phone', o?.partnerId],
+    enabled: !!o?.partnerId && has(PERMISSIONS.partner.read),
+    queryFn: async () => (await api.get<{ phone: string | null; mobile?: string | null }>(`/partners/${o!.partnerId}`)).data.phone ?? null,
+    staleTime: 300_000,
+  });
   const agreements = useQuery({
     queryKey: ['sales', 'agreements', 'active', partnerId],
     queryFn: async () => (await api.get<Array<{ id: string; number: string; name: string }>>('/sales/agreements', { params: { partnerId, status: 'active' } })).data,
@@ -239,12 +248,37 @@ export function SalesOrderPage() {
   const rel = o?.relations;
   const fulfilling = !!o && ['confirmed', 'done'].includes(o.status);
   const ico = 'mr-2 h-4 w-4';
+  // Actions menu: invoice what is billable now (the same call as the Billing tab), customer copies, WhatsApp
+  const createInvoice = () => {
+    if (!o) return;
+    idempotentPost<{ id: string; documentNumber: string }>(`/sales/orders/${o.id}/invoices`, { mode: 'regular' })
+      .then((d) => { void qc.invalidateQueries({ queryKey: ['sales'] }); toast.success(tx('Draft invoice') + ' ' + d.documentNumber); navigate(`/invoices/${d.id}`); })
+      .catch((e) => toast.error(apiErrorMessage(e, tx('Could not create the invoice'))));
+  };
+  const download = async (kind: 'pdf' | 'xlsx') => {
+    if (!o) return;
+    try {
+      const r = await api.get(`/sales/orders/${o.id}/${kind}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(r.data as Blob);
+      const a = document.createElement('a'); a.href = url; a.download = `${o.number}.${kind}`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { toast.error(apiErrorMessage(e, kind === 'pdf' ? tx('Could not download the PDF') : tx('Could not download the Excel file'))); }
+  };
+  const sendWhatsapp = () => {
+    if (!o) return;
+    const items = (o.lines ?? []).map((l) => `• ${l.description || l.productName || ''} × ${Number(l.quantity)}${l.uomCode ? ' ' + l.uomCode : ''}`).join('\n');
+    const text = `${tx('Hello')} ${o.partnerName ?? ''},\n${tx('Sales order')} ${o.number}\n${items}\n${tx('Total')}: ${money(o.total, currency)}`;
+    openWhatsapp(text, whatsappNumber(partnerPhone.data, timezone));
+  };
   type MenuItem = { key: string; label: string; icon: ReactNode; onSelect: () => void; danger?: boolean };
   const menu: MenuItem[] = [];
   if (o) {
     if (open && !o.onHold && has(P.orderHoldRelease)) menu.push({ key: 'hold', label: tx('Hold'), icon: <Pause className={ico} />, onSelect: () => { setReason(''); setDialog('hold'); } });
     if ((status === 'draft' || (o.onHold && o.holdKind !== 'manual')) && has(P.orderWrite)) menu.push({ key: 'credit', label: tx('Ask for credit approval'), icon: <FileSignature className={ico} />, onSelect: async () => { const reason = await ask({ title: tx('Ask for credit approval'), label: tx('Why should this order be allowed over the limit?'), confirmLabel: tx('Send request') }); if (reason) api.post(`/sales/orders/${o.id}/credit-request`, { reason }).then(() => toast.success(tx('Credit request sent'))).catch((err) => toast.error(apiErrorMessage(err, tx('Action failed')))); } });
-    if (open && !o.onHold && has(P.deliveryWrite)) menu.push({ key: 'delivery', label: tx('New delivery'), icon: <Truck className={ico} />, onSelect: () => setDialog('delivery') });
+    if (fulfilling && !o.onHold && o.invoiceStatus !== 'invoiced' && has(P.invoiceCreate)) menu.push({ key: 'invoice', label: tx('Create invoice'), icon: <Receipt className={ico} />, onSelect: createInvoice });
+    menu.push({ key: 'pdf', label: tx('Download PDF'), icon: <FileDown className={ico} />, onSelect: () => void download('pdf') });
+    menu.push({ key: 'xlsx', label: tx('Download Excel'), icon: <FileSpreadsheet className={ico} />, onSelect: () => void download('xlsx') });
+    menu.push({ key: 'whatsapp', label: tx('Send to WhatsApp'), icon: <MessageCircle className={ico} />, onSelect: sendWhatsapp });
     if (open && has(P.orderAmend)) menu.push({ key: 'change', label: tx('Request change'), icon: <FileSignature className={ico} />, onSelect: () => setDialog('change') });
     if (['in_fulfilment', 'done'].includes(stage) && has(P.returnWrite)) menu.push({ key: 'return', label: tx('Return / claim'), icon: <Undo2 className={ico} />, onSelect: () => setDialog('return') });
     if (status !== 'cancelled' && has(PERMISSIONS.project.manage)) menu.push({ key: 'project', label: tx('Create project'), icon: <FolderKanban className={ico} />, onSelect: () => setDialog('project') });
@@ -351,7 +385,7 @@ export function SalesOrderPage() {
               // Use the new customer at once (credit / billing panel and agreements follow the selection).
               pickPartner(c.id, c.name);
             }} />
-            <OrderHeaderFields only={[...(!isNew && o?.customerRef ? ['customerRef' as const] : []), 'payment', 'priority']} value={header} customerRef={customerRef} disabled={!editable} onChange={(h) => { setHeader(h); setDirty(true); }} onCustomerRef={(v) => { setCustomerRef(v); setDirty(true); }} />
+            <OrderHeaderFields only={[...(!isNew && o?.customerRef ? ['customerRef' as const] : []), 'payment']} value={header} customerRef={customerRef} disabled={!editable} onChange={(h) => { setHeader(h); setDirty(true); }} onCustomerRef={(v) => { setCustomerRef(v); setDirty(true); }} />
             {o && (
               <>
                 <InlineField label={tx('Source Doc')}>
@@ -359,7 +393,6 @@ export function SalesOrderPage() {
                     ? <Link to={`/sales/quotations/${o.quotationId}`} className="text-primary hover:underline">{o.quotationNumber}</Link>
                     : <span className="text-muted-foreground">-</span>}
                 </InlineField>
-                <InlineField label={tx('Salesperson')}>{o.ownerName ?? <span className="text-muted-foreground">-</span>}</InlineField>
               </>
             )}
           </div>
@@ -463,7 +496,6 @@ export function SalesOrderPage() {
             {isNew || !o ? (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center gap-4">
-                  <Field label={tx('Requested date')}><Input type="date" className="w-44" disabled={!editable} value={requestedDate} onChange={(e) => { setRequestedDate(e.target.value); setDirty(true); }} /></Field>
                   <OrderStageStepper stage="pending" />
                 </div>
                 <p className="text-xs text-muted-foreground">{tx('Plan how the goods reach the customer. Saved with the order; deliveries are scheduled once it is confirmed.')}</p>
@@ -475,8 +507,7 @@ export function SalesOrderPage() {
                 </Field>
               </div>
             ) : (
-              <OrderDeliveryTab order={o} requestedDate={requestedDate} dateEditable={editable}
-                onRequestedDate={(v) => { setRequestedDate(v); setDirty(true); }}
+              <OrderDeliveryTab order={o}
                 footer={<AvailabilityPanel order={o} />} />
             )}
           </TabsContent>
@@ -500,6 +531,11 @@ export function SalesOrderPage() {
           </TabsContent>
 
           <TabsContent value="other" className="mt-0 space-y-4 p-5">
+            {o && (
+              <TabSection title={tx('Sales')}>
+                <Field label={tx('Salesperson')}><p className="py-2 text-sm">{o.ownerName ?? <span className="text-muted-foreground">-</span>}</p></Field>
+              </TabSection>
+            )}
             {o ? (
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <ChangeRequestsPanel orderId={o.id} /><AmendmentHistory orderId={o.id} />
@@ -528,7 +564,6 @@ export function SalesOrderPage() {
       </Dialog>
 
       {o && dialog === 'change' && <ChangeDialog order={o} onClose={() => setDialog(null)} />}
-      {o && dialog === 'delivery' && <NewDeliveryDialog orderId={o.id} onClose={() => setDialog(null)} />}
       {o && <FromSalesOrderDialog open={dialog === 'project'} onClose={() => setDialog(null)} salesOrder={{ id: o.id, number: o.number, partnerName: o.partnerName }} />}
       {o && dialog === 'revisions' && <RevisionsDialog orderId={o.id} onClose={() => setDialog(null)} />}
       {o && dialog === 'return' && <NewReturnDialog order={o} onClose={() => setDialog(null)} />}
