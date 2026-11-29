@@ -473,6 +473,25 @@ Not in W3: Android has no SSE (it keeps polling); the communication inbox stream
 connection pooler in transaction mode (pgbouncer) cannot carry `LISTEN` — the listener uses a direct connection;
 signals sent while a replica's listener reconnects are lost (clients receive `resync`, polling covers the gap).
 
+### Restaurant readiness W4 (2026-11-29, branch `phase/R-pos-w4-workflow`)
+
+ADR-S098. No migration. Post-parity extension; existing routes keep their contract.
+
+1. **Modes and capabilities (C4).** `posMode` also accepts `restaurant`, `takeaway`, `bar` (same cafe terminal shell).
+   `GET /pos/settings` adds `capabilities` (resolved: tables, courses, kds, autoFireOnSave, holdRecall, splitBySeat,
+   blindClose) and `capabilityOverrides`; `PATCH /pos/settings` accepts `capabilities` (unknown key or non-boolean →
+   400 "Unknown POS capability: x"). Existing modes keep today's behaviour (C5): only `restaurant` holds the kitchen.
+   `PosModeGuardTest` forbids mode-name comparisons outside the resolver.
+2. **Courses.** Auto-send on save is skipped when `autoFireOnSave` is off; with `courses` on it sends only course 1 and
+   uncoursed lines. `POST /pos/orders/{id}/fire-kitchen {course}` now also limits the paper KOT to that course (it printed
+   every unprinted line before). The table tab save carries `course` (the DTO accepted it but the service dropped it).
+3. **Web.** Course chip on the selected line, "Send course n / Send all" row, Hold / Held for walk-ins, equal split 2–12
+   ways, settle "order/price changed" → reload + close payment, capability overrides on POS Settings, blind close via
+   the capability.
+4. **Device sync** keeps `setting.set pos.mode` limited to cafe / retail (Android knows only those).
+
+Not in W4: service charge and tips (owner GL decision), split by seat (needs a seat on order lines).
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

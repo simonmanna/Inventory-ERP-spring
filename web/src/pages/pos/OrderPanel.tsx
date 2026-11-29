@@ -34,7 +34,9 @@ import {
   Merge as MergeIcon,
   Ban,
   User,
+  Layers,
 } from "lucide-react";
+import { nextCourse, unsentCourses } from "@/features/pos/capabilities";
 import {
   selectItemCount,
   selectSubtotal,
@@ -90,7 +92,11 @@ interface Props {
   canDiscount?: boolean;
   /** Cashier may override a line's unit price (numpad Price mode). Default true. */
   canOverridePrice?: boolean;
-  /** Retail: park current cart as a held order. */
+  /** ADR-S098: lines carry a course (chip on the selected line). */
+  courses?: boolean;
+  /** ADR-S098: send one course (null = everything unsent) to the kitchen. */
+  onSendCourse?: (course: number | null) => void;
+  /** Park current cart as a held order (retail; cafe walk-ins when the mode has hold/recall). */
   onHold?: () => void;
   /** Retail: open held-orders recall dialog. */
   onHeldOrders?: () => void;
@@ -166,7 +172,10 @@ export const OrderPanel: React.FC<Props> = ({
   onHeldOrders,
   onHandover,
   onCustomerProfile,
+  courses = false,
+  onSendCourse,
 }) => {
+  const setCourse = useCartStore((s) => s.setCourse);
   const lines = useCartStore((s) => s.lines);
   const transactionDiscountPercent = useCartStore((s) => s.transactionDiscountPercent);
   const subtotal = useCartStore(selectSubtotal);
@@ -379,6 +388,7 @@ export const OrderPanel: React.FC<Props> = ({
                   <div className="pos-oline-name truncate">
                     {it.name}
                     {isCombo ? <span className="pos-oline-combo">{tx('COMBO')}</span> : null}
+                    {courses && it.course ? <span className="pos-oline-combo">{tx('C{{n}}', { n: it.course })}</span> : null}
                   </div>
                   <div className="pos-oline-sub">
                     @ {fmt(it.unitPrice, false)}
@@ -430,6 +440,13 @@ export const OrderPanel: React.FC<Props> = ({
           <button type="button" className="pos-ctl-btn" disabled={noSel || !canDiscount} onClick={() => selectedLine && onLineDiscount(selectedLine)} title={canDiscount ? tx('Line discount on selected item') : tx('Requires discount permission')}>
             <Tag className="h-4 w-4" /><span>{tx('Disc')}</span>
           </button>
+          {courses && (
+            <button type="button" className="pos-ctl-btn" disabled={noSel || Number(selectedLine?.kitchenPrintedQty ?? 0) > 0}
+              onClick={() => selectedLine && setCourse(selectedLine.lineId, nextCourse(selectedLine.course))}
+              title={tx('Course of the selected item (tap to change)')}>
+              <Layers className="h-4 w-4" /><span>{selectedLine?.course ? tx('Course {{n}}', { n: selectedLine.course }) : tx('Course')}</span>
+            </button>
+          )}
           <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
             <DialogTrigger asChild>
               {/* Merge works on an empty table too (the items arrive from the
@@ -471,10 +488,10 @@ export const OrderPanel: React.FC<Props> = ({
                     {!hideCafeFeatures && onSplit && (
                       <MoreCard icon={SplitIcon} label={tx('Split')} title={tx('Split the bill')} onClick={() => { setMoreOpen(false); onSplit(); }} />
                     )}
-                    {hideCafeFeatures && onHold && (
+                    {onHold && (
                       <MoreCard icon={Pause} label={tx('Hold')} title={tx('Park this order')} onClick={() => { setMoreOpen(false); onHold(); }} />
                     )}
-                    {hideCafeFeatures && onHeldOrders && (
+                    {onHeldOrders && (
                       <MoreCard icon={Pause} label={tx('Held')} title={tx('Recall a parked order')} onClick={() => { setMoreOpen(false); onHeldOrders(); }} />
                     )}
                     {hideCafeFeatures && onHandover && (
@@ -528,6 +545,23 @@ export const OrderPanel: React.FC<Props> = ({
           <span className="truncate">
             {zeroQtyLines.length === 1 ? tx('1 line has') : tx('{{length}} lines have', { length: zeroQtyLines.length })} {tx('no quantity. Set a quantity or void')} {zeroQtyLines.length === 1 ? 'it' : 'them'} {tx('to continue.')}
           </span>
+        </div>
+      ) : null}
+
+      {/* ADR-S098 — courses held for the waiter to send (restaurant), one button per unsent course. */}
+      {onSendCourse && !empty && unsentCourses(lines).length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-t text-xs">
+          <span className="font-semibold text-slate-600">{tx('Kitchen:')}</span>
+          {unsentCourses(lines).map((c) => (
+            <button key={String(c)} type="button" className="rounded border px-2 py-1 font-semibold hover:bg-slate-100"
+              disabled={cannotTransact} onClick={() => onSendCourse(c)}>
+              {c == null ? tx('Send items') : tx('Send course {{n}}', { n: c })}
+            </button>
+          ))}
+          {unsentCourses(lines).length > 1 && (
+            <button type="button" className="rounded border px-2 py-1 font-semibold hover:bg-slate-100"
+              disabled={cannotTransact} onClick={() => onSendCourse(null)}>{tx('Send all')}</button>
+          )}
         </div>
       ) : null}
 

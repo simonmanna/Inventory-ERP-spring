@@ -48,6 +48,8 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
   const splitEqually = useSplitEqually();
 
   const [activeBillId, setActiveBillId] = useState<string | null>(null);
+  /** ADR-S098: equal split into N bills (was fixed at 2). */
+  const [equalWays, setEqualWays] = useState(2);
   const [qtyByLine, setQtyByLine] = useState<Record<string, number>>({});
   const [payingBill, setPayingBill] = useState<SplitBill | null>(null);
   const [receipt, setReceipt] = useState<{ invoiceId: string; invoiceNumber?: string; receiptHtml?: string } | null>(null);
@@ -91,9 +93,9 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
 
   const onSplitEqually = async () => {
     try {
-      const res = await splitEqually.mutateAsync({ tableId, count: 2 });
+      const res = await splitEqually.mutateAsync({ tableId, count: equalWays });
       setActiveBillId(res.bills.find((bill) => bill.status === 'open')?.id ?? null);
-      toast.success(tx('Order split equally into 2 bills'));
+      toast.success(tx('Order split equally into {{n}} bills', { n: equalWays }));
     } catch (e: any) { toast.error(e?.response?.data?.message || tx('Could not split equally')); }
   };
 
@@ -217,6 +219,12 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
               <div className="flex items-center justify-between mb-2">
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-500">{tx('Bills')}</div>
                 <div className="flex gap-2">
+                  {bills.length === 0 && (
+                    <select aria-label={tx('Number of equal bills')} className="min-h-11 rounded border bg-background px-2 text-xs"
+                      value={equalWays} onChange={(e) => setEqualWays(Number(e.target.value))}>
+                      {Array.from({ length: 11 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{tx('{{n}} ways', { n })}</option>)}
+                    </select>
+                  )}
                   {bills.length === 0 && <Button size="sm" variant="secondary" className="min-h-11 text-xs" disabled={lines.length === 0 || busy} onClick={onSplitEqually}>{tx('Split equally')}</Button>}
                   <Button size="sm" variant="outline" className="min-h-11 text-xs" disabled={lines.length === 0 || busy} onClick={onAddBill}>
                     <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> {tx('Add Bill')}

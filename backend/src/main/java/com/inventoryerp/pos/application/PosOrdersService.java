@@ -71,6 +71,7 @@ public class PosOrdersService {
     private final PosAccompanimentService accompaniments;
     private final PosModifiersService modifiers;
     private final KitchenStationResolver stations;
+    private final org.springframework.beans.factory.ObjectProvider<PosSettingsService> settings;
     private final PosKdsService kds;
     private final PosOverridesService overrides;
     private final PosReceiptsService receipts;
@@ -92,7 +93,9 @@ public class PosOrdersService {
             OrderMutationPolicy mutationPolicy, KitchenWaste kitchenWaste, OrderStockReversalService orderStock,
             PlatformTransactionManager txm,
             org.springframework.beans.factory.ObjectProvider<ProductLifecycleGuard> lifecycleGuard,
-            KitchenStationResolver stations) {
+            KitchenStationResolver stations,
+            org.springframework.beans.factory.ObjectProvider<PosSettingsService> settings) {
+        this.settings = settings;
         this.stations = stations;
         this.lifecycleGuard = lifecycleGuard;
         this.db = db;
@@ -412,10 +415,18 @@ public class PosOrdersService {
         return saved;
     }
 
-    /** Best-effort auto-send of lines pinned to a prep station. */
+    /**
+     * Best-effort auto-send of lines pinned to a prep station. ADR-S098: skipped when the capability
+     * {@code autoFireOnSave} is off (restaurant default — the waiter sends each course); with {@code courses} on, only
+     * the first course and lines without a course go automatically.
+     */
     public Map<String, Object> autoSendRoutedLines(String orderId) {
         try {
-            return fireKitchen(orderId, null, true);
+            Map<String, Boolean> caps = settings.getObject().capabilities();
+            if (!Boolean.TRUE.equals(caps.get("autoFireOnSave"))) {
+                return null;
+            }
+            return fireKitchen(orderId, null, true, Boolean.TRUE.equals(caps.get("courses")) ? 1.0 : null);
         } catch (RuntimeException e) {
             log.warn("auto-send to KDS failed for order {}: {}", orderId, e.getMessage());
             return null;
@@ -703,6 +714,11 @@ public class PosOrdersService {
 
     /** Fire un-sent quantities (delta) to the KDS, one ticket per station; prints the paper KOT unless auto-send. */
     public Map<String, Object> fireKitchen(String orderId, Double course, boolean onlyRouted) {
+        return fireKitchen(orderId, course, onlyRouted, null);
+    }
+
+    /** As above; {@code maxCourse} (auto-send with courses) holds back lines of a later course. */
+    public Map<String, Object> fireKitchen(String orderId, Double course, boolean onlyRouted, Double maxCourse) {
         String orgId = org();
         Map<String, Object> order = db.first(Order.class, "id = ? AND \"organizationId\" = ?", orderId, orgId);
         if (order == null) {
@@ -728,6 +744,9 @@ public class PosOrdersService {
                     continue;
                 }
                 if (course != null && it.get("course") != null && num(it.get("course")) != course) {
+                    continue;
+                }
+                if (maxCourse != null && it.get("course") != null && num(it.get("course")) > maxCourse) {
                     continue;
                 }
                 if (onlyRouted && explicitStationFor(it, stationCache).isEmpty()) {
@@ -794,7 +813,7 @@ public class PosOrdersService {
         if (onlyRouted) {
             return Obj.of("ticketIds", ticketIds, "count", ticketIds.size());
         }
-        Map<String, Object> paper = receipts.printKotDelta(orderId, user());
+        Map<String, Object> paper = receipts.printKotDelta(orderId, user(), course);
         Map<String, Object> out = Obj.of("ticketIds", ticketIds, "count", ticketIds.size(), "paperKot", paper.get("backend"));
         if (paper.get("kotNumber") != null) {
             out.put("kotNumber", paper.get("kotNumber"));

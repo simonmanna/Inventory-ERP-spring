@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/stores/auth.store';
+import { resolveCapabilities } from '@/features/pos/capabilities';
 const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
 // Shift-handover dialog (module 8). Hands the register from the outgoing cashier
 // to the incoming one without closing the day: blind cash count + variance, the
@@ -75,7 +76,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const expectedCash = Number(expected?.expectedCash ?? session.openingFloat ?? 0);
   /* POS Settings → "Closing amounts visible to the cashier": off hides the
    * expected figure here too, so the handover count is blind. */
-  const showClosingAmounts = posSettings?.showClosingAmounts !== false;
+  // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
+  const showClosingAmounts = !resolveCapabilities(posSettings as any).blindClose;
   const countedNum = Number(counted);
   const hasCount = Number.isFinite(countedNum) && countedNum >= 0;
   const variance = hasCount ? countedNum - expectedCash : 0;

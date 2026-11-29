@@ -30,14 +30,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class PosController {
 
     public record UpdatePosSettingsRequest(
-            @OneOf({"cafe", "retail", "rental"}) String posMode,
+            @OneOf({"cafe", "retail", "rental", "restaurant", "takeaway", "bar"}) String posMode,
             Boolean sharedDrawer,
             @OneOf({"offline", "online"}) String connectionMode,
             Boolean showClosingAmounts,
             // Sidebar visibility of optional Point of Sale pages (web only; absent = shown).
             Boolean showDashboard,
             Boolean showKitchenDisplay,
-            Boolean showKitchenReports) {}
+            Boolean showKitchenReports,
+            // ADR-S098: per-organisation capability overrides ({} = mode defaults).
+            Map<String, Object> capabilities) {}
 
     public record OperationApprovalRequest(
             @NotNull(message = STR) String managerId,

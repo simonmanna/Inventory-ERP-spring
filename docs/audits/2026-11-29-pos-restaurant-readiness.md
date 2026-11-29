@@ -53,11 +53,15 @@ The gaps are in three areas:
 
 ### P2 — table-service workflow (W4)
 
-- **No course firing in the UI.** Every auto-save fires the kitchen.
-- **No hold/recall in cafe mode.**
-- **Split-equal is fixed at 2.**
-- **A 409 at settle only shows a toast.**
-- **No service charge, tips or blind cash count.**
+- **No course firing in the UI.** Every auto-save fires the kitchen. — **fixed in W4** (capabilities; restaurant holds
+  the kitchen, "Send course n"; course kept across tab saves; paper KOT per course).
+- **No hold/recall in cafe mode.** — **fixed in W4** (Hold / Held for walk-ins when the mode has hold/recall).
+- **Split-equal is fixed at 2.** — **fixed in W4** (2–12 ways).
+- **A 409 at settle only shows a toast.** — **fixed in W4** ("order changed / price changed" refusals reload the order
+  and close the payment; an in-progress payment keeps the existing recovery path).
+- **No service charge, tips or blind cash count.** — blind count **existed** (`showClosingAmounts=false`, now also the
+  `blindClose` capability); service charge and tips **open** (need the owner's GL decision; W7). Split by seat **open**
+  (needs a seat on order lines; W7).
 
 ### P3
 
