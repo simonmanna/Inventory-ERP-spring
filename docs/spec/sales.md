@@ -316,7 +316,7 @@ branch scope.
 Spring-only; no parity impact. Branch cash sales (`/sales/cash-sales`, `/sales/branch-profiles`) and the cash Sale
 (`saleType = 'cash'`, `/sales/orders/:id/{payments,events,reverse}`) are removed; users sell through sales orders
 (`paymentMode = cash` for immediate payment). `saleType` other than `order` is refused (400 "saleType must be one of:
-order"). The fiscal provider is `SalesSettings.fiscalProvider` (organization), deviating from ADR-S094 AD-5; fiscal
+order"). The fiscal provider is `SalesSettings.fiscalProvider` (organization), deviating from ADR-S094 AD-5 (approved by the owner 2026-11-29); fiscal
 reconcile needs `sales:invoice:create`. `GET /sales/orders/payment-modes` stays (`sales:order:read` or
 `partner:read`). The report-center channel `cash` / alias `branch_cash` and the Branch Cash Sales reports are gone;
 `showroomTaxPoint` is dropped. `CashSaleRetiredIT`.
