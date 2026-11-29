@@ -1048,7 +1048,12 @@ export function useCreateOrder() {
       orderType?: 'dine_in' | 'takeaway' | 'delivery';
       tableId?: string; partnerId?: string; waiterId?: string; branchId?: string;
       cashSessionId?: string; guestCount?: number; notes?: string; lines?: OrderLineBody[];
-    }) => (await api.post<Order>('/pos/orders', { ...draftPricing(useCartStore.getState()), ...body })).data,
+    }) => {
+      // POS remediation W6: the create carries an Idempotency-Key that is kept (per payload) until a definitive
+      // answer, so a create whose response was lost is resent under the same key and the server returns the order it
+      // already made instead of opening a second one.
+      return idempotentPost<Order>('/pos/orders', { ...draftPricing(useCartStore.getState()), ...body });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-tables'] });
       qc.invalidateQueries({ queryKey: ['pos-orders'] });

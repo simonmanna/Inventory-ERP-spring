@@ -66,7 +66,9 @@ The gaps are in three areas:
 ### P3
 
 - **Loyalty and customer-tab routes** take no lock and post no GL. This matches Nest; changing it is a deviation (W7).
-- **No restaurant demo seed** (W6).
+- **No restaurant demo seed** (W6). **Fixed** in W6: `tools/demo-data/restaurant/` (not run against any environment).
+- **Order create was not retry-safe** (found in W6): a create whose response was lost opened a second order. **Fixed** in W6
+  (optional `Idempotency-Key` on `POST /pos/orders`, still 201).
 - **POS fiscalisation is not implemented.** Deferred by the owner (W7).
 
 ### Rejected finding

@@ -512,6 +512,33 @@ No migration. Additive fields only; older clients ignore them.
    commit); there is no end-to-end IT because no stepped handler can be made to fail after its first commit without a
    test-only fault hook — recorded as a gap. Branch isolation of relays and print jobs was proven in W2 (C3).
 
+### Restaurant readiness W6 (2026-11-29, branch `phase/R-pos-w6-pilot`)
+
+No migration.
+
+1. **Order create is retry-safe.** `POST /pos/orders` accepts an optional `Idempotency-Key`. The same key and body replay
+   the first order, so a create whose response was lost no longer opens a second open order. The status stays 201 and
+   the key stays optional (Android and older web builds send none). `@Idempotent` is not used because it rewrites the
+   status to 200. The web walk-in create sends the key through `idempotentPost`, which keeps it per payload until a
+   definitive answer.
+2. **Resilience ITs** (`PosResilienceW6IT`):
+   - create retry
+   - two waiters saving one table (one wins, no mixed lines)
+   - split racing the tab settle (never both, never over-collected)
+   - kitchen printer down at dispatch (KOT queued and visible, sale still settles)
+   - API dying mid-send (job becomes `uncertain`, never auto-resent)
+   - disabled station (the ticket still reaches a board)
+
+   Two-cashier settle, same-key settle, KDS double transition and merge deadlock were proven in W1
+   (`PosW1CorrectnessIT`).
+3. **Web unit tests:** tender and change math (extracted to `pages/pos/tender-math.ts`, behaviour unchanged), and the cart
+   idempotency key (stable during a sale, rotates after clear, frozen while a payment is pending). 409 recovery
+   (`capabilities.test.ts`) and the print-failure wording (`print-jobs-api.test.ts`) are covered by W2 and W4.
+4. **Restaurant demo seed:** `tools/demo-data/restaurant/run.py` (API only, localhost only, `--confirm DEMO`,
+   re-runnable). Not run against any environment.
+5. **Pilot runbook:** `docs/runbooks/pos-restaurant-pilot.md`, with drills per deployment mode, reconciliation and
+   go/no-go.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

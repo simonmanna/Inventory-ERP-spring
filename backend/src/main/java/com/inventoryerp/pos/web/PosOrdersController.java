@@ -1,6 +1,7 @@
 package com.inventoryerp.pos.web;
 
 import com.inventoryerp.kernel.idempotency.Idempotent;
+import com.inventoryerp.kernel.idempotency.IdempotencyService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.pos.application.PosInvoiceService;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -37,10 +39,12 @@ public class PosOrdersController {
 
     private final PosOrdersService orders;
     private final PosInvoiceService billing;
+    private final IdempotencyService idempotency;
 
-    public PosOrdersController(PosOrdersService orders, PosInvoiceService billing) {
+    public PosOrdersController(PosOrdersService orders, PosInvoiceService billing, IdempotencyService idempotency) {
         this.orders = orders;
         this.billing = billing;
+        this.idempotency = idempotency;
     }
 
     @GetMapping
@@ -86,7 +90,20 @@ public class PosOrdersController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.POS__CHECKOUT)
-    public Map<String, Object> create(@Valid @RequestBody CreateOrderRequest dto) {
+    public Object create(@Valid @RequestBody CreateOrderRequest dto,
+            @RequestHeader(value = "Idempotency-Key", required = false) String keyHeader) {
+        String key = IdempotencyService.readKey(keyHeader);
+        if (key == null) {
+            return createAndSend(dto);
+        }
+        // POS remediation W6: a create retried after its response was lost (same key, same body) returns the first
+        // order instead of opening a second one. The key stays optional and the status stays 201 (Android and older
+        // web builds send none); @Idempotent is not used because it rewrites the status to 200.
+        return idempotency.executeWithKey("pos-order-create:" + key, idempotency.hashPayload(dto), "POST", "/pos/orders",
+                null, () -> new IdempotencyService.Result(false, 201, createAndSend(dto))).body();
+    }
+
+    private Map<String, Object> createAndSend(CreateOrderRequest dto) {
         Map<String, Object> order = orders.createOrder(PosDtos.data(dto));
         orders.autoSendRoutedLines((String) order.get("id"));
         return order;
