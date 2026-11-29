@@ -438,6 +438,18 @@ branch scope.
     and the documents that differ.
   - New views `reporting.sales_orders`, `reporting.sales_register` and `bi.sales_orders`; `channel` and
     `functionalSubtotal` added to `bi.sales_lines`; BI datasets `sales-orders` and `sales-register`.
+- **Revenue of goods delivered but not invoiced is accrued at a period end** (ADR-S094 C7b, V740; AD-3 = period-end
+  accrual, owner instruction 2026-11-28). Details in ADR-S094 §3.8.
+  - New routes `GET /sales/unbilled-accruals`, `GET /sales/unbilled-accruals/preview?periodEnd=`,
+    `GET /sales/unbilled-accruals/:id` (`report:accounting`), `POST /sales/unbilled-accruals`
+    (`journal_entry:post`) and `POST /sales/unbilled-accruals/:id/cancel` (`journal_entry:reverse`). Both commands
+    need an Idempotency-Key.
+  - Per sale line, A = max(D − R − W − N, 0) as of the end of the period-end day, valued at the net unit price and
+    the sale's rate. Dr `unbilled_receivable` / Cr the invoice's revenue account, no VAT, dated the period end; the
+    mirror entry is dated the next day. One posted accrual per organization and day; cancelling reverses both.
+  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice.
+    Refused while the revenue policy is `at_ownership_transfer` (cannot be switched on today).
+  - No automatic month-end job: the accountant posts it from Sales → Reporting → Unbilled Revenue Accruals.
 - **Revenue invoiced before the goods leave is deferred** (ADR-S094 C2b, V734; AD-2 = contract liability, AD-16 =
   release at dispatch, approved 2026-11-28).
   - A posted invoice that bills more than has been dispatched moves the revenue of the difference to the contract

@@ -36,6 +36,7 @@ const CashSalesPage = lazy(() => import('./cash-sales/CashSalesPage').then((m) =
 const CashSalePage = lazy(() => import('./cash-sales/CashSalePage').then((m) => ({ default: m.CashSalePage })));
 const SalesReportsHubPage = lazy(() => import('./reports/SalesReportsHubPage').then((m) => ({ default: m.SalesReportsHubPage })));
 const SalesReportPage = lazy(() => import('./reports/SalesReportPage').then((m) => ({ default: m.SalesReportPage })));
+const UnbilledAccrualsPage = lazy(() => import('./UnbilledAccrualsPage').then((m) => ({ default: m.UnbilledAccrualsPage })));
 const BranchProfilesPage = lazy(() => import('./cash-sales/BranchProfilesPage').then((m) => ({ default: m.BranchProfilesPage })));
 
 const P = PERMISSIONS.sales;
@@ -65,6 +66,7 @@ export const salesRoutes = (
     <Route path="/sales/collections" element={<RequirePermission permission={P.collectionsRead}><CollectionsPage /></RequirePermission>} />
     <Route path="/sales/reports" element={<RequirePermission permission={P.reportRead}><SalesReportsHubPage /></RequirePermission>} />
     <Route path="/sales/reports/:page" element={<RequirePermission permission={P.reportRead}><SalesReportPage /></RequirePermission>} />
+    <Route path="/sales/unbilled-accruals" element={<RequirePermission permission={PERMISSIONS.report.accounting}><UnbilledAccrualsPage /></RequirePermission>} />
     <Route path="/sales/analytics" element={<RequirePermission permission={P.reportRead}><AnalyticsPage /></RequirePermission>} />
     <Route path="/sales/presentation" element={<RequirePermission permission={P.reportRead}><PresentationPage /></RequirePermission>} />
     <Route path="/sales/portal-access" element={<RequirePermission permission={P.portalManage}><PortalAccessPage /></RequirePermission>} />
