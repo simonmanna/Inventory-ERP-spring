@@ -62,11 +62,13 @@ public class CustomerDepositService {
     private final ObjectProvider<DepositReceiptBranding> branding;
     private final CurrencyService currency;
     private final DocumentFxRates fxRates;
+    private final DepositApprovalGate approvals;
 
     public CustomerDepositService(JdbcClient jdbc, PostingService posting, PaymentService payments,
             AccountResolverService accounts, AccountDeterminationService determination, SequenceService sequence,
             AuditService audit, WorkflowService workflow, ObjectProvider<DepositReceiptBranding> branding,
-            CurrencyService currency, DocumentFxRates fxRates) {
+            CurrencyService currency, DocumentFxRates fxRates, DepositApprovalGate approvals) {
+        this.approvals = approvals;
         this.currency = currency;
         this.fxRates = fxRates;
         this.workflow = workflow;
@@ -401,6 +403,10 @@ public class CustomerDepositService {
         boolean foreign = !cur.equals(fxRates.base());
         TenderAccount.Resolved tender = TenderAccount.resolve(jdbc, determination, org(), m, accountId, null,
                 foreign ? cur : null);
+        // Owner request 2026-11-29: the deposit_refund approval gate (inactive without a workflow), once the refund is
+        // known to be valid, so an invalid refund never opens a request.
+        String approvalId = approvals.requireRefundApproval(depositId, (String) d.get("number"),
+                (String) d.get("partnerId"), r6(amount.multiply(SqlRows.dec(d, "exchangeRate"))), m);
         String key = "customer_deposit_refund:" + depositId + ":" + UUID.randomUUID();
         String label = "Refund " + d.get("number");
         List<Line> lines;
@@ -415,6 +421,7 @@ public class CustomerDepositService {
         jdbc.sql("INSERT INTO \"DepositApplication\" (id, \"organizationId\", \"depositId\", \"documentId\", \"paymentId\","
                 + " amount, kind, \"createdById\") VALUES (?, ?, ?, ?, ?, ?, 'refund', ?)").params(UUID.randomUUID()
                         .toString(), org(), depositId, depositId, entry.get("id"), amount, TenantContext.userId()).update();
+        approvals.consume(approvalId, "customer_deposit_refund:" + entry.get("id"));
         settle(depositId, BigDecimal.ZERO, amount);
         audit.record(AuditInput.of("CustomerDeposit", depositId, "update", null, Obj.of("refunded", amount, "reason",
                 reason)));
@@ -487,6 +494,8 @@ public class CustomerDepositService {
                 || SqlRows.dec(d, "refundedAmount").signum() > 0 || !"receipt".equals(d.get("source"))) {
             throw ApiException.badRequest("Only an unused deposit receipt can be voided");
         }
+        approvals.requireVoidApproval(depositId, (String) d.get("number"), r6(SqlRows.dec(d, "amount").multiply(SqlRows
+                .dec(d, "exchangeRate"))), (String) d.get("createdById"));
         posting.reverse((String) d.get("journalEntryId"), Instant.now(), "Void deposit " + d.get("number") + (reason == null
                 ? "" : ": " + reason));
         jdbc.sql("UPDATE \"CustomerDeposit\" SET status = 'void', notes = ?, \"updatedAt\" = " + NOW + " WHERE id = ?")

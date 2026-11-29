@@ -120,7 +120,7 @@ Amounts: `C` = issue cost (AVCO/FIFO from inventory), `N` = net sales value, `T`
 | P7 | Revenue at ownership transfer, not yet invoiced (policies B/D/E) | SalesFulfilmentDecision | billable decided | `unbilled_receivable` (N) | `sales_revenue` (N) | reversed by P8a | unbilled subledger = `unbilled_receivable` |
 | P8 | Invoice posted (regular) | Document sales_invoice from SO | invoice post (`stockIssuedBy=delivery` → no stock issue) | `accounts_receivable` (N+T+F) | `sales_revenue` (N), output VAT (T), `freight_income` (F) | credit note P12 | AR subledger; `gross invoiced − credited ≤ billable` |
 | P8a | Invoice posted where P7 accrued | same | invoice post | `accounts_receivable` (N+T) | `unbilled_receivable` (N), output VAT (T) | credit note | unbilled cleared per SO line |
-| P9 | Deposit applied to regular invoice | DepositApplication | apply | `customer_deposit` | `accounts_receivable` | unapply (reverse entry) | deposit + AR subledgers |
+| P9 | Deposit applied to regular invoice | DepositApplication | apply | `customer_deposit` | `accounts_receivable` | unapply (reverse entry); cancelling the invoice unapplies it automatically (2026-11-29) | deposit + AR subledgers |
 | P10 | Deposit refunded | Payment (refund) | refund posted | `customer_deposit` | bank | void | deposit subledger |
 | P11 | Customer payment | Payment + PaymentAllocation | receipt | bank/cash/MoMo | `accounts_receivable` | void | AR subledger |
 | P12 | Credit note (price / quantity / return) | Document credit_note linked to invoice + SO line | post | `sales_revenue` or `sales_returns` (N), output VAT (T) | `accounts_receivable` (N+T) | — (new invoice if wrong) | credited qty ≤ gross invoiced |

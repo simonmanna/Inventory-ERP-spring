@@ -870,6 +870,9 @@ public class InvoiceService {
             reversals.assertSeparated("Document", id, java.util.Arrays.asList((String) doc.get("createdBy"),
                     (String) doc.get("postedBy")));
         }
+        // Owner request 2026-11-29: customer deposits applied to the invoice go back to their deposits (the application
+        // payment is voided, the amount re-opens on the deposit) instead of blocking the cancel.
+        List<Map<String, Object>> released = releaseDepositApplications(id, (String) doc.get("documentNumber"), reason);
         // Lock before reading what is settled against it: a payment allocation or credit note locks the invoice too.
         jdbc.sql("SELECT id FROM \"Document\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
                 .query().listOfRows();
@@ -883,7 +886,7 @@ public class InvoiceService {
         }
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("sales_invoice",
                 id, (String) doc.get("documentNumber"), (String) doc.get("partnerId"), reason, "Document",
-                List.of("invoice"), List.of(), List.of()));
+                List.of("invoice"), List.of(), released));
         publish("invoice.cancelled", doc);
         Map<String, Object> out = builder.document(id);
         withReversal(out, id);
@@ -919,6 +922,35 @@ public class InvoiceService {
     }
 
     /** Payments (deposit applications included) and posted debit notes block a cancel; each is named with its action. */
+    /**
+     * Reverse every live deposit application on invoice {@code id} through its deposit
+     * ({@link CustomerDepositService#reverseApplication}): the application payment is voided (Dr AR / Cr customer
+     * deposits), the invoice's residual restored and the amount made available on the deposit again. The deposits are
+     * locked first, in id order, before the invoice row, the order a deposit application takes them, so a concurrent
+     * apply cannot deadlock with the cancel. Returns the released applications for the reversal record.
+     */
+    private List<Map<String, Object>> releaseDepositApplications(String id, String number, String reason) {
+        List<Map<String, Object>> apps = SqlRows.list(jdbc.sql("SELECT a.\"depositId\", a.\"paymentId\", a.amount,"
+                + " d.number AS \"depositNumber\" FROM \"DepositApplication\" a JOIN \"CustomerDeposit\" d ON d.id ="
+                + " a.\"depositId\" WHERE a.\"organizationId\" = ? AND a.\"documentId\" = ? AND a.kind = 'application'"
+                + " AND a.\"reversedAt\" IS NULL ORDER BY a.\"depositId\", a.\"createdAt\"").params(org(), id));
+        if (apps.isEmpty()) {
+            return List.of();
+        }
+        jdbc.sql("SELECT id FROM \"CustomerDeposit\" WHERE \"organizationId\" = ? AND id = ANY(?::text[]) ORDER BY id"
+                + " FOR UPDATE").params(org(), apps.stream().map(a -> (String) a.get("depositId")).distinct()
+                        .toArray(String[]::new)).query().listOfRows();
+        List<Map<String, Object>> released = new ArrayList<>();
+        for (Map<String, Object> a : apps) {
+            deposits.getObject().reverseApplication((String) a.get("depositId"), (String) a.get("paymentId"),
+                    "Invoice " + number + " cancelled: " + reason);
+            released.add(Obj.of("kind", "deposit_application", "depositId", a.get("depositId"), "depositNumber",
+                    a.get("depositNumber"), "paymentId", a.get("paymentId"), "amount", JsNumbers.dec(SqlRows.dec(a,
+                            "amount"))));
+        }
+        return released;
+    }
+
     private void assertNothingSettled(String id, String number) {
         List<Map<String, Object>> paid = reversals.appliedPayments(id);
         BigDecimal amountPaid = jdbc.sql("SELECT \"amountPaid\" FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(id, org())
@@ -927,8 +959,7 @@ public class InvoiceService {
         List<String> problems = new ArrayList<>();
         if (!paid.isEmpty()) {
             problems.add("payments applied: " + com.inventoryerp.accounting.application.DocumentReversalService
-                    .describePayments(paid) + " (void each payment first; a deposit application is reversed from its"
-                    + " customer deposit)");
+                    .describePayments(paid) + " (void each payment first)");
         } else if (amountPaid != null && amountPaid.signum() > 0) {
             problems.add(JsNumbers.dec(amountPaid) + " is recorded as paid (unallocate it first)");
         }

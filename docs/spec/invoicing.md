@@ -79,6 +79,37 @@ Improvement beyond Nest parity, web plus one DMS record type; no route, posting 
   a failed upload leaves the payment booked and points to the payment page. The receipt page
   (`/payments/:id`) has an attachments card and shows the tender account. POS invoices file proof on the invoice.
 
+### Customer deposits: receipt details, approval gates, release on invoice cancel (owner request, 2026-11-29)
+
+Improvement beyond Nest parity. There is no new route or migration, and the P2, P9 and P10 postings do not change.
+
+- **Receipt details.** "Record advance" (`/sales/deposits`) and the sales order's "Record deposit" now offer:
+  - **Reference** (the order dialog had no reference field before);
+  - an optional **Received into** account for a functional-currency deposit, filtered the same way as Register
+    Payment (`tenderAccountsFor`). A foreign deposit already picks its account. With no choice, the method's
+    account mapping applies;
+  - **proof files**. `customer_deposit` is a DMS record type: reading needs `payment:read`, filing needs
+    `sales:deposit:record`, plus the DMS document rights. The deposit detail shows the account and an attachments
+    card, and `/sales/deposits?deposit=<id>` opens a deposit.
+- **Approval gates `deposit_refund` and `deposit_void`** (`DepositApprovalGate`). Neither is active until the tenant
+  configures a workflow for the type, so organizations without one behave as before.
+  - **Refund:** checked once the refund is valid. The first call opens a request and is refused with 403 "Deposit
+    refund requires approval. Request ID: …". The approval covers **one** refund of up to the approved functional
+    amount, and the refund consumes it in its own transaction (the supplier-payment H6 pattern).
+  - **Void:** uses the `DocumentReversalService.requireApproval` pattern ("Reversing deposit DEP-x requires
+    approval …"). The `document_reversal` separation-of-duties pair keeps the user who recorded the deposit from
+    voiding it.
+  - The web shows such a refusal as "Sent for approval".
+- **Invoice cancel releases deposit applications.** This replaces the rule from the 2026-11-17 document-reversal
+  decision that refused the cancel while a deposit was applied.
+  - `POST /invoices/:id/cancel` reverses every live deposit application on the invoice through
+    `CustomerDepositService.reverseApplication`: the application payment is voided (Dr AR / Cr customer deposits)
+    and the amount is available on the deposit again.
+  - This happens in the cancel transaction, after the `invoice_cancel` approval and the separation-of-duties check.
+    The deposits are locked before the invoice, in id order.
+  - The `DocumentReversal` row lists each release in `unwound` (`kind: deposit_application`).
+  - Real payments and posted debit notes still block the cancel. That refusal rolls the releases back too.
+
 ### Cash-sale invoices retired (ADR-S095, 2026-11-29, V741)
 
 Source type / kind `cash_sale` is gone (invoices, deposits, gate passes, stock and journal labels): no invoice is
