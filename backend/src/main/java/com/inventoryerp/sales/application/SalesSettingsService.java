@@ -6,7 +6,9 @@ import static com.inventoryerp.sales.application.SalesDb.org;
 import static com.inventoryerp.sales.application.SalesDb.str;
 import static com.inventoryerp.sales.application.SalesDb.user;
 
+import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.PosPaymentMethodService;
+import com.inventoryerp.accounting.application.TenderAccount;
 import com.inventoryerp.inventory.application.VirtualLocationService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
@@ -50,14 +52,17 @@ public class SalesSettingsService {
     private final VirtualLocationService locations;
     private final SaleFiscalService fiscal;
     private final PosPaymentMethodService paymentMethods;
+    private final AccountDeterminationService determination;
 
     /** Payment modes a customer can be set to pay by (cash, mobile money, bank, card). */
     static final Set<String> PAYMENT_KINDS = Set.of("cash", "mobile_money", "bank", "card");
 
     public SalesSettingsService(SalesDb db, AuditService audit, VirtualLocationService locations,
-            SaleFiscalService fiscal, PosPaymentMethodService paymentMethods) {
+            SaleFiscalService fiscal, PosPaymentMethodService paymentMethods,
+            AccountDeterminationService determination) {
         this.fiscal = fiscal;
         this.paymentMethods = paymentMethods;
+        this.determination = determination;
         this.db = db;
         this.audit = audit;
         this.locations = locations;
@@ -66,7 +71,28 @@ public class SalesSettingsService {
     /** The organization's active cash, mobile-money, bank and card payment modes (customer payment-method choices). */
     public List<Map<String, Object>> paymentModes() {
         return paymentMethods.terminalPaymentMethods().stream().filter(m -> PAYMENT_KINDS.contains(m.kind()))
+                .filter(m -> m.accountId() == null || tenderAccountUsable(m.kind(), m.accountId()))
                 .map(PosPaymentMethodService.View::toMap).toList();
+    }
+
+    /**
+     * A mode's receiving account can take a receipt: active, postable, a current asset, and accepted by the shared
+     * tender resolver for its kind (the check the cash-sale tender list applied before ADR-S095).
+     */
+    private boolean tenderAccountUsable(String kind, String accountId) {
+        Map<String, Object> a = db.row("SELECT a.\"isActive\", a.\"isPostable\", a.\"deletedAt\","
+                + " COALESCE(a.\"reportSection\"::text, c.\"reportSection\"::text) AS section FROM \"Account\" a LEFT JOIN"
+                + " \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.id = ? AND a.\"organizationId\" = ?", accountId, org());
+        if (a == null || a.get("deletedAt") != null || !Boolean.TRUE.equals(a.get("isActive"))
+                || Boolean.FALSE.equals(a.get("isPostable")) || !"current_assets".equals(String.valueOf(a.get("section")))) {
+            return false;
+        }
+        try {
+            TenderAccount.resolve(db.jdbc(), determination, org(), kind, accountId, null);
+            return true;
+        } catch (ApiException e) {
+            return false;
+        }
     }
 
     /** Settings of the current organization (created with defaults on first read). */
