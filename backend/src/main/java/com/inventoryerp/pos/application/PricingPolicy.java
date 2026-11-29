@@ -94,7 +94,7 @@ public class PricingPolicy {
             allocated = allocated.add(extra);
             Map<String, Object> l = new LinkedHashMap<>(lines.get(i));
             l.put("discountType", "fixed_amount");
-            l.put("discountAmount", a[1].add(extra).doubleValue());
+            l.put("discountAmount", a[1].add(extra));
             l.put("discountPercent", 0);
             out.add(l);
         }

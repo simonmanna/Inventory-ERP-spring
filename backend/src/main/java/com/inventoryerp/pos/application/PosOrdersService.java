@@ -58,6 +58,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PosOrdersService {
 
     private static final Logger log = LoggerFactory.getLogger(PosOrdersService.class);
+    /** Tolerance of a void quantity against the line (was {@code 0.000001} on doubles). */
+    private static final BigDecimal QTY_EPSILON = new BigDecimal("0.000001");
 
     private final PosDb db;
     private final JdbcClient jdbc;
@@ -335,7 +337,7 @@ public class PosOrdersService {
             TableStatus.recompute(jdbc, orgId, tableId);
             Map<String, Object> fresh = reload(id);
             BusinessOutcome.record(jdbc, Obj.of("orderId", id, "orderNumber", orderNumber), false);
-            events.publish(DomainEvents.POS_ORDER_CREATED, Obj.of("organizationId", orgId, "orderId", id,
+            events.publishOnCommit(DomainEvents.POS_ORDER_CREATED, Obj.of("organizationId", orgId, "orderId", id,
                     "orderNumber", orderNumber, "tableId", tableId));
             audit.recordInTx(AuditInput.of("Order", id, "create", null, Obj.of("orderNumber", orderNumber,
                     "tableId", tableId, "lineCount", resolved.size())));
@@ -364,7 +366,7 @@ public class PosOrdersService {
             }
             TableStatus.recompute(jdbc, orgId, tableId);
             Map<String, Object> fresh = reload(id);
-            events.publish(DomainEvents.POS_ORDER_CREATED, Obj.of("organizationId", orgId, "orderId", id,
+            events.publishOnCommit(DomainEvents.POS_ORDER_CREATED, Obj.of("organizationId", orgId, "orderId", id,
                     "orderNumber", orderNumber, "tableId", tableId));
             return fresh;
         });
@@ -399,7 +401,7 @@ public class PosOrdersService {
             }
             TableStatus.recompute(jdbc, orgId, (String) order.get("tableId"));
             Map<String, Object> fresh = reload(orderId);
-            events.publish(DomainEvents.POS_ORDER_UPDATED, Obj.of("organizationId", orgId, "orderId", orderId,
+            events.publishOnCommit(DomainEvents.POS_ORDER_UPDATED, Obj.of("organizationId", orgId, "orderId", orderId,
                     "version", fresh.get("version")));
             return fresh;
         });
@@ -440,7 +442,7 @@ public class PosOrdersService {
             TableStatus.recompute(jdbc, orgId, (String) order.get("tableId"));
             return reload(orderId);
         });
-        events.publish(DomainEvents.POS_ORDER_UPDATED, Obj.of("organizationId", orgId, "orderId", orderId,
+        events.publishOnCommit(DomainEvents.POS_ORDER_UPDATED, Obj.of("organizationId", orgId, "orderId", orderId,
                 "version", result.get("version")));
         if (Boolean.TRUE.equals(dto.get("sendToKitchen"))) {
             try {
@@ -458,7 +460,6 @@ public class PosOrdersService {
     public Map<String, Object> cancelOrder(String orderId, String reason, Object expectedVersion, String overrideById,
             String overridePin) {
         String orgId = org();
-        List<OrderMutationPolicy.FiredLine>[] wasted = new List[] {List.of()};
         Map<String, Object> cancelled = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             if (order.get("invoiceId") != null) {
@@ -478,7 +479,7 @@ public class PosOrdersService {
             jdbc.sql("UPDATE \"PosTableOrder\" SET \"closedAt\" = " + NOW + ", \"updatedAt\" = " + NOW
                     + " WHERE \"orderId\" = ? AND \"closedAt\" IS NULL AND \"organizationId\" = ?").params(orderId, orgId).update();
             TableStatus.recompute(jdbc, orgId, (String) order.get("tableId"));
-            events.publish(DomainEvents.POS_ORDER_CANCELLED, Obj.of("organizationId", orgId, "orderId", orderId,
+            events.publishOnCommit(DomainEvents.POS_ORDER_CANCELLED, Obj.of("organizationId", orgId, "orderId", orderId,
                     "reason", reason));
             List<Map<String, Object>> fired = new ArrayList<>();
             for (OrderMutationPolicy.FiredLine f : firedLost) {
@@ -487,16 +488,16 @@ public class PosOrdersService {
             }
             audit.recordInTx(AuditInput.of("Order", orderId, "cancel", null, Obj.of("reason", reason,
                     "approvedById", overrideById, "firedItems", fired)));
-            wasted[0] = firedLost;
+            // W1 / C2: fired food is wasted inside the cancel's transaction (savepoint per line), not after it.
+            if (!firedLost.isEmpty()) {
+                List<KitchenWaste.Line> lines = new ArrayList<>();
+                for (OrderMutationPolicy.FiredLine f : firedLost) {
+                    lines.add(new KitchenWaste.Line(f.id(), Math.min(f.quantity(), f.kitchenPrintedQty())));
+                }
+                kitchenWaste.record(orgId, orderId, lines, reason == null ? "Order cancelled" : reason, overrideById);
+            }
             return updated;
         });
-        if (!wasted[0].isEmpty()) {
-            List<KitchenWaste.Line> lines = new ArrayList<>();
-            for (OrderMutationPolicy.FiredLine f : wasted[0]) {
-                lines.add(new KitchenWaste.Line(f.id(), Math.min(f.quantity(), f.kitchenPrintedQty())));
-            }
-            kitchenWaste.record(orgId, orderId, lines, reason == null ? "Order cancelled" : reason, overrideById);
-        }
         return cancelled;
     }
 
@@ -519,60 +520,69 @@ public class PosOrdersService {
             if (Boolean.TRUE.equals(row.get("cancelled"))) {
                 throw ApiException.conflict("That item has already been voided");
             }
-            double current = num(row.get("quantity"));
-            double asked = dto.get("quantity") == null ? current : num(dto.get("quantity"));
-            if (current > 0 && (!Double.isFinite(asked) || asked <= 0 || asked > current + 0.000001)) {
-                throw ApiException.badRequest("Void quantity must be between 0 and " + JsFormat.str(current));
+            // W1 (POS readiness audit): quantities as exact decimals (were doubles), same tolerance as before.
+            BigDecimal current = PosSql.dec(row.get("quantity"));
+            Object askedIn = dto.get("quantity");
+            if (askedIn != null && !Double.isFinite(num(askedIn))) {
+                throw ApiException.badRequest("Void quantity must be between 0 and " + JsFormat.str(current.doubleValue()));
             }
-            boolean whole = current <= 0 || asked >= current - 0.000001;
-            double firedQty = num(row.get("kitchenPrintedQty"));
-            if (firedQty > 0) {
+            BigDecimal asked = askedIn == null ? current : PosSql.dec(askedIn);
+            if (current.signum() > 0 && (asked.signum() <= 0 || asked.compareTo(current.add(QTY_EPSILON)) > 0)) {
+                throw ApiException.badRequest("Void quantity must be between 0 and " + JsFormat.str(current.doubleValue()));
+            }
+            boolean whole = current.signum() <= 0 || asked.compareTo(current.subtract(QTY_EPSILON)) >= 0;
+            BigDecimal firedQty = PosSql.dec(row.get("kitchenPrintedQty"));
+            if (firedQty.signum() > 0) {
                 if (!PosSql.truthy(overrideById)) {
                     throw ApiException.forbidden(
                             "This item was already sent to the kitchen — a manager approval and PIN are required to void it");
                 }
                 overrides.verifyOperationApproval(overrideById, (String) dto.get("overridePin"), "void");
             }
-            double remaining = current - asked;
+            BigDecimal remaining = current.subtract(asked);
             if (whole) {
                 db.update(OrderItem.class, Obj.of("cancelled", true, "cancelledAt", PosDb.raw(NOW), "cancelReason", reason,
-                        "voidedBy", user(), "voidApprovedBy", overrideById, "voidedQty", PosSql.decOf(current)),
+                        "voidedBy", user(), "voidApprovedBy", overrideById, "voidedQty", current),
                         "id = ?", row.get("id"));
             } else {
-                db.update(OrderItem.class, Obj.of("quantity", PosSql.decOf(remaining),
-                        "kitchenPrintedQty", row.get("kitchenPrintedQty") == null ? null
-                                : PosSql.decOf(Math.min(firedQty, remaining)),
-                        "kotPrintedQty", PosSql.decOf(Math.min(num(row.get("kotPrintedQty")), remaining)),
-                        "voidedQty", PosSql.decOf(num(row.get("voidedQty")) + asked), "cancelReason", reason,
+                db.update(OrderItem.class, Obj.of("quantity", remaining,
+                        "kitchenPrintedQty", row.get("kitchenPrintedQty") == null ? null : firedQty.min(remaining),
+                        "kotPrintedQty", PosSql.dec(row.get("kotPrintedQty")).min(remaining),
+                        "voidedQty", PosSql.dec(row.get("voidedQty")).add(asked), "cancelReason", reason,
                         "voidedBy", user(), "voidApprovedBy", overrideById), "id = ?", row.get("id"));
             }
             recomputeOrderTotals(orderId, Map.of());
             // R4: a line the order's job already issued gets the voided share back (original cost, lot, serial); the
             // fired part then goes to kitchen waste once, below.
-            orderStock.onItemVoided(orderId, (String) row.get("id"), PosSql.decOf(asked), PosSql.decOf(current));
+            orderStock.onItemVoided(orderId, (String) row.get("id"), asked, current);
+            // W1 / C2: the fired part is wasted in this transaction (each line under its own savepoint), so a crash can
+            // no longer commit the void and lose the waste. Nest wasted after the void, un-awaited.
+            if (firedQty.signum() > 0) {
+                kitchenWaste.record(orgId, orderId, List.of(new KitchenWaste.Line((String) row.get("id"),
+                        asked.min(firedQty).doubleValue())), reason, overrideById);
+            }
             TableStatus.recompute(jdbc, orgId, (String) order.get("tableId"));
             audit.recordInTx(AuditInput.of("OrderItem", (String) row.get("id"), "cancel", null, Obj.of("kind", "item_void",
                     "orderId", orderId, "orderNumber", order.get("orderNumber"), "description", row.get("description"),
                     "voidedQuantity", PosSql.js(asked), "remainingQuantity", whole ? 0 : PosSql.js(remaining),
-                    "whole", whole, "reason", reason, "approvedById", overrideById, "hadBeenFired", firedQty > 0,
+                    "whole", whole, "reason", reason, "approvedById", overrideById, "hadBeenFired", firedQty.signum() > 0,
                     "firedQuantity", PosSql.js(firedQty), "unitPrice", PosSql.jsString(row.get("unitPrice")))));
             return new Object[] {row, asked, whole, firedQty};
         });
         @SuppressWarnings("unchecked")
         Map<String, Object> row = (Map<String, Object>) outcome[0];
-        double asked = (double) outcome[1];
+        BigDecimal asked = (BigDecimal) outcome[1];
         boolean whole = (boolean) outcome[2];
-        double firedQty = (double) outcome[3];
-        if (firedQty > 0) {
-            kitchenWaste.record(orgId, orderId, List.of(new KitchenWaste.Line((String) row.get("id"),
-                    Math.min(asked, firedQty))), reason, overrideById);
+        BigDecimal firedQty = (BigDecimal) outcome[3];
+        if (firedQty.signum() > 0) {
             try {
-                kds.cancelOrderItemTickets(orderId, (String) row.get("id"), whole ? null : asked, "Voided: " + reason);
+                kds.cancelOrderItemTickets(orderId, (String) row.get("id"), whole ? null : asked.doubleValue(),
+                        "Voided: " + reason);
             } catch (RuntimeException e) {
                 log.warn("KDS cancel failed for voided item {}: {}", row.get("id"), e.getMessage());
             }
         }
-        events.publish(DomainEvents.POS_ORDER_ITEM_VOIDED, Obj.of("organizationId", orgId, "orderId", orderId,
+        events.publishOnCommit(DomainEvents.POS_ORDER_ITEM_VOIDED, Obj.of("organizationId", orgId, "orderId", orderId,
                 "orderItemId", row.get("id"), "description", row.get("description"), "quantity", PosSql.js(asked),
                 "whole", whole, "reason", reason, "approvedById", overrideById));
         return getOrder(orderId);
@@ -580,13 +590,33 @@ public class PosOrdersService {
 
     /** Reopen a cancelled (un-billed) order. */
     public Map<String, Object> reopenOrder(String orderId) {
+        String orgId = org();
         return tx.execute(st -> {
+            // W1 (POS readiness audit): the one-open-tab rule holds for a reopen too. The table is locked before the
+            // order, as when an order is opened (table, then session), so a reopen and a new tab cannot deadlock.
+            String tableId = jdbc.sql("SELECT \"tableId\" FROM \"Order\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(orderId, orgId).query(String.class).optional().orElse(null);
+            if (tableId != null) {
+                jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                        .params(tableId, orgId).query().listOfRows();
+            }
             Map<String, Object> order = lockOrder(orderId);
             if (order.get("invoiceId") != null) {
                 throw ApiException.conflict("Billed orders cannot be reopened");
             }
             if (!"cancelled".equals(order.get("status"))) {
                 throw ApiException.badRequest("Only a cancelled order can be reopened");
+            }
+            if (!java.util.Objects.equals(tableId, order.get("tableId"))) {
+                throw ApiException.conflict("The order moved to another table; refresh and try again");
+            }
+            if (tableId != null) {
+                Map<String, Object> held = SqlRows.one(jdbc.sql("SELECT id, \"orderNumber\" FROM \"Order\" WHERE"
+                        + " \"organizationId\" = ? AND \"tableId\" = ? AND \"invoiceId\" IS NULL AND id <> ?"
+                        + " AND status::text IN " + TableStatus.HELD_SQL + " LIMIT 1").params(orgId, tableId, orderId));
+                if (held != null) {
+                    throw ApiException.conflict("Table already has an open order (" + held.get("orderNumber") + ")");
+                }
             }
             workflows.transition("order", orderId, "reopen", null, order);
             Map<String, Object> updated = db.update(Order.class, Obj.of("cancelledAt", null, "cancelReason", null,
@@ -641,8 +671,12 @@ public class PosOrdersService {
         }
         String orgId = org();
         return tx.execute(st -> {
-            Map<String, Object> target = lockOrder(targetOrderId);
-            Map<String, Object> source = lockOrder(sourceOrderId);
+            // W1 (POS readiness audit): lock both orders in id order, so opposite merges queue instead of deadlocking.
+            boolean targetFirst = targetOrderId.compareTo(sourceOrderId) < 0;
+            Map<String, Object> first = lockOrder(targetFirst ? targetOrderId : sourceOrderId);
+            Map<String, Object> second = lockOrder(targetFirst ? sourceOrderId : targetOrderId);
+            Map<String, Object> target = targetFirst ? first : second;
+            Map<String, Object> source = targetFirst ? second : first;
             assertEditable(target);
             assertEditable(source);
             List<Resolved> merged = new ArrayList<>();
@@ -676,6 +710,13 @@ public class PosOrdersService {
         Object[] result = tx.execute(st -> {
             jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(orderId, orgId)
                     .query().listOfRows();
+            // W1 (POS readiness audit): a cancelled (or merged-away) order never reaches the kitchen. Checked under the
+            // order lock; a billed order still fires (a counter checkout fires after its invoice). Nest did not check.
+            String status = jdbc.sql("SELECT status::text FROM \"Order\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(orderId, orgId).query(String.class).single();
+            if ("cancelled".equals(status)) {
+                throw ApiException.conflict("Order is cancelled");
+            }
             List<Map<String, Object>> items = itemsWithModifiers(orderId);
             List<Object[]> deltas = new ArrayList<>();
             for (Map<String, Object> it : items) {

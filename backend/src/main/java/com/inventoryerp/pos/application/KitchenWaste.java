@@ -3,6 +3,7 @@ package com.inventoryerp.pos.application;
 import com.inventoryerp.inventory.application.PosStockLocation;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockService;
+import com.inventoryerp.kernel.common.Savepoints;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.shared.web.EntityJson;
@@ -17,6 +18,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -45,6 +47,18 @@ public class KitchenWaste {
         // Its own transaction even if a caller ever runs it inside one: a failed line must never mark that rollback-only.
         this.lineTx = new TransactionTemplate(txm);
         this.lineTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /**
+     * One wasted line's moves, all or nothing. Inside the caller's transaction (a void or cancel, W1 / C2) they run under a
+     * savepoint, so the waste commits with the void and a failed line rolls back alone; otherwise in their own transaction.
+     */
+    private void runLine(Runnable body) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            Savepoints.runIsolated(jdbc, body);
+        } else {
+            lineTx.executeWithoutResult(st -> body.run());
+        }
     }
 
     public void record(String organizationId, String orderId, List<Line> lines, String reason, String approvedById) {
@@ -95,7 +109,7 @@ public class KitchenWaste {
             try {
                 // Post-parity (ADR-S072): one line's components post together in their own transaction (a recipe is
                 // all or nothing) and a failure is recorded as an InventoryException instead of only logged.
-                lineTx.executeWithoutResult(st -> {
+                runLine(() -> {
                     for (Object[] c : moves) {
                         StockMove mv = StockMove.of((String) c[0], location, (BigDecimal) c[1]);
                         mv.uomId = (String) c[2];

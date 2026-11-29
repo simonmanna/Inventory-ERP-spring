@@ -35,6 +35,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -56,14 +58,17 @@ public class PosKdsService {
     private final AuditService audit;
     private final SequenceService sequence;
     private final JsonMapper mapper;
+    private final TransactionTemplate tx;
     private final ScheduledExecutorService streamPool = Executors.newScheduledThreadPool(1, r -> {
         Thread t = new Thread(r, "kds-stream");
         t.setDaemon(true);
         return t;
     });
 
-    public PosKdsService(PosDb db, EventBus events, AuditService audit, SequenceService sequence, JsonMapper mapper) {
+    public PosKdsService(PosDb db, EventBus events, AuditService audit, SequenceService sequence, JsonMapper mapper,
+            PlatformTransactionManager txm) {
         this.db = db;
+        this.tx = new TransactionTemplate(txm);
         this.jdbc = db.jdbc();
         this.events = events;
         this.audit = audit;
@@ -130,7 +135,7 @@ public class PosKdsService {
         }
         if (!inTx) {
             for (String[] c : created) {
-                events.publish("pos.kds.ticket_created", Obj.of("organizationId", orgId, "ticketId", c[0], "station", c[1]));
+                events.publishOnCommit("pos.kds.ticket_created", Obj.of("organizationId", orgId, "ticketId", c[0], "station", c[1]));
             }
         }
         return created.stream().map(c -> c[0]).toList();
@@ -151,7 +156,7 @@ public class PosKdsService {
                     t.get("id"), orgId);
         }
         for (Map<String, Object> t : active) {
-            events.publish("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", t.get("id"),
+            events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", t.get("id"),
                     "station", t.get("station")));
         }
         audit.record(AuditInput.of("Order", orderId, "cancel", null, Obj.of("kind", "kds_cancel",
@@ -219,7 +224,7 @@ public class PosKdsService {
             }
             data.put("recallReason", reason);
             db.update(KitchenTicket.class, data, "id = ? AND \"organizationId\" = ?", ticket.get("id"), orgId);
-            events.publish("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", ticket.get("id"),
+            events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", ticket.get("id"),
                     "station", ticket.get("station")));
             touched++;
         }
@@ -378,7 +383,18 @@ public class PosKdsService {
             throw ApiException.badRequest("Cannot " + action + " a " + t.get("status") + " ticket");
         }
         data.put("status", nextStatus);
-        Map<String, Object> updated = db.update(KitchenTicket.class, data, "id = ? AND \"organizationId\" = ?", id, orgId);
+        // W1 (POS readiness audit): compare-and-set on the status read above, so two screens bumping the same ticket
+        // apply it once; the loser gets the same refusal as a sequential stale bump. Nest updated by id only.
+        String expected = String.valueOf(t.get("status"));
+        Map<String, Object> updated = tx.execute(st -> {
+            int changed = db.updateMany(KitchenTicket.class, data, "id = ? AND \"organizationId\" = ?"
+                    + " AND status = ?::\"KdsTicketStatus\"", id, orgId, expected);
+            if (changed == 0) {
+                throw ApiException.badRequest("Cannot " + action + " a " + find(id).get("status") + " ticket");
+            }
+            mirrorKitchenStatus(orgId, (String) t.get("orderId"));
+            return find(id);
+        });
         if (t.get("orderId") != null) {
             Map<String, Object> fact = Obj.of("organizationId", orgId, "orderId", t.get("orderId"), "strategy", "kitchen",
                     "documentType", "kitchen_ticket", "documentId", id, "station", t.get("station"));
@@ -386,11 +402,11 @@ public class PosKdsService {
                 fact.put("reason", reason);
             }
             if ("start".equals(action)) {
-                events.publish(DomainEvents.FULFILLMENT_STARTED, fact);
+                events.publishOnCommit(DomainEvents.FULFILLMENT_STARTED, fact);
             } else if ("ready".equals(nextStatus) || "served".equals(nextStatus)) {
                 Map<String, Object> f = new LinkedHashMap<>(fact);
                 f.put("kdsStatus", nextStatus);
-                events.publish(DomainEvents.FULFILLMENT_COMPLETED, f);
+                events.publishOnCommit(DomainEvents.FULFILLMENT_COMPLETED, f);
             }
         }
         Map<String, Object> nv = Obj.of("kdsAction", action, "status", nextStatus);
@@ -398,9 +414,27 @@ public class PosKdsService {
             nv.put("reason", reason);
         }
         audit.record(AuditInput.of("KitchenTicket", id, "update", null, nv));
-        events.publish("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", id, "action", action,
+        events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", id, "action", action,
                 "status", nextStatus));
         return serialize(updated);
+    }
+
+    /**
+     * W1: an order line's {@code kitchenStatus} follows its KDS tickets — the least advanced live ticket that carries
+     * the line wins (a second round still waiting holds the line at {@code sent}). Lines on no live ticket keep theirs.
+     */
+    void mirrorKitchenStatus(String orgId, String orderId) {
+        if (orderId == null) {
+            return;
+        }
+        jdbc.sql("UPDATE \"OrderItem\" oi SET \"kitchenStatus\" = (CASE r.rank WHEN 1 THEN 'sent' WHEN 2 THEN"
+                + " 'preparing' WHEN 3 THEN 'ready' ELSE 'served' END)::\"OrderItemKitchenStatus\", \"updatedAt\" = " + NOW
+                + " FROM (SELECT x->>'orderItemId' AS item, min(CASE kt.status::text WHEN 'new' THEN 1"
+                + " WHEN 'preparing' THEN 2 WHEN 'ready' THEN 3 ELSE 4 END) AS rank FROM \"KitchenTicket\" kt,"
+                + " jsonb_array_elements(kt.items) x WHERE kt.\"organizationId\" = ? AND kt.\"orderId\" = ?"
+                + " AND kt.status::text <> 'cancelled' AND x->>'orderItemId' IS NOT NULL GROUP BY 1) r"
+                + " WHERE oi.id = r.item AND oi.\"orderId\" = ? AND oi.\"organizationId\" = ?")
+                .params(orgId, orderId, orderId, orgId).update();
     }
 
     public Map<String, Object> bulkTransition(List<String> ids, String action, String reason) {
@@ -421,7 +455,7 @@ public class PosKdsService {
         Map<String, Object> updated = db.update(KitchenTicket.class, Obj.of("priority", priority),
                 "id = ? AND \"organizationId\" = ?", id, org());
         audit.record(AuditInput.of("KitchenTicket", id, "update", null, Obj.of("priority", priority)));
-        events.publish("pos.kds.ticket_updated", Obj.of("organizationId", org(), "ticketId", id, "action", "priority",
+        events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", org(), "ticketId", id, "action", "priority",
                 "status", t.get("status")));
         return serialize(updated);
     }
@@ -430,7 +464,7 @@ public class PosKdsService {
         Map<String, Object> t = find(id);
         Map<String, Object> updated = db.update(KitchenTicket.class, Obj.of("assignedTo", chefUserId),
                 "id = ? AND \"organizationId\" = ?", id, org());
-        events.publish("pos.kds.ticket_updated", Obj.of("organizationId", org(), "ticketId", id, "action", "assign",
+        events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", org(), "ticketId", id, "action", "assign",
                 "status", t.get("status")));
         return serialize(updated);
     }

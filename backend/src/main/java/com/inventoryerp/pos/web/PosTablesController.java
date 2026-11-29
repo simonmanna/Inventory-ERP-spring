@@ -200,6 +200,9 @@ public class PosTablesController {
 
     @PostMapping("/{id}/split-bill")
     @ResponseStatus(HttpStatus.CREATED)
+    // W1 deviation (POS readiness audit): Nest left this route open to any signed-in user; it now needs the same
+    // permission as every other split-bill route.
+    @RequirePermissions(Permissions.POS__CHECKOUT)
     @SuppressWarnings("unchecked")
     public Map<String, Object> splitBill(@PathVariable String id, @Valid @RequestBody SplitBillRequest dto) {
         return svc.splitBill(id, dto.sourceOrderId(), (List<Map<String, Object>>) PosDtos.js(dto.splits()),

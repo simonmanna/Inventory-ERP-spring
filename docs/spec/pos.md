@@ -382,6 +382,40 @@ Same as Nest, kept on purpose:
   `offline_clock_skew` (stored at the receive time) with `payload.channel = online`, once per request and time.
   Report-only: these two kinds no longer hold a period close (they never were unposted sale lines).
 
+### Restaurant readiness W1 (2026-11-29, branch `phase/R-pos-w1-correctness`, awaiting owner approval)
+
+Audit: `docs/audits/2026-11-29-pos-restaurant-readiness.md`. Lifecycle: `docs/spec/pos-restaurant-lifecycle.md`.
+Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
+
+- **`POST /pos/tables/:id/split-bill` needs `pos:checkout`** (Nest: any signed-in user). Matches every other
+  split-bill route. Neither the web nor Android calls this route.
+- **`POST /pos/orders/:id/fire-kitchen` on a cancelled (or merged-away) order → 409 `Order is cancelled`**, and no
+  KDS ticket is raised. Checked under the order lock. A billed order still fires, because counter checkout fires
+  after the invoice.
+- **`POST /pos/orders/:id/reopen` keeps one open tab per table.** A reopen is refused with 409 `Table already has
+  an open order (<number>)` while another tab is open on that table. The table is locked before the order, in the
+  same order used when a tab is opened.
+- **`POST /pos/orders/:id/merge` locks both orders in id order**, so opposite merges queue rather than deadlock.
+  The loser gets 409 `Order is cancelled`.
+- **KDS transitions are compare-and-set on the status.** When two screens bump the same ticket, the loser gets the
+  same 400 `Cannot <action> a <status> ticket` as a stale bump. Nest updated by id only.
+- **KDS status is mirrored onto the order line.** Start, ready, recall and serve now set `OrderItem.kitchenStatus`
+  (`sent` → `preparing` → `ready` → `served`) from the least advanced live ticket that carries the line. Nest left it
+  at `sent`. This is a read-model addition; nothing reads it for money.
+- **Kitchen waste is part of the void/cancel transaction.** It is written with the void or cancel, each line under
+  its own savepoint. A failed line rolls back alone and is still recorded as an `InventoryException`. Nest wrote it
+  after the void, un-awaited, so a crash could commit the void and lose the waste.
+- **POS facts are published on commit.** Order, invoice, sale, table, reservation, hold, KDS and fulfilment events
+  use `publishOnCommit` and are dropped if the write rolls back. Nest published them even on rollback. PIN login and
+  override signals still publish either way.
+- **No doubles on money or quantity paths.** The order-discount allocation, the refund share per tender, the recipe
+  snapshot cost and the void quantities use exact decimals. Results are the same at normal magnitudes; the change
+  stops precision loss above about 15 significant digits.
+- **Proven, not changed:** two terminals settling the same order at once (different keys, or the same key in
+  parallel) give exactly one invoice and one payment. Invoice creation under the order lock and payment under the
+  invoice row lock decide the winner; the other request is refused, or gets the idempotent replay. The void/waste/stock matrix (before/after fire, two
+  partial voids, waste and restock refunds, timing at invoice and at payment) consumes each unit exactly once.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,
