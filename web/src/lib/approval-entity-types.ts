@@ -48,6 +48,9 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   credit_note_reverse: tx('Credit Note Reversal'),
   debit_note_reverse: tx('Debit Note Reversal'),
   payment_void: tx('Payment Void'),
+  // Customer deposits (owner request 2026-11-29): giving an advance back can be held for approval.
+  deposit_refund: tx('Customer Deposit Refund'),
+  deposit_void: tx('Customer Deposit Void'),
 };
 
 export function entityTypeLabel(entityType: string): string {

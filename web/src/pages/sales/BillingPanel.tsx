@@ -17,7 +17,8 @@ import { tx } from '@/lib/i18n/tx';
 import type { SalesOrder } from '@/features/sales/api';
 import { Field } from '@/pages/crm/crm-ui';
 import { DepositCurrencyFields } from './DepositCurrencyFields';
-import { depositCurrencyBody, depositCurrencyIncomplete, useBaseCurrency, type DepositCurrency } from '@/features/sales/deposits';
+import { DepositReceiptFields } from './DepositReceiptFields';
+import { approvalAwareError, depositCurrencyBody, depositCurrencyIncomplete, useBaseCurrency, useDepositProofUpload, type DepositCurrency } from '@/features/sales/deposits';
 
 interface Billing {
   /** Phase A A4: historical Fleet goods invoices awaiting a two-person review block goods invoicing. */
@@ -50,9 +51,10 @@ export function BillingPanel({ order }: { order: SalesOrder }) {
     onSuccess: (d) => { refresh(); toast.success(tx('Draft invoice') + ' ' + d.documentNumber); navigate(`/invoices/${d.id}`); },
     onError: err,
   });
+  const attachProof = useDepositProofUpload();
   const deposit = useMutation({
-    mutationFn: async (body: Record<string, unknown>) => idempotentPost(`/sales/orders/${order.id}/deposits`, body),
-    onSuccess: () => { refresh(); setDialog(null); toast.success(tx('Deposit recorded')); }, onError: err,
+    mutationFn: async (body: Record<string, unknown>) => idempotentPost<{ id?: string; number?: string }>(`/sales/orders/${order.id}/deposits`, body),
+    onSuccess: (saved) => { refresh(); setDialog(null); toast.success(tx('Deposit recorded')); attachProof(saved, depFiles); }, onError: err,
   });
   const momo = useMutation({
     mutationFn: async (body: Record<string, unknown>) => {
@@ -68,7 +70,7 @@ export function BillingPanel({ order }: { order: SalesOrder }) {
   });
   const settle = useMutation({
     mutationFn: async ({ url, body }: { url: string; body: Record<string, unknown> }) => idempotentPost(url, body),
-    onSuccess: () => { refresh(); setRefunding(null); setVoiding(null); setReason(''); toast.success(tx('Done')); }, onError: err,
+    onSuccess: () => { refresh(); setRefunding(null); setVoiding(null); setReason(''); toast.success(tx('Done')); }, onError: approvalAwareError,
   });
   const [refunding, setRefunding] = useState<Billing['deposits'][number] | null>(null);
   const [voiding, setVoiding] = useState<Billing['deposits'][number] | null>(null);
@@ -81,6 +83,9 @@ export function BillingPanel({ order }: { order: SalesOrder }) {
   const [target, setTarget] = useState<Record<string, string>>({});
   const base = useBaseCurrency();
   const [fx, setFx] = useState<DepositCurrency>({ currency: '', accountId: '', rate: '' });
+  const [depReference, setDepReference] = useState('');
+  const [depAccount, setDepAccount] = useState('');
+  const [depFiles, setDepFiles] = useState<File[]>([]);
   if (!data) return null;
   // a deposit for a foreign-currency order defaults to the order's currency, so it can settle the order's invoices
   const orderFx = (): DepositCurrency => ({ currency: order.currencyCode && order.currencyCode !== base ? order.currencyCode : '', accountId: '', rate: '' });
@@ -104,7 +109,7 @@ export function BillingPanel({ order }: { order: SalesOrder }) {
       <div className="mt-2 flex flex-wrap gap-2">
         {canInvoice && data.lines.length > 0 && !data.blocked && <Button data-tour="sales.order.invoice" size="sm" disabled={invoice.isPending} onClick={() => invoice.mutate({ mode: 'regular' })}><FileText className="mr-1 h-3.5 w-3.5" />{tx('Create invoice')}</Button>}
         {canInvoice && <Button size="sm" variant="outline" onClick={() => setDialog('down')}>{tx('Down payment invoice')}</Button>}
-        {canDeposit && <Button size="sm" variant="outline" onClick={() => { setAmount(0); setFx(orderFx()); setDialog('deposit'); }}><Wallet className="mr-1 h-3.5 w-3.5" />{tx('Record deposit')}</Button>}
+        {canDeposit && <Button size="sm" variant="outline" onClick={() => { setAmount(0); setFx(orderFx()); setDepReference(''); setDepAccount(''); setDepFiles([]); setDialog('deposit'); }}><Wallet className="mr-1 h-3.5 w-3.5" />{tx('Record deposit')}</Button>}
       </div>
       {data.invoices.length > 0 && <ul className="mt-3 space-y-1 text-xs">
         {data.invoices.map((i) => (
@@ -160,11 +165,15 @@ export function BillingPanel({ order }: { order: SalesOrder }) {
           ) : <div className="grid gap-3">
             <Field label={tx('Amount')}><Input type="number" value={amount} onChange={(e) => setAmount(Number(e.target.value))} /></Field>
             <Field label={tx('Method')}>
-              <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={method} onChange={(e) => setMethod(e.target.value)}>
+              <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={method} onChange={(e) => { setMethod(e.target.value); setDepAccount(''); }}>
                 <option value="bank">{tx('Bank transfer')}</option><option value="cash">{tx('Cash')}</option><option value="cheque">{tx('Cheque')}</option>
                 <option value="mobile_money">{tx('Mobile money (recorded)')}</option>{liveGateways.length > 0 && <option value="momo_request">{tx('Mobile money — request on phone')}</option>}
               </select></Field>
             {method !== 'momo_request' && <DepositCurrencyFields value={fx} onChange={setFx} />}
+            {method !== 'momo_request' && <>
+              <Field label={tx('Reference')}><Input value={depReference} maxLength={120} placeholder={tx('Receipt no., MoMo ID or bank slip')} onChange={(e) => setDepReference(e.target.value)} /></Field>
+              <DepositReceiptFields method={method} foreign={!!fx.currency && fx.currency !== base} accountId={depAccount} onAccount={setDepAccount} files={depFiles} onFiles={setDepFiles} />
+            </>}
             {method === 'momo_request' && liveGateways.length > 1 && <Field label={tx('Provider')}>
               <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={gateway || liveGateways[0].code} onChange={(e) => setGateway(e.target.value)}>
                 {liveGateways.map((g) => <option key={g.code} value={g.code}>{g.code}</option>)}
@@ -178,7 +187,8 @@ export function BillingPanel({ order }: { order: SalesOrder }) {
               || (dialog === 'deposit' && method !== 'momo_request' && depositCurrencyIncomplete(fx, base))} onClick={() => {
               if (dialog === 'down') { invoice.mutate({ mode: 'down_payment', percent }); setDialog(null); }
               else if (method === 'momo_request') momo.mutate({ provider: gateway || liveGateways[0]?.code, partnerId: order.partnerId, phone, amount, purpose: 'deposit', salesOrderId: order.id });
-              else deposit.mutate({ amount, paymentMethod: method, ...depositCurrencyBody(fx, base) });
+              else deposit.mutate({ amount, paymentMethod: method, reference: depReference.trim() || undefined,
+                accountId: (!fx.currency || fx.currency === base) && depAccount ? depAccount : undefined, ...depositCurrencyBody(fx, base) });
             }}>{tx('Confirm')}</Button>
           </DialogFooter>
         </DialogContent>

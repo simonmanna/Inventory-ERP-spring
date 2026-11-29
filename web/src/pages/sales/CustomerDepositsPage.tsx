@@ -10,7 +10,6 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ListPageHeader } from '@/components/list';
 import { api } from '@/lib/api';
-import { apiErrorMessage } from '@/lib/api-error';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { Field } from '@/pages/crm/crm-ui';
@@ -18,13 +17,16 @@ import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { useAuthStore } from '@/stores/auth.store';
 import { printDepositReceipt } from '@/features/sales/deposits';
 import { DepositCurrencyFields } from './DepositCurrencyFields';
-import { depositCurrencyBody, depositCurrencyIncomplete, useBaseCurrency, type DepositCurrency } from '@/features/sales/deposits';
+import { DepositReceiptFields } from './DepositReceiptFields';
+import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
+import { useCashAccounts } from '@/features/accounting/api';
+import { approvalAwareError, depositCurrencyBody, depositCurrencyIncomplete, useBaseCurrency, useDepositProofUpload, type DepositCurrency } from '@/features/sales/deposits';
 
 /** A customer deposit (advance) as returned by `GET /customer-deposits`. */
 export interface Deposit {
   id: string; number: string; partnerId: string; partnerName: string | null; salesOrderId: string | null; source: string;
   paymentMethod: string | null; amount: number; appliedAmount: number; refundedAmount: number; available: number;
-  status: string; receivedDate: string; reference: string | null; notes: string | null;
+  status: string; receivedDate: string; reference: string | null; notes: string | null; accountId?: string | null;
   /** ADR-S080: the deposit's currency (functional filled in), its rate and the functional value still held. */
   currency?: string; currencyCode?: string | null; exchangeRate?: number; availableBase?: number;
   /** FX-2 D: advance (contract liability) or refundable (monetary); null = not yet classified (pre-FX-2 row). */
@@ -62,6 +64,9 @@ export function CustomerDepositsPage() {
       </div>
       <CustomerDepositsList partnerId={params.get('partnerId') ?? undefined}
         status={status === 'all' || status === 'unclassified' ? undefined : status} unclassifiedOnly={status === 'unclassified'} />
+      {/* deep link from a filed document (`/sales/deposits?deposit=<id>`) */}
+      {params.get('deposit') && <DetailDialog depositId={params.get('deposit') as string}
+        onClose={() => setParams((p) => { const n = new URLSearchParams(p); n.delete('deposit'); return n; }, { replace: true })} />}
     </div>
   );
 }
@@ -180,13 +185,14 @@ function sourceLabel(source: string) {
   return source === 'down_payment_invoice' ? 'Down-payment invoice' : 'Receipt';
 }
 
-function useAction(onDone: () => void, success: string) {
+function useAction(onDone: () => void, success: string, onSaved?: (saved: { id?: string; number?: string } | undefined) => void) {
   return useMutation({
     mutationFn: async ({ url, body }: { url: string; body: Record<string, unknown> }) => idempotentPost(url, body),
-    onSuccess: () => { toast.success(tx(success)); onDone(); },
-    onError: (e) => toast.error(apiErrorMessage(e, tx('Action failed'))),
+    onSuccess: (saved) => { toast.success(tx(success)); onSaved?.(saved as { id?: string; number?: string } | undefined); onDone(); },
+    onError: (e) => approvalAwareError(e),
   });
 }
+
 
 function NewDepositDialog({ partnerId: fixed, partnerName: fixedName, onClose, onDone }: { partnerId?: string; partnerName?: string; onClose: () => void; onDone: () => void }) {
   const [partnerId, setPartnerId] = useState(fixed ?? '');
@@ -198,8 +204,12 @@ function NewDepositDialog({ partnerId: fixed, partnerName: fixedName, onClose, o
   const [notes, setNotes] = useState('');
   const [fx, setFx] = useState<DepositCurrency>({ currency: '', accountId: '', rate: '' });
   const [kind, setKind] = useState<'advance' | 'refundable'>('advance');
+  const [accountId, setAccountId] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
   const base = useBaseCurrency();
-  const m = useAction(onDone, 'Deposit recorded');
+  const foreign = !!fx.currency && fx.currency !== base;
+  const attachProof = useDepositProofUpload();
+  const m = useAction(onDone, 'Deposit recorded', (saved) => attachProof(saved, files));
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-md">
@@ -209,16 +219,18 @@ function NewDepositDialog({ partnerId: fixed, partnerName: fixedName, onClose, o
           <Field label={tx('Amount')}><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
           <Field label={tx('Kind')}><select className={selectCls} value={kind} onChange={(e) => setKind(e.target.value as 'advance' | 'refundable')}>
             <option value="advance">{tx('Advance (settled by future sales)')}</option><option value="refundable">{tx('Refundable deposit (security, rental)')}</option></select></Field>
-          <Field label={tx('Method')}><select className={selectCls} value={method} onChange={(e) => setMethod(e.target.value)}>{METHODS.map(([v, l]) => <option key={v} value={v}>{tx(l)}</option>)}</select></Field>
+          <Field label={tx('Method')}><select className={selectCls} value={method} onChange={(e) => { setMethod(e.target.value); setAccountId(''); }}>{METHODS.map(([v, l]) => <option key={v} value={v}>{tx(l)}</option>)}</select></Field>
           <DepositCurrencyFields value={fx} onChange={setFx} />
           <Field label={tx('Received on')}><Input type="date" value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} /></Field>
-          <Field label={tx('Reference')}><Input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
+          <Field label={tx('Reference')}><Input value={reference} maxLength={120} placeholder={tx('Receipt no., MoMo ID or bank slip')} onChange={(e) => setReference(e.target.value)} /></Field>
+          <DepositReceiptFields method={method} foreign={foreign} accountId={accountId} onAccount={setAccountId} files={files} onFiles={setFiles} />
           <Field label={tx('Notes')}><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button>
           <Button disabled={!partnerId || !(Number(amount) > 0) || depositCurrencyIncomplete(fx, base) || m.isPending} onClick={() => m.mutate({ url: '/customer-deposits', body: {
-            partnerId, amount: Number(amount), kind, paymentMethod: method, receivedDate, reference: reference || undefined, notes: notes || undefined, ...depositCurrencyBody(fx, base) } })}>{tx('Confirm')}</Button>
+            partnerId, amount: Number(amount), kind, paymentMethod: method, receivedDate, reference: reference || undefined, notes: notes || undefined,
+            accountId: !foreign && accountId ? accountId : undefined, ...depositCurrencyBody(fx, base) } })}>{tx('Confirm')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -317,6 +329,9 @@ function DetailDialog({ depositId, onClose }: { depositId: string; onClose: () =
   const { data: d } = useQuery({ queryKey: ['customer-deposits', 'detail', depositId], queryFn: async () => (await api.get<Deposit & { applications: Application[] }>(`/customer-deposits/${depositId}`)).data });
   const [reversing, setReversing] = useState<Application | null>(null);
   const [reason, setReason] = useState('');
+  const canSeeAccount = useAuthStore((s) => s.hasPermission(PERMISSIONS.account.read));
+  const { data: cashAccounts } = useCashAccounts(!!d?.accountId && canSeeAccount);
+  const account = cashAccounts?.find((a) => a.id === d?.accountId);
   const m = useAction(() => { setReversing(null); setReason(''); void qc.invalidateQueries({ queryKey: ['customer-deposits'] }); void qc.invalidateQueries({ queryKey: ['sales'] }); }, 'Application reversed');
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
@@ -326,6 +341,7 @@ function DetailDialog({ depositId, onClose }: { depositId: string; onClose: () =
           <p>{d.partnerName} · {date(d.receivedDate)} · {tx(sourceLabel(d.source))}{d.paymentMethod ? ` · ${d.paymentMethod}` : ''}{d.reference ? ` · ${d.reference}` : ''}</p>
           <p>{tx('Amount')} {money(d.amount, d.currencyCode || undefined)} · {tx('Applied')} {money(d.appliedAmount, d.currencyCode || undefined)} · {tx('Refunded')} {money(d.refundedAmount, d.currencyCode || undefined)} · <strong>{tx('Available')} {money(d.available, d.currencyCode || undefined)}</strong></p>
           {d.currencyCode && <p className="text-xs text-muted-foreground">{tx('Exchange rate')} 1 {d.currencyCode} = {Number(d.exchangeRate)} · {tx('held at')} {money(d.availableBase)}</p>}
+          {account && <p>{tx('Received into')}: {account.code} · {account.name}</p>}
           {d.notes && <p className="text-muted-foreground">{d.notes}</p>}
           <div>
             <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">{tx('History')}</p>
@@ -347,6 +363,7 @@ function DetailDialog({ depositId, onClose }: { depositId: string; onClose: () =
               <Button size="sm" variant="destructive" disabled={!reason.trim() || m.isPending} onClick={() => m.mutate({ url: `/customer-deposits/${d.id}/applications/${reversing.paymentId}/reverse`, body: { reason } })}>{tx('Reverse')}</Button>
             </div>
           </div>}
+          <AttachmentPanel resType="customer_deposit" resId={d.id} title={tx('Proof of payment')} writePermission={PERMISSIONS.sales.depositRecord} />
         </div>}
       </DialogContent>
     </Dialog>

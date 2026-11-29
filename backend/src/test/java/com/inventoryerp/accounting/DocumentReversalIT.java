@@ -429,4 +429,152 @@ class DocumentReversalIT extends AccountingFixtures {
                 + " 'payment' AND \"documentId\" = ?").param(payId).query(Integer.class).single()).isEqualTo(1);
         LedgerInvariants.partnerControlReconciles(jdbc, b.org(), customer, true);
     }
+
+    // ------------------------------------------------------------------ customer deposits (owner request 2026-11-29)
+
+    String deposit(Books b, String customer, int amount) {
+        Res r = moneyAs(b, "POST", "/customer-deposits", Map.of("partnerId", customer, "amount", amount, "paymentMethod",
+                "bank", "reference", "SLIP-" + amount));
+        assertThat(r.status()).as(r.raw().body()).isLessThan(300);
+        return r.body().get("id").asString();
+    }
+
+    BigDecimal depositColumn(String depositId, String column) {
+        return jdbc.sql("SELECT \"" + column + "\" FROM \"CustomerDeposit\" WHERE id = ?").param(depositId)
+                .query(BigDecimal.class).single();
+    }
+
+    /** An active approval workflow for {@code entityType} in the books' organization (one step, approvals:decide). */
+    void approvalWorkflow(Books b, String entityType) {
+        String wf = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"ApprovalWorkflow\" (id, \"organizationId\", name, \"entityType\", \"updatedAt\")"
+                + " VALUES (?, ?, ?, ?, now())").params(wf, b.org(), "Gate " + entityType, entityType).update();
+        jdbc.sql("INSERT INTO \"ApprovalStep\" (id, \"organizationId\", \"workflowId\", \"stepOrder\", name,"
+                        + " \"approverPermissions\", \"updatedAt\") VALUES (?, ?, ?, 1, 'Finance', ?, now())")
+                .params(UUID.randomUUID().toString(), b.org(), wf, new String[] {"approvals:decide"}).update();
+    }
+
+    /** The request id named in a "requires approval" refusal, approved directly. */
+    String approveRefused(Res refused, String prefix) {
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(403);
+        String message = refused.body().get("message").asString();
+        assertThat(message).startsWith(prefix).contains(" requires approval. Request ID: ");
+        String requestId = message.replaceAll(".*Request ID: ([^.]+)\\..*", "$1");
+        assertThat(jdbc.sql("UPDATE \"ApprovalRequest\" SET status = 'approved' WHERE id = ? AND status = 'pending'")
+                .param(requestId).update()).isEqualTo(1);
+        return requestId;
+    }
+
+    @Test
+    @DisplayName("[deposits] deposit_refund approval: none configured passes; once configured an approval covers one"
+            + " refund up to its amount")
+    void depositRefundApproval() {
+        Books b = freshBooks();
+        String customer = partner(b, true);
+        String dep = deposit(b, customer, 1000);
+        Res free = moneyAs(b, "POST", "/customer-deposits/" + dep + "/refund", Map.of("amount", 100, "paymentMethod",
+                "bank", "reason", "Partial refund"));
+        assertThat(free.status()).as("no workflow: as before " + free.raw().body()).isEqualTo(200);
+
+        approvalWorkflow(b, "deposit_refund");
+        Map<String, Object> body = Map.of("amount", 200, "paymentMethod", "bank", "reason", "Customer withdrew");
+        String first = approveRefused(moneyAs(b, "POST", "/customer-deposits/" + dep + "/refund", body), "Deposit refund");
+        assertThat(depositColumn(dep, "refundedAmount")).as("refused: nothing refunded").isEqualByComparingTo("100");
+
+        Res approved = moneyAs(b, "POST", "/customer-deposits/" + dep + "/refund", body);
+        assertThat(approved.status()).as(approved.raw().body()).isEqualTo(200);
+        assertThat(depositColumn(dep, "refundedAmount")).isEqualByComparingTo("300");
+        assertThat(jdbc.sql("SELECT \"consumedRef\" FROM \"ApprovalRequest\" WHERE id = ?").param(first)
+                .query(String.class).single()).startsWith("customer_deposit_refund:");
+
+        // single use: the same refund again needs a new decision
+        String second = approveRefused(moneyAs(b, "POST", "/customer-deposits/" + dep + "/refund", body),
+                "Deposit refund");
+        assertThat(second).isNotEqualTo(first);
+        // an approval covers its amount, never more
+        Res larger = moneyAs(b, "POST", "/customer-deposits/" + dep + "/refund", Map.of("amount", 300, "paymentMethod",
+                "bank", "reason", "More"));
+        assertThat(larger.status()).as(larger.raw().body()).isEqualTo(403);
+        assertThat(larger.body().get("message").asString()).doesNotContain(second);
+        assertThat(depositColumn(dep, "refundedAmount")).isEqualByComparingTo("300");
+        LedgerInvariants.partnerControlReconciles(jdbc, b.org(), customer, true);
+    }
+
+    @Test
+    @DisplayName("[deposits] deposit_void approval when configured; the document_reversal pair keeps the recorder from"
+            + " voiding")
+    void depositVoidControls() {
+        Books b = freshBooks();
+        String customer = partner(b, true);
+        approvalWorkflow(b, "deposit_void");
+        String dep = deposit(b, customer, 700);
+        Map<String, Object> reason = Map.of("reason", "Recorded twice");
+        approveRefused(moneyAs(b, "POST", "/customer-deposits/" + dep + "/void", reason), "Reversing deposit");
+        assertThat(jdbc.sql("SELECT status FROM \"CustomerDeposit\" WHERE id = ?").param(dep).query(String.class)
+                .single()).isEqualTo("open");
+        Res voided = moneyAs(b, "POST", "/customer-deposits/" + dep + "/void", reason);
+        assertThat(voided.status()).as(voided.raw().body()).isEqualTo(200);
+        assertThat(voided.body().get("status").asString()).isEqualTo("void");
+
+        jdbc.sql("UPDATE \"ApprovalWorkflow\" SET \"isActive\" = false WHERE \"organizationId\" = ?").param(b.org())
+                .update();
+        okAs(b, 200, "PUT", "/approval-controls/sod-rules/document_reversal", Map.of("isActive", true));
+        String dep2 = deposit(b, customer, 800);
+        Res maker = moneyAs(b, "POST", "/customer-deposits/" + dep2 + "/void", reason);
+        assertThat(maker.status()).as(maker.raw().body()).isEqualTo(403);
+        assertThat(maker.body().get("message").asString()).contains("Separation of duties");
+        Res checker = keyed(secondAdmin(b), "POST", "/customer-deposits/" + dep2 + "/void", reason);
+        assertThat(checker.status()).as(checker.raw().body()).isEqualTo(200);
+        LedgerInvariants.partnerControlReconciles(jdbc, b.org(), customer, true);
+    }
+
+    @Test
+    @DisplayName("[deposits] cancelling an invoice releases the deposits applied to it; a cash payment still blocks the"
+            + " cancel and nothing is released")
+    void invoiceCancelReleasesDeposits() {
+        Books b = freshBooks();
+        String customer = partner(b, true);
+        JsonNode inv = postedInvoice(b, customer, 1000);
+        String invoiceId = inv.get("id").asString();
+        String dep = deposit(b, customer, 1500);
+        Res applied = moneyAs(b, "POST", "/customer-deposits/" + dep + "/apply", Map.of("documentId", invoiceId,
+                "amount", 1000));
+        assertThat(applied.status()).as(applied.raw().body()).isEqualTo(200);
+        assertThat(residual(invoiceId)).isEqualByComparingTo("0");
+        String appPayment = jdbc.sql("SELECT \"paymentId\" FROM \"DepositApplication\" WHERE \"depositId\" = ? AND"
+                + " kind = 'application'").param(dep).query(String.class).single();
+
+        Res cancelled = as(b, "POST", "/invoices/" + invoiceId + "/cancel", REASON);
+        assertThat(cancelled.status()).as(cancelled.raw().body()).isEqualTo(200);
+        assertThat(docStatus(invoiceId)).isEqualTo("cancelled");
+        assertThat(status(inv.get("journalEntryId").asString())).isEqualTo("reversed");
+        assertThat(depositColumn(dep, "appliedAmount")).as("released").isEqualByComparingTo("0");
+        assertThat(jdbc.sql("SELECT status FROM \"CustomerDeposit\" WHERE id = ?").param(dep).query(String.class)
+                .single()).isEqualTo("open");
+        assertThat(jdbc.sql("SELECT \"reversedAt\" IS NOT NULL FROM \"DepositApplication\" WHERE \"paymentId\" = ?")
+                .param(appPayment).query(Boolean.class).single()).isTrue();
+        assertThat(jdbc.sql("SELECT status::text FROM \"Payment\" WHERE id = ?").param(appPayment).query(String.class)
+                .single()).isEqualTo("cancelled");
+        assertThat(jdbc.sql("SELECT unwound->0->>'kind' FROM \"DocumentReversal\" WHERE \"documentType\" ="
+                + " 'sales_invoice' AND \"documentId\" = ?").param(invoiceId).query(String.class).single())
+                .isEqualTo("deposit_application");
+        // the deposit liability holds the whole 1,500 again; AR is back to zero
+        assertThat(jdbc.sql("SELECT COALESCE(sum(l.credit - l.debit), 0) FROM \"JournalLine\" l JOIN \"JournalEntry\" e"
+                + " ON e.id = l.\"journalEntryId\" WHERE e.\"organizationId\" = ? AND l.\"accountId\" = ? AND"
+                + " l.\"partnerId\" = ?").params(b.org(), mapped(b.org(), "customer_deposit"), customer)
+                .query(BigDecimal.class).single()).isEqualByComparingTo("1500");
+        LedgerInvariants.partnerControlReconciles(jdbc, b.org(), customer, true);
+
+        // a real receipt on the invoice still blocks the cancel, and the deposit application stays in place
+        String inv2 = postedInvoice(b, customer, 400).get("id").asString();
+        assertThat(moneyAs(b, "POST", "/customer-deposits/" + dep + "/apply", Map.of("documentId", inv2, "amount", 300))
+                .status()).isEqualTo(200);
+        JsonNode cash = receipt(b, customer, inv2, 100);
+        Res refused = as(b, "POST", "/invoices/" + inv2 + "/cancel", REASON);
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.body().get("message").asString()).contains(cash.get("paymentNumber").asString(),
+                "void each payment first");
+        assertThat(depositColumn(dep, "appliedAmount")).as("rolled back with the refusal").isEqualByComparingTo("300");
+        assertThat(residual(inv2)).isEqualByComparingTo("0");
+    }
 }

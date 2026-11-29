@@ -577,7 +577,7 @@ export function InvoiceDetailPage() {
               {tx('This will cancel')} {inv.documentNumber} {tx('and prevent further changes or payments.')}{' '}
               {isDraft
                 ? tx('This discards the draft. Nothing was posted, so no ledger or stock entry changes; its order lines can be invoiced again.')
-                : tx('Its journal entry is reversed. An invoice with payments, deposits or debit notes applied cannot be cancelled until those are voided or reversed.')}
+                : tx('Its journal entry is reversed. Customer deposits applied to it are released back to the deposit. An invoice with payments or debit notes applied cannot be cancelled until those are voided or reversed.')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">

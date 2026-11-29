@@ -112,6 +112,12 @@ public class DmsResourceRegistry {
                 new TableResource(jdbc, "payment", "Payment", Permissions.PAYMENT__READ, Permissions.PAYMENT__CREATE,
                         "finance", "SELECT \"paymentNumber\" FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?",
                         "/payments/"),
+                // Proof of a customer deposit / advance (receipt, bank slip, mobile-money confirmation); filing it takes
+                // the permission that records the deposit.
+                new TableResource(jdbc, "customer_deposit", "Customer deposit", Permissions.PAYMENT__READ,
+                        Permissions.SALES__DEPOSIT_RECORD, "finance",
+                        "SELECT number FROM \"CustomerDeposit\" WHERE id = ? AND \"organizationId\" = ?",
+                        "/sales/deposits?deposit="),
                 new TableResource(jdbc, "partner", "Partner", Permissions.PARTNER__READ, Permissions.PARTNER__UPDATE,
                         "general", "SELECT name FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? AND"
                         + " \"deletedAt\" IS NULL", "/crm/customers/"),

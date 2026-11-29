@@ -418,6 +418,46 @@ class DmsIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("Customer deposit proof: attachments on a deposit, read with payment:read, filed with"
+            + " sales:deposit:record, tenant-isolated")
+    void customerDepositAttachments() {
+        String sfx = UUID.randomUUID().toString().substring(0, 6);
+        String customer = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"isCompany\","
+                + " \"updatedAt\") VALUES (?, ?, ?, ?, true, true, now())").params(customer, demoOrg, "PD-" + sfx,
+                        "Deposit Buyer " + sfx).update();
+        Res dep = call("POST", "/customer-deposits", Map.of("partnerId", customer, "amount", 900, "paymentMethod",
+                "bank", "reference", "DSLIP-" + sfx), Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key",
+                        UUID.randomUUID().toString()));
+        assertThat(dep.status()).as(dep.raw().body()).isLessThan(300);
+        String depositId = dep.body().get("id").asString();
+        String path = "/dms/records/customer_deposit/" + depositId + "/attachments";
+
+        Res up = multipart(path, List.of(Part.file("slip.txt", "text/plain", "deposit slip " + sfx)));
+        assertThat(up.status()).as(up.raw().body()).isEqualTo(201);
+        JsonNode link = up.body().get(0).get("links").get(0);
+        assertThat(link.get("resType").asString()).isEqualTo("customer_deposit");
+        assertThat(link.get("webPath").asString()).isEqualTo("/sales/deposits?deposit=" + depositId);
+        assertThat(ok(200, "GET", path, null)).hasSize(1);
+
+        String dmsOnly = tokenWith(Permissions.DMS__DOCUMENT_READ, Permissions.DMS__DOCUMENT_WRITE);
+        assertThat(call("GET", path, null, dmsOnly).status()).isEqualTo(403);
+        String reader = tokenWith(Permissions.DMS__DOCUMENT_READ, Permissions.DMS__DOCUMENT_WRITE,
+                Permissions.PAYMENT__READ);
+        assertThat(call("GET", path, null, reader).body()).hasSize(1);
+        assertThat(multipart(path, List.of(Part.file("more.txt", "text/plain", "more")), reader, Map.of()).status())
+                .isEqualTo(403);
+        String recorder = tokenWith(Permissions.DMS__DOCUMENT_READ, Permissions.DMS__DOCUMENT_WRITE,
+                Permissions.PAYMENT__READ, Permissions.SALES__DEPOSIT_RECORD);
+        assertThat(multipart(path, List.of(Part.file("more.txt", "text/plain", "more")), recorder, Map.of()).status())
+                .isEqualTo(201);
+
+        assertThat(call("GET", path, null, otherToken).status()).isEqualTo(404);
+        assertThat(as("GET", "/dms/records/customer_deposit/" + UUID.randomUUID() + "/attachments", null).status())
+                .isEqualTo(404);
+    }
+
+    @Test
     @DisplayName("DM-1: workspace access rules and required permissions limit who sees a workspace")
     void workspaceAccess() {
         String code = "board_" + UUID.randomUUID().toString().substring(0, 6);
