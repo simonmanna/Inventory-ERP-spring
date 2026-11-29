@@ -42,7 +42,7 @@ The gaps are in three areas:
 | 3 | The SSE hub is in memory: other replicas miss events, the 15-minute URL token is never refreshed, and the web polls | `PosSseHub`, `web/src/features/tables/sse.ts` | W3 | **fixed** (ADR-S097 NOTIFY signals, one-time stream tickets, web subscribes) |
 | 4 | fire-kitchen on a cancelled order raised KDS tickets | `PosOrdersService.fireKitchen` | W1 | **fixed** |
 | 5 | KDS transitions raced (read, then update by id); the line kitchen status stopped at `sent` | `PosKdsService.transition` | W1 | **fixed** |
-| 6 | Provisional receipt numbers can collide (web `OFF-<4 hex>`, Android default prefix `D1`) | `web/src/features/pos/pos-ops.ts`, Android `SetupScreen` | W5 | open |
+| 6 | Provisional receipt numbers can collide (web `OFF-<4 hex>`, Android default prefix `D1`) | `web/src/features/pos/pos-ops.ts`, Android `SetupScreen` | W5 | fixed (W5: server-issued `devicePrefix` on pull) |
 | 7 | `POST /pos/tables/:id/split-bill` had no permission (Nest gap) | `PosTablesController` | W1 | **fixed** (deviation) |
 | 8 | Reopen could create a second open tab on a table | `PosOrdersService.reopenOrder` | W1 | **fixed** |
 | 9 | Opposite merges locked target before source and could deadlock | `PosOrdersService.mergeOrders` | W1 | **fixed** |

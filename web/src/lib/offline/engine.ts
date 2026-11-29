@@ -246,6 +246,10 @@ export class SyncEngine {
     if (res.offlinePolicy) meta.offlinePolicy = res.offlinePolicy satisfies OfflinePolicy;
     if (res.deviceTokenExpiresAt !== undefined) meta.deviceTokenExpiresAt = res.deviceTokenExpiresAt;
     if (res.serverId) meta.serverId = res.serverId;
+    if (res.devicePrefix) {
+      const device = await this.store.getMeta<DeviceInfo>('device');
+      if (device && device.prefix !== res.devicePrefix) meta.device = { ...device, prefix: res.devicePrefix };
+    }
     await this.store.applyPull(res.data ?? {}, FULL_SET_SCOPES, meta);
   }
 

@@ -492,6 +492,26 @@ ADR-S098. No migration. Post-parity extension; existing routes keep their contra
 
 Not in W4: service charge and tips (owner GL decision), split by seat (needs a seat on order lines).
 
+### Restaurant readiness W5 (2026-11-29, branch `phase/R-pos-w5-offline`)
+
+No migration. Additive fields only; older clients ignore them.
+
+1. **Server-issued receipt prefix.** `GET /sync/pull` adds `devicePrefix` (the device's `PosDevice.prefix`, unique per
+   organisation, already returned by register). Web stores it at registration and on every pull; provisional numbers are
+   `OFF-<prefix>-<seq>`, and without a prefix (an install registered before W5, until its next pull) the full device id
+   instead of its first 4 hex (which collided). Android adopts it on pull; manual enrolment no longer defaults to `D1`
+   (blank → `D` + 6 characters of the device id until the first pull replaces it).
+2. **No mid-sale build swap.** The service worker no longer calls `skipWaiting` on install while a window is open. The
+   page posts `SKIP_WAITING` when safe — off the POS, or on the POS with an empty cart and no payment pending — and
+   otherwise shows "An update is ready — it installs after this sale" with "Update now". A till on a pre-W5 build adopts
+   this after one reload.
+3. **Offline drills (verification).** Already covered by existing ITs and re-run green on W5: offline sale → reconnect
+   and replay (`SyncIT`, `SyncCrossBatchIT`), replay after the idempotency record is gone and concurrent same-opId
+   (`SyncO0IT`), clock skew and revoked device / supervisor recovery (`SyncRevocationIT`), device integrity
+   (`SyncDeviceIntegrityIT`). `PARTIAL_COMMIT` is covered at the ledger level (`SyncLedgerIT`: anchoring on the first
+   commit); there is no end-to-end IT because no stepped handler can be made to fail after its first commit without a
+   test-only fault hook — recorded as a gap. Branch isolation of relays and print jobs was proven in W2 (C3).
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

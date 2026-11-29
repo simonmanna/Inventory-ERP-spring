@@ -74,9 +74,15 @@ export function isRecordedOffline(e: unknown): e is RecordedOfflineError {
   return !!e && typeof e === 'object' && (e as { recordedOffline?: unknown }).recordedOffline === true;
 }
 
-/** `OFF-<first 4 of the device id>-<device sequence, 6 digits>`: unique per device, readable on a receipt. */
-export function provisionalNumber(deviceId: string, deviceSeq: number): string {
-  return `OFF-${deviceId.replace(/-/g, '').slice(0, 4).toUpperCase()}-${String(deviceSeq).padStart(6, '0')}`;
+/**
+ * `OFF-<server-issued device prefix>-<device sequence, 6 digits>`. W5: the prefix is unique per organisation (the server
+ * assigns it); the old first-4-hex-of-the-id form collided between devices. Before the device has its prefix (an
+ * install registered by an older version, until its next pull) the whole device id is used — long, but unique.
+ */
+export function provisionalNumber(device: { id: string; prefix?: string } | string, deviceSeq: number): string {
+  const d = typeof device === 'string' ? { id: device } : device;
+  const tag = d.prefix?.trim() ? d.prefix.trim().toUpperCase() : d.id.replace(/-/g, '').toUpperCase();
+  return `OFF-${tag}-${String(deviceSeq).padStart(6, '0')}`;
 }
 
 export interface RecordInput {
@@ -125,7 +131,7 @@ export async function recordOffline(engine: SyncEngine, input: RecordInput): Pro
   const payload = op.type === 'customer.upsert' ? { ...op.payload, id: key } : { ...op.payload, clientId: key };
   return engine.enqueue({ type: op.type, actorUserId: input.actorUserId, occurredAt, payload }, {
     opId: key,
-    decorate: op.isSale ? (seq) => ({ provisionalNumber: provisionalNumber(device.id, seq) }) : undefined,
+    decorate: op.isSale ? (seq) => ({ provisionalNumber: provisionalNumber(device, seq) }) : undefined,
   });
 }
 

@@ -34,8 +34,18 @@ registerRoute(
   }),
 );
 
-self.addEventListener('install', () => {
-  void self.skipWaiting();
+// POS remediation W5: a new build no longer takes over the moment it installs — that reloaded tills mid-sale. It
+// waits until the page says it is between sales (lib/sw-update.ts posts SKIP_WAITING), or takes over at once when no
+// window is open. A till still on a build from before this change keeps it until that tab is reloaded once.
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then((open) => {
+    if (open.length === 0) return self.skipWaiting();
+    return undefined;
+  }));
+});
+
+self.addEventListener('message', (event) => {
+  if ((event.data as { type?: string } | null)?.type === 'SKIP_WAITING') void self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
