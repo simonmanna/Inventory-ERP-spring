@@ -281,6 +281,7 @@ const ReportsPage = lazy(() => import('@/pages/pos/ReportsPage'));
 const DisplayPage = lazy(() => import('@/pages/pos/DisplayPage'));
 const KdsPage = lazy(() => import('@/pages/pos/KdsPage'));
 const KitchenStationsPage = lazy(() => import('@/pages/pos/KitchenStationsPage'));
+const PrintersPage = lazy(() => import('@/pages/pos/PrintersPage'));
 const KdsReportsPage = lazy(() => import('@/pages/pos/KdsReportsPage'));
 const CashRegistersPage = lazy(() => import('@/pages/pos/cash/CashRegistersPage'));
 const DigitalMenuPage = lazy(() => import('@/pages/pos/DigitalMenuPage'));
@@ -352,6 +353,7 @@ export function App() {
             <Route path="/pos/display" element={<DisplayPage />} />
             {/* KDS station configuration (admin, inside the shell). */}
             <Route path="/pos/kitchen-stations" element={<KitchenStationsPage />} />
+            <Route path="/pos/printers" element={<PrintersPage />} />
             {/* KDS kitchen performance reports + live dashboard. */}
             <Route path="/pos/kds-reports" element={<RequireReport reportId="pos.kds"><KdsReportsPage /></RequireReport>} />
             {/* POS Cash Register Management */}

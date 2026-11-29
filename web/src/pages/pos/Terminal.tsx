@@ -1,4 +1,6 @@
 import { PendingSaleRecovery } from './PendingSaleRecovery';
+import { PrintHealthBanner } from './PrintHealthBanner';
+import { describeKotResult } from './print-jobs-api';
 import DeviceSyncBadge from './DeviceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PosLogoffButton } from './PosLogoffButton';
@@ -29,6 +31,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
+import { useQueryClient } from '@tanstack/react-query';
 import { Coffee, LayoutGrid, ArrowLeft, Printer, Clock, User } from 'lucide-react';
 import { Lock as LockIcon } from 'lucide-react';
 
@@ -501,6 +504,7 @@ const TerminalPage: React.FC = () => {
   const fireKitchen = useFireKitchen();
   const printBill = usePrintBill();
   const printKot = usePrintKot();
+  const queryClient = useQueryClient();
   const printAdditionalBill = usePrintAdditionalBill();
   const reprintReceipt = useReprintReceipt();
   const transferItemsMut = useTransferItems();
@@ -1962,6 +1966,7 @@ const TerminalPage: React.FC = () => {
   return (
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
       <PendingSaleRecovery />
+      <PrintHealthBanner />
       {/* POS PIN Login screen — shown until a cashier authenticates */}
       {showPosLogin && !posUser ? (
         <PosLoginScreen
@@ -2275,7 +2280,11 @@ const TerminalPage: React.FC = () => {
                 // under the order lock; the preview just shows what went out.
                 const result: any = await printKot.mutateAsync({ invoiceId: saved.id });
                 if (result?.printedCount === 0) { toast.info(tx('No new items to print on the KOT')); return; }
-                if (result?.ok === false && result?.message) toast.error(tx('KOT printer: {{message}}', { message: result.message }));
+                // ADR-S096: a ticket that did not print stays queued and visible (banner); say so plainly.
+                const kotIssue = describeKotResult(result);
+                if (kotIssue?.level === 'error') toast.error(tx('KOT printer: {{message}}', { message: tx(kotIssue.text) }));
+                else if (kotIssue) toast.warning(tx(kotIssue.text));
+                queryClient.invalidateQueries({ queryKey: ['pos-print-health'] });
                 // Put anything not yet on the KDS board there too; its own paper
                 // step finds nothing left to print.
                 try { await fireKitchen.mutateAsync({ tableId }); } catch { /* the KDS never blocks a KOT */ }

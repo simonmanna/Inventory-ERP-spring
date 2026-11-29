@@ -38,7 +38,7 @@ export const RULES: readonly Rule[] = [
     /^backup-/, /^sync-dead-letter/, 'sync-status', 'sync-reconciliation', /^auth/, /token/, /password/, /secret/,
     // live state that must never be shown stale as current
     'cash-session', 'cash-register-drawer-balance', 'pos-holds', 'pos-split', 'pos-tab', 'pos-order', 'pos-orders',
-    'pos-sale-quote', 'pos-kds', 'pos-kds-live', 'pos-kds-tickets', 'approvals', 'handover', 'posting-monitor',
+    'pos-sale-quote', 'pos-kds', 'pos-kds-live', 'pos-kds-tickets', 'pos-print-health', 'pos-print-jobs', 'approvals', 'handover', 'posting-monitor',
     'budget-check', 'pos-store-credit', 'pos-loyalty-balance', 'pos-credit', 'credit', 'sync-stock-discrepancies',
     'sync-sales-reviews', 'sync-payment-reconciliation', 'gate-pass',
     // previews and pickers (transient, query-specific)
@@ -71,7 +71,7 @@ export const RULES: readonly Rule[] = [
     // catalogue
     'products', 'products-lite', 'all-products', 'product-categories', /^menu-/, 'pos-categories', 'pos-products',
     'pos-variants', 'pos-combos', 'pos-modifier-groups', 'pos-accompaniment-groups', /^pos-menu-item/,
-    'pos-group-menu-items', 'pos-product-bundle', 'pos-tables', 'pos-lookup', 'pos-kitchen-stations',
+    'pos-group-menu-items', 'pos-product-bundle', 'pos-tables', 'pos-lookup', 'pos-kitchen-stations', 'pos-printers',
     'pos-payment-methods', 'pos-payment-method-config', 'pos-payment-accounts', 'pos-settings', 'receipt-settings',
     'taxes', 'uoms', 'uom-categories', 'currencies', 'currency-rates', 'price-lists', 'partner-categories',
     'payment-terms', 'labels',

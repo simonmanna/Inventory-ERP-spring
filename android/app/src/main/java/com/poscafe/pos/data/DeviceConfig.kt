@@ -320,6 +320,11 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
         get() = prefs.getString("backupFolderUri", null)
         set(v) = prefs.edit().putString("backupFolderUri", v).apply()
 
+    /** ADR-S096: this device prints its branch's kitchen tickets for a cloud API (opt-in). */
+    var printRelayEnabled: Boolean
+        get() = prefs.getBoolean("printRelayEnabled", false)
+        set(v) = prefs.edit().putBoolean("printRelayEnabled", v).apply()
+
     var autoBackup: Boolean
         get() = prefs.getBoolean("autoBackup", false)
         set(v) = prefs.edit().putBoolean("autoBackup", v).apply()

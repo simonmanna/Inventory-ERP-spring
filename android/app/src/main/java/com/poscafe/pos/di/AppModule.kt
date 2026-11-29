@@ -154,4 +154,20 @@ object AppModule {
             .build()
             .create(SyncApi::class.java)
     }
+
+    /** ADR-S096 relay routes (same client: host rewrite, HTTPS rule, device token). */
+    @Provides
+    @Singleton
+    fun printRelayApi(client: OkHttpClient, config: DeviceConfig): com.poscafe.pos.data.remote.PrintRelayApi {
+        val json = Json { ignoreUnknownKeys = true }
+        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
+            if (it.endsWith("/")) it else "$it/"
+        }
+        return Retrofit.Builder()
+            .baseUrl(base)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.poscafe.pos.data.remote.PrintRelayApi::class.java)
+    }
 }

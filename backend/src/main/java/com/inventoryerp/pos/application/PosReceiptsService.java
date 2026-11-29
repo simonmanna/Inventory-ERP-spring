@@ -37,6 +37,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -82,9 +83,14 @@ public class PosReceiptsService {
     private final SettingsService settings;
     private final PosPrintLifecycleService printLifecycle;
     private final TransactionTemplate tx;
+    private final KitchenStationResolver stations;
+    private final PosPrintJobService printJobs;
 
     public PosReceiptsService(PosDb db, AuditService audit, NotificationsService notifications, SettingsService settings,
-            PosPrintLifecycleService printLifecycle, PlatformTransactionManager txm) {
+            PosPrintLifecycleService printLifecycle, PlatformTransactionManager txm, KitchenStationResolver stations,
+            PosPrintJobService printJobs) {
+        this.stations = stations;
+        this.printJobs = printJobs;
         this.db = db;
         this.jdbc = db.jdbc();
         this.audit = audit;
@@ -865,7 +871,13 @@ public class PosReceiptsService {
 
     // ─────────────────────────── KOT ───────────────────────────
 
-    /** Paper KOT for everything not yet on paper (or a cancel slip). Never throws on printer errors. */
+    /**
+     * Paper KOT for everything not yet on paper (or a cancel slip). Never throws on printer errors.
+     *
+     * <p>ADR-S096: the claim and one print job per routed printer commit together, so a claimed ticket can no longer be
+     * lost; server printers are tried at once after the commit, relays pull theirs, and a failed send stays queued for
+     * the worker. With no printer anywhere the job is recorded {@code unrouted} and the answer stays ok / console.
+     */
     public Map<String, Object> printKotDelta(String recordId, String userId) {
         String orgId = org();
         String orderId = jdbc.sql("SELECT \"orderId\" FROM \"Invoice\" WHERE id = ? AND \"organizationId\" = ?")
@@ -878,56 +890,98 @@ public class PosReceiptsService {
             return Obj.of("ok", false, "backend", "none", "message", "Invoice has no linked order");
         }
         String oid = orderId;
-        List<PosPrintLifecycleService.Delta>[] claimed = tx.execute(st -> {
+        record Claim(int kotNumber, int printedCount, List<String> jobIds, List<String> texts, boolean cancelOnly) {}
+        Claim claim = tx.execute(st -> {
             jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(oid, orgId)
                     .query().listOfRows();
             PosPrintLifecycleService.KitchenDelta delta = printLifecycle.getKitchenDeltas(oid);
             List<PosPrintLifecycleService.Delta> adds = delta.addLines().stream().filter(d -> kotEligible(d.line())).toList();
             List<PosPrintLifecycleService.Delta> removes = delta.removeLines().stream().filter(d -> kotEligible(d.line()))
                     .toList();
+            if (adds.isEmpty() && removes.isEmpty()) {
+                return null;
+            }
             List<PosPrintLifecycleService.Delta> changed = new ArrayList<>(adds);
             changed.addAll(removes);
-            if (!changed.isEmpty()) {
-                Map<String, Double> qty = new LinkedHashMap<>();
-                for (PosPrintLifecycleService.Delta d : changed) {
-                    qty.put((String) d.line().get("id"), num(d.line().get("quantity")));
-                }
-                printLifecycle.markKitchenPrinted(changed.stream().map(d -> (String) d.line().get("id")).toList(), qty,
-                        userId);
+            Map<String, Double> qty = new LinkedHashMap<>();
+            for (PosPrintLifecycleService.Delta d : changed) {
+                qty.put((String) d.line().get("id"), num(d.line().get("quantity")));
             }
-            @SuppressWarnings("unchecked")
-            List<PosPrintLifecycleService.Delta>[] res = new List[] {adds, removes};
-            return res;
+            printLifecycle.markKitchenPrinted(changed.stream().map(d -> (String) d.line().get("id")).toList(), qty, userId);
+            int kotNumber = printLifecycle.getKotCopyNumber(oid);
+            printLifecycle.markKotPrinted(oid, userId);
+            String branchId = jdbc.sql("SELECT coalesce(o.\"branchId\", cs.\"branchId\") FROM \"Order\" o LEFT JOIN"
+                    + " \"CashSession\" cs ON cs.id = o.\"cashSessionId\" WHERE o.id = ?").param(oid).query(String.class)
+                    .optional().orElse(null);
+            // Group the delta by the printer its station routes to (legacy organisation printer when none).
+            Map<String, String> stationCache = new HashMap<>();
+            Map<String, PosPrintJobService.Route> routeCache = new HashMap<>();
+            Map<String, Object[]> groups = new LinkedHashMap<>();
+            for (int pass = 0; pass < 2; pass++) {
+                for (PosPrintLifecycleService.Delta d : pass == 0 ? adds : removes) {
+                    String station = stations.stationForOrderItem(d.line(), stationCache);
+                    PosPrintJobService.Route route = printJobs.routeForStation(station, routeCache);
+                    String key = route.printerId() == null ? "" : route.printerId();
+                    Object[] g = groups.computeIfAbsent(key, k -> new Object[] {route, station, new ArrayList<>(),
+                            new ArrayList<>()});
+                    @SuppressWarnings("unchecked")
+                    List<PosPrintLifecycleService.Delta> bucket = (List<PosPrintLifecycleService.Delta>) g[2 + pass];
+                    bucket.add(d);
+                }
+            }
+            List<String> jobIds = new ArrayList<>();
+            List<String> texts = new ArrayList<>();
+            for (Object[] g : groups.values()) {
+                PosPrintJobService.Route route = (PosPrintJobService.Route) g[0];
+                @SuppressWarnings("unchecked")
+                List<PosPrintLifecycleService.Delta> ga = (List<PosPrintLifecycleService.Delta>) g[2];
+                @SuppressWarnings("unchecked")
+                List<PosPrintLifecycleService.Delta> gr = (List<PosPrintLifecycleService.Delta>) g[3];
+                String text = !ga.isEmpty() ? buildTextKot(oid, kotNumber, ga, gr) : buildTextCancelKot(oid, kotNumber, gr);
+                if (route.printerId() != null && route.name() != null) {
+                    text = "STATION: " + route.name() + "\n" + text;
+                }
+                texts.add(text);
+                jobIds.add(printJobs.enqueue(oid, branchId, (String) g[1], route, ga.isEmpty() ? "kot_cancel" : "kot",
+                        kotNumber, text, userId));
+            }
+            return new Claim(kotNumber, changed.size(), jobIds, texts, adds.isEmpty());
         });
-        List<PosPrintLifecycleService.Delta> addLines = claimed[0];
-        List<PosPrintLifecycleService.Delta> removeLines = claimed[1];
-        if (addLines.isEmpty() && removeLines.isEmpty()) {
+        if (claim == null) {
             return Obj.of("ok", true, "backend", "none", "message", "No new kitchen items to print", "printedCount", 0);
         }
-        int kotNumber = printLifecycle.getKotCopyNumber(orderId);
-        String text = !addLines.isEmpty() ? buildTextKot(orderId, kotNumber, addLines, removeLines)
-                : buildTextCancelKot(orderId, kotNumber, removeLines);
-        printLifecycle.markKotPrinted(orderId, userId);
-        String logType = !removeLines.isEmpty() && addLines.isEmpty() ? "CANCEL" : "KOT";
-        int printedCount = addLines.size() + removeLines.size();
-        Runnable logIt = () -> printLifecycle.recordPrintLog(orgId, oid, logType, userId);
-        try {
-            Target target = resolvePrintTarget();
-            if ("none".equals(target.kind())) {
-                log.warn("[POS] No printer configured; KOT #{}:\n{}", kotNumber, text);
-                logIt.run();
-                return Obj.of("ok", true, "backend", "console", "message", "No printer; KOT logged to server console.",
-                        "kotNumber", kotNumber, "text", text, "printedCount", printedCount);
-            }
-            sendRaw(target, ticketBytes(text));
-            logIt.run();
-            return Obj.of("ok", true, "backend", target.backend(), "kotNumber", kotNumber, "text", text,
-                    "printedCount", printedCount);
-        } catch (IOException | RuntimeException e) {
-            log.warn("[POS] Printer unreachable; KOT #{} fallback: {}", kotNumber, e.getMessage());
-            return Obj.of("ok", false, "backend", "escpos", "message", e.getMessage() == null ? "printer error"
-                    : e.getMessage(), "kotNumber", kotNumber, "text", text, "printedCount", printedCount);
+        String text = String.join("\n\n", claim.texts());
+        List<Map<String, Object>> rows = printJobs.deliverNow(claim.jobIds());
+        List<String> statuses = rows.stream().map(r -> (String) r.get("status")).toList();
+        boolean allUnrouted = statuses.stream().allMatch("unrouted"::equals);
+        boolean done = statuses.stream().allMatch(st -> "printed".equals(st) || "unrouted".equals(st));
+        String printStatus = allUnrouted ? "unrouted" : done ? "printed"
+                : statuses.contains("failed") ? "failed" : "queued";
+        if (done) {
+            printLifecycle.recordPrintLog(orgId, oid, claim.cancelOnly() ? "CANCEL" : "KOT", userId);
         }
+        Map<String, Object> out;
+        if (allUnrouted) {
+            log.warn("[POS] No printer configured; KOT #{}:\n{}", claim.kotNumber(), text);
+            out = Obj.of("ok", true, "backend", "console", "message", "No printer; KOT logged to server console.");
+        } else {
+            boolean relay = rows.stream().anyMatch(r -> "relay".equals(r.get("deliveryMode")));
+            String backend = relay ? "relay" : rows.stream().anyMatch(r -> r.get("printerId") == null
+                    && !"none".equals(r.get("deliveryMode"))) ? resolvePrintTarget().backend() : "escpos";
+            String error = rows.stream().map(r -> (String) r.get("lastError")).filter(e -> e != null && !e.isBlank())
+                    .findFirst().orElse(null);
+            out = Obj.of("ok", done, "backend", backend);
+            if (!done) {
+                out.put("message", error != null ? "Kitchen ticket queued, not printed yet: " + error
+                        : "Kitchen ticket queued for its printer");
+            }
+        }
+        out.put("kotNumber", claim.kotNumber());
+        out.put("text", text);
+        out.put("printedCount", claim.printedCount());
+        out.put("printJobIds", claim.jobIds());
+        out.put("printStatus", printStatus);
+        return out;
     }
 
     private static boolean kotEligible(Map<String, Object> l) {

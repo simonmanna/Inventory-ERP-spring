@@ -416,6 +416,36 @@ Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
   invoice row lock decide the winner; the other request is refused, or gets the idempotent replay. The void/waste/stock matrix (before/after fire, two
   partial voids, waste and restock refunds, timing at invoice and at payment) consumes each unit exactly once.
 
+### Restaurant readiness W2 (2026-11-29, branch `phase/R-pos-w2-printing`, awaiting owner approval)
+
+ADR-S096, migration V742 (`PosPrinter`, `PosPrintJob`). Post-parity extension; every Nest route keeps its contract.
+
+1. **`POST /pos/receipts/:id/print-kot` (and every caller: fire-kitchen, tab save/fire/settle).** The claim
+   (`kotPrintedQty`) and one `PosPrintJob` per routed printer commit in one transaction. The response keeps `ok`,
+   `backend`, `kotNumber`, `text`, `printedCount` and adds `printJobIds` and `printStatus`
+   (`printed | queued | failed | unrouted`). Differences from Nest:
+   - A printer that is down now answers `ok:false` with a `queued` job that the worker retries (Nest: `ok:false`, the
+     ticket was lost). The message reads "Kitchen ticket queued, not printed yet: …".
+   - With no printer anywhere the answer is unchanged (`ok:true`, `backend:"console"`), plus a job recorded `unrouted`.
+   - Lines routed to stations with different printers print on separate tickets, each headed `STATION: <printer>`.
+   - The KOT copy number is now taken inside the claim transaction (was after it).
+2. **New routes** (12): `GET/POST /pos/printers`, `PATCH/DELETE /pos/printers/:id`; `GET /pos/print-jobs`,
+   `GET /pos/print-jobs/health`, `POST /pos/print-jobs/:id/retry|confirm-printed|reprint`; relay routes
+   `GET /pos/print-jobs/relay`, `POST /pos/print-jobs/relay/:id/ack|fail` (device token, `@Public` + device check).
+   The POS authorization matrix count moves 226 → 238.
+3. **`KitchenStationResolver`**: the station logic moved unchanged out of `PosOrdersService` so the KDS fire and the
+   paper KOT agree on the station.
+4. **Lost acks (C1)**: an expired lease makes a job `uncertain`; it is never re-sent on its own. A person confirms it
+   or reprints a COPY (`pos:override`, reason, audited). A revoked relay's leased jobs also end `uncertain`, not
+   `queued` (the plan said "released"; C1 wins).
+5. **Web**: print-health banner on the terminal and KDS (retry / it printed / reprint as COPY), Printers page
+   (`/pos/printers`), printer picker on Kitchen Stations, KOT toast says "queued" instead of a silent success.
+6. **Android**: a failed KOT print no longer marks the round fired; opt-in "Kitchen print relay" (More screen) pulls
+   this branch's relay jobs every 5 s with a local journal so a lost ack never reprints.
+7. **Not in W2**: the desktop relay (`tools/print-relay/`), the browser delivery mode's print-from-browser flow (jobs
+   stay queued and visible), receipt (bill) printing through jobs, validation that a station's `printerId` exists
+   (an unknown id falls back to the legacy printer).
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

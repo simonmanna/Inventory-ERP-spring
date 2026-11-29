@@ -93,6 +93,9 @@ class ReceiptPrinter @Inject constructor() {
         send(host, port, t.bytes())
     }
 
+    /** ADR-S096 relay: raw ESC/POS bytes rendered by the server. Throws on any socket error. */
+    suspend fun sendRaw(host: String, port: Int, payload: ByteArray) = send(host, port, payload)
+
     private suspend fun send(host: String, port: Int, payload: ByteArray) = withContext(Dispatchers.IO) {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(host, port), 4_000)

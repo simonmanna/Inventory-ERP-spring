@@ -37,8 +37,8 @@ The gaps are in three areas:
 
 | # | Finding | Where | Wave | Status |
 |---|---|---|---|---|
-| 1 | The KOT is marked printed before it is sent. A printer failure returns `ok:false` with no retry; with no printer configured it returns `ok:true` and logs to the console only. Android also marks lines fired when the print fails | `PosReceiptsService` printKotDelta; Android `TerminalViewModel` | W2 | open |
-| 2 | One printer per organisation, driven by the server. `KitchenStation.printerId` is unused, and a cloud API cannot reach the LAN printer | `PosReceiptsService` resolvePrintTarget | W2 | open |
+| 1 | The KOT is marked printed before it is sent. A printer failure returns `ok:false` with no retry; with no printer configured it returns `ok:true` and logs to the console only. Android also marks lines fired when the print fails | `PosReceiptsService` printKotDelta; Android `TerminalViewModel` | W2 | **fixed** (ADR-S096 print-job outbox; Android keeps a failed round unfired) |
+| 2 | One printer per organisation, driven by the server. `KitchenStation.printerId` is unused, and a cloud API cannot reach the LAN printer | `PosReceiptsService` resolvePrintTarget | W2 | **fixed** (`PosPrinter` per station, server/relay delivery, Android relay) |
 | 3 | The SSE hub is in memory: other replicas miss events, the 15-minute URL token is never refreshed, and the web polls | `PosSseHub`, `web/src/features/tables/sse.ts` | W3 | open |
 | 4 | fire-kitchen on a cancelled order raised KDS tickets | `PosOrdersService.fireKitchen` | W1 | **fixed** |
 | 5 | KDS transitions raced (read, then update by id); the line kitchen status stopped at `sent` | `PosKdsService.transition` | W1 | **fixed** |
