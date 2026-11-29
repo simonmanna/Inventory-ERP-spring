@@ -23,7 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { SalesOrder } from '@/features/sales/api';
 import {
   openDeliveryNote, useDeliveryAction, useDeliveryPlan, useDeliverySummary, useOrderDeliveries,
-  type DeliveryMethod, type DeliveryPlan, type DeliveryStage, type OrderReturn, type SalesDelivery, type SummaryLine,
+  type DeliveryPlan, type DeliveryStage, type OrderReturn, type SalesDelivery, type SummaryLine,
 } from '@/features/sales/delivery-api';
 import { DeliveryDocuments, ReturnsList, orderReturnView } from './delivery-docs';
 import { PickedCell } from './HandoverDeliveryView';
@@ -32,7 +32,7 @@ import { DeliveryActionDialogs } from './DeliveryActionsHost';
 import { DeliveryPlanPanel } from './DeliveryPlanPanel';
 import { useDeliveryActionDefs, type DeliveryActionKey } from './DeliveryDetailDialog';
 import {
-  Kpi, LineBar, METHOD_META, OrderStageStepper, PLAN_TO_METHOD, Progress, STAGE_META, Section, StageBadge, n, qty, qtyUnit, scheduleLabel,
+  Kpi, LineBar, METHOD_META, OrderStageStepper, Progress, STAGE_META, Section, StageBadge, n, qty, qtyUnit, scheduleLabel,
 } from './delivery-ui';
 
 /** Order-level plan values in form shape. */
@@ -73,8 +73,8 @@ const DELIVERY_COLS: ColumnDef<DeliveryCol>[] = [
  * Delivery & fulfilment of a saved sales order: overview, status, order-level delivery plan, deliveries (each with its
  * own date, transport, quantities and outcome), per-line fulfilment, instructions and confirmation.
  */
-export function OrderDeliveryTab({ order, requestedDate, onRequestedDate, dateEditable, footer }: {
-  order: SalesOrder; requestedDate: string; onRequestedDate: (v: string) => void; dateEditable: boolean; footer?: ReactNode;
+export function OrderDeliveryTab({ order, footer }: {
+  order: SalesOrder; footer?: ReactNode;
 }) {
   const has = useAuthStore((s) => s.hasPermission);
   const P = PERMISSIONS.sales;
@@ -115,15 +115,7 @@ export function OrderDeliveryTab({ order, requestedDate, onRequestedDate, dateEd
   return (
     <div data-tour="sales.order.deliveries" className="space-y-5">
       {/* status strip */}
-      <div className="grid gap-4 xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,300px)] xl:items-center">
-        <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
-          <CalendarDays className="h-5 w-5 text-primary" />
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">{tx('Requested date')}</p>
-            {dateEditable ? <Input type="date" className="mt-0.5 h-8 w-40" value={requestedDate} onChange={(e) => onRequestedDate(e.target.value)} />
-              : <p className="text-sm font-semibold">{order.requestedDate ? fmtDate(order.requestedDate) : '—'}</p>}
-          </div>
-        </div>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,300px)] xl:items-center">
         {s ? <OrderStageStepper stage={s.stage} /> : <Skeleton className="h-9 w-full max-w-xl" />}
         <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm dark:border-blue-900 dark:bg-blue-950/30">
           <Lightbulb className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />
@@ -161,12 +153,6 @@ export function OrderDeliveryTab({ order, requestedDate, onRequestedDate, dateEd
             : <DeliveryPlanPanel value={form} onChange={setForm} locked={planLocked} fallbackLocationName={plan.data?.locationName} />}
       </Section>
 
-      {/* quick add */}
-      {canPlan && s && toScheduleTotal > 0 && (
-        <QuickAdd orderId={order.id} lines={lines} plan={plan.data} form={form} fallbackLocationId={order.locationId}
-          nextIndex={list.filter((d) => d.stage !== 'cancelled').length + 1}
-          onAdvanced={(initialQty) => setAction({ key: 'add', initialQty })} />
-      )}
       {!orderOpen && order.status !== 'done' && (
         <p className="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
           {order.onHold ? tx('The order is on hold; deliveries resume once it is released.') : tx('Confirm the sales order to schedule deliveries.')}
@@ -240,101 +226,6 @@ function ErrorBox({ text, onRetry }: { text: string; onRetry: () => void }) {
       <span>{text}</span><Button size="sm" variant="outline" onClick={onRetry}>{tx('Retry')}</Button>
     </div>
   );
-}
-
-/** Inline "Add delivery" row: date, method, driver, vehicle and a share of what remains (or a quantity, for one line). */
-function QuickAdd({ orderId, lines, plan, form, fallbackLocationId, nextIndex, onAdvanced }: {
-  orderId: string; lines: SummaryLine[]; plan?: DeliveryPlan; form: HandoverForm | null; fallbackLocationId: string | null; nextIndex: number;
-  onAdvanced: (initialQty: Record<string, number>) => void;
-}) {
-  const open = lines.filter((l) => n(l.toSchedule) > 0);
-  const oneLine = open.length === 1 ? open[0] : null;
-  const planMethod = form ? PLAN_TO_METHOD[form.method] : plan ? PLAN_TO_METHOD[plan.method] : 'site_delivery';
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [method, setMethod] = useState<DeliveryMethod>(planMethod);
-  useEffect(() => setMethod(planMethod), [planMethod]);
-  const [driver, setDriver] = useState('');
-  const [vehicle, setVehicle] = useState('');
-  const multiple = (form?.deliveryScope ?? plan?.deliveryScope) !== 'full';
-  const [scope, setScope] = useState<'full' | 'partial'>(multiple ? 'partial' : 'full');
-  const [amount, setAmount] = useState('');
-  const [unit, setUnit] = useState<'%' | 'qty'>('%');
-  useEffect(() => { if (!oneLine && unit === 'qty') setUnit('%'); }, [oneLine, unit]);
-
-  const quantities = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const l of open) {
-      const avail = n(l.toSchedule);
-      let v = avail;
-      if (scope === 'partial') v = unit === 'qty' ? Math.min(n(amount), avail) : Math.floor(avail * Math.min(n(amount), 100) * 10) / 1000;
-      if (v > 0) out[l.lineId] = v;
-    }
-    return out;
-  }, [open, scope, unit, amount]);
-  const needsPlate = method === 'site_delivery' || method === 'warehouse_transfer';
-  const missing = !date ? tx('Choose the date') : needsPlate && !vehicle.trim() ? tx('Enter the vehicle')
-    : method === 'warehouse_transfer' && !form?.destinationLocationId ? tx('Set the destination warehouse in the plan, or use More options')
-      : method === 'courier' && !form?.courierName ? tx('Set the courier in the plan, or use More options')
-        : scope === 'partial' && !(n(amount) > 0) ? tx('Enter the quantity') : unit === 'qty' && oneLine && n(amount) > n(oneLine.toSchedule) ? `${tx('Max')} ${qty(oneLine.toSchedule)}`
-          : !Object.keys(quantities).length ? tx('Enter the quantity') : null;
-
-  const add = useDeliveryAction(async () => {
-    const body: Record<string, unknown> = {
-      plannedDate: date, deliveryMethod: method, driverName: driver || undefined, vehiclePlate: vehicle || undefined,
-      locationId: form?.locationId || fallbackLocationId || undefined, deliveryAddress: method === 'site_delivery' || method === 'courier' ? form?.address || undefined : undefined,
-      siteContactName: form?.contactName || undefined, siteContactPhone: form?.contactPhone || undefined,
-      destinationLocationId: method === 'warehouse_transfer' ? form?.destinationLocationId || undefined : undefined,
-      transportCompany: method === 'courier' ? form?.courierName || undefined : undefined,
-      notes: form?.notes || undefined,
-      lines: Object.entries(quantities).map(([lineId, quantity]) => ({ lineId, quantity })),
-    };
-    await api.post(`/sales/orders/${orderId}/deliveries`, body);
-  }, tx('Delivery scheduled'));
-
-  const sel = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
-  return (
-    <section data-tour="sales.order.add-delivery" className="rounded-xl border border-primary/30 bg-primary/[0.03] p-4 shadow-sm">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground"><Plus className="h-4 w-4" /></span>{tx('Add delivery')}</h3>
-        <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => onAdvanced(quantities)}>{tx('More options & per-product quantities…')}</button>
-      </div>
-      <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-[110px_150px_1fr_1fr_1fr_130px_170px_auto]">
-        <Field label={tx('Delivery #')}><Input disabled value={`${tx('Delivery')} ${nextIndex}`} /></Field>
-        <Field label={tx('Scheduled date')}><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-        <Field label={tx('Delivery method')}>
-          <select className={sel} value={method} onChange={(e) => setMethod(e.target.value as DeliveryMethod)}>
-            {(Object.keys(METHOD_META) as DeliveryMethod[]).map((m) => <option key={m} value={m}>{METHOD_META[m].label}</option>)}
-          </select>
-        </Field>
-        <Field label={tx('Driver')}><Input value={driver} placeholder={tx('Driver name')} onChange={(e) => setDriver(e.target.value)} /></Field>
-        <Field label={tx('Vehicle')}><Input value={vehicle} placeholder="UBH 123D" onChange={(e) => setVehicle(e.target.value)} /></Field>
-        <Field label={tx('Delivery scope')}>
-          <select className={sel} value={scope} onChange={(e) => setScope(e.target.value as 'full' | 'partial')}>
-            <option value="full">{tx('All remaining')}</option><option value="partial">{tx('Partial')}</option>
-          </select>
-        </Field>
-        <Field label={tx('Quantity / share')}>
-          <div className="flex">
-            <Input type="number" min={0} step="any" disabled={scope === 'full'} className="rounded-r-none" value={scope === 'full' ? '' : amount}
-              placeholder={scope === 'full' ? '100' : unit === '%' ? '60' : qty(oneLine?.toSchedule)} onChange={(e) => setAmount(e.target.value)} />
-            <select className="h-9 rounded-l-none rounded-r-md border border-l-0 bg-background px-2 text-sm" value={unit} disabled={scope === 'full'}
-              onChange={(e) => setUnit(e.target.value as '%' | 'qty')}>
-              <option value="%">%</option>{oneLine && <option value="qty">{oneLine.uomCode ?? tx('qty')}</option>}
-            </select>
-          </div>
-        </Field>
-        <Button disabled={!!missing || add.isPending} title={missing ?? undefined} onClick={() => add.mutate(undefined, { onSuccess: () => { setAmount(''); setDriver(''); setVehicle(''); } })}>
-          <Plus className="mr-1 h-4 w-4" />{tx('Add')}
-        </Button>
-      </div>
-      {missing && (driver || vehicle || amount) && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{missing}</p>}
-      {!multiple && <p className="mt-2 text-xs text-muted-foreground">{tx('Multiple deliveries are off in the plan: this delivery takes everything still open.')}</p>}
-    </section>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="block space-y-1"><span className="text-xs font-medium text-muted-foreground">{label}</span>{children}</label>;
 }
 
 /** The deliveries of the order: filters, search and per-delivery actions. */

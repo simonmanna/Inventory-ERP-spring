@@ -351,7 +351,7 @@ export function SalesOrderPage() {
               // Use the new customer at once (credit / billing panel and agreements follow the selection).
               pickPartner(c.id, c.name);
             }} />
-            <OrderHeaderFields only={[...(!isNew && o?.customerRef ? ['customerRef' as const] : []), 'payment', 'priority']} value={header} customerRef={customerRef} disabled={!editable} onChange={(h) => { setHeader(h); setDirty(true); }} onCustomerRef={(v) => { setCustomerRef(v); setDirty(true); }} />
+            <OrderHeaderFields only={[...(!isNew && o?.customerRef ? ['customerRef' as const] : []), 'payment']} value={header} customerRef={customerRef} disabled={!editable} onChange={(h) => { setHeader(h); setDirty(true); }} onCustomerRef={(v) => { setCustomerRef(v); setDirty(true); }} />
             {o && (
               <>
                 <InlineField label={tx('Source Doc')}>
@@ -359,7 +359,6 @@ export function SalesOrderPage() {
                     ? <Link to={`/sales/quotations/${o.quotationId}`} className="text-primary hover:underline">{o.quotationNumber}</Link>
                     : <span className="text-muted-foreground">-</span>}
                 </InlineField>
-                <InlineField label={tx('Salesperson')}>{o.ownerName ?? <span className="text-muted-foreground">-</span>}</InlineField>
               </>
             )}
           </div>
@@ -463,7 +462,6 @@ export function SalesOrderPage() {
             {isNew || !o ? (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center gap-4">
-                  <Field label={tx('Requested date')}><Input type="date" className="w-44" disabled={!editable} value={requestedDate} onChange={(e) => { setRequestedDate(e.target.value); setDirty(true); }} /></Field>
                   <OrderStageStepper stage="pending" />
                 </div>
                 <p className="text-xs text-muted-foreground">{tx('Plan how the goods reach the customer. Saved with the order; deliveries are scheduled once it is confirmed.')}</p>
@@ -475,8 +473,7 @@ export function SalesOrderPage() {
                 </Field>
               </div>
             ) : (
-              <OrderDeliveryTab order={o} requestedDate={requestedDate} dateEditable={editable}
-                onRequestedDate={(v) => { setRequestedDate(v); setDirty(true); }}
+              <OrderDeliveryTab order={o}
                 footer={<AvailabilityPanel order={o} />} />
             )}
           </TabsContent>
@@ -500,6 +497,11 @@ export function SalesOrderPage() {
           </TabsContent>
 
           <TabsContent value="other" className="mt-0 space-y-4 p-5">
+            {o && (
+              <TabSection title={tx('Sales')}>
+                <Field label={tx('Salesperson')}><p className="py-2 text-sm">{o.ownerName ?? <span className="text-muted-foreground">-</span>}</p></Field>
+              </TabSection>
+            )}
             {o ? (
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <ChangeRequestsPanel orderId={o.id} /><AmendmentHistory orderId={o.id} />
