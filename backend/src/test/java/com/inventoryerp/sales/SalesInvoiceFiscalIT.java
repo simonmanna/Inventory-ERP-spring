@@ -12,18 +12,19 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
 /**
- * ADR-S094 C4b (AD-5): every posted invoice of an order-type Sale is registered with the fiscal authority of the
- * sale's branch through the outbox, one operation per document ({@code ownerKind = document}), and so is a credit note
+ * ADR-S094 C4b (AD-5): every posted invoice of an order-type Sale is registered with the organization's fiscal authority
+ * (ADR-S095: an org setting, AD-5's per-branch provider retired with cash sales) through the outbox, one operation per document ({@code ownerKind = document}), and so is a credit note
  * on a registered sale invoice, once the invoice is registered. A registered invoice is credited, not cancelled. The
  * authority is the mock provider (remote: queued, sent by the retry route) or {@code none} (local: completed at once).
  */
-class SalesInvoiceFiscalIT extends CashSaleTestBase {
+class SalesInvoiceFiscalIT extends SaleTestBase {
 
     @Autowired
     FiscalAdapters.Mock mock;
@@ -35,13 +36,16 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
     @BeforeAll
     void fiscalBranch() {
         mockBranch = branch("Fiscal orders " + sfx);
-        String floor = location("Fiscal orders floor " + sfx, mockBranch);
-        profile(mockBranch, floor, false, Map.of("fiscalProvider", "mock", "numberPrefix", "F" + rnd()));
         service = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"salesPrice\","
                 + " \"costPrice\", \"trackInventory\", \"invoicePolicy\", \"categoryId\", \"updatedAt\") VALUES (?, ?, ?,"
                 + " ?, 'service', 100, 0, false, 'ordered', ?, now())").params(service, demoOrg, "FIS-"
                         + UUID.randomUUID().toString().substring(0, 8), "Fiscal service " + sfx, category).update();
+    }
+
+    @BeforeEach
+    void mockProvider() {
+        fiscalProvider("mock");
     }
 
     @AfterEach
@@ -60,12 +64,6 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
         String id = ok(201, "POST", "/sales/orders", body).get("id").asString();
         ok(200, "POST", "/sales/orders/" + id + "/confirm", null);
         return id;
-    }
-
-    JsonNode money(String path, Object body) {
-        Res r = call("POST", path, body, key(adminToken));
-        assertThat(r.status()).as(path + " → " + r.raw().body()).isLessThan(300);
-        return r.body();
     }
 
     /** A posted regular invoice of the sale. */
@@ -115,15 +113,6 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
         return "doc:" + documentId + ":" + operation + ":1";
     }
 
-    String saleFiscalStatus(String so) {
-        return jdbc.sql("SELECT \"fiscalStatus\" FROM \"SalesOrder\" WHERE id = ?").param(so).query(String.class)
-                .optional().orElse(null);
-    }
-
-    long events(String so, String action) {
-        return count("SELECT count(*) FROM \"SalesOrderEvent\" WHERE \"orderId\" = ? AND action = ?", so, action);
-    }
-
     String status(String documentId) {
         return jdbc.sql("SELECT status::text FROM \"Document\" WHERE id = ?").param(documentId).query(String.class)
                 .single();
@@ -140,18 +129,15 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
     void postedInvoiceIsRegistered() {
         String c = customer();
         String so = order(mockBranch, c, 10);
-        String before = saleFiscalStatus(so);
         String inv = invoice(so);
 
         Map<String, Object> d = op(inv, "issue");
         assertThat(d.get("ownerKind")).isEqualTo("document");
         assertThat(d.get("salesOrderId")).isEqualTo(so);
-        assertThat(d.get("submissionId")).isNull();
         assertThat(d.get("provider")).isEqualTo("mock");
         assertThat(d.get("status")).as("queued in the posting transaction, sent afterwards").isEqualTo("pending");
         assertThat(d.get("requestRef")).isEqualTo(ref(inv, "issue"));
         assertThat(mock.submissions(ref(inv, "issue"))).isZero();
-        assertThat(saleFiscalStatus(so)).as("the sale's own status is a cash sale's document").isEqualTo(before);
 
         JsonNode listed = ok(200, "GET", "/sales/orders/" + so + "/fiscal", null);
         assertThat(listed.size()).isEqualTo(1);
@@ -170,9 +156,6 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
         assertThat(num(sent.get("subtotal"))).isEqualByComparingTo("1000");
         assertThat(num(sent.get("taxAmount"))).isEqualByComparingTo("180");
         assertThat(num(sent.get("total"))).isEqualByComparingTo("1180");
-        assertThat(saleFiscalStatus(so)).isEqualTo(before);
-        assertThat(events(so, "fiscal_issue_requested")).isEqualTo(1);
-        assertThat(events(so, "fiscal_issue_succeeded")).isEqualTo(1);
     }
 
     @Test
@@ -197,8 +180,9 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
     }
 
     @Test
-    @DisplayName("FI-O3: a branch without an outside authority (provider none) registers the invoice at once")
+    @DisplayName("FI-O3: an organization without an outside authority (provider none) registers the invoice at once")
     void localProviderCompletesAtOnce() {
+        fiscalProvider("none");
         String so = order(branch, customer(), 2);
         String inv = invoice(so);
         Map<String, Object> d = op(inv, "issue");
@@ -242,7 +226,6 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
         assertThat(sent.get("originalRequestRef")).isEqualTo(ref(inv, "issue"));
         assertThat(sent.get("originalInvoiceId")).isEqualTo(inv);
         assertThat(num(sent.get("total"))).isEqualByComparingTo("118");
-        assertThat(events(so, "fiscal_credit_note_succeeded")).isEqualTo(1);
     }
 
     @Test
@@ -287,6 +270,7 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
                 + " with a credit note instead of cancelling it");
         assertThat(status(inv)).isEqualTo("posted");
 
+        fiscalProvider("none");
         String local = order(branch, customer(), 2);
         String localInv = invoice(local);
         Res cancelled = cancel(localInv);
@@ -299,34 +283,6 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
         assertThat(d.get("requestRef")).isEqualTo(ref(localInv, "cancel"));
     }
 
-    // ------------------------------------------------------------------ FI-O6: cash sales
-
-    @Test
-    @DisplayName("FI-O6: a cash sale keeps its one sale-level document; a credit on its invoice is registered once")
-    void cashSaleKeepsItsSaleDocument() {
-        String c = customer();
-        String id = paidDraft(c, 1);
-        confirmed(id);
-        String inv = invoiceOf(id);
-        assertThat(count("SELECT count(*) FROM \"FiscalDocument\" WHERE \"salesOrderId\" = ?", id)).isEqualTo(1);
-        Map<String, Object> issue = op(inv, "issue");
-        assertThat(issue.get("ownerKind")).as("the confirm registers the sale, not its invoice").isEqualTo("sale");
-        assertThat(count("SELECT count(*) FROM \"FiscalDocument\" WHERE \"salesOrderId\" = ? AND \"ownerKind\" ="
-                + " 'document'", id)).isZero();
-
-        String paid = status(inv);
-        Res refused = cancel(inv);
-        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
-        assertThat(status(inv)).isEqualTo(paid);
-
-        String cn = creditNote(inv, c);
-        Map<String, Object> credit = op(cn, "credit_note");
-        assertThat(credit.get("ownerKind")).isEqualTo("document");
-        assertThat(credit.get("salesOrderId")).isEqualTo(id);
-        assertThat(credit.get("status")).isEqualTo("succeeded");
-        assertThat(saleFiscalStatus(id)).as("a credit does not cancel the sale's document").isEqualTo("issued");
-    }
-
     // ------------------------------------------------------------------ FI-O8: authorization
 
     @Test
@@ -335,18 +291,13 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
         String so = order(mockBranch, customer(), 10);
         String inv = invoice(so);
         String viewer = user("fiscal-viewer", mockBranch, "sales:order:read", "sales:order:read_all");
-        String cashViewer = user("fiscal-cash-viewer", mockBranch, "sales:cash_sale:read");
         String outsider = user("fiscal-outsider", mockBranch, "sales:quotation:read");
-        String cashReviewer = user("fiscal-cash-reviewer", mockBranch, "sales:cash_sale:review", "sales:order:read",
-                "sales:order:read_all");
         String invoicer = user("fiscal-invoicer", mockBranch, "sales:invoice:create", "sales:order:read",
                 "sales:order:read_all");
 
         assertThat(call("GET", "/sales/orders/" + so + "/fiscal", null, viewer).status()).isEqualTo(200);
         assertThat(call("GET", "/sales/orders/" + so + "/fiscal", null, outsider).status()).isEqualTo(403);
         assertThat(call("POST", "/sales/orders/" + so + "/fiscal/retry", null, outsider).status()).isEqualTo(403);
-        // an order is not visible to a cash-sale reader (C3: orders follow the order permissions)
-        assertThat(call("GET", "/sales/orders/" + so + "/fiscal", null, cashViewer).status()).isEqualTo(404);
 
         mock.script("timeout_accepted");
         assertThat(call("POST", "/sales/orders/" + so + "/fiscal/retry", null, viewer).status()).isEqualTo(200);
@@ -355,10 +306,9 @@ class SalesInvoiceFiscalIT extends CashSaleTestBase {
         String path = "/sales/orders/" + so + "/fiscal/" + d.get("id") + "/resolve";
         Map<String, Object> body = Map.of("resolution", "issued", "fiscalNumber", "FDN-PORTAL-" + rnd(), "note",
                 "Found on the authority's portal");
-        assertThat(call("POST", path, body, viewer).status()).isEqualTo(403);
-        Res cashOnly = call("POST", path, body, cashReviewer);
-        assertThat(cashOnly.status()).isEqualTo(403);
-        assertThat(message(cashOnly)).isEqualTo("Missing required permission(s): sales:invoice:create");
+        Res viewOnly = call("POST", path, body, viewer);
+        assertThat(viewOnly.status()).isEqualTo(403);
+        assertThat(message(viewOnly)).isEqualTo("Missing required permission(s): sales:invoice:create");
         Res resolved = call("POST", path, body, invoicer);
         assertThat(resolved.status()).as(resolved.raw().body()).isEqualTo(200);
         assertThat(op(inv, "issue").get("status")).isEqualTo("succeeded");

@@ -90,9 +90,6 @@ public class DmsResourceRegistry {
                 new TableResource(jdbc, "invoice_delivery", "Invoice delivery", Permissions.INVOICE__READ,
                         Permissions.INVOICE__UPDATE, "sales", "SELECT coalesce(\"documentNumber\", reference, id) FROM"
                         + " \"Document\" WHERE id = ? AND \"organizationId\" = ?", "/invoices/"),
-                new TableResource(jdbc, "cash_sale_delivery", "Cash sale delivery", Permissions.SALES__CASH_SALE_READ,
-                        Permissions.SALES__CASH_SALE_CREATE, "sales", "SELECT number FROM \"SalesSubmission\" WHERE"
-                        + " id = ? AND \"organizationId\" = ?", "/sales/cash-sales/"),
                 new TableResource(jdbc, "purchase_order", "Purchase order",
                         Permissions.PROCUREMENT__PURCHASE_ORDER__READ, Permissions.PROCUREMENT__PURCHASE_ORDER__UPDATE,
                         "purchase", "SELECT \"orderNumber\" FROM \"PurchaseOrder\" WHERE id = ? AND"

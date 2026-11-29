@@ -228,51 +228,6 @@ class DeliveryResidualsIT extends InventoryAuditSupport {
         assertClean();
     }
 
-    @Test
-    @DisplayName("F5: a cash-sale confirm leaves stock reserved for a sales order alone (refused, nothing posted)")
-    void reservationRefusalOnCashSaleConfirm() {
-        fresh();
-        String sfx = UUID.randomUUID().toString().substring(0, 4).toUpperCase().replaceAll("[^A-Z0-9]", "X");
-        String cash = TenantContext.run(TenantStore.user(org, auditUserId), () -> new TransactionTemplate(txm)
-                .execute(s -> accounts.ensureByCode("10" + (1000 + (int) (Math.random() * 8999)), "Showroom cash "
-                        + sfx, "cash", null)));
-        String branch = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"Branch\" (id, \"organizationId\", code, name, \"updatedAt\") VALUES (?, ?, ?, ?, now())")
-                .params(branch, org, "B-" + sfx, "Showroom " + sfx).update();
-        String store = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"InventoryLocation\" (id, \"organizationId\", code, name, type, \"branchId\", \"updatedAt\")"
-                + " VALUES (?, ?, ?, ?, 'store', ?, now())").params(store, org, "SR-" + sfx, "Showroom floor " + sfx,
-                        branch).update();
-        String walkIn = partner("Walk-in", false);
-        okA(201, "POST", "/sales/branch-profiles", Map.of("branchId", branch, "locationId", store, "cashAccountId", cash,
-                "walkInPartnerId", walkIn, "numberPrefix", "CS" + sfx.substring(0, 2)));
-        String customer = partner("Customer", false);
-        String p = product("CSR", Map.of("salesPrice", 300));
-        receive(p, store, 10, 100, null);
-        assertThat(onHand(p, store)).isEqualByComparingTo("10");
-        String so = salesOrder(customer, p, store, 8, 300);
-        assertThat(reserved(p, store)).as(() -> "order " + okA(200, "GET", "/sales/orders/" + so, null) + "; reservations "
-                + asOrg(() -> jdbc.sql("SELECT \"locationId\", quantity, status, \"sourceType\" FROM \"StockReservation\""
-                        + " WHERE \"organizationId\" = ? AND \"productId\" = ?").params(org, p).query().listOfRows()))
-                .isEqualByComparingTo("8");
-
-        String sale = okA(201, "POST", "/sales/cash-sales", Map.of("branchId", branch, "customerName", "Walk-in buyer",
-                "lines", List.of(Map.of("productId", p, "quantity", 5, "unitPrice", 300)))).get("id").asString();
-        double total = okA(200, "GET", "/sales/cash-sales/" + sale, null).get("grandTotal").asDouble();
-        JsonNode paid = okA(201, "POST", "/sales/cash-sales/" + sale + "/payments", Map.of("method", "cash", "amount",
-                total));
-        String payment = paid.get("payments").get(0).get("id").asString();
-        okA(200, "POST", "/sales/cash-sales/" + sale + "/payments/" + payment + "/verify", Map.of("status",
-                "verified"));
-        long journals = asOrg(() -> journalEntries());
-        Res confirm = moneyRes("/sales/cash-sales/" + sale + "/confirm", null);
-        assertThat(confirm.status()).as(confirm.raw().body()).isEqualTo(400);
-        assertThat(msg(confirm)).contains("Only 2 of").contains("is reserved for sales orders");
-        assertThat(onHand(p, store)).isEqualByComparingTo("10");
-        assertThat(asOrg(() -> journalEntries())).as("a refused confirm posts nothing").isEqualTo(journals);
-        assertClean();
-    }
-
     // ------------------------------------------------------------------ LK-3
 
     Connection ownerConnection() throws Exception {

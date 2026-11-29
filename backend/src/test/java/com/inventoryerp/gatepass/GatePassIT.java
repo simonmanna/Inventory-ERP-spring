@@ -34,18 +34,13 @@ class GatePassIT extends ApiTestSupport {
     String otherLocation;
     String customer;
     String goods;
+    String loose;
     String vat;
 
     @BeforeAll
     void fixtures() {
         adminId = jdbc.sql("SELECT id FROM \"User\" WHERE \"organizationId\" = ? AND email = 'admin@demo.test'")
                 .param(demoOrg).query(String.class).single();
-        String[] acc = new String[3];
-        TenantContext.run(TenantStore.user(demoOrg, adminId), () -> new TransactionTemplate(txm).executeWithoutResult(s -> {
-            acc[0] = accounts.ensureByCode("10" + num(), "Gate cash " + sfx, "cash", null);
-            acc[1] = accounts.ensureByCode("10" + num(), "Gate MTN " + sfx, "mobile_money", null);
-            acc[2] = accounts.ensureByCode("10" + num(), "Gate bank " + sfx, "bank", null);
-        }));
         branch = insert("INSERT INTO \"Branch\" (id, \"organizationId\", code, name, \"updatedAt\") VALUES (?, ?, ?, ?,"
                 + " now())", "GB-" + sfx, "Gate branch " + sfx);
         location = insert("INSERT INTO \"InventoryLocation\" (id, \"organizationId\", code, name, type, \"branchId\","
@@ -62,9 +57,9 @@ class GatePassIT extends ApiTestSupport {
                 .params(UUID.randomUUID().toString(), demoOrg, goods, location).update();
         vat = insert("INSERT INTO \"Tax\" (id, \"organizationId\", name, code, rate, \"updatedAt\") VALUES (?, ?, ?, ?, 18,"
                 + " now())", "VAT 18 " + sfx, "G" + sfx);
-        ok(201, "POST", "/sales/branch-profiles", Map.of("branchId", branch, "locationId", location, "cashAccountId",
-                acc[0], "momoMtnAccountId", acc[1], "bankClearingAccountId", acc[2], "walkInPartnerId", customer,
-                "numberPrefix", "G" + sfx.substring(0, 4).replaceAll("[^A-Z0-9]", "X")));
+        loose = insert("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"salesPrice\","
+                + " \"costPrice\", \"trackInventory\", \"updatedAt\") VALUES (?, ?, ?, ?, 'consumable'::\"ProductType\", 500,"
+                + " 0, false, now())", "GS-" + sfx, "Sand bags " + sfx);
     }
 
     String insert(String sql, Object... rest) {
@@ -88,20 +83,20 @@ class GatePassIT extends ApiTestSupport {
         return h;
     }
 
-    /** A draft cash sale of {@code qty} × goods; paid and confirmed when {@code confirm}. */
-    String cashSale(int qty, boolean confirm) {
-        String id = ok(201, "POST", "/sales/cash-sales", Map.of("branchId", branch, "customerName", "ABC Ltd",
-                "lines", List.of(Map.of("productId", goods, "quantity", qty, "unitPrice", 35_000, "taxId", vat))))
-                .get("id").asString();
-        if (confirm) {
-            double total = ok(200, "GET", "/sales/cash-sales/" + id, null).get("grandTotal").asDouble();
-            JsonNode s = ok(201, "POST", "/sales/cash-sales/" + id + "/payments", Map.of("method", "cash", "amount", total));
-            String pay = s.get("payments").get(s.get("payments").size() - 1).get("id").asString();
-            ok(200, "POST", "/sales/cash-sales/" + id + "/payments/" + pay + "/verify", Map.of("status", "verified"));
-            Res r = call("POST", "/sales/cash-sales/" + id + "/confirm", null, key());
-            assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
-        }
+    /**
+     * A confirmed sales order of {@code qty} × {@code product} for the gate customer (ADR-S095: the gate-pass flows that
+     * ran on cash sales run on the order). Not stock-tracked goods ({@link #loose}) count as issued, so they may leave.
+     */
+    String order(String product, int qty) {
+        String id = ok(201, "POST", "/sales/orders", Map.of("partnerId", customer, "branchId", branch, "deliveryMethod",
+                "delivery", "deliveryAddress", "Plot 7, Site road", "lines", List.of(Map.of("productId", product,
+                        "quantity", qty, "unitPrice", 35_000, "taxId", vat)))).get("id").asString();
+        ok(200, "POST", "/sales/orders/" + id + "/confirm", null);
         return id;
+    }
+
+    String handoverStatus(String orderId) {
+        return ok(200, "GET", "/sales/orders/" + orderId + "/handover", null).get("status").asString();
     }
 
     Map<String, Object> issueBody(String type, String id, Object... extra) {
@@ -125,15 +120,15 @@ class GatePassIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("cash sale: draft pass carries warnings; caps per line; void frees quantity; cancelled source refused")
-    void cashSaleIssueAndCaps() {
-        String draft = cashSale(10, false);
-        JsonNode view = ok(200, "GET", "/gate-passes/source/cash_sale/" + draft, null);
+    @DisplayName("sales order: pass carries warnings; caps per line; void frees quantity; cancelled source refused")
+    void orderIssueAndCaps() {
+        String draft = order(goods, 10);
+        JsonNode view = ok(200, "GET", "/gate-passes/source/sales_order/" + draft, null);
         assertThat(view.get("warnings").valueStream().map(JsonNode::asString)).contains("goods_not_issued", "unpaid");
         String line = view.get("lines").get(0).get("sourceLineId").asString();
         assertThat(view.get("lines").get(0).get("remaining").asDouble()).isEqualTo(10);
 
-        JsonNode p1 = ok(201, "POST", "/gate-passes", issueBody("cash_sale", draft, "lines",
+        JsonNode p1 = ok(201, "POST", "/gate-passes", issueBody("sales_order", draft, "lines",
                 List.of(Map.of("sourceLineId", line, "quantity", 6))));
         assertThat(p1.get("number").asString()).startsWith("GP-");
         assertThat(p1.get("vehiclePlate").asString()).isEqualTo("UAX 123B");
@@ -141,34 +136,34 @@ class GatePassIT extends ApiTestSupport {
         assertThat(p1.has("verifyCode")).isFalse();
         assertThat(p1.get("partnerName").asString()).isEqualTo("Gate customer " + sfx);
 
-        Res over = as("POST", "/gate-passes", issueBody("cash_sale", draft, "lines",
+        Res over = as("POST", "/gate-passes", issueBody("sales_order", draft, "lines",
                 List.of(Map.of("sourceLineId", line, "quantity", 5))));
         assertThat(over.status()).isEqualTo(400);
         assertThat(over.body().get("message").asString()).isEqualTo("Quantity for Cement " + sfx
                 + " exceeds what is left to pass out (4)");
-        JsonNode p2 = ok(201, "POST", "/gate-passes", issueBody("cash_sale", draft));
+        JsonNode p2 = ok(201, "POST", "/gate-passes", issueBody("sales_order", draft));
         assertThat(p2.get("lines").get(0).get("quantity").asDouble()).isEqualTo(4);
-        assertThat(as("POST", "/gate-passes", issueBody("cash_sale", draft)).body().get("message").asString())
-                .isEqualTo("Every item of this cash sale is already on a gate pass");
+        assertThat(as("POST", "/gate-passes", issueBody("sales_order", draft)).body().get("message").asString())
+                .isEqualTo("Every item of this sales order is already on a gate pass");
 
         JsonNode voided = ok(200, "POST", "/gate-passes/" + p2.get("id").asString() + "/void", Map.of("reason", "wrong"));
         assertThat(voided.get("state").asString()).isEqualTo("void");
         assertThat(as("POST", "/gate-passes/" + p2.get("id").asString() + "/void", Map.of("reason", "x")).status())
                 .isEqualTo(400);
-        assertThat(ok(200, "GET", "/gate-passes/source/cash_sale/" + draft, null).get("lines").get(0).get("remaining")
+        assertThat(ok(200, "GET", "/gate-passes/source/sales_order/" + draft, null).get("lines").get(0).get("remaining")
                 .asDouble()).isEqualTo(4);
 
-        Map<String, Object> noPlate = issueBody("cash_sale", draft);
+        Map<String, Object> noPlate = issueBody("sales_order", draft);
         noPlate.remove("vehiclePlate");
         assertThat(as("POST", "/gate-passes", noPlate).body().get("message").asString())
                 .isEqualTo("vehiclePlate should not be empty for a driver");
-        assertThat(as("POST", "/gate-passes", issueBody("cash_sale", draft, "bearerType", "boat")).status()).isEqualTo(400);
-        assertThat(as("POST", "/gate-passes", issueBody("cash_sale", draft, "lines",
+        assertThat(as("POST", "/gate-passes", issueBody("sales_order", draft, "bearerType", "boat")).status()).isEqualTo(400);
+        assertThat(as("POST", "/gate-passes", issueBody("sales_order", draft, "lines",
                 List.of(Map.of("sourceLineId", "nope", "quantity", 1)))).status()).isEqualTo(400);
 
-        jdbc.sql("UPDATE \"SalesSubmission\" SET \"executionStatus\" = 'cancelled' WHERE id = ?").param(draft).update();
-        assertThat(as("POST", "/gate-passes", issueBody("cash_sale", draft)).body().get("message").asString())
-                .isEqualTo("Cannot issue a gate pass for a cancelled cash sale");
+        jdbc.sql("UPDATE \"SalesOrder\" SET status = 'cancelled' WHERE id = ?").param(draft).update();
+        assertThat(as("POST", "/gate-passes", issueBody("sales_order", draft)).body().get("message").asString())
+                .isEqualTo("Cannot issue a gate pass for a cancelled sales order");
         // The pass issued before the cancel can no longer be used at the gate.
         Res blocked = as("POST", "/gate-passes/" + p1.get("id").asString() + "/gate-out", Map.of());
         assertThat(blocked.body().get("message").asString())
@@ -176,14 +171,13 @@ class GatePassIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("gate: verify by QR text, wrong code / plate refused, gate-out marks the cash sale dispatched, once only")
-    void gateOutCashSale() {
-        String sale = cashSale(3, true);
-        JsonNode view = ok(200, "GET", "/gate-passes/source/cash_sale/" + sale, null);
+    @DisplayName("gate: verify by QR text, wrong code / plate refused, gate-out marks the handover dispatched, once only")
+    void gateOutOrder() {
+        String sale = order(loose, 3);
+        JsonNode view = ok(200, "GET", "/gate-passes/source/sales_order/" + sale, null);
         assertThat(view.get("source").get("goodsIssued").asBoolean()).isTrue();
-        assertThat(view.get("source").get("paymentState").asString()).isEqualTo("paid");
-        assertThat(view.get("warnings").size()).isZero();
-        JsonNode p = ok(201, "POST", "/gate-passes", issueBody("cash_sale", sale, "bearerType", "person",
+        assertThat(view.get("warnings").valueStream().map(JsonNode::asString)).doesNotContain("goods_not_issued");
+        JsonNode p = ok(201, "POST", "/gate-passes", issueBody("sales_order", sale, "bearerType", "person",
                 "vehiclePlate", "", "bearerName", "Mary Walker"));
         String id = p.get("id").asString();
         String number = p.get("number").asString();
@@ -203,13 +197,12 @@ class GatePassIT extends ApiTestSupport {
 
         JsonNode out = ok(200, "POST", "/gate-passes/" + id + "/gate-out", Map.of("verifyCode", code, "note", "ok"));
         assertThat(out.get("state").asString()).isEqualTo("used");
-        assertThat(out.get("sourceUpdate").asString()).isEqualTo("Cash sale delivery marked dispatched");
+        assertThat(out.get("sourceUpdate").asString()).isEqualTo("Handover marked dispatched");
         assertThat(out.get("events").valueStream().map(e -> e.get("type").asString()))
                 .containsExactly("issued", "refused", "gate_out");
-        JsonNode sale2 = ok(200, "GET", "/sales/cash-sales/" + sale, null);
-        assertThat(sale2.get("deliveryStatus").asString()).isEqualTo("dispatched");
-        assertThat(sale2.get("deliveryMethod").asString()).isEqualTo("pickup");
-        assertThat(sale2.get("deliveryDriver").asString()).isEqualTo("Mary Walker");
+        JsonNode h = ok(200, "GET", "/sales/orders/" + sale + "/handover", null);
+        assertThat(h.get("status").asString()).isEqualTo("dispatched");
+        assertThat(h.get("driver").asString()).isEqualTo("Mary Walker");
 
         Res again = as("POST", "/gate-passes/" + id + "/gate-out", Map.of());
         assertThat(again.status()).isEqualTo(409);
@@ -221,8 +214,8 @@ class GatePassIT extends ApiTestSupport {
     @Test
     @DisplayName("gate: plate must match; expired pass refused")
     void plateAndExpiry() {
-        String sale = cashSale(2, true);
-        String id = ok(201, "POST", "/gate-passes", issueBody("cash_sale", sale, "validHours", 2)).get("id").asString();
+        String sale = order(loose, 2);
+        String id = ok(201, "POST", "/gate-passes", issueBody("sales_order", sale, "validHours", 2)).get("id").asString();
         Res wrong = as("POST", "/gate-passes/" + id + "/gate-out", Map.of("plate", "UBB 999Z"));
         assertThat(wrong.body().get("message").asString())
                 .isEqualTo("Vehicle plate UBB 999Z does not match the gate pass (UAX 123B)");
@@ -231,7 +224,7 @@ class GatePassIT extends ApiTestSupport {
         assertThat(as("POST", "/gate-passes/" + id + "/gate-out", Map.of("plate", "UAX-123B")).body().get("message")
                 .asString()).startsWith("Gate pass expired at ");
         assertThat(ok(200, "GET", "/gate-passes?status=expired&sourceId=" + sale, null).get("data").size()).isEqualTo(1);
-        assertThat(as("POST", "/gate-passes", issueBody("cash_sale", sale, "validHours", 500)).status()).isEqualTo(400);
+        assertThat(as("POST", "/gate-passes", issueBody("sales_order", sale, "validHours", 500)).status()).isEqualTo(400);
     }
 
     @Test
@@ -270,41 +263,6 @@ class GatePassIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("invoice of a cash sale: paid, goods issued; gate-out updates the cash sale that manages its delivery")
-    void invoiceFromCashSale() {
-        String sale = cashSale(5, true);
-        ok(200, "POST", "/sales/cash-sales/" + sale + "/submit", null);
-        Res inv = call("POST", "/sales/cash-sales/" + sale + "/approve-and-invoice", null, key());
-        assertThat(inv.status()).as(inv.raw().body()).isEqualTo(200);
-        String invoiceId = inv.body().get("currentInvoiceId").asString();
-        // 2 of the 5 already went out on a pass of the cash sale: the invoice shares that cap (same goods).
-        String saleLine = ok(200, "GET", "/gate-passes/source/cash_sale/" + sale, null).get("lines").get(0)
-                .get("sourceLineId").asString();
-        ok(201, "POST", "/gate-passes", issueBody("cash_sale", sale, "lines", List.of(Map.of("sourceLineId", saleLine,
-                "quantity", 2))));
-        JsonNode view = ok(200, "GET", "/gate-passes/source/invoice/" + invoiceId, null);
-        assertThat(view.get("source").get("paymentState").asString()).isEqualTo("paid");
-        assertThat(view.get("source").get("goodsIssued").asBoolean()).isTrue();
-        assertThat(view.get("lines").get(0).get("sourceQuantity").asDouble()).isEqualTo(5);
-        assertThat(view.get("lines").get(0).get("remaining").asDouble()).isEqualTo(3);
-        String invLine = view.get("lines").get(0).get("sourceLineId").asString();
-        assertThat(as("POST", "/gate-passes", issueBody("invoice", invoiceId, "lines", List.of(Map.of("sourceLineId",
-                invLine, "quantity", 4)))).body().get("message").asString())
-                .isEqualTo("Quantity for Cement " + sfx + " exceeds what is left to pass out (3)");
-        JsonNode p = ok(201, "POST", "/gate-passes", issueBody("invoice", invoiceId, "destination", "Plot 9, Mukono"));
-        assertThat(p.get("lines").get(0).get("quantity").asDouble()).isEqualTo(3);
-        assertThat(p.get("warnings").size()).isZero();
-        assertThat(ok(200, "GET", "/gate-passes/source/cash_sale/" + sale, null).get("lines").get(0).get("remaining")
-                .asDouble()).isZero();
-        JsonNode out = ok(200, "POST", "/gate-passes/" + p.get("id").asString() + "/gate-out", Map.of());
-        assertThat(out.get("sourceUpdate").asString()).isEqualTo("Cash sale delivery marked dispatched");
-        JsonNode s = ok(200, "GET", "/sales/cash-sales/" + sale, null);
-        assertThat(s.get("deliveryStatus").asString()).isEqualTo("dispatched");
-        assertThat(s.get("deliveryMethod").asString()).isEqualTo("pickup"); // the sale's own plan is kept
-        assertThat(s.get("deliveryVehicle").asString()).isEqualTo("UAX 123B");
-    }
-
-    @Test
     @DisplayName("stock transfer: pass from the source branch, recorded at the gate only")
     void stockTransfer() {
         String t = ok(200, "POST", "/inventory/transfers", Map.of("fromLocationId", location, "toLocationId",
@@ -327,8 +285,8 @@ class GatePassIT extends ApiTestSupport {
     @Test
     @DisplayName("PDF prints and counts copies; other organization cannot see the pass")
     void pdfAndTenancy() {
-        String sale = cashSale(1, true);
-        String id = ok(201, "POST", "/gate-passes", issueBody("cash_sale", sale)).get("id").asString();
+        String sale = order(loose, 1);
+        String id = ok(201, "POST", "/gate-passes", issueBody("sales_order", sale)).get("id").asString();
         for (int i = 0; i < 2; i++) {
             HttpResponse<byte[]> pdf = downloadBytes("/gate-passes/" + id + "/pdf");
             assertThat(pdf.statusCode()).isEqualTo(200);
@@ -339,18 +297,18 @@ class GatePassIT extends ApiTestSupport {
         assertThat(p.get("events").valueStream().filter(e -> "printed".equals(e.get("type").asString())).count())
                 .isEqualTo(2);
         assertThat(call("GET", "/gate-passes/" + id, null, otherToken).status()).isEqualTo(404);
-        assertThat(call("GET", "/gate-passes/source/cash_sale/" + sale, null, otherToken).status()).isEqualTo(404);
+        assertThat(call("GET", "/gate-passes/source/sales_order/" + sale, null, otherToken).status()).isEqualTo(404);
     }
 
     @Test
     @DisplayName("concurrency: two simultaneous passes for the same goods — exactly one is issued")
     void concurrentIssue() throws Exception {
-        String sale = cashSale(7, true);
+        String sale = order(loose, 7);
         var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
         try {
             List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
             for (int i = 0; i < 4; i++) {
-                results.add(pool.submit(() -> as("POST", "/gate-passes", issueBody("cash_sale", sale)).status()));
+                results.add(pool.submit(() -> as("POST", "/gate-passes", issueBody("sales_order", sale)).status()));
             }
             List<Integer> statuses = new java.util.ArrayList<>();
             for (var f : results) {
@@ -369,11 +327,11 @@ class GatePassIT extends ApiTestSupport {
     @Test
     @DisplayName("DEL-11: a pass whose source quantity shrank after issue is blocked at the gate until voided and reissued")
     void staleGatePass() {
-        String sale = cashSale(5, true);
-        String id = ok(201, "POST", "/gate-passes", issueBody("cash_sale", sale)).get("id").asString();
+        String sale = order(loose, 5);
+        String id = ok(201, "POST", "/gate-passes", issueBody("sales_order", sale)).get("id").asString();
         assertThat(ok(200, "GET", "/gate-passes/" + id, null).get("canLetOut").asBoolean()).isTrue();
         // the source now holds 3 (forced in SQL so the gate check is proved on its own)
-        jdbc.sql("UPDATE \"SalesSubmissionLine\" SET quantity = 3 WHERE \"submissionId\" = ?").param(sale).update();
+        jdbc.sql("UPDATE \"SalesOrderLine\" SET quantity = 3 WHERE \"orderId\" = ?").param(sale).update();
         JsonNode p = ok(200, "GET", "/gate-passes/" + id, null);
         assertThat(p.get("canLetOut").asBoolean()).isFalse();
         assertThat(p.get("problems").valueStream().map(JsonNode::asString)).contains("source_quantity_changed");
@@ -384,7 +342,7 @@ class GatePassIT extends ApiTestSupport {
         assertThat(ok(200, "GET", "/gate-passes/" + id, null).get("state").asString()).isEqualTo("issued");
 
         ok(200, "POST", "/gate-passes/" + id + "/void", Map.of("reason", "re-weighed"));
-        JsonNode fresh = ok(201, "POST", "/gate-passes", issueBody("cash_sale", sale));
+        JsonNode fresh = ok(201, "POST", "/gate-passes", issueBody("sales_order", sale));
         assertThat(fresh.get("lines").get(0).get("quantity").asDouble()).isEqualTo(3);
         JsonNode out = ok(200, "POST", "/gate-passes/" + fresh.get("id").asString() + "/gate-out", Map.of("plate", "UAX123B"));
         assertThat(out.get("state").asString()).isEqualTo("used");
@@ -393,8 +351,8 @@ class GatePassIT extends ApiTestSupport {
     @Test
     @DisplayName("concurrency: the same pass at two gates at once — exactly one gate-out, one event, one dispatch")
     void concurrentGateOut() throws Exception {
-        String sale = cashSale(3, true);
-        String id = ok(201, "POST", "/gate-passes", issueBody("cash_sale", sale)).get("id").asString();
+        String sale = order(loose, 3);
+        String id = ok(201, "POST", "/gate-passes", issueBody("sales_order", sale)).get("id").asString();
         var start = new java.util.concurrent.CountDownLatch(1);
         var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
         try {
@@ -417,8 +375,7 @@ class GatePassIT extends ApiTestSupport {
         }
         assertThat(jdbc.sql("SELECT count(*) FROM \"GatePassEvent\" WHERE \"gatePassId\" = ? AND type = 'gate_out'")
                 .param(id).query(Long.class).single()).isEqualTo(1);
-        assertThat(ok(200, "GET", "/sales/cash-sales/" + sale, null).get("deliveryStatus").asString())
-                .isEqualTo("dispatched");
+        assertThat(handoverStatus(sale)).isEqualTo("dispatched");
     }
 
     @Test

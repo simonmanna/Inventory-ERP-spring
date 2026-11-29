@@ -1,5 +1,9 @@
 # ADR-S094 — Centralized Sales: one Sale document from order to invoice
 
+> **Partly superseded by [ADR-S095](ADR-S095-retire-cash-sales.md) (2026-11-29):** the cash Sale (§5, §7.4, the cash parts
+> of C3a / C3b / C4b / C6 and the cash channel of C7) was removed; the fiscal provider is an organization setting
+> (deviation from AD-5).
+
 - Status: **accepted for implementation** (owner, 2026-11-28), revision 3. After the C0 assessment the owner chose the
   recommended option for every open decision, dropped the historical migration (live holds demo data only) and asked
   for the build: see "Owner decisions (2026-11-28)" below. Deployment to live is a separate owner decision.

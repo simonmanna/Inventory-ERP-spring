@@ -259,8 +259,8 @@ public class CreditNoteService {
 
     /**
      * R1 (P1-2, owner-approved 2026-11-23): where the credited invoice's goods left stock. IPR F1: every row kind at
-     * once — the invoice's own {@code sales_invoice} rows (its post, or a collection of undelivered goods), the
-     * {@code cash_sale} rows of the cash sale it bills, and the {@code fleet_trip} rows of the loads of the delivery
+     * once — the invoice's own {@code sales_invoice} rows (its post, or a collection of undelivered goods) and the
+     * {@code fleet_trip} rows of the loads of the delivery
      * orders that carried its goods (from the invoice, its sales order, or allocated to it) — whatever its
      * {@code stockIssuedBy} mark says now (a delivery order cancelled or closed short hands the rest back to the
      * invoice). Null when the credit note credits no invoice.

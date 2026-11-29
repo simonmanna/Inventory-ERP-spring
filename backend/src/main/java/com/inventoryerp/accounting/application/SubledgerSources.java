@@ -128,8 +128,6 @@ public class SubledgerSources {
     static final Kind PURCHASE_ORDER = new Kind("purchase_order", "purchase order payment", "PurchaseOrder",
             "orderNumber", "correct it on the purchase order or with a control-account adjustment", null,
             "/procurement/purchase-orders/{id}");
-    static final Kind CASH_SALE = new Kind("cash_sale", "cash sale", "SalesSubmission", "number",
-            "void the cash sale", "POST /sales/cash-sales/{id}/void", "/sales/cash-sales/{id}");
     static final Kind EXPENSE = new Kind("expense", "expense", "Expense", "expenseCode", "void the expense",
             "POST /expenses/{id}/void", "/expenses");
     static final Kind OPENING_BALANCE = new Kind("opening_balance", "opening-balance batch", null, null,
@@ -158,7 +156,6 @@ public class SubledgerSources {
             Map.entry("supplier_claim", SUPPLIER_CLAIM),
             Map.entry("goods_receipt", GOODS_RECEIPT),
             Map.entry("purchase_order", PURCHASE_ORDER),
-            Map.entry("cash_sale", CASH_SALE),
             Map.entry("expense_accrual", EXPENSE),
             Map.entry("expense_payment", EXPENSE),
             Map.entry("opening_balance", OPENING_BALANCE));

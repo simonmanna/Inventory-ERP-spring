@@ -700,8 +700,7 @@ public class PostingService {
                 || s.startsWith("landed_cost") || s.startsWith("supplier_claim")) {
             return "purchase";
         }
-        if (s.equals("invoice") || s.startsWith("sales_invoice") || s.startsWith("credit_note") || s.startsWith("pos_")
-                || s.startsWith("cash_sale")) {
+        if (s.equals("invoice") || s.startsWith("sales_invoice") || s.startsWith("credit_note") || s.startsWith("pos_")) {
             return "sales";
         }
         if (s.startsWith("goods_receipt") || s.startsWith("receipt_voucher") || s.startsWith("direct_stock_in")) {

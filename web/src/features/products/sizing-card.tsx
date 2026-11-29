@@ -126,7 +126,7 @@ export function VariantDetailsDialog({ productId, variant, sizing, onClose }: {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{variant.name}</DialogTitle>
-          <DialogDescription>{tx('Details offered when this variant is put on a quotation, order, cash sale or invoice.')}</DialogDescription>
+          <DialogDescription>{tx('Details offered when this variant is put on a quotation, order or invoice.')}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           {mode ? (

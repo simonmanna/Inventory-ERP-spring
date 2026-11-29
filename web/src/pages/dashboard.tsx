@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, CircleDollarSign, ClipboardList, Clock, CreditCard,
-  FileText, Flame, HandCoins, Package, Plus, Receipt, RefreshCw, ShoppingBag, ShoppingCart, Store, TrendingUp, Truck,
+  FileText, Flame, HandCoins, Package, Plus, Receipt, RefreshCw, ShoppingCart, Store, TrendingUp, Truck,
   UserPlus, Users, Wallet, Activity as ActivityIcon, type LucideIcon,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -282,7 +282,6 @@ export function DashboardPage() {
   const actions = [
     { to: '/sales/quotations/new', label: tx('New quotation'), icon: ClipboardList, ok: hasPermission(PERMISSIONS.sales.quotationWrite) },
     { to: '/sales/orders/new', label: tx('New sales order'), icon: ShoppingCart, ok: hasPermission(PERMISSIONS.sales.orderWrite) },
-    { to: '/sales/cash/new', label: tx('New cash sale'), icon: ShoppingBag, ok: hasPermission(PERMISSIONS.sales.cashSaleCreate) },
     { to: '/invoices/new', label: tx('New invoice'), icon: FileText, ok: hasPermission(PERMISSIONS.invoice.create) },
     { to: '/payments', label: tx('Record payment'), icon: HandCoins, ok: hasPermission(PERMISSIONS.payment.create) },
     { to: '/procurement/purchase-orders/new', label: tx('New purchase'), icon: Truck, ok: hasPermission(PERMISSIONS.procurement.purchaseOrder.create) },

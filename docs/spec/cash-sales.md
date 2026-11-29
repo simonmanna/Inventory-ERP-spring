@@ -1,5 +1,9 @@
 # Branch cash sales → head-office invoicing (`com.inventoryerp.sales`, CSS)
 
+> **RETIRED by [ADR-S095](../adr/ADR-S095-retire-cash-sales.md) (2026-11-29, V741).** Cash sales were removed:
+> users sell through sales orders. The code, routes, permissions and tables described below no longer exist; this
+> page is kept as history.
+
 Design: [ADR-S056](../adr/ADR-S056-branch-cash-sales-central-invoicing.md). Related: [`sales.md`](sales.md),
 [`sales-postings.md`](sales-postings.md) (P2 / P9 / P10 reused). Phases: [`sales-phases.md`](sales-phases.md) § CS.
 

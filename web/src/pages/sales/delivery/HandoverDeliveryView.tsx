@@ -18,7 +18,7 @@ import { DeliveryPlanPanel } from './DeliveryPlanPanel';
 import { DeliveryDocuments, DeliveryNotePreview, ReturnsList, type DeliveryAttachments, type ReturnView } from './delivery-docs';
 import { Kpi, LineBar, Progress, Section, n, qty, qtyUnit } from './delivery-ui';
 
-/** Handover status of an invoice / branch cash sale (one handover per document). */
+/** Handover status of an invoice (one handover per document). */
 export type HandoverStatus = 'pending' | 'scheduled' | 'dispatched' | 'delivered' | 'failed';
 
 /** One document line in the fulfilment table. {@code issued} null = the document does not track stock issues. */
@@ -91,7 +91,7 @@ export function HandoverStepper({ status, collect }: { status: HandoverStatus; c
 }
 
 /**
- * Delivery & fulfilment of a document with a single handover (invoice, branch cash sale): status, overview, the same
+ * Delivery & fulfilment of a document with a single handover (an invoice): status, overview, the same
  * delivery plan as a sales order (method cards, address / site, location & site details), transport and schedule,
  * receipt and notes, and per-line fulfilment. Pure view: the caller owns loading, saving and the status actions.
  */

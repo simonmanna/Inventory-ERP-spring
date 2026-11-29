@@ -28,7 +28,7 @@ import org.springframework.stereotype.Component;
  * The sales fact of the report center (ADR-S057): one row per product line of a posted sales invoice or credit note
  * (credit notes negative), with its customer, branch, salesperson, team, channel, product, category and unit, and
  * gross / discount / net revenue / tax / cost. Cost is the actual issue cost from the inventory ledger — the
- * invoice's own issue, the branch cash sale's issue or the delivery trips of the sales order — and falls back to the
+ * invoice's own issue or the delivery trips of the sales order — and falls back to the
  * product's cost price only where no issue exists ({@code actualCost = false}). Every report that shows revenue reads
  * this one query, so the dashboard and the detailed reports always agree.
  *
@@ -95,7 +95,6 @@ public class SalesReportFacts {
 
     static {
         CHANNELS.put("order", "Sales order");
-        CHANNELS.put("cash", "Cash sale");
         CHANNELS.put("pos", "Point of sale");
         CHANNELS.put("fleet", "Fleet delivery");
         CHANNELS.put("project", "Project billing");
@@ -109,13 +108,12 @@ public class SalesReportFacts {
     }
 
     /** Channel keys of the report center before ADR-S094 C7, still accepted in a filter. */
-    static final Map<String, String> CHANNEL_ALIASES = Map.of("sales_order", "order", "branch_cash", "cash");
+    static final Map<String, String> CHANNEL_ALIASES = Map.of("sales_order", "order");
 
     /**
      * The channel of a sales invoice or credit note {@code d} (ADR-S094 §9.1). A credit note belongs to the channel of
      * the invoice it credits ({@code r}: that invoice's alias, joined on {@code reversedDocumentId}). Otherwise the
-     * document's source decides: a Sale gives its sale type ({@code order} / {@code cash}), a legacy branch cash sale
-     * is a cash sale, a module source its module, a document with no module source is manual (intercompany when it
+     * document's source decides: a Sale is {@code order}, a module source its module, a document with no module source is manual (intercompany when it
      * was mirrored to a group company), and {@code direct} is kept for a row no source was ever recorded for.
      */
     /**
@@ -164,8 +162,7 @@ public class SalesReportFacts {
     private static String kindChannel(String a) {
         return """
                 (CASE WHEN %1$s."sourceKind" IN ('sale', 'sale_down_payment', 'sale_milestone')
-                           THEN COALESCE((SELECT x."saleType" FROM "SalesOrder" x WHERE x.id = %1$s."sourceId"), 'order')
-                      WHEN %1$s."sourceKind" = 'cash_sale' THEN 'cash'
+                           THEN 'order'
                       WHEN %1$s."sourceKind" IN ('fleet_delivery', 'fleet_charges') THEN 'fleet'
                       WHEN %1$s."sourceKind" = 'project_contract' THEN 'project'
                       WHEN %1$s."sourceKind" = 'collections_fee' THEN 'fee'
@@ -182,9 +179,6 @@ public class SalesReportFacts {
     private static final String COST_CTES = """
             WITH ic AS (SELECT "referenceId" AS ref, "productId", sum("totalValue") / NULLIF(-sum("quantityChange"), 0)
                           AS unit FROM "InventoryLedger" WHERE "organizationId" = ? AND "referenceType" = 'sales_invoice'
-                           AND "quantityChange" < 0 GROUP BY 1, 2),
-                 cc AS (SELECT "referenceId" AS ref, "productId", sum("totalValue") / NULLIF(-sum("quantityChange"), 0)
-                          AS unit FROM "InventoryLedger" WHERE "organizationId" = ? AND "referenceType" = 'cash_sale'
                            AND "quantityChange" < 0 GROUP BY 1, 2),
                  tc AS (SELECT o."sourceId" AS ref, il."productId",
                                sum(il."totalValue") / NULLIF(-sum(il."quantityChange"), 0) AS unit
@@ -210,8 +204,7 @@ public class SalesReportFacts {
                  fact AS (
             SELECT d.id AS "documentId", d."documentNumber" AS number, d."documentType"::text AS type,
                    d."issueDate"::date AS date, d."partnerId", p."categoryId" AS "customerCategoryId", d."branchId",
-                   COALESCE(d."salespersonId", so."ownerId", rso."ownerId", ss."salespersonId", rss."salespersonId",
-                            p."salespersonId") AS "salespersonId",
+                   COALESCE(d."salespersonId", so."ownerId", rso."ownerId", p."salespersonId") AS "salespersonId",
                    COALESCE(so."teamId", rso."teamId", p."salesTeamId") AS "teamId", COALESCE(so.id, rso.id) AS "orderId",
                    l."productId", pr."categoryId", COALESCE(l."uomId", pr."salesUomId", pr."uomId") AS "uomId",
                    %1$s AS channel,
@@ -223,8 +216,8 @@ public class SalesReportFacts {
                                THEN l.subtotal * fx.rate * l."discountPercent" / (100 - l."discountPercent") ELSE 0 END AS discount,
                    sg.s * COALESCE(l."taxAmount", 0) * fx.rate AS tax,
                    sg.s * l.quantity * COALESCE(l."uomFactor", 1)
-                        * COALESCE(ic.unit, cc.unit, rcc.unit, tc.unit, pr."costPrice", 0) AS cost,
-                   (ic.unit IS NOT NULL OR cc.unit IS NOT NULL OR rcc.unit IS NOT NULL OR tc.unit IS NOT NULL)
+                        * COALESCE(ic.unit, tc.unit, pr."costPrice", 0) AS cost,
+                   (ic.unit IS NOT NULL OR tc.unit IS NOT NULL)
                         AS "actualCost",
                    COALESCE(l."discountPercent", 0) AS "discountPercent", l."unitPrice" * fx.rate AS "unitPrice", pr."salesPrice" AS "listPrice",
                    'document' AS source
@@ -236,11 +229,7 @@ public class SalesReportFacts {
               LEFT JOIN "SalesOrder" so ON d."sourceType" = 'sales_order' AND so.id = d."sourceId"
               LEFT JOIN "Document" rd ON rd.id = d."reversedDocumentId"
               LEFT JOIN "SalesOrder" rso ON rd."sourceType" = 'sales_order' AND rso.id = rd."sourceId"
-              LEFT JOIN "SalesSubmission" ss ON ss."organizationId" = d."organizationId" AND ss."currentInvoiceId" = d.id
-              LEFT JOIN "SalesSubmission" rss ON rss."organizationId" = d."organizationId" AND rss."currentInvoiceId" = rd.id
               LEFT JOIN ic ON ic.ref = COALESCE(rd.id, d.id) AND ic."productId" = l."productId"
-              LEFT JOIN cc ON cc.ref = ss.id AND cc."productId" = l."productId"
-              LEFT JOIN cc rcc ON rcc.ref = rss.id AND rcc."productId" = l."productId"
               LEFT JOIN tc ON tc.ref = COALESCE(so.id, rso.id) AND tc."productId" = l."productId"
              WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
                AND d.status IN ('posted', 'paid') AND l."productId" IS NOT NULL
@@ -308,7 +297,7 @@ public class SalesReportFacts {
     /** {@code WITH … fact AS (…)} for {@code [from, to]} with the shared filter in the outer WHERE. */
     Sql base(Filter f, String select) {
         LocalDate end = f.to().plusDays(1);
-        Sql s = new Sql(COST_CTES + FACT + select + " FROM fact f WHERE 1 = 1", org(), org(), org(), org(), org(),
+        Sql s = new Sql(COST_CTES + FACT + select + " FROM fact f WHERE 1 = 1", org(), org(), org(), org(),
                 org(), f.from(), end, org(), f.from(), end, org(), f.from(), end);
         s.in("f.\"branchId\"", f.branchIds());
         s.eq("f.\"salespersonId\"", f.salespersonId());

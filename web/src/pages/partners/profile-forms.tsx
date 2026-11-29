@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import { useAccounts, usePaymentTerms } from '@/features/accounting/api';
 import { useHrEmployees, type HrEmployee } from '@/features/hr/api';
-import { usePaymentModes } from '@/features/sales/cash-sales-api';
+import { useSalePaymentModes } from '@/features/sales/sale-fiscal-api';
 import {
   INCOTERMS, type AutoPostBills, type ContactInput, type PartnerBankAccount, type PartnerContact, type PartnerProfile,
 } from '@/features/partners/api';
@@ -215,7 +215,7 @@ export function SalesConfigFields({ value, onChange, disabled }: {
 }) {
   const { data: employees } = useHrEmployees({ pageSize: 200 });
   const { data: terms = [] } = usePaymentTerms();
-  const { data: modes = [] } = usePaymentModes();
+  const { data: modes = [] } = useSalePaymentModes();
   const people = ((employees as { data?: HrEmployee[] } | undefined)?.data ?? []);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-4">

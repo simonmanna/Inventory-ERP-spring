@@ -7,8 +7,7 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
- * Sales orders, returns, cash sales and quotations (ADR-S065). Rejected and returned cash sales are left out: {@code
- * CashSaleService.notify} already tells the submitter. Holds go to the team leader by default, because the owner is
+ * Sales orders, returns and quotations (ADR-S065). Holds go to the team leader by default, because the owner is
  * told by {@code SalesAlerts} when the organization turned {@code notifyOnHold} on.
  */
 @Component
@@ -78,16 +77,6 @@ public class SalesNotificationRoutes implements RoutedEventSource {
                         .defaults("orderOwner", "requester")
                         .title("Return {number} received")
                         .href("/sales/returns/{id}")
-                        .build(),
-                RoutedEvent.on("sales.cash_sale.approved", "submissionId")
-                        .area(AREA)
-                        .label("Cash sale approved by head office")
-                        .record("SELECT number FROM \"SalesSubmission\" WHERE id = :id AND \"organizationId\" = :org")
-                        .party(Party.column("submitter", "Submitted it", "SalesSubmission", "submittedById"))
-                        .party(Party.column("salesperson", "Salesperson", "SalesSubmission", "salespersonId"))
-                        .defaults("submitter", "salesperson")
-                        .title("Cash sale {number} approved")
-                        .href("/sales/cash-sales/{id}")
                         .build(),
                 quotation("crm.quotation.approved", "Quotation approved")
                         .defaults("owner", Party.CREATOR)

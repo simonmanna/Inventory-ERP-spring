@@ -1,5 +1,7 @@
 # ADR-S056 — Branch cash sales with head-office invoicing
 
+> **Superseded by [ADR-S095](ADR-S095-retire-cash-sales.md) (2026-11-29):** branch cash sales were removed.
+
 - Status: accepted (owner, 2026-11-04, plan rev 4). VAT tax point and EFRIS timing still need accountant sign-off.
   That sign-off is a **production gate**, not a build gate.
 - Spec: [`docs/spec/cash-sales.md`](../spec/cash-sales.md). Phases CS-0 … CS-4 are in [`sales-phases.md`](../spec/sales-phases.md).

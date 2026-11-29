@@ -422,12 +422,9 @@ public class FleetDeliveryOrderService {
         // IPR residual (stream H): an invoice whose stock issue belongs to another document. A sales-order invoice is
         // marked by its order (the order's own deliveries issue the goods, and may already have), a delivery-order
         // invoice by that delivery order: a delivery order from the invoice would either never issue the goods
-        // (posted: stock mode invoiced) or issue them a second time (draft: stock mode dispatch). A cash-sale invoice's
-        // goods left stock at the sale's handover: its delivery order carries them in stock mode invoiced and keeps
-        // the cash sale's mark.
+        // (posted: stock mode invoiced) or issue them a second time (draft: stock mode dispatch).
         String marked = str(head.get("marked"));
-        boolean cashSale = "cash_sale".equals(head.get("sourceType"));
-        if (marked != null && !cashSale) {
+        if (marked != null) {
             if ("sales_order".equals(head.get("sourceType"))) {
                 throw ApiException.conflict("Invoice " + number + " bills sales order " + marked + ", whose deliveries"
                         + " issue its goods. Create the delivery order from the sales order.");
@@ -463,7 +460,7 @@ public class FleetDeliveryOrderService {
         LocalDate deliveryDate = head.get("deliveryDate") instanceof Instant i
                 ? i.atZone(BusinessZone.get()).toLocalDate() : null;
         Header h = header(in, str(head.get("partnerId")), str(head.get("branchId")), deliveryDate);
-        boolean draft = "draft".equals(status) && !cashSale;
+        boolean draft = "draft".equals(status);
         Map<String, Object> out = insert(h, "invoice", in.sourceId(), number, draft ? "dispatch" : "invoiced",
                 in.sourceId(), number, "document", lines);
         if (draft) {

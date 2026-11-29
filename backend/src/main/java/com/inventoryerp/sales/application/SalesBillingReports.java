@@ -60,7 +60,6 @@ class SalesBillingReports implements SalesReportSet {
              CROSS JOIN LATERAL (SELECT %s AS rate) fx
               LEFT JOIN "Partner" p ON p.id = d."partnerId"
               LEFT JOIN "SalesOrder" so ON d."sourceType" = 'sales_order' AND so.id = d."sourceId"
-              LEFT JOIN "SalesSubmission" ss ON ss."organizationId" = d."organizationId" AND ss."currentInvoiceId" = d.id
               LEFT JOIN "User" u ON u.id = COALESCE(d."salespersonId", so."ownerId", p."salespersonId")
               LEFT JOIN "Branch" b ON b.id = d."branchId"
              WHERE d."organizationId" = ? AND d."documentType" = ?""".formatted(SalesReportFacts.channelSql("d", "rd"),
@@ -116,12 +115,11 @@ class SalesBillingReports implements SalesReportSet {
                         + " AND d.\"dueDate\"::date < '" + f.asOf() + "'", false, "overdue")));
         d.add(def("credit-sales", INV, "Credit Sales", "Invoices sold on credit terms (not paid at sale).", inv,
                 f -> invoices(f, " AND d.status NOT IN ('draft', 'cancelled') AND (d.\"paymentMode\" IS NULL OR"
-                        + " d.\"paymentMode\" = 'credit') AND ss.id IS NULL AND COALESCE(so.\"saleType\", 'order') <> 'cash'",
+                        + " d.\"paymentMode\" = 'credit')",
                         true, "register")));
-        d.add(def("cash-sales", INV, "Cash Sales", "Sales paid at the time of sale (cash, card, mobile money, cash"
-                + " sales).", inv, f -> invoices(f, " AND d.status NOT IN ('draft', 'cancelled') AND"
-                        + " (d.\"paymentMode\" IN ('cash', 'card', 'mobile_money', 'mixed') OR ss.id IS NOT NULL"
-                        + " OR so.\"saleType\" = 'cash')", true, "register")));
+        d.add(def("cash-sales", INV, "Cash Sales", "Invoices paid at the time of sale (cash, card, mobile money).",
+                inv, f -> invoices(f, " AND d.status NOT IN ('draft', 'cancelled') AND"
+                        + " d.\"paymentMode\" IN ('cash', 'card', 'mobile_money', 'mixed')", true, "register")));
         d.add(def("invoice-aging", INV, "Invoice Aging", "Outstanding invoices by customer in aging buckets.",
                 with(SNAPSHOT, "asOf"), this::aging));
         d.add(def("cancelled-invoices", INV, "Cancelled Invoices", "Cancelled or voided invoices.", DOC,

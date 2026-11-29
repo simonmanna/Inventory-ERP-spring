@@ -14,7 +14,8 @@ import { Field } from '@/pages/crm/crm-ui';
 import { QuoteLayoutSettings, type QuoteLayout } from './QuoteLayoutSettings';
 import { DepositReceiptSettings, type DepositReceiptLayout } from './DepositReceiptSettings';
 
-type Kind = 'bool' | 'num' | 'text' | string[];
+/** `fiscal`: the providers the API offers (`fiscalProviders` on GET /sales/settings). */
+type Kind = 'bool' | 'num' | 'text' | 'fiscal' | string[];
 const GROUPS: Array<[string, Array<[string, string, Kind]>]> = [
   ['Order confirmation', [
     ['stockCheckPolicy', 'When stock is short', ['none', 'warn', 'block']],
@@ -48,6 +49,7 @@ const GROUPS: Array<[string, Array<[string, string, Kind]>]> = [
     ['deliveryPostingApproval', 'Deliveries need approval before stock is issued', 'bool'],
     ['requireLineTax', 'Every product line needs a tax before invoicing', 'bool'],
     ['requireTaxNumberAbove', 'Customer tax number required above this amount (0 = off)', 'num'],
+    ['fiscalProvider', 'Fiscal provider: register every sale invoice and credit note with', 'fiscal'],
     ['numberingScope', 'Order numbers run per', ['organization', 'branch']],
     ['salesReturnsAccountId', 'Sales Returns account ID (empty = reverse revenue)', 'text'],
     ['badDebtAccountId', 'Bad debt account ID, for write-offs', 'text'],
@@ -59,7 +61,6 @@ const GROUPS: Array<[string, Array<[string, string, Kind]>]> = [
   ['Accounting policies (accountant sign-off)', [
     ['depositTaxPoint', 'VAT on order advances is due at', ['delivery', 'receipt']],
     ['depositApplication', 'Apply order deposits to invoices', ['manual', 'oldest_first']],
-    ['showroomTaxPoint', 'Showroom (cash sale) VAT is due at', ['at_confirm', 'at_invoice']],
     ['overOrderExcess', 'Loads above the ordered quantity (within tolerance) are', ['bill', 'absorb']],
     ['rebateTaxId', 'Tax ID that rebate credit notes reverse (empty = rebates carry no VAT)', 'text'],
   ]],
@@ -86,6 +87,7 @@ export function SalesSettingsPage() {
     onError: (e) => toast.error(apiErrorMessage(e, tx('Could not save'))),
   });
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
+  const fiscalProviders = Array.isArray(form.fiscalProviders) && form.fiscalProviders.length ? (form.fiscalProviders as string[]) : ['none'];
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Settings2} title={tx('Sales Settings')} description={tx('Policies that apply to every sales document in this organization.')} actions={<Button disabled={save.isPending} onClick={() => save.mutate()}>{tx('Save')}</Button>} />
@@ -98,7 +100,7 @@ export function SalesSettingsPage() {
                 {kind === 'bool' ? <input type="checkbox" className="mt-2 h-4 w-4" checked={form[k] === true} onChange={(e) => set(k, e.target.checked)} />
                   : kind === 'num' ? <Input type="number" min={0} step="any" value={String(form[k] ?? 0)} onChange={(e) => set(k, Number(e.target.value))} />
                     : kind === 'text' ? <Textarea rows={2} value={String(form[k] ?? '')} onChange={(e) => set(k, e.target.value)} />
-                      : <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={String(form[k] ?? '')} onChange={(e) => set(k, e.target.value)}>{(kind as string[]).map((o) => <option key={o} value={o}>{tx(o)}</option>)}</select>}
+                      : <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={String(form[k] ?? '')} onChange={(e) => set(k, e.target.value)}>{(kind === 'fiscal' ? fiscalProviders : kind as string[]).map((o) => <option key={o} value={o}>{tx(o)}</option>)}</select>}
               </Field>
             ))}
           </div>

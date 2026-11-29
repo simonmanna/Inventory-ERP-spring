@@ -5,8 +5,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Fiscal-document authority (e.g. URA EFRIS) for branch cash sales (ADR-S056 §8, cash-sales.md §7). Adapters are
- * called by {@link CashSaleFiscalService} outside the business transaction; every request carries a stable
+ * Fiscal-document authority (e.g. URA EFRIS) for the invoices and credit notes of a Sale (ADR-S094 C4b). Adapters are
+ * called by {@link SaleFiscalService} outside the business transaction; every request carries a stable
  * {@code requestRef} so a retry after a timeout first asks the provider whether it already accepted the request.
  *
  * <p>ADR-S094 C3b (§5.5): an adapter declares what recovery may rely on: whether {@link #lookup} can tell an accepted
@@ -16,7 +16,7 @@ import java.util.Optional;
  */
 public interface FiscalDocumentPort {
 
-    /** Provider key stored on the branch profile ({@code none}, {@code mock}, later {@code efris}). */
+    /** Provider key stored in the sales settings ({@code none}, {@code mock}, later {@code efris}). */
     String provider();
 
     /** Submit one operation ({@code issue}, {@code cancel}, {@code correct}); throws {@link Timeout} when unknown. */

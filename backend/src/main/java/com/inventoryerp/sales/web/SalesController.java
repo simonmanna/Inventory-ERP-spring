@@ -5,10 +5,8 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.invoicing.application.CustomerDepositService;
 import com.inventoryerp.sales.application.SalesAtpService;
-import com.inventoryerp.sales.application.CashSaleFiscalService;
+import com.inventoryerp.sales.application.SaleFiscalService;
 import com.inventoryerp.sales.application.SalesBillingService;
-import com.inventoryerp.sales.application.SalesCashReversalService;
-import com.inventoryerp.sales.application.SalesCashSaleService;
 import com.inventoryerp.sales.application.SalesFulfilmentService;
 import com.inventoryerp.sales.application.SalesOrderChangeService;
 import com.inventoryerp.sales.application.SalesOrderService;
@@ -223,128 +221,86 @@ public final class SalesController {
         private final SalesFulfilmentService fulfilment;
         private final SalesBillingService billing;
         private final CustomerDepositService deposits;
-        private final SalesCashSaleService cashSales;
-        private final CashSaleFiscalService fiscal;
-        private final SalesCashReversalService reversals;
+        private final SaleFiscalService fiscal;
+        private final SalesSettingsService settings;
 
         public OrderController(SalesOrderService svc, SalesOrderChangeService changes, SalesAtpService atp,
                 SalesFulfilmentService fulfilment, SalesBillingService billing, CustomerDepositService deposits,
-                SalesCashSaleService cashSales, CashSaleFiscalService fiscal, SalesCashReversalService reversals) {
+                SaleFiscalService fiscal, SalesSettingsService settings) {
+            this.settings = settings;
             this.billing = billing;
             this.deposits = deposits;
-            this.cashSales = cashSales;
             this.fiscal = fiscal;
-            this.reversals = reversals;
             this.svc = svc;
             this.changes = changes;
             this.atp = atp;
             this.fulfilment = fulfilment;
         }
 
-        /** ADR-S094 C3: orders and cash sales (filter {@code saleType}); each type with its own read permission. */
         @GetMapping
-        @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
         public Map<String, Object> list(@RequestParam Map<String, String> q) {
             return svc.list(q);
         }
 
-        /** ADR-S094 C3: the payment modes a cash sale can take (cash, mobile money, bank, card). */
+        /** The payment modes a customer can be set to pay by (customer sales settings). */
         @GetMapping("/payment-modes")
-        @RequirePermissions(value = {Permissions.SALES__CASH_SALE_READ, Permissions.SALES__CASH_SALE_CREATE}, anyOf = true)
+        @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.PARTNER__READ}, anyOf = true)
         public List<Map<String, Object>> paymentModes() {
-            return cashSales.paymentModes();
+            return settings.paymentModes();
         }
 
         @GetMapping("/{id}")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
         public Map<String, Object> get(@PathVariable String id) {
             return svc.get(id);
         }
 
         @GetMapping("/{id}/revisions")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
         public List<Map<String, Object>> revisions(@PathVariable String id) {
             return svc.revisions(id);
         }
 
-        /** ADR-S094 C3: the cash sale's timeline (tenders, verification, confirm, fiscal). */
-        @GetMapping("/{id}/events")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ}, anyOf = true)
-        public List<Map<String, Object>> events(@PathVariable String id) {
-            return cashSales.events(id);
-        }
-
-        /** ADR-S094 C3: a new sale; {@code saleType: cash} drafts a cash sale at the caller's branch. */
         @PostMapping
         @ResponseStatus(HttpStatus.CREATED)
-        @RequirePermissions(value = {Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_CREATE}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
         public Map<String, Object> create(@RequestBody Map<String, Object> b) {
-            SalesOrderService.requireType(SalesOrderService.saleType(body(b)), Permissions.SALES__ORDER_WRITE,
-                    Permissions.SALES__CASH_SALE_CREATE);
             return svc.create(body(b));
         }
 
         @PutMapping("/{id}")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_CREATE}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
         public Map<String, Object> update(@PathVariable String id, @RequestBody Map<String, Object> b) {
-            svc.requireFor(id, Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_CREATE);
             return svc.update(id, body(b));
         }
 
         @DeleteMapping("/{id}")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_CREATE}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
         public Map<String, Object> delete(@PathVariable String id) {
-            svc.requireFor(id, Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_CREATE);
             return svc.delete(id);
         }
 
-        /**
-         * Confirm a draft. ADR-S094 C3: a cash sale is confirmed with its {@code handover} and runs pickup, invoice,
-         * receipts and the fiscal outbox in one transaction.
-         */
         @PostMapping("/{id}/confirm")
         @Idempotent(required = true)
-        @RequirePermissions(value = {Permissions.SALES__ORDER_CONFIRM, Permissions.SALES__CASH_SALE_CONFIRM}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_CONFIRM)
         public Map<String, Object> confirm(@PathVariable String id, @RequestBody(required = false) Map<String, Object> b) {
-            return svc.confirm(id, b);
+            return svc.confirm(id);
         }
 
-        /** ADR-S094 C3: capture a tender line on a draft cash sale. */
-        @PostMapping("/{id}/payments")
-        @ResponseStatus(HttpStatus.CREATED)
-        @RequirePermissions(Permissions.SALES__CASH_SALE_CREATE)
-        public Map<String, Object> addPayment(@PathVariable String id, @RequestBody Map<String, Object> b) {
-            return cashSales.addPayment(id, body(b));
-        }
-
-        @DeleteMapping("/{id}/payments/{paymentId}")
-        @RequirePermissions(Permissions.SALES__CASH_SALE_CREATE)
-        public Map<String, Object> removePayment(@PathVariable String id, @PathVariable String paymentId) {
-            return cashSales.removePayment(id, paymentId);
-        }
-
-        /** ADR-S094 C3: verify or fail a pending tender line (cash: the confirmer or a verifier; others: a verifier). */
-        @PostMapping("/{id}/payments/{paymentId}/verify")
-        @RequirePermissions(value = {Permissions.SALES__CASH_SALE_VERIFY_PAYMENT, Permissions.SALES__CASH_SALE_CONFIRM},
-                anyOf = true)
-        public Map<String, Object> verifyPayment(@PathVariable String id, @PathVariable String paymentId,
-                @RequestBody(required = false) Map<String, Object> b) {
-            return cashSales.verifyPayment(id, paymentId, body(b));
-        }
-
-        /** ADR-S094 C3: the sale's fiscal operations (C4b: an order-type sale's per invoice and credit note). */
+        /** ADR-S094 C4b: the sale's fiscal operations, one per invoice and credit note. */
         @GetMapping("/{id}/fiscal")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
         public List<Map<String, Object>> fiscal(@PathVariable String id) {
-            svc.requireFor(id, Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ);
+            svc.require(id); // the caller must see the order
             return fiscal.forSale(id);
         }
 
         /** ADR-S094 C3: send the sale's open fiscal operations again (stable references; never a second document). */
         @PostMapping("/{id}/fiscal/retry")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
         public List<Map<String, Object>> retryFiscal(@PathVariable String id) {
-            svc.requireFor(id, Permissions.SALES__ORDER_READ, Permissions.SALES__CASH_SALE_READ);
+            svc.require(id);
             return fiscal.retryForSale(id);
         }
 
@@ -354,41 +310,26 @@ public final class SalesController {
          * again under the same reference; a {@code note}).
          */
         @PostMapping("/{id}/fiscal/{fiscalId}/resolve")
-        @RequirePermissions(value = {Permissions.SALES__INVOICE_CREATE, Permissions.SALES__CASH_SALE_REVIEW},
-                anyOf = true)
+        @RequirePermissions(Permissions.SALES__INVOICE_CREATE)
         public Map<String, Object> resolveFiscal(@PathVariable String id, @PathVariable String fiscalId,
                 @RequestBody Map<String, Object> b) {
-            svc.requireFor(id, Permissions.SALES__INVOICE_CREATE, Permissions.SALES__CASH_SALE_REVIEW);
+            svc.require(id);
             return fiscal.resolve(id, fiscalId, body(b));
-        }
-
-        /**
-         * ADR-S094 C3b (§7.4): reverse a completed cash sale — credit-note approval if required, the fiscal cancel, then
-         * in one transaction the return of every line, the credit note, the refund over the tenders (or the credit kept)
-         * and the sale cancelled as reversed. A money route: an Idempotency-Key is required.
-         */
-        @PostMapping("/{id}/reverse")
-        @Idempotent(required = true)
-        @RequirePermissions(Permissions.SALES__CASH_SALE_VOID)
-        public Map<String, Object> reverse(@PathVariable String id, @RequestBody Map<String, Object> b) {
-            return reversals.reverse(id, body(b));
         }
 
         /** ADR-S094 §4.2: send a draft that needs approval to its approvers (explicit; never done by confirm). */
         @PostMapping("/{id}/submit-approval")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_SUBMIT}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
         public Map<String, Object> submitApproval(@PathVariable String id,
                 @RequestBody(required = false) Map<String, Object> b) {
-            svc.requireFor(id, Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_SUBMIT);
             return svc.submitApproval(id, text(b, "justification"));
         }
 
         /** ADR-S094 §4.2: take a submission back (the submitter); the draft can be edited again. */
         @PostMapping("/{id}/withdraw-approval")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_SUBMIT}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
         public Map<String, Object> withdrawApproval(@PathVariable String id,
                 @RequestBody(required = false) Map<String, Object> b) {
-            svc.requireFor(id, Permissions.SALES__ORDER_WRITE, Permissions.SALES__CASH_SALE_SUBMIT);
             return svc.withdrawApproval(id, text(b, "reason"));
         }
 
@@ -402,16 +343,14 @@ public final class SalesController {
 
         @PostMapping("/{id}/approve")
         @Idempotent(required = true)
-        @RequirePermissions(value = {Permissions.SALES__ORDER_APPROVE, Permissions.SALES__CASH_SALE_APPROVE}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_APPROVE)
         public Map<String, Object> approve(@PathVariable String id, @RequestBody(required = false) Map<String, Object> b) {
-            svc.requireFor(id, Permissions.SALES__ORDER_APPROVE, Permissions.SALES__CASH_SALE_APPROVE);
             return svc.approve(id, text(b, "comment"));
         }
 
         @PostMapping("/{id}/reject")
-        @RequirePermissions(value = {Permissions.SALES__ORDER_APPROVE, Permissions.SALES__CASH_SALE_APPROVE}, anyOf = true)
+        @RequirePermissions(Permissions.SALES__ORDER_APPROVE)
         public Map<String, Object> reject(@PathVariable String id, @RequestBody(required = false) Map<String, Object> b) {
-            svc.requireFor(id, Permissions.SALES__ORDER_APPROVE, Permissions.SALES__CASH_SALE_APPROVE);
             return svc.reject(id, text(b, "reason"));
         }
 

@@ -1787,7 +1787,7 @@ public class StockService {
      * Sale-side sources a count freeze never blocks (P15-2): back-office sales, deliveries and returns, besides the POS
      * sources of {@link #isSaleDrain}. The count reconciles them like any movement after its cut-off.
      */
-    private static final java.util.Set<String> SALE_SOURCES = java.util.Set.of("cash_sale", "sales_invoice",
+    private static final java.util.Set<String> SALE_SOURCES = java.util.Set.of("sales_invoice",
             "sales_order", "sales_order_line", "invoice", "delivery_order", "sales_delivery", "sales_return",
             "credit_note", "credit_note_cancel");
 

@@ -29,7 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ProcessingReportService {
 
     private static final int MAX_DEPTH = 12;
-    private static final List<String> SALE_REFS = List.of("fleet_trip", "sales_invoice", "cash_sale", "sales_delivery");
+    private static final List<String> SALE_REFS = List.of("fleet_trip", "sales_invoice", "sales_delivery");
 
     private final MfgDb db;
 

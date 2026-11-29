@@ -174,8 +174,7 @@ public class InvoiceGoodsService {
 
     /**
      * Ledger codes of every stock issue made for an invoice's goods, whichever document made it: its own
-     * {@code sales_invoice} rows (post, or a collection of undelivered goods), the {@code cash_sale} rows of the cash
-     * sale it bills, and the {@code fleet_trip} rows of the loads of the delivery orders that carried its goods (from the
+     * {@code sales_invoice} rows (post, or a collection of undelivered goods) and the {@code fleet_trip} rows of the loads of the delivery orders that carried its goods (from the
      * invoice, its sales order, or allocated to it). Outflow rows only, oldest first.
      */
     public List<String> issueLedgerCodes(String invoiceId) {
@@ -184,21 +183,19 @@ public class InvoiceGoodsService {
         if (doc == null) {
             return List.of();
         }
-        String cashSale = "cash_sale".equals(doc.get("sourceType")) ? (String) doc.get("sourceId") : null;
         String salesOrder = "sales_order".equals(doc.get("sourceType")) ? (String) doc.get("sourceId") : null;
         List<String> loads = loadsOf(invoiceId, salesOrder);
         return jdbc.sql("SELECT g.\"ledgerCode\" FROM \"InventoryLedger\" g WHERE g.\"organizationId\" = ? AND"
                         + " g.\"quantityChange\" < 0 AND g.\"ledgerCode\" IS NOT NULL AND ((g.\"referenceType\" ="
-                        + " 'sales_invoice' AND g.\"referenceId\" = ?) OR (g.\"referenceType\" = 'cash_sale' AND"
-                        + " g.\"referenceId\" = ?) OR (g.\"referenceType\" = 'fleet_trip' AND g.\"referenceId\" ="
+                        + " 'sales_invoice' AND g.\"referenceId\" = ?) OR (g.\"referenceType\" = 'fleet_trip' AND g.\"referenceId\" ="
                         + " ANY(?::text[]))) GROUP BY g.\"ledgerCode\" ORDER BY MIN(g.\"createdAt\"), MIN(g.seq)")
-                .params(org(), invoiceId, cashSale == null ? "" : cashSale, loads.toArray(String[]::new))
+                .params(org(), invoiceId, loads.toArray(String[]::new))
                 .query(String.class).list();
     }
 
     /**
      * The invoice's own stock issue, for a put-back of goods a delivery carried in stock mode {@code invoiced}: its
-     * {@code sales_invoice} rows, or the {@code cash_sale} rows of the cash sale it bills. Null when nothing was issued.
+     * {@code sales_invoice} rows. Null when nothing was issued.
      */
     public StockReversalService.IssueSource ownIssueSource(String invoiceId) {
         Map<String, Object> doc = SqlRows.one(jdbc.sql("SELECT \"sourceType\", \"sourceId\" FROM \"Document\" WHERE id = ?"
@@ -206,9 +203,8 @@ public class InvoiceGoodsService {
         if (doc == null) {
             return null;
         }
-        boolean cash = "cash_sale".equals(doc.get("sourceType")) && doc.get("sourceId") != null;
-        String type = cash ? "cash_sale" : "sales_invoice";
-        String ref = cash ? (String) doc.get("sourceId") : invoiceId;
+        String type = "sales_invoice";
+        String ref = invoiceId;
         long rows = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND \"referenceType\""
                 + " = ? AND \"referenceId\" = ? AND \"quantityChange\" < 0").params(org(), type, ref).query(Long.class)
                 .single();

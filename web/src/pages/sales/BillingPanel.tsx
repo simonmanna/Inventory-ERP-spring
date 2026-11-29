@@ -124,7 +124,7 @@ export function BillingPanel({ order }: { order: SalesOrder }) {
                 </select>
                 <Button size="sm" variant="ghost" disabled={!target[d.id] || apply.isPending} onClick={() => apply.mutate({ depositId: d.id, documentId: target[d.id] })}>{tx('Apply')}</Button>
               </>}
-              {d.status === 'open' && Number(d.available) > 0 && d.source !== 'cash_sale' && canRefund && <Button size="sm" variant="ghost" onClick={() => { setAmount(Number(d.available)); setMethod('bank'); setFx({ currency: d.currencyCode ?? '', accountId: '', rate: '' }); setRefunding(d); }}>{tx('Refund')}</Button>}
+              {d.status === 'open' && Number(d.available) > 0 && canRefund && <Button size="sm" variant="ghost" onClick={() => { setAmount(Number(d.available)); setMethod('bank'); setFx({ currency: d.currencyCode ?? '', accountId: '', rate: '' }); setRefunding(d); }}>{tx('Refund')}</Button>}
               {d.source === 'receipt' && d.status === 'open' && Number(d.available) === Number(d.amount) && canRefund && <Button size="sm" variant="ghost" onClick={() => setVoiding(d)}>{tx('Void')}</Button>}
             </li>
           ))}

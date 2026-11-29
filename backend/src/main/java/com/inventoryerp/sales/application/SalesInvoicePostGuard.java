@@ -34,7 +34,6 @@ class SalesInvoicePostGuard implements InvoicePostGuard {
     @Override
     public void beforePost(String documentId) {
         List<String> problems = new ArrayList<>(billing.postProblems(documentId));
-        problems.addAll(cashSaleProblems(documentId));
         if (!problems.isEmpty()) {
             throw ApiException.conflict(problems.getFirst() + "; cancel this draft and invoice the order again");
         }
@@ -64,36 +63,5 @@ class SalesInvoicePostGuard implements InvoicePostGuard {
     @Override
     public void afterCreditNotePost(String creditNoteId) {
         documentFiscal.creditNotePosted(creditNoteId);
-    }
-
-    /** The invoice of a branch cash sale carries the sale's frozen lines, one for one and in order. */
-    List<String> cashSaleProblems(String documentId) {
-        Map<String, Object> d = db.row("SELECT \"sourceId\" FROM \"Document\" WHERE id = ? AND \"organizationId\" = ? AND"
-                + " \"sourceType\" = 'cash_sale'", documentId, org());
-        if (d == null) {
-            return List.of();
-        }
-        List<Map<String, Object>> sale = db.rows("SELECT \"productId\", \"variantId\", quantity, \"unitPrice\","
-                + " \"discountPercent\", \"taxId\" FROM \"SalesSubmissionLine\" WHERE \"submissionId\" = ? AND"
-                + " \"organizationId\" = ? ORDER BY \"sortOrder\", id", d.get("sourceId"), org());
-        List<Map<String, Object>> inv = db.rows("SELECT \"productId\", \"variantId\", quantity, \"unitPrice\","
-                + " \"discountPercent\", \"taxId\" FROM \"DocumentLine\" WHERE \"documentId\" = ? AND \"organizationId\" = ?"
-                + " ORDER BY \"lineNumber\", id", documentId, org());
-        if (sale.size() != inv.size()) {
-            return List.of("The cash sale invoice has " + inv.size() + " line(s) but the sale has " + sale.size());
-        }
-        for (int i = 0; i < sale.size(); i++) {
-            Map<String, Object> s = sale.get(i);
-            Map<String, Object> l = inv.get(i);
-            if (!Objects.equals(s.get("productId"), l.get("productId"))
-                    || !Objects.equals(s.get("variantId"), l.get("variantId"))
-                    || !Objects.equals(s.get("taxId"), l.get("taxId"))
-                    || dec(s.get("quantity")).compareTo(dec(l.get("quantity"))) != 0
-                    || dec(s.get("unitPrice")).compareTo(dec(l.get("unitPrice"))) != 0
-                    || dec(s.get("discountPercent")).compareTo(dec(l.get("discountPercent"))) != 0) {
-                return List.of("Cash sale invoice line " + (i + 1) + " differs from the sale");
-            }
-        }
-        return List.of();
     }
 }

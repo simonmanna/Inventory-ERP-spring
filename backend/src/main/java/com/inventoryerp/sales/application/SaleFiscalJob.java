@@ -11,29 +11,26 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Branch cash sales background work (ADR-S056): every minute, send open fiscal operations (outbox) to their
- * provider (a claim left by a worker that stopped is taken over once it expires, lookup first); every 10 minutes,
- * alert on fiscal operations that stay unconfirmed; hourly, raise the overdue alert of rejected sales left unresolved
- * past their branch threshold.
+ * Fiscal outbox work for Sale documents (ADR-S094 C4b): every minute, send open fiscal operations to their provider (a
+ * claim left by a worker that stopped is taken over once it expires, lookup first); every 10 minutes, alert on fiscal
+ * operations that stay unconfirmed.
  */
 @Component
 @ConditionalOnProperty(name = "app.jobs.enabled", havingValue = "true", matchIfMissing = true)
-public class CashSaleFiscalJob {
+public class SaleFiscalJob {
 
-    private static final Logger log = LoggerFactory.getLogger(CashSaleFiscalJob.class);
+    private static final Logger log = LoggerFactory.getLogger(SaleFiscalJob.class);
 
     private final JdbcClient jdbc;
-    private final CashSaleFiscalService fiscal;
-    private final CashSaleService sales;
+    private final SaleFiscalService fiscal;
 
-    public CashSaleFiscalJob(JdbcClient jdbc, CashSaleFiscalService fiscal, CashSaleService sales) {
+    public SaleFiscalJob(JdbcClient jdbc, SaleFiscalService fiscal) {
         this.jdbc = jdbc;
         this.fiscal = fiscal;
-        this.sales = sales;
     }
 
     @Scheduled(cron = "30 * * * * *")
-    @SchedulerLock(name = "cash-sale-fiscal-outbox", lockAtMostFor = "PT55S")
+    @SchedulerLock(name = "sale-fiscal-outbox", lockAtMostFor = "PT55S")
     public void fiscalOutbox() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"FiscalDocument\" WHERE status IN"
                 + " ('pending', 'sent', 'unknown')").query(String.class).list();
@@ -51,7 +48,7 @@ public class CashSaleFiscalJob {
      * they were asked for (unknown, in review, or left by a worker that stopped).
      */
     @Scheduled(cron = "15 */10 * * * *")
-    @SchedulerLock(name = "cash-sale-fiscal-alerts", lockAtMostFor = "PT9M")
+    @SchedulerLock(name = "sale-fiscal-alerts", lockAtMostFor = "PT9M")
     public void fiscalAlerts() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"FiscalDocument\" WHERE status IN"
                 + " ('sent', 'unknown', 'review') AND \"alertedAt\" IS NULL").query(String.class).list();
@@ -60,20 +57,6 @@ public class CashSaleFiscalJob {
                 TenantContext.run(TenantContext.TenantStore.organization(orgId), fiscal::alertStuck);
             } catch (RuntimeException e) {
                 log.warn("Fiscal alerts failed for {}: {}", orgId, e.toString());
-            }
-        }
-    }
-
-    @Scheduled(cron = "0 5 * * * *")
-    @SchedulerLock(name = "cash-sale-rejected-alerts", lockAtMostFor = "PT30M")
-    public void rejectedAlerts() {
-        List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"SalesSubmission\" WHERE"
-                + " \"processingStatus\" = 'rejected'").query(String.class).list();
-        for (String orgId : orgs) {
-            try {
-                TenantContext.run(TenantContext.TenantStore.organization(orgId), sales::alertOverdueRejections);
-            } catch (RuntimeException e) {
-                log.warn("Rejected cash-sale alerts failed for {}: {}", orgId, e.toString());
             }
         }
     }

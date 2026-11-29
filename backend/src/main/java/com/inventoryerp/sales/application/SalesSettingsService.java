@@ -6,6 +6,7 @@ import static com.inventoryerp.sales.application.SalesDb.org;
 import static com.inventoryerp.sales.application.SalesDb.str;
 import static com.inventoryerp.sales.application.SalesDb.user;
 
+import com.inventoryerp.accounting.application.PosPaymentMethodService;
 import com.inventoryerp.inventory.application.VirtualLocationService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
@@ -38,7 +39,6 @@ public class SalesSettingsService {
             Map.entry("depositApplication", Set.of("manual", "oldest_first")),
             Map.entry("depositTaxPoint", Set.of("delivery", "receipt")),
             // Sales readiness R6 (B2): accountant-decided policies; defaults = shipped behaviour (V683)
-            Map.entry("showroomTaxPoint", Set.of("at_confirm", "at_invoice")),
             Map.entry("overOrderExcess", Set.of("bill", "absorb")),
             Map.entry("stockCheckPolicy", Set.of("none", "warn", "block")),
             Map.entry("numberingScope", Set.of("organization", "branch")),
@@ -48,11 +48,25 @@ public class SalesSettingsService {
     private final SalesDb db;
     private final AuditService audit;
     private final VirtualLocationService locations;
+    private final SaleFiscalService fiscal;
+    private final PosPaymentMethodService paymentMethods;
 
-    public SalesSettingsService(SalesDb db, AuditService audit, VirtualLocationService locations) {
+    /** Payment modes a customer can be set to pay by (cash, mobile money, bank, card). */
+    static final Set<String> PAYMENT_KINDS = Set.of("cash", "mobile_money", "bank", "card");
+
+    public SalesSettingsService(SalesDb db, AuditService audit, VirtualLocationService locations,
+            SaleFiscalService fiscal, PosPaymentMethodService paymentMethods) {
+        this.fiscal = fiscal;
+        this.paymentMethods = paymentMethods;
         this.db = db;
         this.audit = audit;
         this.locations = locations;
+    }
+
+    /** The organization's active cash, mobile-money, bank and card payment modes (customer payment-method choices). */
+    public List<Map<String, Object>> paymentModes() {
+        return paymentMethods.terminalPaymentMethods().stream().filter(m -> PAYMENT_KINDS.contains(m.kind()))
+                .map(PosPaymentMethodService.View::toMap).toList();
     }
 
     /** Settings of the current organization (created with defaults on first read). */
@@ -62,6 +76,8 @@ public class SalesSettingsService {
         Map<String, Object> row = db.row("SELECT * FROM \"SalesSettings\" WHERE \"organizationId\" = ?", org());
         row.put("quoteLayout", QuoteLayout.of(row.get("quoteLayout")).toMap());
         row.put("depositReceiptLayout", DepositReceiptLayout.of(row.get("depositReceiptLayout")).toMap());
+        // ADR-S095: the providers fiscalProvider may name (read-only)
+        row.put("fiscalProviders", fiscal.providers());
         return row;
     }
 
@@ -263,6 +279,16 @@ public class SalesSettingsService {
         }
         String movement = str(in.getOrDefault("physicalMovement", before.get("physicalMovement")));
         String transfer = str(in.getOrDefault("ownershipTransfer", before.get("ownershipTransfer")));
+        // ADR-S095: the fiscal provider of the organization's sale invoices and credit notes
+        if (in.containsKey("fiscalProvider")) {
+            String v = str(in.get("fiscalProvider"));
+            if (v == null || !fiscal.providers().contains(v)) {
+                throw ApiException.badRequest("fiscalProvider must be one of: " + String.join(", ", fiscal.providers()
+                        .stream().sorted().toList()));
+            }
+            sets.add("\"fiscalProvider\" = ?");
+            params.add(v);
+        }
         for (Map.Entry<String, Set<String>> c : CHOICES.entrySet()) {
             if (in.containsKey(c.getKey())) {
                 String v = str(in.get(c.getKey()));

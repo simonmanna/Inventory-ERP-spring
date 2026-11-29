@@ -1086,21 +1086,14 @@ public class FleetDispatchService {
         Map<String, Object> order = k.order();
         String code = (String) t.get("code");
         TripStatusPolicy.assertMove(code, (String) t.get("status"), "dispatched");
-        boolean prepaid = false;
         if ("sales_order".equals(order.get("sourceType"))) {
             DeliverySourcePort port = orders.sourcePort("sales_order", (String) order.get("sourceId"));
             if (port != null) {
                 port.assertDeliverable((String) order.get("sourceId"));
                 assertWithinSource(port, id, code);
-                prepaid = port.prepaid((String) order.get("sourceId"));
             }
         }
-        if (prepaid) {
-            // ADR-S094 OD-6: paid in full at the counter — no exposure to check, a credit hold does not stop the goods
-            credit.prepaid("trip_dispatch", (String) order.get("partnerId"), "fleet_trip", id, code, BigDecimal.ZERO);
-        } else {
-            creditGate(order, t);
-        }
+        creditGate(order, t);
         if (t.get("stockIssuedAt") != null) {
             throw ApiException.conflict("Trip " + code + " already issued its stock");
         }
@@ -1112,7 +1105,7 @@ public class FleetDispatchService {
         recheckOwn(t);
         Instant now = at;
         boolean moveStock = "dispatch".equals(order.get("stockMode"));
-        if (moveStock && !prepaid) {
+        if (moveStock) {
             creditControl.assertNotOnHold((String) order.get("partnerId"));
         }
         BigDecimal tonnes = BigDecimal.ZERO;
@@ -1706,8 +1699,7 @@ public class FleetDispatchService {
     /**
      * IPR F3: returned goods come back against the issue that took them out ({@code returnFromSource}): the trip's own
      * issue row ({@code FleetLoadLine.stockLedgerCode}, stock mode dispatch) or, in stock mode {@code invoiced}, the
-     * invoice's issue of that invoice line ({@code sales_invoice} + {@code sourceLineId}; a cash-sale invoice: the cash
-     * sale's issue). Each put-back names the row it returns ({@code reversesLedgerId}) at its lot, serial and cost, so a
+     * invoice's issue of that invoice line ({@code sales_invoice} + {@code sourceLineId}). Each put-back names the row it returns ({@code reversesLedgerId}) at its lot, serial and cost, so a
      * later credit note, return or invoice cancel cannot restock the same units again, and a put-back after them is
      * refused. Goods that never left stock (nothing issued for them) are not restocked. Lock order (R2): the trip lock
      * (L1, caller) → the original issue rows (L2) → stock cells (L3–L6) → journal (L7).

@@ -104,7 +104,6 @@ public class CostExplanationService {
             Map.entry("quarry_stripping", "quarry stripping cost"),
             Map.entry("sales_invoice", "sales invoice"),
             Map.entry("pos_invoice", "sale"),
-            Map.entry("cash_sale", "sale"),
             Map.entry("vendor_bill", "supplier bill"),
             Map.entry("debit_note", "debit note to the supplier"),
             Map.entry("opening_balance", "opening balance"),
