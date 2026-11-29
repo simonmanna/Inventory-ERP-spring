@@ -59,6 +59,7 @@ public class PosKdsService {
     private final SequenceService sequence;
     private final JsonMapper mapper;
     private final TransactionTemplate tx;
+    private final PosRealtime realtime;
     private final ScheduledExecutorService streamPool = Executors.newScheduledThreadPool(1, r -> {
         Thread t = new Thread(r, "kds-stream");
         t.setDaemon(true);
@@ -66,8 +67,9 @@ public class PosKdsService {
     });
 
     public PosKdsService(PosDb db, EventBus events, AuditService audit, SequenceService sequence, JsonMapper mapper,
-            PlatformTransactionManager txm) {
+            PlatformTransactionManager txm, PosRealtime realtime) {
         this.db = db;
+        this.realtime = realtime;
         this.tx = new TransactionTemplate(txm);
         this.jdbc = db.jdbc();
         this.events = events;
@@ -132,6 +134,7 @@ public class PosKdsService {
                     "station", g.getKey(), "status", "new", "priority", priority == null ? "normal" : priority,
                     "orderType", orderType, "items", PosDb.json(g.getValue())));
             created.add(new String[] {(String) t.get("id"), g.getKey()});
+            kitchenSignal(orgId, orderId, (String) t.get("id"), g.getKey(), "new", label);
         }
         if (!inTx) {
             for (String[] c : created) {
@@ -158,6 +161,7 @@ public class PosKdsService {
         for (Map<String, Object> t : active) {
             events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", t.get("id"),
                     "station", t.get("station")));
+            kitchenSignal(orgId, orderId, (String) t.get("id"), (String) t.get("station"), "cancelled", null);
         }
         audit.record(AuditInput.of("Order", orderId, "cancel", null, Obj.of("kind", "kds_cancel",
                 "tickets", active.size(), "reason", reason)));
@@ -393,6 +397,8 @@ public class PosKdsService {
                 throw ApiException.badRequest("Cannot " + action + " a " + find(id).get("status") + " ticket");
             }
             mirrorKitchenStatus(orgId, (String) t.get("orderId"));
+            kitchenSignal(orgId, (String) t.get("orderId"), id, (String) t.get("station"), nextStatus,
+                    (String) t.get("label"));
             return find(id);
         });
         if (t.get("orderId") != null) {
@@ -417,6 +423,22 @@ public class PosKdsService {
         events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", id, "action", action,
                 "status", nextStatus));
         return serialize(updated);
+    }
+
+    /**
+     * ADR-S097: announce a kitchen ticket change (delivered on commit). The waiter terminal shows a "ready" badge from
+     * it; screens refetch the ticket rather than trust the signal.
+     */
+    private void kitchenSignal(String orgId, String orderId, String ticketId, String station, String status,
+            String label) {
+        String branchId = orderId == null ? null : jdbc.sql("SELECT \"branchId\" FROM \"Order\" WHERE id = ?")
+                .param(orderId).query(String.class).optional().orElse(null);
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("status", status);
+        extra.put("station", station);
+        extra.put("orderId", orderId);
+        extra.put("label", label == null ? "" : label);
+        realtime.signal(orgId, branchId, "kitchen", ticketId, extra);
     }
 
     /**

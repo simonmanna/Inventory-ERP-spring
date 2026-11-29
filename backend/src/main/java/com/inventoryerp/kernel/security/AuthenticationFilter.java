@@ -28,7 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
  * Invalid or absent tokens fall through unauthenticated; the access guard enforces.
  *
  * <ul>
- *   <li>{@code Authorization: Bearer} access token; on the three SSE paths only, {@code ?access_token=}.
+ *   <li>{@code Authorization: Bearer} access token; on the SSE paths only, {@code ?access_token=} (legacy clients) or a
+ *       one-time {@code ?ticket=} from {@code POST /pos/stream-ticket} (ADR-S097).
  *   <li>{@code X-Pos-User} (or {@code ?pos_token=} on SSE paths): a valid POS token of the same
  *       organization makes the cashier the acting user. A revoked cashier gets 401 with
  *       {@code X-Pos-Session: revoked}, except on the PIN screens.
@@ -42,7 +43,7 @@ public class AuthenticationFilter extends OncePerRequestFilter {
 
     /** Routes allowed to authenticate from a query-string token (EventSource cannot send headers). */
     public static final List<String> EVENT_STREAM_PATHS =
-            List.of("/pos/tables/stream", "/pos/kds/stream", "/communication/stream");
+            List.of("/pos/tables/stream", "/pos/kds/stream", "/communication/stream", "/pos/events/stream");
 
     /** Request attribute holding the enrolled device {@code {id, organizationId, branchId}}. */
     public static final String DEVICE_ATTRIBUTE = "erp.posDevice";
@@ -53,6 +54,7 @@ public class AuthenticationFilter extends OncePerRequestFilter {
     private final PosSessionCheck posSessionCheck;
     private final JdbcClient jdbc;
     private final JsonMapper mapper;
+    private final StreamTicketService tickets;
 
     public AuthenticationFilter(JwtTokenService jwt, PosSessionCheck posSessionCheck, JdbcClient jdbc,
             JsonMapper mapper) {
@@ -60,6 +62,7 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         this.posSessionCheck = posSessionCheck;
         this.jdbc = jdbc;
         this.mapper = mapper;
+        this.tickets = new StreamTicketService(jdbc);
     }
 
     static boolean isEventStreamPath(String path) {
@@ -86,6 +89,9 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         boolean eventStream = isEventStreamPath(path);
         String token = null;
         String header = request.getHeader("Authorization");
+        if (eventStream && header == null && request.getParameter("ticket") != null) {
+            return resolveTicket(request, response);
+        }
         if (header != null && header.startsWith("Bearer ")) {
             token = header.substring("Bearer ".length());
         } else if (eventStream && request.getParameter("access_token") != null) {
@@ -205,6 +211,37 @@ public class AuthenticationFilter extends OncePerRequestFilter {
                 log.warn("Device token lookup failed: {}", e.toString());
             }
         }
+        return true;
+    }
+
+    /**
+     * ADR-S097: a one-time stream ticket stands for the identity it was issued to. An unknown, used or expired ticket
+     * leaves the request unauthenticated (the guard answers 401); a cashier revoked since then is refused like a header.
+     */
+    private boolean resolveTicket(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        var ticket = tickets.consume(request.getParameter("ticket"));
+        if (ticket.isEmpty()) {
+            return true;
+        }
+        StreamTicketService.Ticket t = ticket.get();
+        if (t.posUserId() != null) {
+            boolean allowed;
+            try {
+                allowed = posSessionCheck.posUserStillAllowed(t.organizationId(), t.posUserId());
+            } catch (RuntimeException e) {
+                log.warn("POS session check failed: {}", e.toString());
+                allowed = true;
+            }
+            if (!allowed) {
+                response.setHeader(PosSessionCheck.POS_SESSION_HEADER, "revoked");
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("statusCode", 401);
+                body.put("message", "This cashier can no longer use the POS. Sign in with another PIN.");
+                JsonResponses.write(mapper, response, 401, body);
+                return false;
+            }
+        }
+        proceed(request, new AuthUser(t.userId(), t.organizationId(), t.email()), t.posUserId());
         return true;
     }
 

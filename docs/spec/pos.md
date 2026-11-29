@@ -416,7 +416,7 @@ Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
   invoice row lock decide the winner; the other request is refused, or gets the idempotent replay. The void/waste/stock matrix (before/after fire, two
   partial voids, waste and restock refunds, timing at invoice and at payment) consumes each unit exactly once.
 
-### Restaurant readiness W2 (2026-11-29, branch `phase/R-pos-w2-printing`, awaiting owner approval)
+### Restaurant readiness W2 (2026-11-29, branch `phase/R-pos-w2-printing`, owner-approved, PR #109)
 
 ADR-S096, migration V742 (`PosPrinter`, `PosPrintJob`). Post-parity extension; every Nest route keeps its contract.
 
@@ -445,6 +445,33 @@ ADR-S096, migration V742 (`PosPrinter`, `PosPrintJob`). Post-parity extension; e
 7. **Not in W2**: the desktop relay (`tools/print-relay/`), the browser delivery mode's print-from-browser flow (jobs
    stay queued and visible), receipt (bill) printing through jobs, validation that a station's `printerId` exists
    (an unknown id falls back to the legacy printer).
+
+### Restaurant readiness W3 (2026-11-29, branch `phase/R-pos-w3-realtime`)
+
+ADR-S097, migration V743 (`PosStreamTicket`). Post-parity extension; existing stream routes keep their contract.
+
+1. **Signals across replicas.** POS changes are announced with Postgres `pg_notify('pos_realtime', …)`; each replica
+   `LISTEN`s on one dedicated connection and relays to its own SSE clients. The payload is a signal only
+   (`kind` order | table | kitchen | print | resync, `id`, `branchId`, `at`, small display fields); clients refetch.
+   `NOTIFY` is transactional, so a rolled-back change announces nothing. The tables snapshot hub now refreshes on
+   signals from any replica (before: only on the replica that ran the outbox worker).
+2. **Sources.** KDS ticket create / transition / cancel (inside the write transaction); order and table domain events
+   (from the outbox handler); print jobs that fail, go uncertain or are retried by a relay.
+3. **`POST /pos/stream-ticket`** (any signed-in user, 201 `{ticket, expiresInSeconds: 60}`): one-time ticket, only its
+   SHA-256 stored; it opens any SSE path (`?ticket=`) and nothing else. It carries the cashier identity when a POS
+   token was present; a cashier revoked meanwhile is refused. `?access_token=` stays accepted on the old three stream
+   paths for older clients (C5) — to be removed once every client uses tickets.
+4. **`GET /pos/events/stream`** (`pos:read`, `?branchId=` optional): `hello`, then signals for this organisation; with
+   `branchId`, other branches' signals are dropped (organisation-wide signals still arrive).
+5. **Web.** Terminal and KDS subscribe (`usePosSignals`); the tables stream uses tickets; every reconnect fetches a
+   new ticket with 1–30 s backoff and resyncs; the waiter gets a "Ready: <label>" toast when the kitchen bumps a
+   ticket; the KDS poll slows from 2 s to 15 s while the stream is healthy. A 404 on the ticket route falls back to
+   the legacy URL.
+6. **Routes:** 2 new (POS authorization matrix 238 → 240).
+
+Not in W3: Android has no SSE (it keeps polling); the communication inbox stream still uses `?access_token=`; a
+connection pooler in transaction mode (pgbouncer) cannot carry `LISTEN` — the listener uses a direct connection;
+signals sent while a replica's listener reconnects are lost (clients receive `resync`, polling covers the gap).
 
 ## Status
 

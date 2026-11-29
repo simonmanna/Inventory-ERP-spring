@@ -60,10 +60,12 @@ public class PosTablesService {
     private final PosOrdersService orders;
     private final TransactionTemplate tx;
     private final PosSseHub hub;
+    private final PosRealtime realtime;
 
     public PosTablesService(PosDb db, AuditService audit, EventBus events, DocumentBuilderService builder,
             PosTableZonesService zones, WorkflowService workflows, PosOrdersService orders, JsonMapper mapper,
-            PlatformTransactionManager txm) {
+            PlatformTransactionManager txm, PosRealtime realtime) {
+        this.realtime = realtime;
         this.db = db;
         this.jdbc = db.jdbc();
         this.audit = audit;
@@ -86,12 +88,35 @@ public class PosTablesService {
                 DomainEvents.POS_TABLE_RESERVATION_SEATED, DomainEvents.POS_TABLE_RESERVATION_CANCELLED,
                 DomainEvents.POS_TABLE_RESERVATION_NO_SHOW, DomainEvents.POS_ORDER_CREATED, DomainEvents.POS_ORDER_UPDATED,
                 DomainEvents.POS_ORDER_CANCELLED, DomainEvents.POS_ORDER_CLOSED, DomainEvents.POS_ORDER_INVOICED)) {
+            String kind = evt.startsWith("pos.table.") ? "table" : "order";
             events.subscribe(evt, p -> {
-                if (hub.size() > 0 && p.get("organizationId") != null) {
-                    hub.changed(p.get("organizationId").asString());
+                if (p.get("organizationId") == null) {
+                    return;
+                }
+                String orgId = p.get("organizationId").asString();
+                // ADR-S097: the outbox worker runs on one replica; NOTIFY tells every replica (this one included).
+                String id = p.path(kind.equals("table") ? "tableId" : "orderId").asString(p.path("id").asString(""));
+                String branchId = p.path("branchId").asString("");
+                try {
+                    realtime.signal(orgId, branchId.isEmpty() ? null : branchId, kind, id.isEmpty() ? null : id,
+                            Map.of("event", evt));
+                } catch (RuntimeException e) {
+                    log.warn("POS realtime signal failed: {}", e.toString());
+                }
+                if (hub.size() > 0) {
+                    hub.changed(orgId);
                 }
             });
         }
+        realtime.onSignal(n -> {
+            String kind = n.path("kind").asString("");
+            if (hub.size() > 0 && ("table".equals(kind) || "order".equals(kind) || "resync".equals(kind))) {
+                String org = n.path("organizationId").asString("");
+                if (!org.isEmpty()) {
+                    hub.changed(org);
+                }
+            }
+        });
     }
 
     /** OCCUPIED iff ≥1 active item; 404 without a table. */

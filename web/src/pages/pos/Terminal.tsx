@@ -71,6 +71,7 @@ import {
   fmtMoney,
   minutesBetween,
 } from '@/features/tables/utils';
+import { usePosSignals } from '@/features/pos/realtime';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
 import {
@@ -446,6 +447,9 @@ const TerminalPage: React.FC = () => {
 
   /* ============== Tables (live via SSE, fallback poll 20s) ============== */
   usePosTablesStream();
+  // ADR-S097: live change signals (orders, tables, kitchen, printing) with a "Ready" toast for the waiter.
+  const realtimeBranchId = useAuthStore((st) => st.currentBranchId);
+  usePosSignals({ branchId: realtimeBranchId, readyToasts: true });
   const { data: tables = [], isLoading: tablesLoading } = useTables({ active: true, status: undefined });
   const { data: zones = [] } = useTableZones();
 

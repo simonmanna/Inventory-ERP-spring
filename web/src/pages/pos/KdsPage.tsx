@@ -20,6 +20,7 @@ import {
 } from './pos-features-api';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { usePosSignals, usePosRealtimeConnected } from '@/features/pos/realtime';
 import { PrintHealthBanner } from './PrintHealthBanner';
 
 type Layout = 'columns' | 'queue' | 'grid' | 'tv' | 'expo';
@@ -228,7 +229,11 @@ const KdsPage: React.FC = () => {
 
   const { data: stations = [] } = useKitchenStations();
   const stationFilter = station === 'all' ? undefined : station;
-  const { data: tickets = [] } = useKdsTickets(stationFilter, 2_000);
+  // ADR-S097: tickets refetch on each kitchen signal; while the stream is healthy the poll slows from 2 s to 15 s.
+  const kdsBranchId = useAuthStore((st) => st.currentBranchId);
+  usePosSignals({ branchId: kdsBranchId });
+  const realtimeUp = usePosRealtimeConnected();
+  const { data: tickets = [] } = useKdsTickets(stationFilter, realtimeUp ? 15_000 : 2_000);
   const transition = useKdsTransition();
   const bulk = useKdsBulkTransition();
   const setPriority = useKdsSetPriority();
