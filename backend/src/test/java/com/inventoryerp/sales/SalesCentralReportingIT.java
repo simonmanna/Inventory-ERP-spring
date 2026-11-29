@@ -21,17 +21,14 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * ADR-S094 C7 central sales reporting (§9): every billed sale carries its channel (a credit note takes the channel of
- * the invoice it credits), POS sales and refunds are in the report center's sales, a cash Sale is in the branch cash
- * reports, the reporting views agree with the report center, and the ledger reconciliation (R5a–R5g) finds no
+ * the invoice it credits), POS sales and refunds are in the report center's sales, the reporting views agree with the report center, and the ledger reconciliation (R5a–R5g) finds no
  * difference on documents posted by the application — and does find one planted without a journal.
  */
-class SalesCentralReportingIT extends CashSaleTestBase {
+class SalesCentralReportingIT extends SaleTestBase {
 
     static final String PIN = "4321";
 
     String buyer;
-    String cashSale;
-    String cashInvoice;
     String service;
     String orderInvoice;
     String orderCredit;
@@ -51,12 +48,6 @@ class SalesCentralReportingIT extends CashSaleTestBase {
                 null);
     }
 
-    JsonNode money(String path, Object body) {
-        Res r = call("POST", path, body, key(adminToken));
-        assertThat(r.status()).as(path + " → " + r.raw().body()).isLessThan(300);
-        return r.body();
-    }
-
     String number(String documentId) {
         return jdbc.sql("SELECT \"documentNumber\" FROM \"Document\" WHERE id = ?").param(documentId).query(String.class)
                 .single();
@@ -73,11 +64,6 @@ class SalesCentralReportingIT extends CashSaleTestBase {
         freshVat();
         buyer = partner("Reporting buyer " + sfx, null);
         String today = LocalDate.now().toString();
-
-        // A cash Sale: 3 × 100 + VAT, paid in cash, invoiced at the counter.
-        cashSale = paidDraft(buyer, 3);
-        confirmed(cashSale);
-        cashInvoice = invoiceOf(cashSale);
 
         // An order-type Sale of a service billed on the ordered quantity: 4 × 500, then 1 × 500 credited.
         service = UUID.randomUUID().toString();
@@ -135,24 +121,22 @@ class SalesCentralReportingIT extends CashSaleTestBase {
     }
 
     @Test
-    @DisplayName("channels: order, cash and manual invoices; credit notes follow their invoice; legacy aliases filter")
+    @DisplayName("channels: order and manual invoices; credit notes follow their invoice; legacy aliases filter")
     void channels() {
         Map<String, String> invoices = byNumber(run("invoice-register", "partnerId=" + buyer).get("rows"), "channel");
-        assertThat(invoices).containsEntry(number(cashInvoice), "cash").containsEntry(number(orderInvoice), "order")
+        assertThat(invoices).containsEntry(number(orderInvoice), "order")
                 .containsEntry(number(manualInvoice), "manual");
         Map<String, String> credits = byNumber(run("credit-notes", "partnerId=" + buyer).get("rows"), "channel");
         assertThat(credits).containsEntry(number(orderCredit), "order").containsEntry(number(manualCredit), "manual");
         // The pre-C7 channel keys still filter (bookmarked report links).
         assertThat(byNumber(run("invoice-register", "partnerId=" + buyer + "&channel=sales_order").get("rows"), "channel"))
                 .containsOnlyKeys(number(orderInvoice));
-        assertThat(byNumber(run("invoice-register", "partnerId=" + buyer + "&channel=branch_cash").get("rows"), "channel"))
-                .containsOnlyKeys(number(cashInvoice));
 
         JsonNode byChannel = run("sales-by-channel", "partnerId=" + buyer).get("rows");
-        assertThat(row(byChannel, "label", "Cash sale").get("revenue").decimalValue()).isEqualByComparingTo("300");
+        assertThat(row(byChannel, "label", "Cash sale")).as("ADR-S095: no cash-sale channel").isNull();
         assertThat(row(byChannel, "label", "Sales order").get("revenue").decimalValue()).isEqualByComparingTo("1500");
         assertThat(row(byChannel, "label", "Manual invoice").get("revenue").decimalValue()).isEqualByComparingTo("500");
-        assertThat(ok(200, "GET", "/sales/report-center/lookups", null).get("channels").size()).isEqualTo(12);
+        assertThat(ok(200, "GET", "/sales/report-center/lookups", null).get("channels").size()).isEqualTo(11);
     }
 
     @Test
@@ -173,22 +157,6 @@ class SalesCentralReportingIT extends CashSaleTestBase {
     }
 
     @Test
-    @DisplayName("a cash Sale is in the branch cash register and summary, opening the Sale")
-    void cashSaleInBranchCashReports() {
-        String number = sale(cashSale).get("number").asString();
-        JsonNode reg = run("branch-cash-register", "branchId=" + branch).get("rows");
-        JsonNode r = row(reg, "number", number);
-        assertThat(r).as("register row of %s", number).isNotNull();
-        assertThat(r.get("stage").asString()).isEqualTo("invoiced");
-        assertThat(r.get("invoice").asString()).isEqualTo(number(cashInvoice));
-        assertThat(r.get("total").decimalValue()).isEqualByComparingTo("354");
-        assertThat(r.get("paid").decimalValue()).isEqualByComparingTo("354");
-        assertThat(r.get("_route").asString()).isEqualTo("/sales/orders/" + cashSale);
-        JsonNode summary = run("branch-cash-summary", "branchId=" + branch + "&partnerId=" + buyer);
-        assertThat(summary.get("totals").get("total").decimalValue()).isEqualByComparingTo("354");
-    }
-
-    @Test
     @DisplayName("the sales register and sale lines views carry the report center's channel; POS rows included")
     void viewsAgree() throws Exception {
         LocalDate today = LocalDate.now();
@@ -201,16 +169,14 @@ class SalesCentralReportingIT extends CashSaleTestBase {
                 pos = pos.add(new BigDecimal(r.get("functionalSubtotal")));
             }
         }
-        assertThat(channel).containsEntry(number(cashInvoice) + "|sales_invoice", "cash")
-                .containsEntry(number(orderInvoice) + "|sales_invoice", "order")
+        assertThat(channel).containsEntry(number(orderInvoice) + "|sales_invoice", "order")
                 .containsEntry(number(orderCredit) + "|credit_note", "order")
                 .containsEntry(number(manualInvoice) + "|sales_invoice", "manual")
                 .containsEntry(number(manualCredit) + "|credit_note", "manual");
         assertThat(pos).isEqualByComparingTo("1000");
 
         List<Map<String, String>> lines = csv("sales-orders", today.minusDays(1), today.plusDays(1));
-        assertThat(lines.stream().filter(l -> cashSale.equals(l.get("saleId"))).map(l -> l.get("saleType")).toList())
-                .containsExactly("cash");
+        assertThat(lines.stream().map(l -> l.get("saleType")).distinct().toList()).containsOnly("order");
     }
 
     @Test
@@ -220,11 +186,9 @@ class SalesCentralReportingIT extends CashSaleTestBase {
         List<String> checks = new ArrayList<>();
         summary.get("rows").forEach(r -> checks.add(r.get("check").asString()));
         assertThat(checks).containsExactly("R5A", "R5B", "R5C", "R5D", "R5E", "R5F", "R5G");
-        List<String> mine = new ArrayList<>(List.of(number(cashInvoice), number(orderInvoice), number(orderCredit),
+        List<String> mine = new ArrayList<>(List.of(number(orderInvoice), number(orderCredit),
                 number(manualInvoice), number(manualCredit), jdbc.sql("SELECT \"invoiceNumber\" FROM \"Invoice\" WHERE"
                         + " id = ?").param(posInvoice).query(String.class).single()));
-        mine.addAll(jdbc.sql("SELECT p.\"paymentNumber\" FROM \"Payment\" p JOIN \"SalesOrderPayment\" t ON t.\"paymentId\""
-                + " = p.id WHERE t.\"orderId\" = ?").param(cashSale).query(String.class).list());
         List<String> differing = new ArrayList<>();
         run("reconciliation-exceptions", "limit=100000").get("rows").forEach(r -> differing.add(r.path("number")
                 .asString("")));

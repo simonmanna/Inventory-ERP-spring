@@ -34,7 +34,7 @@ export function GatePassesPage() {
   return (
     <div className="space-y-4 p-4 sm:p-6">
       <ListPageHeader title={tx('Gate passes')} icon={DoorOpen}
-        description={tx('Every gate pass issued for deliveries, cash sales, invoices, transfers, pick orders, rentals, repairs and supplier returns.')} />
+        description={tx('Every gate pass issued for deliveries, orders, invoices, transfers, pick orders, rentals, repairs and supplier returns.')} />
       <div className="flex flex-wrap gap-2">
         <Input className="h-9 w-56" placeholder={tx('Number, bearer, plate, document')} value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         <select className={selectClass} value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} aria-label={tx('State')}>

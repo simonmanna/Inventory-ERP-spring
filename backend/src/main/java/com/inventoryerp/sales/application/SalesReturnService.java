@@ -637,16 +637,6 @@ public class SalesReturnService {
      */
     @Transactional
     public Map<String, Object> close(String id, Map<String, Object> in) {
-        return close(id, in, null);
-    }
-
-    /**
-     * ADR-S094 C3b: close with a credit note prepared ahead of the return (the cash reversal, whose credit note may wait
-     * for approval before the return exists). The draft must be this customer's credit note against the same invoice,
-     * for exactly the lines this return credits; it is posted instead of a new one.
-     */
-    @Transactional
-    public Map<String, Object> close(String id, Map<String, Object> in, String preparedCreditNoteId) {
         Map<String, Object> r = lock(id, null);
         boolean physical = Boolean.TRUE.equals(r.get("physicalReturn"));
         if (physical ? !"inspected".equals(r.get("status")) : !"approved".equals(r.get("status"))) {
@@ -701,18 +691,11 @@ public class SalesReturnService {
         String creditNoteId = null;
         String refundId = null;
         String replacementId = null;
-        if (preparedCreditNoteId != null) {
-            requirePrepared(preparedCreditNoteId, str(r.get("partnerId")), invoiceId, cnLines);
-        }
         if (!cnLines.isEmpty()) {
-            if (preparedCreditNoteId != null) {
-                creditNoteId = preparedCreditNoteId;
-            } else {
-                Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(r.get("partnerId")), LocalDate.now(
-                        BusinessZone.get()).toString(), null, str(r.get("number")), "Return " + r.get("number")
-                                + " of sales order " + o.get("number"), invoiceId, cnLines), new SourceRef.CreditFor(invoiceId, "sales"));
-                creditNoteId = str(cn.get("id"));
-            }
+            Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(r.get("partnerId")), LocalDate.now(
+                    BusinessZone.get()).toString(), null, str(r.get("number")), "Return " + r.get("number")
+                            + " of sales order " + o.get("number"), invoiceId, cnLines), new SourceRef.CreditFor(invoiceId, "sales"));
+            creditNoteId = str(cn.get("id"));
             creditNotes.post(creditNoteId, "none");
             creditFlow.markType(creditNoteId, "return");
             for (Map<String, Object> k : cnLinks) {
@@ -787,7 +770,7 @@ public class SalesReturnService {
 
     /**
      * The credit-note line for {@code qty} of an order line: at the line's price, discount and tax, on the sales returns
-     * account (the return close and the cash reversal credit alike).
+     * account.
      */
     LineInput creditLine(Map<String, Object> orderLine, BigDecimal qty, String label) {
         return new LineInput(str(orderLine.get("productId")), null, null, null, str(settings.settings().get(
@@ -795,33 +778,6 @@ public class SalesReturnService {
                         "unitPrice")), dec(orderLine.get("discountPercent")), null, null, null, "manual", str(orderLine.get(
                                 "taxId")), null, Boolean.TRUE.equals(orderLine.get("taxInclusive")), str(orderLine.get(
                                         "uomId")));
-    }
-
-    /** ADR-S094 C3b: the prepared credit note is still a draft of this customer against this invoice, line for line. */
-    private void requirePrepared(String creditNoteId, String partnerId, String invoiceId, List<LineInput> lines) {
-        Map<String, Object> d = db.row("SELECT \"partnerId\", \"reversedDocumentId\", status::text AS status,"
-                + " \"documentType\"::text AS type FROM \"Document\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE",
-                creditNoteId, org());
-        List<String> have = db.rows("SELECT \"productId\", quantity, \"unitPrice\", \"discountPercent\" FROM"
-                + " \"DocumentLine\" WHERE \"documentId\" = ? AND \"organizationId\" = ?", creditNoteId, org()).stream()
-                .map(x -> lineKey(str(x.get("productId")), dec(x.get("quantity")), dec(x.get("unitPrice")),
-                        dec(x.get("discountPercent")))).sorted().toList();
-        List<String> want = lines.stream().map(x -> lineKey(x.productId(), x.quantity(), x.unitPrice(),
-                x.discountPercent())).sorted().toList();
-        if (d == null || !"credit_note".equals(d.get("type")) || !"draft".equals(d.get("status"))
-                || !java.util.Objects.equals(partnerId, str(d.get("partnerId")))
-                || !java.util.Objects.equals(invoiceId, str(d.get("reversedDocumentId"))) || !have.equals(want)) {
-            throw ApiException.conflict("The credit note prepared for this sale no longer matches what comes back;"
-                    + " delete the draft credit note and start again");
-        }
-    }
-
-    private static String lineKey(String productId, BigDecimal qty, BigDecimal unitPrice, BigDecimal discount) {
-        return productId + "|" + strip(qty) + "|" + strip(unitPrice) + "|" + strip(discount);
-    }
-
-    private static String strip(BigDecimal v) {
-        return v == null ? "0" : v.stripTrailingZeros().toPlainString();
     }
 
     @Transactional

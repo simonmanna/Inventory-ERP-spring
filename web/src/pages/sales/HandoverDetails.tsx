@@ -4,10 +4,10 @@ import type { HandoverForm } from './handover-draft';
 import { HandoverDeliveryView } from './delivery/HandoverDeliveryView';
 
 /**
- * Delivery & fulfilment on a new (unsaved) invoice or branch cash sale: plan the handover with the same layout as a
+ * Delivery & fulfilment on a new (unsaved) invoice: plan the handover with the same layout as a
  * saved document (method cards, address / site, location & site details, transport, notes); it is saved with the
  * document. {@code methods} / {@code hide} limit it to what the document stores; {@code hideLocation} hides the stock
- * location picker when the document's own location is used (cash sale).
+ * location picker when the document's own location is used.
  */
 export function HandoverDraftPanel({ value, onChange, hint, hideLocation, methods, hide = [] }: {
   value: HandoverForm; onChange: (f: HandoverForm) => void; hint: string; hideLocation?: boolean;

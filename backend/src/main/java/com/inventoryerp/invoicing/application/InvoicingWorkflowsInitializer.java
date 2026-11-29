@@ -186,64 +186,30 @@ public class InvoicingWorkflowsInitializer {
             post.add(new Line(g.counterAccount(), JsNumbers.dec(total), null, partnerId,
                     "Invoice " + full.get("documentNumber"), null, null, null));
         }
-        String accrual = jdbc.sql("SELECT data->>'revenueAccruedBy' FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(id, com.inventoryerp.kernel.tenancy.TenantContext.organizationId())
-                .query(String.class).optional().orElse(null);
-        if (accrual != null) {
-            // Branch cash sale (ADR-S056 P4): revenue and VAT were accrued at showroom confirm — the invoice only
-            // reclassifies the accrual to AR, for exactly the accrued amount.
-            String unbilled = determination.mapped("unbilled_receivable");
-            BigDecimal accrued = jdbc.sql("SELECT COALESCE(sum(debit), 0) FROM \"JournalLine\" WHERE \"journalEntryId\" = ?"
-                    + " AND \"accountId\" = ?").params(accrual, unbilled).query(BigDecimal.class).single();
-            if (accrued.compareTo(d(full.get("totalAmount"))) != 0) {
-                throw ApiException.badRequest("Invoice total does not match the accrued sale");
+        // ADR-S094 C1b: an account whose lines net negative (a down-payment deduction on the deposit account, with its
+        // tax) is debited; an account whose lines net to zero gets no journal line.
+        g.itemLines().forEach(it -> {
+            if (it.amount().signum() > 0) {
+                post.add(new Line(it.accountId(), null, JsNumbers.dec(it.amount()), partnerId, "Revenue", null,
+                        it.costCenterId(), it.glDimensions()));
+            } else if (it.amount().signum() < 0) {
+                post.add(new Line(it.accountId(), JsNumbers.dec(it.amount().negate()), null, partnerId, "Deduction",
+                        null, it.costCenterId(), it.glDimensions()));
             }
-            post.add(new Line(unbilled, null, JsNumbers.dec(accrued), partnerId, "Accrued cash sale "
-                    + full.get("documentNumber"), null, null, null));
-            // R6 Q7 (showroom tax point at invoice): VAT held at confirm becomes output VAT now. Read from the accrual
-            // itself, so a sale accrued under the other setting is reclassified the way it was booked.
-            String deferredAccount = determination.mappedOptional(BranchSaleRecognitionService.DEFERRED_TAX_KEY);
-            BigDecimal deferred = deferredAccount == null ? BigDecimal.ZERO : jdbc.sql("SELECT COALESCE(sum(credit - debit),"
-                    + " 0) FROM \"JournalLine\" WHERE \"journalEntryId\" = ? AND \"accountId\" = ?").params(accrual,
-                            deferredAccount).query(BigDecimal.class).single();
-            if (deferred.signum() != 0) {
-                BigDecimal invoiceTax = BigDecimal.ZERO;
-                for (BigDecimal amt : g.taxByAccount().values()) {
-                    invoiceTax = invoiceTax.add(amt);
-                }
-                if (invoiceTax.compareTo(deferred) != 0) {
-                    throw ApiException.badRequest("Invoice tax does not match the tax held for the sale");
-                }
-                post.add(new Line(deferredAccount, JsNumbers.dec(deferred), null, null, "Output tax now invoiced "
-                        + full.get("documentNumber"), null, null, null));
-                g.taxByAccount().forEach((acc, amt) -> post.add(Line.credit(acc, JsNumbers.dec(amt), "Output tax")));
+        });
+        g.taxByAccount().forEach((acc, amt) -> {
+            if (amt.signum() > 0) {
+                post.add(Line.credit(acc, JsNumbers.dec(amt), "Output tax"));
+            } else if (amt.signum() < 0) {
+                post.add(Line.debit(acc, JsNumbers.dec(amt.negate()), "Output tax deducted"));
             }
-        } else {
-            // ADR-S094 C1b: an account whose lines net negative (a down-payment deduction on the deposit account, with its
-            // tax) is debited; an account whose lines net to zero gets no journal line.
-            g.itemLines().forEach(it -> {
-                if (it.amount().signum() > 0) {
-                    post.add(new Line(it.accountId(), null, JsNumbers.dec(it.amount()), partnerId, "Revenue", null,
-                            it.costCenterId(), it.glDimensions()));
-                } else if (it.amount().signum() < 0) {
-                    post.add(new Line(it.accountId(), JsNumbers.dec(it.amount().negate()), null, partnerId, "Deduction",
-                            null, it.costCenterId(), it.glDimensions()));
-                }
-            });
-            g.taxByAccount().forEach((acc, amt) -> {
-                if (amt.signum() > 0) {
-                    post.add(Line.credit(acc, JsNumbers.dec(amt), "Output tax"));
-                } else if (amt.signum() < 0) {
-                    post.add(Line.debit(acc, JsNumbers.dec(amt.negate()), "Output tax deducted"));
-                }
-            });
-        }
+        });
         Map<String, Object> entry = null;
         if (!post.isEmpty()) {
             var journal = journals.resolveSalesJournal((String) full.get("invoicingJournalId"));
             entry = posting.post(new PostingRequest(journal.getCode(), instant(full.get("issueDate")),
                     "Invoice " + full.get("documentNumber"), (String) full.get("currencyId"),
-                    d(full.get("exchangeRate")), "invoice", id, null, null, accrual == null ? null
-                            : (String) full.get("branchId"), null, null, post));
+                    d(full.get("exchangeRate")), "invoice", id, null, null, null, null, null, post));
         }
         jdbc.sql("UPDATE \"Document\" SET \"journalEntryId\" = ?, \"amountResidual\" = ?, \"paymentStatus\" ="
                         + " ?::\"PaymentStatus\", \"updatedAt\" = " + NOW + " WHERE id = ?")

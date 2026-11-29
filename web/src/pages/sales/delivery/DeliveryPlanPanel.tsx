@@ -14,8 +14,8 @@ export const PLAN_METHODS: PlanMethod[] = ['pickup', 'delivery', 'transfer', 'co
 
 /**
  * Order-level delivery plan (Sections C and D): how the goods reach the customer, from where, to where, and whether
- * the order may be split into several deliveries. These are the defaults every new delivery starts from. Invoices and
- * branch cash sales reuse it: {@code methods} limits the method cards to what the document supports and {@code hide}
+ * the order may be split into several deliveries. These are the defaults every new delivery starts from. Invoices reuse
+ * it: {@code methods} limits the method cards to what the document supports and {@code hide}
  * drops fields it does not store (a hidden {@code locationId} shows the document's fixed stock location read-only).
  */
 export function DeliveryPlanPanel({ value, onChange, locked, fallbackLocationName, methods = PLAN_METHODS, hide = [], defaultOpen = false }: {

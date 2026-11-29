@@ -333,8 +333,6 @@ class SalesApprovalIT extends ApiTestSupport {
         assertThat(by(rep, 200, "POST", path(o) + "/confirm", null).get("status").asString()).isEqualTo("confirmed");
     }
 
-    // AP-8 (a cash sale is never confirmed by its approval) runs on a real cash sale in SalesCashSaleIT (ADR-S094 C3).
-
     @Test
     @DisplayName("AP-9: when the confirm after an approval is refused, the approval stands and the refusal is returned")
     void confirmRefusedAfterApproval() {
@@ -406,7 +404,7 @@ class SalesApprovalIT extends ApiTestSupport {
                 + " \"approvalStatus\" = 'pending' WHERE id = ?").param(id).update()))
                 .hasMessageContaining("SalesOrder_approval_state_check");
         assertThatThrownBy(() -> tenant(() -> jdbc.sql("UPDATE \"SalesOrder\" SET \"saleType\" = 'cash' WHERE id = ?")
-                .param(id).update())).hasMessageContaining("SalesOrder_cash_check");
+                .param(id).update())).hasMessageContaining("SalesOrder_saleType_check");
         assertThatThrownBy(() -> tenant(() -> jdbc.sql("UPDATE \"SalesOrder\" SET \"approvalStatus\" = 'maybe' WHERE"
                 + " id = ?").param(id).update())).hasMessageContaining("SalesOrder_approvalStatus_check");
     }

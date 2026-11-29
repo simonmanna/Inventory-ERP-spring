@@ -8,8 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Customer invoices, credit notes and receipts (ADR-S065). {@code "Document"."salespersonId"} holds a user id when the
- * invoice came from an order or a cash sale and an HR employee id when it was typed in, so both are resolved. Invoices
- * of cash sales are left out: {@code CashSaleService} already tells the submitter.
+ * invoice came from an order and an HR employee id when it was typed in, so both are resolved.
  */
 @Component
 public class InvoicingNotificationRoutes implements RoutedEventSource {
@@ -31,8 +30,7 @@ public class InvoicingNotificationRoutes implements RoutedEventSource {
                 .area(AREA)
                 .label(label)
                 .record("SELECT \"documentNumber\" AS number FROM \"Document\" WHERE id = :id AND \"organizationId\" ="
-                        + " :org AND \"documentType\" = 'sales_invoice' AND status IN (" + status + ") AND"
-                        + " (\"sourceType\" IS NULL OR \"sourceType\" <> 'cash_sale')")
+                        + " :org AND \"documentType\" = 'sales_invoice' AND status IN (" + status + ")")
                 .party(Party.query("salesperson", "Salesperson on the invoice", SALESPERSON))
                 .party(Party.query("orderOwner", "Owner of the sales order", ORDER_OWNER))
                 .href("/invoices/{id}");

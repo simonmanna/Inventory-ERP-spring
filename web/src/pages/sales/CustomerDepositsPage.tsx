@@ -106,7 +106,6 @@ export function CustomerDepositsList({ partnerId, partnerName, status, unclassif
           <tbody>
             {rows.map((d) => {
               const open = d.status === 'open' && Number(d.available) > 0;
-              const cashSale = d.source === 'cash_sale';
               const untouched = d.source === 'receipt' && d.status === 'open' && Number(d.appliedAmount) === 0 && Number(d.refundedAmount) === 0;
               return (
                 <tr key={d.id} className="border-t">
@@ -122,9 +121,9 @@ export function CustomerDepositsList({ partnerId, partnerName, status, unclassif
                   <td className={th}>{tx(d.status)}</td>
                   <td className={`${th} whitespace-nowrap text-right`}>
                     <Button size="sm" variant="ghost" title={tx('Print receipt')} onClick={() => void printDepositReceipt(d)}><Printer className="h-4 w-4" /></Button>{' '}
-                    {open && canRecord && !cashSale && d.kind !== 'refundable' && <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'apply', deposit: d })}>{tx('Apply')}</Button>}{' '}
-                    {canClassify && !cashSale && d.status !== 'void' && <Button size="sm" variant="ghost" onClick={() => setAction({ kind: 'classify', deposit: d })}>{tx('Classify')}</Button>}{' '}
-                    {open && canRefund && !cashSale && <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'refund', deposit: d })}><Undo2 className="mr-1 h-3 w-3" />{tx('Refund')}</Button>}{' '}
+                    {open && canRecord && d.kind !== 'refundable' && <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'apply', deposit: d })}>{tx('Apply')}</Button>}{' '}
+                    {canClassify && d.status !== 'void' && <Button size="sm" variant="ghost" onClick={() => setAction({ kind: 'classify', deposit: d })}>{tx('Classify')}</Button>}{' '}
+                    {open && canRefund && <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'refund', deposit: d })}><Undo2 className="mr-1 h-3 w-3" />{tx('Refund')}</Button>}{' '}
                     {untouched && canRefund && <Button size="sm" variant="ghost" onClick={() => setAction({ kind: 'void', deposit: d })}><Ban className="h-4 w-4" /></Button>}
                   </td>
                 </tr>
@@ -178,7 +177,7 @@ function ClassifyDialog({ deposit, onClose, onDone }: { deposit: Deposit; onClos
 }
 
 function sourceLabel(source: string) {
-  return source === 'down_payment_invoice' ? 'Down-payment invoice' : source === 'cash_sale' ? 'Cash sale' : 'Receipt';
+  return source === 'down_payment_invoice' ? 'Down-payment invoice' : 'Receipt';
 }
 
 function useAction(onDone: () => void, success: string) {
@@ -335,7 +334,7 @@ function DetailDialog({ depositId, onClose }: { depositId: string; onClose: () =
                 <li key={a.id} className="flex flex-wrap items-center gap-2">
                   <span className={a.reversedAt ? 'line-through text-muted-foreground' : ''}>{date(a.createdAt)} · {a.kind === 'refund' ? tx('Refund') : <>{tx('Applied to')} <Link className="text-primary hover:underline" to={`/invoices/${a.documentId}`}>{a.documentNumber}</Link></>} · {money(a.amount)}</span>
                   {a.reversedAt && <span className="text-xs text-muted-foreground">{tx('reversed')} {date(a.reversedAt)}</span>}
-                  {a.kind === 'application' && !a.reversedAt && canReverse && d.source !== 'cash_sale' && <Button size="sm" variant="ghost" onClick={() => setReversing(a)}>{tx('Reverse')}</Button>}
+                  {a.kind === 'application' && !a.reversedAt && canReverse && <Button size="sm" variant="ghost" onClick={() => setReversing(a)}>{tx('Reverse')}</Button>}
                 </li>
               ))}
             </ul>}

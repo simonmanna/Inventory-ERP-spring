@@ -64,7 +64,7 @@ export function WarningList({ warnings, className }: { warnings: string[]; class
 }
 
 /**
- * Gate passes of one source document (delivery, order, invoice, cash sale, transfer, pick order, rental, repair,
+ * Gate passes of one source document (delivery, order, invoice, transfer, pick order, rental, repair,
  * supplier return): the passes issued so far with print / void, and "Issue gate pass". Renders nothing for a user
  * without gate pass access.
  */

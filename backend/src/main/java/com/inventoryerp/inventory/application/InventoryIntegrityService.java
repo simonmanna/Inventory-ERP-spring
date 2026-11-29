@@ -108,7 +108,7 @@ public class InventoryIntegrityService {
             Map.entry("fleet_trip_return", 1), Map.entry("sales_return", 1), Map.entry("quarry_explosive_return", 1),
             Map.entry("project_issue_reversal", 1), Map.entry("production_reversal", 0),
             Map.entry("production_order_cancel", 1), Map.entry("sales_invoice_cancel", 1), Map.entry("credit_note", 1),
-            Map.entry("cash_sale_void", 1), Map.entry("debit_note_reversal", 1), Map.entry("pos_order_cancel", 1),
+            Map.entry("debit_note_reversal", 1), Map.entry("pos_order_cancel", 1),
             Map.entry("pos_order_void", 1), Map.entry("repair_part_return", 1), Map.entry("vendor_bill_cancel", -1),
             Map.entry("credit_note_cancel", -1));
 
@@ -1147,8 +1147,7 @@ public class InventoryIntegrityService {
                               WHERE d."organizationId" = :org AND d."documentType" = 'sales_invoice'
                                 AND d.status::text NOT IN ('draft', 'cancelled')
                                 AND (d.data->>'stockIssuedBy' IS NOT NULL
-                                     OR d.data->>'stockAwaitingDelivery' IS NOT NULL)
-                                AND d."sourceType" IS DISTINCT FROM 'cash_sale'),
+                                     OR d.data->>'stockAwaitingDelivery' IS NOT NULL)),
                      dos AS (SELECT inv.id AS iid, o.id AS oid, o.status FROM inv JOIN "FleetDeliveryOrder" o
                                  ON o."organizationId" = :org AND o."sourceType" = 'invoice' AND o."sourceId" = inv.id
                              UNION

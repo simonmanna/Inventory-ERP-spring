@@ -3,8 +3,8 @@ import { tx } from '@/lib/i18n/tx';
 import { PartnerCreateForm, type CreatedPartner } from './PartnerCreatePage';
 
 /**
- * The new customer / supplier page in a dialog, for documents that need a partner on the spot (e.g. a branch cash
- * sale): same fields, checks and API calls as {@code /customers/new}; {@code onCreated} hands the new partner back so
+ * The new customer / supplier page in a dialog, for documents that need a partner on the spot (e.g. a sales
+ * order): same fields, checks and API calls as {@code /customers/new}; {@code onCreated} hands the new partner back so
  * the document can use it straight away.
  */
 export function PartnerCreateDialog({ open, onOpenChange, partnerType = 'customer', onCreated }: {

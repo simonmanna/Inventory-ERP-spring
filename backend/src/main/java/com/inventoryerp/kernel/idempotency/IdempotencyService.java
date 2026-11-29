@@ -70,9 +70,7 @@ public class IdempotencyService {
             "/(pos/(checkout|tabs/[^/]+/settle|orders/[^/]+/settle|split-bills/[^/]+/settle|invoices/[^/]+/(payments|refund)"
                     + "|sales/[^/]+/void|shift/handover)|cash-sessions/(open|close|movement|tender-settlements"
                     + "|[^/]+/(banking|force-close|reconcile))|accounts/cash-flow/(deposit|withdraw)|treasury/transfer"
-                    + "|expenses(/[^/]+/(pay|void))?|payments(/[^/]+/void)?|supplier-payments"
-                    // ADR-S094 C3b: the cash Sale's reversal records its outcome in its one money transaction (T2)
-                    + "|sales/orders/[^/]+/reverse)$");
+                    + "|expenses(/[^/]+/(pay|void))?|payments(/[^/]+/void)?|supplier-payments)$");
 
     /**
      * Sales readiness R2 (P1-3): money routes whose handlers do not save a business outcome themselves. Every write
@@ -86,7 +84,6 @@ public class IdempotencyService {
                     + "|payments/[^/]+/allocations|payments/mobile-money"
                     + "|sales/(orders/[^/]+/(invoices|deposits|apply-deposits|deliveries|milestones/[^/]+/invoice)"
                     + "|invoices/(batch|[^/]+/write-off)|credit-notes(/[^/]+/(allocate|refund))?"
-                    + "|cash-sales/[^/]+/(approve-and-invoice|generate-invoice|cancel-invoice|void)"
                     + "|deliveries/[^/]+/(issue|confirm|fail|return|cancel|pod-correction)"
                     + "|returns/[^/]+/receive|rebates/accruals/[^/]+/settle))$");
 

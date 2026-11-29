@@ -18,8 +18,8 @@ import { Field, GatePassStateBadge, WarningList, printGatePass } from '@/feature
 
 /**
  * Gate / security screen: scan the QR on the pass (a USB or phone scanner types it into the box) or type the pass
- * number, check the pass, the bearer, the vehicle and the load, then let out or refuse. Gate-out marks the delivery,
- * handover or cash sale as dispatched where that applies.
+ * number, check the pass, the bearer, the vehicle and the load, then let out or refuse. Gate-out marks the delivery or
+ * handover as dispatched where that applies.
  */
 export function GateCheckPage() {
   const input = useRef<HTMLInputElement>(null);

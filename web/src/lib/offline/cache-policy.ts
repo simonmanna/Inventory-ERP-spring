@@ -62,7 +62,7 @@ export const RULES: readonly Rule[] = [
     'opening-balances', 'cash-account-transactions', 'statement', 'customer-statement', 'branch-comparison',
     'ops-dashboard', 'fixed-assets-dashboard', 'grni-reconciliation', 'three-way-match', 'job-costing',
     'standard-variances', 'mfg-variances', 'cost-explanation', 'lineage-exceptions', 'loyalty-earned',
-    'inventory-stats', 'partners-stats', 'hr-me-payslips', 'hr-workforce-sales', 'hr-pos-activity', 'cash-sales',
+    'inventory-stats', 'partners-stats', 'hr-me-payslips', 'hr-workforce-sales', 'hr-pos-activity',
     'settlement-history', 'supplier-performance', 'pos-modifier-sales', 'close-checklist', 'year-close-checklist',
     'loss-prevention', 'commitments', 'stage-wip', 'where-used', 'bom-compare', 'bom-cost', 'cost-close',
     'advanced-costing', 'mfg-costing',
@@ -98,7 +98,7 @@ export const RULES: readonly Rule[] = [
     // stock
     /^inventory/, 'stock-adjustments', 'replenishment', 'mfg-availability', 'shipments', 'returns', 'return',
     // documents and work
-    'invoice', 'invoices', 'invoice-cash-sale', 'invoice-duplicate-overrides', 'credit-note', 'credit-notes', 'debit-notes', 'receipt',
+    'invoice', 'invoices', 'invoice-duplicate-overrides', 'credit-note', 'credit-notes', 'debit-notes', 'receipt',
     'receipts', 'payment', 'payments', 'payment-schedule', 'supplier-payments', 'supplier-claims', 'vendor-bills',
     'purchase-order', 'purchase-orders', 'purchase-requests', 'purchase-request-approval', 'po-changes', 'po-for-grn',
     'goods-receipt', 'goods-receipts', 'rfqs', 'sourcing', 'emergency-purchases', 'procurement-budgets', 'expense',

@@ -184,7 +184,6 @@ public class StatementService {
             String what = switch (String.valueOf(d.get("source"))) {
                 case "down_payment_invoice" -> "Down payment invoice " + (d.get("reference") == null ? "" : d.get(
                         "reference"));
-                case "cash_sale" -> "Cash sale payment";
                 default -> "Advance received";
             };
             moves.add(new Movement(AccountingDay.start(date, zone), 0, (String) d.get("number"), what.strip()

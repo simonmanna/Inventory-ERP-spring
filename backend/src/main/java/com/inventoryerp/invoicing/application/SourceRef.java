@@ -99,28 +99,6 @@ public sealed interface SourceRef {
         }
     }
 
-    /** Invoice of a legacy branch cash sale ({@code SalesSubmission}, ADR-S056) until that flow is removed. */
-    record CashSale(String submissionId) implements SourceRef {
-        public CashSale {
-            require(submissionId, "submissionId");
-        }
-
-        @Override
-        public String kind() {
-            return "cash_sale";
-        }
-
-        @Override
-        public String owner() {
-            return "sales";
-        }
-
-        @Override
-        public Set<String> documentTypes() {
-            return INVOICE;
-        }
-    }
-
     /** Proforma made from a quotation before any Sale exists. */
     record Quotation(String quotationId) implements SourceRef {
         public Quotation {
@@ -342,7 +320,7 @@ public sealed interface SourceRef {
     }
 
     /** Every value {@code Document.sourceKind} may hold (the database check lists the same). */
-    Set<String> KINDS = Set.of("sale", "sale_down_payment", "sale_milestone", "cash_sale", "quotation",
+    Set<String> KINDS = Set.of("sale", "sale_down_payment", "sale_milestone", "quotation",
             "project_contract", "collections_fee", "fleet_delivery", "fleet_charges", "recurring", "opening_balance",
             "counterpart", "credit", "manual");
 

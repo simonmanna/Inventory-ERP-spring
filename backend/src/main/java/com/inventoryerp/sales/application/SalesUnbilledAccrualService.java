@@ -106,7 +106,7 @@ public class SalesUnbilledAccrualService {
                                THEN e."postingDate" < ? AND (x.id IS NULL OR x."postingDate" >= ?)
                                ELSE d.status::text IN ('posted', 'paid') AND d."issueDate" < ? END
                     GROUP BY 1)
-            SELECT l.id, l."orderId", o.number, o."saleType", o."partnerId", COALESCE(p.name, o."customerName") AS "partnerName",
+            SELECT l.id, l."orderId", o.number, o."saleType", o."partnerId", p.name AS "partnerName",
                    o."branchId", l."productId", pr.name AS "productName", l.description, l.quantity, l."lineSubtotal",
                    o."currencyCode", o."exchangeRate", c."incomeAccountId", disp.qty AS dispatched,
                    COALESCE(ret.returned, 0) AS returned, COALESCE(ret.written, 0) AS written,
@@ -232,7 +232,7 @@ public class SalesUnbilledAccrualService {
         }
         a.put("lines", db.rows("""
                 SELECT x."orderId", o.number, o."saleType", x."orderLineId", x."partnerId",
-                       COALESCE(p.name, o."customerName") AS "partnerName", x."productId", pr.name AS "productName",
+                       p.name AS "partnerName", x."productId", pr.name AS "productName",
                        l.description, x."revenueAccountId", ac.code AS "revenueAccountCode", x."qtyDispatched",
                        x."qtyReturned", x."qtyWrittenOff", x."qtyInvoiced", x.quantity, x."currencyCode",
                        x."exchangeRate", x."unitAmount", x.amount, '/sales/orders/' || x."orderId" AS "_route"

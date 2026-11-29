@@ -1,4 +1,4 @@
-"""Sample sales documents: quotations, a sales order, a draft invoice and a draft branch cash sale."""
+"""Sample sales documents: quotations, a sales order and a draft invoice."""
 from api import STATE, call, day, log, products, save, variant
 
 
@@ -87,17 +87,7 @@ def run(ctx):
                                           "notes": "Cutting and finishing of customer-supplied stone.",
                                           "lines": [dict(l, lineType="product") for l in lines]}, key=True)
 
-    def cash_sale():
-        return call("POST", "/sales/cash-sales", {"branchId": ctx.branch, "partnerId": acme, "lines": [
-            line(p, "GR-SKT", size={"pieces": 5, "length": 2.4}, Colour="Absolute Black", Skirting_Height="10 cm"),
-            line(p, "SRV-CUT-M2", size={"pieces": 3, "length": 1.2, "width": 0.6}, Material="Granite",
-                 Slab_Thickness="20 mm"),
-            line(p, "SRV-DRILL", 6, Hole_Size="6-12 mm (fixing)", Material="Granite"),
-            line(p, "SRV-CHAMFER", size={"pieces": 5, "length": 2.4}, Material="Granite")]})
-
     once("products-quotation", products_quote)
     once("services-quotation", services_quote)
     once("services-order", order)
     once("services-invoice-draft", invoice)
-    if ctx.branch:
-        once("branch-cash-sale-draft", cash_sale)

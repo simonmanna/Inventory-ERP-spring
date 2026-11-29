@@ -17,7 +17,7 @@ import { Field } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
 
 interface AccrualLine {
-  orderId: string; number: string; saleType: string; partnerName: string | null; orderLineId: string;
+  orderId: string; number: string; partnerName: string | null; orderLineId: string;
   description: string | null; productName?: string | null; qtyDispatched: number; qtyReturned: number; qtyWrittenOff: number;
   qtyInvoiced: number; quantity: number; currencyCode: string | null; exchangeRate: number; amount: number;
 }

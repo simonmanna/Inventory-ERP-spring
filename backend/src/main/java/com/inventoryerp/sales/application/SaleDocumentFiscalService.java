@@ -13,15 +13,14 @@ import org.springframework.stereotype.Service;
 
 /**
  * ADR-S094 C4b (AD-5): the fiscal documents of a Sale's invoices and credit notes. Each is queued on the fiscal outbox
- * ({@link CashSaleFiscalService}, owner {@code document}) inside the transaction that posts it, so it commits with the
+ * ({@link SaleFiscalService}, owner {@code document}) inside the transaction that posts it, so it commits with the
  * posting or not at all; the provider is called afterwards.
  * <ul>
  *   <li>A posted invoice of an order-type Sale ({@code sale}, {@code sale_down_payment} or {@code sale_milestone},
- *       including a zero-total final invoice) is registered ({@code issue}) with the provider of the sale's branch. A
- *       cash Sale's invoice is not: its confirm registers the sale's one fiscal document (C3a).
+ *       including a zero-total final invoice) is registered ({@code issue}) with the organization's provider
+ *       ({@code SalesSettings.fiscalProvider}, ADR-S095).
  *   <li>A posted credit note on a registered sale invoice is registered ({@code credit_note}) with the provider that
- *       registered the invoice, once that registration has succeeded. A cash Sale's reversal credit note is not: the
- *       reversal cancels the sale's document instead (C3b).
+ *       registered the invoice, once that registration has succeeded.
  *   <li>A registered invoice is credited, not cancelled. Its cancel is refused while the registration is open and, once
  *       an outside authority registered it, for good. A local provider records the cancel.
  * </ul>
@@ -35,9 +34,9 @@ class SaleDocumentFiscalService {
     private static final Set<String> LIVE = Set.of("pending", "sent", "unknown", "review");
 
     private final SalesDb db;
-    private final CashSaleFiscalService fiscal;
+    private final SaleFiscalService fiscal;
 
-    SaleDocumentFiscalService(SalesDb db, CashSaleFiscalService fiscal) {
+    SaleDocumentFiscalService(SalesDb db, SaleFiscalService fiscal) {
         this.db = db;
         this.fiscal = fiscal;
     }
@@ -52,7 +51,7 @@ class SaleDocumentFiscalService {
             return;
         }
         Map<String, Object> sale = sale(d.get("sourceId"));
-        if (sale == null || "cash".equals(str(sale.get("saleType")))) {
+        if (sale == null) {
             return;
         }
         String number = str(d.get("documentNumber"));
@@ -74,16 +73,12 @@ class SaleDocumentFiscalService {
         String invoiceId = str(cn.get("reversedDocumentId"));
         Map<String, Object> issue = fiscal.latestIssue(invoiceId);
         if (issue == null || "failed".equals(str(issue.get("status")))
-                || !Set.of("sale", "document").contains(str(issue.get("ownerKind")))) {
+                || !"document".equals(str(issue.get("ownerKind")))) {
             return; // the credited invoice is not a registered sale invoice: nothing to credit at the authority
         }
         Map<String, Object> sale = sale(issue.get("salesOrderId"));
         if (sale == null) {
             return;
-        }
-        if ("cash".equals(str(sale.get("saleType"))) && (sale.get("reversalRequestedAt") != null
-                || Set.of("cancellation_pending", "cancelled").contains(str(sale.get("fiscalStatus"))))) {
-            return; // C3b: the reversal cancels the sale's one document instead of crediting it
         }
         String number = str(cn.get("documentNumber"));
         String invoiceNumber = str(cn.get("invoiceNumber"));
@@ -96,21 +91,15 @@ class SaleDocumentFiscalService {
 
     /**
      * Gate the cancel of a posted sale invoice (inside the cancelling transaction; throwing rolls the cancel back). An
-     * invoice registered with an outside authority is credited, not cancelled; a cash Sale's invoice goes with its sale
-     * (Reverse). A local provider records the cancel as an operation of its own.
+     * invoice registered with an outside authority is credited, not cancelled. A local provider records the cancel as an operation of its own.
      */
     void invoiceCancelled(String documentId) {
         Map<String, Object> issue = fiscal.latestIssue(documentId);
         if (issue == null || "failed".equals(str(issue.get("status")))) {
             return;
         }
-        String owner = str(issue.get("ownerKind"));
-        if ("sale".equals(owner)) {
-            throw ApiException.badRequest("This invoice belongs to a cash sale: reverse the sale instead of cancelling"
-                    + " its invoice");
-        }
-        if (!"document".equals(owner)) {
-            return; // a legacy cash sale gates its own invoice cancel (ADR-S056)
+        if (!"document".equals(str(issue.get("ownerKind")))) {
+            return;
         }
         if (LIVE.contains(str(issue.get("status")))) {
             throw ApiException.conflict("The invoice's fiscal registration is still open; retry once it is registered"

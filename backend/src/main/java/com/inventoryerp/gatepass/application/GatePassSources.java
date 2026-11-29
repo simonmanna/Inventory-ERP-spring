@@ -23,11 +23,11 @@ import org.springframework.stereotype.Component;
 public class GatePassSources {
 
     /** Every source type, in the order the register shows them. */
-    public static final List<String> TYPES = List.of("delivery", "sales_order", "invoice", "cash_sale", "stock_transfer",
+    public static final List<String> TYPES = List.of("delivery", "sales_order", "invoice", "stock_transfer",
             "pick_order", "rental", "repair", "supplier_return");
 
     static final Map<String, String> LABELS = Map.of("delivery", "Delivery", "sales_order", "Sales order", "invoice",
-            "Invoice", "cash_sale", "Cash sale", "stock_transfer", "Stock transfer", "pick_order", "Pick order", "rental",
+            "Invoice", "stock_transfer", "Stock transfer", "pick_order", "Pick order", "rental",
             "Rental agreement", "repair", "Repair order", "supplier_return", "Supplier return");
 
     /** One item line of the source with the quantity the pass may carry at most. */
@@ -43,7 +43,7 @@ public class GatePassSources {
             return LABELS.get(type);
         }
 
-        /** Whether this source is its own root document (no order / cash sale above it). */
+        /** Whether this source is its own root document (no order above it). */
         public boolean isRoot() {
             return type.equals(rootType) && id.equals(rootId);
         }
@@ -89,7 +89,7 @@ public class GatePassSources {
 
     /**
      * The document the goods of a source belong to, so passes on related documents share one cap: an invoice raised from
-     * a cash sale or a sales order belongs to that sale / order, and a delivery to its sales order (or to the invoice it
+     * a sales order belongs to that order, and a delivery to its sales order (or to the invoice it
      * delivers, and through it to the invoice's own root). Every other source is its own root.
      */
     private String[] root(String type, String id, Map<String, Object> h, String org) {
@@ -111,7 +111,7 @@ public class GatePassSources {
     }
 
     private static String[] invoiceRoot(String invoiceId, String docSourceType, String docSourceId) {
-        if (docSourceId != null && ("cash_sale".equals(docSourceType) || "sales_order".equals(docSourceType))) {
+        if (docSourceId != null && "sales_order".equals(docSourceType)) {
             return new String[] {docSourceType, docSourceId};
         }
         return new String[] {"invoice", invoiceId};
@@ -161,27 +161,14 @@ public class GatePassSources {
                            d.status::text AS status, d.status::text IN ('cancelled', 'rejected') AS cancelled,
                            d.status::text IN ('posted', 'paid') AS "goodsIssued", d."paymentStatus"::text AS "paymentStatus",
                            d."sourceType" AS "docSourceType", d."sourceId" AS "docSourceId",
-                           coalesce(h.driver, ss."deliveryDriver") AS "bearerName",
-                           coalesce(h."contactPhone", ss."deliveryContactPhone") AS "bearerPhone",
-                           coalesce(h.vehicle, ss."deliveryVehicle") AS "vehiclePlate", h."courierName" AS "transportCompany",
-                           coalesce(h.address, d."deliveryAddress", ss."deliveryAddress") AS destination
+                           h.driver AS "bearerName", h."contactPhone" AS "bearerPhone",
+                           h.vehicle AS "vehiclePlate", h."courierName" AS "transportCompany",
+                           coalesce(h.address, d."deliveryAddress") AS destination
                     FROM "Document" d
                     LEFT JOIN "Partner" pa ON pa.id = d."partnerId"
                     LEFT JOIN "SalesHandover" h ON h."organizationId" = d."organizationId" AND h."sourceType" = 'invoice'
                                                AND h."sourceId" = d.id
-                    LEFT JOIN "SalesSubmission" ss ON d."sourceType" = 'cash_sale' AND ss.id = d."sourceId"
                     WHERE d.id = ? AND d."organizationId" = ? AND d."documentType"::text = 'sales_invoice'
-                    """;
-            case "cash_sale" -> """
-                    SELECT s.number, s."branchId", s."partnerId", coalesce(pa.name, s."customerName") AS "partnerName",
-                           s."executionStatus" AS status, s."executionStatus" IN ('voided', 'cancelled') AS cancelled,
-                           s."executionStatus" = 'confirmed' AS "goodsIssued", s."grandTotal", s."paidTotal",
-                           s."deliveryDriver" AS "bearerName", s."deliveryContactPhone" AS "bearerPhone",
-                           s."deliveryVehicle" AS "vehiclePlate",
-                           coalesce(s."deliveryAddress", s."customerAddress") AS destination
-                    FROM "SalesSubmission" s
-                    LEFT JOIN "Partner" pa ON pa.id = s."partnerId"
-                    WHERE s.id = ? AND s."organizationId" = ?
                     """;
             case "stock_transfer" -> """
                     SELECT t."transferCode" AS number, %s AS "branchId", NULL::text AS "partnerId",
@@ -255,13 +242,6 @@ public class GatePassSources {
                       AND coalesce(l."lineType"::text, 'product') = 'product'
                     ORDER BY l."lineNumber", l.id
                     """.formatted(PRODUCT.formatted("l.\"productId\""), UNIT.formatted("l.\"uomId\""));
-            case "cash_sale" -> """
-                    SELECT l.id, l."productId", l."variantId", coalesce(l.description, %s) AS description, l.quantity,
-                           %s AS unit
-                    FROM "SalesSubmissionLine" l WHERE l."submissionId" = ? AND l."organizationId" = ?
-                      AND l."productId" IS NOT NULL
-                    ORDER BY l."sortOrder", l.id
-                    """.formatted(PRODUCT.formatted("l.\"productId\""), UNIT.formatted("l.\"uomId\""));
             case "stock_transfer" -> """
                     SELECT i.id, i."productId", i."variantId", coalesce(i."productName", %s) AS description,
                            CASE WHEN i."qtyDispatched" > 0 THEN i."qtyDispatched" ELSE i."qtyRequested" END AS quantity,
@@ -325,7 +305,6 @@ public class GatePassSources {
     private String payment(String type, String id, Map<String, Object> h, String org) {
         return switch (type) {
             case "invoice" -> documentPayment(s(h.get("paymentStatus")));
-            case "cash_sale" -> amounts(dec(h.get("grandTotal")), dec(h.get("paidTotal")));
             case "sales_order" -> orderPayment(id, h, org);
             case "delivery" -> "sales_order".equals(h.get("orderType")) ? orderPayment(s(h.get("orderId")), null, org)
                     : "invoice".equals(h.get("orderType")) ? invoicePayment(s(h.get("orderId")), org) : "not_applicable";

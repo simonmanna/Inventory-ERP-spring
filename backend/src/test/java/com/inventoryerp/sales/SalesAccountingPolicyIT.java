@@ -26,7 +26,6 @@ import tools.jackson.databind.JsonNode;
 /**
  * Sales readiness R6 (B2): the accountant-decided policies are settings whose defaults are the shipped behaviour
  * (V683). Each test switches one policy on, proves the alternative treatment, and the settings are put back after.
- * The showroom VAT tax point is in {@code CashSaleIT} (it needs the branch profile fixtures).
  */
 class SalesAccountingPolicyIT extends ApiTestSupport {
 
@@ -68,7 +67,6 @@ class SalesAccountingPolicyIT extends ApiTestSupport {
     static Map<String, Object> defaults() {
         Map<String, Object> m = new HashMap<>();
         m.put("depositTaxPoint", "delivery");
-        m.put("showroomTaxPoint", "at_confirm");
         m.put("overOrderExcess", "bill");
         m.put("rebateTaxId", null);
         return m;
@@ -123,11 +121,12 @@ class SalesAccountingPolicyIT extends ApiTestSupport {
     @DisplayName("R6: defaults are the shipped behaviour; invalid policy values and rebate taxes are refused")
     void settingsValidation() {
         JsonNode s = ok(200, "GET", "/sales/settings", null);
-        assertThat(s.get("showroomTaxPoint").asString()).isEqualTo("at_confirm");
+        assertThat(s.has("showroomTaxPoint")).as("ADR-S095: retired with cash sales").isFalse();
+        assertThat(s.get("fiscalProvider").asString()).isEqualTo("none");
         assertThat(s.get("overOrderExcess").asString()).isEqualTo("bill");
         assertThat(s.get("depositTaxPoint").asString()).isEqualTo("delivery");
         assertThat(s.get("rebateTaxId").isNull()).isTrue();
-        assertThat(as("PUT", "/sales/settings", Map.of("showroomTaxPoint", "at_delivery")).status()).isEqualTo(400);
+        assertThat(as("PUT", "/sales/settings", Map.of("fiscalProvider", "nowhere")).status()).isEqualTo(400);
         assertThat(as("PUT", "/sales/settings", Map.of("overOrderExcess", "refund")).status()).isEqualTo(400);
         assertThat(as("PUT", "/sales/settings", Map.of("rebateTaxId", UUID.randomUUID().toString())).status())
                 .isEqualTo(400);

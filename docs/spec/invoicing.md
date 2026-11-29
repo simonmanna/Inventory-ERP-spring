@@ -64,6 +64,12 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+### Cash-sale invoices retired (ADR-S095, 2026-11-29, V741)
+
+Source type / kind `cash_sale` is gone (invoices, deposits, gate passes, stock and journal labels): no invoice is
+created from a cash sale any more. Fiscal registration of order invoices and credit notes is unchanged, with the
+provider taken from `SalesSettings.fiscalProvider`.
+
 - **A posted credit note calls a module hook; a sale invoice's cancel can be refused for fiscal reasons** (ADR-S094
   C4b, V738; AD-5, owner instruction 2026-11-28). Details in ADR-S094 §5.5, under "As built (C4b)".
   - New `InvoicePostGuard.afterCreditNotePost(creditNoteId)`, called inside `CreditNoteService.post` after the journal

@@ -4,7 +4,7 @@ import { tx } from '@/lib/i18n/tx';
 
 /** Documents a gate pass can be issued for (ADR-S085). */
 export type GatePassSourceType =
-  | 'delivery' | 'sales_order' | 'invoice' | 'cash_sale' | 'stock_transfer' | 'pick_order' | 'rental' | 'repair' | 'supplier_return';
+  | 'delivery' | 'sales_order' | 'invoice' | 'stock_transfer' | 'pick_order' | 'rental' | 'repair' | 'supplier_return';
 
 export type GatePassState = 'issued' | 'used' | 'void' | 'expired';
 export type BearerType = 'driver' | 'person' | 'courier';
@@ -14,7 +14,6 @@ export const SOURCE_LABELS: Record<GatePassSourceType, string> = {
   delivery: tx('Delivery'),
   sales_order: tx('Sales order'),
   invoice: tx('Invoice'),
-  cash_sale: tx('Cash sale'),
   stock_transfer: tx('Stock transfer'),
   pick_order: tx('Pick order'),
   rental: tx('Rental agreement'),

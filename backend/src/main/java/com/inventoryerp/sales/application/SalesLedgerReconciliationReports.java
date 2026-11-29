@@ -30,15 +30,14 @@ import org.springframework.stereotype.Component;
  *
  * <ul>
  *   <li>R5a: each posted sales invoice and credit note — its revenue lines (product lines, and lines on a revenue
- *       account) against the revenue its own live journal posted; a legacy branch cash sale's invoice against the
- *       revenue accrued at showroom confirm.
+ *       account) against the revenue its own live journal posted.
  *   <li>R5b: each POS invoice and each POS refund or settled void against its {@code pos_invoice} /
  *       {@code pos_refund} journal.
  *   <li>R5c: the same documents' tax against the movement of the tax accounts in those journals.
  *   <li>R5d: each customer receipt, customer refund and deposit received against the tender account of its journal.
- *   <li>R5e: each sales stock issue or return (invoice, cash sale, delivery trip, return, POS) against the cost of
+ *   <li>R5e: each sales stock issue or return (invoice, delivery trip, return, POS) against the cost of
  *       sales its journal posted.
- *   <li>R5f: billing (M3) bridged to recognised revenue (M5): accruals at confirm, deferrals and releases,
+ *   <li>R5f: billing (M3) bridged to recognised revenue (M5): deferrals and releases,
  *       period-end accruals of delivered, not invoiced goods, cancellations and posting-date shifts.
  *   <li>R5g: VAT charged on advances (down-payment invoices) of every completed order nets to zero after the
  *       deductions and credits (V1: VAT is never counted twice).
@@ -65,12 +64,12 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
 
     /** Stock ledger references of sales issues and their returns (M2); each posts its own journal. */
     static final List<String> COST_SOURCES = List.of("sales_invoice", "sales_invoice_cancel", "credit_note",
-            "credit_note_cancel", "cash_sale", "cash_sale_void", "fleet_trip", "fleet_trip_return", "sales_return",
+            "credit_note_cancel", "fleet_trip", "fleet_trip_return", "sales_return",
             "pos_invoice", "pos_order", "menu_recipe", "pos_invoice_combo", "pos_invoice_extra", "pos_refund");
 
     /** Journal sources of recognised revenue (M5). */
     static final List<String> REVENUE_SOURCES = List.of("invoice", "credit_note", "pos_invoice", "pos_refund",
-            "cash_sale", "cash_sale_void", "sales_revenue_deferral", "sales_revenue_release",
+            "sales_revenue_deferral", "sales_revenue_release",
             UNBILLED_ACCRUAL, UNBILLED_ACCRUAL_REVERSAL);
 
     private static final String ACCOUNTS = """
@@ -91,7 +90,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 + " sales, billing to recognised revenue and VAT on advances. Each check lists the documents that"
                 + " differ.", Permissions.REPORT__ACCOUNTING, PERIOD, this::reconciliation));
         d.add(def("revenue-bridge", CAT, "Billing to Recognised Revenue", "From invoiced sales (POS included) to the"
-                + " revenue in the ledger: revenue accrued at confirm, deferred and released, accrued at period end,"
+                + " revenue in the ledger: deferred and released, accrued at period end,"
                 + " cancelled documents and posting-date shifts.", Permissions.REPORT__ACCOUNTING, PERIOD,
                 this::bridgeReport));
         d.add(def("reconciliation-exceptions", CAT, "Reconciliation Differences", "Every document whose report"
@@ -113,7 +112,6 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                      tax AS (SELECT DISTINCT "accountId" AS id FROM "Tax" WHERE "organizationId" = ? AND "accountId" IS NOT NULL),
                      docs AS (SELECT d.id, d."documentNumber" AS number, d."documentType"::text AS type,
                                      d."issueDate"::date AS date, d."sourceKind" AS kind,
-                                     d.data ->> 'revenueAccruedBy' AS accrual,
                                      CASE WHEN d."documentType" = 'credit_note' THEN -1 ELSE 1 END AS sg,
                                      d."exchangeRate" AS rate
                                 FROM "Document" d
@@ -126,26 +124,22 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                                FROM docs x JOIN "DocumentLine" l ON l."documentId" = x.id
                                LEFT JOIN acc a ON a.id = l."accountId"
                               GROUP BY 1),
-                     ent AS (SELECT x.id AS doc, e.id AS entry, false AS accrual, e."postingDate"
+                     ent AS (SELECT x.id AS doc, e.id AS entry, e."postingDate"
                                FROM docs x JOIN "JournalEntry" e ON e."sourceType" IN ('invoice', 'credit_note')
-                                AND e."sourceId" = x.id AND e."reversedEntryId" IS NULL
-                             UNION ALL
-                             SELECT x.id, e.id, true, e."postingDate" FROM docs x JOIN "JournalEntry" e ON e.id = x.accrual),
+                                AND e."sourceId" = x.id AND e."reversedEntryId" IS NULL),
                      gl AS (SELECT n.doc,
                                    sum(jl."baseCredit" - jl."baseDebit")
-                                       FILTER (WHERE a.classification = 'revenue' AND NOT n.accrual) AS revenue,
+                                       FILTER (WHERE a.classification = 'revenue') AS revenue,
                                    sum(jl."baseCredit" - jl."baseDebit")
-                                       FILTER (WHERE a.classification = 'revenue' AND n.accrual) AS accrued,
-                                   sum(jl."baseCredit" - jl."baseDebit")
-                                       FILTER (WHERE a.classification = 'revenue' AND NOT n.accrual
+                                       FILTER (WHERE a.classification = 'revenue'
                                                  AND (n."postingDate" < ? OR n."postingDate" >= ?)) AS outside,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE jl."accountId" IN (SELECT id FROM tax)) AS tax
                               FROM ent n JOIN "JournalLine" jl ON jl."journalEntryId" = n.entry
                               LEFT JOIN acc a ON a.id = jl."accountId"
                              GROUP BY 1)
                 SELECT x.id, x.number, x.type, x.date, x.kind, COALESCE(r.revenue, 0) AS "reportRevenue",
-                       COALESCE(r.tax, 0) AS "reportTax", COALESCE(g.revenue, 0) + COALESCE(g.accrued, 0) AS "ledgerRevenue",
-                       COALESCE(g.accrued, 0) AS "accruedRevenue", COALESCE(g.outside, 0) AS "outsideRevenue",
+                       COALESCE(r.tax, 0) AS "reportTax", COALESCE(g.revenue, 0) AS "ledgerRevenue",
+                       COALESCE(g.outside, 0) AS "outsideRevenue",
                        COALESCE(g.tax, 0) AS "ledgerTax"
                   FROM docs x LEFT JOIN rep r ON r.id = x.id LEFT JOIN gl g ON g.doc = x.id
                  ORDER BY x.date, x.number
@@ -188,7 +182,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                               LEFT JOIN acc a ON a.id = jl."accountId"
                              GROUP BY 1)
                 SELECT x.id, x.number, x.type, x.date, 'pos' AS kind, x.revenue AS "reportRevenue", x.tax AS "reportTax",
-                       COALESCE(g.revenue, 0) AS "ledgerRevenue", 0 AS "accruedRevenue",
+                       COALESCE(g.revenue, 0) AS "ledgerRevenue",
                        COALESCE(g.outside, 0) AS "outsideRevenue", COALESCE(g.tax, 0) AS "ledgerTax"
                   FROM pos x LEFT JOIN gl g ON g.id = x.id
                  ORDER BY x.date, x.number
@@ -215,7 +209,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                            SELECT c.id, c.number, 'deposit', c."receivedDate", c."paymentMethod"::text,
                                   c.amount * COALESCE(c."exchangeRate", 1), c."accountId", c."journalEntryId"
                              FROM "CustomerDeposit" c
-                            WHERE c."organizationId" = ? AND c.source::text IN ('receipt', 'cash_sale')
+                            WHERE c."organizationId" = ? AND c.source::text = 'receipt'
                               AND c.status::text <> 'void' AND c."receivedDate" >= ? AND c."receivedDate" < ?)
                 SELECT r.id, r.number, r.type, r.date, r.method AS kind, r.amount AS report,
                        COALESCE((SELECT sum(jl."baseDebit" - jl."baseCredit") FROM "JournalLine" jl
@@ -263,7 +257,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         String sql = "WITH " + ACCOUNTS + """
                 ,
                      sales AS (SELECT so.id, so.number, so."doneAt"::date AS date FROM "SalesOrder" so
-                                WHERE so."organizationId" = ? AND so.status = 'done' AND so."saleType" = 'order'
+                                WHERE so."organizationId" = ? AND so.status = 'done'
                                   AND so."doneAt" >= ? AND so."doneAt" < ?),
                      docs AS (SELECT s.id AS sale, d.id, CASE WHEN d."documentType" = 'credit_note' THEN -1 ELSE 1 END AS sg,
                                      d."exchangeRate" AS rate
@@ -307,7 +301,6 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                                WHEN e.st = 'pos_refund' AND e.rev IS NULL AND r.id IS NOT NULL
                                     THEN CASE WHEN r."createdAt" >= ? AND r."createdAt" < ? THEN 'doc_in' ELSE 'doc_out' END
                                WHEN COALESCE(e.ost, e.st) IN ('invoice', 'credit_note', 'pos_invoice', 'pos_refund') THEN 'other'
-                               WHEN COALESCE(e.ost, e.st) IN ('cash_sale', 'cash_sale_void') THEN 'confirm_accrual'
                                WHEN COALESCE(e.ost, e.st) = 'sales_revenue_deferral' THEN 'deferral'
                                WHEN COALESCE(e.ost, e.st) = 'sales_revenue_release' THEN 'release'
                                ELSE 'unbilled_accrual' END AS grp
@@ -378,7 +371,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         tax.addAll(project(pos, "reportTax", "ledgerTax"));
         Map<String, Check> out = new LinkedHashMap<>();
         out.put("r5a", new Check("r5a", "Invoice and credit-note revenue", "Revenue lines of posted sales invoices and"
-                + " credit notes = revenue their journals posted (legacy cash sales: the accrual at confirm)",
+                + " credit notes = revenue their journals posted",
                 project(docs, "reportRevenue", "ledgerRevenue")));
         out.put("r5b", new Check("r5b", "POS revenue", "POS invoices − refunds and settled voids = revenue of their"
                 + " pos_invoice / pos_refund journals", project(pos, "reportRevenue", "ledgerRevenue")));
@@ -415,7 +408,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 boolean bridgeOk = bridge.ok();
                 failed += bridgeOk ? 0 : 1;
                 Map<String, Object> b = Obj.of("check", "R5F", "title", "Billing to recognised revenue", "basis",
-                        "Billing (M3) + accruals at confirm − deferrals + releases + period-end accruals ± cancellations"
+                        "Billing (M3) − deferrals + releases + period-end accruals ± cancellations"
                                 + " and posting-date shifts = recognised revenue (M5)", "documents", bridge.documents(),
                         "report", money(bridge.expectedFromBilling()), "ledger", money(bridge.m5()), "difference",
                         money(bridge.expectedFromBilling().subtract(bridge.m5())), "exceptions",
@@ -461,7 +454,6 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         BigDecimal m3Docs = sum(docs, "reportRevenue");
         BigDecimal m3Pos = sum(pos, "reportRevenue");
         BigDecimal perDoc = sum(docs, "ledgerRevenue").subtract(m3Docs).add(sum(pos, "ledgerRevenue")).subtract(m3Pos);
-        BigDecimal accruedInvoices = sum(docs, "accruedRevenue").negate();
         BigDecimal shifts = g.apply("doc_out").subtract(sum(docs, "outsideRevenue")).subtract(sum(pos,
                 "outsideRevenue"));
         BigDecimal m5 = grp.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -471,10 +463,6 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
             {"billing_documents", "Billing: sales invoices − credit notes (revenue lines)", m3Docs},
             {"billing_pos", "Billing: POS invoices − refunds and settled voids", m3Pos},
             {"per_document", "Documents whose journal differs from the report (R5a, R5b)", perDoc},
-            {"accrued_invoices", "Less: legacy cash-sale invoices whose revenue was accrued at confirm",
-                accruedInvoices},
-            {"confirm_accrual", "Add: legacy cash-sale revenue accrued at confirm in the period, net of voids",
-                g.apply("confirm_accrual")},
             {"deferral", "Less: revenue deferred (invoiced before ownership transfer)", g.apply("deferral")},
             {"release", "Add: deferred revenue released", g.apply("release")},
             {"unbilled_accrual", "Add: delivered, not invoiced — period-end accrual net of its reversal",
@@ -518,8 +506,8 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 .kpi("perDocument", "Per-document differences", money(b.perDocument()), "money")
                 .kpi("status", "Status", b.ok() ? "ok" : "difference", "text");
         rep.note("Revenue is in the functional currency. Billing counts revenue lines only (down-payment invoices are"
-                + " advances). M5 is the revenue posted by invoices, credit notes, POS sales and refunds, the legacy"
-                + " cash-sale accrual, revenue deferrals and releases and the period-end accrual.");
+                + " advances). M5 is the revenue posted by invoices, credit notes, POS sales and refunds,"
+                + " revenue deferrals and releases and the period-end accrual.");
         return rep;
     }
 

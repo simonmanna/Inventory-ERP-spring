@@ -12,7 +12,6 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
-import com.inventoryerp.sales.application.CashSaleService;
 import com.inventoryerp.sales.application.SalesHandoverService;
 import com.inventoryerp.sales.application.SalesLetterhead;
 import com.inventoryerp.shared.web.ApiException;
@@ -45,9 +44,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * carries the warnings {@code goods_not_issued} / {@code unpaid} / {@code partially_paid} and prints them. Never for a
  * cancelled source. Per source line, the quantities on all passes that are not void never exceed the source quantity,
  * and per product never exceed what the root document holds across the passes of related documents (an invoice or
- * delivery of the same cash sale / sales order), so the same goods cannot be passed out twice. Gate-out needs an unused pass that is not expired and whose source is
+ * delivery of the same sales order), so the same goods cannot be passed out twice. Gate-out needs an unused pass that is not expired and whose source is
  * still not cancelled. After the gate-out is committed the source is marked "departed" in its own transaction where
- * that step posts nothing (trip depart, handover / cash sale delivery dispatched). If that step is refused by the
+ * that step posts nothing (trip depart, handover dispatched). If that step is refused by the
  * source's own rules, the gate-out stays and the reason is kept on the pass.
  */
 @Service
@@ -76,13 +75,12 @@ public class GatePassService {
     private final SalesLetterhead letterhead;
     private final FleetDispatchService fleet;
     private final SalesHandoverService handovers;
-    private final CashSaleService cashSales;
     private final TransactionTemplate tx;
     private final TransactionTemplate newTx;
 
     public GatePassService(JdbcClient jdbc, GatePassSources sources, BranchScopeService scopes, SequenceService sequence,
             AuditService audit, SalesLetterhead letterhead, FleetDispatchService fleet, SalesHandoverService handovers,
-            CashSaleService cashSales, PlatformTransactionManager txm) {
+            PlatformTransactionManager txm) {
         this.jdbc = jdbc;
         this.sources = sources;
         this.scopes = scopes;
@@ -91,7 +89,6 @@ public class GatePassService {
         this.letterhead = letterhead;
         this.fleet = fleet;
         this.handovers = handovers;
-        this.cashSales = cashSales;
         this.tx = new TransactionTemplate(txm);
         this.newTx = new TransactionTemplate(txm);
         this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -177,7 +174,7 @@ public class GatePassService {
 
     /**
      * Per source line, what may still go on a pass: the line quantity less this source's passes, and never more than
-     * what the root document (cash sale / order behind an invoice or delivery) has left for that product across the
+     * what the root document (the order behind an invoice or delivery) has left for that product across the
      * passes of every related document. Shared per product, first lines first.
      */
     private Map<String, BigDecimal> remaining(GatePassSources.Source src, Map<String, BigDecimal> used) {
@@ -396,8 +393,7 @@ public class GatePassService {
     }
 
     /** Sales sources whose goods must be issued from stock before they pass the gate (R4d, DEL-5). */
-    private static final java.util.Set<String> ISSUE_FIRST = java.util.Set.of("delivery", "sales_order", "invoice",
-            "cash_sale");
+    private static final java.util.Set<String> ISSUE_FIRST = java.util.Set.of("delivery", "sales_order", "invoice");
 
     private Map<String, Object> detail(Map<String, Object> p) {
         Map<String, Object> out = withState(p);
@@ -576,12 +572,6 @@ public class GatePassService {
                 return "Delivery marked departed";
             }
             case "sales_order", "invoice" -> {
-                Map<String, Object> cs = "invoice".equals(type) ? SqlRows.list(jdbc.sql("SELECT \"sourceId\" FROM"
-                        + " \"Document\" WHERE id = ? AND \"organizationId\" = ? AND \"sourceType\" = 'cash_sale'")
-                        .params(id, org())).stream().findFirst().orElse(null) : null;
-                if (cs != null) {
-                    return cashSaleDispatched(s(cs.get("sourceId")), p, plate, bearer);
-                }
                 List<Map<String, Object>> h = SqlRows.list(jdbc.sql("SELECT status, driver, vehicle FROM \"SalesHandover\""
                         + " WHERE \"organizationId\" = ? AND \"sourceType\" = ? AND \"sourceId\" = ?").params(org(), type, id));
                 String status = h.isEmpty() ? "pending" : s(h.get(0).get("status"));
@@ -599,40 +589,11 @@ public class GatePassService {
                 handovers.update(type, id, patch);
                 return "Handover marked dispatched";
             }
-            case "cash_sale" -> {
-                return cashSaleDispatched(id, p, plate, bearer);
-            }
             default -> {
                 return "Recorded at the gate only (" + GatePassSources.LABELS.get(type).toLowerCase(Locale.ROOT)
                         + " has no separate departure step)";
             }
         }
-    }
-
-    private String cashSaleDispatched(String saleId, Map<String, Object> p, String plate, String bearer) {
-        Map<String, Object> s = SqlRows.one(jdbc.sql("SELECT \"deliveryStatus\", \"deliveryMethod\", \"deliveryDriver\","
-                + " \"deliveryVehicle\" FROM \"SalesSubmission\" WHERE id = ? AND \"organizationId\" = ?").params(saleId, org()));
-        String status = s.get("deliveryStatus") == null ? "pending" : s(s.get("deliveryStatus"));
-        if (!List.of("pending", "scheduled").contains(status)) {
-            return "Not updated: the cash sale delivery is already " + status;
-        }
-        Map<String, Object> patch = new LinkedHashMap<>();
-        patch.put("deliveryStatus", "dispatched");
-        if (s.get("deliveryMethod") == null) {
-            // Nothing was planned: goods leaving with the bearer are a collection, a driver's load a delivery.
-            patch.put("deliveryMethod", "driver".equals(p.get("bearerType")) ? "delivery" : "pickup");
-            if ("driver".equals(p.get("bearerType")) && p.get("destination") != null) {
-                patch.put("deliveryAddress", p.get("destination"));
-            }
-        }
-        if (s.get("deliveryDriver") == null) {
-            patch.put("deliveryDriver", bearer);
-        }
-        if (plate != null && s.get("deliveryVehicle") == null) {
-            patch.put("deliveryVehicle", plate);
-        }
-        cashSales.updateDelivery(saleId, patch);
-        return "Cash sale delivery marked dispatched";
     }
 
     /** Record that the guard refused to let the bearer out; the pass stays usable. */
