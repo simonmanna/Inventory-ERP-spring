@@ -51,7 +51,7 @@ import { openWhatsapp, whatsappNumber } from '@/lib/whatsapp';
 import { OrderDeliveryTab } from './delivery/OrderDeliveryTab';
 import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
 import { OrderStageStepper } from './delivery/delivery-ui';
-import { blankHeader, OrderHeaderFields, type OrderHeader } from './OrderHeaderFields';
+import { blankHeader, OrderHeaderFields, useHeaderOptions, type OrderHeader } from './OrderHeaderFields';
 import { FiscalPanel } from './SaleFiscalPanel';
 
 /** A draft line with its typed size (ADR-S066: sold by length / area / volume). */
@@ -121,6 +121,8 @@ export function SalesOrderPage() {
   // ADR-S094 §4.2: a draft waiting for approval keeps its content until it is withdrawn
   const editable = isNew || (o?.status === 'draft' && o.approvalStatus !== 'pending' && has(P.orderWrite));
   const timezone = useAuthStore((s) => s.organization?.timezone);
+  const orgName = useAuthStore((s) => s.organization?.name);
+  const headerOptions = useHeaderOptions();
   const partnerPhone = useQuery({
     queryKey: ['sales', 'order-partner-phone', o?.partnerId],
     enabled: !!o?.partnerId && has(PERMISSIONS.partner.read),
@@ -264,10 +266,25 @@ export function SalesOrderPage() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) { toast.error(apiErrorMessage(e, kind === 'pdf' ? tx('Could not download the PDF') : tx('Could not download the Excel file'))); }
   };
+  // Same layout as the sales order Excel form (company, SALES ORDER FORM, date, A. customer details, C. order items, totals)
   const sendWhatsapp = () => {
     if (!o) return;
-    const items = (o.lines ?? []).map((l) => `• ${l.description || l.productName || ''} × ${Number(l.quantity)}${l.uomCode ? ' ' + l.uomCode : ''}`).join('\n');
-    const text = `${tx('Hello')} ${o.partnerName ?? ''},\n${tx('Sales order')} ${o.number}\n${items}\n${tx('Total')}: ${money(o.total, currency)}`;
+    const fmt = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const qtyFmt = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
+    const day = (o.confirmedAt ?? o.createdAt ?? '').slice(0, 10).split('-').reverse().join('/');
+    const branchName = headerOptions.branches.find((b) => b.id === o.branchId)?.name ?? '';
+    const items = (o.lines ?? []).map((l, i) => {
+      const spec = l.variantName || (l.description && l.description !== l.productName ? l.description : '');
+      const name = `${l.productName || l.description || ''}${spec ? ' — ' + spec : ''}`;
+      return `${i + 1}. ${name}\n    ${qtyFmt(l.quantity)}${l.uomCode ? ' ' + l.uomCode : ''} × ${fmt(l.unitPrice)} = ${fmt(l.lineSubtotal ?? Number(l.quantity) * Number(l.unitPrice))}`;
+    });
+    const cur = currency ? ` ${currency}` : '';
+    const text = [
+      `*${(orgName ?? '').toUpperCase()}*`, '*SALES ORDER FORM*', `*DATE:* ${day}`, '',
+      '*A. CUSTOMER DETAILS*', `Customer Name: ${o.partnerName ?? ''}`, ...(branchName ? [`Sales Branch: ${branchName.toUpperCase()}`] : []), `Order Number: ${o.number}`, '',
+      '*C. ORDER ITEMS*', ...items, '',
+      `*ORDER TOTAL:* ${fmt(o.subtotal)}${cur}`, ...(Number(o.taxAmount) ? [`TAX: ${fmt(o.taxAmount)}${cur}`] : []), `*TOTAL:* ${fmt(o.total)}${cur}`,
+    ].join('\n');
     openWhatsapp(text, whatsappNumber(partnerPhone.data, timezone));
   };
   type MenuItem = { key: string; label: string; icon: ReactNode; onSelect: () => void; danger?: boolean };
@@ -316,6 +333,36 @@ export function SalesOrderPage() {
       {o && !dirty && <div className="mt-2 border-t pt-2"><Row label={tx('Total')} value={<strong className="text-lg">{money(o.total, currency)}</strong>} /></div>}
     </>
   );
+
+  const headerProps = { value: header, customerRef, disabled: !editable, onChange: (h: OrderHeader) => { setHeader(h); setDirty(true); }, onCustomerRef: (v: string) => { setCustomerRef(v); setDirty(true); } };
+  const headerFields: Array<[string, ReactNode]> = [
+    ['customer', customerField],
+    ...(!isNew && o?.customerRef ? [['customerRef', <OrderHeaderFields key="customerRef" only={['customerRef']} {...headerProps} />] as [string, ReactNode]] : []),
+    ['payment', <OrderHeaderFields key="payment" only={['payment']} {...headerProps} />],
+    ...(o ? [['source', (
+      <InlineField key="source" label={tx('Source Doc')}>
+        {o.quotationId && o.quotationNumber
+          ? <Link to={`/sales/quotations/${o.quotationId}`} className="text-primary hover:underline">{o.quotationNumber}</Link>
+          : <span className="text-muted-foreground">-</span>}
+      </InlineField>
+    )] as [string, ReactNode]] : []),
+    ['branch', <OrderHeaderFields key="branch" only={['branch']} {...headerProps} />],
+    ['terms', <OrderHeaderFields key="terms" only={['terms']} {...headerProps} />],
+    ['currency', <OrderHeaderFields key="currency" only={['currency']} {...headerProps} />],
+    ...((agreementId || (agreements.data?.length ?? 0) > 0) ? [['agreement', (
+      <InlineField key="agreement" label={tx('Agreement')}>
+        <select disabled={!editable} className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={agreementId} onChange={(e) => { setAgreementId(e.target.value); setDirty(true); }}>
+          <option value="">{tx('None')}</option>
+          {agreementId && !agreements.data?.some((a) => a.id === agreementId) && <option value={agreementId}>{o?.relations?.agreement?.number ?? agreementId}</option>}
+          {(agreements.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.number} · {a.name}</option>)}
+        </select>
+      </InlineField>
+    )] as [string, ReactNode]] : []),
+    ...(o ? [['orderDate', <InlineField key="orderDate" label={tx('Order Date')}>{date(o.createdAt)}</InlineField>] as [string, ReactNode]] : []),
+    ...(o?.cancelledAt ? [['cancelled', <InlineField key="cancelled" label={tx('Cancelled')}>{date(o.cancelledAt)} — {o.cancelReason}</InlineField>] as [string, ReactNode]] : []),
+  ];
+  // the order's dispatch warehouse lives on the Delivery & fulfilment tab
+  const warehouseField = <OrderHeaderFields only={['warehouse']} {...headerProps} />;
 
   return (
     <div className="space-y-4">
@@ -379,48 +426,19 @@ export function SalesOrderPage() {
           </h1>
         </div>
         <div className="grid grid-cols-1 gap-x-12 px-5 pb-5 pt-4 md:grid-cols-2">
-          <div>
-            {customerField}
-            <PartnerCreateDialog open={newCustomerOpen} onOpenChange={setNewCustomerOpen} onCreated={(c) => {
-              // Use the new customer at once (credit / billing panel and agreements follow the selection).
-              pickPartner(c.id, c.name);
-            }} />
-            <OrderHeaderFields only={[...(!isNew && o?.customerRef ? ['customerRef' as const] : []), 'payment']} value={header} customerRef={customerRef} disabled={!editable} onChange={(h) => { setHeader(h); setDirty(true); }} onCustomerRef={(v) => { setCustomerRef(v); setDirty(true); }} />
-            {o && (
-              <>
-                <InlineField label={tx('Source Doc')}>
-                  {o.quotationId && o.quotationNumber
-                    ? <Link to={`/sales/quotations/${o.quotationId}`} className="text-primary hover:underline">{o.quotationNumber}</Link>
-                    : <span className="text-muted-foreground">-</span>}
-                </InlineField>
-              </>
-            )}
-          </div>
-          <div>
-            <>
-                <OrderHeaderFields only={['branch', 'warehouse', 'terms', 'currency']} value={header} customerRef={customerRef} disabled={!editable} onChange={(h) => { setHeader(h); setDirty(true); }} onCustomerRef={(v) => { setCustomerRef(v); setDirty(true); }} />
-                {(agreementId || (agreements.data?.length ?? 0) > 0) && (
-                  <InlineField label={tx('Agreement')}>
-                    <select disabled={!editable} className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={agreementId} onChange={(e) => { setAgreementId(e.target.value); setDirty(true); }}>
-                      <option value="">{tx('None')}</option>
-                      {agreementId && !agreements.data?.some((a) => a.id === agreementId) && <option value={agreementId}>{o?.relations?.agreement?.number ?? agreementId}</option>}
-                      {(agreements.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.number} · {a.name}</option>)}
-                    </select>
-                  </InlineField>
-                )}
-            </>
-            {o && (
-              <>
-                <InlineField label={tx('Order Date')}>{date(o.createdAt)}</InlineField>
-                {o.cancelledAt && <InlineField label={tx('Cancelled')}>{date(o.cancelledAt)} — {o.cancelReason}</InlineField>}
-              </>
-            )}
-          </div>
+          <PartnerCreateDialog open={newCustomerOpen} onOpenChange={setNewCustomerOpen} onCreated={(c) => {
+            // Use the new customer at once (credit / billing panel and agreements follow the selection).
+            pickPartner(c.id, c.name);
+          }} />
+          {/* the header fields split evenly over the two columns (left takes the extra one when odd) */}
+          {[headerFields.slice(0, Math.ceil(headerFields.length / 2)), headerFields.slice(Math.ceil(headerFields.length / 2))].map((col, i) => (
+            <div key={i}>{col.map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</div>
+          ))}
         </div>
 
         <Tabs value={['lines', 'delivery', 'billing', 'other'].includes(tab) ? tab : 'lines'} onValueChange={setTab}>
           <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b bg-transparent p-0 px-5 pt-1.5">
-            {([['lines', tx('Order lines')], ['delivery', tx('Delivery & fulfilment')], ['billing', tx('Billing')], ['other', tx('Other info')]] as const).map(([v, label]) => (
+            {([['lines', tx('Order lines')], ['delivery', tx('Delivery & fulfilment')], ['billing', tx('Billing and Payments')], ['other', tx('Other info')]] as const).map(([v, label]) => (
               <TabsTrigger key={v} value={v} data-tour={`sales.order.tab.${v}`} className={TAB_TRIGGER}>{label}</TabsTrigger>
             ))}
           </TabsList>
@@ -492,6 +510,7 @@ export function SalesOrderPage() {
           </TabsContent>
 
           <TabsContent value="delivery" className="mt-0 space-y-4 p-5">
+            <div className="max-w-xl">{warehouseField}</div>
             {isNew || !o ? (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center gap-4">

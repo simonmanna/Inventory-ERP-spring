@@ -30,25 +30,49 @@ class SalesOrderDocumentIT extends SaleTestBase {
         assertThat(xlsx.statusCode()).isEqualTo(200);
         assertThat(xlsx.headers().firstValue("Content-Disposition").orElse("")).contains(number + ".xlsx");
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx.body()))) {
+            // the former cash sales form layout: title bands, A. customer details, C. order items, totals
             Sheet sheet = wb.getSheetAt(0);
-            assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo("Sales order " + number);
-            Row line = null;
+            assertThat(sheet.getSheetName()).isEqualTo("Sales Order");
+            assertThat(sheet.getRow(3).getCell(0).getStringCellValue()).isEqualTo("SALES ORDER  FORM");
+            assertThat(sheet.getRow(6).getCell(0).getStringCellValue()).isEqualTo("DATE");
+            assertThat(sheet.getRow(9).getCell(0).getStringCellValue()).isEqualTo("A. CUSTOMER DETAILS");
+            Row numberRow = null;
+            Row head = null;
+            Row orderTotal = null;
             Row total = null;
             for (Row r : sheet) {
-                if (r.getCell(0) != null && r.getCell(0).getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC
-                        && r.getCell(0).getNumericCellValue() == 1) {
-                    line = r;
+                String a0 = text(r, 0);
+                String e = text(r, 4);
+                if ("ORDER NUMBER".equals(a0)) {
+                    numberRow = r;
                 }
-                if (r.getCell(8) != null && r.getCell(8).getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
-                        && "Total".equals(r.getCell(8).getStringCellValue())) {
+                if ("Product".equals(a0)) {
+                    head = r;
+                }
+                if ("ORDER TOTAL".equals(e)) {
+                    orderTotal = r;
+                }
+                if (e.startsWith("TOTAL")) {
                     total = r;
                 }
             }
-            assertThat(line).isNotNull();
+            assertThat(numberRow).isNotNull();
+            assertThat(numberRow.getCell(1).getStringCellValue()).isEqualTo(created.get("number").asString());
+            assertThat(head).isNotNull();
+            assertThat(text(head, 6)).isEqualTo("Line Total");
+            Row line = sheet.getRow(head.getRowNum() + 1);
             assertThat(line.getCell(3).getNumericCellValue()).isEqualTo(3.0);
+            assertThat(orderTotal).isNotNull();
+            assertThat(orderTotal.getCell(6).getCellFormula()).startsWith("SUM(G");
+            assertThat(orderTotal.getCell(6).getNumericCellValue()).isEqualTo(created.get("subtotal").asDouble());
             assertThat(total).isNotNull();
-            assertThat(total.getCell(9).getNumericCellValue()).isEqualTo(created.get("total").asDouble());
+            assertThat(total.getCell(6).getNumericCellValue()).isEqualTo(created.get("total").asDouble());
         }
+    }
+
+    private static String text(Row r, int col) {
+        var c = r.getCell(col);
+        return c != null && c.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING ? c.getStringCellValue() : "";
     }
 
     @Test
