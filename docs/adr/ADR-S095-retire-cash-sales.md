@@ -37,7 +37,7 @@ Remove both flows completely: code, routes, permissions, events, reports, web sc
   alert stay. The sale timeline lines are now log lines.
 - **The fiscal provider moves to the organization**: `SalesSettings.fiscalProvider` (default `none`, copied from any
   branch profile with another value). `GET /sales/settings` also returns the read-only `fiscalProviders` list.
-  **Deviation from ADR-S094 AD-5** (per-branch provider): with branch profiles gone there is no per-branch record to
+  **Deviation from ADR-S094 AD-5** (per-branch provider; **approved by the owner 2026-11-29**): with branch profiles gone there is no per-branch record to
   hold it. A per-branch provider can come back as a branch setting if an organization needs one.
 - `SalesHandover` (delivery tab), `paymentMode = cash`, `cashBypassesCredit`, POS cash figures.
 - `SalesOrder.saleType`, constrained to `'order'`, so the reporting views keep their columns. `POST /sales/orders`
