@@ -1551,10 +1551,11 @@ export interface CashAccount {
   todayOut?: string;
 }
 
-export function useCashAccounts() {
+export function useCashAccounts(enabled = true) {
   return useQuery({
     queryKey: ['cash-accounts'],
     queryFn: async () => (await api.get<CashAccount[]>('/accounts/cash-flow')).data,
+    enabled,
   });
 }
 

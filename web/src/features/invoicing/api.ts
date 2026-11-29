@@ -409,6 +409,8 @@ export interface Payment {
   allocatedAmount: string;
   unallocatedAmount: string;
   reference: string | null;
+  /** Tender account the money went into (cash, bank, mobile money). */
+  accountId?: string | null;
   status: string;
   /** Payment currency code (null = functional) and the rate it was booked at. */
   currencyId?: string | null;

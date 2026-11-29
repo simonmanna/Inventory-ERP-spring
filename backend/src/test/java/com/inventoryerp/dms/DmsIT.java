@@ -376,6 +376,48 @@ class DmsIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("proof of payment: a payment takes attachments under payment:read / payment:create, per organization")
+    void paymentAttachments() {
+        String sfx = UUID.randomUUID().toString().substring(0, 6);
+        String customer = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"isCompany\","
+                + " \"updatedAt\") VALUES (?, ?, ?, ?, true, true, now())").params(customer, demoOrg, "PP-" + sfx,
+                        "Proof Buyer " + sfx).update();
+        Res pay = call("POST", "/payments", Map.of("partnerId", customer, "paymentDate",
+                LocalDate.now(ZoneOffset.UTC).toString(), "amount", 500, "paymentMethod", "bank", "reference",
+                "SLIP-" + sfx), Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key",
+                        UUID.randomUUID().toString()));
+        assertThat(pay.status()).as(pay.raw().body()).isLessThan(300);
+        String paymentId = pay.body().get("id").asString();
+        String path = "/dms/records/payment/" + paymentId + "/attachments";
+
+        Res up = multipart(path, List.of(Part.file("slip.txt", "text/plain", "bank slip " + sfx)));
+        assertThat(up.status()).as(up.raw().body()).isEqualTo(201);
+        JsonNode link = up.body().get(0).get("links").get(0);
+        assertThat(link.get("resType").asString()).isEqualTo("payment");
+        assertThat(link.get("webPath").asString()).isEqualTo("/payments/" + paymentId);
+        assertThat(ok(200, "GET", path, null)).hasSize(1);
+
+        // DMS rights alone neither show nor file a payment's proof
+        String dmsOnly = tokenWith(Permissions.DMS__DOCUMENT_READ, Permissions.DMS__DOCUMENT_WRITE);
+        assertThat(call("GET", path, null, dmsOnly).status()).isEqualTo(403);
+        String reader = tokenWith(Permissions.DMS__DOCUMENT_READ, Permissions.DMS__DOCUMENT_WRITE,
+                Permissions.PAYMENT__READ);
+        assertThat(call("GET", path, null, reader).body()).hasSize(1);
+        assertThat(multipart(path, List.of(Part.file("more.txt", "text/plain", "more")), reader, Map.of()).status())
+                .isEqualTo(403);
+        String recorder = tokenWith(Permissions.DMS__DOCUMENT_READ, Permissions.DMS__DOCUMENT_WRITE,
+                Permissions.PAYMENT__READ, Permissions.PAYMENT__CREATE);
+        assertThat(multipart(path, List.of(Part.file("more.txt", "text/plain", "more")), recorder, Map.of()).status())
+                .isEqualTo(201);
+
+        // another organization cannot see that the payment exists
+        assertThat(call("GET", path, null, otherToken).status()).isEqualTo(404);
+        assertThat(as("GET", "/dms/records/payment/" + UUID.randomUUID() + "/attachments", null).status())
+                .isEqualTo(404);
+    }
+
+    @Test
     @DisplayName("DM-1: workspace access rules and required permissions limit who sees a workspace")
     void workspaceAccess() {
         String code = "board_" + UUID.randomUUID().toString().substring(0, 6);

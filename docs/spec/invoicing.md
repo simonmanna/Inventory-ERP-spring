@@ -64,6 +64,21 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+### Receipt details on Register Payment (owner request, 2026-11-29)
+
+Improvement beyond Nest parity, web plus one DMS record type; no route, posting or payment rule changes.
+
+- **Register Payment** on an invoice shows **Reference** for every method (it was POS non-cash only); `POST /payments`
+  already stored it.
+- Back-office invoices offer an optional **Received into** account. The list comes from `GET /accounts/cash-flow` and
+  is shown only with `account:read`. It is filtered to the categories `TenderAccount` accepts for the method (cash and
+  petty cash; bank for bank and cheque; mobile money). Card, foreign-currency accounts and register drawers are never
+  offered. No choice keeps the method's account mapping, and the server still validates `accountId`.
+- **Proof of payment:** `payment` is a DMS record type (`DmsResourceRegistry`). Reading needs `payment:read`, filing
+  needs `payment:create`, plus the DMS document rights. The dialog uploads the chosen files after the payment is saved;
+  a failed upload leaves the payment booked and points to the payment page. The receipt page
+  (`/payments/:id`) has an attachments card and shows the tender account. POS invoices file proof on the invoice.
+
 ### Cash-sale invoices retired (ADR-S095, 2026-11-29, V741)
 
 Source type / kind `cash_sale` is gone (invoices, deposits, gate passes, stock and journal labels): no invoice is

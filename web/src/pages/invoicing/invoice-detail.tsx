@@ -15,7 +15,9 @@ import { money, date, statusLabel, localDateInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCancelInvoice, useCreatePayment, useInvoice, usePostInvoice } from '@/features/invoicing/api';
-import { useJournalEntry } from '@/features/accounting/api';
+import { tenderAccountsFor } from '@/features/invoicing/tender-accounts';
+import { useCashAccounts, useJournalEntry } from '@/features/accounting/api';
+import { useUploadRecordAttachments } from '@/features/dms/api';
 import { usePartner } from '@/features/partners/api';
 import { useOpenSession, useReceivePayment } from '@/pages/pos/api';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -93,8 +95,14 @@ export function InvoiceDetailPage() {
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
   const [reference, setReference] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [payFiles, setPayFiles] = useState<File[]>([]);
   const [postOpen, setPostOpen] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const canPickAccount = has(PERMISSIONS.account.read);
+  const canAttachProof = has(PERMISSIONS.dms.documentWrite);
+  const { data: cashAccounts = [] } = useCashAccounts(payOpen && canPickAccount);
+  const uploadProof = useUploadRecordAttachments();
 
   const entry = useJournalEntry(inv?.journalEntryId ?? undefined);
   const receiptRows = (inv?.allocations ?? [])
@@ -160,9 +168,16 @@ export function InvoiceDetailPage() {
     setAmount(inv.amountResidual);
     setMethod('cash');
     setReference('');
+    setAccountId('');
+    setPayFiles([]);
     setPayError(null);
     setPayOpen(true);
   };
+
+  /* Back-office receipts may name the account the money went into; POS cash must use the shift drawer (server rule). */
+  const accountChoices = !isPosInvoice && canPickAccount ? tenderAccountsFor(method, cashAccounts, currency) : [];
+  /* Proof is filed on the created payment; the POS path does not return one, so it attaches on the invoice instead. */
+  const showProof = !isPosInvoice && canAttachProof;
 
   const submitPayment = async (e: FormEvent) => {
     e.preventDefault();
@@ -183,14 +198,24 @@ export function InvoiceDetailPage() {
           cashSessionId: method === 'cash' ? openSession?.id : undefined,
         });
       } else {
-        await createPayment.mutateAsync({
+        const payment = await createPayment.mutateAsync({
           partnerId: inv.partnerId,
           paymentDate: localDateInput(),
           amount: amt,
           paymentMethod: method,
           reference: reference.trim() || undefined,
+          accountId: accountId || undefined,
           allocations: [{ documentId: inv.id, amount: amt }],
-        });
+        }) as { id?: string; paymentNumber?: string } | undefined;
+        if (payFiles.length && payment?.id) {
+          const paymentId = payment.id;
+          // The payment is booked; a failed upload must not read as a failed payment.
+          uploadProof.mutateAsync({ resType: 'payment', resId: paymentId, files: payFiles })
+            .then(() => toast.success(tx('Proof attached to {{v1}}', { v1: payment.paymentNumber ?? tx('the payment') })))
+            .catch(() => toast.warning(tx('Payment saved, but the file did not upload. Attach it on the payment page.'), {
+              action: { label: tx('Open payment'), onClick: () => navigate(`/payments/${paymentId}`) },
+            }));
+        }
       }
       setPayOpen(false);
     } catch (err: any) {
@@ -416,7 +441,11 @@ export function InvoiceDetailPage() {
                       <tr key={p.id} className="border-b">
                         <td className="py-2 pr-2 font-mono text-xs text-muted-foreground">{i + 1}</td>
                         <td className="py-2 pr-2">{date(p.paymentDate || '')}</td>
-                        <td className="py-2 pr-2 font-mono text-xs">{p.paymentNumber ?? '-'}</td>
+                        <td className="py-2 pr-2 font-mono text-xs">
+                          {p.id && has(PERMISSIONS.payment.read)
+                            ? <Link to={`/payments/${p.id}`} className="text-primary hover:underline">{p.paymentNumber ?? tx('View')}</Link>
+                            : p.paymentNumber ?? '-'}
+                        </td>
                         <td className="py-2 pr-2 capitalize">{p.paymentMethod?.replace(/_/g, ' ') ?? p.paymentMethod}</td>
                         <td className="py-2 pr-2 text-xs">{p.reference ?? '-'}</td>
                         <td className="py-2 pr-2 text-right font-medium tabular-nums">{money(p.amount)}</td>
@@ -463,17 +492,35 @@ export function InvoiceDetailPage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="method">{tx('Method')}</Label>
-                <select id="method" className={selectClass} value={method} onChange={(e) => setMethod(e.target.value)}>
+                <select id="method" className={selectClass} value={method} onChange={(e) => { setMethod(e.target.value); setAccountId(''); }}>
                   <option value="cash">{tx('Cash')}</option>
                   <option value="bank">{tx('Bank')}</option>
                   <option value="mobile_money">{tx('Mobile Money')}</option>
                   <option value="card">{tx('Card')}</option>
                 </select>
               </div>
-              {isPosInvoice && method !== 'cash' ? (
+              {accountChoices.length > 0 ? (
                 <div className="space-y-2">
-                  <Label htmlFor="pay-reference">{tx('Reference (optional)')}</Label>
-                  <Input id="pay-reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={tx('e.g. MTN-12345')} className="font-mono" />
+                  <Label htmlFor="pay-account">{tx('Received into')}</Label>
+                  <select id="pay-account" className={selectClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                    <option value="">{tx('Default account for this method')}</option>
+                    {accountChoices.map((a) => (
+                      <option key={a.id} value={a.id}>{a.code} · {a.name}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+              <div className="space-y-2">
+                <Label htmlFor="pay-reference">{tx('Reference (optional)')}</Label>
+                <Input id="pay-reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={tx('Receipt no., MoMo ID or bank slip')} className="font-mono" maxLength={120} />
+              </div>
+              {showProof ? (
+                <div className="space-y-2">
+                  <Label htmlFor="pay-proof">{tx('Attach proof (optional)')}</Label>
+                  <Input id="pay-proof" type="file" multiple onChange={(e) => setPayFiles(Array.from(e.target.files ?? []))} />
+                  {payFiles.length > 0 ? (
+                    <p className="text-xs text-muted-foreground">{payFiles.map((f) => f.name).join(', ')}</p>
+                  ) : null}
                 </div>
               ) : null}
               {payError ? <p className="text-sm font-medium text-destructive">{payError}</p> : null}

@@ -22,6 +22,8 @@ import {
 import { money, date, statusLabel } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { usePayment, useVoidPayment } from '@/features/invoicing/api';
+import { useCashAccounts } from '@/features/accounting/api';
+import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { tx } from '@/lib/i18n/tx';
 import { AllocateAdvanceDialog } from './allocate-advance-dialog';
 
@@ -43,6 +45,7 @@ export function PaymentDetailPage() {
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidReason, setVoidReason] = useState('');
   const [allocateOpen, setAllocateOpen] = useState(false);
+  const { data: cashAccounts } = useCashAccounts(!!payment?.accountId && has(PERMISSIONS.account.read));
   // A cash payment from an already-closed shift is corrected in the caller's
   // own open shift on the same drawer; the closed shift is never modified.
   const { data: myOpenShift } = useQuery({
@@ -72,6 +75,7 @@ export function PaymentDetailPage() {
   const partyLabel = isOutbound ? tx('Paid to') : tx('Received from');
   const amountLabel = isOutbound ? tx('Amount paid') : tx('Amount received');
   const backTo = isOutbound ? '/supplier-payments' : '/payments';
+  const account = cashAccounts?.find((a) => a.id === payment.accountId);
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -114,6 +118,7 @@ export function PaymentDetailPage() {
             <Field label={tx('Method')} value={statusLabel(payment.paymentMethod)} />
             <Field label={tx('Reference')} value={payment.reference ?? '-'} />
             <Field label={tx('Status')} value={statusLabel(payment.status)} />
+            {account && <Field label={isOutbound ? tx('Paid from') : tx('Received into')} value={`${account.code} · ${account.name}`} />}
           </div>
 
           <div className="rounded-md bg-muted/50 p-4 text-center">
@@ -148,6 +153,13 @@ export function PaymentDetailPage() {
               {tx('Unapplied')} {isOutbound ? tx('on account') : 'credit'}: {money(payment.unallocatedAmount)}
             </p>
           )}
+        </CardContent>
+      </Card>
+
+      <Card className="print:hidden">
+        <CardContent className="pt-6">
+          <AttachmentPanel resType="payment" resId={payment.id} title={tx('Proof of payment')}
+            writePermission={PERMISSIONS.payment.create} />
         </CardContent>
       </Card>
 

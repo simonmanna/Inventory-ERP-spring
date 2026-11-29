@@ -107,6 +107,11 @@ public class DmsResourceRegistry {
                         + " FROM \"Document\" WHERE id = ?1 AND \"organizationId\" = ?2 UNION ALL"
                         + " SELECT coalesce(\"invoiceNumber\", reference, id) FROM \"Invoice\" WHERE id = ?1 AND"
                         + " \"organizationId\" = ?2) x LIMIT 1", "/invoices/"),
+                // Proof of payment (receipt, mobile-money confirmation, bank slip) of a customer receipt or a
+                // supplier payment; recording the payment and filing its proof take the same permission.
+                new TableResource(jdbc, "payment", "Payment", Permissions.PAYMENT__READ, Permissions.PAYMENT__CREATE,
+                        "finance", "SELECT \"paymentNumber\" FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?",
+                        "/payments/"),
                 new TableResource(jdbc, "partner", "Partner", Permissions.PARTNER__READ, Permissions.PARTNER__UPDATE,
                         "general", "SELECT name FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? AND"
                         + " \"deletedAt\" IS NULL", "/crm/customers/"),
