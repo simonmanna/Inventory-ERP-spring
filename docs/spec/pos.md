@@ -539,6 +539,30 @@ No migration.
 5. **Pilot runbook:** `docs/runbooks/pos-restaurant-pilot.md`, with drills per deployment mode, reconciliation and
    go/no-go.
 
+### Restaurant readiness W7 (2026-11-29, branch `phase/R-pos-w7-later`)
+
+No migration. W7 builds only what needs no owner decision.
+
+1. **Loyalty, store credit and customer tabs are concurrency-safe.**
+   - Points earn/redeem and tab open/charge/settle take a per-customer transaction lock (`pg_advisory_xact_lock`).
+   - `redeemCredit` locks the `StoreCredit` row, as `issueCredit` already did.
+   - Before the fix (`PosLoyaltyLockingIT`, red), 8 parallel tab charges of 1,000 left a balance of 1,000, and 4
+     redemptions of 50 succeeded on 100 points.
+   - Routes, messages and the single-call behaviour are unchanged.
+2. **Waiting for owner decisions** (not built):
+
+   | Item | Decision needed | Recommendation |
+   |---|---|---|
+   | Service charge | GL account and tax treatment | A service product line on the bill, so it uses the existing revenue/tax GL. Percentage per mode as a capability; taxable flag per org. |
+   | Tips | Liability account and payout | Credit `tips_payable` at settle and pay out from the shift's cash. Excluded from revenue and from the Z sales total. |
+   | Loyalty / tab GL | Nest posts no GL here (a deviation) | Points: no GL until redemption, then a discount. Tabs: post the AR or customer-deposit journal on charge and settle. |
+   | Split by seat | Seat model | Nullable `OrderItem.seat` (additive migration), a seat chip on lines, split creating one bill per seat. Own PR. |
+   | EFRIS fiscal | Owner said "not yet" | Reuse the `SaleFiscalService` / `SaleFiscalJob` pattern when enabled. |
+   | Shared Android table tabs | Android scope | Android reads and writes `/pos/tabs` like the web, after the relay pilot. |
+
+   Points and tab balances still use `double`, as Nest does. They should move to `BigDecimal` when the GL decision
+   above is taken.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

@@ -98,6 +98,14 @@ public class PosLoyaltyService {
         if (earned <= 0) {
             return Obj.of("points", 0, "balance", PosSql.js(points(partnerId)));
         }
+        return tx.execute(st -> {
+            lockCustomer("points", partnerId);
+            return earnLocked(program, partnerId, documentId, earned, reason);
+        });
+    }
+
+    private Map<String, Object> earnLocked(Map<String, Object> program, String partnerId, String documentId,
+            double earned, String reason) {
         double newBalance = points(partnerId) + earned;
         int expireDays = PosSql.intOf(program.get("pointsExpireDays"));
         db.insert(LoyaltyLedger.class, Obj.of("organizationId", org(), "partnerId", partnerId, "delta", PosSql.decOf(earned),
@@ -113,6 +121,14 @@ public class PosLoyaltyService {
         if (pts < min) {
             throw ApiException.badRequest("Minimum redemption is " + min + " points");
         }
+        return tx.execute(st -> {
+            lockCustomer("points", partnerId);
+            return redeemLocked(program, partnerId, pts, documentId);
+        });
+    }
+
+    private Map<String, Object> redeemLocked(Map<String, Object> program, String partnerId, double pts,
+            String documentId) {
         double current = points(partnerId);
         if (pts > current) {
             throw ApiException.badRequest("Insufficient points — have " + JsFormat.str(current) + ", need " + JsFormat.str(pts));
@@ -216,6 +232,9 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
+            // W7: lock the credit row like issueCredit does, so a concurrent issue or redeem cannot be lost.
+            jdbc.sql("SELECT id FROM \"StoreCredit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
+                    .params(orgId, partnerId).query(String.class).list();
             Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?"
                     + " AND \"isActive\" = true", orgId, partnerId);
             if (row == null || num(row.get("balance")) < amount) {
@@ -239,13 +258,16 @@ public class PosLoyaltyService {
     }
 
     public Map<String, Object> openTab(String partnerId, Object creditLimit, String cashSessionId) {
-        Map<String, Object> existing = getTab(partnerId);
-        if (existing != null) {
-            return existing;
-        }
-        return db.insert(CustomerTab.class, Obj.of("organizationId", org(), "partnerId", partnerId,
-                "creditLimit", creditLimit == null ? 0 : PosSql.dec(creditLimit), "cashSessionId", cashSessionId,
-                "openedAt", PosDb.raw(NOW)));
+        return tx.execute(st -> {
+            lockCustomer("tab", partnerId);
+            Map<String, Object> existing = getTab(partnerId);
+            if (existing != null) {
+                return existing;
+            }
+            return db.insert(CustomerTab.class, Obj.of("organizationId", org(), "partnerId", partnerId,
+                    "creditLimit", creditLimit == null ? 0 : PosSql.dec(creditLimit), "cashSessionId", cashSessionId,
+                    "openedAt", PosDb.raw(NOW)));
+        });
     }
 
     public Map<String, Object> chargeTab(String partnerId, String documentId, double amount, String reason) {
@@ -254,6 +276,7 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
+            lockCustomer("tab", partnerId);
             Map<String, Object> tab = getTab(partnerId);
             if (tab == null) {
                 tab = db.insert(CustomerTab.class, Obj.of("organizationId", orgId, "partnerId", partnerId,
@@ -278,6 +301,7 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
+            lockCustomer("tab", partnerId);
             Map<String, Object> tab = getTab(partnerId);
             if (tab == null) {
                 throw ApiException.notFound("No open tab for this customer");
@@ -292,5 +316,14 @@ public class PosLoyaltyService {
             }
             return Obj.of("balance", PosSql.js(newBalance));
         });
+    }
+
+    /**
+     * POS remediation W7: serialise read-balance-then-write per customer and ledger kind (points, tab) for the rest of
+     * the transaction. Without it two tills at once lost a tab charge or spent the same points twice.
+     */
+    private void lockCustomer(String kind, String partnerId) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?))").param("pos-loyalty:" + kind + ":" + org() + ":" + partnerId)
+                .query((rs, n) -> 1).list();
     }
 }
