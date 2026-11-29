@@ -1,12 +1,10 @@
 package com.inventoryerp.sales.application;
 
 import static com.inventoryerp.sales.application.SalesDb.dec;
+import static com.inventoryerp.sales.application.SalesDb.org;
 import static com.inventoryerp.sales.application.SalesDb.str;
 
 import com.inventoryerp.kernel.common.BusinessZone;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -16,12 +14,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellStyle;
-import org.apache.poi.ss.usermodel.Font;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,9 +27,11 @@ public class SalesOrderDocumentService {
     private final SalesOrderService orders;
     private final SalesSettingsService settings;
     private final SalesLetterhead letterhead;
+    private final SalesDb db;
 
     public SalesOrderDocumentService(SalesOrderService orders, SalesSettingsService settings,
-            SalesLetterhead letterhead) {
+            SalesLetterhead letterhead, SalesDb db) {
+        this.db = db;
         this.orders = orders;
         this.settings = settings;
         this.letterhead = letterhead;
@@ -83,81 +77,23 @@ public class SalesOrderDocumentService {
                 null, str(o.get("terms")), false), layout);
     }
 
-    /** Excel copy of the order: the header facts, then one row per line and the totals. */
+    /**
+     * Excel copy of the order as the "SALES ORDER FORM" (layout of the former cash sales form): date band, customer
+     * details, order items with live line / order total formulas, tax and the order total.
+     */
     @Transactional(readOnly = true)
     public byte[] xlsx(String id) {
         Map<String, Object> o = orders.require(id);
-        List<Map<String, Object>> lines = orders.lines(id);
-        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            Font boldFont = wb.createFont();
-            boldFont.setBold(true);
-            CellStyle bold = wb.createCellStyle();
-            bold.setFont(boldFont);
-            CellStyle num = wb.createCellStyle();
-            num.setDataFormat(wb.createDataFormat().getFormat("#,##0.00"));
-            CellStyle boldNum = wb.createCellStyle();
-            boldNum.cloneStyleFrom(num);
-            boldNum.setFont(boldFont);
-            Sheet sheet = wb.createSheet("Sales order");
-            int r = 0;
-            Cell title = sheet.createRow(r++).createCell(0);
-            title.setCellValue("Sales order " + str(o.get("number")));
-            title.setCellStyle(bold);
-            for (String[] f : facts(o, true)) {
-                if (f[1] == null || f[1].isBlank()) {
-                    continue;
-                }
-                Row row = sheet.createRow(r++);
-                Cell k = row.createCell(0);
-                k.setCellValue(f[0]);
-                k.setCellStyle(bold);
-                row.createCell(1).setCellValue(f[1]);
-            }
-            Row cur = sheet.createRow(r++);
-            cur.createCell(0).setCellValue("Currency");
-            cur.getCell(0).setCellStyle(bold);
-            cur.createCell(1).setCellValue(str(o.get("currencyCode")));
-            r++;
-            String[] heads = {"#", "Code", "Description", "Quantity", "Unit", "Unit price", "Discount %", "Tax",
-                "Subtotal", "Total", "Delivered", "Invoiced"};
-            Row h = sheet.createRow(r++);
-            for (int i = 0; i < heads.length; i++) {
-                Cell c = h.createCell(i);
-                c.setCellValue(heads[i]);
-                c.setCellStyle(bold);
-            }
-            int n = 1;
-            for (Map<String, Object> l : lines) {
-                Row row = sheet.createRow(r++);
-                row.createCell(0).setCellValue(n++);
-                row.createCell(1).setCellValue(nz(str(l.get("productCode"))));
-                row.createCell(2).setCellValue(description(l));
-                number(row, 3, l.get("quantity"), num);
-                row.createCell(4).setCellValue(nz(str(l.get("uomCode"))));
-                number(row, 5, l.get("unitPrice"), num);
-                number(row, 6, l.get("discountPercent"), num);
-                row.createCell(7).setCellValue(nz(str(l.get("taxName"))));
-                number(row, 8, l.get("lineSubtotal"), num);
-                number(row, 9, l.get("lineTotal"), num);
-                number(row, 10, l.get("qtyDelivered"), num);
-                number(row, 11, l.get("qtyInvoiced"), num);
-            }
-            r++;
-            for (SalesDocumentPdf.Total t : totals(o)) {
-                Row row = sheet.createRow(r++);
-                Cell k = row.createCell(8);
-                k.setCellValue(t.label());
-                k.setCellStyle(bold);
-                number(row, 9, t.amount(), boldNum);
-            }
-            for (int i = 0; i < heads.length; i++) {
-                sheet.autoSizeColumn(i);
-            }
-            wb.write(out);
-            return out.toByteArray();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        SalesLetterhead.Head head = letterhead.company(null);
+        Map<String, Object> b = o.get("branchId") == null ? null : db.row("SELECT name FROM \"Branch\" WHERE id = ?"
+                + " AND \"organizationId\" = ?", o.get("branchId"), org());
+        String branch = b == null ? null : str(b.get("name"));
+        String date = day(o.get("confirmedAt") != null ? o.get("confirmedAt") : o.get("createdAt"));
+        return SalesOrderFormXlsx.render(new SalesOrderFormXlsx.Header(head.name(), head.logo(),
+                date == null ? null : LocalDate.parse(date), str(o.get("partnerName")), branch, str(o.get("number")),
+                str(o.get("customerRef")), str(o.get("ownerName")), str(o.get("currencyCode")),
+                o.get("subtotal") == null ? null : dec(o.get("subtotal")), o.get("taxAmount") == null ? null
+                        : dec(o.get("taxAmount")), dec(o.get("total"))), orders.lines(id));
     }
 
     private static List<String[]> facts(Map<String, Object> o, boolean salesperson) {
@@ -194,14 +130,6 @@ public class SalesOrderDocumentService {
         }
         String v = str(l.get("variantName"));
         return v != null && !v.isBlank() && !d.contains(v) ? d + " (" + v + ")" : d;
-    }
-
-    private static void number(Row row, int col, Object v, CellStyle style) {
-        Cell c = row.createCell(col);
-        if (v != null) {
-            c.setCellValue(new BigDecimal(String.valueOf(v)).doubleValue());
-        }
-        c.setCellStyle(style);
     }
 
     private static String nz(String s) {

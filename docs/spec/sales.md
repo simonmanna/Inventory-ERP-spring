@@ -1128,14 +1128,19 @@ kernel approval engine, not a direct check. A4 now has **no deviations**.
   the Delivery & fulfilment tab.
 - `GET /sales/orders/{id}/pdf` (`sales:order:read`): the customer PDF in the quotation layout from Sales settings,
   titled "SALES ORDER" (customer, date, customer ref, quotation, delivery address, salesperson when the layout shows it;
-  lines, totals, terms; internal notes never print). `GET /sales/orders/{id}/xlsx` (`sales:order:read`): the header
-  facts, one row per line (code, description, quantity, unit, unit price, discount, tax, subtotal, total, delivered,
-  invoiced) and the totals. Both cover only orders the caller can see (404 otherwise); the file is named after the
+  lines, totals, terms; internal notes never print). `GET /sales/orders/{id}/xlsx` (`sales:order:read`): the
+  "SALES ORDER FORM" in the layout of the former cash sales form (`reference/excel-file/cash-sale.xlsx`): logo and
+  company, date band, A. customer details (customer, branch, order number, customer PO, salesperson, currency),
+  C. order items (product, specification / grade, unit, quantity, unit price, Q. in meters, line total as a live
+  formula), ORDER TOTAL, order discount when the lines do not carry it, TAX and TOTAL. Both cover only orders the caller can see (404 otherwise); the file is named after the
   order number. Spring-only routes (the sales module has no Nest counterpart).
-- **Send to WhatsApp** opens a wa.me click-to-chat link with the order number, lines and total prefilled, addressed to
+- **Send to WhatsApp** opens a wa.me click-to-chat link prefilled in the same form layout (company, SALES ORDER FORM,
+  date, A. customer details, C. order items, order total, tax, total), addressed to
   the customer's phone (local numbers get the org's calling code) when the user can read partners; WhatsApp cannot
   carry the PDF through a link, so the user attaches the downloaded PDF there if needed. Nothing goes through our server.
 - Order detail layout: the inline *Add delivery* card and the *Requested date* field left the Delivery & fulfilment tab
   (the deliveries table's *Add delivery* button opens the full form); *Priority* left the header; *Salesperson* moved to
   the Other info tab. Stored priority / requested-date values are kept.
 - Tests: `SalesOrderDocumentIT` (PDF + workbook content, 403 without `sales:order:read`, 404 for an unknown order).
+- Later the same day: *Warehouse* moved from the header to the Delivery & fulfilment tab; the header fields split
+  evenly over its two columns; the Billing tab is named *Billing and Payments*; the *Confirmed* date left the header.

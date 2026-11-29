@@ -233,7 +233,7 @@ const invoiceSteps = (): TourStep[] => [
     route: '/sales/orders/:id',
     anchor: 'sales.order.tab.billing',
     title: tx('Open Billing'),
-    body: tx('Invoices are made from the order. Open the Billing tab.'),
+    body: tx('Invoices are made from the order. Open the Billing and Payments tab.'),
     advanceOn: { click: 'sales.order.tab.billing' },
   },
   {
