@@ -412,7 +412,6 @@ export function SalesOrderPage() {
             {o && (
               <>
                 <InlineField label={tx('Order Date')}>{date(o.createdAt)}</InlineField>
-                {o.confirmedAt && <InlineField label={tx('Confirmed')}>{date(o.confirmedAt)}</InlineField>}
                 {o.cancelledAt && <InlineField label={tx('Cancelled')}>{date(o.cancelledAt)} — {o.cancelReason}</InlineField>}
               </>
             )}
