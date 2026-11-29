@@ -6,6 +6,7 @@ import static com.inventoryerp.sales.application.SalesDb.org;
 import static com.inventoryerp.sales.application.SalesDb.str;
 import static com.inventoryerp.sales.application.SalesDb.user;
 
+import com.inventoryerp.inventory.application.VirtualLocationService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.shared.web.ApiException;
@@ -46,10 +47,12 @@ public class SalesSettingsService {
 
     private final SalesDb db;
     private final AuditService audit;
+    private final VirtualLocationService locations;
 
-    public SalesSettingsService(SalesDb db, AuditService audit) {
+    public SalesSettingsService(SalesDb db, AuditService audit, VirtualLocationService locations) {
         this.db = db;
         this.audit = audit;
+        this.locations = locations;
     }
 
     /** Settings of the current organization (created with defaults on first read). */
@@ -60,6 +63,15 @@ public class SalesSettingsService {
         row.put("quoteLayout", QuoteLayout.of(row.get("quoteLayout")).toMap());
         row.put("depositReceiptLayout", DepositReceiptLayout.of(row.get("depositReceiptLayout")).toMap());
         return row;
+    }
+
+    /**
+     * Settings of the current organization as stored, for read-only callers (a GET runs in a read-only transaction, so
+     * it cannot create the row); null when the organization has never saved or read its sales settings.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> stored() {
+        return db.row("SELECT * FROM \"SalesSettings\" WHERE \"organizationId\" = ?", org());
     }
 
     /** How customer deposit receipts are headed (defaults filled in); read-only. */
@@ -135,7 +147,8 @@ public class SalesSettingsService {
         for (String k : List.of("creditCheck", "autoWinOnConversion", "marginCheck", "dunningAutoRun",
                 "monthlyStatements", "allowAlternativeWarehouse", "notifyOnHold", "notifyOnShortage",
                 "orderApprovalAlways", "deliveryPostingApproval", "requireLineTax", "cashBypassesCredit",
-                "quoteLineImages", "deliveryLossPosting", "rejectedToQuarantine")) {
+                "quoteLineImages", "deliveryLossPosting", "rejectedToQuarantine", "confirmOnApproval",
+                "allowSelfApproval")) {
             if (in.containsKey(k)) {
                 sets.add("\"" + k + "\" = ?");
                 params.add(Boolean.TRUE.equals(in.get(k)));
@@ -283,6 +296,12 @@ public class SalesSettingsService {
                     + " WHERE \"organizationId\" = ?").params(params.stream().map(SalesDb::param).toList()).update();
             audit.record(AuditInput.of("SalesSettings", org(), "update", before, in));
         }
-        return settings();
+        Map<String, Object> saved = settings();
+        if (!Boolean.FALSE.equals(saved.get("rejectedToQuarantine")) && saved.get("rejectedQuarantineLocationId") == null) {
+            // ADR-S094 TA-6: create the default quarantine location now, not inside the first proof of delivery that
+            // rejects goods (a second transaction inside a keyed money request).
+            locations.ensure(SalesDeliverySource.DEFAULT_QUARANTINE_CODE, SalesDeliverySource.DEFAULT_QUARANTINE_NAME);
+        }
+        return saved;
     }
 }

@@ -43,8 +43,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * B2B sales orders (ADR-S011, phase S1). Lifecycle {@code draft → (pending_approval) → confirmed → in_fulfilment →
- * done}, {@code cancelled}; {@code onHold} overlays an open order (credit / manual). Draft orders are edited in
+ * B2B sales orders (ADR-S011, phase S1). Lifecycle {@code draft → confirmed → done}, {@code cancelled}; approval is
+ * its own dimension ({@code approvalStatus}, ADR-S094 §4.2: submitted explicitly, bound to the approvable content);
+ * {@code onHold} overlays an open order (credit / manual); delivery and invoice progress are {@code deliveryStatus} and
+ * {@code invoiceStatus}, and the old single value comes back as the derived {@code stage}. Draft orders are edited in
  * place; confirmed orders change only through {@link SalesOrderChangeService} (immutable revisions). Ordered and
  * closed-short quantities are owned here; delivered / billable / invoiced / reserved / returned columns are
  * projections of the owning modules, maintained by later phases.
@@ -53,16 +55,24 @@ import org.springframework.transaction.annotation.Transactional;
 public class SalesOrderService {
 
     static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-    static final Set<String> OPEN = Set.of("confirmed", "in_fulfilment");
+    static final Set<String> OPEN = Set.of("confirmed");
+
+    /**
+     * ADR-S094 §4.6: the lifecycle value of before C1, derived for one release so cached clients and reports keep
+     * working ({@code %1$s} = the order's table alias).
+     */
+    public static final String STAGE_SQL = "CASE WHEN %1$s.status = 'draft' AND %1$s.\"approvalStatus\" = 'pending' THEN"
+            + " 'pending_approval' WHEN %1$s.status = 'confirmed' AND (%1$s.\"deliveryStatus\" IN ('partial', 'full') OR"
+            + " %1$s.\"invoiceStatus\" IN ('partial', 'invoiced')) THEN 'in_fulfilment' ELSE %1$s.status END";
 
     private static final String SELECT = """
-            SELECT o.*, p.name AS "partnerName", q.number AS "quotationNumber",
+            SELECT o.*, p.name AS "partnerName", q.number AS "quotationNumber", %s AS stage,
                    COALESCE(NULLIF(trim(concat_ws(' ', u."firstName", u."lastName")), ''), u.email) AS "ownerName"
               FROM "SalesOrder" o
               LEFT JOIN "Partner" p ON p.id = o."partnerId"
               LEFT JOIN "SalesQuotation" q ON q.id = o."quotationId"
               LEFT JOIN "User" u ON u.id = o."ownerId"
-            """;
+            """.formatted(STAGE_SQL.formatted("o"));
 
     private final SalesDb db;
     private final SalesSettingsService settings;
@@ -85,6 +95,31 @@ public class SalesOrderService {
     void setSizing(ProductSizingService sizing) {
         this.sizing = sizing;
     }
+
+    private SalesCashSaleService cashSales;
+    private BranchSalesProfileService profiles;
+
+    /** ADR-S094 C3: the cash type's tenders, confirm and timeline, and the branch profiles cash sales are drafted from. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCashSales(@org.springframework.context.annotation.Lazy SalesCashSaleService cashSales,
+            BranchSalesProfileService profiles) {
+        this.cashSales = cashSales;
+        this.profiles = profiles;
+    }
+    private SalesOutcomeService outcome;
+    /** ADR-S094 §4.4: the financial outcome, refreshed with the derived statuses. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOutcome(SalesOutcomeService outcome) {
+        this.outcome = outcome;
+    }
+    private SalesRevenueDeferralService deferrals;
+
+    /** ADR-S094 C2b: revenue invoiced before delivery (shown per line; closing short waits for it). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDeferrals(SalesRevenueDeferralService deferrals) {
+        this.deferrals = deferrals;
+    }
+
     private SalesAgreementService agreements;
     private SalesAccess access;
     private SalesAlerts alerts;
@@ -126,11 +161,27 @@ public class SalesOrderService {
         List<Object> params = new ArrayList<>(List.of(org()));
         visibility(where, params);
         if (!blank(p.get("status"))) {
+            // ADR-S094 §4.6: the old values pending_approval / in_fulfilment still filter, through the derived stage.
             List<String> st = List.of(p.get("status").split(","));
-            where.append(" AND o.status IN (").append(SalesDb.marks(st.size())).append(')');
+            where.append(" AND (o.status IN (").append(SalesDb.marks(st.size())).append(") OR ")
+                    .append(STAGE_SQL.formatted("o")).append(" IN (").append(SalesDb.marks(st.size())).append("))");
+            params.addAll(st);
             params.addAll(st);
         }
-        for (String k : List.of("partnerId", "ownerId", "quotationId", "branchId")) {
+        if (!blank(p.get("approvalStatus"))) {
+            List<String> st = List.of(p.get("approvalStatus").split(","));
+            where.append(" AND o.\"approvalStatus\" IN (").append(SalesDb.marks(st.size())).append(')');
+            params.addAll(st);
+        }
+        // ADR-S094 §4.4: payment and settlement outcome
+        for (String f : List.of("paymentStatus", "settlementStatus")) {
+            if (!blank(p.get(f))) {
+                List<String> st = List.of(p.get(f).split(","));
+                where.append(" AND o.\"").append(f).append("\" IN (").append(SalesDb.marks(st.size())).append(')');
+                params.addAll(st);
+            }
+        }
+        for (String k : List.of("partnerId", "ownerId", "quotationId", "branchId", "saleType")) {
             if (!blank(p.get(k))) {
                 where.append(" AND o.\"").append(k).append("\" = ?");
                 params.add(p.get(k));
@@ -140,12 +191,14 @@ public class SalesOrderService {
             where.append(" AND o.\"onHold\"");
         }
         if ("true".equals(p.get("toFulfil"))) {
-            where.append(" AND o.status IN ('confirmed', 'in_fulfilment') AND o.\"deliveryStatus\" <> 'full'");
+            where.append(" AND o.status = 'confirmed' AND o.\"deliveryStatus\" <> 'full'");
         }
         if (!blank(p.get("q"))) {
             String like = "%" + com.inventoryerp.kernel.crud.BaseCrudService.escapeLike(p.get("q").trim()) + "%";
-            where.append(" AND (o.number ILIKE ? OR p.name ILIKE ? OR o.\"customerRef\" ILIKE ?)");
-            params.addAll(List.of(like, like, like));
+            // ADR-S094 C6: a cash sale is also found by its buyer's name (a walk-in customer is named only there)
+            where.append(" AND (o.number ILIKE ? OR p.name ILIKE ? OR o.\"customerRef\" ILIKE ? OR o.\"customerName\""
+                    + " ILIKE ?)");
+            params.addAll(List.of(like, like, like, like));
         }
         if (!blank(p.get("from"))) {
             where.append(" AND o.\"createdAt\" >= ?");
@@ -178,18 +231,120 @@ public class SalesOrderService {
         Map<String, Object> o = require(id);
         List<Map<String, Object>> lines = lines(id);
         o.put("lines", lines);
+        // ADR-S094 C2b: revenue invoiced before delivery, per line and in total (functional currency)
+        Map<String, Map<String, Object>> deferred = deferrals.view(id);
+        lines.forEach(l -> l.putAll(deferred.getOrDefault(str(l.get("id")), Map.of("qtyDeferred", 0, "amountDeferred",
+                0))));
+        o.put("revenueDeferred", JsNumbers.js(deferrals.deferred(id)));
         if ("draft".equals(o.get("status"))) {
             o.put("stockWarnings", atp.shortages(id));
         }
         o.put("relations", relations(o));
         o.put("canAmend", OPEN.contains(o.get("status")) && TenantContext.has(Permissions.SALES__ORDER_AMEND));
+        Map<String, Object> rules = "draft".equals(o.get("status")) ? settings.stored() : null;
+        if (rules != null) {
+            // ADR-S094 §4.2: the approval state as it stands now — a rule changed since the last save shows here
+            Approval a = effectiveApproval(db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ?", id,
+                    org()), orderLines(id), rules);
+            o.put("approvalStatus", a.status());
+            if (!Set.of("pending", "rejected").contains(a.status())) {
+                o.put("approvalReasons", a.reasons());
+            }
+        }
+        // ADR-S094 §4.4: the outcome as the posted documents stand now (the stored copy follows events and the
+        // nightly reconciliation)
+        SalesOutcomeService.Outcome now = outcome.compute(id);
+        if (now != null) {
+            o.putAll(now.json());
+        }
+        if ("cash".equals(o.get("saleType"))) {
+            // ADR-S094 C3: tender lines and what is still to collect (failed lines are left out)
+            o.put("payments", cashSales.tenders(id));
+            o.put("balanceDue", JsNumbers.js("draft".equals(o.get("status")) ? dec(o.get("total")).subtract(
+                    cashSales.captured(id)).max(BigDecimal.ZERO) : BigDecimal.ZERO));
+            o.put("reversalStage", reversalStage(o));
+        }
+        o.put("actions", actions(o));
         return o;
+    }
+
+    /**
+     * ADR-S094 §4.2: the lifecycle commands the caller may run on the order now (state, permission and separation of
+     * duties), so the screens only offer what the API accepts.
+     */
+    private List<String> actions(Map<String, Object> o) {
+        List<String> out = new ArrayList<>();
+        if (!"draft".equals(o.get("status"))) {
+            if (o.get("openCredit") instanceof Number n && n.doubleValue() > 0
+                    && TenantContext.has(Permissions.SALES__CREDIT_NOTE_WRITE)) {
+                out.add("keep_credit");
+            }
+            if ("cash".equals(o.get("saleType")) && "done".equals(o.get("status")) && o.get("reversedAt") == null
+                    && TenantContext.has(Permissions.SALES__CASH_SALE_VOID)) {
+                out.add("reverse"); // ADR-S094 C3b (§7.4)
+            }
+            return out;
+        }
+        String approval = str(o.get("approvalStatus"));
+        boolean cash = "cash".equals(o.get("saleType"));
+        String write = cash ? Permissions.SALES__CASH_SALE_SUBMIT : Permissions.SALES__ORDER_WRITE;
+        String approve = cash ? Permissions.SALES__CASH_SALE_APPROVE : Permissions.SALES__ORDER_APPROVE;
+        String confirm = cash ? Permissions.SALES__CASH_SALE_CONFIRM : Permissions.SALES__ORDER_CONFIRM;
+        if (Set.of("required", "rejected").contains(approval) && TenantContext.has(write)) {
+            out.add("submit_approval");
+        }
+        if ("pending".equals(approval)) {
+            if (user() != null && (user().equals(o.get("approvalSubmittedById")) || TenantContext.has(
+                    Permissions.SALES__CONFIGURE))) {
+                out.add("withdraw_approval");
+            }
+            if (TenantContext.has(approve) && selfApprovalProblem(o) == null) {
+                out.add("approve");
+            }
+            if (TenantContext.has(approve)) {
+                out.add("reject");
+            }
+        }
+        if (cash && TenantContext.has(Permissions.SALES__CASH_SALE_CREATE)) {
+            out.add("add_payment");
+        }
+        if (Set.of("not_required", "approved").contains(approval) && TenantContext.has(confirm)) {
+            out.add("confirm");
+        }
+        return out;
+    }
+
+    /**
+     * ADR-S094 C3b (§7.4): where a cash sale's reversal stands. {@code reversed}; {@code approval_pending} (its credit
+     * note awaits approval) or {@code approval_rejected}; {@code fiscal_cancel_pending} (the fiscal document is being
+     * cancelled); {@code reversal_pending} (asked for, and nothing left to wait for: ask again to complete it); null
+     * when no reversal was asked for.
+     */
+    private String reversalStage(Map<String, Object> o) {
+        if (o.get("reversedAt") != null) {
+            return "reversed";
+        }
+        if (o.get("reversalRequestedAt") == null) {
+            return null;
+        }
+        if (o.get("reversalCreditNoteId") != null) {
+            Map<String, Object> r = db.row("SELECT status::text AS status FROM \"ApprovalRequest\" WHERE \"organizationId\" ="
+                    + " ? AND \"entityType\" = 'credit_note' AND \"entityId\" = ? ORDER BY \"createdAt\" DESC LIMIT 1", org(),
+                    o.get("reversalCreditNoteId"));
+            if (r != null && "pending".equals(r.get("status"))) {
+                return "approval_pending";
+            }
+            if (r != null && "rejected".equals(r.get("status"))) {
+                return "approval_rejected";
+            }
+        }
+        return "cancellation_pending".equals(o.get("fiscalStatus")) ? "fiscal_cancel_pending" : "reversal_pending";
     }
 
     List<Map<String, Object>> lines(String orderId) {
         List<Map<String, Object>> lines = db.rows("SELECT l.*, pr.name AS \"productName\", pr.code AS \"productCode\", (SELECT v.name FROM"
                 + " \"ProductVariant\" v WHERE v.id = l.\"variantId\") AS \"variantName\","
-                + " pr.\"trackInventory\", pr.\"sizingMode\", pr.\"sizingUnit\", t.name AS \"taxName\", t.rate AS"
+                + " pr.\"trackInventory\", pr.\"serialTracking\", pr.\"sizingMode\", pr.\"sizingUnit\", t.name AS \"taxName\", t.rate AS"
                 + " \"taxRate\", u.code AS \"uomCode\" FROM \"SalesOrderLine\" l LEFT JOIN \"Product\" pr ON pr.id = l.\"productId\" LEFT JOIN \"Tax\" t ON t.id ="
                 + " l.\"taxId\" LEFT JOIN \"UnitOfMeasure\" u ON u.id = l.\"uomId\" WHERE l.\"orderId\" = ? ORDER BY"
                 + " l.\"sortOrder\"", orderId);
@@ -265,14 +420,28 @@ public class SalesOrderService {
     /** New draft order (direct order flow). */
     @Transactional
     public Map<String, Object> create(Map<String, Object> in) {
+        boolean cash = "cash".equals(saleType(in));
+        // ADR-S094 C3: a cash sale is drafted at a branch from its active sales profile (walk-in customer by default)
+        Map<String, Object> profile = cash ? profiles.forBranch(access.documentBranch(blank(str(in.get("branchId")))
+                ? null : str(in.get("branchId")))) : null;
         String partnerId = str(in.get("partnerId"));
+        if (cash && blank(partnerId)) {
+            partnerId = str(profile.get("walkInPartnerId"));
+            if (blank(partnerId)) {
+                throw ApiException.badRequest("partnerId should not be empty (the branch has no walk-in customer)");
+            }
+        }
         if (blank(partnerId)) {
             throw ApiException.badRequest("partnerId should not be empty");
         }
         requirePartner(partnerId);
         Map<String, Object> header = header(in, true);
         customerDefaults(header, partnerId);
-        header.put("branchId", access.documentBranch(str(header.get("branchId"))));
+        if (cash) {
+            cashHeader(in, header, profile, partnerId, true);
+        } else {
+            header.put("branchId", access.documentBranch(str(header.get("branchId"))));
+        }
         header.put("partnerId", partnerId);
         if (header.get("agreementId") == null) {
             String project = engine.projectAgreement(partnerId, str(header.get("siteId")), LocalDate.now(BusinessZone.get()));
@@ -281,7 +450,8 @@ public class SalesOrderService {
             }
         }
         agreement(header, partnerId);
-        header.put("number", nextNumber(str(header.get("branchId"))));
+        header.put("number", cash ? nextCashNumber(str(header.get("branchId")), str(profile.get("numberPrefix")))
+                : nextNumber(str(header.get("branchId"))));
         header.putIfAbsent("currencyCode", orgCurrency());
         header.putIfAbsent("ownerId", user());
         header.put("createdById", user());
@@ -289,8 +459,79 @@ public class SalesOrderService {
         String id = str(row.get("id"));
         writeLines(id, partnerId, str(header.get("agreementId")), LocalDate.now(BusinessZone.get()), in.get("lines"),
                 str(header.get("locationId")), PriceScope.of(header));
+        evaluateApproval(id);
         audit.record(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"))));
+        if (cash) {
+            cashSales.event(id, "create", null, "draft", null, null);
+        }
         return get(id);
+    }
+
+    /** ADR-S094 C3: the requested sale type of a new sale ({@code order} when not given). */
+    public static String saleType(Map<String, Object> in) {
+        String type = in == null || blank(str(in.get("saleType"))) ? "order" : str(in.get("saleType"));
+        if (!Set.of("order", "cash").contains(type)) {
+            throw ApiException.badRequest("saleType must be one of: cash, order");
+        }
+        return type;
+    }
+
+    /**
+     * ADR-S094 C3: the sales routes accept the order or the cash-sale permissions; a cash sale needs
+     * {@code cashPermission} and an order {@code orderPermission} (403 otherwise, as the route guard words it).
+     */
+    public static void requireType(String saleType, String orderPermission, String cashPermission) {
+        String need = "cash".equals(saleType) ? cashPermission : orderPermission;
+        if (!TenantContext.has(need)) {
+            throw ApiException.forbidden("Missing required permission(s): " + need);
+        }
+    }
+
+    /** {@link #requireType} for an existing sale the caller can see. */
+    @Transactional(readOnly = true)
+    public void requireFor(String id, String orderPermission, String cashPermission) {
+        requireType(str(require(id).get("saleType")), orderPermission, cashPermission);
+    }
+
+    /**
+     * ADR-S094 C3 (§5, I7): the fixed header of a cash sale — its branch, profile and location, immediate payment,
+     * counter pickup, the organization currency — and the buyer's identity: a named customer's own, unless typed in;
+     * the walk-in customer's as typed in.
+     */
+    private void cashHeader(Map<String, Object> in, Map<String, Object> d, Map<String, Object> profile, String partnerId,
+            boolean create) {
+        if (in.containsKey("currencyCode") && !blank(str(in.get("currencyCode")))
+                && !orgCurrency().equals(str(in.get("currencyCode")))) {
+            throw ApiException.badRequest("Cash sales are recorded in the organization currency");
+        }
+        if (create) {
+            d.put("saleType", "cash");
+            d.put("branchId", profile.get("branchId"));
+            d.put("profileId", profile.get("id"));
+            d.put("currencyCode", orgCurrency());
+            d.put("saleDate", LocalDate.now(BusinessZone.get()));
+        } else {
+            d.remove("branchId");
+            d.remove("currencyCode");
+        }
+        d.put("locationId", profile.get("locationId"));
+        d.put("paymentMode", "cash");
+        d.put("deliveryMethod", "collect");
+        d.put("paymentTermId", null);
+        d.remove("exchangeRate");
+        if (partnerId != null) {
+            boolean walkIn = partnerId.equals(str(profile.get("walkInPartnerId")));
+            Map<String, Object> p = db.row("SELECT name, phone, \"taxNumber\" FROM \"Partner\" WHERE id = ? AND"
+                    + " \"organizationId\" = ?", partnerId, org());
+            d.put("customerName", walkIn || p == null ? null : p.get("name"));
+            d.put("customerPhone", walkIn || p == null ? null : p.get("phone"));
+            d.put("customerTin", walkIn || p == null ? null : p.get("taxNumber"));
+        }
+        for (String k : List.of("customerName", "customerPhone", "customerTin", "customerAddress")) {
+            if (in.containsKey(k)) {
+                d.put(k, blank(str(in.get(k))) ? null : str(in.get(k)).trim());
+            }
+        }
     }
 
     /**
@@ -347,6 +588,7 @@ public class SalesOrderService {
                 keepSavedFactor(lineId, l.get("uomId"), l.get("uomFactor"));
             }
         }
+        evaluateApproval(id);
         audit.record(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"), "quotationId",
                 q.get("id"))));
         return get(id);
@@ -366,14 +608,29 @@ public class SalesOrderService {
         }
         in = new LinkedHashMap<>(in);
         in.remove("version");
+        boolean cash = "cash".equals(o.get("saleType"));
+        if (in.containsKey("saleType") && !java.util.Objects.equals(saleType(in), str(o.get("saleType")))) {
+            throw ApiException.badRequest("The type of a sale cannot change");
+        }
+        if (cash && in.containsKey("branchId") && !blank(str(in.get("branchId")))
+                && !java.util.Objects.equals(str(in.get("branchId")), str(o.get("branchId")))) {
+            throw ApiException.badRequest("The branch of a cash sale cannot change");
+        }
         Map<String, Object> d = header(in, false);
-        if (d.containsKey("branchId")) {
+        if (d.containsKey("branchId") && !cash) {
             d.put("branchId", access.documentBranch(str(d.get("branchId"))));
         }
         if (in.containsKey("partnerId")) {
             String p = str(in.get("partnerId"));
+            if (cash && blank(p)) {
+                p = str(profiles.get(str(o.get("profileId"))).get("walkInPartnerId"));
+            }
             requirePartner(p);
             d.put("partnerId", p);
+        }
+        if (cash) {
+            cashHeader(in, d, profiles.get(str(o.get("profileId"))), d.containsKey("partnerId") ? str(d.get("partnerId"))
+                    : null, false);
         }
         if (d.containsKey("agreementId") || d.containsKey("partnerId") && o.get("agreementId") != null) {
             if (!d.containsKey("agreementId")) {
@@ -388,6 +645,7 @@ public class SalesOrderService {
                     o.get("agreementId"))), LocalDate.now(BusinessZone.get()), in.get("lines"), str(d.getOrDefault("locationId",
                             o.get("locationId"))), PriceScope.of(o, d));
         }
+        evaluateApproval(id);
         audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("fields", d.keySet(), "lines",
                 in.containsKey("lines"))));
         return get(id);
@@ -403,7 +661,11 @@ public class SalesOrderService {
         db.update("UPDATE \"SalesOrder\" SET \"deletedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\" = ?", id,
                 org());
         closeCreditRequests(id, "Order deleted");
+        withdrawEngineRequest(o, "Order deleted");
         audit.record(AuditInput.of("SalesOrder", id, "delete"));
+        if ("cash".equals(o.get("saleType"))) {
+            cashSales.event(id, "discard", "draft", "deleted", null, null);
+        }
         return Obj.of("ok", true);
     }
 
@@ -829,12 +1091,37 @@ public class SalesOrderService {
     public static final String APPROVAL_ENTITY = "sales_order";
 
     /**
-     * Confirm a draft order. Commercial policy (extra discount beyond the authorised price, order amount, margin floor)
-     * sends it to approval first ({@code pending_approval}); otherwise it is confirmed at once. On confirmation the
-     * exchange rate is locked and a customer on credit hold puts the order on hold (credit exposure checks: S3).
+     * Confirm a draft order. ADR-S094 §4.2: when commercial policy (extra discount beyond the authorised price, order
+     * amount, margin floor, agreement release) asks for approval, the order is confirmed only once an approval covers
+     * its current content and reasons; it goes to approval through {@link #submitApproval}, never implicitly here. On
+     * confirmation the exchange rate is locked and a customer on credit hold puts the order on hold (credit exposure
+     * checks: S3).
      */
     @Transactional
     public Map<String, Object> confirm(String id) {
+        Map<String, Object> o = confirmable(id);
+        if ("cash".equals(o.get("saleType"))) {
+            throw ApiException.badRequest("A cash sale is confirmed with its handover");
+        }
+        return finishConfirm(id);
+    }
+
+    /**
+     * ADR-S094 C3: the confirm route. An order needs {@code sales:order:confirm}; a cash sale needs
+     * {@code sales:cash_sale:confirm} and is confirmed with its handover ({@link SalesCashSaleService#confirm}).
+     */
+    @Transactional
+    public Map<String, Object> confirm(String id, Map<String, Object> in) {
+        Map<String, Object> o = require(id);
+        requireType(str(o.get("saleType")), Permissions.SALES__ORDER_CONFIRM, Permissions.SALES__CASH_SALE_CONFIRM);
+        return "cash".equals(o.get("saleType")) ? cashSales.confirm(id, in) : confirm(id);
+    }
+
+    /**
+     * The locked draft, once the checks every confirm runs pass: a live customer, at least one line, the stock policy
+     * and the approval condition (ADR-S094 §4.2).
+     */
+    Map<String, Object> confirmable(String id) {
         Map<String, Object> o = lock(id);
         if (!"draft".equals(o.get("status"))) {
             throw ApiException.badRequest("Only draft orders can be confirmed");
@@ -852,20 +1139,232 @@ public class SalesOrderService {
             throw ApiException.badRequest("Not enough stock to confirm this order: short by "
                     + shortages.get(0).get("shortage") + " on " + shortDescription(lines, shortages.get(0)));
         }
-        List<String> reasons = approvalReasons(o, lines);
-        if (!reasons.isEmpty()) {
-            Map<String, Object> snapshot = Obj.of("number", o.get("number"), "partnerId", o.get("partnerId"), "total",
-                    o.get("total"), "amount", o.get("total"), "maxDiscountPercent", o.get("maxDiscountPercent"), "reasons",
-                    reasons);
-            Map<String, Object> req = approvals.requestApproval(APPROVAL_ENTITY, id, snapshot, null);
-            db.patch("SalesOrder", id, Obj.of("status", "pending_approval", "approvalReasons", reasons,
-                    "approvalRequestId", req == null ? null : req.get("id"), "version",
-                    ((Number) o.get("version")).intValue() + 1), true);
-            audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("status", "pending_approval", "reasons",
-                    reasons)));
-            return get(id);
+        Approval approval = effectiveApproval(o, lines);
+        if ("pending".equals(approval.status())) {
+            throw ApiException.badRequest("This sale is waiting for approval");
         }
-        return finishConfirm(id);
+        if (!Set.of("not_required", "approved").contains(approval.status())) {
+            throw ApiException.badRequest("This sale needs approval: submit it for approval first");
+        }
+        return o;
+    }
+
+    /**
+     * ADR-S094 C3 (§5.2 S3): the cash sale turns confirmed inside its confirm transaction, dated today. No reservation
+     * (the goods leave now) and no credit hold (the prepaid decision {@code creditDecisionId} was recorded).
+     */
+    void markCashConfirmed(Map<String, Object> o, String creditDecisionId) {
+        String id = str(o.get("id"));
+        Map<String, Object> d = Obj.of("status", "confirmed", "confirmedAt", Instant.now(), "confirmedById", user(),
+                "approvalReasons", List.of(), "version", ((Number) o.get("version")).intValue() + 1, "saleDate",
+                LocalDate.now(BusinessZone.get()));
+        if (!Set.of("not_required", "approved").contains(o.get("approvalStatus"))) {
+            d.put("approvalStatus", "not_required");
+        }
+        db.patch("SalesOrder", id, d, true);
+        audit.record(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("status", "confirmed", "creditDecision",
+                creditDecisionId)));
+        snapshots.record("sales_order", id);
+        publish(DomainEvents.SALES_ORDER_CONFIRMED, id, Map.of());
+    }
+
+    // ------------------------------------------------------------------ approval (ADR-S094 §4.2)
+
+    /** The approval state of a draft as it is now, its current reasons and the hash of its approvable content. */
+    private record Approval(String status, List<String> reasons, String hash) {}
+
+    private List<Map<String, Object>> orderLines(String id) {
+        return db.rows("SELECT * FROM \"SalesOrderLine\" WHERE \"orderId\" = ? ORDER BY \"sortOrder\", id", id);
+    }
+
+    /**
+     * The approval state of the order as it stands: an approval holds while the approvable content is the one approved
+     * and every current reason was approved (a stricter rule asks only for its new reasons; a relaxed one revokes
+     * nothing); a rejection holds while the content is the one rejected; otherwise the current reasons decide.
+     */
+    private Approval effectiveApproval(Map<String, Object> o, List<Map<String, Object>> lines) {
+        return effectiveApproval(o, lines, settings.settings());
+    }
+
+    private Approval effectiveApproval(Map<String, Object> o, List<Map<String, Object>> lines, Map<String, Object> rules) {
+        List<String> reasons = approvalReasons(o, lines, rules);
+        String hash = SalesApprovalContent.hash(o, lines);
+        String need = reasons.isEmpty() ? "not_required" : "required";
+        String status = switch (str(o.get("approvalStatus"))) {
+            case "pending" -> "pending";
+            case "rejected" -> hash.equals(o.get("approvalSubmittedHash")) ? "rejected" : need;
+            case "approved" -> hash.equals(o.get("approvedHash")) && SalesApprovalContent.covered(reasons,
+                    SalesDb.strings(o.get("approvedReasons"))) ? "approved" : need;
+            case null, default -> need;
+        };
+        return new Approval(status, reasons, hash);
+    }
+
+    /**
+     * Re-evaluate a draft's approval after a save: an approval or a rejection lapses when the approvable content
+     * changed, the current reasons are recorded, and so is who last changed approvable content (separation of
+     * duties). While the order waits for approval its approvable content cannot change.
+     */
+    void evaluateApproval(String id) {
+        Map<String, Object> o = db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ?", id, org());
+        if (o == null || !"draft".equals(o.get("status"))) {
+            return;
+        }
+        Approval a = effectiveApproval(o, orderLines(id));
+        if ("pending".equals(a.status()) && !a.hash().equals(o.get("approvalSubmittedHash"))) {
+            throw ApiException.badRequest("This sale is waiting for approval: withdraw it before changing its customer,"
+                    + " lines, prices or terms");
+        }
+        Map<String, Object> d = new LinkedHashMap<>();
+        if (!a.hash().equals(o.get("approvalContentHash"))) {
+            d.put("approvalContentHash", a.hash());
+            d.put("approvalContentEditedById", user());
+        }
+        d.put("approvalStatus", a.status());
+        if (!Set.of("pending", "rejected").contains(a.status())) {
+            d.put("approvalReasons", a.reasons());
+        }
+        db.patch("SalesOrder", id, d, false);
+    }
+
+    /**
+     * Submit a draft for approval (explicit; ADR-S094 §4.2). Only an order that needs approval can be submitted; one
+     * rejected and unchanged since needs a written justification. The approval request is bound to the approvable
+     * content (hash), the reasons and the approval rules in force.
+     */
+    @Transactional
+    public Map<String, Object> submitApproval(String id, String justification) {
+        Map<String, Object> o = lock(id);
+        if (!"draft".equals(o.get("status"))) {
+            throw ApiException.badRequest("Only draft orders can be submitted for approval");
+        }
+        List<Map<String, Object>> lines = orderLines(id);
+        if (lines.isEmpty()) {
+            throw ApiException.badRequest("Add at least one line before submitting it for approval");
+        }
+        Approval a = effectiveApproval(o, lines);
+        switch (a.status()) {
+            case "pending" -> throw ApiException.badRequest("This sale is already waiting for approval");
+            case "not_required" -> throw ApiException.badRequest("This sale needs no approval; confirm it");
+            case "approved" -> throw ApiException.badRequest("This sale is already approved; confirm it");
+            case "rejected" -> {
+                if (blank(justification)) {
+                    throw ApiException.badRequest("This sale was rejected and has not changed since: give a"
+                            + " justification to submit it again");
+                }
+            }
+            default -> { }
+        }
+        Map<String, Object> snapshot = Obj.of("number", o.get("number"), "partnerId", o.get("partnerId"), "total",
+                o.get("total"), "amount", o.get("total"), "maxDiscountPercent", o.get("maxDiscountPercent"), "reasons",
+                a.reasons(), "justification", blank(justification) ? null : justification, "makerIds", String.join(",",
+                        java.util.stream.Stream.of(str(o.get("createdById")), user(), str(o.get("approvalContentEditedById")))
+                                .filter(m -> !blank(m)).distinct().toList()));
+        Map<String, Object> req = approvals.requestApproval(APPROVAL_ENTITY, id, snapshot, null);
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("approvalStatus", "pending");
+        d.put("approvalReasons", a.reasons());
+        d.put("approvalSubmittedHash", a.hash());
+        d.put("approvalSubmittedReasons", a.reasons());
+        d.put("approvalRuleVersion", SalesApprovalContent.ruleVersion(settings.settings()));
+        d.put("approvalSubmittedById", user());
+        d.put("approvalSubmittedAt", Instant.now());
+        d.put("approvalJustification", blank(justification) ? null : justification);
+        d.put("approvalRequestId", req == null ? null : req.get("id"));
+        d.put("approvalContentHash", a.hash());
+        d.put("version", ((Number) o.get("version")).intValue() + 1);
+        db.patch("SalesOrder", id, d, true);
+        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "submitted", "reasons", a.reasons(),
+                "justification", blank(justification) ? null : justification)));
+        return get(id);
+    }
+
+    /** Withdraw a submission (the submitter, or a sales administrator); the order can be edited again. */
+    @Transactional
+    public Map<String, Object> withdrawApproval(String id, String reason) {
+        Map<String, Object> o = lock(id);
+        if (!"draft".equals(o.get("status")) || !"pending".equals(o.get("approvalStatus"))) {
+            throw ApiException.badRequest("This sale is not waiting for approval");
+        }
+        if (!java.util.Objects.equals(user(), o.get("approvalSubmittedById"))
+                && !TenantContext.has(Permissions.SALES__CONFIGURE)) {
+            throw ApiException.forbidden("Only the person who submitted this sale for approval can withdraw it");
+        }
+        withdrawEngineRequest(o, blank(reason) ? "Withdrawn by the submitter" : reason);
+        List<String> reasons = approvalReasons(o, orderLines(id));
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("approvalStatus", reasons.isEmpty() ? "not_required" : "required");
+        d.put("approvalReasons", reasons);
+        d.put("approvalRequestId", null);
+        d.put("version", ((Number) o.get("version")).intValue() + 1);
+        db.patch("SalesOrder", id, d, true);
+        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "withdrawn", "reason", reason)));
+        return get(id);
+    }
+
+    /** The order's approvals-engine request, if still pending, is withdrawn (its inbox item resolves). */
+    private void withdrawEngineRequest(Map<String, Object> o, String reason) {
+        if ("pending".equals(o.get("approvalStatus")) && !blank(str(o.get("approvalRequestId")))) {
+            approvals.withdraw(str(o.get("approvalRequestId")), reason);
+        }
+    }
+
+    /**
+     * OD-8: an approver is not the order's creator, its submitter or the last person who changed its approvable
+     * content — unless the organization allows sales administrators to approve their own (audited). Null = allowed.
+     */
+    private String selfApprovalProblem(Map<String, Object> o) {
+        String me = user();
+        if (me == null || !(me.equals(o.get("createdById")) || me.equals(o.get("approvalSubmittedById"))
+                || me.equals(o.get("approvalContentEditedById")))) {
+            return null;
+        }
+        Map<String, Object> s = db.row("SELECT \"allowSelfApproval\" FROM \"SalesSettings\" WHERE \"organizationId\" = ?",
+                org());
+        if (s != null && Boolean.TRUE.equals(s.get("allowSelfApproval")) && TenantContext.has(Permissions.SALES__CONFIGURE)) {
+            return null;
+        }
+        return "You cannot approve your own order";
+    }
+
+    /** What followed an approval: the confirmed order, or why the confirm that followed was refused (both null: none). */
+    private record Approved(Map<String, Object> confirmed, String confirmError) {}
+
+    /**
+     * Record the approval (bound to the submitted content, reasons and rules); an order (never a cash sale) then
+     * confirms at once when the organization says so, with every confirm check — a refusal rolls back only the confirm
+     * (savepoint) and leaves the order approved.
+     */
+    private Approved markApproved(String id, Map<String, Object> o, String comment, String via) {
+        List<String> approved = new ArrayList<>(SalesDb.strings(o.get("approvalSubmittedReasons")));
+        // a new approval of the same content (after a stricter rule) keeps what was approved before it
+        if (o.get("approvedHash") != null && o.get("approvedHash").equals(o.get("approvalSubmittedHash"))) {
+            SalesDb.strings(o.get("approvedReasons")).stream().filter(r -> !approved.contains(r)).forEach(approved::add);
+        }
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("approvalStatus", "approved");
+        d.put("approvedHash", o.get("approvalSubmittedHash"));
+        d.put("approvedReasons", approved);
+        d.put("approvedRuleVersion", o.get("approvalRuleVersion"));
+        d.put("approvedById", user());
+        d.put("approvedAt", Instant.now());
+        d.put("version", ((Number) o.get("version")).intValue() + 1);
+        db.patch("SalesOrder", id, d, true);
+        // OD-8: an approval by one of the order's makers (allowed by the organization) is marked in the audit trail
+        boolean self = user() != null && (user().equals(o.get("createdById")) || user().equals(o.get(
+                "approvalSubmittedById")) || user().equals(o.get("approvalContentEditedById")));
+        audit.record(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("comment", comment, "via", via,
+                "selfApproval", self)));
+        if ("order".equals(o.get("saleType")) && !Boolean.FALSE.equals(settings.settings().get("confirmOnApproval"))) {
+            Map<String, Object>[] out = new Map[1];
+            try {
+                Savepoints.run(db.jdbc(), () -> out[0] = confirm(id));
+                return new Approved(out[0], null);
+            } catch (ApiException refused) {
+                return new Approved(null, refused.getMessage());
+            }
+        }
+        return new Approved(null, null);
     }
 
     private static String shortDescription(List<Map<String, Object>> lines, Map<String, Object> shortage) {
@@ -875,7 +1374,10 @@ public class SalesOrderService {
 
     /** Why this order needs commercial approval (empty = within policy). */
     List<String> approvalReasons(Map<String, Object> o, List<Map<String, Object>> lines) {
-        Map<String, Object> s = settings.settings();
+        return approvalReasons(o, lines, settings.settings());
+    }
+
+    private List<String> approvalReasons(Map<String, Object> o, List<Map<String, Object>> lines, Map<String, Object> s) {
         List<String> reasons = new ArrayList<>(engine.breaches(str(o.get("partnerId")), str(o.get("branchId")),
                 LocalDate.now(BusinessZone.get()), lines.stream().filter(l -> !Set.of("quotation", "agreement").contains(str(l.get(
                         "priceSource")))).toList(), dec(s.get("orderMaxDiscountPercent")), Boolean.TRUE.equals(s.get(
@@ -891,25 +1393,40 @@ public class SalesOrderService {
         return reasons;
     }
 
-    /** Approve a pending order (commercial approver, not the requester) and confirm it. */
+    /**
+     * Approve a submitted order (ADR-S094 §4.2; OD-8 separation of duties) — bound to the content submitted — and, for
+     * an order, confirm it when the organization says so.
+     */
     @Transactional
     public Map<String, Object> approve(String id, String comment) {
         Map<String, Object> o = lock(id);
-        if (!"pending_approval".equals(o.get("status"))) {
+        if (!"draft".equals(o.get("status")) || !"pending".equals(o.get("approvalStatus"))) {
             throw ApiException.badRequest("Order is not awaiting approval");
         }
-        if (user() != null && user().equals(o.get("createdById")) && !TenantContext.has(Permissions.SALES__CONFIGURE)) {
-            throw ApiException.forbidden("You cannot approve your own order");
+        String self = selfApprovalProblem(o);
+        if (self != null) {
+            throw ApiException.forbidden(self);
+        }
+        if (!SalesApprovalContent.hash(o, orderLines(id)).equals(o.get("approvalSubmittedHash"))) {
+            throw ApiException.badRequest("This sale changed after it was submitted for approval; withdraw it and submit"
+                    + " it again");
         }
         // Sales readiness SO-10: the order's approvals-engine request is decided through the engine (its steps,
         // limits and segregation of duties apply), so the inbox item resolves; a multi-step request that still waits
         // for another approver leaves the order pending.
         if (decideEngineRequest(o, "approved", comment)) {
-            audit.record(AuditInput.of("SalesOrder", id, "approve_step", null, Obj.of("comment", comment)));
+            audit.record(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("comment", comment, "step", "partial")));
             return get(id);
         }
-        audit.record(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("comment", comment)));
-        return finishConfirm(id);
+        Approved approved = markApproved(id, o, comment, "approver");
+        if (approved.confirmed() != null) {
+            return approved.confirmed();
+        }
+        Map<String, Object> out = get(id);
+        if (approved.confirmError() != null) {
+            out.put("confirmError", approved.confirmError());
+        }
+        return out;
     }
 
     /**
@@ -929,17 +1446,17 @@ public class SalesOrderService {
         return "approved".equals(status) && "pending".equalsIgnoreCase(String.valueOf(decided.get("status")));
     }
 
-    /** Reject a pending order: back to draft with the reason. */
+    /** Reject a submitted order: it stays a draft, {@code rejected}, with the reason. */
     @Transactional
     public Map<String, Object> reject(String id, String reason) {
         Map<String, Object> o = lock(id);
-        if (!"pending_approval".equals(o.get("status"))) {
+        if (!"draft".equals(o.get("status")) || !"pending".equals(o.get("approvalStatus"))) {
             throw ApiException.badRequest("Order is not awaiting approval");
         }
         decideEngineRequest(o, "rejected", blank(reason) ? "no reason given" : reason);
-        db.patch("SalesOrder", id, Obj.of("status", "draft", "approvalReasons", List.of("Rejected: " + (blank(reason)
-                ? "no reason given" : reason)), "approvalRequestId", null, "version", ((Number) o.get("version"))
-                .intValue() + 1), true);
+        db.patch("SalesOrder", id, Obj.of("approvalStatus", "rejected", "approvalReasons", List.of("Rejected: "
+                + (blank(reason) ? "no reason given" : reason)), "approvalRequestId", null, "version",
+                ((Number) o.get("version")).intValue() + 1), true);
         audit.record(AuditInput.of("SalesOrder", id, "reject", null, Obj.of("reason", reason)));
         return get(id);
     }
@@ -950,9 +1467,9 @@ public class SalesOrderService {
      */
     @Transactional
     public void applyDecision(String id, String requestId, boolean approved, String comment) {
-        Map<String, Object> o = db.row("SELECT status, \"approvalRequestId\" FROM \"SalesOrder\" WHERE id = ? AND"
-                + " \"organizationId\" = ? FOR UPDATE", id, org());
-        if (o == null || !"pending_approval".equals(o.get("status"))) {
+        Map<String, Object> o = db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE",
+                id, org());
+        if (o == null || !"draft".equals(o.get("status")) || !"pending".equals(o.get("approvalStatus"))) {
             return;
         }
         // A decision on a superseded request (the order was rejected and resubmitted since) must not decide the new one.
@@ -960,21 +1477,34 @@ public class SalesOrderService {
             return;
         }
         if (approved) {
-            finishConfirm(id);
-        } else {
-            db.patch("SalesOrder", id, Obj.of("status", "draft", "approvalReasons", List.of("Rejected: " + (blank(comment)
-                    ? "rejected in approval workflow" : comment)), "approvalRequestId", null), true);
+            // OD-8 / §4.2: an engine approval by one of the order's makers (separation of duties), or of content that
+            // is no longer the content submitted, does not approve the sale: it has to be submitted again.
+            String self = selfApprovalProblem(o);
+            boolean changed = !SalesApprovalContent.hash(o, orderLines(id)).equals(o.get("approvalSubmittedHash"));
+            if (self != null || changed) {
+                db.patch("SalesOrder", id, Obj.of("approvalStatus", "required", "approvalRequestId", null), true);
+                audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "refused", "via", "approval_engine",
+                        "reason", self != null ? self : "content changed after it was submitted")));
+                return;
+            }
+            Approved done = markApproved(id, o, comment, "approval_engine");
+            if (done.confirmError() != null) {
+                // nobody waits for this response: the refusal of the confirm that followed is kept in the audit trail
+                audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "approved",
+                        "confirmError", done.confirmError())));
+            }
+            return;
         }
-        audit.record(AuditInput.of("SalesOrder", id, approved ? "approve" : "reject", null, Obj.of("via",
-                "approval_engine")));
+        db.patch("SalesOrder", id, Obj.of("approvalStatus", "rejected", "approvalReasons", List.of("Rejected: "
+                + (blank(comment) ? "rejected in approval workflow" : comment)), "approvalRequestId", null), true);
+        audit.record(AuditInput.of("SalesOrder", id, "reject", null, Obj.of("via", "approval_engine")));
     }
 
     private Map<String, Object> finishConfirm(String id) {
         Map<String, Object> o = db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE",
                 id, org());
-        // Sales readiness R3 (P1-1): only a live draft (from confirm) or an order whose commercial approval was just
-        // given (pending_approval) can be confirmed here; every other path must go through confirm() first.
-        if (o == null || o.get("deletedAt") != null || !Set.of("draft", "pending_approval").contains(o.get("status"))) {
+        // Sales readiness R3 (P1-1) / ADR-S094: only a live draft whose approval condition confirm() checked.
+        if (o == null || o.get("deletedAt") != null || !"draft".equals(o.get("status"))) {
             throw ApiException.badRequest("Only draft orders can be confirmed");
         }
         Map<String, Object> policy0 = settings.settings();
@@ -1002,6 +1532,10 @@ public class SalesOrderService {
         boolean hold = !c.passed() && !covered;
         Map<String, Object> d = Obj.of("status", "confirmed", "confirmedAt", Instant.now(), "confirmedById", user(),
                 "approvalReasons", List.of(), "version", ((Number) o.get("version")).intValue() + 1);
+        if (!Set.of("not_required", "approved").contains(o.get("approvalStatus"))) {
+            // confirm() found no reason for approval (a stale "required" from before a rule was relaxed)
+            d.put("approvalStatus", "not_required");
+        }
         if (hold) {
             d.put("onHold", true);
             d.put("holdReason", reason);
@@ -1127,9 +1661,15 @@ public class SalesOrderService {
                 + " status = 'pending_approval'", List.of(org(), id)) > 0) {
             throw ApiException.badRequest("Decide the pending change requests of this order first");
         }
-        db.patch("SalesOrder", id, Obj.of("status", "cancelled", "cancelledAt", Instant.now(), "cancelledById", user(),
-                "cancelReason", blank(reason) ? null : reason, "onHold", false, "version",
-                ((Number) o.get("version")).intValue() + 1), true);
+        withdrawEngineRequest(o, "Order cancelled");
+        Map<String, Object> cancelled = Obj.of("status", "cancelled", "cancelledAt", Instant.now(), "cancelledById",
+                user(), "cancelReason", blank(reason) ? null : reason, "onHold", false, "version",
+                ((Number) o.get("version")).intValue() + 1);
+        if ("pending".equals(o.get("approvalStatus"))) {
+            cancelled.put("approvalStatus", "required");
+            cancelled.put("approvalRequestId", null);
+        }
+        db.patch("SalesOrder", id, cancelled, true);
         audit.record(AuditInput.of("SalesOrder", id, "cancel", null, Obj.of("reason", reason)));
         closeCreditRequests(id, "Order cancelled");
         atp.releaseOrder(id);
@@ -1160,6 +1700,13 @@ public class SalesOrderService {
         if (l.get("closedShortAt") != null) {
             throw ApiException.badRequest("Line is already closed short");
         }
+        // ADR-S094 C2b (§3.6): goods invoiced but not delivered are owed to the customer (a contract liability): they are
+        // delivered, or credited first (credit-undelivered credits them and closes the line in one step).
+        BigDecimal waiting = deferrals.undelivered(id, lineId);
+        if (waiting.signum() > 0) {
+            throw ApiException.badRequest(l.get("description") + ": " + waiting.stripTrailingZeros().toPlainString()
+                    + " invoiced but not delivered. Deliver them, or credit the undelivered quantity to close the line");
+        }
         BigDecimal floor = committedFloor(l);
         BigDecimal cancel = dec(l.get("quantity")).subtract(floor);
         if (cancel.signum() <= 0) {
@@ -1186,44 +1733,97 @@ public class SalesOrderService {
     }
 
     /**
-     * Derive delivery / invoice status and move {@code confirmed → in_fulfilment → done} from the line quantities
-     * (called whenever a projection changes).
+     * Derive delivery / invoice status, the financial outcome, and move {@code confirmed → done} (called whenever a
+     * projection, a document or a payment of the order changes). ADR-S094 §4.5: done = everything delivered (or closed
+     * short), every line invoiced exactly as far as it is billable (B − N = 0), no return awaiting its outcome and no
+     * advance held; a cash sale must also be settled. Payment does not hold an order back (§4.4 settlement does).
      */
     @Transactional
     public void refreshStatus(String id) {
         // Sales readiness R4 (SO-6): under the order lock, so concurrent fleet / invoice subscribers serialise and the
         // order turns done (and announces it) exactly once.
-        Map<String, Object> o = db.row("SELECT status FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE",
-                id, org());
-        if (o == null || !OPEN.contains(o.get("status"))) {
+        Map<String, Object> o = db.row("SELECT status, \"saleType\" FROM \"SalesOrder\" WHERE id = ? AND"
+                + " \"organizationId\" = ? FOR UPDATE", id, org());
+        if (o == null) {
             return;
         }
-        Map<String, Object> s = db.row("SELECT COALESCE(sum(quantity - \"qtyCancelled\"), 0) AS open,"
-                + " COALESCE(sum(\"qtyDelivered\"), 0) AS delivered, COALESCE(sum(\"qtyBillable\"), 0) AS billable,"
-                + " COALESCE(sum(\"qtyInvoiced\" - \"qtyCredited\"), 0) AS invoiced, bool_and(\"qtyDelivered\" >="
-                + " (quantity - \"qtyCancelled\") * (1 - \"tolerancePct\" / 100)) AS alldelivered FROM \"SalesOrderLine\""
-                + " WHERE \"orderId\" = ?", id);
-        BigDecimal delivered = dec(s.get("delivered"));
-        BigDecimal billable = dec(s.get("billable"));
-        BigDecimal invoiced = dec(s.get("invoiced"));
-        boolean allDelivered = Boolean.TRUE.equals(s.get("alldelivered"));
-        String delivery = delivered.signum() == 0 && !allDelivered ? "none" : allDelivered ? "full" : "partial";
-        String invoice = invoiced.signum() == 0 ? billable.signum() > 0 ? "to_invoice" : "nothing"
-                : invoiced.compareTo(billable) >= 0 && allDelivered ? "invoiced" : "partial";
-        // SO-7: an order closed short on every line before anything left has nothing to deliver or bill: it is done.
-        boolean nothingLeft = dec(s.get("open")).signum() == 0 && invoiced.signum() == 0 && billable.signum() == 0;
-        String status = allDelivered && ("invoiced".equals(invoice) || nothingLeft) ? "done"
-                : delivered.signum() > 0 || invoiced.signum() > 0 ? "in_fulfilment" : str(o.get("status"));
-        Map<String, Object> d = Obj.of("deliveryStatus", delivery, "invoiceStatus", invoice, "status", status);
-        if ("done".equals(status)) {
-            d.put("doneAt", Instant.now());
-            d.put("onHold", false);
+        SalesOutcomeService.Outcome money = outcome.compute(id);
+        Map<String, Object> d = new LinkedHashMap<>();
+        boolean open = OPEN.contains(o.get("status"));
+        String status = str(o.get("status"));
+        if (open) {
+            Map<String, Object> s = db.row("SELECT COALESCE(sum(l.quantity - l.\"qtyCancelled\"), 0) AS open,"
+                    + " COALESCE(sum(l.\"qtyDelivered\"), 0) AS delivered, COALESCE(sum(" + BILLABLE + "), 0) AS billable,"
+                    + " COALESCE(sum(l.\"qtyInvoiced\" - l.\"qtyCredited\"), 0) AS invoiced, bool_and(l.\"qtyDelivered\" >="
+                    + " (l.quantity - l.\"qtyCancelled\") * (1 - l.\"tolerancePct\" / 100)) AS alldelivered, bool_and(("
+                    + BILLABLE + ") = l.\"qtyInvoiced\" - l.\"qtyCredited\") AS balanced FROM \"SalesOrderLine\" l JOIN"
+                    + " \"SalesOrder\" o ON o.id = l.\"orderId\" LEFT JOIN \"Product\" p ON p.id = l.\"productId\""
+                    + " WHERE l.\"orderId\" = ?", id);
+            BigDecimal delivered = dec(s.get("delivered"));
+            BigDecimal billable = dec(s.get("billable"));
+            BigDecimal invoiced = dec(s.get("invoiced"));
+            boolean allDelivered = Boolean.TRUE.equals(s.get("alldelivered"));
+            String delivery = delivered.signum() == 0 && !allDelivered ? "none" : allDelivered ? "full" : "partial";
+            String invoice = invoiced.signum() == 0 ? billable.signum() > 0 ? "to_invoice" : "nothing"
+                    : invoiced.compareTo(billable) >= 0 && allDelivered ? "invoiced" : "partial";
+            long openReturns = db.count("SELECT count(*) FROM \"SalesReturn\" WHERE \"orderId\" = ? AND"
+                    + " \"organizationId\" = ? AND status IN ('requested', 'approved', 'received', 'inspected')",
+                    List.of(id, org()));
+            // dispatched goods are billed on what the customer accepts: a load still awaiting its proof of delivery
+            // keeps the order open (its billable quantity is not known yet)
+            long awaitingPod = db.count("SELECT count(*) FROM \"FleetLoad\" t JOIN \"FleetDeliveryOrder\" d ON d.id ="
+                    + " t.\"deliveryOrderId\" WHERE d.\"organizationId\" = ? AND d.\"sourceType\" = 'sales_order' AND"
+                    + " d.\"sourceId\" = ? AND t.status IN ('dispatched', 'in_transit')", List.of(org(), id));
+            boolean done = allDelivered && Boolean.TRUE.equals(s.get("balanced")) && openReturns == 0 && awaitingPod == 0
+                    && money.advanceHeld().signum() == 0 && (!"cash".equals(o.get("saleType")) || money.settled());
+            d.put("deliveryStatus", delivery);
+            d.put("invoiceStatus", invoice);
+            if (done) {
+                status = "done";
+                d.put("status", status);
+                d.put("doneAt", Instant.now());
+                d.put("onHold", false);
+            }
+            db.patch("SalesOrder", id, d, true);
         }
-        db.patch("SalesOrder", id, d, true);
-        if ("done".equals(status)) {
+        // stored after the status change: a done order with nothing invoiced charged nothing
+        outcome.refresh(id);
+        if ("done".equals(status) && open) {
             publish(DomainEvents.SALES_ORDER_DONE, id, Map.of());
             atp.releaseOrder(id);
         }
+    }
+
+    /**
+     * ADR-S094 §4.5 B per order line (aliases {@code l} line, {@code o} order, {@code p} product): what the line may be
+     * invoiced for in total. Zero-value lines are never invoiced (AD-19: delivery note only); the ordered policy bills
+     * ordered − closed short − returned and credited − written off; the delivered policy bills the billable quantity
+     * (which already excludes those).
+     */
+    static final String BILLABLE = "CASE WHEN l.\"lineTotal\" = 0 THEN 0 WHEN COALESCE(o.\"billingPolicy\","
+            + " p.\"invoicePolicy\", 'delivered') = 'ordered' THEN GREATEST(l.quantity - l.\"qtyCancelled\""
+            + " - l.\"qtyReturnCredited\" - l.\"qtyWrittenOff\", 0) ELSE l.\"qtyBillable\" END";
+
+    /**
+     * ADR-S094 §4.4: keep the sale's open credit on the customer's account (explicit, permission
+     * {@code sales:credit_note:write}, audited). The credit notes stay open for other invoices; the sale is settled.
+     */
+    @Transactional
+    public Map<String, Object> keepCredit(String id, String reason) {
+        Map<String, Object> o = lock(id);
+        if (blank(reason)) {
+            throw ApiException.badRequest("reason should not be empty");
+        }
+        SalesOutcomeService.Outcome c = outcome.compute(id);
+        if (c == null || c.openCredit().signum() <= 0) {
+            throw ApiException.badRequest("This sale has no open credit to keep");
+        }
+        db.patch("SalesOrder", id, Obj.of("creditKept", dec(o.get("creditKept")).add(c.openCredit()), "version",
+                ((Number) o.get("version")).intValue() + 1), true);
+        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("creditKept", JsNumbers.js(c.openCredit()),
+                "reason", reason)));
+        refreshStatus(id);
+        return get(id);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -1251,6 +1851,12 @@ public class SalesOrderService {
                 : sequence.next("sales_order:" + code + ":" + year, "SO-" + code + "-" + year + "-", 5);
     }
 
+    /** ADR-S094 §1: a cash sale is numbered on its branch's cash-sale counter, CSS-&lt;prefix&gt;-&lt;year&gt;-nnnnn. */
+    String nextCashNumber(String branchId, String prefix) {
+        int year = LocalDate.now(BusinessZone.get()).getYear();
+        return sequence.next("css:" + branchId + ":" + year, "CSS-" + prefix + "-" + year + "-", 5);
+    }
+
     private String branchCode(String branchId) {
         if (branchId == null || !"branch".equals(settings.settings().get("numberingScope"))) {
             return null;
@@ -1265,12 +1871,50 @@ public class SalesOrderService {
             return; // scheduled work has no user and is not limited to one
         }
         access.filterDocument(where, params, "o");
-        if (TenantContext.has(Permissions.SALES__ORDER_READ_ALL)) {
+        boolean orderRead = TenantContext.has(Permissions.SALES__ORDER_READ);
+        boolean cashRead = TenantContext.has(Permissions.SALES__CASH_SALE_READ);
+        if (!orderRead && !cashRead) {
+            // a caller holding neither (an event subscriber, a document of another module): the owner rule, as before
+            if (TenantContext.has(Permissions.SALES__ORDER_READ_ALL)) {
+                return;
+            }
+            where.append(" AND (o.\"ownerId\" = ? OR o.\"createdById\" = ? OR o.\"ownerId\" IS NULL)");
+            params.add(user());
+            params.add(user());
             return;
         }
-        where.append(" AND (o.\"ownerId\" = ? OR o.\"createdById\" = ? OR o.\"ownerId\" IS NULL)");
-        params.add(user());
-        params.add(user());
+        // ADR-S094 C3: orders follow the order permissions, cash sales the cash-sale ones
+        StringBuilder cond = new StringBuilder(" AND (");
+        if (orderRead) {
+            cond.append("(o.\"saleType\" = 'order'");
+            if (!TenantContext.has(Permissions.SALES__ORDER_READ_ALL)) {
+                cond.append(" AND (o.\"ownerId\" = ? OR o.\"createdById\" = ? OR o.\"ownerId\" IS NULL)");
+                params.add(user());
+                params.add(user());
+            }
+            cond.append(')');
+        } else {
+            cond.append("false");
+        }
+        cond.append(" OR ");
+        if (cashRead) {
+            cond.append("(o.\"saleType\" = 'cash'");
+            if (!TenantContext.has(Permissions.SALES__CASH_SALE_READ_ALL)) {
+                // the legacy cash-sale rule: a branch's users see its cash sales, else the creator sees their own
+                String branch = access.activeBranch();
+                if (branch != null) {
+                    cond.append(" AND (o.\"branchId\" = ? OR o.\"createdById\" = ?)");
+                    params.add(branch);
+                } else {
+                    cond.append(" AND o.\"createdById\" = ?");
+                }
+                params.add(user());
+            }
+            cond.append(')');
+        } else {
+            cond.append("false");
+        }
+        where.append(cond).append(')');
     }
 
     public Map<String, Object> require(String id) {

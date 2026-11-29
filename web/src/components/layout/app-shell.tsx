@@ -137,7 +137,7 @@ import {
   PackagePlus,
   Siren,
   UsersRound,
-  Telescope, DoorOpen
+  Telescope, DoorOpen, FileUp
 } from 'lucide-react';
 import { PERMISSIONS, REPORT_CATALOG } from '@erp/shared';
 import { useCanViewReport } from '@/features/reports/access-api';
@@ -344,6 +344,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/crm/activities', label: tx('Activities'), icon: CalendarCheck, permission: PERMISSIONS.crm.activityRead },
       { to: '/crm/customers', label: tx('Customers'), icon: Users2, permission: PERMISSIONS.crm.dealRead },
       { to: '/crm/cases', label: tx('Complaints & Requests'), icon: ClipboardCheck, permission: PERMISSIONS.crm.caseRead },
+      { to: '/crm/sales-teams', label: tx('Sales Teams'), icon: UsersRound, permission: PERMISSIONS.crm.configure },
       { to: '/crm/reports', label: tx('CRM Reports'), icon: BarChart3, permission: PERMISSIONS.crm.reportRead, group: 'Reporting' },
       { to: '/crm/pricing', label: tx('Price Rules'), icon: Tags, permission: PERMISSIONS.crm.pricingRead, group: 'Configuration' },
       { to: '/crm/settings', label: tx('CRM Settings'), icon: SettingsIcon, permission: PERMISSIONS.crm.configure, group: 'Configuration' },
@@ -361,7 +362,9 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales/orders', label: tx('Sales Orders'), icon: ShoppingCart, permission: PERMISSIONS.sales.orderRead },
       { to: '/sales/field', label: tx('Field sales'), icon: Smartphone, permission: PERMISSIONS.sales.orderWrite },
       { to: '/sales/offline-review', label: tx('Offline sales review'), icon: ShieldAlert, permission: PERMISSIONS.sales.orderRead },
-      { to: '/sales/cash-sales', label: tx('Branch Cash Sales'), icon: Store, permission: PERMISSIONS.sales.cashSaleRead },
+      // ADR-S094 C6: a cash sale is a Sale; the legacy branch cash sales stay readable (and finish processing) until C8
+      { to: '/sales/cash', label: tx('Cash Sales'), icon: Store, permission: PERMISSIONS.sales.cashSaleRead },
+      { to: '/sales/cash-sales', label: tx('Legacy cash sales'), icon: History, permission: PERMISSIONS.sales.cashSaleRead },
       { to: '/sales/cash-sales/processing', label: tx('Branch Sales Processing'), icon: ClipboardCheck, permission: PERMISSIONS.sales.cashSaleReadAll },
       { to: '/fleet/delivery-orders', label: tx('Deliveries'), icon: Truck, permission: PERMISSIONS.fleetDispatch.read, feature: 'fleet' },
       { to: '/invoices', label: tx('Invoices'), icon: Receipt, permission: PERMISSIONS.invoice.read },
@@ -385,6 +388,8 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales/reports/team', label: tx('Team Performance'), icon: UsersRound, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
       { to: '/sales/reports/profitability', label: tx('Profitability'), icon: BarChart3, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
       { to: '/sales/reports/forecasting', label: tx('Forecasting & Planning'), icon: Telescope, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
+      { to: '/sales/reports/reconciliation', label: tx('Ledger Reconciliation'), icon: Scale, permission: PERMISSIONS.report.accounting, group: 'Reporting' },
+      { to: '/sales/unbilled-accruals', label: tx('Unbilled Revenue Accruals'), icon: CalendarClock, permission: PERMISSIONS.report.accounting, group: 'Reporting' },
       { to: '/sales/analytics', label: tx('Sales Analytics'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
       { to: '/sales/commissions', label: tx('Commissions & Targets'), icon: BadgePercent, permission: PERMISSIONS.sales.commissionRead, group: 'Reporting' },
       { to: '/sales/presentation', label: tx('Generate Presentation'), icon: Presentation, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
@@ -508,9 +513,11 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/inventory/ledger', label: tx('Stock Ledger'), icon: ScrollText, permission: 'inventory:read', group: 'Reporting' },
       { to: '/inventory/offline-discrepancies', label: tx('Offline stock discrepancies'), icon: ListChecks, permission: PERMISSIONS.inventory.read, group: 'Reporting' },
       { to: '/inventory/cost-explanation', label: tx('Why this cost?'), icon: PackageSearch, permission: PERMISSIONS.inventoryValuation.read, group: 'Reporting' },
+      { to: '/inventory/integrity', label: tx('Integrity & Reconciliation'), icon: ShieldCheck, permission: PERMISSIONS.inventoryValuation.read, group: 'Reporting' },
       { to: '/inventory/reports', label: tx('Inventory Reports'), icon: BarChart3, permission: 'inventory:read', reportId: 'inventory.reports', group: 'Reporting' },
       { to: '/inventory/locations', label: tx('Locations'), icon: MapPin, permission: PERMISSIONS.inventoryLocation.read, group: 'Configuration' },
       { to: '/inventory/cost-policies', label: tx('Costing Policy'), icon: Calculator, permission: PERMISSIONS.costingPolicy.read, group: 'Configuration' },
+      { to: '/inventory/opening-stock', label: tx('Opening stock import'), icon: FileUp, permission: PERMISSIONS.inventoryValuation.read, group: 'Configuration' },
     ],
   },
   // ── Finance ──

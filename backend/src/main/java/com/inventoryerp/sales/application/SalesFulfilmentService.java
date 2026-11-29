@@ -73,8 +73,11 @@ public class SalesFulfilmentService {
      */
     @Transactional
     public List<Map<String, Object>> rebuild(String orderId) {
-        Map<String, Object> o = db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ?", orderId,
-                org());
+        // Lock order (IPR LK-3, ADR-S094 C2b): the sales order first, then its lines (order → delivery order → trip →
+        // order lines, as every sales route takes them). A rebuild also runs as a fleet event reaction; this keeps it and
+        // a sales delivery route on the same order from deadlocking, and its status refresh needs the sale anyway.
+        Map<String, Object> o = db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE",
+                orderId, org());
         if (o == null) {
             throw ApiException.notFound("Sales order not found");
         }
@@ -98,16 +101,22 @@ public class SalesFulfilmentService {
             String basis = l.get("billingBasis") == null ? "accepted" : str(l.get("billingBasis"));
             // Phase A A4: accepted / weighed bill what the customer accepted at the POD (pending disputes never count);
             // the ordered basis keeps ordered-quantity billing as before A4 (owner decision 2026-11-16).
-            BigDecimal auto = switch (basis) {
+            BigDecimal physical = switch (basis) {
                 case "ordered" -> dispatched.min(dec(l.get("quantity")).subtract(dec(l.get("qtyCancelled"))));
                 default -> absorbExcess ? accepted.min(dec(l.get("quantity")).subtract(dec(l.get("qtyCancelled")))
                         .max(BigDecimal.ZERO)) : accepted;
             };
+            // ADR-S094 §4.5 B: goods returned and credited, and quantities written off, are no longer billable; a
+            // zero-value line is never invoiced (AD-19: delivery note only).
+            BigDecimal auto = dec(l.get("lineTotal")).signum() == 0 ? BigDecimal.ZERO
+                    : physical.subtract(dec(l.get("qtyReturnCredited"))).subtract(dec(l.get("qtyWrittenOff")))
+                            .max(BigDecimal.ZERO);
             Map<String, Object> last = db.row("SELECT basis, quantity FROM \"SalesFulfilmentDecision\" WHERE"
                     + " \"orderLineId\" = ? ORDER BY \"createdAt\" DESC LIMIT 1", lineId);
-            BigDecimal billable = last != null && "manual".equals(last.get("basis")) ? dec(last.get("quantity")) : auto;
+            boolean manual = last != null && "manual".equals(last.get("basis"));
+            BigDecimal billable = manual ? dec(last.get("quantity")) : auto;
             BigDecimal previous = dec(l.get("qtyBillable"));
-            if (billable.compareTo(previous) != 0 && !(last != null && "manual".equals(last.get("basis")))) {
+            if (billable.compareTo(previous) != 0 && !manual) {
                 decide(orderId, lineId, basis, billable, previous, "Recomputed from fleet deliveries");
             }
             boolean diff = loaded.compareTo(dec(l.get("qtyLoaded"))) != 0
@@ -124,6 +133,10 @@ public class SalesFulfilmentService {
             }
         }
         if (!changed.isEmpty()) {
+            // ADR-S094 C2b: a fleet change that reached sales by its event only (no source hook) moves the deferral
+            if (deferrals != null) {
+                deferrals.resync(orderId, "fulfilment");
+            }
             orders.refreshStatus(orderId);
             atp.followOrder(orderId);
         }
@@ -151,6 +164,34 @@ public class SalesFulfilmentService {
             out.put(str(r.get("line")), r);
         }
         return out;
+    }
+
+    /**
+     * ADR-S094 §4.5: goods returned and credited (R) or written off (W) on a line leave its billable quantity by
+     * {@code less}, recorded with {@code reason} on the basis the line follows now — a manual decision stays manual, so
+     * it keeps applying; otherwise the next rebuild computes the same figure (physical − R − W). Zero-value lines stay 0.
+     */
+    @Transactional
+    public void lessBillable(String orderId, String lineId, BigDecimal less, String reason) {
+        Map<String, Object> l = db.row("SELECT l.\"qtyBillable\", l.\"lineTotal\", p.\"billingBasis\" FROM \"SalesOrderLine\" l"
+                + " LEFT JOIN \"Product\" p ON p.id = l.\"productId\" WHERE l.id = ? AND l.\"orderId\" = ? AND"
+                + " l.\"organizationId\" = ? FOR UPDATE OF l", lineId, orderId, org());
+        if (l == null || less.signum() <= 0) {
+            return;
+        }
+        BigDecimal before = dec(l.get("qtyBillable"));
+        BigDecimal after = dec(l.get("lineTotal")).signum() == 0 ? BigDecimal.ZERO
+                : before.subtract(less).max(BigDecimal.ZERO);
+        if (after.compareTo(before) == 0) {
+            return;
+        }
+        Map<String, Object> last = db.row("SELECT basis FROM \"SalesFulfilmentDecision\" WHERE \"orderLineId\" = ? ORDER"
+                + " BY \"createdAt\" DESC LIMIT 1", lineId);
+        String basis = last != null && "manual".equals(last.get("basis")) ? "manual"
+                : l.get("billingBasis") == null ? "accepted" : str(l.get("billingBasis"));
+        decide(orderId, lineId, basis, after, before, reason);
+        db.update("UPDATE \"SalesOrderLine\" SET \"qtyBillable\" = ? WHERE id = ? AND \"organizationId\" = ?", after,
+                lineId, org());
     }
 
     private void decide(String orderId, String lineId, String basis, BigDecimal qty, BigDecimal previous, String reason) {
@@ -200,8 +241,9 @@ public class SalesFulfilmentService {
         List<Map<String, Object>> lines = new ArrayList<>();
         for (Map<String, Object> l : db.rows("SELECT l.id, l.description, l.quantity, l.\"qtyCancelled\", l.\"qtyLoaded\","
                 + " l.\"qtyDispatched\", l.\"qtyReceived\", l.\"qtyAccepted\", l.\"qtyBillable\", l.\"qtyInvoiced\","
-                + " l.\"qtyCredited\", p.\"billingBasis\" FROM \"SalesOrderLine\" l LEFT JOIN \"Product\" p ON p.id ="
-                + " l.\"productId\" WHERE l.\"orderId\" = ? ORDER BY l.\"sortOrder\"", orderId)) {
+                + " l.\"qtyCredited\", l.\"qtyReturned\", l.\"qtyReturnCredited\", l.\"qtyWrittenOff\", p.\"billingBasis\""
+                + " FROM \"SalesOrderLine\" l LEFT JOIN \"Product\" p ON p.id = l.\"productId\" WHERE l.\"orderId\" = ? ORDER BY"
+                + " l.\"sortOrder\"", orderId)) {
             l.put("decisions", db.rows("SELECT basis, quantity, \"previousQty\", reason, \"decidedById\", \"createdAt\" FROM"
                     + " \"SalesFulfilmentDecision\" WHERE \"orderLineId\" = ? ORDER BY \"createdAt\" DESC", l.get("id")));
             lines.add(l);
@@ -241,7 +283,7 @@ public class SalesFulfilmentService {
         List<Map<String, Object>> drift = new ArrayList<>();
         List<Map<String, Object>> open = db.rows("SELECT DISTINCT o.id FROM \"SalesOrder\" o JOIN \"FleetDeliveryOrder\" d"
                 + " ON d.\"sourceType\" = 'sales_order' AND d.\"sourceId\" = o.id WHERE o.\"organizationId\" = ? AND"
-                + " o.status IN ('confirmed', 'in_fulfilment')", org());
+                + " o.status IN ('confirmed')", org());
         // Sales readiness R5 (SO-5): each order is rebuilt in its own transaction (locks held per order, one failure
         // recorded instead of rolling back the whole organisation).
         for (Map<String, Object> o : open) {
@@ -262,6 +304,13 @@ public class SalesFulfilmentService {
     }
 
     private org.springframework.transaction.support.TransactionTemplate perOrder;
+
+    private SalesRevenueDeferralService deferrals;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDeferrals(SalesRevenueDeferralService deferrals) {
+        this.deferrals = deferrals;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setTransactions(org.springframework.transaction.PlatformTransactionManager txm) {

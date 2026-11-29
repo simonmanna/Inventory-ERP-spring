@@ -6,6 +6,14 @@ Design: [ADR-S011](../adr/ADR-S011-sales-o2c.md). Postings: [`sales-postings.md`
 Status: **design (Step 0)**. Nothing below is built yet. This is a non-Nest extension: no parity routes are added;
 existing parity routes keep their contract (see "Backward compatibility").
 
+> **ADR-S094 (approved 2026-11-28, built in stages C0–C7b).** [ADR-S094](../adr/ADR-S094-centralized-sales.md) makes
+> `SalesOrder` the one central Sale document (`saleType` `order` | `cash`), with invoices created from the Sale. It
+> separates approval from the commercial status (explicit submit for approval) and defines completion and
+> financial-outcome rules. Each shipped stage is listed under Deviations below.
+> **Known defect D-VAT-1** (ADR-S094 §3.5): with `depositTaxPoint = receipt`, the final invoice after a taxed
+> down-payment invoice charges VAT on the advance again and leaves a receivable equal to that VAT. The fix (stage C1b)
+> waits for accountant decisions AD-14, AD-15 and AD-17 ([`sales-postings.md`](sales-postings.md) §5a).
+
 ## 1. Scope and ownership
 
 Sales owns commercial commitments and orchestrates the rest of order-to-cash.
@@ -303,6 +311,180 @@ branch scope.
 
 ## Deviations
 
+- **Sale status and approval are separate dimensions** (ADR-S094 C1, V732; OD-7 and OD-8 approved 2026-11-28).
+  - `status` is `draft | confirmed | done | cancelled`. The former `pending_approval` is a `draft` with
+    `approvalStatus = pending`; `in_fulfilment` is `confirmed`, with progress in `deliveryStatus` / `invoiceStatus`.
+    Responses carry the old value as `stage` for one release, and list and report filters on the old values still
+    match.
+  - `confirm` no longer sends an order to approval. It refuses with "This sale needs approval: submit it for approval
+    first" until `POST /sales/orders/:id/submit-approval` is approved; `withdraw-approval` takes a submission back.
+  - An approval is bound to the order's commercial content and reasons (ADR-S094 §4.2). The approver cannot be the
+    creator, the submitter or the last editor of that content; `allowSelfApproval` (default off) lets `sales:configure`
+    holders do it, audited. `confirmOnApproval` (default on) keeps the old approve-then-confirm behaviour for orders.
+- **Returns, credits and the outcome of a sale** (ADR-S094 C2, V733; AD-9, AD-19 and AD-20 approved 2026-11-28).
+  - The order carries its financial outcome: `paymentStatus` (no_charge, not_invoiced, unpaid, partially_paid, paid,
+    credit_balance, refunded, credited, written_off), `creditStatus`, `settlementStatus` and the amounts invoiced,
+    credited, written off, received, refunded, kept as credit, outstanding and advance held. The list filters on
+    `paymentStatus` and `settlementStatus`.
+  - `POST /sales/orders/:id/keep-credit` (`sales:credit_note:write`, `{reason}`, audited) keeps the sale's open credit
+    on the customer's account, so the sale is settled.
+  - An order is done only when no load awaits its proof of delivery, no return is open and no advance is held. An
+    `ordered`-policy order invoiced at confirm turns done at the POD, not at dispatch. A zero-value line is never
+    invoiced (delivery note only).
+  - A return line names the delivery it comes back from (`loadLineId`; the only one by default) and comes back at that
+    delivery's cost, lot and serials. `GET /sales/returns/returnable?orderId=` lists what can come back per delivery.
+    Serial-tracked goods are received by serial. Inspection records the condition; damaged or defective goods cannot
+    be restocked. A refund defaults to the tender of the original receipt.
+  - A claim without goods (write-off) needs `sales:return:write_off` and an approver other than the requester.
+  - `POST /sales/credit-notes` refuses type `return` against a sale invoice: returned goods go through a sales return.
+- **The branch cash sale is a Sale of type `cash`** (ADR-S094 C3a, V735; AD-1, AD-5, AD-6, AD-7, AD-8, OD-1, OD-6,
+  OD-8 and OD-9 approved 2026-11-28). The flow is in ADR-S094 §5, under "As built (C3a)".
+  - `POST /sales/orders` with `saleType: cash` drafts at the branch's profile. Tenders go through
+    `POST /sales/orders/:id/payments` (verify, delete). `POST /sales/orders/:id/confirm` with `{handover}` runs the
+    whole sale in one transaction: counter pickup, invoice, one receipt per tender, fiscal outbox. The sale ends
+    `done`.
+  - Each generic order route accepts the order permission or the cash-sale one; the sale's type decides (403
+    otherwise). A user without `sales:cash_sale:read` does not see cash sales, and one without `sales:order:read`
+    does not see orders.
+  - New routes, not in Nest:
+    - `/sales/orders/:id/payments`, `/payments/:paymentId`, `/payments/:paymentId/verify`;
+    - `/sales/orders/:id/events`, `/fiscal`, `/fiscal/retry`;
+    - `/sales/orders/payment-modes`.
+  - Postings: P4 + P8 + P11 only, with no 1215 / 2216 / deposit entries.
+  - The invoice is posted as a system step: the confirm runs that one workflow call with `invoice:post` added to the
+    caller's own context.
+  - Limitations:
+    - The prepaid credit decision is `pass` with a prepaid reason.
+    - The weighbridge rule still applies at the counter.
+    - The sale date is the day of the confirm.
+    - Receipts carry no cash session.
+    - Mobile money is verified by hand.
+    - Negative stock follows the inventory policy.
+    - Order-type invoices and credit notes are fiscalised from C4b (built, V738; see the C4b item below).
+    - The cash Reverse: see the next item (C3b).
+    - The legacy `/sales/cash-sales` flow is unchanged until it is retired.
+- **A cash sale is reversed in two phases** (ADR-S094 C3b, V736; owner instruction 2026-11-28). The flow is in ADR-S094
+  §7.4, under "As built (C3b)".
+  - `POST /sales/orders/:id/reverse` (new): `sales:cash_sale:void`, an Idempotency-Key, `{reason, settlement, lines,
+    ...}`.
+  - It takes every line back in full, credits the invoice and pays each tender back, or keeps the money as customer
+    credit. The sale ends `cancelled` with `reversedAt`; its outcome amounts are kept.
+  - Order of the steps:
+    1. credit-note approval, if required (409 until approved);
+    2. the fiscal cancel (409 until cancelled);
+    3. one transaction for the return, the credit note, the settlement and the cancel.
+  - The detail shows the `reverse` action and `reversalStage`.
+  - `POST /sales/orders/:id/fiscal/:fiscalId/resolve` (new, `sales:cash_sale:review`) settles by hand a fiscal
+    operation in `review` or `unknown`.
+  - Fiscal outbox:
+    - the provider is called outside any transaction;
+    - an unknown outcome is looked up before anything is sent again;
+    - a resend keeps its request reference;
+    - a provider without lookup or deduplication goes to `review`;
+    - an operation stuck for 30 minutes raises one alert.
+  - Limits:
+    - Full reversal only, while the sale has no returns or credit notes; partial returns use the return flow.
+    - The refund goes back over the original tenders and must equal what was paid.
+    - The approval is asked for before the fiscal cancel, on a prepared draft credit note.
+    - No new event: `sales.order.cancelled` carries `reversed: true`.
+    - The reversal's fiscal counterpart is the cancel of the sale's fiscal document.
+    - New `FiscalDocument` statuses `sent` and `review`.
+    - "Fiscal pending" on printed invoices comes in C6.
+- **Every customer document names its source** (ADR-S094 C4, V737; AD-13 and OD-3, owner instruction 2026-11-28).
+  Details in ADR-S094 §8, under "As built (C4)".
+  - Sales creates its documents with a typed `SourceRef`, stored in `Document.sourceKind`:
+    - sale invoices: `sale`, `sale_down_payment` or `sale_milestone`;
+    - proformas: `sale` (from an order) or `quotation`;
+    - sales credit notes (returns, credit flow, disputes, rebates, the cash Reverse): `credit`;
+    - the dunning fee: `collections_fee`; legacy cash-sale invoices: `cash_sale`.
+  - A database check requires a kind on every sales invoice and credit note.
+  - `sourceType` / `sourceId` keep their values and no response changes.
+- **Cash sales are recorded on the Sale screens** (ADR-S094 C6, no migration; owner instruction 2026-11-28). Details in
+  ADR-S094 §13, under "As built (C6)".
+  - Sales → Cash Sales (`/sales/cash`) lists cash Sales; `/sales/cash/new` drafts one; the detail is
+    `/sales/orders/:id`. `/sales/orders` and `/sales/orders/:id` accept `sales:order:read` or `sales:cash_sale:read`,
+    and the list shows each reader only the types they may read.
+  - The cash screen has tender lines, the handover block with serial numbers, the fiscal operations, the Reverse wizard
+    and the timeline. Sale lines now carry `serialTracking`.
+  - The sale list search also matches a cash sale's buyer name (`customerName`).
+  - The web no longer creates legacy cash sales. A legacy draft can only be discarded; a confirmed legacy sale still
+    finishes its head-office processing. The legacy routes are unchanged until C8.
+  - Limits: no browser end-to-end test; printed invoices do not show "fiscal pending"; the Branch Cash Sales report
+    read legacy sales only until C7.
+- **Every invoice of a Sale is registered with the fiscal authority** (ADR-S094 C4b, V738; AD-5, owner instruction
+  2026-11-28). Details in ADR-S094 §5.5, under "As built (C4b)".
+  - A posted invoice of an order-type Sale queues a fiscal `issue` in its posting transaction. A posted credit note on
+    a registered sale invoice queues a `credit_note`, sent once the invoice is registered, with its fiscal number.
+  - The provider is the sale's branch profile, else `none` (completed at once). A cash Sale keeps its one sale-level
+    document (C3a); its Reverse credit note is not registered (C3b).
+  - A registered invoice is credited, not cancelled. Cancel is refused while the registration is open (409) and once
+    an outside authority registered it (400).
+  - The fiscal routes of a sale follow its type: `sales:order:read` (view, retry) and `sales:invoice:create`
+    (reconcile) for an order; the cash-sale permissions for a cash sale.
+  - Limits:
+    - Invoices that do not come from a Sale are not fiscalised.
+    - A rejected registration is final (no re-issue).
+    - A credit note that names no invoice, or credits an unregistered invoice, is not fiscalised.
+    - The EFRIS adapter is still to be written.
+- **Sales reports are central, with POS and a ledger reconciliation** (ADR-S094 C7, V739; owner instruction
+  2026-11-28). Details in ADR-S094 §9.4.
+  - Every billed sale has a channel (12 keys, from the document's source kind). A credit note takes the channel of
+    the invoice it credits. The old filter keys `sales_order` and `branch_cash` still filter.
+  - POS sales and refunds are part of the report center's sales.
+  - Amounts in the functional currency use each document's carrying rate (the rate its journal posted at). Before
+    C7, a foreign-currency document created through the API without a rate was reported at rate 1.
+  - Branch Cash Sales covers cash Sales and legacy submissions together.
+  - New category "Ledger Reconciliation" (`report:accounting`): R5a–R5g per document, the billing-to-revenue bridge,
+    and the documents that differ.
+  - New views `reporting.sales_orders`, `reporting.sales_register` and `bi.sales_orders`; `channel` and
+    `functionalSubtotal` added to `bi.sales_lines`; BI datasets `sales-orders` and `sales-register`.
+- **Revenue of goods delivered but not invoiced is accrued at a period end** (ADR-S094 C7b, V740; AD-3 = period-end
+  accrual, owner instruction 2026-11-28). Details in ADR-S094 §3.8.
+  - New routes `GET /sales/unbilled-accruals`, `GET /sales/unbilled-accruals/preview?periodEnd=`,
+    `GET /sales/unbilled-accruals/:id` (`report:accounting`), `POST /sales/unbilled-accruals`
+    (`journal_entry:post`) and `POST /sales/unbilled-accruals/:id/cancel` (`journal_entry:reverse`). Both commands
+    need an Idempotency-Key.
+  - Per sale line, A = max(D − R − W − N, 0) as of the end of the period-end day, valued at the net unit price and
+    the sale's rate. Dr `unbilled_receivable` / Cr the invoice's revenue account, no VAT, dated the period end; the
+    mirror entry is dated the next day. One posted accrual per organization and day; cancelling reverses both.
+  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice.
+    Refused while the revenue policy is `at_ownership_transfer` (cannot be switched on today).
+  - No automatic month-end job: the accountant posts it from Sales → Reporting → Unbilled Revenue Accruals.
+- **Revenue invoiced before the goods leave is deferred** (ADR-S094 C2b, V734; AD-2 = contract liability, AD-16 =
+  release at dispatch, approved 2026-11-28).
+  - A posted invoice that bills more than has been dispatched moves the revenue of the difference to the contract
+    liability (`unearned_revenue`): Dr revenue / Cr contract liability, source `sales_revenue_deferral`. Dispatch
+    releases it (source `sales_revenue_release`). A POD with goods brought back, or a returned load, holds it again. A
+    cancelled invoice drops it.
+  - Each invoice line keeps its own functional amount per unit, so the liability is never revalued.
+  - The sale detail shows `qtyDeferred` / `amountDeferred` per line and `revenueDeferred` on the sale.
+  - `POST /sales/orders/:id/lines/:lineId/credit-undelivered` (new): needs `sales:order:close_short` +
+    `sales:credit_note:write`, `{reason}`, and an Idempotency-Key. It posts quantity credit notes for what was invoiced
+    but not delivered, then closes the line short.
+  - `close-short` is refused while a line has invoiced goods not delivered.
+  - Limitation: a value credit note on goods still deferred reduces revenue at once and leaves the deferral as it is.
+    Revenue and the liability are right again once the goods leave.
+- **Taxed down payments are deducted on the final invoice** (ADR-S094 C1b, V731, fixes D-VAT-1; AD-14 pro-rata, AD-15,
+  AD-17). With `depositTaxPoint = receipt` a regular invoice of `POST /sales/orders/:id/invoices` carries one negative
+  deduction line per posted taxed down payment and consumes its deposit when posted. A regular invoice is refused while
+  a taxed down-payment invoice of the order is still a draft. See `sales-postings.md` §5a and the
+  [invoicing deviation](invoicing.md#deviations).
+- **IPR Phase 1a (2026-11-27; owner sign-off required).**
+  - **F2: restock only what left stock.** A return line with no recorded stock issue (for example an order-policy
+    line invoiced but never delivered) is a financial credit only. Receive and inspect move no stock. A line with an
+    issue is capped by what that issue still has out, net of every return already linked to it (credit-note restocks
+    included), less what returns not yet received have claimed. Over the cap, `POST /sales/returns` answers 400 with
+    the existing "more than returnable" refusal. Before, a return restocked goods that never left, at the current
+    cost.
+  - **M-27.** `POST /sales/orders/:id/reserve` runs in one transaction. It locks the sales order first, then each
+    line's cell, so two concurrent reserves cannot both take the same free stock.
+  - **LK-3.** The fulfilment rebuild, `recomputeInvoiced` and return receive/close lock the `SalesOrder` row before
+    its `SalesOrderLine` rows, the order every other sales path uses.
+  - **F5.** A cash-sale confirm, an invoice auto-issue or collection, and a fleet delivery that is not the sales
+    order's own are refused when they would take stock reserved for sales orders ("Only X of P is free in L; Y is
+    reserved for sales orders. Release or deliver those reservations first."). POS, stock documents, transfers,
+    production and quarry issues are not covered (see the IPR 1a evidence file).
+
 - **R6 accounting policy settings (2026-11-26, V683, owner-approved 2026-11-27).** New `SalesSettings` keys, each defaulting to
   the shipped behaviour: `showroomTaxPoint` (`at_confirm` | `at_invoice`), `overOrderExcess` (`bill` | `absorb`),
   `rebateTaxId` (tax or null). `depositTaxPoint = receipt` now also refuses a plain advance on a taxed order at
@@ -357,12 +539,25 @@ approve):
   promised date. **SO-13** The order list total is in base currency (`total`) with a `byCurrency` breakdown; credit
   checks convert foreign-currency orders to base.
 - **INV-12** Dunning works per customer and currency, net of open credit notes and unallocated receipts; fees and holds
-  apply once per customer per run; emails go after commit (`DunningEntry.currencyCode`, V679).
+  apply once per customer per run; emails go after commit (`DunningEntry.currencyCode`, V679). A document without a
+  currency counts as the organisation's base currency, and every entry stores the code (2026-11-27: a base-currency
+  entry stored as NULL read as a pre-V679 all-currency reminder and suppressed the same run's other currencies).
 - **X-7** `GET /sales/deliveries` pages on the server (`limit`, default 500, max 1000; `offset`; `search`) and returns
   the filter's total in `X-Total-Count`; reconciliation is scoped to open orders and orders done in the last 90 days
   unless `orderId` or `all=true` is given (`limit`/`offset` too). The backorder report shows at most 1000 lines and the
   backorder job takes 500 orders per run. Index V682.
 - **X-6** Reads and writes by id in sales, invoicing and fleet services also filter by the organisation.
+
+
+### IPR review 1 (2026-11-27, awaiting owner approval)
+
+- **Returns of goods not issued by fleet (review 2, N2).** Receiving a sales return finds the order line's stock issue
+  on every path: its fleet load lines (also a delivery of the line's invoice), a legacy load line without its code
+  (the trip's `fleet_trip` issue rows of the product), and the line's invoice issue (`sales_invoice` rows of the linked
+  invoice line). The goods come back against those rows, never more than they still have out. When none exists, the
+  line restocks nothing and an open `InventoryException` of kind `sales_return_unmatched` (payload `returnId`,
+  `orderLineId`, `receivedQty`) asks staff to check and restock by hand. Like other open stock exceptions it holds a
+  period close until resolved.
 
 ## Central pricing engine (ADR-S022)
 

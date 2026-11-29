@@ -93,6 +93,14 @@ public class InvoiceService {
         this.postGuards = postGuards;
     }
 
+    /** ADR-S094 C1b: resolved lazily (the deposit service depends on payments, which depend on invoices). */
+    private org.springframework.beans.factory.ObjectProvider<CustomerDepositService> deposits;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDeposits(org.springframework.beans.factory.ObjectProvider<CustomerDepositService> deposits) {
+        this.deposits = deposits;
+    }
+
     /** The PLM lifecycle policy (ADR-S086 §6), when the PLM application is part of the build. */
     private org.springframework.beans.factory.ObjectProvider<ProductLifecycleGuard> lifecycleGuard;
 
@@ -412,10 +420,10 @@ public class InvoiceService {
      * products.
      */
     @Transactional
-    public Map<String, Object> create(InvoiceInput dto) {
+    public Map<String, Object> create(InvoiceInput dto, SourceRef source) {
         builder.assertVariants(dto.lines(), false, false);
         requireSellable(dto.lines(), null);
-        return createDraft(dto);
+        return createDraft(dto, source);
     }
 
     /**
@@ -442,16 +450,16 @@ public class InvoiceService {
      * archived since then is kept, as on the source document (Phase I2, D2).
      */
     @Transactional
-    public Map<String, Object> createCopied(InvoiceInput dto) {
+    public Map<String, Object> createCopied(InvoiceInput dto, SourceRef source) {
         builder.assertVariants(dto.lines(), false, true);
-        return createDraft(dto);
+        return createDraft(dto, source);
     }
 
-    private Map<String, Object> createDraft(InvoiceInput dto) {
+    private Map<String, Object> createDraft(InvoiceInput dto, SourceRef source) {
         Term term = resolveTerm(dto.paymentTermId(), dto.dueDate(), dto.issueDate());
         Names names = resolveNames(dto.fiscalPositionId(), dto.invoicingJournalId(), dto.salespersonId());
         String branchId = scopes.documentBranch(null);
-        Map<String, Object> doc = builder.createDocument("sales_invoice", header(dto, term, names, branchId),
+        Map<String, Object> doc = builder.createDocument("sales_invoice", source, header(dto, term, names, branchId),
                 priced(dto, branchId));
         publish("invoice.created", doc);
         return doc;
@@ -468,7 +476,8 @@ public class InvoiceService {
             String cashSaleNumber, String accrualEntryId) {
         Term term = resolveTerm(dto.paymentTermId(), dto.dueDate(), dto.issueDate());
         Names names = resolveNames(dto.fiscalPositionId(), dto.invoicingJournalId(), dto.salespersonId());
-        Map<String, Object> doc = builder.createDocument("sales_invoice", header(dto, term, names, branchId), dto.lines());
+        Map<String, Object> doc = builder.createDocument("sales_invoice", new SourceRef.CashSale(cashSaleId),
+                header(dto, term, names, branchId), dto.lines());
         String id = (String) doc.get("id");
         jdbc.sql("UPDATE \"Document\" SET \"sourceType\" = 'cash_sale', \"sourceId\" = ?, data = COALESCE(data,"
                         + " '{}'::jsonb) || jsonb_build_object('stockIssuedBy', ?::text, 'revenueAccruedBy', ?::text),"
@@ -685,16 +694,19 @@ public class InvoiceService {
         // Sales readiness R1: every draft with a commercial source is rechecked against it, goods or not.
         boolean sourced = jdbc.sql("SELECT \"sourceType\" IS NOT NULL FROM \"Document\" WHERE id = ? AND"
                 + " \"organizationId\" = ?").params(id, org()).query(Boolean.class).optional().orElse(false);
-        if ((delivered || sourced) && "draft".equals(String.valueOf(doc.get("status")))) {
-            if (postGuards != null) {
-                postGuards.orderedStream().forEach(g -> g.beforePost(id));
-            }
+        boolean guarded = (delivered || sourced) && "draft".equals(String.valueOf(doc.get("status")));
+        if (guarded && postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.beforePost(id));
         }
         if ("draft".equals(String.valueOf(doc.get("status")))) {
             // Sales readiness INV-11: the legal number is taken now, in this transaction (gap-free).
             doc.put("documentNumber", builder.numberAtPost(id));
         }
         workflow.transition("invoice", id, "post", null, doc);
+        if (guarded && postGuards != null) {
+            // ADR-S094 C1b: what the post settles (a deposit a deduction consumes) is booked in the same transaction.
+            postGuards.orderedStream().forEach(g -> g.afterPost(id));
+        }
         snapshots.record("invoice", id);
         publish("invoice.posted", doc);
         return withLinesAndPartner(id);
@@ -763,6 +775,41 @@ public class InvoiceService {
                 .params(deliveryReference, deliveryReference, id, org()).update();
         if (n == 0) {
             throw ApiException.badRequest("Only a draft sales invoice can hand its stock issue to a delivery");
+        }
+    }
+
+    /**
+     * IPR F1 (owner decision D4): the delivery order {@code deliveryReference} that carried a sales invoice's goods
+     * (draft or posted) was cancelled or closed short with goods still undelivered. Its mark is replaced by
+     * {@code data.stockAwaitingDelivery} (the released delivery order's code): posting skips the automatic issue as
+     * before, and the rest leaves stock through a new delivery order (stock mode dispatch) or a collection
+     * ({@code POST /invoices/:id/issue-undelivered}). Only the mark that names this delivery order is released.
+     *
+     * @return whether the invoice was marked by that delivery order
+     */
+    @Transactional
+    public boolean releaseStockToAwaitingDelivery(String id, String deliveryReference) {
+        return jdbc.sql("UPDATE \"Document\" SET data = (COALESCE(data, '{}'::jsonb) - 'stockIssuedBy') ||"
+                        + " jsonb_build_object('" + InvoiceGoodsService.AWAITING + "', ?::text), \"updatedAt\" = " + NOW
+                        + " WHERE id = ? AND \"organizationId\" = ? AND \"documentType\" = 'sales_invoice' AND status::text"
+                        + " IN ('draft', 'posted', 'paid') AND data->>'stockIssuedBy' = ?")
+                .params(deliveryReference, id, org(), deliveryReference).update() > 0;
+    }
+
+    /**
+     * IPR F1: a new delivery order ({@code deliveryReference}) takes over the stock issue of a sales invoice awaiting
+     * delivery, draft or posted: it issues the rest at dispatch. Refused when the invoice is not awaiting delivery.
+     */
+    @Transactional
+    public void assignStockToDelivery(String id, String deliveryReference) {
+        int n = jdbc.sql("UPDATE \"Document\" SET data = (COALESCE(data, '{}'::jsonb) - '" + InvoiceGoodsService.AWAITING
+                        + "') || jsonb_build_object('stockIssuedBy', ?::text), \"updatedAt\" = " + NOW + " WHERE id = ? AND"
+                        + " \"organizationId\" = ? AND \"documentType\" = 'sales_invoice' AND status::text IN ('draft',"
+                        + " 'posted', 'paid') AND data->>'" + InvoiceGoodsService.AWAITING + "' IS NOT NULL")
+                .params(deliveryReference, id, org()).update();
+        if (n == 0) {
+            throw ApiException.badRequest("Only an invoice awaiting delivery can hand its remaining goods to a new"
+                    + " delivery order");
         }
     }
 
@@ -850,7 +897,12 @@ public class InvoiceService {
                 .query().listOfRows();
         assertNothingSettled(id, (String) doc.get("documentNumber"));
         voidDownPaymentDeposit(id, (String) doc.get("documentNumber"), reason);
+        // ADR-S094 C1b: the down payments this invoice deducted become available again.
+        deposits.getObject().releaseConsumption(id);
         workflow.transition("invoice", id, "cancel", Obj.of("reason", reason), doc);
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.afterCancel(id));
+        }
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("sales_invoice",
                 id, (String) doc.get("documentNumber"), (String) doc.get("partnerId"), reason, "Document",
                 List.of("invoice"), List.of(), List.of()));

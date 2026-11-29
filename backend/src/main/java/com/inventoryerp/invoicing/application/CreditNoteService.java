@@ -189,9 +189,12 @@ public class CreditNoteService {
         }
     }
 
-    /** Create a draft credit note. */
+    /**
+     * Create a draft credit note owned by {@code source} (ADR-S094 §8.2): {@link SourceRef.CreditFor} for a module
+     * credit or one that names its invoice, {@link SourceRef.Manual} for a standalone one.
+     */
     @Transactional
-    public Map<String, Object> create(CreditNoteInput dto) {
+    public Map<String, Object> create(CreditNoteInput dto, SourceRef source) {
         builder.assertVariants(dto.lines(), false, true);
         assertVariantResolvable(dto.reversedDocumentId(), dto.lines());
         List<LineInput> lines = withInvoiceUnits(dto.reversedDocumentId(), dto.lines());
@@ -213,7 +216,8 @@ public class CreditNoteService {
         boolean inherit = reversed != null && dto.currencyId() == null;
         String currencyId = inherit ? (String) reversed.get("currencyId") : dto.currencyId();
         BigDecimal rate = inherit ? Money.dec(reversed.get("exchangeRate")) : null;
-        return builder.createDocument("credit_note", new HeaderInput(dto.partnerId(), dto.issueDate(), null, null, null,
+        return builder.createDocument("credit_note", source, new HeaderInput(dto.partnerId(), dto.issueDate(), null,
+                null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, currencyId, rate,
                 dto.reference(), dto.notes(), dto.reversedDocumentId(), null, null), lines);
     }
@@ -254,36 +258,26 @@ public class CreditNoteService {
     }
 
     /**
-     * R1 (P1-2, owner-approved 2026-11-23): where the credited invoice's goods left stock. An invoice that issued its
-     * own stock → its {@code sales_invoice} rows; an invoice whose stock a cash sale issued ({@code stockIssuedBy},
-     * source {@code cash_sale}) → that sale's {@code cash_sale} rows; an invoice delivered by Fleet → the
-     * {@code fleet_trip} rows of the loads of the delivery orders that carried its goods (from the invoice, its sales
-     * order, or allocated to it). Null when the credit note credits no invoice.
+     * R1 (P1-2, owner-approved 2026-11-23): where the credited invoice's goods left stock. IPR F1: every row kind at
+     * once — the invoice's own {@code sales_invoice} rows (its post, or a collection of undelivered goods), the
+     * {@code cash_sale} rows of the cash sale it bills, and the {@code fleet_trip} rows of the loads of the delivery
+     * orders that carried its goods (from the invoice, its sales order, or allocated to it) — whatever its
+     * {@code stockIssuedBy} mark says now (a delivery order cancelled or closed short hands the rest back to the
+     * invoice). Null when the credit note credits no invoice.
      */
     private StockReversalService.IssueSource invoiceIssueSource(String invoiceId) {
         if (invoiceId == null) {
             return null;
         }
-        Map<String, Object> doc = SqlRows.one(jdbc.sql("SELECT \"sourceType\", \"sourceId\", data->>'stockIssuedBy' AS"
-                + " \"stockIssuedBy\" FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?")
-                .params(invoiceId, org()));
-        if (doc == null) {
-            return null;
-        }
-        if (doc.get("stockIssuedBy") == null) {
-            return StockReversalService.IssueSource.of("sales_invoice", invoiceId);
-        }
-        if ("cash_sale".equals(doc.get("sourceType")) && doc.get("sourceId") != null) {
-            return StockReversalService.IssueSource.of("cash_sale", (String) doc.get("sourceId"));
-        }
-        String salesOrder = "sales_order".equals(doc.get("sourceType")) ? (String) doc.get("sourceId") : null;
-        List<String> loads = jdbc.sql("SELECT DISTINCT l.id FROM \"FleetLoad\" l JOIN \"FleetDeliveryOrder\" o ON"
-                + " o.id = l.\"deliveryOrderId\" WHERE l.\"organizationId\" = ? AND o.\"organizationId\" = ? AND"
-                + " ((o.\"sourceType\" = 'invoice' AND o.\"sourceId\" = ?) OR o.\"goodsInvoiceId\" = ?"
-                + " OR (o.\"sourceType\" = 'sales_order' AND o.\"sourceId\" = ?) OR o.id IN (SELECT \"deliveryOrderId\""
-                + " FROM \"FleetDeliveryInvoiceLine\" WHERE \"documentId\" = ? AND \"organizationId\" = ?))")
-                .params(org(), org(), invoiceId, invoiceId, salesOrder, invoiceId, org()).query(String.class).list();
-        return StockReversalService.IssueSource.of("fleet_trip", loads);
+        return StockReversalService.IssueSource.ledgerCodes(goods.issueLedgerCodes(invoiceId));
+    }
+
+    private InvoiceGoodsService goods;
+
+    /** IPR F1: where an invoice's goods left stock. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setGoods(InvoiceGoodsService goods) {
+        this.goods = goods;
     }
 
     /**
@@ -555,6 +549,29 @@ public class CreditNoteService {
         List<Map<String, Object>> lines = builder.lines(id, false);
         String partnerId = (String) cn.get("partnerId");
         assertWithinInvoice(id, (String) cn.get("reversedDocumentId"), lines);
+        // ADR-S094 C1b (AD-15): a credit note on a down-payment invoice takes back the advance it recorded — on the
+        // deposit account only — and reduces the deposit (after the entry, below), refused once the deposit was consumed.
+        boolean downPayment = credited != null && Boolean.TRUE.equals(jdbc.sql("SELECT data->>'downPaymentFor' IS NOT"
+                + " NULL FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(credited, org())
+                .query(Boolean.class).optional().orElse(false));
+        BigDecimal depositCredit = Money.ZERO;
+        if (downPayment) {
+            String depositAccount = deposits.getObject().depositAccount();
+            String dpTax = jdbc.sql("SELECT \"taxId\" FROM \"DocumentLine\" WHERE \"documentId\" = ? AND \"accountId\" = ?"
+                    + " ORDER BY \"lineNumber\" LIMIT 1").params(credited, depositAccount).query(String.class).optional()
+                    .orElse(null);
+            for (Map<String, Object> ln : lines) {
+                if (ln.get("productId") != null || !depositAccount.equals(ln.get("accountId"))) {
+                    throw ApiException.badRequest("A credit note on a down-payment invoice credits the customer deposit"
+                            + " account only");
+                }
+                if (!java.util.Objects.equals(dpTax, ln.get("taxId"))) {
+                    throw ApiException.badRequest("A credit note on a down-payment invoice takes the tax of the down"
+                            + " payment");
+                }
+                depositCredit = depositCredit.add(Money.dec(ln.get("subtotal")));
+            }
+        }
         Grouped g = builder.groupForPosting(partnerId, lines, "sales", null);
         List<Line> post = new ArrayList<>();
         g.itemLines().forEach(it -> post.add(new Line(it.accountId(), JsNumbers.dec(it.amount()), null, partnerId,
@@ -594,6 +611,9 @@ public class CreditNoteService {
         // ACC-4 (B9): what the invoice could not absorb stays open on the credit note for later allocation.
         jdbc.sql("UPDATE \"Document\" SET \"amountResidual\" = ? WHERE id = ?").params(total.subtract(applied), id)
                 .update();
+        if (downPayment) {
+            deposits.getObject().consume(credited, id, depositCredit, "credit_note");
+        }
         if ("restock".equals(disposition)) {
             // Deliberate deviation from Nest (SG-0): a failed restock now fails the whole post, so the books never credit
             // goods that did not come back. Goods that are not coming back are posted with disposition scrap.
@@ -633,6 +653,10 @@ public class CreditNoteService {
                 }
             }
         }
+        if (postGuards != null) {
+            // ADR-S094 C4b: what the credit settles outside (its fiscal credit note) is queued in this transaction.
+            postGuards.orderedStream().forEach(guard -> guard.afterCreditNotePost(id));
+        }
         Map<String, Object> payload = new HashMap<>();
         payload.put("organizationId", org());
         payload.put("documentId", id);
@@ -647,6 +671,22 @@ public class CreditNoteService {
     // ------------------------------------------------------------------ reversal
 
     private StockReversalService stockReturns;
+
+    /** ADR-S094 C1b: resolved lazily (the deposit service depends on payments). */
+    private org.springframework.beans.factory.ObjectProvider<CustomerDepositService> deposits;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDeposits(org.springframework.beans.factory.ObjectProvider<CustomerDepositService> deposits) {
+        this.deposits = deposits;
+    }
+
+    /** Resolved at posting time, so the guards (which depend on modules that use this service) form no bean cycle. */
+    private org.springframework.beans.factory.ObjectProvider<InvoicePostGuard> postGuards;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setPostGuards(org.springframework.beans.factory.ObjectProvider<InvoicePostGuard> postGuards) {
+        this.postGuards = postGuards;
+    }
 
     /** R1: restocks are posted against the credited invoice's original issue. */
     @org.springframework.beans.factory.annotation.Autowired
@@ -763,6 +803,8 @@ public class CreditNoteService {
         jdbc.sql("UPDATE \"Document\" SET status = 'cancelled', \"amountResidual\" = 0, \"cancelledAt\" = " + NOW + ","
                 + " \"cancelledBy\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ?").params(TenantContext.userId(), id)
                 .update();
+        // ADR-S094 C1b: the down-payment deposit this note reduced is open again.
+        deposits.getObject().releaseConsumption(id);
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("credit_note", id,
                 number, (String) cn.get("partnerId"), reason, "Document", List.of("credit_note", "credit_note_fx"),
                 List.of("credit_note_cancel"), unwound));

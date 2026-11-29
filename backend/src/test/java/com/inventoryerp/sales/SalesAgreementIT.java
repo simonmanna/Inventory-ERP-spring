@@ -100,8 +100,8 @@ class SalesAgreementIT extends ApiTestSupport {
 
         String over = ok(201, "POST", "/sales/orders", Map.of("partnerId", c, "agreementId", id, "lines", List.of(Map.of(
                 "productId", product, "quantity", 50)))).get("id").asString();
-        JsonNode pending = ok(200, "POST", "/sales/orders/" + over + "/confirm", null);
-        assertThat(pending.get("status").asString()).isEqualTo("pending_approval");
+        JsonNode pending = ok(200, "POST", "/sales/orders/" + over + "/submit-approval", null);
+        assertThat(pending.get("approvalStatus").asString()).isEqualTo("pending");
         assertThat(pending.get("approvalReasons").toString()).contains("exceeds the agreement balance of 40");
 
         assertThat(as("POST", "/sales/orders", Map.of("partnerId", customer(), "agreementId", id, "lines", List.of(
@@ -162,6 +162,7 @@ class SalesAgreementIT extends ApiTestSupport {
         JsonNode settled = call("POST", "/sales/rebates/accruals/" + accId + "/settle", null, settleKey).body();
         assertThat(settled.get("status").asString()).isEqualTo("settled");
         String cn = settled.get("creditNoteId").asString();
+        assertThat(sourceKind(cn)).as("ADR-S094 §8.2").isEqualTo("credit");
         // a retry with the same key replays the settlement: same credit note, no second one
         JsonNode replay = call("POST", "/sales/rebates/accruals/" + accId + "/settle", null, settleKey).body();
         assertThat(replay.get("creditNoteId").asString()).isEqualTo(cn);

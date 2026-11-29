@@ -5,6 +5,31 @@ Design: [ADR-S056](../adr/ADR-S056-branch-cash-sales-central-invoicing.md). Rela
 
 Status: **CS-0 design frozen (2026-11-04)**. This is a Spring-native extension with no parity routes.
 
+> **ADR-S094 C3a (built, V735).** The cash sale now also exists as a Sale of type `cash` on `/sales/orders`
+> ([ADR-S094](../adr/ADR-S094-centralized-sales.md) §5, "As built (C3a)"). Handover, invoice and full payment happen
+> at the counter in one confirm, with no head-office review queue and no 1215 / 2216 / deposit postings.
+> - The flow below (`/sales/cash-sales`, `SalesSubmission`) is unchanged and stays readable.
+> - C5 (migration) was dropped. Legacy cash sales are demo data, cleared at deploy only after the owner confirms.
+> - The web moves to the new flow in C6.
+>
+> **ADR-S094 C3b (built, V736).** A cash Sale is reversed with `POST /sales/orders/:id/reverse`: credit-note approval
+> if required, the fiscal cancel, then the return, the credit note and the refund (or credit) in one transaction
+> (ADR-S094 §7.4, "As built (C3b)"). The legacy void and invoice-cancel routes are unchanged.
+
+> **ADR-S094 C4 (built, V737).** A legacy cash-sale invoice is created with source kind `cash_sale`; a cash Sale's
+> invoice with `sale` (ADR-S094 §8, "As built (C4)").
+
+> **ADR-S094 C4b (built, V738).** A legacy cash sale's fiscal operations are `FiscalDocument` rows with
+> `ownerKind = submission`; their behaviour is unchanged (ADR-S094 §5.5, "As built (C4b)").
+
+> **ADR-S094 C6 (built, no migration).** The web records cash sales as Sales: Sales → Cash Sales (`/sales/cash`,
+> `/sales/cash/new`, detail `/sales/orders/:id`); see ADR-S094 §13, "As built (C6)".
+> - The screens below are now "Legacy cash sales". They no longer create a sale: `/sales/cash-sales/new` leads to the
+>   new screen.
+> - A legacy draft can only be discarded. A confirmed legacy sale still finishes its head-office processing, so its
+>   1215 / 2216 postings are closed.
+> - The routes in this document are unchanged until C8 removes them.
+
 **Production gate.** Before go-live, the accountant must sign off three things:
 
 - the VAT tax point for showroom sales;

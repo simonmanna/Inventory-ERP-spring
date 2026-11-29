@@ -111,6 +111,14 @@ public class GoodsReceiptsService {
      */
     private com.inventoryerp.qualitycontrol.application.QcGate qcGate;
 
+    private com.inventoryerp.invoicing.application.BillReceiptMatcherService billMatcher;
+
+    /** Purchase readiness H1: absorbs stock a bill already auto-received; optional for plain constructions. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setBillMatcher(com.inventoryerp.invoicing.application.BillReceiptMatcherService billMatcher) {
+        this.billMatcher = billMatcher;
+    }
+
     /** Quality-control gate (ADR-S087); optional for plain constructions. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setQcGate(com.inventoryerp.qualitycontrol.application.QcGate qcGate) {
@@ -236,9 +244,24 @@ public class GoodsReceiptsService {
                 Map<String, Object> poLine = poLineId == null ? null : SqlRows.one(jdbc.sql("SELECT \"unitOfMeasureId\","
                         + " \"uomFactor\", \"variantId\" FROM \"PurchaseOrderLine\" WHERE id = ? AND \"organizationId\" = ?")
                         .params(poLineId, orgId));
-                // ADR-S058: the PO line's variant wins; a free receipt line names its own.
-                String variantId = poLine != null && poLine.get("variantId") != null ? (String) poLine.get("variantId")
-                        : stringOrNull(ln.get("variantId"));
+                // Purchase readiness (2026-11-27): a product-only line of a PO receipt advances the order's only line of
+                // its product (as posting resolves it); it is stored on the line so its variant, price and input VAT
+                // come from that order line. The line keeps the unit it was counted in (M-4).
+                Map<String, Object> resolvedLine = orderLines == null ? null
+                        : orderLines.resolve(poLineId, stringOrNull(ln.get("productId")));
+                String lineId = poLineId == null && resolvedLine != null ? (String) resolvedLine.get("id") : poLineId;
+                Map<String, Object> variantSource = poLine != null ? poLine : resolvedLine;
+                // ADR-S058: the PO line's variant wins; a free receipt line names its own. Purchase readiness: a
+                // different variant than the one ordered is refused instead of silently replaced.
+                String askedVariant = stringOrNull(ln.get("variantId"));
+                if (variantSource != null && variantSource.get("variantId") != null && askedVariant != null
+                        && !askedVariant.isEmpty() && !askedVariant.equals(variantSource.get("variantId"))) {
+                    throw ApiException.badRequest("Line \"" + ln.get("description") + "\" names a different variant"
+                            + " than the purchase order line it receives; receive the ordered variant or add the other"
+                            + " variant to the order first");
+                }
+                String variantId = variantSource != null && variantSource.get("variantId") != null
+                        ? (String) variantSource.get("variantId") : askedVariant;
                 ProductVariantService.VariantRef variant = variants.resolve(stringOrNull(ln.get("productId")), variantId);
                 LineUnit unit = purchaseOrders.receiptUnit(poLine, stringOrNull(ln.get("productId")),
                         stringOrNull(ln.get("uomId")));
@@ -254,7 +277,7 @@ public class GoodsReceiptsService {
                                 + " description, quantity, \"unitCost\", \"batchNumber\", \"expiryDate\", notes, \"lineNumber\","
                                 + " \"uomId\", \"uomFactor\", \"variantId\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                                 + " RETURNING *")
-                        .params(UUID.randomUUID().toString(), orgId, id, stringOrNull(ln.get("purchaseOrderLineId")),
+                        .params(UUID.randomUUID().toString(), orgId, id, lineId,
                                 stringOrNull(ln.get("productId")), requiredString(ln.get("description")),
                                 requiredDecimal(ln.get("quantity")),
                                 unitCost == null ? BigDecimal.ZERO : unitCost,
@@ -468,6 +491,15 @@ public class GoodsReceiptsService {
 
             Map<String, Object> po = null;
             OrderLines orderLines = null;
+            // IPR LK-1: the supplier lock before any purchase-order row, the order a bill post takes (supplier → PO
+            // line → PO), so a receipt and a bill on the same order cannot deadlock. Taken again below (re-entrant).
+            if (billMatcher != null) {
+                String supplierFirst = updated.get("partnerId") != null ? (String) updated.get("partnerId")
+                        : grn.get("purchaseOrderId") == null ? null : jdbc.sql("SELECT \"partnerId\" FROM"
+                                + " \"PurchaseOrder\" WHERE id = ? AND \"organizationId\" = ?")
+                                .params(grn.get("purchaseOrderId"), orgId).query(String.class).optional().orElse(null);
+                billMatcher.lockSupplier(orgId, supplierFirst);
+            }
             if (grn.get("purchaseOrderId") != null) {
                 List<PurchaseOrdersService.ReceiptLine> applied = new ArrayList<>();
                 for (Map<String, Object> l : updatedLines) {
@@ -494,6 +526,12 @@ public class GoodsReceiptsService {
                         if (ordered == null) {
                             continue;
                         }
+                        if (l.get("purchaseOrderLineId") == null) {
+                            // Purchase readiness (2026-11-27): a product-only line names the order line it advanced.
+                            jdbc.sql("UPDATE \"GoodsReceiptLine\" SET \"purchaseOrderLineId\" = ? WHERE id = ? AND"
+                                    + " \"organizationId\" = ?").params(ordered.get("id"), l.get("id"), orgId).update();
+                            l.put("purchaseOrderLineId", ordered.get("id"));
+                        }
                         BigDecimal price = PurchaseOrdersService.orderPriceInLineUnit(ordered,
                                 l.get("uomFactor") == null ? null : Money.dec(l.get("uomFactor")));
                         if (price.compareTo(Money.dec(l.get("unitCost"))) != 0) {
@@ -507,11 +545,22 @@ public class GoodsReceiptsService {
 
             Instant date = grn.get("receivedAt") != null ? (Instant) grn.get("receivedAt")
                     : Instant.now().truncatedTo(ChronoUnit.MILLIS);
+            // ADR-S088 limit 2 (IPR 1b): a back-office receipt is not backdated past inventory.maxBackdateDays
+            // (offline device receipts are exempt); the closed-period rule stays the engine's period check.
+            stock.assertWithinBackdateLimit(date, "Goods receipt");
+            Instant effectiveAt = StockService.documentEffectiveAt(date);
             BigDecimal receiptNet = Money.ZERO;
             BigDecimal receiptTax = Money.ZERO;
             // P0-5: a PO-backed receipt is priced in the PO currency; stock / GRNI / AP carry the functional value.
             // FX-2 G: valued at the receipt-date rate, recorded on the receipt
             BigDecimal rate = po != null ? purchaseOrders.receiptRate(po, id, date) : BigDecimal.ONE;
+            // Purchase readiness H1: stock a posted bill of this supplier already received itself (auto-receive) is
+            // absorbed by this receipt — matched to that bill, not stocked or vouchered a second time.
+            String supplierId = updated.get("partnerId") != null ? (String) updated.get("partnerId")
+                    : po != null ? (String) po.get("partnerId") : null;
+            if (billMatcher != null) {
+                billMatcher.lockSupplier(orgId, supplierId);
+            }
             for (Map<String, Object> ln : StockMove.inLockOrder(updatedLines)) { // audit S-2: engine lock order
                 if (ln.get("productId") == null || ((String) ln.get("productId")).isEmpty()) {
                     continue;
@@ -520,27 +569,35 @@ public class GoodsReceiptsService {
                 if (product == null || !PurchaseOrdersService.stocked(product)) {
                     continue;
                 }
+                BigDecimal absorbed = billMatcher == null ? Money.ZERO
+                        : billMatcher.absorbAutoReceived(orgId, supplierId, ln);
+                BigDecimal stockQty = Money.dec(ln.get("quantity")).subtract(absorbed);
+                if (stockQty.signum() <= 0) {
+                    continue;
+                }
                 BigDecimal unitCost = Money.dec(ln.get("unitCost"));
                 Map<String, Object> poLine = orderLines == null ? null
                         : orderLines.resolve((String) ln.get("purchaseOrderLineId"), (String) ln.get("productId"));
                 // An order line is valued at its (possibly zero) order price, as the PO receive route does; a line
-                // without one falls back to the product cost when it carries no cost.
+                // without one and without a cost enters at the current cost (IPR C-3 / GL-6, owner decision D3:
+                // location average, then last receipt, then cost price; it took the cost price).
                 StockMove move = StockMove.of((String) ln.get("productId"), (String) grn.get("warehouseId"),
-                                Money.dec(ln.get("quantity"))).variant((String) ln.get("variantId"))
-                        .unitCost(poLine != null || unitCost.signum() > 0 ? unitCost.multiply(rate)
-                                : Money.dec(product.get("costPrice")))
+                                stockQty).variant((String) ln.get("variantId"))
+                        .unitCost(poLine != null || unitCost.signum() > 0 ? unitCost.multiply(rate) : null)
                         .uom(PurchaseOrdersService.stockUnit(new LineUnit((String) ln.get("uomId"),
                                 ln.get("uomFactor") == null ? null : Money.dec(ln.get("uomFactor"))), product),
                                 ln.get("uomFactor") == null ? null : Money.dec(ln.get("uomFactor")))
                         .batch((String) ln.get("batchNumber"))
                         .expiry(ln.get("expiryDate") == null ? null : ln.get("expiryDate").toString())
-                        .reference("GRN " + grn.get("receiptNumber"));
+                        .reference("GRN " + grn.get("receiptNumber")).effectiveAt(effectiveAt)
+                        .sourceLine((String) ln.get("id")); // IPR 1d: the receipt line on its ledger row
                 Received received = stock.receiveForDocument(move, GlReceiptContext.grni("goods_receipt", id, date));
                 BigDecimal lineNet = Money.dec(received.actualValue());
                 receiptNet = receiptNet.add(lineNet);
                 if (po != null) {
-                    Map<String, Object> taxLine = ln.get("purchaseOrderLineId") == null ? null
-                            : orderLines.byId().get((String) ln.get("purchaseOrderLineId"));
+                    // Purchase readiness (2026-11-27): the order line resolved as for quantity and price, so a
+                    // product-only line of a PO receipt carries its input VAT too.
+                    Map<String, Object> taxLine = poLine;
                     BigDecimal taxRate = taxLine != null ? Money.dec(taxLine.get("taxRate")) : Money.ZERO;
                     receiptTax = receiptTax.add(Money.div(lineNet.multiply(taxRate), BigDecimal.valueOf(100)));
                 }
@@ -665,11 +722,33 @@ public class GoodsReceiptsService {
             if (claim == 0) {
                 throw ApiException.conflict("Goods receipt was reversed concurrently");
             }
+            String label = "Receipt " + grn.get("receiptNumber") + " cannot be reversed";
+            // Purchase readiness H9b (2026-11-27): quality control is unwound with the receipt — refused while a decided
+            // check holds goods in quarantine; pending post-receipt checks give their quarantined goods back to the
+            // warehouse (the stock-out below takes them from there) and pending checks are cancelled.
+            if (qcGate != null) {
+                qcGate.unwindForReversal("goods_receipt", id, label, "Goods receipt reversed: " + why);
+            }
+            // H9b: a pending incoming inspection of the receipt is cancelled (it would otherwise raise a quality claim
+            // for goods that went back, and keep holding the supplier bill).
+            for (Map<String, Object> insp : SqlRows.list(jdbc.sql("SELECT id FROM \"IncomingInspection\" WHERE"
+                    + " \"organizationId\" = ? AND \"goodsReceiptId\" = ? AND status = 'pending' ORDER BY id FOR UPDATE")
+                    .params(orgId, id))) {
+                jdbc.sql("UPDATE \"IncomingInspection\" SET status = 'cancelled', \"cancelReason\" = ?, \"cancelledBy\" = ?,"
+                                + " \"cancelledAt\" = " + NOW + ", version = version + 1, \"updatedAt\" = " + NOW
+                                + " WHERE id = ? AND \"organizationId\" = ?")
+                        .params("Goods receipt reversed: " + why, user(), insp.get("id"), orgId).update();
+                audit.recordInTx(AuditInput.of("IncomingInspection", (String) insp.get("id"), "update",
+                        Obj.of("status", "pending"), Obj.of("status", "cancelled", "reason", "goods receipt reversed")));
+            }
             boolean hasStock = grnLines.stream().anyMatch(l -> l.get("productId") != null
                     && !((String) l.get("productId")).isEmpty());
             if (hasStock) {
+                // Purchase readiness H9a (2026-11-27): only goods still on hand at the receipt location (in their lot /
+                // serial units, not reserved) can go back, whatever inventory.allowNegativeStock says.
                 reversals.reverseLedgerSource(new LedgerSource("goods_receipt", id, "goods_receipt_reversal", id,
-                        List.of("goods_receipt"), "Reversal of GRN " + grn.get("receiptNumber") + ": " + why, null));
+                        List.of("goods_receipt"), "Reversal of GRN " + grn.get("receiptNumber") + ": " + why, null,
+                        label, "Return the remaining goods to the supplier with a debit note instead."));
             }
             if (poId != null) {
                 Map<String, Object> po = SqlRows.one(jdbc.sql("SELECT id, status::text AS status FROM \"PurchaseOrder\""

@@ -57,6 +57,14 @@ public class InvoicingWorkflowsInitializer {
         this.withholdingCertificates = withholdingCertificates;
     }
 
+    private com.inventoryerp.inventory.application.StockPostingService stockPosting;
+
+    /** IPR 1d F6 / SW-2: the posting of the journal of a bill's pinned issue-back (StockReversalService below). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setStockPosting(com.inventoryerp.inventory.application.StockPostingService stockPosting) {
+        this.stockPosting = stockPosting;
+    }
+
     private DocumentFxRates fxRates;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -98,21 +106,6 @@ public class InvoicingWorkflowsInitializer {
     private static Instant instant(Object v) {
         return v instanceof Instant i ? i : v instanceof java.sql.Timestamp t ? (Instant) SqlRows.value(t)
                 : com.inventoryerp.kernel.crud.EntityPatch.toInstant(String.valueOf(v));
-    }
-
-    /**
-     * A lot-tracked sale ships from a warehouse that holds it (ADR-S060): the default warehouse when it has enough,
-     * otherwise the one with the oldest lot that covers the line. No such warehouse keeps the default, so the issue
-     * reports the shortage.
-     */
-    private String lotWarehouse(String org, String productId, Map<String, Object> line, String fallback) {
-        BigDecimal factor = line.get("uomFactor") == null ? BigDecimal.ONE : d(line.get("uomFactor"));
-        return jdbc.sql("SELECT b.\"locationId\" FROM \"InventoryBatch\" b JOIN \"InventoryLocation\" l ON l.id = b.\"locationId\""
-                        + " WHERE b.\"organizationId\" = ? AND b.\"productId\" = ? AND b.quantity > 0 AND b.\"isActive\" = true AND"
-                        + " l.type = 'warehouse' AND l.\"isActive\" = true AND l.\"deletedAt\" IS NULL GROUP BY b.\"locationId\""
-                        + " HAVING SUM(b.quantity) >= ? ORDER BY (b.\"locationId\" = ?) DESC, MIN(b.\"receivedAt\") LIMIT 1")
-                .params(org, productId, d(line.get("quantity")).multiply(factor), fallback).query(String.class).optional()
-                .orElse(fallback);
     }
 
     /**
@@ -169,34 +162,30 @@ public class InvoicingWorkflowsInitializer {
         Map<String, Object> doc = ctx.entity();
         String id = (String) doc.get("id");
         List<Map<String, Object>> lines = builder.lines(id, false);
-        // A delivery (fleet 1.3) issues the goods of this invoice load by load: no automatic issue here.
+        // A delivery (fleet 1.3) issues the goods of this invoice load by load: no automatic issue here. IPR F1: nor
+        // when the invoice is awaiting delivery (its delivery order was cancelled or closed short with goods left; a
+        // new delivery order or a collection issues the rest).
         boolean stockByDelivery = jdbc.sql("SELECT count(*) FROM \"Document\" WHERE id = ? AND"
-                + " data->>'stockIssuedBy' IS NOT NULL").param(id).query(Long.class).single() > 0;
-        // Audit S-2: issue in the engine's lock order (the posting groups below keep the document order).
-        for (Map<String, Object> line : stockByDelivery ? List.<Map<String, Object>>of() : StockMove.inLockOrder(lines)) {
-            String productId = (String) line.get("productId");
-            Map<String, Object> product = productId == null ? null : product(productId);
-            if (product != null && Boolean.TRUE.equals(product.get("trackInventory"))) {
-                String location = warehouse(ctx.organizationId(), doc.get("branchId"));
-                if (Boolean.TRUE.equals(product.get("batchTracking"))) {
-                    location = lotWarehouse(ctx.organizationId(), productId, line, location);
-                }
-                if (location == null) {
-                    throw new IllegalStateException("No warehouse location for stockable line " + product.get("name"));
-                }
-                StockMove m = StockMove.of(productId, location, d(line.get("quantity")))
-                        .variant((String) line.get("variantId")).uom((String) line.get("uomId"), line.get("uomFactor") == null ? null : d(line.get("uomFactor")))
-                        .date(instant(doc.get("issueDate"))).source("sales_invoice", id).sourceLine((String) line.get("id"))
-                        .notes("Auto-issue for invoice " + doc.get("documentNumber"));
-                stock.issue(m);
-            }
+                + " (data->>'stockIssuedBy' IS NOT NULL OR data->>'" + InvoiceGoodsService.AWAITING + "' IS NOT NULL)")
+                .param(id).query(Long.class).single() > 0;
+        if (!stockByDelivery) {
+            // Audit S-2: issue in the engine's lock order (the posting groups below keep the document order).
+            goods.issueStock(ctx.organizationId(), doc, lines, instant(doc.get("issueDate")),
+                    null, "Auto-issue for invoice " + doc.get("documentNumber"));
         }
         Map<String, Object> full = builder.document(id);
         Grouped g = builder.groupForPosting((String) full.get("partnerId"), lines, "sales", null);
         List<Line> post = new ArrayList<>();
         String partnerId = (String) full.get("partnerId");
-        post.add(new Line(g.counterAccount(), JsNumbers.dec(d(full.get("totalAmount"))), null, partnerId,
-                "Invoice " + full.get("documentNumber"), null, null, null));
+        BigDecimal total = d(full.get("totalAmount"));
+        if (total.signum() < 0) {
+            throw ApiException.badRequest("An invoice total cannot be negative");
+        }
+        // ADR-S094 C1b (AD-17): a final invoice that deducts a 100 % taxed down payment totals zero: no receivable line.
+        if (total.signum() > 0) {
+            post.add(new Line(g.counterAccount(), JsNumbers.dec(total), null, partnerId,
+                    "Invoice " + full.get("documentNumber"), null, null, null));
+        }
         String accrual = jdbc.sql("SELECT data->>'revenueAccruedBy' FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(id, com.inventoryerp.kernel.tenancy.TenantContext.organizationId())
                 .query(String.class).optional().orElse(null);
         if (accrual != null) {
@@ -229,18 +218,37 @@ public class InvoicingWorkflowsInitializer {
                 g.taxByAccount().forEach((acc, amt) -> post.add(Line.credit(acc, JsNumbers.dec(amt), "Output tax")));
             }
         } else {
-            g.itemLines().forEach(it -> post.add(new Line(it.accountId(), null, JsNumbers.dec(it.amount()), partnerId,
-                    "Revenue", null, it.costCenterId(), it.glDimensions())));
-            g.taxByAccount().forEach((acc, amt) -> post.add(Line.credit(acc, JsNumbers.dec(amt), "Output tax")));
+            // ADR-S094 C1b: an account whose lines net negative (a down-payment deduction on the deposit account, with its
+            // tax) is debited; an account whose lines net to zero gets no journal line.
+            g.itemLines().forEach(it -> {
+                if (it.amount().signum() > 0) {
+                    post.add(new Line(it.accountId(), null, JsNumbers.dec(it.amount()), partnerId, "Revenue", null,
+                            it.costCenterId(), it.glDimensions()));
+                } else if (it.amount().signum() < 0) {
+                    post.add(new Line(it.accountId(), JsNumbers.dec(it.amount().negate()), null, partnerId, "Deduction",
+                            null, it.costCenterId(), it.glDimensions()));
+                }
+            });
+            g.taxByAccount().forEach((acc, amt) -> {
+                if (amt.signum() > 0) {
+                    post.add(Line.credit(acc, JsNumbers.dec(amt), "Output tax"));
+                } else if (amt.signum() < 0) {
+                    post.add(Line.debit(acc, JsNumbers.dec(amt.negate()), "Output tax deducted"));
+                }
+            });
         }
-        var journal = journals.resolveSalesJournal((String) full.get("invoicingJournalId"));
-        Map<String, Object> entry = posting.post(new PostingRequest(journal.getCode(), instant(full.get("issueDate")),
-                "Invoice " + full.get("documentNumber"), (String) full.get("currencyId"),
-                d(full.get("exchangeRate")), "invoice", id, null, null, accrual == null ? null : (String) full.get("branchId"),
-                null, null, post));
-        jdbc.sql("UPDATE \"Document\" SET \"journalEntryId\" = ?, \"amountResidual\" = ?, \"paymentStatus\" = 'not_paid',"
-                        + " \"updatedAt\" = " + NOW + " WHERE id = ?")
-                .params(entry.get("id"), d(full.get("totalAmount")), id).update();
+        Map<String, Object> entry = null;
+        if (!post.isEmpty()) {
+            var journal = journals.resolveSalesJournal((String) full.get("invoicingJournalId"));
+            entry = posting.post(new PostingRequest(journal.getCode(), instant(full.get("issueDate")),
+                    "Invoice " + full.get("documentNumber"), (String) full.get("currencyId"),
+                    d(full.get("exchangeRate")), "invoice", id, null, null, accrual == null ? null
+                            : (String) full.get("branchId"), null, null, post));
+        }
+        jdbc.sql("UPDATE \"Document\" SET \"journalEntryId\" = ?, \"amountResidual\" = ?, \"paymentStatus\" ="
+                        + " ?::\"PaymentStatus\", \"updatedAt\" = " + NOW + " WHERE id = ?")
+                .params(entry == null ? null : entry.get("id"), total, total.signum() == 0 ? "paid" : "not_paid", id)
+                .update();
     }
 
     /** Invoice cancel: reverse the JE, return the auto-issued stock (with its COGS), zero the residual. */
@@ -283,6 +291,14 @@ public class InvoicingWorkflowsInitializer {
     }
 
 
+    private InvoiceGoodsService goods;
+
+    /** IPR F1: the invoice stock issue loop, shared with the collection of undelivered goods. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setGoods(InvoiceGoodsService goods) {
+        this.goods = goods;
+    }
+
     private com.inventoryerp.inventory.application.StockReversalService stockReturns;
 
     /** R1: returns are posted against their original issue (lot, expiry, serial, location and cost). */
@@ -299,8 +315,12 @@ public class InvoicingWorkflowsInitializer {
     /**
      * Vendor-bill cancel (review 2026-11-15, P-1; purchase-side twin of B7): the stock the bill auto-received (no
      * receipt to match) goes back out as a return to supplier (Dr GRNI / Cr stock at its issue cost); a difference
-     * from the receipt cost (another layer or average picked) clears GRNI against price variance, so GRNI and stock
-     * both return to their pre-bill state. Runs once per bill.
+     * from the receipt cost clears GRNI against price variance, so GRNI and stock both return to their pre-bill state.
+     * Runs once per bill. IPR F6 / SW-2: through the engine's {@code issueBackReceipt} — each auto-receipt row is
+     * taken back from its own lot (and its own serial units), linked to it ({@code reversesLedgerId}), and only when
+     * it is still on hand (whatever the negative-stock setting): a bill whose goods were sold or moved is refused with
+     * the shortfall, never issued from other layers or below zero. Lock order: the bill (L1, workflow claim), the
+     * receipt rows (L2), then the engine (L3 → L6), then the journals (L7).
      */
     private void returnBillReceivedStock(String billId, String number, Instant issueDate) {
         String org = com.inventoryerp.kernel.tenancy.TenantContext.organizationId();
@@ -309,20 +329,45 @@ public class InvoicingWorkflowsInitializer {
         if (done > 0) {
             return;
         }
+        long receipts = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"referenceType\" = 'vendor_bill'"
+                + " AND \"referenceId\" = ? AND \"organizationId\" = ? AND \"quantityChange\" > 0"
+                + " AND \"valuationComponent\" IS NULL").params(billId, org).query(Long.class).single();
+        if (receipts == 0) {
+            return;
+        }
         Instant date = posting.reversalDate(issueDate);
+        String notes = "Return of auto-received stock on cancellation of bill " + number;
+        List<com.inventoryerp.inventory.application.StockReversalService.IssuedBack> back = stockReturns
+                .issueBackReceipt(new com.inventoryerp.inventory.application.StockReversalService.IssueBackReceipt(
+                        "vendor_bill", billId, "vendor_bill_cancel", billId, "return_to_supplier", number, notes, date,
+                        "Bill " + number + " cannot be cancelled",
+                        "Bring the goods back to that location first, or raise a debit note for the bill instead."));
         BigDecimal received = Money.ZERO;
         BigDecimal returned = Money.ZERO;
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", \"locationId\","
-                + " \"quantityChange\", \"unitCost\" FROM \"InventoryLedger\" WHERE \"referenceType\" = 'vendor_bill'"
-                + " AND \"referenceId\" = ? AND \"organizationId\" = ? AND \"quantityChange\" > 0 ORDER BY \"createdAt\", id")
-                .params(billId, org))) {
-            BigDecimal qty = d(r.get("quantityChange"));
-            received = received.add(qty.multiply(d(r.get("unitCost"))));
-            StockMove.Issued out = stock.issue(StockMove.of((String) r.get("productId"), (String) r.get("locationId"),
-                    qty).variant((String) r.get("variantId")).moveType("return_to_supplier")
-                    .source("vendor_bill_cancel", billId).reference(number).date(date)
-                    .notes("Return of auto-received stock on cancellation of bill " + number));
-            returned = returned.add(out.totalValue() == null ? Money.ZERO : out.totalValue());
+        Map<String, Object[]> journal = new LinkedHashMap<>(); // per product, variant, location: {row, value}
+        for (com.inventoryerp.inventory.application.StockReversalService.IssuedBack b : back) {
+            BigDecimal cost = jdbc.sql("SELECT \"unitCost\" FROM \"InventoryLedger\" WHERE id = ? AND"
+                    + " \"organizationId\" = ?").params(b.reversesLedgerId(), org).query(BigDecimal.class).optional()
+                    .orElse(Money.ZERO);
+            received = received.add(b.quantity().multiply(cost == null ? Money.ZERO : cost));
+            BigDecimal value = b.totalValue() == null ? Money.ZERO : b.totalValue();
+            returned = returned.add(value);
+            Object[] acc = journal.computeIfAbsent(b.productId() + "|" + b.variantId() + "|" + b.locationId(),
+                    k -> new Object[] {b, Money.ZERO, Money.ZERO});
+            acc[1] = ((BigDecimal) acc[1]).add(value);
+            acc[2] = ((BigDecimal) acc[2]).add(b.quantity());
+        }
+        // The engine issued quantity only (skipGl): Dr GRNI / Cr stock at the layers' own cost, as its own issue
+        // posting would (movement type RETURN_TO_SUPPLIER, stamped with product and location).
+        for (Object[] acc : journal.values()) {
+            com.inventoryerp.inventory.application.StockReversalService.IssuedBack b =
+                    (com.inventoryerp.inventory.application.StockReversalService.IssuedBack) acc[0];
+            BigDecimal value = (BigDecimal) acc[1];
+            if (value.signum() > 0) {
+                stockPosting.postIssue(new com.inventoryerp.inventory.application.StockPostingService.IssuePosting(
+                        b.productId(), b.locationId(), b.variantId(), (BigDecimal) acc[2], date, "vendor_bill_cancel",
+                        billId, null, "Return to supplier · bill " + number, "RETURN_TO_SUPPLIER", value));
+            }
         }
         BigDecimal diff = received.subtract(returned).setScale(6, java.math.RoundingMode.HALF_UP);
         if (diff.abs().compareTo(new BigDecimal("0.005")) >= 0) {
@@ -352,6 +397,21 @@ public class InvoicingWorkflowsInitializer {
                 new Transition("posted", "cancelled", "cancel", "expense:cancel",
                         ctx -> !(d(ctx.entity().get("amountPaid")).signum() > 0), ctx -> {
                             Map<String, Object> doc = ctx.entity();
+                            // IPR M-29: the supplier lock (the order bill post and goods-receipt post use), then the
+                            // bill's auto-receipt rows, before reading whether a receipt absorbed them: a receipt
+                            // posting at the same time either absorbed them already (refused below) or waits and then
+                            // finds the bill cancelled.
+                            matcher.lockSupplier(ctx.organizationId(), (String) doc.get("partnerId"));
+                            jdbc.sql("SELECT id FROM \"VendorBillAutoReceipt\" WHERE \"organizationId\" = ? AND"
+                                    + " \"vendorBillId\" = ? ORDER BY id FOR UPDATE").params(ctx.organizationId(),
+                                    doc.get("id")).query().listOfRows();
+                            String absorbedBy = matcher.absorbingReceipt(ctx.organizationId(), (String) doc.get("id"));
+                            if (absorbedBy != null) {
+                                // Purchase readiness H1: the goods are in stock through that receipt now.
+                                throw ApiException.badRequest("Bill " + doc.get("documentNumber") + " cannot be cancelled:"
+                                        + " the stock it received was matched by goods receipt " + absorbedBy
+                                        + ". Raise a debit note for the bill instead.");
+                            }
                             if (doc.get("journalEntryId") != null) {
                                 posting.reverse((String) doc.get("journalEntryId"), null,
                                         "Void of " + doc.get("documentNumber"));
@@ -413,6 +473,12 @@ public class InvoicingWorkflowsInitializer {
             }
         }
         Map<String, BillLineMatch> matchByLine = new HashMap<>();
+        // Purchase readiness B3: receipt quantity already matched by earlier lines of this bill (stamped later).
+        Map<String, BigDecimal> claimedReceiptQty = new HashMap<>();
+        if (productById.values().stream().anyMatch(p -> Boolean.TRUE.equals(p.get("trackInventory")))) {
+            // Purchase readiness H1: one supplier's bill and goods-receipt posts serialise (auto-receive vs absorb).
+            matcher.lockSupplier(ctx.organizationId(), partnerId);
+        }
         // FX-1: the rate the bill actually posts at, not its stored column (1 for API-created bills), so the receipt
         // variance and the vouchered-payable remeasurement see the real bill rate.
         BigDecimal documentRate = fxRates != null ? fxRates.effectiveRate(full, instant(full.get("issueDate")))
@@ -434,7 +500,8 @@ public class InvoicingWorkflowsInitializer {
                 continue;
             }
             BillLineMatch match = matcher.matchLine(ctx.organizationId(), partnerId, (String) line.get("productId"),
-                    (String) line.get("variantId"), qty, line.get("uomFactor") == null ? null : d(line.get("uomFactor")));
+                    (String) line.get("variantId"), qty, line.get("uomFactor") == null ? null : d(line.get("uomFactor")),
+                    claimedReceiptQty);
             matchByLine.put((String) line.get("id"), match);
             if (match.unmatchedQuantity().signum() > 0 && billsNeedReceipt()) {
                 // Review 2026-11-17 (ACR-4): the bill would receive goods nobody counted in (three-way match).
@@ -601,8 +668,10 @@ public class InvoicingWorkflowsInitializer {
             if (location == null) {
                 throw new IllegalStateException("No warehouse location for stockable line " + product.get("name"));
             }
-            BigDecimal unitCost = qty.signum() > 0 ? new BigDecimal(JsNumbers.toJsString(
-                    Money.div(d(line.get("subtotal")), qty).doubleValue())) : Money.ZERO;
+            // IPR F11 (deviation from Nest, which went through a JS number): the bill line's net unit price stays a
+            // decimal end to end (decimal.js precision, HALF_UP), so the receipt's value is the line's subtotal and the
+            // GRNI credit it raises matches the bill's GRNI debit even for large amounts.
+            BigDecimal unitCost = qty.signum() > 0 ? Money.div(d(line.get("subtotal")), qty) : Money.ZERO;
             if (functionalRate.compareTo(BigDecimal.ONE) != 0) {
                 unitCost = unitCost.multiply(functionalRate).setScale(6, java.math.RoundingMode.HALF_UP);
             }
@@ -610,8 +679,13 @@ public class InvoicingWorkflowsInitializer {
                     .variant((String) line.get("variantId"))
                     .uom(line.get("uomFactor") == null ? (String) product.get("purchaseUomId") : (String) line.get("uomId"),
                             line.get("uomFactor") == null ? null : d(line.get("uomFactor")))
-                    .notes("Auto-receive for bill " + full.get("documentNumber"));
+                    .notes("Auto-receive for bill " + full.get("documentNumber"))
+                    .sourceLine((String) line.get("id")); // IPR 1d: the bill line on its ledger row (SW-5)
             stock.receiveFromBill(m, id, instant(full.get("issueDate")));
+            // Purchase readiness H1: a later goods receipt of this supplier absorbs this quantity instead of adding it.
+            matcher.recordAutoReceipt(ctx.organizationId(), id, (String) line.get("id"), partnerId,
+                    (String) line.get("productId"), (String) line.get("variantId"), toReceive,
+                    line.get("uomFactor") == null ? null : d(line.get("uomFactor")));
         }
         // ACC-4 (B15): the bill is the open AP item for its whole amount. Vouchered quantities were raised on AP by the
         // receipt voucher, so the bill posts no second AP for them, but the supplier is paid against this bill — its

@@ -182,6 +182,19 @@ export function useSupplier(partnerId?: string) {
   });
 }
 
+/**
+ * Purchase readiness H7: the supplier's verified bank accounts (masked), for the supplier / PO payment screens. A bank
+ * transfer to a supplier must name one (setting `procurement.supplierBankVerification`, default block).
+ */
+export function useVerifiedBankAccounts(partnerId?: string, enabled = true) {
+  return useQuery({
+    queryKey: ['procurement-suppliers', 'verified-bank-accounts', partnerId],
+    enabled: !!partnerId && enabled,
+    queryFn: async () =>
+      (await api.get<BankAccount[]>(`/procurement/suppliers/${partnerId}/bank-accounts/verified`)).data,
+  });
+}
+
 export function useExpiringCertificates(days = 30) {
   return useQuery({
     queryKey: ['procurement-suppliers', 'expiring', days],
@@ -852,6 +865,43 @@ export function useSpend(groupBy: 'supplier' | 'category' | 'branch' | 'month') 
   return useQuery({
     queryKey: ['procurement-analytics', 'spend', groupBy],
     queryFn: async () => (await api.get<{ total: string; rows: SpendRow[] }>('/procurement/analytics/spend', { params: { groupBy } })).data,
+  });
+}
+
+// ---- Procurement → Analytics dashboard (2026-11-27): one call, in the shape of the sales dashboard ----
+
+export interface ProcurementDashboardRow { id: string | null; label: string | null; orders: number; spend: number; quantity: string }
+export interface ProcurementStage { count: number; value: string }
+export interface ProcurementDashboard {
+  period: string;
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  kpis: {
+    spend: string; previousSpend: string; spendChangePct: string | null; orders: number; previousOrders: number;
+    averageOrder: string; suppliers: number; received: string; billed: string; paid: string;
+    onTimePct: string | null; inFullPct: string | null; deliveredOrders: number; averageLeadDays: string | null;
+  };
+  trend: Array<{ label: string; ordered: number; billed: number }>;
+  pipeline: {
+    requests: ProcurementStage; drafts: ProcurementStage; toReceive: ProcurementStage & { late: number };
+    toBill: ProcurementStage; toPay: ProcurementStage & { overdueCount: number; overdue: string; dueNext7Days: string };
+  };
+  attention: { lateDeliveries: number; overdueBills: number; draftBills: number; pendingInspections: number; pendingApprovals: number };
+  bySupplier: ProcurementDashboardRow[];
+  byCategory: ProcurementDashboardRow[];
+  byBranch: ProcurementDashboardRow[];
+  topProducts: ProcurementDashboardRow[];
+  suppliers: { count: number; averageScore: number | null; grades: Record<'A' | 'B' | 'C' | 'D', number>; best: Scorecard[]; weakest: Scorecard[] };
+  alerts: ProcurementAlert[];
+}
+
+export function useProcurementDashboard(period: string, branchId: string) {
+  return useQuery({
+    queryKey: ['procurement-analytics', 'dashboard', period, branchId],
+    queryFn: async () => (await api.get<ProcurementDashboard>('/procurement/analytics/dashboard', { params: { period, branchId: branchId || undefined } })).data,
+    placeholderData: (prev) => prev,
   });
 }
 

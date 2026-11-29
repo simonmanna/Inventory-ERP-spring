@@ -157,19 +157,23 @@ public abstract class ApiTestSupport {
      * Test calls get a fresh key automatically unless they pass one, or pass {@link #NO_IDEMPOTENCY_KEY} to send none.
      */
     private static final java.util.regex.Pattern KEY_REQUIRED = java.util.regex.Pattern.compile(
-            "^/(inventory/(direct-stock/(in|out)|counts/[^/]+/submit|transfers/[^/]+/(receive|approve|dispatch)"
+            "^/(inventory/(direct-stock/(in|out)|opening-stock/(import|runs/[^/]+/batches/[^/]+/retry)|counts/[^/]+/submit|transfers/[^/]+/(receive|approve|dispatch)"
                     + "|(waste|adjustments)/[^/]+/approve)|warehouse/pick-orders/[^/]+/ship"
                     + "|procurement/goods-receipts/adhoc|(sales|crm)/quotations/[^/]+/convert"
                     // sales readiness R2: invoice, credit-note, deposit, sales money, cash-sale, delivery, return routes
-                    + "|invoices(/[^/]+/(post|cancel))?|credit-notes(/[^/]+/(post|allocate|reverse))?"
+                    + "|invoices(/[^/]+/(post|cancel|issue-undelivered))?|credit-notes(/[^/]+/(post|allocate|reverse))?"
                     + "|customer-deposits(/[^/]+/(classify|apply|refund|void|applications/[^/]+/reverse))?"
                     + "|payments/[^/]+/allocations|payments/mobile-money"
-                    + "|sales/(orders/[^/]+/(confirm|approve|invoices|deposits|apply-deposits|deliveries"
+                    + "|sales/(orders/[^/]+/(confirm|approve|reverse|invoices|deposits|apply-deposits|deliveries"
                     + "|milestones/[^/]+/invoice)|change-requests/[^/]+/approve|invoices/(batch|[^/]+/write-off)"
                     + "|credit-notes(/[^/]+/(allocate|refund))?"
                     + "|cash-sales/[^/]+/(confirm|approve-and-invoice|generate-invoice|cancel-invoice|void)"
                     + "|deliveries/[^/]+/(fail|return|approve|issue|pod-correction|confirm|customer-weight|cancel)"
                     + "|returns/[^/]+/(receive|inspect|close)|rebates/accruals/[^/]+/settle))(\\?.*)?$");
+
+    /** PATCH routes that refuse a request without an Idempotency-Key (purchase readiness: debit-note post / reverse). */
+    private static final java.util.regex.Pattern PATCH_KEY_REQUIRED = java.util.regex.Pattern.compile(
+            "^/procurement/debit-notes/[^/]+/(post|reverse)(\\?.*)?$");
 
     /** Header name (never sent) that suppresses the automatic Idempotency-Key. */
     protected static final String NO_IDEMPOTENCY_KEY = "X-Test-No-Idempotency-Key";
@@ -183,7 +187,8 @@ public abstract class ApiTestSupport {
                     b.header(k, v);
                 }
             });
-            if (!suppress && "POST".equals(method) && KEY_REQUIRED.matcher(path).matches()
+            if (!suppress && ("POST".equals(method) && KEY_REQUIRED.matcher(path).matches()
+                    || "PATCH".equals(method) && PATCH_KEY_REQUIRED.matcher(path).matches())
                     && headers.keySet().stream().noneMatch("Idempotency-Key"::equalsIgnoreCase)) {
                 b.header("Idempotency-Key", UUID.randomUUID().toString());
             }
@@ -226,6 +231,14 @@ public abstract class ApiTestSupport {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** ADR-S094 §8.2: the source kind a document was created with (null when the document has none). */
+    protected String sourceKind(String documentId) {
+        List<String> kinds = jdbc.sql("SELECT \"sourceKind\" FROM \"Document\" WHERE id = ?").param(documentId)
+                .query(String.class).list();
+        assertThat(kinds).as("document " + documentId).hasSize(1);
+        return kinds.getFirst();
     }
 
     /** Admin call that must answer {@code status}. */
@@ -436,6 +449,36 @@ public abstract class ApiTestSupport {
         return login("DEMO", email, "Some@12345");
     }
 
+    private static final Map<String, String> SUPPLIER_BANK_ACCOUNTS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile String bankVerifierToken;
+
+    /**
+     * Purchase readiness H7: a verified bank account of a DEMO supplier (registered by the admin, verified by another
+     * user, as the dual control requires), so a bank transfer to the supplier may name it. One per supplier.
+     */
+    protected String verifiedSupplierBankAccount(String partnerId) {
+        return SUPPLIER_BANK_ACCOUNTS.computeIfAbsent(partnerId, k -> {
+            Res added = as("POST", "/procurement/suppliers/" + k + "/bank-accounts", Map.of("bankName", "Test Bank",
+                    "accountName", "Supplier account", "accountNumber", "0001234567"));
+            assertThat(added.status()).as(added.raw().body()).isEqualTo(201);
+            String id = added.body().get("id").asString();
+            if (bankVerifierToken == null) {
+                bankVerifierToken = tokenHolding(Permissions.SUPPLIER__VERIFY_BANK);
+            }
+            Res verified = call("POST", "/procurement/suppliers/bank-accounts/" + id + "/verify", null,
+                    bankVerifierToken);
+            assertThat(verified.status()).as(verified.raw().body()).isIn(200, 201);
+            return id;
+        });
+    }
+
+    /** {@link #verifiedSupplierBankAccount} of a DEMO purchase order's supplier. */
+    protected String poSupplierBankAccount(String purchaseOrderId) {
+        Res po = as("GET", "/procurement/purchase-orders/" + purchaseOrderId, null);
+        assertThat(po.status()).as(po.raw().body()).isEqualTo(200);
+        return verifiedSupplierBankAccount(po.body().get("partnerId").asString());
+    }
+
     /** Every permission of the catalogue except {@code without} (and the customer-portal marker: a staff user). */
     protected static String[] everyPermissionBut(java.util.Collection<String> without) {
         return Permissions.ALL.stream()
@@ -502,5 +545,18 @@ public abstract class ApiTestSupport {
         permissionService.evictAll();
         assertThat(failures).isEmpty();
         return checked;
+    }
+
+    /**
+     * IPR S2 (P15-6): a bootstrapped organisation starts with the stock adjustment, stock write-off and inventory
+     * valuation pairs on. A fixture whose one administrator makes and clears documents switches them off.
+     */
+    protected void inventorySodPairsOff(String token) {
+        for (String pair : List.of(com.inventoryerp.kernel.approvals.SegregationOfDutiesService.STOCK_ADJUSTMENT,
+                com.inventoryerp.kernel.approvals.SegregationOfDutiesService.STOCK_WRITE_OFF,
+                com.inventoryerp.kernel.approvals.SegregationOfDutiesService.INVENTORY_VALUATION)) {
+            Res r = call("PUT", "/approval-controls/sod-rules/" + pair, Map.of("isActive", false), token);
+            assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+        }
     }
 }

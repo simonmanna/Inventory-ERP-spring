@@ -4,7 +4,29 @@ import { api } from '@/lib/api';
 
 // ---- Types (Sales / order-to-cash, ADR-S011) ----
 
-export type SalesOrderStatus = 'draft' | 'pending_approval' | 'confirmed' | 'in_fulfilment' | 'done' | 'cancelled';
+/** ADR-S094 §4.1: the commercial status. Approval, delivery and invoicing are separate dimensions. */
+export type SalesOrderStatus = 'draft' | 'confirmed' | 'done' | 'cancelled';
+/** The legacy combined value (pending_approval / in_fulfilment), derived by the API for one release (ADR-S094 §4.6). */
+export type SalesOrderStage = 'draft' | 'pending_approval' | 'confirmed' | 'in_fulfilment' | 'done' | 'cancelled';
+/** ADR-S094 §4.2: approval of a draft sale, bound to its content. */
+export type SalesApprovalStatus = 'not_required' | 'required' | 'pending' | 'approved' | 'rejected';
+/**
+ * Steps the signed-in user may take now: approval and confirm on a draft; keeping open credit after confirm. A cash sale
+ * adds tender capture on its draft and its Reverse once done (ADR-S094 C3, C3b).
+ */
+export type SalesOrderAction = 'submit_approval' | 'withdraw_approval' | 'approve' | 'reject' | 'confirm' | 'keep_credit'
+  | 'add_payment' | 'reverse';
+/** ADR-S094 §5.1: how a cash sale's customer paid (one tender line each). */
+export type TenderMethod = 'cash' | 'mobile_money' | 'bank' | 'card';
+/** ADR-S094 C3: the cash sale's one fiscal document (an order-type sale registers each invoice instead, C4b). */
+export type SaleFiscalStatus = 'none' | 'pending' | 'issued' | 'failed' | 'cancellation_pending' | 'cancelled';
+/** ADR-S094 C3b (§7.4): where a cash sale's reversal stands; null when none was asked for. */
+export type ReversalStage = 'reversed' | 'approval_pending' | 'approval_rejected' | 'fiscal_cancel_pending' | 'reversal_pending';
+/** ADR-S094 §4.4: where the money of a sale stands, from its posted documents. */
+export type SalesPaymentStatus = 'no_charge' | 'not_invoiced' | 'unpaid' | 'partially_paid' | 'paid' | 'credit_balance'
+  | 'refunded' | 'credited' | 'written_off';
+export type SalesCreditStatus = 'none' | 'partial' | 'full';
+export type SalesSettlementStatus = 'open' | 'settled';
 export type DeliveryStatus = 'none' | 'partial' | 'full';
 export type InvoiceStatus = 'nothing' | 'to_invoice' | 'partial' | 'invoiced';
 export type ChangeRequestStatus = 'draft' | 'pending_approval' | 'applied' | 'rejected';
@@ -51,6 +73,81 @@ export interface SalesOrderLine {
   closedShort?: boolean;
   closeShortReason?: string | null;
   qty?: LineQuantities;
+  /** ADR-S094 C2b: invoiced but not dispatched yet; its revenue waits in the contract liability until the goods leave. */
+  qtyDeferred?: number;
+  /** Revenue of {@link qtyDeferred}, in the company's functional currency. */
+  amountDeferred?: number;
+  qtyCancelled?: number;
+  trackInventory?: boolean;
+  /** Serial-tracked product: the handover and the reversal name one serial number per unit (ADR-S094 C6). */
+  serialTracking?: boolean;
+}
+
+/** A cash sale's tender line (ADR-S094 §5.1): captured, verified, then posted as a receipt at confirm. */
+export interface SaleTender {
+  id: string;
+  method: TenderMethod;
+  provider: string | null;
+  paymentModeId: string | null;
+  paymentModeLabel: string | null;
+  accountId: string;
+  accountCode: string | null;
+  accountName: string | null;
+  amount: number | string;
+  /** Physical cash: what the customer handed over; the change is never posted. */
+  amountTendered: number | string | null;
+  changeGiven: number | string;
+  reference: string | null;
+  paymentDate: string | null;
+  payerName: string | null;
+  payerAccount: string | null;
+  notes: string | null;
+  attachmentIds: string[];
+  collectedById: string | null;
+  collectedAt: string;
+  verificationStatus: 'pending' | 'verified' | 'failed';
+  verifiedAt: string | null;
+  verificationSource: string | null;
+  verificationNote: string | null;
+  status: 'captured' | 'posted' | 'voided';
+  paymentId: string | null;
+  paymentNumber: string | null;
+}
+
+/** A payment mode a cash sale can take (`GET /sales/orders/payment-modes`). */
+export interface SalePaymentMode {
+  id: string; code: string; label: string; kind: TenderMethod; provider: string | null;
+  accountId: string | null; accountName: string | null; accountCode: string | null; requiresReference: boolean;
+}
+
+export type FiscalOperationStatus = 'pending' | 'sent' | 'unknown' | 'review' | 'succeeded' | 'failed';
+/** One operation on the fiscal outbox (ADR-S094 §5.5): a cash sale's document, or one invoice or credit note of a sale. */
+export interface FiscalOperation {
+  id: string;
+  ownerKind: 'submission' | 'sale' | 'document';
+  salesOrderId: string | null;
+  invoiceId: string | null;
+  provider: string;
+  operation: 'issue' | 'cancel' | 'correct' | 'credit_note';
+  requestRef: string;
+  status: FiscalOperationStatus;
+  attempts: number;
+  submissions?: number;
+  lastError: string | null;
+  externalRef: string | null;
+  fiscalNumber: string | null;
+  requestPayload?: Record<string, unknown> | null;
+  reason: string | null;
+  resolution: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A line of a cash sale's timeline (`GET /sales/orders/:id/events`). */
+export interface SaleEvent {
+  id: string; action: string; fromStatus: string | null; toStatus: string | null; note: string | null;
+  data: Record<string, unknown> | null; userName: string | null; createdAt: string;
 }
 
 export interface SalesOrder {
@@ -60,12 +157,53 @@ export interface SalesOrder {
   /** Optimistic-lock counter: sent back on save so a stale copy cannot overwrite a newer edit (SO-11). */
   version?: number;
   status: SalesOrderStatus;
+  stage?: SalesOrderStage;
+  saleType?: 'order' | 'cash';
+  approvalStatus?: SalesApprovalStatus;
+  approvalJustification?: string | null;
+  approvalSubmittedAt?: string | null;
+  approvedAt?: string | null;
+  /** Steps the signed-in user may take now (drafts only). */
+  actions?: SalesOrderAction[];
+  /** An approval whose automatic confirm was refused: the order stays an approved draft. */
+  confirmError?: string;
   onHold: boolean;
   holdReason: string | null;
   holdKind: 'manual' | 'credit' | 'customer' | null;
   approvalReasons: string[];
   deliveryStatus: DeliveryStatus;
   invoiceStatus: InvoiceStatus;
+  /** ADR-S094 §4.4 financial outcome (stored; the detail recomputes it live). */
+  paymentStatus?: SalesPaymentStatus;
+  creditStatus?: SalesCreditStatus;
+  settlementStatus?: SalesSettlementStatus;
+  amountInvoiced?: number;
+  amountCredited?: number;
+  amountWrittenOff?: number;
+  amountReceived?: number;
+  amountRefunded?: number;
+  amountRetainedAsCredit?: number;
+  /** Negative when the customer is owed money on this sale. */
+  amountOutstanding?: number;
+  advanceHeld?: number;
+  /** Credit of this sale the customer may still use, be refunded or keep on account (detail only). */
+  openCredit?: number;
+  /** ADR-S094 C2b: revenue invoiced before the goods left, held as a contract liability (functional currency, detail only). */
+  revenueDeferred?: number;
+  /** ADR-S094 C3: a cash sale's branch profile, sale date, buyer identity and fiscal document. */
+  profileId?: string | null;
+  saleDate?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  customerTin?: string | null;
+  customerAddress?: string | null;
+  fiscalStatus?: SaleFiscalStatus;
+  /** Cash sale (detail only): tender lines, and what is still to collect on the draft. */
+  payments?: SaleTender[];
+  balanceDue?: number;
+  reversalStage?: ReversalStage | null;
+  reversalReason?: string | null;
+  reversedAt?: string | null;
   partnerId: string;
   partnerName: string | null;
   quotationId: string | null;
@@ -138,10 +276,15 @@ export const salesApi = {
   createOrder: async (body: Record<string, unknown>) => (await api.post<SalesOrder>('/sales/orders', body)).data,
   updateOrder: async ({ id, ...body }: { id: string } & Record<string, unknown>) => (await api.put<SalesOrder>(`/sales/orders/${id}`, body)).data,
   deleteOrder: async (id: string) => (await api.delete(`/sales/orders/${id}`)).data,
-  orderAction: async ({ id, action, body }: { id: string; action: 'confirm' | 'hold' | 'release' | 'cancel' | 'duplicate' | 'approve' | 'reject'; body?: Record<string, unknown> }) =>
+  orderAction: async ({ id, action, body }: { id: string; action: 'confirm' | 'hold' | 'release' | 'cancel' | 'duplicate' | 'approve' | 'reject' | 'submit-approval' | 'withdraw-approval'; body?: Record<string, unknown> }) =>
     idempotentPost<SalesOrder>(`/sales/orders/${id}/${action}`, body ?? {}),
+  keepCredit: async ({ id, reason }: { id: string; reason: string }) =>
+    (await api.post<SalesOrder>(`/sales/orders/${id}/keep-credit`, { reason })).data,
   closeShort: async ({ id, lineId, reason }: { id: string; lineId: string; reason: string }) =>
     (await api.post<SalesOrder>(`/sales/orders/${id}/lines/${lineId}/close-short`, { reason })).data,
+  /** ADR-S094 C2b: credit what the line invoiced but did not deliver (posted credit notes), then close it short. */
+  creditUndelivered: async ({ id, lineId, reason }: { id: string; lineId: string; reason: string }) =>
+    idempotentPost<SalesOrder>(`/sales/orders/${id}/lines/${lineId}/credit-undelivered`, { reason }),
   requestChange: async ({ id, ...body }: { id: string; reason: string; changes: Record<string, unknown> }) =>
     (await api.post<ChangeRequest>(`/sales/orders/${id}/change-requests`, body)).data,
   decideChange: async ({ id, action, comment }: { id: string; action: 'approve' | 'reject'; comment?: string }) =>

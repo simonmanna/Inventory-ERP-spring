@@ -132,12 +132,67 @@ SG-0 stabilization (2026-11-06), owner-approved 2026-11-27:
   also finds sales orders and quotations. Scope is checked after the per-type limit, so a restricted user can see fewer
   than five hits of a type.
 
+Idempotency lease and fencing (owner-approved deviation OD-14, 2026-11-28, [ADR-S094](../adr/ADR-S094-centralized-sales.md)
+§6, C1a, V730):
+
+- **D-IDEM-1 fixed.** Nest deleted a money operation's pending record after 2 minutes without an outcome and ran the
+  handler again, even while the first execution was still running. Spring gives every execution an attempt number,
+  an owner token and a lease (120 s by default, `erp.idempotency.lease-seconds`). A retry inside the lease answers
+  `OPERATION_PENDING` as before. After the lease, a retry takes the key over by compare-and-set only when the earlier
+  attempt left no commit evidence (POS sale routes resume from their recovery evidence as before). Every write
+  transaction of an attempt must still own the key when it commits (`IdempotencyTransactionListener`): the outermost
+  one stamps `committedAttempt` under the record's row lock, a nested `REQUIRES_NEW` one writes an
+  `IdempotencyEvidence` row (no lock, so no self-deadlock). A superseded attempt rolls back and answers 409
+  `OPERATION_PENDING` with a "took this operation over" message, or the winner's stored response. Completion, the
+  `safeToRetry` cache, release and the sync `releaseStale` only touch the record of their own attempt, never one with
+  commit evidence. Contract text: `docs/CONTRACT.md` §6. Tests: `IdempotencyLeaseIT` (IL-1…IL-10, TP-6).
+- **TA-6.** `VirtualLocationService.ensure` (find-or-create of system locations) runs its `REQUIRES_NEW` transaction as
+  `RETRY_SAFE_TX`, so it neither holds a failed request's key nor passes through the fence. Saving the sales settings
+  creates the default `SALES-QUARANTINE` location up front, so the first rejecting proof of delivery does not.
+
 Owner-requested extension (2026-11-13), no Nest counterpart:
 
 - **Sidebar tagline.** `PUT /settings/developer` accepts `sidebarTagline` (string, at most 60 characters after
   trimming; blank or `null` clears it), stored in `Organization.settings.sidebarTagline`. `GET /settings/developer` and
   `GET /settings/features` return it (`null` when unset). The web sidebar shows it under the organization name and
   falls back to "Point of Sale". Tests in `SidebarTaglineIT`.
+
+
+IPR Phase 3 (2026-11-27, awaiting owner approval; evidence `docs/audits/ipr-evidence/3-security-controls.md`):
+
+- **S9: SoD approval aliases.** `assertSeparated` is also cleared by an approval through the engine whose entity type
+  maps to the pair, when at least one approver made none of the document. The mappings are: stock write-off ←
+  `stock_out`, `waste`, `stock_transfer_loss`; stock adjustment ← `inventory_count_submit`. Before, the exemption only
+  matched when the entity type equalled the pair key, which never happened for these documents.
+- **S2 (P15-6): default SoD pairs for new organisations.** `POST /organizations/bootstrap` seeds `stock_adjustment`,
+  `stock_write_off` and `inventory_valuation` active. The list is set by property `erp.sod.new-org-active-pairs`.
+  Existing organisations and the DEMO seed are unchanged; switching them on is an owner decision.
+- **OPS-1: notifications without a user.** The fiscal period coverage alert and the fleet reminders are now sent to
+  the active holders of `fiscal_period:create` and `fleet:report` (`NotificationsService.sendToPermission`). Before,
+  they were one notification row with no `userId`, which reached no inbox. `FleetReminderLog.notificationId` keeps the
+  first notification id.
+- **OPS-2: approver notifications** skip inactive and deleted users.
+- **Setting** `inventory.transitLossApprovalThreshold` (number, default 0, cascades): see `docs/spec/inventory.md`
+  S3.
+
+IPR Phase 4 (2026-11-27, awaiting owner approval; evidence `docs/audits/ipr-evidence/4-golive-p2.md`):
+
+- **S-6: tenant-bound connections (ADR-S093).** Every pooled connection gets `app.org_id` set to the caller's tenant
+  (or `''` without one) when it is taken from the pool, so row-level security also restricts a tenant's statements
+  outside a transaction. Before, only `TenantAwareTransactionManager` set it, so non-transactional reads ran
+  unrestricted. Work without a tenant keeps the system mode (unrestricted): the remaining gap, an owner sign-off item.
+  Property `app.tenancy.bind-connections` (default `true`) switches it off for an emergency. No API change.
+
+
+### IPR review 1 (2026-11-27, awaiting owner approval)
+
+- **Tenant data source unwrap (finding 6).** `TenantBindingDataSource.unwrap(DataSource.class)` answers the wrapper,
+  not the raw Hikari pool (pool types and MXBeans still unwrap to the pool; Spring Boot reaches the pool for Flyway via
+  `getTargetDataSource()`).
+- **Alias approvals (finding 7).** `SegregationOfDutiesService.approvedByAlias` only considers the latest approved
+  request not yet consumed (`consumedAt IS NULL`); an approval used by an earlier action no longer clears the pair.
+- **`inventory.maxBackdateDays` text (finding 1).** The setting description states that till and device times (sync
+  ops, POS sales and payments, cash sessions, cash drawer) are accepted and flagged, never refused.
 
 ## Status
 

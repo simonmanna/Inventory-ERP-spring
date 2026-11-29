@@ -8,6 +8,12 @@
 | Feature flag | always on |
 | Java package | `com.inventoryerp.invoicing` |
 
+> **ADR-S094 C4 (built, V737).** [ADR-S094](../adr/ADR-S094-centralized-sales.md) §8 lists the 27 creators of
+> customer invoices and credit notes. Each one now creates its documents through `DocumentBuilderService` with a
+> typed `SourceRef`, stored in `Document.sourceKind`. An organization setting can block manual customer invoices; it
+> is off by default. Parity routes (`POST /invoices`, `POST /credit-notes`, `/recurring`) keep their contract. See
+> Deviations.
+
 ## Purpose
 
 Customer invoices, credit notes, vendor bills (+ receipt matching, supplier ledger), customer payments with allocations and withholding, supplier payments, tax calculation, AR/AP reports.
@@ -57,6 +63,77 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 - [x] `docs/PORT_STATUS.md` updated
 
 ## Deviations
+
+- **A posted credit note calls a module hook; a sale invoice's cancel can be refused for fiscal reasons** (ADR-S094
+  C4b, V738; AD-5, owner instruction 2026-11-28). Details in ADR-S094 §5.5, under "As built (C4b)".
+  - New `InvoicePostGuard.afterCreditNotePost(creditNoteId)`, called inside `CreditNoteService.post` after the journal
+    entry, settlement and restock, before `creditnote.issued`. Sales queues the fiscal credit note of a credit note on
+    a registered sale invoice. Throwing rolls the post back.
+  - `POST /invoices/:id/cancel` of a posted sale invoice is refused by the sales guard while its fiscal registration is
+    open (409) and once an outside authority registered it (400). Other invoices are unchanged.
+- **Customer documents name their source; manual invoices can be blocked** (ADR-S094 C4, V737; AD-13 and OD-3, owner
+  instruction 2026-11-28). Details in ADR-S094 §8, under "As built (C4)".
+  - New column `Document.sourceKind`, written by `DocumentBuilderService`, the only class that inserts a `Document`
+    row (a code-scan test enforces this). A database check requires it on sales invoices and credit notes. It is not
+    serialized.
+  - `POST /invoices` is `manual`. `POST /credit-notes` is `credit` when it names `reversedDocumentId`, otherwise
+    `manual`.
+  - The recurring job and the documents engine write their rows through ports implemented by the builder. The rows
+    are unchanged.
+  - Organization setting `invoicing.manualCustomerInvoices`: `allowed` (default, the Nest behaviour) or `blocked`.
+    With `blocked`:
+    - `POST /invoices` → 400 "Manual customer invoices are turned off for this organization: create the invoice
+      from a sale";
+    - `POST /credit-notes` without `reversedDocumentId` → 400 "Manual credit notes are turned off for this
+      organization: a credit note must name the invoice it credits".
+- **Taxed down payments are deducted, not applied** (ADR-S094 C1b, V731; accountant decisions AD-14, AD-15, AD-17
+  recorded 2026-11-28 under the owner's recommended-option instruction). Nest has no down-payment invoices; these rules
+  extend the Spring-only billing of sales orders. Details in `sales-postings.md` §5a.
+  - An invoice line may have a negative quantity (the deduction of a down payment). Posting is sign-aware: negative
+    revenue and tax lines post as debits, zero lines are skipped, a zero-total invoice posts without an AR line and is
+    `paid` at once; a negative total is refused ("An invoice total cannot be negative").
+  - `POST /customer-deposits/:id/apply` and `/refund` refuse a deposit registered from a down-payment invoice with VAT
+    (it is deducted on the final invoice, or credited on its own invoice).
+  - A credit note on a down-payment invoice credits the customer-deposit account only, with the down payment's tax,
+    and consumes the deposit (refused when less is left); reversing it, or cancelling a final invoice that deducted a down payment, releases
+    the deposit.
+  - New post-guard hook `InvoicePostGuard.afterPost`, run in the posting transaction after the transition.
+- **IPR wave 3 (stream E3; owner sign-off required).**
+  - **Bill cancel issues back its receipt** (`issueBackReceipt`, linked rows, journal at the receipt's cost); refused
+    when the goods are no longer on hand (inventory.md deviation 72).
+  - **Undelivered lines never overstate base units.** An undelivered quantity that the line unit cannot state exactly at
+    3 decimals (2 base units in packs of 3) is given in base units (no unit, factor 1, unit price per base unit); an
+    exact one keeps its unit, rounded down. Base quantities use the engine's `returnBaseQuantity`.
+
+- **IPR Phase 1a (2026-11-27, owner decision D4; owner sign-off required).**
+  - **Awaiting delivery.** When the delivery order that carried a sales invoice's goods is cancelled or closed short
+    with goods undelivered, the invoice's `data.stockIssuedBy` mark is replaced by `data.stockAwaitingDelivery`.
+    Posting still issues nothing. The behaviour table (delivery order state × invoice state → stock effect) is in
+    `fleet.md`, "IPR Phase 1a".
+  - **New route `POST /invoices/:id/issue-undelivered`** (no Nest counterpart). It needs `invoice:post` and an
+    `Idempotency-Key` (`@Idempotent(required = true)`), and answers 200 with the invoice, like `/post` and
+    `/cancel`. The optional body is `{ "locationId" }`; without it the stock comes from the invoice's last delivery
+    order's location, else the branch warehouse. It issues the undelivered quantity per line as `sales_invoice` rows.
+    The undelivered quantity is invoiced − posted credit notes − net issued (all issue rows of the invoice, net of
+    linked returns, plus legacy unlinked put-backs).
+  - **Refusals of the new route** (plain English):
+    - 400 when the invoice is not posted/paid ("... only a posted invoice can issue its undelivered goods");
+    - 400 when it is not awaiting ("Invoice X is not awaiting delivery; ...");
+    - 409 while a delivery order of the invoice is open;
+    - 400 when nothing is undelivered.
+    Lock order: invoice row (L1) → stock cells (L3–L6) → journal (L7).
+  - **Credit-note restock source.** The restock now returns against every issue of the credited invoice at once:
+    `sales_invoice`, `cash_sale`, and the `fleet_trip` rows of its delivery orders. Before, it used only one kind,
+    chosen from the mark. The issue loop of the invoice post moved to `InvoiceGoodsService.issueStock` unchanged; F5
+    adds a refusal when the stock is reserved for sales orders.
+  - **F11 (IPR residual, stream H).** The vendor-bill auto-receipt values each line at `subtotal / quantity` as a
+    decimal (decimal.js precision, HALF_UP), end to end. Nest (and the port until now) passed the unit cost through a
+    JS number (`toNumber()`), which loses digits above about 10^10: 3 × 33,333,333,333.333333 less 10 % =
+    89,999,999,999.999999 was received at 90,000,000,000.000000. The receipt's value is now the line's subtotal to the
+    ledger's 6 dp, so the GRNI credit of the receipt matches the bill's GRNI debit.
+  - **M-29.** Vendor bill cancel takes the supplier lock and locks the bill's `VendorBillAutoReceipt` rows before it
+    reads whether a goods receipt absorbed them. A cancel racing an absorbing receipt waits for it and is then
+    refused with the existing "cannot be cancelled ... matched by goods receipt" message.
 
 - **Sales invoices and credit notes are numbered when posted** (sales readiness INV-11, owner decision 2026-11-26).
   Nest numbers a document when the draft is created (`INV-<year>-` / `CN-<year>-` from a PostgreSQL sequence, which
@@ -119,8 +196,9 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
   - **ACR-3: bill price and tax true-up.** A bill priced or taxed differently from the receipt posts the difference
     either way (PPV, input VAT, AP), so the ledger's AP equals the bill's residual. Before, a lower bill price posted
     nothing, and a higher one posted only the net difference.
-  - **ACR-4: three-way match option.** Setting `procurement.billWithoutReceipt`. `auto_receive` (default) keeps the
-    Nest behaviour: the bill receives unreceived stock itself. `block` refuses the bill with 400
+  - **ACR-4: three-way match option.** Setting `procurement.billWithoutReceipt`. `block` is the default since the
+    purchase readiness fixes of 2026-11-27 (see procurement.md); `auto_receive` (opt-in) keeps the Nest behaviour:
+    the bill receives unreceived stock itself. `block` refuses the bill with 400
     `Bill line <product>: <qty> not received yet — post the goods receipt first (Purchasing settings: a supplier bill
     needs a goods receipt)`.
 

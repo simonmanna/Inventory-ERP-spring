@@ -44,6 +44,22 @@ public class SalesDeliverySource implements DeliverySourcePort {
 
     private com.inventoryerp.inventory.application.StockReservationService reservations;
 
+    private SalesRevenueDeferralService deferrals;
+
+    /** ADR-S094 C2b: revenue invoiced before dispatch follows the goods. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDeferrals(@org.springframework.context.annotation.Lazy SalesRevenueDeferralService deferrals) {
+        this.deferrals = deferrals;
+    }
+
+    /** ADR-S094 C2b: release the revenue of what left on the trip, or hold again what came back. */
+    @Override
+    public void deliveryChanged(String sourceId, String loadId, java.time.Instant at) {
+        if (deferrals != null) {
+            deferrals.deliveryChanged(sourceId, loadId, at);
+        }
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setReservations(com.inventoryerp.inventory.application.StockReservationService reservations) {
         this.reservations = reservations;
@@ -79,6 +95,11 @@ public class SalesDeliverySource implements DeliverySourcePort {
         }
     }
 
+    /** DEL-9b: code of the default quarantine location for rejected goods. */
+    public static final String DEFAULT_QUARANTINE_CODE = "SALES-QUARANTINE";
+    /** DEL-9b: name of the default quarantine location for rejected goods. */
+    public static final String DEFAULT_QUARANTINE_NAME = "Sales rejections quarantine";
+
     /** DEL-9b (owner decision 2026-11-26): rejected goods go to quarantine unless the organisation turned it off. */
     @Override
     public String rejectedGoodsLocation(String dispatchLocationId) {
@@ -89,7 +110,7 @@ public class SalesDeliverySource implements DeliverySourcePort {
         if (s != null && s.get("rejectedQuarantineLocationId") != null) {
             return str(s.get("rejectedQuarantineLocationId"));
         }
-        return locations == null ? dispatchLocationId : locations.ensure("SALES-QUARANTINE", "Sales rejections quarantine");
+        return locations == null ? dispatchLocationId : locations.ensure(DEFAULT_QUARANTINE_CODE, DEFAULT_QUARANTINE_NAME);
     }
 
     /** DEL-9a (owner decision 2026-11-26): delivery losses leave COGS unless the organisation turned it off. */
@@ -104,6 +125,14 @@ public class SalesDeliverySource implements DeliverySourcePort {
         }
         return accounts == null ? null : accounts.ensureByCode("5190", "Delivery Losses", "operating_expense",
                 "delivery_loss");
+    }
+
+    /** ADR-S094 OD-6: a cash sale is paid in full before its goods are handed over at the counter. */
+    @Override
+    public boolean prepaid(String sourceId) {
+        Map<String, Object> o = db.row("SELECT \"saleType\" FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ?",
+                sourceId, org());
+        return o != null && "cash".equals(o.get("saleType"));
     }
 
     @Override
