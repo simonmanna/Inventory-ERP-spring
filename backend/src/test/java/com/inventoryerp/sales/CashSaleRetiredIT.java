@@ -69,4 +69,24 @@ class CashSaleRetiredIT extends SaleTestBase {
         assertThat(ok.body().isArray()).isTrue();
         assertThat(call("GET", "/sales/orders/payment-modes", null, outsider).status()).isEqualTo(403);
     }
+
+    @Test
+    @DisplayName("a payment mode whose receiving account cannot take a receipt is not offered")
+    void paymentModeNeedsAUsableAccount() {
+        String[] acc = new String[1];
+        inTenant(() -> acc[0] = accounts.ensureByCode("10" + rnd(), "PM wallet " + sfx, "mobile_money", null));
+        String code = "PM" + rnd();
+        Res created = as("POST", "/accounts/pos-payment-methods", Map.of("code", code, "label", "Wallet " + sfx, "kind",
+                "mobile_money", "accountId", acc[0]));
+        assertThat(created.status()).as(created.raw().body()).isEqualTo(201);
+        assertThat(modeCodes()).contains(code);
+
+        jdbc.sql("UPDATE \"Account\" SET \"isActive\" = false WHERE id = ?").param(acc[0]).update();
+        assertThat(modeCodes()).doesNotContain(code);
+    }
+
+    java.util.List<String> modeCodes() {
+        return ok(200, "GET", "/sales/orders/payment-modes", null).valueStream().map(m -> m.path("code").asString(""))
+                .toList();
+    }
 }
