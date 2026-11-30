@@ -41,7 +41,9 @@ leaves the drawer and the card settlement unexplained.
    cash must cover it).
 5. **Pay-out.** `POST /pos/tips/payout {cashSessionId, amount, reason?, staffUserId?}` (`cash_session:cash_out`,
    `Idempotency-Key` required, 200 like `POST /cash-sessions/movement`): a drawer `pay_out` (counterpart 2190) — **Dr
-   2190 / Cr drawer** — on an open shift that is the caller's own (or any, with a shared drawer). Scope = **the cash
+   2190 / Cr drawer** — on any open shift of the organisation: the pay-out is a supervisor's act at shift close, authorised by
+   `cash_session:cash_out` (cashiers normally lack it; an owner-only rule, found by the pilot drill, left a cashier's
+   tips unpayable — `PosTipsIT.managerPaysOutCashierShift`). Scope = **the cash
    session**: never more than the shift's outstanding tips (collected − paid out, all methods, because card and
    mobile-money tips are also paid out from drawer cash) → 400 "Tips paid out cannot exceed the tips payable for this
    shift (<n>)"; never more than the drawer's expected cash → 400 "The drawer does not contain enough cash for this
