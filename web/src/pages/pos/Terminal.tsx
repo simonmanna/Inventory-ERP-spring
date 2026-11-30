@@ -44,6 +44,7 @@ import { MenuGrid } from './MenuGrid';
 import { OrderPanel } from './OrderPanel';
 import { PrintBlockedDialog } from './PrintBlockedDialog';
 import { PaymentDialog } from './PaymentDialog';
+import type { TipInput } from '@/features/pos/tips';
 import { DiscountDialog } from './DiscountDialog';
 import { LineDiscountDialog } from './LineDiscountDialog';
 import { CustomerDialog } from './CustomerDialog';
@@ -1599,7 +1600,7 @@ const TerminalPage: React.FC = () => {
     finish();
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
     // Offline the quote cannot be had; the cart total stands in and the queued
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
@@ -1642,6 +1643,7 @@ const TerminalPage: React.FC = () => {
           overrideById: input.overrideById, overridePin: input.overridePin,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
+          tip: input.tip,
           transactionDiscountPercent: effectiveTxPct,
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
           transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -1693,6 +1695,7 @@ const TerminalPage: React.FC = () => {
           orderId: activeOrderId,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
+          tip: input.tip,
           transactionDiscountPercent: effectiveTxPct,
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
           transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -1766,6 +1769,7 @@ const TerminalPage: React.FC = () => {
       expectedTotal: total,
       tenders: input.tenders,
       amountTendered: input.amountTendered,
+      tip: input.tip,
       transactionDiscountPercent: effectiveTxPct,
       transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
       transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -2450,6 +2454,7 @@ const TerminalPage: React.FC = () => {
         customerName={customer?.name}
         creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
+        tipsEnabled={caps.tips}
       />
       <OverrideDialog
         open={!!overrideKind}
@@ -2520,6 +2525,7 @@ const TerminalPage: React.FC = () => {
         tableId={tableId ?? null}
         tableLabel={activeTableLabel ?? undefined}
         cashSessionId={session?.id}
+        tipsEnabled={caps.tips}
         onClose={() => setShowSplit(false)}
         onTableClosed={() => {
           setShowSplit(false);

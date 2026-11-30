@@ -15,6 +15,7 @@ import { Plus, X, Trash2, Printer, Wallet, Check } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { PaymentDialog } from './PaymentDialog';
+import type { TipInput } from '@/features/pos/tips';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
 import {
   useSplitState, useAddSplitBills, useAssignSplitItems, useUnassignSplitItems,
@@ -34,9 +35,11 @@ interface Props {
   onClose: () => void;
   /** Fired when the table fully closes (all bills paid) so the parent can reset. */
   onTableClosed?: () => void;
+  /** ADR-S100: offer a tip on each bill's payment. */
+  tipsEnabled?: boolean;
 }
 
-export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, cashSessionId, onClose, onTableClosed }) => {
+export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, cashSessionId, onClose, onTableClosed, tipsEnabled = false }) => {
   const { data: state, isLoading, isFetching, refetch } = useSplitState(tableId ?? undefined, open);
   const addBills = useAddSplitBills();
   const assignItems = useAssignSplitItems();
@@ -131,10 +134,11 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
     } catch (e: any) { toast.error(e?.response?.data?.message || tx('Could not cancel the split')); }
   };
 
-  const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number }) => {
+  const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number; tip?: TipInput }) => {
     if (!payingBill) return;
     const res = await settleBill.mutateAsync({
       billId: payingBill.id, tableId, tenders: input.tenders, cashSessionId, amountTendered: input.amountTendered, expectedTotal: payingBill.totalAmount,
+      tip: input.tip,
     });
     toast.success(tx('{{label}} paid — change {{v2}}', { label: payingBill.label, v2: fmt(res.change ?? 0) }));
     setPayingBill(null);
@@ -330,6 +334,7 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
           onRequestOverride={async () => null}
           onClose={() => setPayingBill(null)}
           onSettle={onPaySettle}
+          tipsEnabled={tipsEnabled}
         />
       ) : null}
 

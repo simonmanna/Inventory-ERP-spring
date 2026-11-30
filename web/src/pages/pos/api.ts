@@ -1,3 +1,4 @@
+import type { TipInput } from '@/features/pos/tips';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
@@ -425,6 +426,7 @@ export interface CheckoutBody {
   tenders?: Array<{ method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit'; amount: number; reference?: string }>;
   paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
   amountTendered?: number;
+  tip?: TipInput;
   transactionDiscountPercent?: number;
   transactionDiscountType?: 'percentage' | 'fixed_amount';
   transactionDiscountAmount?: number;
@@ -526,6 +528,7 @@ export function useSettleTab() {
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      tip?: TipInput;
       transactionDiscountPercent?: number;
       transactionDiscountType?: 'percentage' | 'fixed_amount';
       transactionDiscountAmount?: number;
@@ -613,6 +616,7 @@ export function useSettleOrder() {
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      tip?: TipInput;
       transactionDiscountPercent?: number;
       transactionDiscountType?: 'percentage' | 'fixed_amount';
       transactionDiscountAmount?: number;
@@ -1450,12 +1454,14 @@ export function useSettleSplitBill() {
       amountTendered?: number;
       cashSessionId?: string;
       expectedTotal?: number;
+      tip?: TipInput;
       _idemKey?: string;
     }) => {
       const body = {
         tenders: vars.tenders,
         paymentMethod: vars.paymentMethod,
         amountTendered: vars.amountTendered,
+        tip: vars.tip,
         cashSessionId: vars.cashSessionId, expectedTotal: vars.expectedTotal,
       };
       return submitEntitySaleOperation(`/pos/split-bills/${vars.billId}/settle`, body);

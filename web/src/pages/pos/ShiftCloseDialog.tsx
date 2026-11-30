@@ -34,6 +34,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useCloseShift } from './api';
+import { TipsPayoutPanel } from './TipsPayoutPanel';
 import {
   buildClosingStatementHtml, buildClosingStatementText, type ClosingStatementInput,
 } from './closing-statement';
@@ -817,6 +818,14 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                   expected figure is exposed here by design, so the count is a
                   verification against a known target rather than a blind guess.
                   POS Settings can turn this off for a blind close. */}
+              {recon && session && resolveCapabilities(posSettings as any).tips ? (
+                <TipsPayoutPanel
+                  sessionId={session.id}
+                  totals={recon.report?.totals}
+                  fmt={fmt}
+                  onPaid={() => { void recheck(); }}
+                />
+              ) : null}
               {recon && showClosingAmounts ? (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
