@@ -20,6 +20,8 @@ import { dateTime } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { useLookups } from './inventory-reports/filters';
 import { tx } from '@/lib/i18n/tx';
+import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
+import { countLinesFor, countedAfterScan } from '@/features/inventory/scan-lines';
 
 type CountType = 'opening' | 'closing' | 'cycle' | 'spot';
 const COUNT_TYPE_LABEL: Record<CountType, string> = {
@@ -315,6 +317,26 @@ export function InventoryCountPage() {
   const setEdit = (id: string, patch: Partial<Edit>) =>
     setEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { countedQty: '', reason: '' }), ...patch } }));
 
+  /**
+   * IIP E4: scan to count. One matching line gets +1 (or the pack quantity of a pack barcode); a product counted per
+   * lot narrows the sheet to it so the counter picks the lot line.
+   */
+  const onScanned = (hit: ScannedProduct) => {
+    const matches = countLinesFor(session?.lines ?? [], hit);
+    if (matches.length === 0) {
+      notify.error(tx('This product is not on the count'));
+      return;
+    }
+    if (matches.length > 1) {
+      setSearch(matches[0].productName);
+      return;
+    }
+    const ln = matches[0];
+    const next = countedAfterScan(edits[ln.id]?.countedQty, hit.quantity);
+    setEdit(ln.id, { countedQty: next });
+    notify.success(`${ln.productName}: ${next}`);
+  };
+
   // Derived per-line view (variance from live edits).
   const rows = useMemo(() => {
     const lines = session?.lines ?? [];
@@ -586,6 +608,7 @@ export function InventoryCountPage() {
             </div>
           </div>
 
+          <ScanToAdd onProduct={onScanned} />
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">

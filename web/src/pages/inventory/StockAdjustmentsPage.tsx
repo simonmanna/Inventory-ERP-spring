@@ -30,6 +30,7 @@ import {
   type StockLevel, fetchAllStockLevels, fmtQty, apiErrorMessage as errMsg,
 } from '@/features/inventory/stock-levels';
 import { tx } from '@/lib/i18n/tx';
+import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { VariantSelect } from '@/features/products/variant-select';
 import { fetchVariantOptions } from '@/features/products/variants-api';
 
@@ -243,6 +244,18 @@ export function StockAdjustmentsPage() {
         : l)));
     }).catch(() => updateLine(key, { hasVariants: false }));
   };
+  /** IIP E4: a scanned product fills the first empty line, or a new one. */
+  const addScanned = (hit: ScannedProduct) => {
+    const open = lines.find((l) => !l.productId);
+    let key: number;
+    if (open) key = open.key;
+    else {
+      const nl = blankLine();
+      key = nl.key;
+      setLines((p) => [...p, nl]);
+    }
+    pickProduct(key, hit.productId);
+  };
   /** The product's on-hand is not per variant: a variant line is counted from scratch. */
   const pickVariant = (key: number, variantId: string | null) => updateLine(key, { variantId, actual: '' });
 
@@ -433,6 +446,7 @@ export function StockAdjustmentsPage() {
                 </div>
               </div>
 
+              {locationId && <ScanToAdd onProduct={addScanned} />}
               {!locationId ? (
                 <div className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
                   {tx('Select a location first — system quantities are per location.')}

@@ -814,6 +814,11 @@ existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
   (403 otherwise). Type, unit, costing method, cost price and tracking flags cannot change by import (row error). The
   whole file applies in one transaction under a per-organization advisory lock (all or nothing); at most 5,000 rows.
   Web: `/products/import` (button "Import" on the products list), CSV or .xlsx.
+- **E4 — barcode scan on stock forms** (web only, no new route). `components/scan/scan-box.tsx`: the warehouse
+  tablet's scan box (keyboard wedge + camera via `BarcodeDetector` where it exists), now shared, plus `ScanToAdd`, which
+  resolves a code with the existing `GET /products/resolve-barcode` (`product:read`). On the adjustment, waste and
+  transfer forms a scan fills the first empty line (or adds one); on a count a scan adds 1 (or the pack quantity) to
+  the matching line, and narrows the sheet when the product is counted per lot.
 
 ## Status
 
