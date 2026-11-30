@@ -90,9 +90,30 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 | Deployment drill | §2–§5 for the chosen mode | all steps pass |
 | Deviations approved | owner sign-off | recorded in `docs/spec/pos.md` |
 
+## Release checklist (before production)
+
+Every item must be ticked, or explicitly waived by the owner in writing.
+
+- [ ] PRs #108 → #114 reviewed and merged in order; CI green on `main` after the last merge.
+- [ ] The demo seed has been run on a non-production DEMO stack, and §2–§6 have passed for the chosen deployment mode.
+- [ ] Deviations approved by the owner (`docs/spec/pos.md`):
+  - split-bill needs `pos:checkout`
+  - print delivery and reprint as COPY
+  - stream tickets (`pos:read` or `pos:kds`)
+  - capability profiles
+  - retry-safe order create
+- [ ] **Offline partial-save recovery: open gap.** A stepped `sale.checkout` that fails after part of it was saved
+  (`PARTIAL_COMMIT`) is covered only at the sync-ledger level, with no end-to-end test. Before go-live, either:
+  - add a test-only fault hook and an end-to-end IT, or
+  - the owner accepts the gap and the supervisor recovery steps are rehearsed in the offline drill.
+- [ ] Service-charge tax treatment confirmed by the owner (only if service charge is enabled; not built yet).
+- [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).
+- [ ] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
+- [ ] Database backup taken and rollback build ready (§0).
+
 **Not in this pilot:**
-- service charge, tips and split by seat (W7, owner decisions pending)
+- service charge and tips (decided, not built)
+- split by seat and shared Android table tabs (deferred)
 - EFRIS fiscal receipts (deferred)
-- Android shared table tabs
 
 Do not pilot a customer whose bill needs these.

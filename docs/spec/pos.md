@@ -544,24 +544,52 @@ No migration.
 No migration. W7 builds only what needs no owner decision.
 
 1. **Loyalty, store credit and customer tabs are concurrency-safe.**
-   - Points earn/redeem and tab open/charge/settle take a per-customer transaction lock (`pg_advisory_xact_lock`).
-   - `redeemCredit` locks the `StoreCredit` row, as `issueCredit` already did.
-   - Before the fix (`PosLoyaltyLockingIT`, red), 8 parallel tab charges of 1,000 left a balance of 1,000, and 4
-     redemptions of 50 succeeded on 100 points.
+   - Points earn/redeem, store-credit issue/redeem and tab open/charge/settle take a per-customer transaction lock
+     (`pg_advisory_xact_lock`, one key per customer and ledger kind: points, credit, tab). `issueCredit` and
+     `redeemCredit` also lock the `StoreCredit` row.
+   - The lock covers a customer's first balance, where no row exists yet to lock.
+   - `PosLoyaltyLockingIT` (8 tests) failed before each fix:
+     - same customer: 8 parallel tab charges of 1,000 left a balance of 1,000; 4 redemptions of 50 went through on 100
+       points;
+     - first balance: 3 of 4 parallel first store-credit issues for a new customer got 409 (the unique
+       `StoreCredit (organizationId, partnerId)` row raced). Nothing half-committed, but valid issues were refused;
+     - also covered: first tab charges with no tab open, parallel tab opens, first earns, store-credit redemptions, and
+       4 customers in parallel (each balance right, no cross-customer waiting).
    - Routes, messages and the single-call behaviour are unchanged.
-2. **Waiting for owner decisions** (not built):
+2. **Owner decisions (2026-11-30).**
 
-   | Item | Decision needed | Recommendation |
+   | Item | Decision | State |
    |---|---|---|
-   | Service charge | GL account and tax treatment | A service product line on the bill, so it uses the existing revenue/tax GL. Percentage per mode as a capability; taxable flag per org. |
-   | Tips | Liability account and payout | Credit `tips_payable` at settle and pay out from the shift's cash. Excluded from revenue and from the Z sales total. |
-   | Loyalty / tab GL | Nest posts no GL here (a deviation) | Points: no GL until redemption, then a discount. Tabs: post the AR or customer-deposit journal on charge and settle. |
-   | Split by seat | Seat model | Nullable `OrderItem.seat` (additive migration), a seat chip on lines, split creating one bill per seat. Own PR. |
-   | EFRIS fiscal | Owner said "not yet" | Reuse the `SaleFiscalService` / `SaleFiscalJob` pattern when enabled. |
-   | Shared Android table tabs | Android scope | Android reads and writes `/pos/tabs` like the web, after the relay pilot. |
+   | Service charge | A separate, configurable bill line. Tax treatment is configurable and must be confirmed before production. | Not built. Own PR; the GL account and tax setting go to the owner before go-live. |
+   | Tips | Credit a `tips_payable` liability, kept out of revenue and out of the sales and Z sales totals. Pay out from the shift's cash. | Not built. Own PR. |
+   | Loyalty / customer-tab GL | Keep the Nest behaviour: no GL postings. | Kept. See the limitation below. |
+   | Split by seat | Deferred to separate work. | Not built. |
+   | Shared Android table tabs | Deferred to separate work. | Not built. |
+   | EFRIS fiscal | Stays deferred. | Not built. |
+   | Loyalty balances | Convert from floating point to exact values, planned independently of the GL decision. | Planned below. |
 
-   Points and tab balances still use `double`, as Nest does. They should move to `BigDecimal` when the GL decision
-   above is taken.
+3. **Limitation kept from Nest: loyalty points, store-credit redemption and customer tabs post no GL.**
+   - A tab charge or settle moves no receivable.
+   - Points earned or redeemed create no liability or discount entry.
+   - Store-credit *issue* does post: funding account Dr, store-credit liability Cr.
+   - The trial balance therefore does not show open tab balances or the points liability. Read them from
+     `CustomerTab` / `LoyaltyLedger` until a GL decision is taken.
+4. **Plan: exact loyalty balances** (separate PR, not built).
+   - Today: `PosLoyaltyService` does points, store-credit and tab arithmetic in `double` and writes through
+     `PosSql.decOf`.
+   - The columns are already `numeric`, so **no migration** is needed.
+   - Steps:
+     1. A read-only data assessment (SQL in `docs/audits/`) for rows whose stored value has more decimals than the
+        currency allows, or a ledger whose running `balanceAfter` does not match `sum(delta)`.
+     2. A failing unit test with values that `double` rounds wrongly, e.g. 0.1 + 0.2 and large UGX amounts.
+     3. Switch the service to `BigDecimal`, keeping Nest's rounding: points use `floor`; money uses the currency scale
+        with HALF_UP.
+     4. Keep the response JSON identical (`PosSql.js`).
+   - Existing rows are not rewritten. A mismatch found in step 1 goes to the owner.
+5. **Pre-existing bug found (Nest has it too, not fixed).** When a customer's store credit is spent to 0, the row
+   becomes `isActive = false`. A later `issueCredit` looks only for an active row, tries to insert a second row, and
+   hits the unique key, so the customer gets 409. Fixing it (reactivate the row) is a deviation that needs owner
+   approval.
 
 ## Status
 

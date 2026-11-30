@@ -175,6 +175,8 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Choose the account funding this store credit");
         }
         return tx.execute(st -> {
+            // W7: the row lock below finds nothing for a customer's first credit; the customer lock covers that case.
+            lockCustomer("credit", partnerId);
             jdbc.sql("SELECT id FROM \"StoreCredit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
                     .params(orgId, partnerId).query().listOfRows();
             Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?"
@@ -232,7 +234,8 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
-            // W7: lock the credit row like issueCredit does, so a concurrent issue or redeem cannot be lost.
+            // W7: lock the customer and the credit row like issueCredit does, so a concurrent issue or redeem is not lost.
+            lockCustomer("credit", partnerId);
             jdbc.sql("SELECT id FROM \"StoreCredit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
                     .params(orgId, partnerId).query(String.class).list();
             Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?"
@@ -319,7 +322,7 @@ public class PosLoyaltyService {
     }
 
     /**
-     * POS remediation W7: serialise read-balance-then-write per customer and ledger kind (points, tab) for the rest of
+     * POS remediation W7: serialise read-balance-then-write per customer and ledger kind (points, credit, tab) for the rest of
      * the transaction. Without it two tills at once lost a tab charge or spent the same points twice.
      */
     private void lockCustomer(String kind, String partnerId) {

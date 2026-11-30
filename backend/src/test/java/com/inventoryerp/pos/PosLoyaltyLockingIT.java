@@ -80,4 +80,110 @@ class PosLoyaltyLockingIT extends ApiTestSupport {
                 + " ORDER BY \"createdAt\" DESC, \"balanceAfter\" ASC LIMIT 1").param(c).query(BigDecimal.class).single();
         assertThat(last).as("ledger balance never negative").isGreaterThanOrEqualTo(BigDecimal.ZERO);
     }
+
+    BigDecimal tabBalance(String c) {
+        return jdbc.sql("SELECT balance FROM \"CustomerTab\" WHERE \"partnerId\" = ? AND \"isOpen\"").param(c)
+                .query(BigDecimal.class).single();
+    }
+
+    BigDecimal points(String c) {
+        return jdbc.sql("SELECT coalesce(sum(delta), 0) FROM \"LoyaltyLedger\" WHERE \"partnerId\" = ?").param(c)
+                .query(BigDecimal.class).single();
+    }
+
+    String fundingAccount() {
+        return jdbc.sql("SELECT a.id FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                + " WHERE a.\"organizationId\" = ? AND c.key IN ('bank', 'operating_expense') AND a.\"isPostable\" = true"
+                + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL AND a.id NOT IN (SELECT \"defaultAccountId\""
+                + " FROM \"CashRegister\" WHERE \"defaultAccountId\" IS NOT NULL) ORDER BY a.code LIMIT 1")
+                .param(demoOrg).query(String.class).single();
+    }
+
+    @Test
+    @DisplayName("initial balance: parallel first charges with no tab open create one tab holding every charge")
+    void parallelFirstChargesCreateOneTab() {
+        String c = customer();
+        List<Res> res = race(6, i -> as("POST", "/pos/loyalty/tab/charge", Map.of("partnerId", c, "documentId",
+                "first-" + i, "amount", 500)));
+        assertThat(res).as(res.stream().map(r -> r.raw().body()).toList().toString()).allMatch(r -> r.status() == 201);
+        assertThat(jdbc.sql("SELECT count(*) FROM \"CustomerTab\" WHERE \"partnerId\" = ?").param(c).query(Long.class)
+                .single()).as("one tab").isEqualTo(1);
+        assertThat(tabBalance(c)).isEqualByComparingTo("3000");
+    }
+
+    @Test
+    @DisplayName("initial balance: parallel tab opens for one customer open exactly one tab")
+    void parallelOpensOneTab() {
+        String c = customer();
+        List<Res> res = race(5, i -> as("POST", "/pos/loyalty/tab/open", Map.of("partnerId", c, "creditLimit", 0)));
+        assertThat(res).allMatch(r -> r.status() == 201);
+        assertThat(res.stream().map(r -> r.body().get("id").asString()).distinct().count()).as("same tab").isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM \"CustomerTab\" WHERE \"partnerId\" = ?").param(c).query(Long.class)
+                .single()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("initial balance: parallel first earns for a new customer add up, each ledger row has its own balance")
+    void parallelFirstEarns() {
+        String c = customer();
+        ok(201, "POST", "/pos/loyalty/program/ensure", null);
+        List<Res> res = race(5, i -> as("POST", "/pos/loyalty/earn", Map.of("partnerId", c, "documentId", "e-" + i,
+                "amount", 10000)));
+        assertThat(res).allMatch(r -> r.status() == 201);
+        assertThat(points(c)).isEqualByComparingTo("500");
+        List<BigDecimal> after = jdbc.sql("SELECT \"balanceAfter\" FROM \"LoyaltyLedger\" WHERE \"partnerId\" = ?"
+                + " ORDER BY \"balanceAfter\"").param(c).query(BigDecimal.class).list();
+        assertThat(after).as("a running balance, no two rows read the same old balance")
+                .usingElementComparator(BigDecimal::compareTo).containsExactly(new BigDecimal("100"),
+                        new BigDecimal("200"), new BigDecimal("300"), new BigDecimal("400"), new BigDecimal("500"));
+    }
+
+    @Test
+    @DisplayName("initial balance: parallel first store-credit issues create one credit row holding every issue")
+    void parallelFirstCreditIssues() {
+        String c = customer();
+        String funding = fundingAccount();
+        ok(200, "PUT", "/settings/pos.storeCreditIssueLimit", Map.of("value", 50000));
+        List<Res> res = race(4, i -> as("POST", "/pos/loyalty/credit/issue", Map.of("partnerId", c, "amount", 1000,
+                "source", "gift_card", "fundingAccountId", funding)));
+        assertThat(res).as(res.stream().map(r -> r.raw().body()).toList().toString()).allMatch(r -> r.status() == 201);
+        assertThat(jdbc.sql("SELECT count(*) FROM \"StoreCredit\" WHERE \"partnerId\" = ?").param(c).query(Long.class)
+                .single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT balance FROM \"StoreCredit\" WHERE \"partnerId\" = ?").param(c)
+                .query(BigDecimal.class).single()).isEqualByComparingTo("4000");
+    }
+
+    @Test
+    @DisplayName("parallel store-credit redemptions never spend more than the balance")
+    void parallelCreditRedemptions() {
+        String c = customer();
+        ok(200, "PUT", "/settings/pos.storeCreditIssueLimit", Map.of("value", 50000));
+        ok(201, "POST", "/pos/loyalty/credit/issue", Map.of("partnerId", c, "amount", 1000, "source", "gift_card",
+                "fundingAccountId", fundingAccount()));
+        List<Res> res = race(5, i -> as("POST", "/pos/loyalty/credit/redeem", Map.of("partnerId", c, "amount", 300,
+                "documentId", "r-" + i)));
+        long ok = res.stream().filter(r -> r.status() == 201).count();
+        assertThat(ok).isEqualTo(3);
+        assertThat(jdbc.sql("SELECT balance FROM \"StoreCredit\" WHERE \"partnerId\" = ?").param(c)
+                .query(BigDecimal.class).single()).isEqualByComparingTo("100");
+    }
+
+    @Test
+    @DisplayName("different customers in parallel: each balance is right and no call waits on another customer's lock")
+    void differentCustomersDoNotInterfere() {
+        ok(201, "POST", "/pos/loyalty/program/ensure", null);
+        List<String> cs = List.of(customer(), customer(), customer(), customer());
+        // 4 customers × (2 tab charges + 2 earns), all released at once.
+        List<Res> res = race(16, i -> {
+            String c = cs.get(i % 4);
+            return i < 8 ? as("POST", "/pos/loyalty/tab/charge", Map.of("partnerId", c, "documentId", "dc-" + i,
+                    "amount", 700)) : as("POST", "/pos/loyalty/earn", Map.of("partnerId", c, "documentId", "de-" + i,
+                    "amount", 10000));
+        });
+        assertThat(res).as(res.stream().map(r -> r.raw().body()).toList().toString()).allMatch(r -> r.status() == 201);
+        for (String c : cs) {
+            assertThat(tabBalance(c)).as("tab of %s", c).isEqualByComparingTo("1400");
+            assertThat(points(c)).as("points of %s", c).isEqualByComparingTo("200");
+        }
+    }
 }
