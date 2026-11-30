@@ -244,6 +244,35 @@ class IipCountsEngineIT extends InventoryAuditSupport {
         assertBooksGreen();
     }
 
+    @Test
+    @DisplayName("IIP R1 P3-4: a lot adjustment drafted before S6 (system quantity = the whole quant) is refused at"
+            + " approval, even forced: it must be drafted again")
+    void preUpgradeLotAdjustmentRefused() {
+        String p = product("IIP-S6OLD", Map.of("batchTracking", true, "costPrice", 6));
+        receive(p, main, 5, 6, m -> m.batch("S6O-A"));
+        receive(p, main, 3, 6, m -> m.batch("S6O-B"));
+        String id = UUID.randomUUID().toString();
+        String code = "ADJ-OLD-" + id.substring(0, 6);
+        // the row as the pre-S6 code wrote it: qtySystem = the whole quant (8), the count of lot S6O-A = 4
+        asOrgRun(() -> {
+            jdbc.sql("INSERT INTO \"StockAdjustment\" (id, \"organizationId\", \"adjCode\", \"locationId\", reason,"
+                    + " status, \"performedById\", \"responsibleById\", \"approvedById\", \"createdBy\", \"createdAt\","
+                    + " \"updatedAt\") VALUES (?, ?, ?, ?, 'cycle_count', 'pending', ?, ?, ?, ?, now(), now())")
+                    .params(id, org, code, main, auditUserId, auditUserId, auditUserId, auditUserId).update();
+            jdbc.sql("INSERT INTO \"StockAdjustmentItem\" (id, \"organizationId\", \"adjId\", \"productId\","
+                    + " \"productName\", \"qtySystem\", \"qtyActual\", \"qtyDiff\", \"batchNumber\") VALUES (?, ?, ?,"
+                    + " ?, 'IIP-S6OLD', 8, 4, -4, 'S6O-A')").params(UUID.randomUUID().toString(), org, id, p).update();
+        });
+        Res refused = api("POST", "/inventory/adjustments/" + id + "/approve", Map.of("force", true, "forceReason",
+                "approve anyway"));
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.body().get("message").asString()).isEqualTo("Adjustment " + code + " was drafted before"
+                + " lot lines were counted per lot; cancel it and draft it again");
+        assertThat(lot(p, "S6O-A")).isEqualByComparingTo("5");
+        assertThat(onHand(p, main)).isEqualByComparingTo("8");
+        assertBooksGreen();
+    }
+
     // ------------------------------------------------------------------ S10
 
     @Test

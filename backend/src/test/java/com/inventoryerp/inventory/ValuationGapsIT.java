@@ -366,6 +366,38 @@ class ValuationGapsIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("IIP R1 P3-8: 'moved after the revaluation date' cuts the day in the business time zone, not UTC")
+    void revaluationDateUsesBusinessDay() {
+        String p = product("ZoneDated", "AVCO");
+        LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(2);
+        // the first receipt the day before; the second at 12:00 UTC on the revaluation day = the next day at UTC+14
+        for (Object[] r : List.of(new Object[] {10, day.minusDays(1)}, new Object[] {5, day})) {
+            ok(200, "POST", "/procurement/goods-receipts/adhoc", Map.of("partnerId", TestSuppliers.supplier(jdbc, org),
+                    "warehouseId", location, "receivedAt", ((LocalDate) r[1]).atTime(12, 0).toInstant(ZoneOffset.UTC)
+                            .toString(), "lines", List.of(Map.of("productId", p, "description", "Goods", "quantity",
+                                    r[0], "unitCost", 10))));
+        }
+        assertThat(jdbc.sql("SELECT max(\"effectiveAt\") FROM \"InventoryLedger\" WHERE \"productId\" = ?").param(p)
+                .query(java.sql.Timestamp.class).single().toInstant()).isEqualTo(day.atTime(12, 0)
+                        .toInstant(ZoneOffset.UTC));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kind", "revaluation");
+        body.put("date", day.toString());
+        body.put("lines", List.of(line(p, "unitCostAfter", 12)));
+        String id = ok(201, "POST", "/inventory/revaluations", body).get("id").asString();
+        new com.inventoryerp.kernel.common.BusinessZone("Pacific/Kiritimati");
+        try {
+            Res moved = keyed("POST", "/inventory/revaluations/" + id + "/post", null, token);
+            assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
+            assertThat(moved.body().get("message").asString()).startsWith("Stock of ZoneDated moved after the"
+                    + " revaluation date");
+        } finally {
+            new com.inventoryerp.kernel.common.BusinessZone("UTC");
+        }
+        assertThat(avg(p)).isEqualByComparingTo("10");
+    }
+
+    @Test
     @DisplayName("IIP C-6: reversing a FIFO revaluation restores each lot's own unit cost (not the flattened average)")
     void fifoRevaluationReverseRestoresLots() {
         String p = product("Layers", "FIFO");

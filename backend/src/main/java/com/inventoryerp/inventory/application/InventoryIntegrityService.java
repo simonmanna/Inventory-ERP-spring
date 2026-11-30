@@ -952,7 +952,11 @@ public class InventoryIntegrityService {
      * included). IPR 1d: a source type is linked once it has written a linked row; from then on an unlinked row of that
      * type written after its first linked one ({@code afterLinked}) is a regression and fails the check. Rows written
      * before (history, never repaired) and source types still unlinked (deferred: vendor-bill cancel, production
-     * reversal) are listed only. Self-calibrating: no cut-off date to configure. IIP J2 (S2): transfers are never
+     * reversal) are listed only. Self-calibrating: no cut-off date to configure. IIP R1 (P2-2): "linked since" is per
+     * (source type, ledger type) once that ledger type has a linked row, so a ledger type newly linked under an older
+     * source type (a fleet work order's {@code reversal_in} next to its long-linked {@code return_in}) keeps its own
+     * history listed only; a ledger type never linked yet falls back to its source type's first linked row. IIP J2 (S2):
+     * transfers are never
      * restocks (a sales return's quarantine move after inspection is a transfer of goods already back), so their rows
      * are left out.
      */
@@ -962,16 +966,20 @@ public class InventoryIntegrityService {
         String out = types(-1);
         String both = types(0);
         Found f = find("""
-                WITH firsts AS (SELECT x."referenceType" AS rt, MIN(x."createdAt") AS at FROM "InventoryLedger" x
+                WITH firsts AS (SELECT x."referenceType" AS rt, x.type AS ty, MIN(x."createdAt") AS at
+                                  FROM "InventoryLedger" x
                                  WHERE x."organizationId" = :org AND x."reversesLedgerId" IS NOT NULL
                                    AND x."referenceType" IN (%s, %s, %s, 'fleet_work_order')
-                                 GROUP BY 1)
+                                 GROUP BY 1, 2),
+                     byref AS (SELECT rt, MIN(at) AS at FROM firsts GROUP BY 1)
                 SELECT l."referenceType", CASE WHEN l."quantityChange" > 0 THEN 'inflow' ELSE 'outflow' END AS direction,
                        count(*) AS rows, SUM(abs(l."quantityChange")) AS quantity, MIN(l."createdAt") AS "firstAt",
-                       MAX(l."createdAt") AS "lastAt", MIN(fi.at) AS "linkedSince",
-                       count(*) FILTER (WHERE fi.at IS NOT NULL AND l."createdAt" > fi.at) AS "afterLinked",
+                       MAX(l."createdAt") AS "lastAt", MIN(COALESCE(fi.at, fr.at)) AS "linkedSince",
+                       count(*) FILTER (WHERE COALESCE(fi.at, fr.at) IS NOT NULL
+                                          AND l."createdAt" > COALESCE(fi.at, fr.at)) AS "afterLinked",
                        count(*) OVER () AS failures_total
-                  FROM "InventoryLedger" l LEFT JOIN firsts fi ON fi.rt = l."referenceType"
+                  FROM "InventoryLedger" l LEFT JOIN firsts fi ON fi.rt = l."referenceType" AND fi.ty = l.type
+                  LEFT JOIN byref fr ON fr.rt = l."referenceType"
                  WHERE l."organizationId" = :org AND l."reversesLedgerId" IS NULL AND l."quantityChange" <> 0
                    AND l.type::text NOT IN ('transfer_in', 'transfer_out')
                    AND ((l."referenceType" IN (%s) AND l."quantityChange" > 0)

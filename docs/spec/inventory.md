@@ -612,7 +612,9 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
       only through delta callers (fuel-tank dip reconciliation, a stale delta).
     - **S6:** an adjustment line naming a lot of a lot-tracked product is counted against that lot's quantity
       (`qtySystem`, the drift check and the posted delta) and moves only that lot; the offline `stock.adjust` op uses
-      the same basis. Before, the lot line was measured against the whole quant.
+      the same basis. Before, the lot line was measured against the whole quant. IIP R1 (P3-4): lines record their
+      basis (`StockAdjustmentItem.lotBasis`, V755); a lot line drafted before S6 is refused at approval, forced or
+      not: `Adjustment <code> was drafted before lot lines were counted per lot; cancel it and draft it again`.
     - **S10:** reversing a stock adjustment is refused while a submitted inventory or bottle count references it
       (`Adjustment <code> was posted by count <count>, which is submitted; it cannot be reversed. Count the stock again
       to correct it`).
@@ -824,7 +826,8 @@ IIP J4 (cross-module GL and engine integration, branch `phase/IIP-j4`; evidence 
   future"); one older than `inventory.maxBackdateDays` is refused (400 "Revaluation date is more than N days in the
   past"), at create and at post. Document choice: the posted amount is the quantity on hand at posting × the change,
   and the journal is dated on the revaluation date, so a post is refused when the pool's quantity moved after that day
-  (400 "Stock of X moved after the revaluation date D; date the revaluation today").
+  (400 "Stock of X moved after the revaluation date D; date the revaluation today"). IIP R1 (P3-8): "after that day"
+  is after midnight ending D in the business time zone (`APP_TIMEZONE`), not UTC.
 - **C-6: a revaluation reversal restores each lot.** Posting records the quant's running average and every open lot's
   unit cost (`InventoryRevaluationLine.costsBefore`, V752); the reversal puts those back instead of flattening every lot
   to the pool's average. Lines posted before V752 keep the old behaviour.

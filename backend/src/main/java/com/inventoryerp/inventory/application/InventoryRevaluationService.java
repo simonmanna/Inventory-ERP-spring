@@ -593,7 +593,8 @@ public class InventoryRevaluationService {
      */
     private void assertNotMovedSince(Map<String, Object> product, String productId, String variantId, String locationId,
             LocalDate day) {
-        Instant after = day.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        // IIP R1 (P3-8): the revaluation day ends at midnight of the business time zone, not UTC
+        Instant after = day.plusDays(1).atStartOfDay(com.inventoryerp.kernel.common.BusinessZone.get()).toInstant();
         long moved = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND \"productId\" = ?"
                         + " AND coalesce(\"variantId\", '') = ? AND \"locationId\" = ? AND \"quantityChange\" <> 0 AND"
                         + " coalesce(\"effectiveAt\", \"createdAt\") >= ?")

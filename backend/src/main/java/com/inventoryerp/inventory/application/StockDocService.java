@@ -627,12 +627,14 @@ public class StockDocService {
                 .update();
         for (DocLine i : dto.items()) {
             BigDecimal qtySystem = systemQty(i.productId(), i.variantId(), dto.locationId(), i.batchNumber());
+            // IIP R1 (P3-4): the line records that its system quantity is the named lot's (S6)
             jdbc.sql("INSERT INTO \"StockAdjustmentItem\" (id, \"organizationId\", \"adjId\", \"productId\", \"variantId\","
-                            + " \"productName\", unit, \"qtySystem\", \"qtyActual\", \"qtyDiff\", \"batchNumber\")"
-                            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                            + " \"productName\", unit, \"qtySystem\", \"qtyActual\", \"qtyDiff\", \"batchNumber\", \"lotBasis\")"
+                            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                     .params(UUID.randomUUID().toString(), org(), id, i.productId(), i.variantId(),
                             names.getOrDefault(i.productId(), "Unknown"), i.unit(), qtySystem, i.qtyActual(),
-                            i.qtyActual().subtract(qtySystem), i.batchNumber())
+                            i.qtyActual().subtract(qtySystem), i.batchNumber(),
+                            lotTracked(i.productId(), i.batchNumber()))
                     .update();
         }
         return withItems(adjustment(id));
@@ -680,6 +682,16 @@ public class StockDocService {
         List<Map<String, Object>> items = items("StockAdjustmentItem", StockAdjustmentItem.class, "adjId", id);
         if (!embedded) {
             assertNoOpenCount(str(doc, "locationId"));
+            // IIP R1 (P3-4): a lot line drafted before S6 holds the whole quant as its system quantity; its count
+            // cannot be read against the lot, so it is drafted again (forcing would post a wrong variance).
+            long preLot = jdbc.sql("SELECT count(*) FROM \"StockAdjustmentItem\" i JOIN \"Product\" p ON p.id ="
+                    + " i.\"productId\" WHERE i.\"adjId\" = ? AND i.\"organizationId\" = ? AND NOT i.\"lotBasis\""
+                    + " AND COALESCE(btrim(i.\"batchNumber\"), '') <> '' AND p.\"batchTracking\" = true")
+                    .params(id, org()).query(Long.class).single();
+            if (preLot > 0) {
+                throw ApiException.badRequest("Adjustment " + doc.get("adjCode") + " was drafted before lot lines were"
+                        + " counted per lot; cancel it and draft it again");
+            }
         }
         if (claim("StockAdjustment", id, "approved") == 0) {
             throw ApiException.badRequest("Adjustment was posted or cancelled concurrently");
@@ -868,18 +880,23 @@ public class StockDocService {
      * lot), else the whole quant.
      */
     public BigDecimal systemQty(String productId, String variantId, String locationId, String batchNumber) {
-        if (batchNumber != null && !batchNumber.isBlank()) {
-            Boolean lotTracked = jdbc.sql("SELECT \"batchTracking\" FROM \"Product\" WHERE id = ? AND \"organizationId\" = ?")
-                    .params(productId, org()).query(Boolean.class).optional().orElse(false);
-            if (Boolean.TRUE.equals(lotTracked)) {
-                return jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"InventoryBatch\" WHERE \"organizationId\" = ?"
-                                + " AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? AND \"locationId\" = ?"
-                                + " AND \"batchNumber\" = ? AND \"isActive\" = true")
-                        .params(org(), productId, variantId, locationId, batchNumber).query(BigDecimal.class).single();
-            }
+        if (lotTracked(productId, batchNumber)) {
+            return jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"InventoryBatch\" WHERE \"organizationId\" = ?"
+                            + " AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? AND \"locationId\" = ?"
+                            + " AND \"batchNumber\" = ? AND \"isActive\" = true")
+                    .params(org(), productId, variantId, locationId, batchNumber).query(BigDecimal.class).single();
         }
         Map<String, Object> si = lookups.stockItem(productId, variantId, locationId);
         return si == null ? Money.ZERO : dec(si, "quantity");
+    }
+
+    /** IIP S6: the line names a lot of a lot-tracked product (it is counted against that lot). */
+    private boolean lotTracked(String productId, String batchNumber) {
+        if (batchNumber == null || batchNumber.isBlank()) {
+            return false;
+        }
+        return Boolean.TRUE.equals(jdbc.sql("SELECT \"batchTracking\" FROM \"Product\" WHERE id = ? AND"
+                + " \"organizationId\" = ?").params(productId, org()).query(Boolean.class).optional().orElse(false));
     }
 
     /** Discard a not-yet-posted adjustment. */

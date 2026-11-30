@@ -671,7 +671,10 @@ public class DebitNotesService {
                 List<ReturnPart> parts = returnParts(consumed, chosen, qty, orgId);
                 if (isStock && qty.signum() > 0 && !parts.isEmpty()) {
                     BigDecimal cost = Money.ZERO;
-                    for (ReturnPart part : parts) {
+                    // IIP R1 (P3-5): the parts of one product in the engine's lock order (by location, then lot),
+                    // not receipt order, so two returns of the same product cannot take the quant locks crosswise.
+                    for (ReturnPart part : StockMove.inLockOrder(parts, ReturnPart::locationId,
+                            ReturnPart::batchNumber)) {
                         StockMove move = StockMove.of((String) ln.get("productId"), part.locationId(), part.quantity())
                                 .variant((String) ln.get("variantId"))
                                 .uom((String) ln.get("uomId"), ln.get("uomFactor") == null ? null
