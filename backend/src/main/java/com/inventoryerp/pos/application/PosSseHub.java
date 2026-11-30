@@ -105,6 +105,11 @@ public class PosSseHub {
         return clients.size();
     }
 
+    /** ADR-S097: after a gap in change signals, every connected organisation gets a fresh snapshot. */
+    public void changedAll() {
+        clients.stream().map(Client::organizationId).distinct().forEach(this::changed);
+    }
+
     private void flush(String organizationId) {
         dirty.remove(organizationId);
         Map<String, List<Client>> groups = new LinkedHashMap<>();

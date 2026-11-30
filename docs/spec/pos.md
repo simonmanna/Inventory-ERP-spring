@@ -519,19 +519,29 @@ ADR-S097, migration V743 (`PosStreamTicket`). Post-parity extension; existing st
    (`kind` order | table | kitchen | print | resync, `id`, `branchId`, `at`, small display fields); clients refetch.
    `NOTIFY` is transactional, so a rolled-back change announces nothing. The tables snapshot hub now refreshes on
    signals from any replica (before: only on the replica that ran the outbox worker).
-2. **Sources.** KDS ticket create / transition / cancel (inside the write transaction); order and table domain events
+2. **Sources.** KDS ticket create / transition / cancel / voided line / priority / chef assignment (inside the write
+   transaction); order and table domain events
    (from the outbox handler); print jobs that fail, go uncertain or are retried by a relay.
-3. **`POST /pos/stream-ticket`** (any signed-in user, 201 `{ticket, expiresInSeconds: 60}`): one-time ticket, only its
+3. **`POST /pos/stream-ticket`** (`pos:read` or `pos:kds`, 201 `{ticket, expiresInSeconds: 60}`): one-time ticket, only its
    SHA-256 stored; it opens any SSE path (`?ticket=`) and nothing else. It carries the cashier identity when a POS
    token was present; a cashier revoked meanwhile is refused. `?access_token=` stays accepted on the old three stream
-   paths for older clients (C5) — to be removed once every client uses tickets.
-4. **`GET /pos/events/stream`** (`pos:read`, `?branchId=` optional): `hello`, then signals for this organisation; with
-   `branchId`, other branches' signals are dropped (organisation-wide signals still arrive).
+   paths only, for older clients (C5) — never on `/pos/events/stream`; to be removed once every client uses tickets.
+4. **`GET /pos/events/stream`** (`pos:read` or `pos:kds`, `?branchId=` optional): `hello` (with `listening`), then
+   signals for this organisation; with `branchId`, other branches' signals are dropped (organisation-wide signals still
+   arrive). When the replica loses its `LISTEN` connection it sends `{type: status, listening: false}`; after it
+   reconnects, `resync` and `listening: true`. The listener keeps the pool's driver properties and init SQL, adds TCP
+   keepalive and a 30 s socket timeout, and probes with `SELECT 1` every 30 s, so a half-open connection is noticed.
+   Payloads over 7000 **bytes** drop their display fields.
 5. **Web.** Terminal and KDS subscribe (`usePosSignals`); the tables stream uses tickets; every reconnect fetches a
    new ticket with 1–30 s backoff and resyncs; the waiter gets a "Ready: <label>" toast when the kitchen bumps a
-   ticket; the KDS poll slows from 2 s to 15 s while the stream is healthy. A 404 on the ticket route falls back to
-   the legacy URL.
-6. **Routes:** 2 new (POS authorization matrix 238 → 240).
+   ticket; the KDS poll slows from 2 s to 15 s while the stream is healthy (`listening` true). A 404 or 403 on the
+   ticket route falls back to the legacy URL on the old streams, without a toast (a tables-only role keeps its live
+   floor plan); the events stream then stops retrying and polling continues.
+6. **Routes:** 2 new (POS authorization matrix 239 → 241).
+7. **Review of #110 (2026-11-30):** fixed with red→green ITs (`PosRealtimeIT` #110 cases) and web tests — KDS edits
+   without a signal, kitchen-only users refused by the events stream, tables-only users stuck retrying a 403, a
+   silently dead listener, listener driver settings, character-vs-byte payload cap, `?access_token=` on the new
+   stream, tables hub missing `resync` (and refreshed twice on the outbox replica).
 
 Not in W3: Android has no SSE (it keeps polling); the communication inbox stream still uses `?access_token=`; a
 connection pooler in transaction mode (pgbouncer) cannot carry `LISTEN` — the listener uses a direct connection;
