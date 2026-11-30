@@ -27,8 +27,7 @@ const EMPTY: Required<Omit<PrinterInput, 'enabled'>> & { enabled: boolean } = {
 
 const MODE_HELP: Record<string, string> = {
   server: 'The API sends the ticket over the network (host:port, usually port 9100). Use when the API runs on the same network as the printer.',
-  relay: 'An enrolled POS device on the printer\'s network pulls the ticket and prints it. Use with a cloud API.',
-  browser: 'Attended fallback: the ticket is shown for printing from the browser.',
+  relay: 'An enrolled POS device on the printer\'s network pulls the ticket and prints it. Use with a cloud API. Choose the printer\'s branch or its relay device.',
 };
 
 const PrintersPage: React.FC = () => {
@@ -140,7 +139,6 @@ const PrintersPage: React.FC = () => {
                 onChange={(e) => setForm({ ...form, deliveryMode: e.target.value as PrinterFE['deliveryMode'] })}>
                 <option value="server">{tx('Server (API prints directly)')}</option>
                 <option value="relay">{tx('Relay (a POS device prints)')}</option>
-                <option value="browser">{tx('Browser (attended fallback)')}</option>
               </select>
             </div>
             <p className="sm:col-span-2 text-xs text-muted-foreground">{tx(MODE_HELP[form.deliveryMode ?? 'server'])}</p>

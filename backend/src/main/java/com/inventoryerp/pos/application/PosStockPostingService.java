@@ -43,11 +43,18 @@ public class PosStockPostingService {
     private final AuditService audit;
     private final PosInvoiceService billing;
     private InventoryIntegrityService integrity;
+    private KitchenWaste kitchenWaste;
 
     public PosStockPostingService(PosDb db, AuditService audit, PosInvoiceService billing) {
         this.db = db;
         this.audit = audit;
         this.billing = billing;
+    }
+
+    /** W1 review: an open kitchen-waste exception can be retried from the Posting Monitor. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setKitchenWaste(KitchenWaste kitchenWaste) {
+        this.kitchenWaste = kitchenWaste;
     }
 
     /** IPR GL-3: resolving an integrity value finding re-runs its check. */
@@ -210,6 +217,45 @@ public class PosStockPostingService {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("assignedToId", assignedToId);
         return db.update(InventoryException.class, data, "id = ? AND \"organizationId\" = ?", id, org());
+    }
+
+    /**
+     * POS remediation W1 review (addition, Nest had no retry): issue an open {@code kitchen_waste} exception's waste
+     * again. Success resolves it ("Waste issued on retry"); a failure keeps it open with the new reason. The waste key
+     * makes a retry idempotent, so stock never leaves twice.
+     */
+    @Transactional
+    public Map<String, Object> retryException(String id) {
+        String orgId = org();
+        db.jdbc().sql("SELECT id FROM \"InventoryException\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                .params(id, orgId).query().listOfRows();
+        Map<String, Object> row = db.first(InventoryException.class, "id = ? AND \"organizationId\" = ?", id, orgId);
+        if (row == null) {
+            throw ApiException.notFound("Inventory exception not found");
+        }
+        if (!"open".equals(row.get("status"))) {
+            throw ApiException.badRequest("Already " + row.get("status"));
+        }
+        Map<String, Object> outcome = "kitchen_waste".equals(row.get("kind"))
+                ? kitchenWaste.retryException(orgId, row) : null;
+        if (outcome == null) {
+            throw ApiException.badRequest("Only a kitchen-waste exception recorded with its line can be retried");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        if (Boolean.TRUE.equals(outcome.get("ok"))) {
+            data.put("status", "resolved");
+            data.put("resolutionNote", "Waste issued on retry");
+            data.put("resolvedById", user());
+            data.put("resolvedAt", PosDb.raw(NOW));
+        } else {
+            String reason = String.valueOf(outcome.get("reason"));
+            data.put("reason", reason.length() > 1000 ? reason.substring(0, 1000) : reason);
+        }
+        Map<String, Object> updated = db.update(InventoryException.class, data, "id = ? AND \"organizationId\" = ?",
+                id, orgId);
+        audit.recordInTx(AuditInput.of("InventoryException", id, "update", null, Obj.of("retried", true,
+                "status", updated.get("status"), "reason", outcome.get("reason"))));
+        return Obj.of("id", updated.get("id"), "status", updated.get("status"), "reason", updated.get("reason"));
     }
 
     /** Close an exception with a note: {@code resolved} (drift corrected) or {@code discarded}. */

@@ -911,8 +911,8 @@ public class PosReceiptsService {
             int kotNumber = printLifecycle.getKotCopyNumber(oid);
             printLifecycle.markKotPrinted(oid, userId);
             String branchId = jdbc.sql("SELECT coalesce(o.\"branchId\", cs.\"branchId\") FROM \"Order\" o LEFT JOIN"
-                    + " \"CashSession\" cs ON cs.id = o.\"cashSessionId\" WHERE o.id = ?").param(oid).query(String.class)
-                    .optional().orElse(null);
+                    + " \"CashSession\" cs ON cs.id = o.\"cashSessionId\" WHERE o.id = ? AND o.\"organizationId\" = ?")
+                    .params(oid, orgId).query(String.class).optional().orElse(null);
             // Group the delta by the printer its station routes to (legacy organisation printer when none).
             Map<String, String> stationCache = new HashMap<>();
             Map<String, PosPrintJobService.Route> routeCache = new HashMap<>();
@@ -957,7 +957,9 @@ public class PosReceiptsService {
         boolean done = statuses.stream().allMatch(st -> "printed".equals(st) || "unrouted".equals(st));
         String printStatus = allUnrouted ? "unrouted" : done ? "printed"
                 : statuses.contains("failed") ? "failed" : "queued";
-        if (done) {
+        // Review #109: a delivered job writes its print log when it reaches printed (here, on a later retry, or on a
+        // relay ack); only a console-only KOT is logged here, as before.
+        if (allUnrouted) {
             printLifecycle.recordPrintLog(orgId, oid, claim.cancelOnly() ? "CANCEL" : "KOT", userId);
         }
         Map<String, Object> out;
@@ -970,8 +972,15 @@ public class PosReceiptsService {
                     && !"none".equals(r.get("deliveryMode"))) ? resolvePrintTarget().backend() : "escpos";
             String error = rows.stream().map(r -> (String) r.get("lastError")).filter(e -> e != null && !e.isBlank())
                     .findFirst().orElse(null);
-            out = Obj.of("ok", done, "backend", backend);
-            if (!done) {
+            // Review #109: a ticket queued for its relay, with no error, is the normal outcome, so it answers ok and
+            // older clients do not report an error. A failure or a server printer that missed stays ok:false.
+            boolean relayQueued = !done && error == null && rows.stream().allMatch(r -> "printed".equals(r.get("status"))
+                    || "unrouted".equals(r.get("status")) || ("queued".equals(r.get("status"))
+                            && "relay".equals(r.get("deliveryMode"))));
+            out = Obj.of("ok", done || relayQueued, "backend", backend);
+            if (relayQueued) {
+                out.put("message", "Kitchen ticket sent to its relay printer");
+            } else if (!done) {
                 out.put("message", error != null ? "Kitchen ticket queued, not printed yet: " + error
                         : "Kitchen ticket queued for its printer");
             }
