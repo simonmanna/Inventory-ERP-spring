@@ -384,13 +384,20 @@ public class PosKdsService {
         }
         data.put("status", nextStatus);
         // W1 (POS readiness audit): compare-and-set on the status read above, so two screens bumping the same ticket
-        // apply it once; the loser gets the same refusal as a sequential stale bump. Nest updated by id only.
+        // apply it once; the loser gets the sequential stale-bump refusal, or "changed on another screen" when the new
+        // status would still allow its action. Nest updated by id only.
         String expected = String.valueOf(t.get("status"));
+        String target = nextStatus;
         Map<String, Object> updated = tx.execute(st -> {
             int changed = db.updateMany(KitchenTicket.class, data, "id = ? AND \"organizationId\" = ?"
                     + " AND status = ?::\"KdsTicketStatus\"", id, orgId, expected);
             if (changed == 0) {
-                throw ApiException.badRequest("Cannot " + action + " a " + find(id).get("status") + " ticket");
+                String now = String.valueOf(find(id).get("status"));
+                if (ALLOWED.getOrDefault(now, List.of()).contains(target)) {
+                    // The other screen's move still allows this one: say so instead of a refusal that reads wrong.
+                    throw ApiException.badRequest("This ticket was just changed on another screen; refresh and try again");
+                }
+                throw ApiException.badRequest("Cannot " + action + " a " + now + " ticket");
             }
             mirrorKitchenStatus(orgId, (String) t.get("orderId"));
             return find(id);
