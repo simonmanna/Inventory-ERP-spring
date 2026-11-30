@@ -181,6 +181,41 @@ class IipJ1PosStockIT extends InventoryAuditSupport {
         assertBooksGreen();
     }
 
+    @Test
+    @DisplayName("IIP R1 P3-3: after a partial split settle and a cancelled split, the unbilled units can be voided"
+            + " (never the billed ones) and the tab then closes; stock leaves once")
+    void voidUnbilledAfterCancelledSplit() {
+        String p = product("J1-SPLITV", Map.of("salesPrice", 100, "costPrice", 5));
+        receive(p, main, 10, 5, null);
+        String tableId = table();
+        String src = okA(201, "POST", "/pos/tabs/" + tableId + "/save", Map.of("cashSessionId", sessionId,
+                "lines", List.of(line(p, 3)), "newRound", true)).get("id").asString();
+        String item = itemOf(src);
+        JsonNode state = okA(201, "POST", "/pos/tabs/" + tableId + "/split/bills", Map.of("count", 2));
+        String bill1 = state.get("bills").get(0).get("id").asString();
+        JsonNode assigned = okA(201, "POST", "/pos/split-bills/" + bill1 + "/assign", Map.of("items", List.of(Map.of(
+                "sourceItemId", item, "quantity", 1))));
+        JsonNode b1 = assigned.get("bills").get(0);
+        keyed(200, "POST", "/pos/split-bills/" + bill1 + "/settle", Map.of("cashSessionId", sessionId, "tenders",
+                List.of(Map.of("method", "cash", "amount", b1.get("totalAmount")))));
+        okA(201, "POST", "/pos/tabs/" + tableId + "/split/cancel", null);
+
+        Res billed = keyedRes("DELETE", "/pos/orders/" + src + "/items/" + item, manager(Map.of("reason", "Left",
+                "quantity", 3)));
+        assertThat(billed.status()).as("the settled unit cannot be voided: " + billed.raw().body()).isIn(400, 409);
+        Res cancel = keyedRes("POST", "/pos/orders/" + src + "/cancel", manager(Map.of("reason", "Left")));
+        assertThat(cancel.status()).as("a partly billed tab is not cancelled: " + cancel.raw().body()).isIn(400, 409);
+
+        keyed(200, "DELETE", "/pos/orders/" + src + "/items/" + item, manager(Map.of("reason", "Left", "quantity", 2)));
+        assertThat(asOrg(() -> jdbc.sql("SELECT quantity FROM \"OrderItem\" WHERE id = ?").param(item)
+                .query(BigDecimal.class).single())).isEqualByComparingTo("1");
+        assertThat(asOrg(() -> jdbc.sql("SELECT status::text FROM \"Order\" WHERE id = ?").param(src)
+                .query(String.class).single())).as("everything left on the tab is paid").isEqualTo("closed");
+        postJobs();
+        assertThat(onHand(p, main)).as("only the billed unit left").isEqualByComparingTo("9");
+        assertBooksGreen();
+    }
+
     // ------------------------------------------------------------------ P1-B
 
     @Test
@@ -391,6 +426,11 @@ class IipJ1PosStockIT extends InventoryAuditSupport {
                             "amount", 300)))));
             assertThat(sale.get("status").asString()).as(sale.toString()).isEqualTo("applied");
             assertThat(shortfallFlags(p)).as("the offline checkout is flagged").isEqualTo(1);
+            // IIP R1 P3-1: the discrepancy report filters the flag by kind and by the selling device
+            JsonNode listed = okA(200, "GET", "/sync/stock-discrepancies?kind=offline_atp_shortfall&deviceId="
+                    + deviceId, null);
+            assertThat(listed.toString()).as(listed.toString()).contains(p);
+            assertThat(listed.get(0).get("deviceId").asString()).isEqualTo(deviceId);
 
             String tableId = table();
             okA(201, "POST", "/pos/tabs/" + tableId + "/save", Map.of("cashSessionId", sessionId,
@@ -402,6 +442,49 @@ class IipJ1PosStockIT extends InventoryAuditSupport {
         } finally {
             orgSetting("inventory.atpMode", "\"post_commit\"");
         }
+    }
+
+    long heldPostings(String invoiceId) {
+        return asOrg(() -> count("SELECT count(*) FROM \"InventoryException\" WHERE \"organizationId\" = ? AND"
+                + " kind = 'offline_held_posting' AND payload::text LIKE ?", org, "%" + invoiceId + "%"));
+    }
+
+    @Test
+    @DisplayName("IIP R1 P3-2: an offline restock refund of a sale whose job was abandoned applies like the online one;"
+            + " nothing is held, nothing comes back")
+    void offlineRestockRefundAfterAbandonedJob() {
+        String p = product("J1-R32", Map.of("salesPrice", 100, "costPrice", 5));
+        receive(p, main, 10, 5, null);
+        String orderId = order(p, 2);
+        String invoiceId = settle(orderId, 200);
+        asOrgRun(() -> jdbc.sql("UPDATE \"StockPostingJob\" SET status = 'abandoned', \"processedAt\" = now() WHERE"
+                + " \"organizationId\" = ? AND \"invoiceId\" = ?").params(org, invoiceId).update());
+        JsonNode r = push(op("sale.refund", Map.of("invoiceId", invoiceId, "reason", "Returned", "overrideById",
+                auditUserId, "overridePin", pin, "cashSessionId", sessionId, "stockDisposition", "restock")));
+        assertThat(r.get("status").asString()).as(r.toString()).isEqualTo("applied");
+        assertThat(heldPostings(invoiceId)).as("an abandoned job is not pending: nothing to hold").isZero();
+        assertThat(onHand(p, main)).as("never issued, so nothing comes back").isEqualByComparingTo("10");
+        assertBooksGreen();
+    }
+
+    @Test
+    @DisplayName("IIP R1 P3-2: a restock refund without a reason is refused before the sale's pending stock is posted")
+    void restockRefundValidatesBeforeDrain() {
+        String p = product("J1-R32V", Map.of("salesPrice", 100, "costPrice", 5));
+        receive(p, main, 10, 5, null);
+        String orderId = order(p, 1);
+        String invoiceId = settle(orderId, 100);
+        String status = "SELECT status::text FROM \"StockPostingJob\" WHERE \"organizationId\" = ? AND \"invoiceId\" = ?";
+        assertThat(asOrg(() -> jdbc.sql(status).params(org, invoiceId).query(String.class).single()))
+                .isEqualTo("pending");
+        Res res = keyedRes("POST", "/pos/invoices/" + invoiceId + "/refund", Map.of("reason", " ", "overrideById",
+                auditUserId, "overridePin", pin, "stockDisposition", "restock", "cashSessionId", sessionId));
+        assertThat(res.status()).isEqualTo(400);
+        assertThat(res.raw().body()).contains("A refund reason is required");
+        assertThat(asOrg(() -> jdbc.sql(status).params(org, invoiceId).query(String.class).single()))
+                .as("a refused refund posts nothing").isEqualTo("pending");
+        postJobs();
+        assertBooksGreen();
     }
 
     // ------------------------------------------------------------------ P2-5

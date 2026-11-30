@@ -240,7 +240,7 @@ public class SyncController {
     public List<Map<String, Object>> stockDiscrepancies(@RequestParam(required = false) String branchId,
             @RequestParam(required = false) String deviceId, @RequestParam(required = false) String locationId,
             @RequestParam(required = false) @OneOf({"offline_negative_stock", "offline_held_posting",
-                "offline_awaiting_dispatch"}) String kind,
+                "offline_awaiting_dispatch", "offline_atp_shortfall"}) String kind,
             @RequestParam(required = false) @OneOf({"open", "resolved"}) String status) {
         return stockOps.discrepancies(branchId, deviceId, locationId, kind, status);
     }

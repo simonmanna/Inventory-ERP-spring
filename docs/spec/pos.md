@@ -94,6 +94,16 @@ P1-B and the offline ATP rule **approved by the owner 2026-11-30**):
   (either side), table split, item transfer, table transfer and table merge answer 400 `Split in progress — settle or
   cancel the split before changing this order.` (the existing `saveTabItems` message; an absorbed table merge keeps its
   409). Nest allowed them, so the split's lines could be billed, issued or wasted twice.
+  IIP R1 (P3-3): once no split bill is open (some settled, the split then cancelled), a line's units that no settled
+  bill took may be voided; a void reaching settled units answers 400 `Those units were paid on a split bill and cannot
+  be voided`, and when the settled bills then cover every line left the tab closes (as the last split settle closes
+  it). Cancel, add / save, move, merge and the table operations stay refused while any split bill is open or settled.
+- **R1 (P3-2) restock refund order of checks:** a `restock` refund checks the reason and the manager approval before
+  it posts the sale's pending stock (X-6 drain), so a refused refund posts nothing. An `abandoned` stock-posting job
+  is not pending for the offline refund either (it no longer holds the restock as `offline_held_posting`).
+- **R1 (P3-1):** the `offline_atp_shortfall` flag carries the selling device, branch and order (`deviceId`,
+  `branchId`, `documentType = pos_order`, `documentId`, `documentCode`), and `GET /sync/stock-discrepancies` accepts
+  `kind=offline_atp_shortfall`.
 - **P2-1: POS ATP and the invoice reservation use the till's location** (session register location, else register
   location; the default warehouse only without one), as the stock issue does. Under `inventory.atpMode = strict` an
   offline replay (`sale.checkout`, `tab.settle`) that is short is accepted and flagged (`InventoryException` kind

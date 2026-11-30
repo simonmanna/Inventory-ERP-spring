@@ -697,6 +697,16 @@ public class PosInvoiceService {
         log.warn("[atp] offline replay accepted short: {}", msg);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("orderId", orderId);
+        // IIP R1 (P3-1): the discrepancy report filters on the device and branch of the payload
+        Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"deviceId\", \"branchId\", \"orderNumber\" FROM"
+                + " \"Order\" WHERE id = ? AND \"organizationId\" = ?").params(orderId, org()));
+        if (order != null) {
+            payload.put("deviceId", order.get("deviceId"));
+            payload.put("branchId", order.get("branchId"));
+            payload.put("documentType", "pos_order");
+            payload.put("documentId", orderId);
+            payload.put("documentCode", order.get("orderNumber"));
+        }
         payload.put("variantId", variantId);
         payload.put("needed", JsNumbers.dec(needed));
         payload.put("available", JsNumbers.dec(available));
@@ -1132,6 +1142,14 @@ public class PosInvoiceService {
             throw ApiException.badRequest("Choose the returned goods disposition");
         }
         if ("restock".equals(stockDisposition)) {
+            // IIP R1 (P3-2): the reason and the manager approval are checked before any stock is posted
+            if (reason == null || reason.trim().isEmpty()) {
+                throw ApiException.badRequest("A refund reason is required");
+            }
+            if (overrideById == null || overrideById.isEmpty()) {
+                throw ApiException.badRequest("Manager approval is required for a refund");
+            }
+            overrides.verifyOperationApproval(overrideById, overridePin, "manual_refund");
             // IIP X-6: a restock first posts the sale's pending stock (as the offline replay does,
             // SyncPushService.drainSaleStockPostings): claimed, per-line keyed work, safe to repeat, run outside any
             // caller transaction (each line commits on its own, as in the worker). A failure leaves the job pending and
@@ -1164,12 +1182,13 @@ public class PosInvoiceService {
 
     /**
      * R1 (P1-3): the stock-posting jobs of a sale that are not done — the invoice's, and (T-1) its order's not yet
-     * carrying the invoice.
+     * carrying the invoice. IIP R1 (P3-2): an abandoned job is not pending (it will never post), as the online refund
+     * already treats it (X-6).
      */
     public List<String> pendingStockPostingJobs(String invoiceId) {
         String orgId = org();
         return jdbc.sql("SELECT j.id FROM \"StockPostingJob\" j WHERE j.\"organizationId\" = ?"
-                        + " AND j.status::text <> 'done' AND (j.\"invoiceId\" = ? OR (j.\"invoiceId\" IS NULL"
+                        + " AND j.status::text NOT IN ('done', 'abandoned') AND (j.\"invoiceId\" = ? OR (j.\"invoiceId\" IS NULL"
                         + " AND j.\"orderId\" = (SELECT i.\"orderId\" FROM \"Invoice\" i WHERE i.id = ?"
                         + " AND i.\"organizationId\" = ?))) ORDER BY j.\"createdAt\", j.id")
                 .params(orgId, invoiceId, invoiceId, orgId).query(String.class).list();
