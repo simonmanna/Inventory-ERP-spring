@@ -23,6 +23,7 @@ import { idempotentPost } from '@/lib/idempotent-request';
 import { notify } from '@/lib/notify';
 import { dateTime } from '@/lib/format';
 import { useClientPage } from '@/lib/use-client-page';
+import { DocDateRange, DocListCapNotice, docDateParams } from '@/features/inventory/doc-list';
 import { useAuthStore } from '@/stores/auth.store';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
 
@@ -91,6 +92,8 @@ export function StockAdjustmentsPage() {
   const [showForm, setShowForm] = useState(false);
   const [viewing, setViewing] = useState<AdjustmentRow | null>(null);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [locationId, setLocationId] = useState('');
   const [reason, setReason] = useState('cycle_count');
   const [notes, setNotes] = useState('');
@@ -105,14 +108,15 @@ export function StockAdjustmentsPage() {
   const staffOptions = staffOptionsQuery.data ?? [];
 
   const adjustments = useQuery<AdjustmentRow[]>({
-    queryKey: ['stock-adjustments', statusFilter],
+    queryKey: ['stock-adjustments', statusFilter, dateFrom, dateTo],
     queryFn: async () => {
-      const qs = statusFilter === 'all' ? '' : `?status=${statusFilter}`;
-      return (await api.get<AdjustmentRow[]>(`/inventory/adjustments${qs}`)).data;
+      const params: Record<string, string> = { ...docDateParams(dateFrom, dateTo) };
+      if (statusFilter !== 'all') params.status = statusFilter;
+      return (await api.get<AdjustmentRow[]>('/inventory/adjustments', { params })).data;
     },
   });
 
-  const paged = useClientPage(adjustments.data, 25, statusFilter);
+  const paged = useClientPage(adjustments.data, 25, `${statusFilter}|${dateFrom}|${dateTo}`);
 
   const locations = useStockLocations();
   const locationOptions = useMemo(() => (locations.locations ?? []).map(locationOption), [locations.locations]);
@@ -255,7 +259,8 @@ export function StockAdjustmentsPage() {
           <h1 className="text-2xl font-semibold">{tx('Stock Adjustments')}</h1>
           <p className="text-sm text-muted-foreground">{tx('Correct stock levels, record damages, cycle counts')}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <DocDateRange from={dateFrom} to={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -278,9 +283,10 @@ export function StockAdjustmentsPage() {
       {adjustments.isError && (
         <Card><CardContent className="p-8 text-center text-destructive">{errMsg(adjustments.error, tx('Failed to load adjustments'))}</CardContent></Card>
       )}
+      <DocListCapNotice count={adjustments.data?.length} />
       {adjustments.data && adjustments.data.length === 0 && (
         <Card><CardContent className="p-8 text-center text-muted-foreground">
-          {statusFilter !== 'all' ? tx('No adjustments with this status.') : tx('No adjustments yet. Click "New Adjustment" to create one.')}
+          {statusFilter !== 'all' || dateFrom || dateTo ? tx('No adjustments for these filters.') : tx('No adjustments yet. Click "New Adjustment" to create one.')}
         </CardContent></Card>
       )}
       {paged.totalPages > 1 && (
