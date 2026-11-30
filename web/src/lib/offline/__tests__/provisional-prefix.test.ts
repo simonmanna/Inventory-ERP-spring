@@ -11,4 +11,7 @@ describe('provisionalNumber', () => {
     const b = provisionalNumber({ id: 'abcd2222-0000-0000-0000-000000000000' }, 1);
     expect(a).not.toBe(b);
   });
+  it('the fallback stays short enough for a 58 mm receipt (12 hex of the id)', () => {
+    expect(provisionalNumber({ id: 'abcd1234-5678-9abc-def0-000000000000' }, 1)).toBe('OFF-ABCD12345678-000001');
+  });
 });
