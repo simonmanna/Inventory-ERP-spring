@@ -230,4 +230,10 @@ class PosRealtimeIT extends ApiTestSupport {
         assertThat(Duration.ofSeconds(ok(201, "POST", "/pos/stream-ticket", null).get("expiresInSeconds").asInt()))
                 .isLessThanOrEqualTo(Duration.ofMinutes(2));
     }
+
+    @Test
+    @DisplayName("stream tickets: a user with neither pos:read nor pos:kds gets 403")
+    void ticketNeedsPosOrKds() {
+        assertThat(call("POST", "/pos/stream-ticket", null, weakToken()).status()).isEqualTo(403);
+    }
 }
