@@ -819,6 +819,16 @@ existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
   resolves a code with the existing `GET /products/resolve-barcode` (`product:read`). On the adjustment, waste and
   transfer forms a scan fills the first empty line (or adds one); on a count a scan adds 1 (or the pack quantity) to
   the matching line, and narrows the sheet when the product is counted per lot.
+- **E5 — count sheet and CSV exports** (web only, no new route). `/inventory/count/{id}/sheet`: a printable count sheet
+  (product, code, lot / serial, unit, blank "counted" column; no system quantity is printed so the count stays blind).
+  CSV export on Stock Levels, Stock Ledger and a count (`features/inventory/stock-export.ts`, button
+  `ExportCsvButton`); each export reads the existing list route with the current filters, so location scope and cost
+  hiding apply exactly as on screen.
+- **E6 — lot and prep labels.** `POST /labels/render` and `GET /labels/sources/{type}` accept two new types:
+  `lot` (an `InventoryBatch`: product name, "Lot X", "EXP yyyy-MM-dd" in the business time zone, Code 128 of the lot
+  number) and `prep` (a product: "Prep <date>" and "USE BY <date>"; `prepDate` defaults to today, `useBy` or
+  `useByDays` 0–3650 is required — 400 "useBy or useByDays is required for prep labels", 400 "useBy must not be
+  before prepDate"). PDF and ZPL. Same permission (`label:print`), same tenancy (another organization's lot is 404).
 
 ## Status
 
