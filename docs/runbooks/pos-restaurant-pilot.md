@@ -102,6 +102,8 @@ Every item must be ticked, or explicitly waived by the owner in writing.
   - stream tickets (`pos:read` or `pos:kds`)
   - capability profiles
   - retry-safe order create
+  - voided quantity as a running total, and the kitchen-waste retry route (W1)
+  - per-customer locking of loyalty, store credit and tabs (W7)
 - [ ] **Offline partial-save recovery: open gap.** A stepped `sale.checkout` that fails after part of it was saved
   (`PARTIAL_COMMIT`) is covered only at the sync-ledger level, with no end-to-end test. Before go-live, either:
   - add a test-only fault hook and an end-to-end IT, or
@@ -109,6 +111,7 @@ Every item must be ticked, or explicitly waived by the owner in writing.
 - [ ] Service-charge tax treatment confirmed by the owner (only if service charge is enabled; not built yet).
 - [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).
 - [ ] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
+- [ ] Known bug accepted or fixed: a customer tab settled to 0 cannot be opened or charged again (409).
 - [ ] Database backup taken and rollback build ready (§0).
 
 **Not in this pilot:**

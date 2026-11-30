@@ -83,6 +83,13 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+POS restaurant readiness W7 (PR #114, **pending owner sign-off**):
+
+- **Per-customer locking of loyalty, store credit and customer tabs.** Nest read and wrote these balances without a
+  lock (lost updates, double redemption). Each points, credit and tab write now takes a transaction-scoped
+  per-customer lock; points ledger rows are stamped strictly after the customer's newest row. Routes, messages and
+  single-call results are unchanged; only concurrent calls for one customer now run one after the other.
+
 IPR Phase 2, stream C (branch `fix/ipr-2`, **pending owner sign-off**):
 
 - **GL-3: closing an integrity finding.** `POST /pos/posting-monitor/exceptions/:id/resolve` on a finding of kind
@@ -648,6 +655,12 @@ No migration. W7 builds only what needs no owner decision.
      - also covered: first tab charges with no tab open, parallel tab opens, first earns, store-credit redemptions, and
        4 customers in parallel (each balance right, no cross-customer waiting).
    - Routes, messages and the single-call behaviour are unchanged.
+   - Review of #114 (2026-11-30), red→green: the points balance (newest row by `createdAt`, milliseconds) could read
+     a stale row when two rows shared a millisecond or a row was stamped ahead — each new row is now stamped after the
+     customer's newest; points earn/redeem inside a caller's transaction (a sale's settle, an offline replay) now run
+     in a savepoint, so a failed earn no longer rolls back the sale; the race helper uses a thread per caller, and the
+     redemption test requires exactly two successes. The new private helpers still take `double` (AGENTS.md §8): the
+     exact-decimal switch is the planned separate PR in point 4.
 2. **Owner decisions (2026-11-30).**
 
    | Item | Decision | State |
@@ -682,6 +695,11 @@ No migration. W7 builds only what needs no owner decision.
    becomes `isActive = false`. A later `issueCredit` looks only for an active row, tries to insert a second row, and
    hits the unique key, so the customer gets 409. Fixing it (reactivate the row) is a deviation that needs owner
    approval.
+6. **Pre-existing bug found in the #114 review (Nest has it too, not fixed): a settled tab cannot be reopened.**
+   `settleTab` closes the tab (`isOpen = false`) when it is paid to 0, but `CustomerTab (organizationId, partnerId)` is
+   unique for all rows. `getTab` looks only for an open tab, so the next `tab/open` or `tab/charge` for that customer
+   inserts a second row and gets 409. Proposed fix, same shape as the store-credit one: reopen the closed row under the
+   customer lock. A deviation; needs owner approval.
 
 ## Status
 

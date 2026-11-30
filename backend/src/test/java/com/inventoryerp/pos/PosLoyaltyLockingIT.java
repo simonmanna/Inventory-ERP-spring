@@ -3,6 +3,8 @@ package com.inventoryerp.pos;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
+import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.pos.application.PosLoyaltyService;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,9 +12,14 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.IntFunction;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * POS remediation W7: loyalty points, store credit and customer tabs read a balance and write a new one. Without a
@@ -20,6 +27,12 @@ import org.junit.jupiter.api.Test;
  * redeemed the same points twice. Contract and messages are unchanged; only concurrent calls now serialise.
  */
 class PosLoyaltyLockingIT extends ApiTestSupport {
+
+    @Autowired
+    PosLoyaltyService loyalty;
+
+    @Autowired
+    PlatformTransactionManager txm;
 
     String customer() {
         String sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
@@ -30,6 +43,8 @@ class PosLoyaltyLockingIT extends ApiTestSupport {
     static List<Res> race(int n, IntFunction<Res> body) {
         CountDownLatch go = new CountDownLatch(1);
         List<CompletableFuture<Res>> fs = new ArrayList<>();
+        // #114 review: a thread per caller — the common pool may have one worker on a small CI runner.
+        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
         for (int i = 0; i < n; i++) {
             int idx = i;
             fs.add(CompletableFuture.supplyAsync(() -> {
@@ -39,10 +54,14 @@ class PosLoyaltyLockingIT extends ApiTestSupport {
                     Thread.currentThread().interrupt();
                 }
                 return body.apply(idx);
-            }));
+            }, pool));
         }
         go.countDown();
-        return fs.stream().map(CompletableFuture::join).toList();
+        try {
+            return fs.stream().map(CompletableFuture::join).toList();
+        } finally {
+            pool.shutdown();
+        }
     }
 
     @Test
@@ -72,7 +91,9 @@ class PosLoyaltyLockingIT extends ApiTestSupport {
         ok(201, "POST", "/pos/loyalty/earn", Map.of("partnerId", c, "documentId", "seed-" + c, "amount", 10000));
         List<Res> res = race(6, i -> as("POST", "/pos/loyalty/redeem", Map.of("partnerId", c, "points", 50)));
         long ok = res.stream().filter(r -> r.status() == 201).count();
-        assertThat(ok).as("100 points pay for two redemptions of 50 at most").isLessThanOrEqualTo(2);
+        assertThat(ok).as("100 points pay for exactly two redemptions of 50").isEqualTo(2);
+        assertThat(res.stream().filter(r -> r.status() != 201)).as("the rest are refused for want of points")
+                .allMatch(r -> r.status() == 400 && r.raw().body().contains("Insufficient points"));
         BigDecimal spent = jdbc.sql("SELECT coalesce(-sum(delta), 0) FROM \"LoyaltyLedger\" WHERE \"partnerId\" = ?"
                 + " AND delta < 0").param(c).query(BigDecimal.class).single();
         assertThat(spent).isEqualByComparingTo(new BigDecimal(50 * ok));
@@ -169,7 +190,7 @@ class PosLoyaltyLockingIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("different customers in parallel: each balance is right and no call waits on another customer's lock")
+    @DisplayName("different customers in parallel: every call succeeds and each customer's balance is right")
     void differentCustomersDoNotInterfere() {
         ok(201, "POST", "/pos/loyalty/program/ensure", null);
         List<String> cs = List.of(customer(), customer(), customer(), customer());
@@ -185,5 +206,53 @@ class PosLoyaltyLockingIT extends ApiTestSupport {
             assertThat(tabBalance(c)).as("tab of %s", c).isEqualByComparingTo("1400");
             assertThat(points(c)).as("points of %s", c).isEqualByComparingTo("200");
         }
+    }
+
+    // ─────────────────────────── #114 review ───────────────────────────
+
+    @Test
+    @DisplayName("#114: the balance follows insert order under the lock, even when the latest row's time is ahead")
+    void balanceFollowsInsertOrder() {
+        String c = customer();
+        ok(201, "POST", "/pos/loyalty/program/ensure", null);
+        // A row stamped ahead of this server's clock (another replica's skew; same effect as two rows in one ms).
+        jdbc.sql("INSERT INTO \"LoyaltyLedger\" (id, \"organizationId\", \"partnerId\", delta, \"balanceAfter\", reason,"
+                + " \"createdAt\") VALUES (?, ?, ?, 100, 100, 'sale', now() + interval '5 seconds')")
+                .params(UUID.randomUUID().toString(), demoOrg, c).update();
+        ok(201, "POST", "/pos/loyalty/earn", Map.of("partnerId", c, "documentId", "o1-" + c, "amount", 10000));
+        ok(201, "POST", "/pos/loyalty/earn", Map.of("partnerId", c, "documentId", "o2-" + c, "amount", 10000));
+        assertThat(ok(200, "GET", "/pos/loyalty/balance/" + c, null).get("points").asDouble())
+                .as("100 + 100 + 100, no earn lost").isEqualTo(300.0);
+    }
+
+    @Test
+    @DisplayName("#114: a failed earn inside a sale's transaction never fails the sale (loyalty is best effort)")
+    void failedEarnKeepsTheOuterTransaction() {
+        String c = customer();
+        ok(201, "POST", "/pos/loyalty/program/ensure", null);
+        String adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
+        Integer days = jdbc.sql("SELECT \"pointsExpireDays\" FROM \"LoyaltyProgram\" WHERE \"organizationId\" = ?"
+                + " AND \"isActive\" LIMIT 1").param(demoOrg).query(Integer.class).single();
+        String marker = UUID.randomUUID().toString();
+        try {
+            // An expiry far beyond Postgres' timestamp range makes the earn's INSERT fail inside the database.
+            jdbc.sql("UPDATE \"LoyaltyProgram\" SET \"pointsExpireDays\" = 2000000000 WHERE \"organizationId\" = ?"
+                    + " AND \"isActive\"").param(demoOrg).update();
+            TransactionTemplate outer = new TransactionTemplate(txm);
+            TenantContext.run(TenantContext.TenantStore.user(demoOrg, adminId), () -> outer.executeWithoutResult(st -> {
+                jdbc.sql("INSERT INTO \"LoyaltyLedger\" (id, \"organizationId\", \"partnerId\", delta, \"balanceAfter\","
+                        + " reason) VALUES (?, ?, ?, 0, 0, 'marker')").params(marker, demoOrg, c).update();
+                try {
+                    loyalty.earnPoints(c, "doc-" + marker, 10000, "sale");
+                } catch (RuntimeException expected) {
+                    // PosService.afterSettle logs and carries on
+                }
+            }));
+        } finally {
+            jdbc.sql("UPDATE \"LoyaltyProgram\" SET \"pointsExpireDays\" = ? WHERE \"organizationId\" = ? AND \"isActive\"")
+                    .params(days, demoOrg).update();
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM \"LoyaltyLedger\" WHERE id = ?").param(marker).query(Long.class)
+                .single()).as("the sale's own work committed").isEqualTo(1);
     }
 }
