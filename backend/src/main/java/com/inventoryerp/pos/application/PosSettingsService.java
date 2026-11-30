@@ -108,6 +108,8 @@ public class PosSettingsService {
         Object overrides = config.get("capabilities");
         out.put("capabilityOverrides", overrides instanceof Map<?, ?> ? overrides : Map.of());
         out.put("capabilities", capabilitiesOf(config));
+        // ADR-S099: the service-charge setting with its defaults (active = capability + enabled + percent > 0).
+        out.put("serviceCharge", serviceChargeOf(config).toMap());
         JsonNode approval = pricing.discountApproval();
         out.put("discountApproval", Obj.of("tier1",
                 PosSql.js(PricingPolicy.resolveDiscountThreshold(approval == null ? null : approval.get("tier1")))));
@@ -119,6 +121,17 @@ public class PosSettingsService {
         // #111: read on every order save — resolve from the module config only, not the whole settings payload.
         Map<String, Object> config = moduleConfig(org());
         return capabilitiesOf(config == null ? Obj.of("posMode", "cafe") : config);
+    }
+
+    /** ADR-S099: this organisation's service-charge policy (capability-gated). */
+    public ServiceChargePolicy serviceCharge() {
+        Map<String, Object> config = moduleConfig(org());
+        return serviceChargeOf(config == null ? Obj.of("posMode", "cafe") : config);
+    }
+
+    private static ServiceChargePolicy serviceChargeOf(Map<String, Object> config) {
+        return ServiceChargePolicy.of(config.get("serviceCharge"),
+                Boolean.TRUE.equals(capabilitiesOf(config).get("serviceCharge")));
     }
 
     private static Map<String, Boolean> capabilitiesOf(Map<String, Object> config) {
@@ -141,7 +154,20 @@ public class PosSettingsService {
         if (dto.get("capabilities") instanceof Map<?, ?> caps) {
             PosCapabilities.validate(caps);
         }
-        config.putAll(dto);
+        Map<String, Object> patch = new LinkedHashMap<>(dto);
+        if (patch.get("serviceCharge") instanceof Map<?, ?> sc) {
+            // ADR-S099: a partial serviceCharge patch keeps the stored keys it does not name.
+            Map<String, Object> merged = new LinkedHashMap<>();
+            if (config.get("serviceCharge") instanceof Map<?, ?> old) {
+                merged.putAll(PosSql.map(old));
+            }
+            merged.putAll(PosSql.map(sc));
+            if (merged.get("taxId") instanceof String t && t.isBlank()) {
+                merged.remove("taxId");
+            }
+            patch.put("serviceCharge", merged);
+        }
+        config.putAll(patch);
         String json = EntityJson.toJson(config);
         jdbc.sql("INSERT INTO \"OrganizationModule\" (id, \"organizationId\", \"moduleName\", \"isActive\", config,"
                         + " \"enabledAt\") VALUES (?, ?, 'pos', true, ?::jsonb, " + NOW + ") ON CONFLICT (\"organizationId\","

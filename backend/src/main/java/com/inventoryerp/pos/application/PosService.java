@@ -171,7 +171,7 @@ public class PosService {
                 genDto.put("paymentMode", "credit");
             }
         }
-        Map<String, Object> invoice = billing.generateInvoice(orderId, genDto);
+        Map<String, Object> invoice = billing.generatePosInvoice(orderId, genDto, false);
         // Phase I2 N7 (deviation from Nest, ADR-S072): the kitchen is fired once the sale is invoiced, not before. A
         // checkout refused at invoicing (e.g. strict availability) leaves an unfired order, so cancelling it records no
         // kitchen waste for food that was never made.
@@ -747,7 +747,7 @@ public class PosService {
         }
         Map<String, Object> invoice;
         try {
-            invoice = billing.generateInvoice(orderId, invoiceDto(input));
+            invoice = billing.generatePosInvoice(orderId, invoiceDto(input), false);
         } catch (RuntimeException e) {
             log.error("[settle] invoice generation failed for order {}: {}", orderId, e.getMessage());
             throw e;

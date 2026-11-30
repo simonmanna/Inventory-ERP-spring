@@ -11,7 +11,11 @@ import com.inventoryerp.pos.application.PosOverridesService;
 import com.inventoryerp.pos.application.PosSettingsService;
 import com.inventoryerp.shared.validation.OneOf;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -39,7 +43,19 @@ public class PosController {
             Boolean showKitchenDisplay,
             Boolean showKitchenReports,
             // ADR-S098: per-organisation capability overrides ({} = mode defaults).
-            Map<String, Object> capabilities) {}
+            Map<String, Object> capabilities,
+            // ADR-S099: restaurant service charge (partial patches merge into the stored setting).
+            @Valid ServiceChargeSettings serviceCharge) {}
+
+    /** ADR-S099 {@code serviceCharge} setting; every field optional. {@code taxId} "" = the default sales tax. */
+    public record ServiceChargeSettings(
+            Boolean enabled,
+            @DecimalMin(value = "0", message = "serviceCharge.percent must not be less than 0")
+            @DecimalMax(value = "100", message = "serviceCharge.percent must not be greater than 100") BigDecimal percent,
+            Boolean taxable,
+            @Size(max = 60, message = "serviceCharge.label must be shorter than or equal to 60 characters") String label,
+            @OneOf({"dine_in", "all"}) String appliesTo,
+            String taxId) {}
 
     public record OperationApprovalRequest(
             @NotNull(message = STR) String managerId,

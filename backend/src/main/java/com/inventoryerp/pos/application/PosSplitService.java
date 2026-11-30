@@ -115,6 +115,28 @@ public class PosSplitService {
         return builder.prepareLines(PosLines.lineInputs(PricingPolicy.discountedLines(items, input)));
     }
 
+    /**
+     * ADR-S099: a split bill's own lines priced with its own service charge (a split bill is a dine-in bill), so each
+     * split carries the charge on its share of the tab; the parts can differ from the whole-tab charge by rounding.
+     */
+    private Totals billTotals(List<Map<String, Object>> lines) {
+        return serviceCharged(lines, Map.of()).withCharge();
+    }
+
+    private PosServiceCharge.Priced serviceCharged(List<Map<String, Object>> lines, Map<String, Object> input) {
+        List<DocumentBuilderService.LineInput> inputs = PosLines.lineInputs(PricingPolicy.discountedLines(lines, input));
+        Totals totals = builder.prepareLines(inputs);
+        return new PosServiceCharge.Priced(totals, serviceCharge.preview(inputs, totals, "dine_in"));
+    }
+
+    private PosServiceCharge serviceCharge;
+
+    /** ADR-S099. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setServiceCharge(PosServiceCharge serviceCharge) {
+        this.serviceCharge = serviceCharge;
+    }
+
     public Map<String, Object> getState(String tableId) {
         Object[] tab = loadOpenTab(tableId);
         if (order(tab) == null) {
@@ -392,7 +414,7 @@ public class PosSplitService {
             if (lines.isEmpty()) {
                 throw ApiException.badRequest("This bill has no items");
             }
-            double due = quoteSavedItems(lines, Map.of()).total().doubleValue();
+            double due = billTotals(lines).total().doubleValue();
             if (dto.get("expectedTotal") != null && Math.abs(due - num(dto.get("expectedTotal"))) > 0.000001) {
                 throw ApiException.conflict("The split price changed. Refresh the bill before paying");
             }
@@ -407,7 +429,7 @@ public class PosSplitService {
             if (dto.get("occurredAt") != null) {
                 genDto.put("occurredAt", dto.get("occurredAt"));
             }
-            Map<String, Object> invoice = billing.generateInvoice((String) billOrder.get("id"), genDto, true);
+            Map<String, Object> invoice = billing.generatePosInvoice((String) billOrder.get("id"), genDto, true);
             Map<String, Object> pay = billing.receivePayment((String) invoice.get("id"), dto, true);
             db.update(SplitBill.class, Obj.of("status", "settled", "invoiceId", invoice.get("id"), "settledAt", PosDb.raw(NOW),
                     "subtotal", invoice.get("subtotal"), "totalAmount", invoice.get("totalAmount"),
@@ -666,7 +688,7 @@ public class PosSplitService {
         bill.put("items", db.list(SplitBillItem.class, "\"splitBillId\" = ? ORDER BY \"createdAt\", id", billId));
         Object[] tab = loadOpenTab((String) bill.get("tableId"));
         Map<String, Object> order = order(tab) == null ? Map.of() : order(tab);
-        Totals totals = quoteSavedItems(resolvedBillLines(bill, items(tab), order), Map.of());
+        Totals totals = billTotals(resolvedBillLines(bill, items(tab), order));
         db.update(SplitBill.class, Obj.of("subtotal", totals.subtotal(), "totalAmount", totals.total()), "id = ?", billId);
     }
 
@@ -683,7 +705,8 @@ public class PosSplitService {
 
     private Map<String, Object> buildState(String tableId, Map<String, Object> order, List<Map<String, Object>> items,
             List<Map<String, Object>> bills) {
-        Totals priced = quoteSavedItems(items, order == null ? Map.of() : order);
+        PosServiceCharge.Priced charged = serviceCharged(items, order == null ? Map.of() : order);
+        Totals priced = charged.totals();
         Map<String, Double> lineTotals = new HashMap<>();
         for (int i = 0; i < items.size(); i++) {
             lineTotals.put((String) items.get(i).get("id"), priced.prepared().get(i).total().doubleValue());
@@ -746,11 +769,26 @@ public class PosSplitService {
                     "totalAmount", PosSql.js(total), "amountPaid", PosSql.js(b.get("amountPaid")), "items", bi));
         }
         return Obj.of("tableId", tableId, "sourceOrderId", order == null ? null : order.get("id"), "lines", outLines,
-                "bills", outBills, "summary", Obj.of("tableTotal", PosSql.js(tableTotal), "assignedTotal", PosSql.js(assignedTotal),
+                "bills", outBills, "summary", summary(tableTotal + serviceChargeTotal(charged), assignedTotal,
+                        unassignedTotal, paidTotal, fully, openBills, charged),
+                "splitActive", !bills.isEmpty());
+    }
+
+    /** The tab's whole service charge with its tax (0 when none applies). */
+    private static double serviceChargeTotal(PosServiceCharge.Priced charged) {
+        return charged.charge() == null ? 0 : charged.charge().line().total().doubleValue();
+    }
+
+    private static Map<String, Object> summary(double tableTotal, double assignedTotal, double unassignedTotal,
+            double paidTotal, boolean fully, int openBills, PosServiceCharge.Priced charged) {
+        Map<String, Object> out = Obj.of("tableTotal", PosSql.js(tableTotal), "assignedTotal", PosSql.js(assignedTotal),
                         "unassignedTotal", PosSql.js(Math.max(0, unassignedTotal)), "paidTotal", PosSql.js(paidTotal),
                         "outstandingTotal", PosSql.js(Math.max(0, tableTotal - paidTotal)), "fullyAssigned", fully,
-                        "openBills", openBills),
-                "splitActive", !bills.isEmpty());
+                        "openBills", openBills);
+        if (charged.charge() != null) {
+            out.put("serviceCharge", charged.charge().toMap()); // ADR-S099: additive
+        }
+        return out;
     }
 
     private static Map<String, Object> emptySummary() {

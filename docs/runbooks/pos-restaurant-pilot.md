@@ -52,7 +52,12 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
     order.
 11. **Void after fire.** Void the steak with a manager PIN and reason "Dropped". It appears in kitchen waste, and stock
     shows the ingredients consumed once.
-12. **Close shift** with blind close (if the capability is on). The Z-report matches the payments.
+12. **Service charge (if enabled, ADR-S099).** In POS Settings set Service charge on, 10 %, taxable. Open table T105,
+    add two mains, print the pre-bill: it shows "Service charge 10%" as its own row and the total includes it plus its
+    VAT. Settle by card. The receipt shows the same row; the GL entry credits Service Charge Income (4150) with the
+    charge and VAT payable with the VAT on items and charge. A takeaway sale on the same till has no charge.
+13. **Close shift** with blind close (if the capability is on). The Z-report matches the payments; with the service
+    charge on, it shows `Service charge` in the categories and the service-charge total.
 
 ## 3. Offline drill (web till)
 
@@ -121,7 +126,8 @@ Every item must be ticked, or explicitly waived by the owner in writing.
   (`PARTIAL_COMMIT`) is proven end to end by `SyncPartialCommitIT`, using the test-only fault hook
   `FaultPoints.POS_CHECKOUT_AFTER_INVOICE`: it is never run twice, and the supervisor recovery below completes it
   exactly once. Also covered at the ledger level by `SyncLedgerIT`.
-- [ ] Service-charge tax treatment confirmed by the owner (only if service charge is enabled; not built yet).
+- [x] Service-charge tax treatment decided by the owner (2026-11-30: configurable, default taxable at the default sales
+  tax; income to Service Charge Income 4150). Built in W8a (ADR-S099); drill §2.12.
 - [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).
 - [x] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
   **Fixed in W8** (`PosLoyaltyReopenIT`).
@@ -130,7 +136,7 @@ Every item must be ticked, or explicitly waived by the owner in writing.
 - [ ] Database backup taken and rollback build ready (§0).
 
 **Not in this pilot:**
-- service charge and tips (decided, not built)
+- tips (decided, not built until ADR-S100 lands)
 - split by seat and shared Android table tabs (deferred)
 - EFRIS fiscal receipts (deferred)
 

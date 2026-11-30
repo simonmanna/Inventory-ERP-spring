@@ -435,6 +435,10 @@ const TerminalPage: React.FC = () => {
   const estimatedTotal = useCartStore(selectTotal);
   const saleQuote = useSaleQuote();
   const total = saleQuote.data?.total ?? estimatedTotal;
+  /* ADR-S099: the service charge the server quote carries (restaurant table bills), shown as its own line. */
+  const serviceChargeRow = saleQuote.data?.serviceCharge
+    ? { label: saleQuote.data.serviceCharge.label, amount: Number(saleQuote.data.serviceCharge.amount) }
+    : undefined;
   const tableId = useCartStore((s) => s.tableId);
   const addLine = useCartStore((s) => s.addLine);
   const setQuantity = useCartStore((s) => s.setQuantity);
@@ -2319,6 +2323,7 @@ const TerminalPage: React.FC = () => {
             onLineDiscount={onLineDiscount}
             onPrintBill={onPrintBill}
             quotedTotal={saleQuote.data?.total}
+            serviceCharge={serviceChargeRow}
             canOverridePrice={false}
             onCharge={onCharge}
             onSplit={onSplit}
@@ -2546,8 +2551,9 @@ const TerminalPage: React.FC = () => {
         title={tx('Bill Receipt')}
         lines={cartToReceiptLines(lines)}
         total={total}
+        serviceCharge={serviceChargeRow}
         discountPercent={transactionDiscountPercent || undefined}
-        discountAmount={total - lines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
+        discountAmount={total - (saleQuote.data?.serviceCharge?.total ?? 0) - lines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
         orderTypeLabel={orderTypeLabel ?? undefined}
         tableLabel={activeTableLabel ?? undefined}
         customerName={customer?.name}

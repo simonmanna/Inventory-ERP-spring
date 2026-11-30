@@ -15,18 +15,21 @@ public final class PosCapabilities {
 
     public static final List<String> MODES = List.of("cafe", "retail", "rental", "restaurant", "takeaway", "bar");
 
-    /** tables · courses · KDS · auto-fire on save · hold/recall · split by seat · blind close. */
-    public static final List<String> KEYS =
-            List.of("tables", "courses", "kds", "autoFireOnSave", "holdRecall", "splitBySeat", "blindClose");
+    /**
+     * tables · courses · KDS · auto-fire on save · hold/recall · split by seat · blind close · service charge (ADR-S099:
+     * the charge is taken only where this is on <em>and</em> the organisation's {@code serviceCharge} setting is enabled).
+     */
+    public static final List<String> KEYS = List.of("tables", "courses", "kds", "autoFireOnSave", "holdRecall",
+            "splitBySeat", "blindClose", "serviceCharge");
 
     private static final Map<String, boolean[]> PROFILES = Map.of(
-            // tables courses kds autoFire hold seat blind
-            "cafe", new boolean[] {true, false, true, true, true, false, false},
-            "restaurant", new boolean[] {true, true, true, false, true, true, false},
-            "takeaway", new boolean[] {false, false, true, true, true, false, false},
-            "bar", new boolean[] {true, false, true, true, true, false, false},
-            "retail", new boolean[] {false, false, false, true, true, false, false},
-            "rental", new boolean[] {false, false, false, true, false, false, false});
+            // tables courses kds autoFire hold seat blind service
+            "cafe", new boolean[] {true, false, true, true, true, false, false, false},
+            "restaurant", new boolean[] {true, true, true, false, true, true, false, true},
+            "takeaway", new boolean[] {false, false, true, true, true, false, false, false},
+            "bar", new boolean[] {true, false, true, true, true, false, false, false},
+            "retail", new boolean[] {false, false, false, true, true, false, false, false},
+            "rental", new boolean[] {false, false, false, true, false, false, false, false});
 
     private PosCapabilities() {}
 
