@@ -257,6 +257,10 @@ class SyncBranchRelayIT extends ApiTestSupport {
         assertThat(pull.body().get("relay").get("mode").asString()).isEqualTo("branch");
         assertThat(pull.body().get("currency").isObject()).as("HQ's currency, mirrored").isTrue();
         assertThat(pull.body().get("data").get("messages").size()).isZero();
+        // #112 review: a till behind a branch server also gets its HQ-issued receipt prefix.
+        String issued = jdbc.sql("SELECT prefix FROM \"PosDevice\" WHERE id = ?").param(tillId).query(String.class)
+                .single();
+        assertThat(pull.body().path("devicePrefix").asString("")).as("devicePrefix via the branch").isEqualTo(issued);
 
         session = UUID.randomUUID().toString();
         sale1Op = UUID.randomUUID().toString();

@@ -18,6 +18,7 @@
 
 import { precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { readUpdateAware, shouldSkipWaitingOnInstall } from './lib/sw-coordination';
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<{ url: string; revision: string | null }> };
 
@@ -34,8 +35,20 @@ registerRoute(
   }),
 );
 
-self.addEventListener('install', () => {
-  void self.skipWaiting();
+// POS remediation W5: a new build no longer takes over the moment it installs — that reloaded tills mid-sale. It
+// waits until the pages agree they are between sales (lib/sw-update.ts posts SKIP_WAITING), or takes over at once when
+// no window is open. #112 review: it waits only while an update-aware page is open — pages from before W5 never post
+// SKIP_WAITING, so for them it takes over as before (their tabs reload on controllerchange, as they always did).
+self.addEventListener('install', (event) => {
+  event.waitUntil(Promise.all([self.clients.matchAll({ type: 'window' }), readUpdateAware().catch(() => null)])
+    .then(([open, aware]) => {
+      if (shouldSkipWaitingOnInstall(open.length, aware, Date.now())) return self.skipWaiting();
+      return undefined;
+    }));
+});
+
+self.addEventListener('message', (event) => {
+  if ((event.data as { type?: string } | null)?.type === 'SKIP_WAITING') void self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {

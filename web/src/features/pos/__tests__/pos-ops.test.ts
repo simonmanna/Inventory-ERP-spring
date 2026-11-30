@@ -18,7 +18,7 @@ async function device(server = new FakeServer(), opts: { synced?: boolean } = { 
   const store = new SyncStore(`pos-ops-${++n}`);
   const engine = new SyncEngine({ store, transport: server, locks: new InProcessLocks(), channel: null, random: () => 1 });
   engines.push(engine);
-  await engine.adopt({ id: 'abcd1234-0000-0000-0000-000000000000', name: 'Till', organizationId: 'org' }, 'tok-1');
+  await engine.adopt({ id: 'abcd1234-0000-0000-0000-000000000000', name: 'Till', organizationId: 'org', prefix: 'D4' }, 'tok-1');
   if (opts.synced) await engine.sync();
   return { engine, store, server };
 }
@@ -58,8 +58,8 @@ describe('POS writes as sync ops (ADR-S083 O2)', () => {
       actorUserId: 'u1', key: 'cart-key-1' });
     expect(op.opId).toBe('cart-key-1');
     expect(op.payload.clientId).toBe('cart-key-1');
-    expect(op.payload.provisionalNumber).toBe(provisionalNumber('abcd1234-0000-0000-0000-000000000000', op.deviceSeq));
-    expect(op.payload.provisionalNumber).toMatch(/^OFF-ABCD-\d{6}$/);
+    expect(op.payload.provisionalNumber).toBe(provisionalNumber({ id: 'abcd1234-0000-0000-0000-000000000000', prefix: 'D4' }, op.deviceSeq));
+    expect(op.payload.provisionalNumber).toMatch(/^OFF-D4-\d{6}$/);
     // A double tap records nothing new.
     const again = await recordOffline(engine, { endpoint: '/pos/checkout', body: { lines: [] }, actorUserId: 'u1', key: 'cart-key-1' });
     expect(again.deviceSeq).toBe(op.deviceSeq);

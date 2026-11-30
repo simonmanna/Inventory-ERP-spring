@@ -57,6 +57,8 @@ data class PullResponse(
     val deviceTokenExpiresAt: String? = null,
     val deviceBranchId: String? = null,
     val offlinePolicy: OfflinePolicyView? = null,
+    /** POS remediation W5: the server-issued receipt prefix (unique per organisation). Older servers omit it. */
+    val devicePrefix: String? = null,
 )
 
 /** ADR-S083 C4: the user offline-session rules the device enforces (org setting, a device policy may only lower it). */

@@ -176,7 +176,7 @@ export class SyncStore {
    * them — so the cursor never moves past rows that were not stored.
    */
   async applyPull(data: Record<string, Array<Record<string, unknown>>>, fullSet: readonly string[],
-      meta: Record<string, unknown>): Promise<void> {
+      meta: Record<string, unknown>, devicePrefix?: { deviceId: string; prefix: string }): Promise<void> {
     const t = await this.tx(['rows', 'meta'], 'readwrite');
     const rows = t.objectStore('rows');
     for (const [scope, list] of Object.entries(data)) {
@@ -195,6 +195,17 @@ export class SyncStore {
     for (const [key, value] of Object.entries(meta)) {
       if (value === undefined) m.delete(key);
       else m.put({ key, value });
+    }
+    if (devicePrefix) {
+      // #112 review: read-modify-write inside this transaction, and only onto the device this pull was for — a
+      // re-registration in another tab meanwhile is never overwritten with the old identity.
+      const cur = m.get('device');
+      cur.onsuccess = () => {
+        const device = (cur.result as { value?: { id?: string; prefix?: string } } | undefined)?.value;
+        if (device && device.id === devicePrefix.deviceId && device.prefix !== devicePrefix.prefix) {
+          m.put({ key: 'device', value: { ...device, prefix: devicePrefix.prefix } });
+        }
+      };
     }
     await done(t);
   }

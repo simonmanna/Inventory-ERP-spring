@@ -227,7 +227,7 @@ export class SyncEngine {
       }
       for (let round = 0; round < MAX_PULL_ROUNDS; round++) {
         const res = await this.opts.transport.pull(token, cursor, this.opts.scopes);
-        await this.applyPull(res);
+        await this.applyPull(res, deviceId);
         if (res.hasMore !== true || res.cursor === cursor) break;
         cursor = res.cursor;
       }
@@ -240,13 +240,14 @@ export class SyncEngine {
     }
   }
 
-  private async applyPull(res: PullResponse): Promise<void> {
+  private async applyPull(res: PullResponse, deviceId: string): Promise<void> {
     if (res.deviceToken) await this.vault.put(TOKEN, res.deviceToken);
     const meta: Record<string, unknown> = { cursor: res.cursor, lastSyncAt: this.clock() };
     if (res.offlinePolicy) meta.offlinePolicy = res.offlinePolicy satisfies OfflinePolicy;
     if (res.deviceTokenExpiresAt !== undefined) meta.deviceTokenExpiresAt = res.deviceTokenExpiresAt;
     if (res.serverId) meta.serverId = res.serverId;
-    await this.store.applyPull(res.data ?? {}, FULL_SET_SCOPES, meta);
+    await this.store.applyPull(res.data ?? {}, FULL_SET_SCOPES, meta,
+      res.devicePrefix ? { deviceId, prefix: res.devicePrefix } : undefined);
   }
 
   /**

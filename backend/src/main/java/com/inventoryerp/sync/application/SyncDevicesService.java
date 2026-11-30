@@ -188,6 +188,9 @@ public class SyncDevicesService {
         extra.put("offlinePolicy", policy.offlinePolicy(orgId, (Integer) override));
         extra.put("serverId", ledger.serverId());
         extra.put("deviceBranchId", row == null ? null : row.get("branchId"));
+        // POS remediation W5: the server-issued receipt prefix (unique per organisation) — devices number provisional
+        // receipts with it instead of a self-chosen or truncated-id prefix that can collide.
+        extra.put("devicePrefix", row == null ? null : row.get("prefix"));
         return extra;
     }
 

@@ -38,8 +38,8 @@ export function syncEngineFor(organizationId: string): SyncEngine {
 export async function registerThisBrowser(organizationId: string, name: string, branchId?: string): Promise<void> {
   const body: Record<string, unknown> = { name, platform: 'web' };
   if (branchId) body.branchId = branchId;
-  const { data } = await api.post<{ id: string; deviceToken: string }>('/sync/devices/register', body);
-  await syncEngineFor(organizationId).adopt({ id: data.id, name, organizationId }, data.deviceToken);
+  const { data } = await api.post<{ id: string; deviceToken: string; prefix?: string }>('/sync/devices/register', body);
+  await syncEngineFor(organizationId).adopt({ id: data.id, name, organizationId, prefix: data.prefix }, data.deviceToken);
   await requestPersistence();
 }
 

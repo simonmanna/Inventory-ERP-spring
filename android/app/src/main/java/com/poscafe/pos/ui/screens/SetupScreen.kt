@@ -157,7 +157,9 @@ class SetupViewModel @Inject constructor(
                 config.serverUrl = url
                 config.deviceId = deviceId.trim()
                 config.deviceToken = token.trim()
-                config.prefix = prefix.trim().ifBlank { "D1" }
+                // W5: never default to "D1" (every manual enrolment collided); the first pull replaces this with the
+                // server-issued prefix.
+                config.prefix = prefix.trim().ifBlank { "D" + deviceId.replace("-", "").take(6).uppercase() }
                 sync.resetForEnrollment()
                 sync.pull() // validates the token + seeds the catalog
                 config.markRevoked(false)
@@ -423,7 +425,7 @@ private fun ServerForm(vm: SetupViewModel, onEnrolled: () -> Unit) {
     }
     var deviceId by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
-    var prefix by remember { mutableStateOf("D1") }
+    var prefix by remember { mutableStateOf("") }
 
     PosCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -449,7 +451,7 @@ private fun ServerForm(vm: SetupViewModel, onEnrolled: () -> Unit) {
             )
             OutlinedTextField(
                 value = prefix, onValueChange = { prefix = it },
-                label = { Text("Receipt prefix") }, singleLine = true,
+                label = { Text("Receipt prefix (from the server if blank)") }, singleLine = true,
                 shape = MaterialTheme.shapes.medium, modifier = Modifier.width(180.dp),
             )
             vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }

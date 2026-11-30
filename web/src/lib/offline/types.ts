@@ -59,6 +59,8 @@ export interface DeviceInfo {
   name: string;
   organizationId: string;
   registeredAt: number;
+  /** W5: the server-issued receipt prefix (unique per organisation); absent until registration / the next pull. */
+  prefix?: string;
 }
 
 /** Offline policy sent on every pull (S2/C4). */
@@ -109,6 +111,8 @@ export interface PullResponse {
   offlinePolicy?: OfflinePolicy;
   serverId?: string;
   deviceBranchId?: string | null;
+  /** W5: the device's server-issued receipt prefix. */
+  devicePrefix?: string | null;
   [k: string]: unknown;
 }
 

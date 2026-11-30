@@ -127,9 +127,16 @@ fun BusinessSettingsScreen(onBack: () -> Unit, vm: BusinessSettingsViewModel = h
                         label = { Text("Receipt footer") }, singleLine = true,
                         shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
                     )
+                    // #112 review (W5): a connected till takes its prefix from the server on every pull, so it is
+                    // shown read-only there instead of being silently reverted; only a standalone till sets its own.
+                    val prefixEditable = vm.config.standalone
                     OutlinedTextField(
                         value = prefix, onValueChange = { prefix = it; saved = false },
                         label = { Text("Receipt number prefix") }, singleLine = true,
+                        readOnly = !prefixEditable, enabled = prefixEditable,
+                        supportingText = if (prefixEditable) null else {
+                            { Text("Issued by the server") }
+                        },
                         shape = MaterialTheme.shapes.medium, modifier = Modifier.width(200.dp),
                     )
                     PrimaryButton(
@@ -139,7 +146,7 @@ fun BusinessSettingsScreen(onBack: () -> Unit, vm: BusinessSettingsViewModel = h
                             vm.config.businessAddress = address.trim().takeIf { it.isNotBlank() }
                             vm.config.businessTin = tin.trim().takeIf { it.isNotBlank() }
                             vm.config.receiptFooter = footer.trim().ifBlank { "Thank you!" }
-                            vm.config.prefix = prefix.trim().ifBlank { vm.config.prefix }
+                            if (prefixEditable) vm.config.prefix = prefix.trim().ifBlank { vm.config.prefix }
                             saved = true
                         },
                         modifier = Modifier.fillMaxWidth(),

@@ -243,6 +243,8 @@ class SyncRepository @Inject constructor(
         // cannot leave the device holding only the replaced token (which the server honours for 24 h).
         res.deviceToken?.let { config.storeRotatedToken(it, res.deviceTokenExpiresAt) }
         res.serverId?.let { config.serverId = it }
+        // W5: provisional receipt numbers use the server-issued prefix, never a typed or default one that collides.
+        res.devicePrefix?.trim()?.takeIf { it.isNotEmpty() && it != config.prefix }?.let { config.prefix = it }
         res.offlinePolicy?.let {
             config.applyOfflinePolicy(it.offlineWindowHours, it.idleTimeoutMinutes, it.pinMaxAttempts, it.pinLockoutMinutes)
         }
