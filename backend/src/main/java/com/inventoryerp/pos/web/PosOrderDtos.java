@@ -109,7 +109,8 @@ final class PosOrderDtos {
     public record MergeOrderRequest(@NotNull(message = STR) String sourceOrderId) {}
 
     /** {@code FireKitchenDto}. */
-    public record FireKitchenRequest(Double course) {}
+    /** {@code course}: that course (and lines without one); {@code uncoursedOnly} (#111): lines without a course only. */
+    public record FireKitchenRequest(Double course, Boolean uncoursedOnly) {}
 
     /** {@code GenerateInvoiceDto}. */
     public record GenerateInvoiceRequest(

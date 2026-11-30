@@ -1,0 +1,67 @@
+package com.inventoryerp.pos.application;
+
+import com.inventoryerp.shared.web.ApiException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * ADR-S098 / C4 — what a POS mode can do. Each mode resolves to a capability profile; an organisation may override single
+ * capabilities ({@code pos} module config {@code capabilities}). Services and screens read capabilities, never the mode
+ * name (guarded by {@code PosModeGuardTest}). Defaults keep today's behaviour for the existing modes (C5): only the
+ * new {@code restaurant} mode holds the kitchen on save.
+ */
+public final class PosCapabilities {
+
+    public static final List<String> MODES = List.of("cafe", "retail", "rental", "restaurant", "takeaway", "bar");
+
+    /** tables · courses · KDS · auto-fire on save · hold/recall · split by seat · blind close. */
+    public static final List<String> KEYS =
+            List.of("tables", "courses", "kds", "autoFireOnSave", "holdRecall", "splitBySeat", "blindClose");
+
+    private static final Map<String, boolean[]> PROFILES = Map.of(
+            // tables courses kds autoFire hold seat blind
+            "cafe", new boolean[] {true, false, true, true, true, false, false},
+            "restaurant", new boolean[] {true, true, true, false, true, true, false},
+            "takeaway", new boolean[] {false, false, true, true, true, false, false},
+            "bar", new boolean[] {true, false, true, true, true, false, false},
+            "retail", new boolean[] {false, false, false, true, true, false, false},
+            "rental", new boolean[] {false, false, false, true, false, false, false});
+
+    private PosCapabilities() {}
+
+    /** The profile for {@code mode} (unknown → cafe) with {@code overrides} applied; {@code blind} = legacy setting. */
+    public static Map<String, Boolean> resolve(Object mode, Map<String, Object> overrides, boolean legacyBlindClose) {
+        boolean[] p = PROFILES.getOrDefault(mode == null ? "cafe" : mode.toString(), PROFILES.get("cafe"));
+        Map<String, Boolean> out = new LinkedHashMap<>();
+        for (int i = 0; i < KEYS.size(); i++) {
+            out.put(KEYS.get(i), p[i]);
+        }
+        if (legacyBlindClose) {
+            out.put("blindClose", true);
+        }
+        if (overrides != null) {
+            overrides.forEach((k, v) -> {
+                if (out.containsKey(k) && v instanceof Boolean b) {
+                    out.put(k, b);
+                }
+            });
+        }
+        return out;
+    }
+
+    /** Refuse unknown capability keys or non-boolean values (a typo would silently change nothing). */
+    public static void validate(Map<?, ?> overrides) {
+        if (overrides == null) {
+            return;
+        }
+        for (Map.Entry<?, ?> e : overrides.entrySet()) {
+            if (!KEYS.contains(String.valueOf(e.getKey()))) {
+                throw ApiException.badRequest("Unknown POS capability: " + e.getKey());
+            }
+            if (!(e.getValue() instanceof Boolean)) {
+                throw ApiException.badRequest("POS capability " + e.getKey() + " must be true or false");
+            }
+        }
+    }
+}

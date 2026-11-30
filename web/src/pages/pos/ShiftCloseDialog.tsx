@@ -21,6 +21,7 @@
  * "not checked", exactly as at shift open — and only then is a variance claimed.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveCapabilities } from '@/features/pos/capabilities';
 import {
   PowerOff, AlertTriangle, Check, ShieldCheck, Calculator, RefreshCw,
   CircleCheck, Info, ArrowLeft, ArrowRight, Loader2, Trash2, Printer, CloudUpload,
@@ -729,7 +730,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
   /* Live drawer difference on the confirm step (display only — the server
    * recomputes authoritatively at close time). */
   const expectedCash = recon ? Number(recon.report?.totals?.expectedCash ?? 0) : null;
-  const showClosingAmounts = posSettings?.showClosingAmounts !== false;
+  // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
+  const showClosingAmounts = !resolveCapabilities(posSettings as any).blindClose;
   const cashVariance = expectedCash != null && countedValid ? countedNum - expectedCash : null;
 
   return (

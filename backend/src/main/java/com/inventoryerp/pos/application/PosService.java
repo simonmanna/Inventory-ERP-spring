@@ -360,7 +360,7 @@ public class PosService {
             Map<String, Object> m = new LinkedHashMap<>();
             for (String k : List.of("productId", "menuItemId", "sku", "description", "quantity", "unitPrice", "taxId",
                     "discountPercent", "discountType", "discountAmount", "discountReason", "note", "modifiers", "variantId",
-                    "accompanimentOptionIds", "comboId", "taxInclusive")) {
+                    "accompanimentOptionIds", "comboId", "taxInclusive", "course")) {
                 m.put(k, l.get(k));
             }
             out.add(m);

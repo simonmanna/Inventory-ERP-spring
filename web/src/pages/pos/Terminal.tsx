@@ -72,6 +72,7 @@ import {
   minutesBetween,
 } from '@/features/tables/utils';
 import { usePosSignals } from '@/features/pos/realtime';
+import { resolveCapabilities, terminalShell, isStaleOrderError } from '@/features/pos/capabilities';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
 import {
@@ -293,6 +294,8 @@ const TerminalPage: React.FC = () => {
    * The terminal used to hardcode 10% / 50,000 here, which disagreed with the
    * org's configured value and pushed the rejection to the payment screen. */
   const { data: posSettings } = usePosSettings();
+  /* ADR-S098: what this mode can do (courses, hold/recall, …) — never compare the mode name. */
+  const caps = resolveCapabilities(posSettings as any);
   const discountTier1 = Number(posSettings?.discountApproval?.tier1 ?? 10);
   /* Audit#2 N-06 — the absolute-amount tier; 0 means the org has not set one. */
   const discountTier1Amount = Number(posSettings?.discountApproval?.tier1Amount ?? 0);
@@ -1662,6 +1665,7 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
+        if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
         notifySettleFailure(e);
         if (!e?.response) { finishUnreachableSale(finishSettle, { total, discountPercent: effectiveTxPct }, e); return; }
         if (Number(e.response.status) < 500) toast.error(msg);
@@ -1712,6 +1716,7 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
+        if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
         notifySettleFailure(e);
         if (!e?.response) {
           finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, { total, discountPercent: effectiveTxPct }, e);
@@ -1792,6 +1797,7 @@ const TerminalPage: React.FC = () => {
     } catch (e: any) {
       const msg = e?.response?.data?.message || e?.message || tx('Checkout failed');
       if (await recoverFromPricingRejection(msg, input, onSettle)) return;
+      if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
       notifySettleFailure(e);
       if (!e?.response) {
         finishUnreachableSale(() => {
@@ -1821,6 +1827,62 @@ const TerminalPage: React.FC = () => {
       } catch { /* ignore fallback failure */ }
     }
     return null;
+  };
+
+  /* ADR-S098 — courses: send one course (or everything still unsent) to the kitchen. The server sends that course's
+   * KDS tickets and paper KOT only; later courses stay held until the waiter sends them. */
+  /* #111 — re-read a walk-in order quietly (no "changed elsewhere" toast): lines, version and kitchen-sent quantities. */
+  const reloadWalkIn = async (orderId: string) => {
+    const view: any = (await api.get(`/pos/orders/${orderId}/resume`)).data;
+    const st = useCartStore.getState();
+    if (st.tableId || st.orderId !== orderId || !view?.id) return;
+    const serverLines = ((view.lines ?? []) as any[]).map(serverLineToCart);
+    st.load(serverLines, draftRestore(view));
+    st.setTabVersion(view.version);
+    st.setOrderId(view.id);
+    adoptServerLines(view.lines ?? [], serverLines);
+    orderSaveSig.current = orderSig(serverLines);
+  };
+
+  const onSendCourse = async (course: number | null, uncoursedOnly = false) => {
+    try {
+      await flushCurrentOrder({ requireServer: true });
+      const open = tableId ? await resolveOpenOrder() : null;
+      const id = open?.orderId ?? useCartStore.getState().orderId;
+      if (!id) { toast.error(tx('Save the order before sending it to the kitchen')); return; }
+      const body = course != null ? { course } : uncoursedOnly ? { uncoursedOnly: true } : {};
+      const res: any = (await api.post(`/pos/orders/${id}/fire-kitchen`, body)).data;
+      if (!res?.count) toast.info(tx('Nothing new to send'));
+      else toast.success(course == null ? tx('Sent to the kitchen') : tx('Course {{c}} sent to the kitchen', { c: course }));
+      queryClient.invalidateQueries({ queryKey: ['pos-print-health'] });
+      if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); }
+      else await reloadWalkIn(id);
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || e?.message || tx('Could not send to the kitchen'));
+    }
+  };
+
+  /* ADR-S098 — hold/recall for walk-in orders: park the saved order (it stays open under Orders) and start a new one. */
+  const onParkWalkIn = async () => {
+    try { await flushCurrentOrder({ requireServer: true }); } catch (e: any) { toast.error(e?.response?.data?.message || e?.message); return; }
+    clearCart();
+    orderSaveSig.current = '';
+    tabSyncSig.current = orderSig([]);
+    toast.success(tx('Order parked — find it under Orders'));
+  };
+
+  /* ADR-S098 — a settle refused because the order or its price moved: reload, close the payment, let the cashier
+   * check the new total and charge again (nothing was committed). */
+  const recoverStaleSettle = async () => {
+    toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
+    setShowPayment(false);
+    setIsTabSettle(false);
+    queryClient.invalidateQueries({ queryKey: ['pos-sale-quote'] });
+    if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); return; }
+    const orderId = useCartStore.getState().orderId;
+    if (orderId) {
+      try { await reloadWalkIn(orderId); } catch { toast.error(tx('Could not re-read this order. Your cart is preserved — try again.')); }
+    }
   };
 
   /**
@@ -2256,6 +2318,10 @@ const TerminalPage: React.FC = () => {
             canOverridePrice={false}
             onCharge={onCharge}
             onSplit={onSplit}
+            courses={caps.courses}
+            onSendCourse={caps.courses || !caps.autoFireOnSave ? onSendCourse : undefined}
+            onHold={caps.holdRecall && !tableId ? onParkWalkIn : undefined}
+            onHeldOrders={caps.holdRecall && !tableId ? () => setShowOrders(true) : undefined}
             onAddCustomer={() => setShowCustomer(true)}
             onAddDiscount={() => setShowDiscount(true)}
             onPrintKot={async () => {
@@ -2757,9 +2823,10 @@ const TableDetailView: React.FC<TableDetailViewProps> = ({ table, onBack, onStar
 /** POS mode router — renders CafeTerminal, RetailTerminal or RentalTerminal based on org config. */
 function TerminalPageRouter() {
   const { data: settings } = usePosSettings();
-  const posMode = (settings as any)?.posMode ?? 'cafe';
-  if (posMode === 'retail') return <RetailTerminal />;
-  if (posMode === 'rental') return <RentalTerminal />;
+  // ADR-S098: restaurant / takeaway / bar use the cafe shell; their differences are capabilities, not screens.
+  const shell = terminalShell((settings as any)?.posMode);
+  if (shell === 'retail') return <RetailTerminal />;
+  if (shell === 'rental') return <RentalTerminal />;
   return <TerminalPage />;
 }
 

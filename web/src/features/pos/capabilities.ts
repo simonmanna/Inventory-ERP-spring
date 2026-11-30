@@ -1,0 +1,90 @@
+// ADR-S098 / C4 — what this POS mode can do. The API resolves the profile (mode default + organisation overrides) and
+// serves it on GET /pos/settings as `capabilities`; this mirror only fills in for an API that predates it (C5). Screens
+// read capabilities, never the mode name.
+import { tx } from '@/lib/i18n/tx';
+import type { CartLine } from './types';
+
+export interface PosCapabilities {
+  tables: boolean;
+  courses: boolean;
+  kds: boolean;
+  autoFireOnSave: boolean;
+  holdRecall: boolean;
+  splitBySeat: boolean;
+  blindClose: boolean;
+}
+
+const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose'];
+
+const PROFILES: Record<string, boolean[]> = {
+  // tables courses kds autoFire hold seat blind
+  cafe: [true, false, true, true, true, false, false],
+  restaurant: [true, true, true, false, true, true, false],
+  takeaway: [false, false, true, true, true, false, false],
+  bar: [true, false, true, true, true, false, false],
+  retail: [false, false, false, true, true, false, false],
+  rental: [false, false, false, true, false, false, false],
+};
+
+/** Labels for the settings page (blind close is set by "show closing amounts"). */
+export const CAPABILITY_LABELS: Partial<Record<keyof PosCapabilities, string>> = {
+  tables: tx('Tables and floor plan'),
+  courses: tx('Courses (send each course to the kitchen)'),
+  kds: tx('Kitchen display'),
+  autoFireOnSave: tx('Send to kitchen when items are saved'),
+  holdRecall: tx('Hold and recall orders'),
+  splitBySeat: tx('Split bills by seat'),
+};
+
+/** Every mode the API accepts, for the settings pickers. */
+export const POS_MODE_OPTIONS = [
+  { value: 'cafe', label: tx('Cafe'), desc: tx('Counter service with tables, KDS and kitchen tickets sent as items are saved.') },
+  { value: 'restaurant', label: tx('Restaurant'), desc: tx('Table service with courses: the kitchen gets each course when the waiter sends it; split by seat.') },
+  { value: 'takeaway', label: tx('Takeaway'), desc: tx('Counter orders without tables; tickets go to the kitchen on save.') },
+  { value: 'bar', label: tx('Bar'), desc: tx('Tabs on tables or seats, drinks sent to the bar station on save.') },
+  { value: 'retail', label: tx('Retail'), desc: tx('Direct product selling with barcode scanning, no tables, no kitchen.') },
+  { value: 'rental', label: tx('Rental'), desc: tx('Hire-out of serialized assets: agreements, deposits, returns, inspection and settlement.') },
+];
+
+/** The capabilities from settings, or the mode profile for an older API. */
+export function resolveCapabilities(settings: { posMode?: string; capabilities?: Partial<PosCapabilities>; showClosingAmounts?: boolean } | undefined | null): PosCapabilities {
+  const profile = PROFILES[settings?.posMode ?? 'cafe'] ?? PROFILES.cafe;
+  const out = Object.fromEntries(KEYS.map((k, i) => [k, profile[i]])) as unknown as PosCapabilities;
+  if (settings?.showClosingAmounts === false) out.blindClose = true;
+  const served = settings?.capabilities ?? {};
+  for (const k of KEYS) if (typeof served[k] === 'boolean') out[k] = served[k] as boolean;
+  return out;
+}
+
+/** Which terminal shell a mode uses — the one place that maps a mode to a screen. */
+export function terminalShell(posMode: string | undefined): 'cafe' | 'retail' | 'rental' {
+  return posMode === 'retail' || posMode === 'rental' ? posMode : 'cafe';
+}
+
+/** Courses that still have quantity not sent to the kitchen, ascending (null = lines without a course). */
+export function unsentCourses(lines: Pick<CartLine, 'course' | 'quantity' | 'kitchenPrintedQty'>[]): (number | null)[] {
+  const set = new Set<number | null>();
+  for (const l of lines) {
+    if (Number(l.quantity) - Number(l.kitchenPrintedQty ?? 0) > 0.000001) set.add(l.course ?? null);
+  }
+  return [...set].sort((a, b) => (a ?? 0) - (b ?? 0));
+}
+
+/** Next course for the course chip: none → 1 → 2 → 3 → none. */
+export function nextCourse(current: number | undefined | null): number | undefined {
+  if (current == null) return 1;
+  return current >= 3 ? undefined : current + 1;
+}
+
+/**
+ * Settle refused because the order or its price moved under the cashier (another terminal edited it, a price changed):
+ * reload and re-quote rather than leave the cashier with a bare error.
+ */
+export function isStaleOrderError(e: any): boolean {
+  const status = Number(e?.response?.status);
+  const msg = String(e?.response?.data?.message ?? '');
+  // Only the explicit "it moved" refusals: a bare 409 can also mean "the same payment is still in progress", and
+  // reloading then would mint a new idempotency key — a second charge. Those keep the existing recovery path.
+  return (status === 400 || status === 409)
+    && /saved order changed|price changed|refresh the quote|refresh the bill|changed on another terminal/i.test(msg);
+}

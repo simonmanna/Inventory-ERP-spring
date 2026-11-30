@@ -879,6 +879,11 @@ public class PosReceiptsService {
      * the worker. With no printer anywhere the job is recorded {@code unrouted} and the answer stays ok / console.
      */
     public Map<String, Object> printKotDelta(String recordId, String userId) {
+        return printKotDelta(recordId, userId, null);
+    }
+
+    /** ADR-S098: as above, limited to one course ({@code null} = every course); cancel slips always print. */
+    public Map<String, Object> printKotDelta(String recordId, String userId, Double course) {
         String orgId = org();
         String orderId = jdbc.sql("SELECT \"orderId\" FROM \"Invoice\" WHERE id = ? AND \"organizationId\" = ?")
                 .params(recordId, orgId).query(String.class).optional().orElse(null);
@@ -895,7 +900,10 @@ public class PosReceiptsService {
             jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(oid, orgId)
                     .query().listOfRows();
             PosPrintLifecycleService.KitchenDelta delta = printLifecycle.getKitchenDeltas(oid);
-            List<PosPrintLifecycleService.Delta> adds = delta.addLines().stream().filter(d -> kotEligible(d.line())).toList();
+            List<PosPrintLifecycleService.Delta> adds = delta.addLines().stream().filter(d -> kotEligible(d.line()))
+                    .filter(d -> course == null || d.line().get("course") == null
+                            || num(d.line().get("course")) == course)
+                    .toList();
             List<PosPrintLifecycleService.Delta> removes = delta.removeLines().stream().filter(d -> kotEligible(d.line()))
                     .toList();
             if (adds.isEmpty() && removes.isEmpty()) {

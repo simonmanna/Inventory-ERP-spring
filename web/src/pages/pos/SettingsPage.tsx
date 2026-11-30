@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { POS_MODE_OPTIONS, CAPABILITY_LABELS, resolveCapabilities, type PosCapabilities } from '@/features/pos/capabilities';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -7,11 +8,6 @@ import { usePosSettings, useUpdatePosSettings, type PosNavVisibility } from '@/f
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 
-const POS_MODES = [
-  { value: 'cafe', label: tx('Cafe / Restaurant'), desc: tx('Menu items with variants, accompaniments, modifiers, tables, KDS, and KOT printing.') },
-  { value: 'retail', label: tx('Retail'), desc: tx('Direct product selling with barcode scanning, no tables, no kitchen.') },
-  { value: 'rental', label: tx('Rental'), desc: tx('Hire-out of serialized assets: agreements, deposits, returns, inspection and settlement.') },
-];
 
 export function PosSettingsPage() {
   const { data: settings, isLoading } = usePosSettings();
@@ -19,6 +15,8 @@ export function PosSettingsPage() {
   const [posMode, setPosMode] = useState('cafe');
   const [sharedDrawer, setSharedDrawer] = useState(false);
   const [showClosingAmounts, setShowClosingAmounts] = useState(true);
+  /** ADR-S098: organisation overrides of the mode's capabilities (absent = mode default). */
+  const [capOverrides, setCapOverrides] = useState<Partial<PosCapabilities>>({});
   const [nav, setNav] = useState<Required<PosNavVisibility>>({
     showDashboard: true,
     showKitchenDisplay: true,
@@ -29,6 +27,7 @@ export function PosSettingsPage() {
     if (settings?.posMode) setPosMode(settings.posMode);
     setSharedDrawer(settings?.sharedDrawer === true);
     setShowClosingAmounts(settings?.showClosingAmounts !== false);
+    setCapOverrides(((settings as any)?.capabilityOverrides ?? {}) as Partial<PosCapabilities>);
     setNav({
       showDashboard: settings?.showDashboard !== false,
       showKitchenDisplay: settings?.showKitchenDisplay !== false,
@@ -38,14 +37,14 @@ export function PosSettingsPage() {
 
   const handleSave = async () => {
     try {
-      await update.mutateAsync({ posMode, sharedDrawer, showClosingAmounts, ...nav });
+      await update.mutateAsync({ posMode, sharedDrawer, showClosingAmounts, ...nav, capabilities: capOverrides } as any);
       notify.success(tx('POS settings saved'));
     } catch {
       notify.error(tx('Failed to save POS settings'));
     }
   };
 
-  const current = POS_MODES.find((m) => m.value === posMode);
+  const current = POS_MODE_OPTIONS.find((m) => m.value === posMode);
 
   return (
     <div className="space-y-4">
@@ -71,7 +70,7 @@ export function PosSettingsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {POS_MODES.map((m) => (
+                {POS_MODE_OPTIONS.map((m) => (
                   <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                 ))}
               </SelectContent>
@@ -79,6 +78,29 @@ export function PosSettingsPage() {
             {current && (
               <p className="text-sm text-muted-foreground">{current.desc}</p>
             )}
+            {/* ADR-S098: each capability follows the mode unless the organisation overrides it. */}
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(Object.keys(CAPABILITY_LABELS) as (keyof PosCapabilities)[]).map((k) => {
+                const modeDefault = resolveCapabilities({ posMode })[k];
+                const v = capOverrides[k];
+                return (
+                  <label key={k} className="flex items-center justify-between gap-2 text-sm">
+                    <span>{CAPABILITY_LABELS[k]}</span>
+                    <select className="h-8 rounded border bg-background px-2 text-xs"
+                      value={v === undefined ? 'default' : v ? 'on' : 'off'}
+                      onChange={(e) => {
+                        const next = { ...capOverrides };
+                        if (e.target.value === 'default') delete next[k]; else next[k] = e.target.value === 'on';
+                        setCapOverrides(next);
+                      }}>
+                      <option value="default">{modeDefault ? tx('Mode default (on)') : tx('Mode default (off)')}</option>
+                      <option value="on">{tx('On')}</option>
+                      <option value="off">{tx('Off')}</option>
+                    </select>
+                  </label>
+                );
+              })}
+            </div>
           </CardContent>
         </Card>
         <Card>

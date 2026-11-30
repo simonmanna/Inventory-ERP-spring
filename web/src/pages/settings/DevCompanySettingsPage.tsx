@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import { POS_MODE_OPTIONS } from '@/features/pos/capabilities';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Save, Loader2, Upload, Building2, Puzzle, Blocks } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -35,11 +36,6 @@ const KNOWN_FEATURES: Array<{ key: string; label: string; description: string }>
   { key: 'procurement', label: tx('Procurement'), description: tx('Purchase requests, orders, and receipts') },
 ];
 
-const POS_MODES = [
-  { value: 'cafe', label: tx('Cafe / Restaurant'), desc: tx('Menu items with variants, accompaniments, modifiers, tables, KDS, and KOT printing.') },
-  { value: 'retail', label: tx('Retail'), desc: tx('Direct product selling with barcode scanning, no tables, no kitchen.') },
-  { value: 'rental', label: tx('Rental'), desc: tx('Hire-out of serialized assets: agreements, deposits, returns, inspection and settlement.') },
-];
 
 export function DevCompanySettingsPage() {
   const qc = useQueryClient();
@@ -272,13 +268,13 @@ export function DevCompanySettingsPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {POS_MODES.map((m) => (
+                        {POS_MODE_OPTIONS.map((m) => (
                           <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                    {POS_MODES.find((m) => m.value === posMode) && (
-                      <p className="text-sm text-muted-foreground">{POS_MODES.find((m) => m.value === posMode)!.desc}</p>
+                    {POS_MODE_OPTIONS.find((m) => m.value === posMode) && (
+                      <p className="text-sm text-muted-foreground">{POS_MODE_OPTIONS.find((m) => m.value === posMode)!.desc}</p>
                     )}
                     <label className="flex items-center gap-2 text-sm cursor-pointer">
                       <input

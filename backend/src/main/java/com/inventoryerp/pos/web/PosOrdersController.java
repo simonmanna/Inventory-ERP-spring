@@ -118,7 +118,8 @@ public class PosOrdersController {
     @RequirePermissions(Permissions.POS__CHECKOUT)
     public Map<String, Object> fireKitchen(@PathVariable String id,
             @Valid @RequestBody(required = false) FireKitchenRequest body) {
-        return orders.fireKitchen(id, body == null ? null : body.course(), false);
+        return orders.fireKitchen(id, body == null ? null : body.course(), false, null,
+                body != null && Boolean.TRUE.equals(body.uncoursedOnly()));
     }
 
     @PostMapping("/{id}/move")

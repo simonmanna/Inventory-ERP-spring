@@ -104,10 +104,28 @@ public class PosSettingsService {
         Map<String, Object> out = new LinkedHashMap<>(config);
         out.put("connectionMode", "online".equals(config.get("connectionMode")) ? "online" : "offline");
         out.put("showClosingAmounts", !Boolean.FALSE.equals(config.get("showClosingAmounts")));
+        // ADR-S098: the resolved capability profile (mode default + organisation overrides).
+        Object overrides = config.get("capabilities");
+        out.put("capabilityOverrides", overrides instanceof Map<?, ?> ? overrides : Map.of());
+        out.put("capabilities", capabilitiesOf(config));
         JsonNode approval = pricing.discountApproval();
         out.put("discountApproval", Obj.of("tier1",
                 PosSql.js(PricingPolicy.resolveDiscountThreshold(approval == null ? null : approval.get("tier1")))));
         return out;
+    }
+
+    /** ADR-S098: this organisation's resolved POS capabilities. */
+    public Map<String, Boolean> capabilities() {
+        // #111: read on every order save — resolve from the module config only, not the whole settings payload.
+        Map<String, Object> config = moduleConfig(org());
+        return capabilitiesOf(config == null ? Obj.of("posMode", "cafe") : config);
+    }
+
+    private static Map<String, Boolean> capabilitiesOf(Map<String, Object> config) {
+        Object overrides = config.get("capabilities");
+        return PosCapabilities.resolve(config.getOrDefault("posMode", "cafe"),
+                overrides instanceof Map<?, ?> m ? PosSql.map(m) : null,
+                Boolean.FALSE.equals(config.get("showClosingAmounts")));
     }
 
     /** {@code getPosSettings().sharedDrawer === true}. */
@@ -120,6 +138,9 @@ public class PosSettingsService {
         String orgId = org();
         Map<String, Object> existing = moduleConfig(orgId);
         Map<String, Object> config = new LinkedHashMap<>(existing == null ? Map.of() : existing);
+        if (dto.get("capabilities") instanceof Map<?, ?> caps) {
+            PosCapabilities.validate(caps);
+        }
         config.putAll(dto);
         String json = EntityJson.toJson(config);
         jdbc.sql("INSERT INTO \"OrganizationModule\" (id, \"organizationId\", \"moduleName\", \"isActive\", config,"
