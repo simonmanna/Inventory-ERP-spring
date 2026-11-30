@@ -83,6 +83,21 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+POS restaurant readiness W8 split rounding (branch `phase/R-pos-w8-split-rounding`, **owner decision 2026-11-30**):
+
+- **Split bills are in whole currency units.** Nest's equal split (whose route always failed with a 500) priced each
+  bill's share as fractional quantity × price, so 35,000 UGX split 3 ways was 11,666.662 / 11,666.662 / 11,666.676 and
+  change and the drawer carried fractions. Each bill's share of a line is now rounded half-up to the organisation
+  currency's decimals, and once the whole line is assigned the last bill takes the remainder, so the bills add up to
+  the tab exactly (11,667 / 11,667 / 11,666). The share keeps its quantity; the amount is carried by a whole unit
+  price and a fixed discount (reason "Split rounding" when the line had none), raised above the menu price only when a
+  share was rounded up. Whole lines on one bill are unchanged. With tax-exclusive prices each bill rounds its own VAT,
+  so the bills' VAT can differ from the whole tab's by the rounding.
+- **A split takes the tab's Order lock.** `split/equal` and `bills` lock the Order row and re-read the tab, as the
+  settle does, so a split and a full settle can no longer both succeed.
+- **Kitchen tickets of a table order are labelled "T101 · ORD-…"** (Nest: the order number), so the waiter's "Ready"
+  badge and the KDS name the table.
+
 POS restaurant readiness W7 (PR #114, **approved by the owner 2026-11-30**):
 
 - **Per-customer locking of loyalty, store credit and customer tabs.** Nest read and wrote these balances without a
@@ -616,8 +631,18 @@ No migration. Additive fields only; older clients ignore them.
    and replay (`SyncIT`, `SyncCrossBatchIT`), replay after the idempotency record is gone and concurrent same-opId
    (`SyncO0IT`), clock skew and revoked device / supervisor recovery (`SyncRevocationIT`), device integrity
    (`SyncDeviceIntegrityIT`). `PARTIAL_COMMIT` is covered at the ledger level (`SyncLedgerIT`: anchoring on the first
-   commit); there is no end-to-end IT because no stepped handler can be made to fail after its first commit without a
-   test-only fault hook — recorded as a gap. Branch isolation of relays and print jobs was proven in W2 (C3).
+   commit) and, since W8 (branch `phase/R-pos-w8-partial-save`), end to end by `SyncPartialCommitIT`: the test-only
+   hook `kernel/common/FaultPoints` (point `POS_CHECKOUT_AFTER_INVOICE`, armed per opId from test code only; disarmed it
+   is a no-op, arming needs JUnit on the classpath, and `ArchitectureTests` forbids production callers) makes an
+   offline `sale.checkout` fail after its invoice committed, before its payment. Proven through `POST /sync/push`: the
+   op is `PARTIAL_COMMIT` (not retryable), the ledger row stays `committed`, a re-push with the fault still armed or
+   disarmed answers `OPERATION_INCOMPLETE` and writes nothing (one order, one invoice, no payment), dead-letter retry
+   and revocation recovery refuse it, and the supervisor recovery — investigate, collect the payment once against the
+   existing invoice (`POST /pos/invoices/{id}/payments`, idempotent), resolve the dead letter — leaves exactly the
+   footprint of an uninterrupted sale of the same cart (one invoice, one payment, the same journal entries, all
+   balanced, one stock posting). Fix found by the IT: the reconciliation's `committedOps` check kept reporting such an
+   op forever after the supervisor closed its dead letter; it now skips ops whose dead letter is `resolved` or
+   `discarded`. Branch isolation of relays and print jobs was proven in W2 (C3).
 4. **Review of #112 (2026-11-30):** fixed with red→green tests (`SyncBranchRelayIT` devicePrefix, web
    `sw-coordination.test.ts`, `store.test.ts`, `provisional-prefix.test.ts`) — one tab's update reloaded a till in
    another tab mid-sale; pre-W5 tills never took the new worker; no `devicePrefix` behind a branch server; a pull could
@@ -659,6 +684,20 @@ No migration.
    response plus one more item still opened a second order; kitchen routing ran inside the keyed create; the split
    race test passed when both sides failed (now one must win and the loser get a 4xx); `create` lost its OpenAPI
    response type; the demo seed stopped on an existing table number. The race helper uses a thread per caller.
+
+### Restaurant readiness W8 — split rounding (2026-11-30, branch `phase/R-pos-w8-split-rounding`)
+
+Found by the scripted pilot drill (§2.8) and by CI (`PosResilienceW6IT.splitRacesTabSettle`). No migration.
+
+1. **Whole-currency split bills** (see Deviations). `PosSplitService.resolvedBillLines` → `roundShare`; bills are listed
+   and the remainder goes to the last one in a stable order (created, then label, then id). Edge: with item-assigned
+   fractional shares settled before the line is fully assigned, the remainder lands on the last bill only if it is
+   still open, so the bills can then differ from the line by the rounding (at most half a unit per bill).
+2. **Split vs settle race** fixed by the Order lock above.
+3. **Ticket label** names the table.
+4. `PosSplitRoundingIT` (5 tests, all red before the fix): 35,000 / 3 → 11,667 / 11,667 / 11,666 with whole change and
+   invoices = bills = tab; several lines split 3 and 7 ways stay whole and add up; whole-item splits keep the menu
+   price; a split waits for a settle holding the order and then refuses; the table name on tickets.
 
 ### Restaurant readiness W7 (2026-11-29, branch `phase/R-pos-w7-later`, PR #114; deviations owner-approved 2026-11-30)
 

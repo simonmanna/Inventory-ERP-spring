@@ -36,7 +36,8 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>{@code watermarks}: devices and branch nodes whose acknowledged sequence ({@code lastPushSeq}) is ahead of
  *       everything the ledger and dead letters hold for them — acknowledged ops the restore lost and that have not
  *       come back yet;</li>
- *   <li>{@code committedOps}: ledger rows still {@code committed} (business rows committed, result never recorded);</li>
+ *   <li>{@code committedOps}: ledger rows still {@code committed} (business rows committed, result never recorded),
+ *       unless a supervisor closed their dead letter;</li>
  *   <li>{@code unbalancedJournals}: posted journal entries whose base debits and credits differ;</li>
  *   <li>{@code receivables} / {@code payables}: the AR / AP subledger against its control accounts (reporting engine);</li>
  *   <li>{@code stock}: cached on-hand ({@code StockItem}) against the sum of stock ledger movements;</li>
@@ -215,13 +216,23 @@ public class SyncReconciliationService {
                                 + " device re-pushes — check it is online and syncing");
     }
 
+    /**
+     * A committed ledger row whose dead letter a supervisor has closed (resolved or discarded, with a note) has been
+     * verified and recovered by hand; it stays {@code committed} (never run again) but is no longer a finding.
+     */
+    private static final String UNVERIFIED = " AND NOT EXISTS (SELECT 1 FROM \"SyncOpDeadLetter\" d WHERE"
+            + " d.\"organizationId\" = a.\"organizationId\" AND d.\"opId\" = a.\"opId\" AND d.status IN ('resolved',"
+            + " 'discarded'))";
+
     private Map<String, Object> committedOps(String org) {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT \"opId\", \"opType\", \"deviceId\", \"deviceSeq\","
-                + " " + iso("\"committedAt\"") + " AS \"committedAt\" FROM \"SyncAppliedOp\" WHERE \"organizationId\" = ?"
-                + " AND state = 'committed' AND \"committedAt\" < now() - interval '5 minutes' ORDER BY \"committedAt\""
-                + " LIMIT " + (ROWS + 1)).param(org));
-        long count = jdbc.sql("SELECT count(*) FROM \"SyncAppliedOp\" WHERE \"organizationId\" = ? AND state ="
-                + " 'committed' AND \"committedAt\" < now() - interval '5 minutes'").param(org).query(Long.class).single();
+                + " " + iso("\"committedAt\"") + " AS \"committedAt\" FROM \"SyncAppliedOp\" a"
+                + " WHERE \"organizationId\" = ?"
+                + " AND state = 'committed' AND \"committedAt\" < now() - interval '5 minutes'" + UNVERIFIED
+                + " ORDER BY \"committedAt\" LIMIT " + (ROWS + 1)).param(org));
+        long count = jdbc.sql("SELECT count(*) FROM \"SyncAppliedOp\" a WHERE \"organizationId\" = ? AND state ="
+                + " 'committed' AND \"committedAt\" < now() - interval '5 minutes'" + UNVERIFIED).param(org)
+                .query(Long.class).single();
         return check("committedOps", "Ledger rows committed without a recorded result", rows, count, count == 0,
                 count == 0 ? "None" : count + " op(s) committed on the server without a recorded result; verify their"
                         + " business rows (OPERATION_INCOMPLETE dead letters)");
