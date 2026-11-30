@@ -499,6 +499,8 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/inventory/count', label: tx('Stock Count'), icon: ClipboardList, permission: PERMISSIONS.inventoryCount.read, group: 'Stock Movements' },
       { to: '/inventory/waste', label: tx('Damages & Waste'), icon: PackageX, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/reservations', label: tx('Stock Reservations'), icon: ClipboardCheck, permission: 'inventory:read', group: 'Stock Movements' },
+      // IIP D7 (owner, 2026-11-30): menu entry only; the per-location rules engine stays beside the product min-stock alerts.
+      { to: '/inventory/replenishment', label: tx('Replenishment'), icon: ShoppingCart, permission: PERMISSIONS.inventory.read, group: 'Stock Movements' },
       { to: '/inventory/warehouse', label: tx('Warehouse Management'), icon: Warehouse, permission: PERMISSIONS.warehouse.read, group: 'Stock Movements' },
       { to: '/warehouse/tablet', label: tx('Warehouse tablet'), icon: Smartphone, permission: PERMISSIONS.inventory.move, group: 'Stock Movements' },
       { to: '/labels', label: tx('Label Printing'), icon: Tag, permission: PERMISSIONS.label.print, group: 'Stock Movements' },

@@ -20,6 +20,10 @@ import {
 import { locationsApi, type InventoryLocation } from "@/lib/api/locations";
 import { useBranchOptions } from "@/features/finance/api";
 import { tx } from '@/lib/i18n/tx';
+import { PERMISSIONS } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { apiMessage, notify } from '@/lib/notify';
 
 const LOCATION_TYPES = [
   { value: "warehouse", label: tx('Warehouse') },
@@ -217,13 +221,25 @@ export default function LocationsPage() {
     load();
   }, [load]);
 
+  // IIP D3: write actions follow the route permissions (inventory_location:create / update / delete).
+  const has = useAuthStore((s) => s.hasPermission);
+  const canCreate = has(PERMISSIONS.inventoryLocation.create);
+  const canUpdate = has(PERMISSIONS.inventoryLocation.update);
+  const canDelete = has(PERMISSIONS.inventoryLocation.delete);
+  const [deleting, setDeleting] = useState<InventoryLocation | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
+
   const remove = async (loc: InventoryLocation) => {
-    if (!confirm(tx('Delete "{{name}}"? This cannot be undone.', { name: loc.name }))) return;
+    setDeletePending(true);
     try {
       await locationsApi.delete(loc.id);
+      notify.success(tx('Location deleted'));
+      setDeleting(null);
       load();
-    } catch (e: any) {
-      alert(e.response?.data?.message || e.message);
+    } catch (e: unknown) {
+      notify.error(apiMessage(e, tx('Could not delete the location')));
+    } finally {
+      setDeletePending(false);
     }
   };
 
@@ -231,8 +247,8 @@ export default function LocationsPage() {
     try {
       await locationsApi.update(loc.id, { isActive: !loc.isActive });
       load();
-    } catch (e: any) {
-      alert(e.response?.data?.message || e.message);
+    } catch (e: unknown) {
+      notify.error(apiMessage(e, tx('Could not update the location')));
     }
   };
 
@@ -256,9 +272,11 @@ export default function LocationsPage() {
             {tx('Manage warehouses, stores, and storage locations.')}
           </p>
         </div>
-        <Button onClick={() => setDialog({ open: true })}>
-          <Plus className="w-4 h-4 mr-1" /> {tx('New Location')}
-        </Button>
+        {canCreate && (
+          <Button onClick={() => setDialog({ open: true })}>
+            <Plus className="w-4 h-4 mr-1" /> {tx('New Location')}
+          </Button>
+        )}
       </div>
 
       {error && (
@@ -303,7 +321,8 @@ export default function LocationsPage() {
                   <td className="px-4 py-2.5 text-center">
                     <button
                       onClick={() => toggleActive(loc)}
-                      className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                      disabled={!canUpdate}
+                      className={`text-xs font-medium px-2 py-0.5 rounded-full disabled:cursor-default ${
                         loc.isActive
                           ? "bg-emerald-50 text-emerald-700"
                           : "bg-slate-100 text-slate-500"
@@ -313,20 +332,24 @@ export default function LocationsPage() {
                     </button>
                   </td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                    <button
-                      onClick={() => setDialog({ open: true, location: loc })}
-                      className="p-1.5 text-slate-500 hover:text-[#3c8dbc]"
-                      title={tx('Edit')}
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => remove(loc)}
-                      className="p-1.5 text-slate-500 hover:text-red-600"
-                      title={tx('Delete')}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {canUpdate && (
+                      <button
+                        onClick={() => setDialog({ open: true, location: loc })}
+                        className="p-1.5 text-slate-500 hover:text-[#3c8dbc]"
+                        title={tx('Edit')}
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        onClick={() => setDeleting(loc)}
+                        className="p-1.5 text-slate-500 hover:text-red-600"
+                        title={tx('Delete')}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -344,6 +367,17 @@ export default function LocationsPage() {
           </table>
         )}
       </div>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title={tx('Delete location')}
+        description={deleting ? tx('Delete "{{name}}"? This cannot be undone.', { name: deleting.name }) : undefined}
+        confirmLabel={tx('Delete')}
+        destructive
+        pending={deletePending}
+        onConfirm={() => { if (deleting) void remove(deleting); }}
+        onOpenChange={(o) => { if (!o) setDeleting(null); }}
+      />
 
       {dialog.open && (
         <LocationDialog
