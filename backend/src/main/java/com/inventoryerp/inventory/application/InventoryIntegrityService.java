@@ -79,11 +79,17 @@ public class InventoryIntegrityService {
      * docs/spec/manufacturing-wip-reconciliation.md. Report-only until the owner promotes it to a value check.
      */
     public static final String WIP_TIEOUT = "wip_tieout";
+    /**
+     * IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue
+     * row — its stock never left and nothing will post it (organisation level).
+     */
+    public static final String POS_INVOICE_UNPOSTED = "pos_invoice_unposted";
 
     /** Every report-only check, in report order. */
     public static final List<String> REPORT_ONLY_CHECKS = List.of(NEGATIVE_QUANTS, ISSUED_SERIAL_LOCATED, OVER_RETURNED,
             UNLINKED_RESTOCKS, GL_TIEOUT_BY_ACCOUNT, STOCK_POSTING_JOBS, TRANSIT_AGE, INVOICE_UNDELIVERED,
-            DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT);
+            DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT,
+            POS_INVOICE_UNPOSTED);
 
     /**
      * Report-only checks that only inform: always ok (so the monitor never raises them), their rows show the scale of a
@@ -301,6 +307,7 @@ public class InventoryIntegrityService {
         checks.add(periodShifted(loc));
         checks.add(featureRisk(loc));
         checks.add(wipTieOut(loc));
+        checks.add(posInvoiceUnposted(loc));
         return checks;
     }
 
@@ -1101,6 +1108,49 @@ public class InventoryIntegrityService {
                     OR (j.status IN ('pending', 'processing') AND j."createdAt" < :before))
                  ORDER BY j."createdAt", j.id""", p);
         return check(STOCK_POSTING_JOBS, invariant, null, f, null);
+    }
+
+    /**
+     * IIP P2-5: closed POS sales (invoice not draft or cancelled) with at least one stock-moving line (tracked product,
+     * tracked menu item or combo; rental, repair and fee lines excluded) that have neither a stock-posting job (any
+     * status) nor any sale issue row. A closed order always gets its job ({@code ensureSaleStockJob}), so such a sale
+     * lost its posting. Skipped while the organisation deducts stock by hand ({@code manual} timing).
+     */
+    private IntegrityCheck posInvoiceUnposted(String loc) {
+        String invariant = "a closed POS sale with stock lines has a stock-posting job or issue rows";
+        if (loc != null) {
+            return orgLevelSkipped(POS_INVOICE_UNPOSTED, invariant, null);
+        }
+        Found f = find("""
+                SELECT i.id AS "invoiceId", i."invoiceNumber", o.id AS "orderId", o."orderNumber",
+                       i.status::text AS "invoiceStatus", i."createdAt", count(*) OVER () AS failures_total
+                  FROM "Invoice" i JOIN "Order" o ON o.id = i."orderId" AND o."organizationId" = :org
+                 WHERE i."organizationId" = :org AND o.status::text = 'closed'
+                   AND i.status::text NOT IN ('draft', 'cancelled')
+                   AND NOT EXISTS (SELECT 1 FROM "Setting" s WHERE s."organizationId" = :org
+                                      AND s.key = 'inventory.stockPostingTiming' AND s."scopeType" = 'organization'
+                                      AND s.value::text = '"manual"')
+                   AND EXISTS (SELECT 1 FROM "OrderItem" oi
+                                 LEFT JOIN "Product" p ON p.id = oi."productId"
+                                 LEFT JOIN "MenuItem" m ON m.id = oi."menuItemId"
+                                WHERE oi."orderId" = o.id AND oi."organizationId" = :org AND NOT oi.cancelled
+                                  AND oi.quantity > 0 AND oi."rentalAgreementLineId" IS NULL
+                                  AND oi."repairOrderLineId" IS NULL AND oi."rentalFeeType" IS NULL
+                                  AND (oi."comboId" IS NOT NULL
+                                       OR (oi."menuItemId" IS NOT NULL AND m."isInventoryTracked" = true)
+                                       OR (oi."menuItemId" IS NULL AND p."trackInventory" = true
+                                           AND p."productType"::text IN ('stockable', 'consumable'))))
+                   AND NOT EXISTS (SELECT 1 FROM "StockPostingJob" j WHERE j."organizationId" = :org
+                                      AND (j."invoiceId" = i.id OR j."orderId" = o.id))
+                   AND NOT EXISTS (SELECT 1 FROM "InventoryLedger" g WHERE g."organizationId" = :org
+                                      AND g."quantityChange" < 0
+                                      AND g."referenceType" IN ('pos_invoice', 'pos_order', 'menu_recipe',
+                                                                'pos_invoice_combo', 'pos_invoice_extra')
+                                      AND (g."referenceId" IN (i.id, o.id)
+                                           OR g."sourceLineId" IN (SELECT x.id FROM "OrderItem" x
+                                                                    WHERE x."orderId" = o.id)))
+                 ORDER BY i."createdAt", i.id""", params(null, null));
+        return check(POS_INVOICE_UNPOSTED, invariant, null, f, null);
     }
 
     /** Open transit transfers dispatched more than {@link #TRANSIT_MAX_AGE} ago. */
