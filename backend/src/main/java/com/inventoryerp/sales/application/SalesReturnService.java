@@ -301,16 +301,6 @@ public class SalesReturnService {
         return open.min(issuedLeft);
     }
 
-    /**
-     * IPR F2: the base quantity a return line actually brought back into stock (its {@code sales_return} receipt rows);
-     * zero for a line received as a financial credit only, whose inspection then moves no stock.
-     */
-    private BigDecimal restockedBase(String returnId, String returnLineId) {
-        return dec(db.row("SELECT COALESCE(sum(\"quantityChange\"), 0) AS q FROM \"InventoryLedger\" WHERE"
-                + " \"organizationId\" = ? AND \"referenceType\" = 'sales_return' AND \"referenceId\" = ? AND"
-                + " \"sourceLineId\" = ? AND \"quantityChange\" > 0", org(), returnId, returnLineId).get("q"));
-    }
-
     @Transactional
     public Map<String, Object> approve(String id) {
         Map<String, Object> r = lock(id, "requested");
@@ -362,6 +352,7 @@ public class SalesReturnService {
         if (location == null) {
             throw ApiException.badRequest("Choose the location the goods are received into");
         }
+        assertLocationInScope(location); // IIP J2 (N2)
         Map<String, BigDecimal> given = new LinkedHashMap<>();
         Map<String, List<String>> serialsGiven = new LinkedHashMap<>();
         if (in.get("lines") instanceof List<?> l) {
@@ -415,6 +406,7 @@ public class SalesReturnService {
         db.update("UPDATE \"SalesReturn\" SET status = 'received', \"receiveLocationId\" = ?, \"receivedAt\" = now(),"
                 + " \"updatedAt\" = now() WHERE id = ? AND \"organizationId\" = ?", location, id, org());
         returnedProjection(str(r.get("orderId")));
+        deferrals.resync(str(r.get("orderId")), "sales_return");
         events.publishOnCommit(DomainEvents.SALES_RETURN_RECEIVED, Obj.of("v", 1, "organizationId", org(), "returnId", id,
                 "number", r.get("number"), "orderId", r.get("orderId")));
         audit.record(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "received", "location", location)));
@@ -530,6 +522,14 @@ public class SalesReturnService {
 
     private StockReversalService stockReturns;
 
+    private SalesRevenueDeferralService deferrals;
+
+    /** IIP J2 (S5): the revenue deferral follows goods received back on a return (owner decision 2026-11-30). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDeferrals(@org.springframework.context.annotation.Lazy SalesRevenueDeferralService deferrals) {
+        this.deferrals = deferrals;
+    }
+
     /** R1: returns are posted against the delivery's original issue. */
     @org.springframework.beans.factory.annotation.Autowired
     void setStockReturns(StockReversalService stockReturns) {
@@ -555,6 +555,10 @@ public class SalesReturnService {
     @SuppressWarnings("unchecked")
     public Map<String, Object> inspect(String id, Map<String, Object> in) {
         Map<String, Object> r = lock(id, "received");
+        // IIP J2 (S3): the sales order and its lines before the engine (return → order → order lines → stock), as receive.
+        orders.lock(str(r.get("orderId")));
+        db.rows("SELECT id FROM \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"organizationId\" = ? ORDER BY id FOR UPDATE",
+                r.get("orderId"), org());
         Map<String, Map<String, Object>> given = new LinkedHashMap<>();
         if (in.get("lines") instanceof List<?> l) {
             for (Map<String, Object> x : (List<Map<String, Object>>) l) {
@@ -562,6 +566,7 @@ public class SalesReturnService {
             }
         }
         String from = str(r.get("receiveLocationId"));
+        assertLocationInScope(from); // IIP J2 (N2): inspection moves stock out of the receiving location
         for (Map<String, Object> l : db.rows("SELECT rl.*, ol.\"uomId\", ol.\"uomFactor\", p.\"trackInventory\" FROM"
                 + " \"SalesReturnLine\" rl JOIN \"SalesOrderLine\" ol ON ol.id = rl.\"orderLineId\" LEFT JOIN \"Product\" p ON"
                 + " p.id = rl.\"productId\" WHERE rl.\"returnId\" = ?", id)) {
@@ -593,29 +598,40 @@ public class SalesReturnService {
             BigDecimal qty = dec(l.get("receivedQty")).subtract(rejected);
             String target = str(g.get("locationId"));
             // IPR F2: a line received as a financial credit only (nothing restocked) moves no stock at inspection.
-            boolean stocked = Boolean.TRUE.equals(l.get("trackInventory"))
-                    && restockedBase(id, str(l.get("id"))).signum() > 0;
+            // IIP J2 (S1): inspection moves exactly what the line's receipt brought back: its rows, lots and serials.
+            List<Receipt> receipts = Boolean.TRUE.equals(l.get("trackInventory"))
+                    ? receipts(id, str(l.get("id"))) : List.of();
+            boolean stocked = !receipts.isEmpty();
             boolean tracked = stocked && qty.signum() > 0;
-            if (rejected.signum() > 0 && stocked) {
-                stock.issue(StockMove.of(str(l.get("productId")), from, rejected).variant(str(l.get("variantId")))
-                        .uom(str(l.get("uomId")), dec(l.get("uomFactor"))).moveType("issue").reference(str(r.get("number")))
-                        .source("sales_return", id).notes("Rejected on return " + r.get("number") + ": " + g.get("rejectReason")));
-            }
             if (tracked && Set.of("quarantine", "damaged").contains(disposition)) {
                 if (target == null) {
                     throw ApiException.badRequest("Choose the " + disposition + " location for " + l.get("description"));
                 }
+                assertLocationInScope(target); // IIP J2 (N2)
+            }
+            // the rejected units are chosen first (what is kept moves below), and issued last, so each serial unit's
+            // latest movement is its own (the integrity serial_state check reads the return's rows in time order)
+            List<Receipt> rejects = rejected.signum() > 0 && stocked ? planReject(r, l, receipts, rejected,
+                    SalesDb.strings(g.get("rejectedSerialNumbers"))) : List.of();
+            List<Receipt> kept = receipts.stream().filter(x -> x.left.signum() > 0).toList();
+            BigDecimal keptBase = kept.stream().map(x -> x.left).reduce(BigDecimal.ZERO, BigDecimal::add);
+            tracked = tracked && keptBase.signum() > 0;
+            if (tracked && Set.of("quarantine", "damaged").contains(disposition)) {
                 if (!target.equals(from)) {
-                    StockMove m = StockMove.transfer(str(l.get("productId")), from, target, qty)
-                            .variant(str(l.get("variantId"))).uom(str(l.get("uomId")),
-                            dec(l.get("uomFactor"))).reference(str(r.get("number"))).source("sales_return", id);
+                    StockMove m = pinned(StockMove.transfer(str(l.get("productId")), from, target, keptBase), kept)
+                            .variant(str(l.get("variantId"))).reference(str(r.get("number"))).source("sales_return", id);
                     stock.transfer(m);
                 }
             } else if (tracked && "scrap".equals(disposition)) {
-                stock.issue(StockMove.of(str(l.get("productId")), from, qty).variant(str(l.get("variantId")))
-                        .uom(str(l.get("uomId")), dec(l.get(
-                        "uomFactor"))).moveType("waste").reference(str(r.get("number"))).source("sales_return", id)
-                        .notes("Scrapped return " + r.get("number")));
+                stock.issue(pinned(StockMove.of(str(l.get("productId")), from, keptBase), kept)
+                        .variant(str(l.get("variantId"))).moveType("waste").reference(str(r.get("number")))
+                        .source("sales_return", id).notes("Scrapped return " + r.get("number")));
+            }
+            for (Receipt x : rejects) {
+                stock.issue(pinned(StockMove.of(str(l.get("productId")), from, x.left), List.of(x))
+                        .variant(str(l.get("variantId"))).moveType("issue").reference(str(r.get("number")))
+                        .source("sales_return", id).notes("Rejected on return " + r.get("number") + ": "
+                                + g.get("rejectReason")).reverses(x.id).requireAvailable(true));
             }
             db.update("UPDATE \"SalesReturnLine\" SET disposition = ?, \"dispositionLocationId\" = ?, \"inspectionNotes\" = ?,"
                     + " \"rejectedQty\" = ?, \"rejectReason\" = ?, condition = ? WHERE id = ?"
@@ -626,8 +642,125 @@ public class SalesReturnService {
         db.update("UPDATE \"SalesReturn\" SET status = 'inspected', \"inspectedAt\" = now(), \"updatedAt\" = now() WHERE"
                 + " id = ?", id);
         returnedProjection(str(r.get("orderId")));
+        deferrals.resync(str(r.get("orderId")), "sales_return"); // a rejected quantity is no longer back
         audit.record(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "inspected")));
         return get(id);
+    }
+
+    /** IIP J2 (S1): one {@code sales_return} receipt row of a return line and what is still left of it (base units). */
+    private static final class Receipt {
+        String id;
+        String batchId;
+        String serial;
+        BigDecimal unitCost;
+        BigDecimal left;
+    }
+
+    /**
+     * IIP J2 (S1): the receipt rows a return line brought back (its {@code sales_return} inflows naming the line), in
+     * receipt order, locked (L2) before the engine moves anything; each with its lot, serial unit and receipt cost.
+     */
+    private List<Receipt> receipts(String returnId, String returnLineId) {
+        List<Map<String, Object>> rows = db.rows("SELECT l.id, l.\"batchId\", l.\"unitCost\", l.\"quantityChange\","
+                + " s.\"serialNumber\" FROM \"InventoryLedger\" l LEFT JOIN \"InventorySerial\" s ON s.id = l.\"serialId\""
+                + " WHERE l.\"organizationId\" = ? AND l.\"referenceType\" = 'sales_return' AND l.\"referenceId\" = ? AND"
+                + " l.\"sourceLineId\" = ? AND l.\"quantityChange\" > 0 ORDER BY l.\"createdAt\", l.seq", org(), returnId,
+                returnLineId);
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        db.rows("SELECT id FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND id = ANY(?::text[]) ORDER BY id"
+                + " FOR UPDATE", org(), rows.stream().map(x -> str(x.get("id"))).toArray(String[]::new));
+        List<Receipt> out = new ArrayList<>();
+        for (Map<String, Object> x : rows) {
+            Receipt rc = new Receipt();
+            rc.id = str(x.get("id"));
+            rc.batchId = str(x.get("batchId"));
+            rc.serial = str(x.get("serialNumber"));
+            rc.unitCost = x.get("unitCost") == null ? null : dec(x.get("unitCost"));
+            rc.left = dec(x.get("quantityChange"));
+            out.add(rc);
+        }
+        return out;
+    }
+
+    /**
+     * IIP J2 (S1): a move limited to the given receipt rows: their lots, their serial units, and (AVCO without lots) the
+     * cost they came back at.
+     */
+    private static StockMove pinned(StockMove m, List<Receipt> rows) {
+        List<String> lots = rows.stream().map(x -> x.batchId).filter(java.util.Objects::nonNull).distinct().toList();
+        List<String> serials = rows.stream().map(x -> x.serial).filter(java.util.Objects::nonNull).toList();
+        m.pinnedBatchIds = lots.isEmpty() ? null : lots;
+        if (!serials.isEmpty()) {
+            m.serials(serials);
+        }
+        BigDecimal base = rows.stream().map(x -> x.left).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (base.signum() > 0 && rows.stream().allMatch(x -> x.unitCost != null)) {
+            BigDecimal value = rows.stream().map(x -> x.unitCost.multiply(x.left)).reduce(BigDecimal.ZERO,
+                    BigDecimal::add);
+            m.carriedUnitCost = value.divide(base, 6, RoundingMode.HALF_UP);
+        }
+        return m;
+    }
+
+    /**
+     * IIP J2 (S1): the rejected quantity goes back to the customer as a linked reversal of the line's receipt rows
+     * ({@code reversesLedgerId}), at the lot, serial unit and cost they came back at, so what the delivery still has out
+     * (and the line's returnable quantity) counts them again. The units named in {@code rejectedSerials} first (each must
+     * have come back on this line), then the receipt rows in order. Returns the share of each row to issue back and
+     * lowers each row's {@link Receipt#left} by it.
+     */
+    private List<Receipt> planReject(Map<String, Object> r, Map<String, Object> l, List<Receipt> receipts,
+            BigDecimal rejected, List<String> rejectedSerials) {
+        BigDecimal factor = dec(l.get("uomFactor")).signum() > 0 ? dec(l.get("uomFactor")) : BigDecimal.ONE;
+        BigDecimal need = rejected.multiply(factor);
+        List<Receipt> order = new ArrayList<>();
+        for (String serial : rejectedSerials) {
+            Receipt hit = receipts.stream().filter(x -> serial.equals(x.serial) && !order.contains(x)).findFirst()
+                    .orElseThrow(() -> ApiException.badRequest("Serial number " + serial + " did not come back on "
+                            + r.get("number")));
+            order.add(hit);
+        }
+        if (!rejectedSerials.isEmpty() && new BigDecimal(rejectedSerials.size()).compareTo(need) != 0) {
+            throw ApiException.badRequest("Name the " + need.stripTrailingZeros().toPlainString()
+                    + " rejected serial numbers of " + l.get("description"));
+        }
+        receipts.stream().filter(x -> !order.contains(x)).forEach(order::add);
+        List<Receipt> out = new ArrayList<>();
+        for (Receipt x : order) {
+            if (need.signum() <= 0) {
+                break;
+            }
+            BigDecimal take = need.min(x.left);
+            if (take.signum() <= 0) {
+                continue;
+            }
+            out.add(single(x, take));
+            x.left = x.left.subtract(take);
+            need = need.subtract(take);
+        }
+        if (need.signum() > 0) {
+            throw ApiException.badRequest("Rejected quantity of " + l.get("description") + " is out of range");
+        }
+        return out;
+    }
+
+    private static Receipt single(Receipt x, BigDecimal qty) {
+        Receipt c = new Receipt();
+        c.id = x.id;
+        c.batchId = x.batchId;
+        c.serial = x.serial;
+        c.unitCost = x.unitCost;
+        c.left = qty;
+        return c;
+    }
+
+    /** IIP J2 (N2): stock is received into, or moved to, a location the caller's sales data scope reaches. */
+    private void assertLocationInScope(String locationId) {
+        if (locationId != null && !access.scope().allowsLocation(locationId)) {
+            throw ApiException.forbidden("This location is outside your data access");
+        }
     }
 
     /**
@@ -757,6 +890,7 @@ public class SalesReturnService {
                             + " AND \"organizationId\" = ?", "Return " + r.get("number") + " closed: " + outcome,
                     r.get("complaintId"), org());
         }
+        deferrals.resync(orderId, "sales_return");
         orders.refreshStatus(orderId);
         events.publishOnCommit(DomainEvents.SALES_RETURN_CLOSED, Obj.of("v", 1, "organizationId", org(), "returnId", id, "number",
                 r.get("number"), "orderId", orderId, "outcome", outcome));
@@ -773,7 +907,12 @@ public class SalesReturnService {
      * account.
      */
     LineInput creditLine(Map<String, Object> orderLine, BigDecimal qty, String label) {
-        return new LineInput(str(orderLine.get("productId")), null, null, null, str(settings.settings().get(
+        // IIP J2 (N1): the order line's variant, so a product sold in several variants can be credited
+        String variantId = str(orderLine.get("variantId"));
+        Map<String, Object> variant = variantId == null ? null : db.row("SELECT name FROM \"ProductVariant\" WHERE id = ?",
+                variantId);
+        String variantName = variant == null ? null : str(variant.get("name"));
+        return new LineInput(str(orderLine.get("productId")), null, variantId, variantName, str(settings.settings().get(
                 "salesReturnsAccountId")), label + ": " + orderLine.get("description"), qty, dec(orderLine.get(
                         "unitPrice")), dec(orderLine.get("discountPercent")), null, null, null, "manual", str(orderLine.get(
                                 "taxId")), null, Boolean.TRUE.equals(orderLine.get("taxInclusive")), str(orderLine.get(
