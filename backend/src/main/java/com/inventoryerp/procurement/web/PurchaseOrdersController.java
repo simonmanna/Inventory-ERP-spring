@@ -23,8 +23,10 @@ import com.inventoryerp.shared.validation.OneOf;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -90,7 +92,9 @@ public class PurchaseOrdersController {
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String expiryDate,
             String notes,
             // ADR-S058: variant of a free receipt line (a PO line's own variant wins).
-            String variantId) {}
+            String variantId,
+            // IIP E7 (deviation: not in Nest's ReceiveLineDto): one serial number per base unit received.
+            @Size(max = 10000) List<@NotBlank String> serialNumbers) {}
 
     /** {@code ReceivePODto}. */
     public record ReceivePORequest(
@@ -177,7 +181,7 @@ public class PurchaseOrdersController {
         return svc.receive(id, new ReceiveInput(dto.warehouseId(), dto.receivedAt(), dto.notes(),
                 dto.lines().stream().map(l -> new ReceiveLineInput(l.purchaseOrderLineId(), l.productId(),
                         l.description(), l.quantity(), l.unitCost(), l.batchNumber(), l.expiryDate(), l.notes(),
-                        l.variantId()))
+                        l.variantId(), l.serialNumbers()))
                         .toList()));
     }
 
