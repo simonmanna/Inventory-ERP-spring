@@ -98,7 +98,7 @@ export function InventoryItemsPage() {
           <h1 className="text-2xl font-semibold">{tx('Stock Levels')}</h1>
           <div className="flex items-center gap-2">
             <DirectStockActions />
-            <ExportCsvButton onExport={() => exportStockLevels(params)} />
+            <ExportCsvButton onExport={() => exportStockLevels(new URLSearchParams(query))} />
             <Button variant="outline" size="sm" onClick={() => items.refetch()}>
               <RefreshCw className="mr-2 h-3 w-3" />{tx('Refresh')}
             </Button>
