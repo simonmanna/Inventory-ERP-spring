@@ -1253,44 +1253,46 @@ def s_tips(d):
 
 
 def _payout_tips(d, sid):
-    """§2.13 at close: pay the shift's outstanding tips out of the drawer; Tips Payable for the shift nets to 0.
-    Returns (evidence, error or None); a refused pay-out does not stop the close."""
+    """§2.14: the manager (cash_session:cash_out) pays the shift's outstanding tips out of the cashier's drawer; Tips
+    Payable for the shift nets to 0. Returns (evidence, error or None); a refused pay-out does not stop the close."""
     if d.ctx.get("tips_collected") is None or not d.args.psql:
         return "no tips taken this run", None
-    tries = []
-    for who in ("cashier", "manager"):  # the shift's cashier first, then a manager (holds cash_session:cash_out)
-        api = d.as_(who)
-        summary = api.call("GET", f"/pos/tips?cashSessionId={sid}")
-        if summary.status != 200:
-            tries.append(f"{who}: GET /pos/tips {summary.status}")
-            continue
-        out = D(str(summary.body.get("outstanding")))
-        e0 = D(str(d.as_("cashier").ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
-        too = api.keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": float(out + 1),
-                                                       "reason": "DRILL too much"})
-        ok = api.keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": float(out),
-                                                      "reason": "DRILL tips to floor staff"})
-        msg = lambda r: (r.body or {}).get("message") if isinstance(r.body, dict) else r.body
-        tries.append(f"{who}: payout {out + 1} -> {too.status} {msg(too)!r}; payout {out} -> {ok.status}"
-                     + ("" if ok.status == 200 else f" {msg(ok)!r}"))
-        if ok.status != 200:
-            continue
-        e1 = D(str(d.as_("cashier").ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
-        mv = ok.body.get("cashMovementId")
-        dr2190 = -_credited(d, "cash_movement", mv, "2190")
-        net2190 = D(d.sql1('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN'
-                           ' "JournalEntry" e ON e.id = l."journalEntryId" JOIN "Account" a ON a.id = l."accountId"'
-                           ' WHERE a.code = \'2190\' AND ((e."sourceType" = \'cash_movement\' AND e."sourceId" IN'
-                           ' (SELECT "cashMovementId" FROM "PosTip" WHERE "cashSessionId" = %s)) OR (e."sourceType" ='
-                           ' \'pos_tip\' AND e."sourceId" IN (SELECT id FROM "PosTip" WHERE "cashSessionId" = %s)))',
-                           sid, sid))
-        ev = "; ".join(tries) + (f"; GL Dr 2190 {dr2190} / Cr drawer; drawer {e0} -> {e1}; 2190 net for the shift="
-                                 f"{net2190}")
-        d.ctx["tips_paid"] = out
-        if too.status != 400 or dr2190 != out or e0 - e1 != out or net2190 != 0:
-            return ev, "tips payout figures wrong"
-        return ev, None
-    return "; ".join(tries), "nobody could pay out the shift's tips (tips stay on 2190)"
+    mgr = d.as_("manager")
+    msg = lambda r: (r.body or {}).get("message") if isinstance(r.body, dict) else r.body
+    ev, errs = [], []
+    out = D(str(mgr.ok("GET", f"/pos/tips?cashSessionId={sid}")["outstanding"]))
+    expected = lambda: D(str(d.as_("cashier").ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+    e0 = expected()
+    if USERS["cashier"] != USERS["manager"]:
+        own = d.as_("cashier").keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": 1,
+                                                                   "reason": "DRILL no permission"})
+        ev.append(f"cashier pays out 1 -> {own.status} {msg(own)!r}")
+        if own.status != 403:
+            errs.append(f"a cashier without cash_session:cash_out got {own.status}")
+    too = mgr.keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": float(out + 1),
+                                                   "reason": "DRILL too much"})
+    ok = mgr.keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": float(out),
+                                                  "reason": "DRILL tips to floor staff"})
+    ev.append(f"manager pays out {out + 1} -> {too.status} {msg(too)!r}; {out} -> {ok.status}"
+              + ("" if ok.status == 200 else f" {msg(ok)!r}"))
+    if ok.status != 200:
+        return "; ".join(ev), "the manager could not pay out the cashier's tips (tips stay on 2190)"
+    e1 = expected()
+    mv = ok.body.get("cashMovementId")
+    dr2190 = -_credited(d, "cash_movement", mv, "2190")
+    net2190 = D(d.sql1('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN'
+                       ' "JournalEntry" e ON e.id = l."journalEntryId" JOIN "Account" a ON a.id = l."accountId"'
+                       ' WHERE a.code = \'2190\' AND ((e."sourceType" = \'cash_movement\' AND e."sourceId" IN'
+                       ' (SELECT "cashMovementId" FROM "PosTip" WHERE "cashSessionId" = %s)) OR (e."sourceType" ='
+                       ' \'pos_tip\' AND e."sourceId" IN (SELECT id FROM "PosTip" WHERE "cashSessionId" = %s)))',
+                       sid, sid))
+    ev.append(f"GL Dr 2190 {dr2190} / Cr drawer; drawer {e0} -> {e1}; 2190 net for the shift={net2190}")
+    d.ctx["tips_paid"] = out
+    if too.status != 400:
+        errs.append(f"over-payout answered {too.status}")
+    if dr2190 != out or e0 - e1 != out or net2190 != 0:
+        errs.append("tips payout figures wrong")
+    return "; ".join(ev), ("; ".join(errs) or None)
 
 
 # ═════════════════════════════════════ §3 offline (API level) ═════════════════════════════════════
@@ -1590,7 +1592,7 @@ def s_replicas(d):
 
 # ═════════════════════════════════════ §2.12 close, §6 reconciliation ═════════════════════════════════════
 
-@step("2.14", "pay out the shift's tips, close the shift (blind close if on): Z-report == payments by tender")
+@step("2.14", "manager pays out the cashier's tips, close the shift (blind close if on): Z-report == payments by tender")
 def s_close(d):
     sid = d.session_id()
     cash = d.as_("cashier")

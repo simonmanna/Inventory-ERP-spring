@@ -142,10 +142,8 @@ ERP_BASE=http://127.0.0.1:3021/api/v1 DRILL_PASSWORD='<drill users password>' py
   | sarah | cashier |
   | chef | KDS |
 
-  `--cashier-email` puts another user on the till. Use `--cashier-email manager@demo.test` to prove the §2.14 tips
-  pay-out on DEMO: the pay-out needs `cash_session:cash_out` on the shift's own cashier (unless the drawer is shared),
-  and the demo Cashier role does not have it. With the manager on the till, the admin approves the close and the drill
-  gives the admin the reversed manager PIN.
+  `--cashier-email` puts another user on the till. When that user is the manager, the admin approves the close, and
+  the drill gives the admin the reversed manager PIN.
 
   Login is limited to 10 per 5 minutes per address, so the drill caches the tokens next to the seed state file (mode
   0600) and refreshes them.
@@ -176,7 +174,7 @@ ERP_BASE=http://127.0.0.1:3021/api/v1 DRILL_PASSWORD='<drill users password>' py
 | 2.11 | Void after fire: without a PIN it gets 403. With a PIN it works and a replay changes nothing. One kitchen-waste ledger row; stock consumed once. |
 | 2.12 | Service charge: the drill turns it on (10 %, taxable, dine-in) and restores the old setting afterwards, even after a failure. It uses the default sales tax, or the first VAT when none is set. A table bill shows the charge on the quote, the pre-bill and the invoice line (account 4150), in whole UGX; the GL has Cr 4150 = the charge and Cr VAT = the tax on it. A takeaway walk-in gets no charge. Refunding 1 of 2 items reverses half the charge (`refundedQty` 0.5). |
 | 2.13 | Tips. A cash tip: 40,000 handed for 26,000 with a 5,000 tip gives 9,000 change; the drawer grows by bill + tip; GL Dr drawer / Cr 2190. Replaying the same key records one tip. A card tip: Dr card account / Cr 2190, drawer unchanged. A tip on a split bill. Invoices exclude tips; X `tipsCollected` grows by the tips and `salesTotal` by the bills only. |
-| 2.14 | Pay out the shift's outstanding tips: one unit more is refused (400); the exact amount posts Dr 2190 / Cr drawer, expected cash drops by it, and 2190 for the shift nets to 0. Then close the shift (the manager approves leaving card and MoMo uncounted). Z tenders = payments by tender, net of refunds. Z shows the tips collected and paid out with 0 outstanding, and `serviceChargeTotal` = the service-charge lines of the shift's invoices. |
+| 2.14 | The manager (`cash_session:cash_out`) pays out the outstanding tips on the cashier's shift; the cashier, without that permission, gets 403. One unit more than outstanding is refused (400); the exact amount posts Dr 2190 / Cr drawer, expected cash drops by it, and 2190 for the shift nets to 0. Then close the shift (the manager approves leaving card and MoMo uncounted). Z tenders = payments by tender, net of refunds. Z shows the tips collected and paid out with 0 outstanding, and `serviceChargeTotal` = the service-charge lines of the shift's invoices. |
 | 3 | The device is enrolled and gets `devicePrefix` on pull. Two `sale.checkout` ops numbered `OFF-<prefix>-<seq>` are applied; the replay answers `replayed`; each sale is in the shift once. |
 | 4 | A branch relay pulls and acks. Two relays pulling in parallel never get the same job. A branch-B relay sees and acks nothing of branch A. A revoked relay gets 401, and its leased jobs end `uncertain` and listed in print health. |
 | 5 | Replica 2's stream gets replica 1's signal in under 2 s. After replica 2 restarts, the old ticket gets 401, and a new ticket gets `hello` and then signals. |
