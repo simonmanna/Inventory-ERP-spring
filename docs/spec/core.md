@@ -165,3 +165,21 @@ Additive routes for the redesigned customer / supplier detail page and the new f
 - `Partner.followupExcluded` = dunning runs skip the customer (counted as `skipped`).
 - `autoPostBills`, `paymentModeId`, `incoterm*` are stored preferences; no posting/document defaulting reads them yet.
 - Tests: `core/PartnerProfileIT`.
+
+### Customers production readiness (2026-11-30)
+
+Additive routes and guards for the `/customers` screens (not in the Nest reference; deliberate improvements):
+
+| Route | Permission | Notes |
+|---|---|---|
+| `GET /partners?type=&status=` | `partner:read` | optional `type` (`customer`/`supplier`/`employee`) and `status` (`active`/`inactive`/`archived`) filters run in the query, so `meta.total` counts only matches (the web used to filter one page in the browser). `sortBy` is limited to `code, name, email, phone, status, createdAt, updatedAt`; anything else is 400 instead of a 500 |
+| `POST /partners/:id/addresses` | `partner:update` | 201; `line1` required; `type` one of `billing, shipping, office, branch, home` (default `billing`); `isPrimary` demotes the others |
+| `PATCH /partners/:id/addresses/:addressId` | `partner:update` | PATCH semantics; 404 for another partner / org |
+| `DELETE /partners/:id/addresses/:addressId` | `partner:update` | 204, soft delete |
+| `DELETE /partners/:id` | `partner:delete` | **deviation:** 409 `This partner has transactions and cannot be deleted. Set it to inactive or archived instead.` when any `Document`, `JournalLine`, `Payment`, `SalesOrder`, `SalesQuotation`, `PurchaseOrder`, `GoodsReceiptNote`, `Order`, `CustomerDeposit` or `Invoice` row points at it (Nest soft-deleted regardless) |
+| `GET /sales/customers/stats` | `sales:customer:read` | customers total / active / inactive / suspended / on credit hold / new this month; receivable outstanding, overdue, customers with a balance / overdue (posted documents, base currency) |
+| `GET /sales/customers/balances?ids=a,b` | `sales:customer:read` | per customer (≤ 200 ids, other-org ids dropped): outstanding, overdue, last invoice date, credit limit / hold, suspended, merged-into |
+
+- Web: the customers list and the list's Edit action no longer send `contacts`/`addresses` on update (the PATCH
+  replaces the whole set with a hard delete); existing partners edit contacts and addresses one at a time on their page.
+- Tests: `core/PartnerProfileIT` (`listFilters`, `addresses`, `deleteGuard`), `sales/SalesCustomerIT` (`balancesAndStats`, authz matrix).

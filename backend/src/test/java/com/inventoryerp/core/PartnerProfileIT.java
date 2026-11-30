@@ -165,4 +165,62 @@ class PartnerProfileIT extends ApiTestSupport {
         assertThat(call("PUT", "/sales/collections/partners/" + p + "/followup", Map.of(), token).status())
                 .isEqualTo(403);
     }
+
+    @Test
+    @DisplayName("list filters by type and status in the query, so paging totals count only matches; bad sort is 400")
+    void listFilters() {
+        String tag = "LF" + UUID.randomUUID().toString().substring(0, 8);
+        ok(201, "POST", "/partners", Map.of("name", tag + " cust", "isCustomer", true));
+        ok(201, "POST", "/partners", Map.of("name", tag + " cust2", "isCustomer", true, "status", "inactive"));
+        ok(201, "POST", "/partners", Map.of("name", tag + " supp", "isSupplier", true));
+        JsonNode cust = ok(200, "GET", "/partners?type=customer&search=" + tag, null);
+        assertThat(cust.get("meta").get("total").asInt()).isEqualTo(2);
+        JsonNode active = ok(200, "GET", "/partners?type=customer&status=active&search=" + tag, null);
+        assertThat(active.get("meta").get("total").asInt()).isEqualTo(1);
+        assertThat(ok(200, "GET", "/partners?type=supplier&search=" + tag, null).get("meta").get("total").asInt())
+                .isEqualTo(1);
+        assertThat(ok(200, "GET", "/partners?search=" + tag + "&sortBy=name&sortOrder=asc", null).get("data").get(0)
+                .get("name").asString()).isEqualTo(tag + " cust");
+        assertThat(as("GET", "/partners?type=nope", null).status()).isEqualTo(400);
+        assertThat(as("GET", "/partners?status=nope", null).status()).isEqualTo(400);
+        assertThat(as("GET", "/partners?sortBy=password", null).status()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("addresses: add, primary demotes others, edit, soft delete, tenant isolation")
+    void addresses() {
+        String p = partner();
+        String a = ok(201, "POST", "/partners/" + p + "/addresses", Map.of("line1", "Plot 1", "isPrimary", true))
+                .get("id").asString();
+        JsonNode b = ok(201, "POST", "/partners/" + p + "/addresses",
+                Map.of("type", "shipping", "line1", "Plot 2", "city", "Kampala"));
+        assertThat(b.get("type").asString()).isEqualTo("shipping");
+        String bid = b.get("id").asString();
+        assertThat(as("POST", "/partners/" + p + "/addresses", Map.of("line1", " ")).status()).isEqualTo(400);
+        assertThat(as("POST", "/partners/" + p + "/addresses", Map.of("line1", "X", "type", "moon")).status())
+                .isEqualTo(400);
+        ok(200, "PATCH", "/partners/" + p + "/addresses/" + bid, Map.of("isPrimary", true, "city", "Entebbe"));
+        JsonNode list = ok(200, "GET", "/partners/" + p, null).get("addresses");
+        assertThat(list.size()).isEqualTo(2);
+        assertThat(list.get(0).get("id").asString()).isEqualTo(bid);
+        assertThat(list.get(0).get("city").asString()).isEqualTo("Entebbe");
+        assertThat(list.get(1).get("isPrimary").asBoolean()).isFalse();
+        assertThat(call("PATCH", "/partners/" + p + "/addresses/" + bid, Map.of("line1", "Z"), otherToken).status())
+                .isEqualTo(404);
+        assertThat(as("DELETE", "/partners/" + p + "/addresses/" + a, null).status()).isEqualTo(204);
+        assertThat(ok(200, "GET", "/partners/" + p, null).get("addresses").size()).isEqualTo(1);
+        assertThat(as("DELETE", "/partners/" + p + "/addresses/" + a, null).status()).isEqualTo(404);
+    }
+
+    @Test
+    @DisplayName("a partner with transactions cannot be deleted; one without can")
+    void deleteGuard() {
+        String used = partner();
+        ok(201, "POST", "/sales/orders", Map.of("partnerId", used, "lines", List.of()));
+        Res r = as("DELETE", "/partners/" + used, null);
+        assertThat(r.status()).isEqualTo(409);
+        assertThat(r.raw().body()).contains("has transactions");
+        assertThat(ok(200, "GET", "/partners/" + used, null).get("deletedAt").isNull()).isTrue();
+        assertThat(as("DELETE", "/partners/" + partner(), null).status()).isEqualTo(204);
+    }
 }

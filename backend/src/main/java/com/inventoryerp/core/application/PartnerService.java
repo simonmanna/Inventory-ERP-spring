@@ -4,6 +4,7 @@ import com.inventoryerp.core.domain.Address;
 import com.inventoryerp.core.domain.Contact;
 import com.inventoryerp.core.domain.Partner;
 import com.inventoryerp.core.domain.PartnerCategory;
+import com.inventoryerp.core.domain.PartnerStatus;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.crud.AfterCommit;
@@ -14,10 +15,13 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
+import com.inventoryerp.shared.web.PageQuery;
+import com.inventoryerp.shared.web.PageResult;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +75,48 @@ public class PartnerService extends BaseCrudService<Partner> {
             out.put("addresses", addresses.getOrDefault(p.getId(), List.of()));
             return out;
         }).toList();
+    }
+
+    /** Columns a list may sort by; anything else is a 400 instead of a 500. */
+    static final List<String> SORTABLE = List.of("code", "name", "email", "phone", "status", "createdAt", "updatedAt");
+
+    /**
+     * List with the optional {@code type} (customer, supplier, employee) and {@code status} filters, applied in the
+     * query so paging and totals count only matching partners.
+     */
+    @Transactional(readOnly = true)
+    public PageResult<Map<String, Object>> list(PageQuery query, String partnerType, String status) {
+        List<String> errors = new java.util.ArrayList<>();
+        if (partnerType != null && !List.of("customer", "supplier", "employee").contains(partnerType)) {
+            errors.add("type must be one of the following values: customer, supplier, employee");
+        }
+        PartnerStatus st = null;
+        if (status != null) {
+            st = Arrays.stream(PartnerStatus.values()).filter(v -> v.value().equals(status)).findFirst().orElse(null);
+            if (st == null) {
+                errors.add("status must be one of the following values: active, inactive, archived");
+            }
+        }
+        if (query.sortBy() != null && !query.sortBy().isEmpty() && !SORTABLE.contains(query.sortBy())) {
+            errors.add("sortBy must be one of the following values: " + String.join(", ", SORTABLE));
+        }
+        if (!errors.isEmpty()) {
+            throw com.inventoryerp.kernel.crud.QueryParams.validation(errors);
+        }
+        String flag = partnerType == null ? null : switch (partnerType) {
+            case "customer" -> "isCustomer";
+            case "supplier" -> "isSupplier";
+            default -> "isEmployee";
+        };
+        PartnerStatus statusFilter = st;
+        return list(query, (cb, root, p) -> {
+            if (flag != null) {
+                p.add(cb.isTrue(root.get(flag)));
+            }
+            if (statusFilter != null) {
+                p.add(cb.equal(root.get("status"), statusFilter));
+            }
+        });
     }
 
     /** Create with nested contacts/addresses (one transaction). */
@@ -140,6 +186,116 @@ public class PartnerService extends BaseCrudService<Partner> {
         audit.recordInTx(AuditInput.of("Partner", id, "delete"));
         String tenant = TenantContext.organizationId();
         AfterCommit.run(() -> events.publish(DomainEvents.PARTNER_DELETED, Map.of("id", id, "organizationId", tenant)));
+    }
+
+    /**
+     * The user-facing delete ({@code DELETE /partners/:id}): refused while business records point at the partner.
+     * Internal callers (the CRM merge, which has already moved the records it owns) use {@link #remove}.
+     */
+    @Transactional
+    public void delete(String id) {
+        if (hasTransactions(id)) {
+            throw ApiException.conflict(
+                    "This partner has transactions and cannot be deleted. Set it to inactive or archived instead.");
+        }
+        remove(id);
+    }
+
+    /** True when any posted or open business record points at the partner (deleting it would orphan them). */
+    boolean hasTransactions(String id) {
+        String org = TenantContext.organizationId();
+        StringBuilder sql = new StringBuilder("SELECT ");
+        List<String> tables = List.of("Document", "JournalLine", "Payment", "SalesOrder", "SalesQuotation",
+                "PurchaseOrder", "GoodsReceiptNote", "Order", "CustomerDeposit", "Invoice");
+        for (int i = 0; i < tables.size(); i++) {
+            if (i > 0) {
+                sql.append(" OR ");
+            }
+            sql.append("EXISTS (SELECT 1 FROM \"").append(tables.get(i))
+                    .append("\" WHERE \"partnerId\" = ?1 AND \"organizationId\" = ?2)");
+        }
+        Object r = em.createNativeQuery(sql.toString()).setParameter(1, id).setParameter(2, org).getSingleResult();
+        return Boolean.TRUE.equals(r);
+    }
+
+    // ------------------------------------------------------------------ addresses (customer detail page)
+
+    /** Add one address; a primary address demotes the partner's other addresses. */
+    @Transactional
+    public Map<String, Object> addAddress(String partnerId, Record dto) {
+        Partner partner = find(partnerId);
+        if (partner == null) {
+            throw ApiException.notFound("Partner " + partnerId + " not found");
+        }
+        Address a = EntityPatch.apply(new Address(), dto);
+        if (a.getLine1() == null || a.getLine1().isBlank()) {
+            throw ApiException.badRequest("line1 should not be empty");
+        }
+        a.setOrganizationId(partner.getOrganizationId());
+        a.setPartnerId(partnerId);
+        if (a.getType() == null) {
+            EntityPatch.set(a, "type", "billing");
+        }
+        if (a.getIsPrimary() == null) {
+            a.setIsPrimary(false);
+        }
+        em.persist(a);
+        em.flush();
+        if (Boolean.TRUE.equals(a.getIsPrimary())) {
+            demoteOtherAddresses(partnerId, a.getId());
+        }
+        Map<String, Object> out = EntityJson.of(a);
+        audit.recordInTx(AuditInput.of("Address", a.getId(), "create", null, out));
+        return out;
+    }
+
+    /** Patch one address (explicit null clears a column; absent keys stay). */
+    @Transactional
+    public Map<String, Object> updateAddress(String partnerId, String addressId, Record dto) {
+        Address a = requireAddress(partnerId, addressId);
+        Map<String, Object> before = EntityJson.of(a);
+        EntityPatch.apply(a, dto);
+        if (a.getLine1() == null || a.getLine1().isBlank()) {
+            throw ApiException.badRequest("line1 should not be empty");
+        }
+        if (a.getType() == null) {
+            EntityPatch.set(a, "type", "billing");
+        }
+        if (a.getIsPrimary() == null) {
+            a.setIsPrimary(false);
+        }
+        em.flush();
+        if (Boolean.TRUE.equals(a.getIsPrimary())) {
+            demoteOtherAddresses(partnerId, addressId);
+        }
+        Map<String, Object> after = EntityJson.of(a);
+        audit.recordInTx(AuditInput.of("Address", addressId, "update", before, after));
+        return after;
+    }
+
+    /** Soft delete one address. */
+    @Transactional
+    public void removeAddress(String partnerId, String addressId) {
+        Address a = requireAddress(partnerId, addressId);
+        a.setDeletedAt(Instant.now());
+        em.flush();
+        audit.recordInTx(AuditInput.of("Address", addressId, "delete"));
+    }
+
+    private Address requireAddress(String partnerId, String addressId) {
+        return em.createQuery("select a from Address a where a.id = :id and a.partnerId = :pid"
+                        + " and a.organizationId = :org and a.deletedAt is null", Address.class)
+                .setParameter("id", addressId).setParameter("pid", partnerId)
+                .setParameter("org", TenantContext.organizationId())
+                .getResultList().stream().findFirst()
+                .orElseThrow(() -> ApiException.notFound("Address " + addressId + " not found"));
+    }
+
+    private void demoteOtherAddresses(String partnerId, String keepId) {
+        em.createQuery("update Address a set a.isPrimary = false where a.partnerId = :pid and a.id <> :id"
+                        + " and a.organizationId = :org")
+                .setParameter("pid", partnerId).setParameter("id", keepId)
+                .setParameter("org", TenantContext.organizationId()).executeUpdate();
     }
 
     // ------------------------------------------------------------------ contacts (customer detail page)

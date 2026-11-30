@@ -114,8 +114,37 @@ class SalesCustomerIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("list balances and stats: outstanding, overdue, credit hold; other-org ids left out")
+    void balancesAndStats() {
+        String c = customer("SG5 bal " + sfx, null);
+        String quiet = customer("SG5 quiet " + sfx, null);
+        postedInvoice(c, 300);
+        jdbc.sql("UPDATE \"Partner\" SET \"creditHold\" = true, \"creditLimit\" = 1000 WHERE id = ?").param(c).update();
+        JsonNode rows = ok(200, "GET", "/sales/customers/balances?ids=" + c + "," + quiet + "," + UUID.randomUUID(), null);
+        assertThat(rows.size()).isEqualTo(2);
+        for (JsonNode r : rows) {
+            if (r.get("partnerId").asString().equals(c)) {
+                assertThat(r.get("outstanding").decimalValue()).isEqualByComparingTo("300");
+                assertThat(r.get("creditHold").asBoolean()).isTrue();
+                assertThat(r.get("creditLimit").decimalValue()).isEqualByComparingTo("1000");
+                assertThat(r.get("lastInvoiceDate").isNull()).isFalse();
+            } else {
+                assertThat(r.get("outstanding").decimalValue()).isEqualByComparingTo("0");
+            }
+        }
+        assertThat(ok(200, "GET", "/sales/customers/balances", null).size()).isZero();
+        assertThat(call("GET", "/sales/customers/balances?ids=" + c, null, otherToken).raw().body()).isEqualTo("[]");
+
+        JsonNode s = ok(200, "GET", "/sales/customers/stats", null);
+        assertThat(s.get("total").asLong()).isGreaterThanOrEqualTo(2);
+        assertThat(s.get("onCreditHold").asLong()).isGreaterThanOrEqualTo(1);
+        assertThat(s.get("outstanding").decimalValue()).isGreaterThanOrEqualTo(new java.math.BigDecimal("300"));
+        assertThat(s.get("withBalance").asLong()).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
     @DisplayName("every customer route refuses a user without its permission")
     void authorization() {
-        assertThat(assertAuthorizationMatrix(com.inventoryerp.sales.web.SalesCustomerController.class)).isGreaterThan(6);
+        assertThat(assertAuthorizationMatrix(com.inventoryerp.sales.web.SalesCustomerController.class)).isGreaterThan(8);
     }
 }

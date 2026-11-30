@@ -33,6 +33,11 @@ export interface ListParams {
   page: number;
   pageSize: number;
   search?: string;
+  /** Server-side partner type filter (paging and totals count only matches). */
+  type?: 'customer' | 'supplier' | 'employee';
+  status?: 'active' | 'inactive' | 'archived';
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
 }
 
 export interface CreatePartnerInput {
@@ -205,6 +210,45 @@ export function useDeleteContact(partnerId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => (await api.delete(`/partners/${partnerId}/contacts/${id}`)).data,
+    onSuccess: () => invalidatePartner(qc, partnerId),
+  });
+}
+
+export type PartnerAddress = NonNullable<Partner['addresses']>[number];
+
+export interface AddressInput {
+  type?: 'billing' | 'shipping' | 'office' | 'branch' | 'home';
+  line1?: string;
+  line2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  isPrimary?: boolean;
+}
+
+export function useAddAddress(partnerId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: AddressInput) =>
+      (await api.post<PartnerAddress>(`/partners/${partnerId}/addresses`, input)).data,
+    onSuccess: () => invalidatePartner(qc, partnerId),
+  });
+}
+
+export function useUpdateAddress(partnerId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: AddressInput }) =>
+      (await api.patch<PartnerAddress>(`/partners/${partnerId}/addresses/${id}`, data)).data,
+    onSuccess: () => invalidatePartner(qc, partnerId),
+  });
+}
+
+export function useDeleteAddress(partnerId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => (await api.delete(`/partners/${partnerId}/addresses/${id}`)).data,
     onSuccess: () => invalidatePartner(qc, partnerId),
   });
 }

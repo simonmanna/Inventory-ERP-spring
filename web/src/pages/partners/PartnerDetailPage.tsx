@@ -31,6 +31,8 @@ import {
 } from './profile-forms';
 import { FollowupPanel } from './FollowupTab';
 import { CustomerProfileTab } from './CustomerProfileTab';
+import { AddressesTab } from './AddressesTab';
+import { formatAmount } from '@/components/money/money-ui';
 import { useOpenCreditInvoices } from '@/pages/pos/api';
 import { RecordCreditPaymentDialog, type CreditPaymentTarget } from '@/pages/pos/RecordCreditPaymentDialog';
 import { useSupplierLedger } from '@/features/invoicing/api';
@@ -178,46 +180,6 @@ function TabProfile({ partnerId, canEdit, kind }: { partnerId: string; canEdit: 
         ? <SalesConfigFields value={value} onChange={onChange} disabled={!canEdit} />
         : <AccountingFields value={value} onChange={onChange} disabled={!canEdit} />}
     </div>
-  );
-}
-
-function TabAddresses({ partner }: { partner: Partner }) {
-  const addresses = partner.addresses ?? [];
-  return (
-    <Card>
-      <CardContent className="p-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{tx('Type')}</TableHead>
-              <TableHead>{tx('Address')}</TableHead>
-              <TableHead>{tx('City')}</TableHead>
-              <TableHead>{tx('State')}</TableHead>
-              <TableHead>{tx('Postal Code')}</TableHead>
-              <TableHead>{tx('Country')}</TableHead>
-              <TableHead>{tx('Primary')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {addresses.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">{tx('No addresses registered.')}</TableCell>
-              </TableRow>
-            ) : addresses.map((a) => (
-              <TableRow key={a.id}>
-                <TableCell className="capitalize">{a.type}</TableCell>
-                <TableCell>{[a.line1, a.line2].filter(Boolean).join(', ')}</TableCell>
-                <TableCell>{a.city ?? '-'}</TableCell>
-                <TableCell>{a.state ?? '-'}</TableCell>
-                <TableCell>{a.postalCode ?? '-'}</TableCell>
-                <TableCell>{a.country ?? '-'}</TableCell>
-                <TableCell>{a.isPrimary ? <Badge className="bg-emerald-100 text-emerald-700 text-xs">{tx('Primary')}</Badge> : '-'}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -840,6 +802,24 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState(searchParams.get('tab') ?? 'overview');
   const canCompliance = hasPermission(PERMISSIONS.compliance.read);
+  const canFinance = partnerType === 'customer' && hasPermission(PERMISSIONS.sales.customerRead);
+  const { data: balance } = useQuery({
+    queryKey: ['sales', 'customer-balances', partnerId],
+    queryFn: async () => (await api.get<Array<{ outstanding: number | string; overdue: number | string; creditLimit: number | string | null;
+      creditHold: boolean; suspendedAt: string | null; lastInvoiceDate: string | null }>>('/sales/customers/balances', { params: { ids: partnerId } })).data[0] ?? null,
+    enabled: canFinance && !!partnerId,
+    retry: false,
+  });
+  // `?edit=1` (from the list's Edit action) opens the general form once the record has loaded.
+  const [editRequested, setEditRequested] = useState(searchParams.get('edit') === '1');
+  useEffect(() => {
+    if (editRequested && partner && canEdit) {
+      setGeneral(toGeneral(partner));
+      setEditing(true);
+      setTab('overview');
+      setEditRequested(false);
+    }
+  }, [editRequested, partner, canEdit]);
 
   if (isLoading) {
     return (
@@ -980,6 +960,35 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
         </div>
       </div>
 
+      {canFinance && balance && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('Balance due')}</div>
+            <div className="mt-0.5 text-lg font-semibold tabular-nums">{formatAmount(Number(balance.outstanding) || 0)}</div>
+          </div>
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('Overdue')}</div>
+            <div className={`mt-0.5 text-lg font-semibold tabular-nums ${Number(balance.overdue) > 0 ? 'text-rose-600 dark:text-rose-400' : ''}`}>{formatAmount(Number(balance.overdue) || 0)}</div>
+          </div>
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('Credit limit')}</div>
+            <div className="mt-0.5 flex items-center gap-2 text-lg font-semibold tabular-nums">
+              {balance.creditLimit != null && Number(balance.creditLimit) > 0 ? formatAmount(Number(balance.creditLimit)) : <span className="text-sm font-normal text-muted-foreground">{tx('No limit')}</span>}
+              {balance.creditHold && <Badge variant="outline" className="border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-300">{tx('On hold')}</Badge>}
+            </div>
+          </div>
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('Last invoice')}</div>
+            <div className="mt-0.5 text-lg font-semibold">{balance.lastInvoiceDate ? date(balance.lastInvoiceDate) : <span className="text-sm font-normal text-muted-foreground">{tx('None yet')}</span>}</div>
+          </div>
+        </div>
+      )}
+      {balance?.suspendedAt && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+          {tx('This customer is suspended and cannot take new orders or invoices. See Customer Profile to reinstate.')}
+        </div>
+      )}
+
       {/* Tabs */}
       <Tabs value={tab} onValueChange={setTab}>
         <div className="overflow-x-auto">
@@ -1003,7 +1012,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
         </TabsContent>
 
         <TabsContent value="addresses" className="mt-5">
-          <TabAddresses partner={partner} />
+          <AddressesTab partner={partner} canEdit={canEdit} />
         </TabsContent>
 
         {isCustomer && (
