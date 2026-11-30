@@ -171,7 +171,7 @@ public class PosKdsService {
     /** A-016: pull one voided line off the board ({@code quantity} null = whole line). */
     public int cancelOrderItemTickets(String orderId, String orderItemId, Double quantity, String reason) {
         String orgId = org();
-        List<Map<String, Object>> active = SqlRows.list(jdbc.sql("SELECT id, station, items FROM \"KitchenTicket\""
+        List<Map<String, Object>> active = SqlRows.list(jdbc.sql("SELECT id, station, status::text AS status, items FROM \"KitchenTicket\""
                 + " WHERE \"orderId\" = ? AND \"organizationId\" = ? AND status::text IN ('new', 'preparing', 'ready')")
                 .params(orderId, orgId));
         if (active.isEmpty()) {
@@ -230,6 +230,9 @@ public class PosKdsService {
             db.update(KitchenTicket.class, data, "id = ? AND \"organizationId\" = ?", ticket.get("id"), orgId);
             events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", orgId, "ticketId", ticket.get("id"),
                     "station", ticket.get("station")));
+            // #110 review: screens poll slowly while the stream is up, so a voided line must be announced too.
+            kitchenSignal(orgId, orderId, (String) ticket.get("id"), (String) ticket.get("station"),
+                    anyActive ? (String) ticket.get("status") : "cancelled", null);
             touched++;
         }
         if (touched > 0) {
@@ -486,6 +489,8 @@ public class PosKdsService {
         audit.record(AuditInput.of("KitchenTicket", id, "update", null, Obj.of("priority", priority)));
         events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", org(), "ticketId", id, "action", "priority",
                 "status", t.get("status")));
+        kitchenSignal(org(), (String) t.get("orderId"), id, (String) t.get("station"), String.valueOf(t.get("status")),
+                null);
         return serialize(updated);
     }
 
@@ -495,6 +500,8 @@ public class PosKdsService {
                 "id = ? AND \"organizationId\" = ?", id, org());
         events.publishOnCommit("pos.kds.ticket_updated", Obj.of("organizationId", org(), "ticketId", id, "action", "assign",
                 "status", t.get("status")));
+        kitchenSignal(org(), (String) t.get("orderId"), id, (String) t.get("station"), String.valueOf(t.get("status")),
+                null);
         return serialize(updated);
     }
 

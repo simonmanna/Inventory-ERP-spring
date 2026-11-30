@@ -10,7 +10,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn() } }));
 vi.mock('@/features/pos/pos-session', () => ({ getPosToken: () => 'POS' }));
 vi.mock('@/stores/auth.store', () => ({ useAuthStore: { getState: () => ({ accessToken: 'ACCESS' }) } }));
 
-import { applySignal, backoffMs, openTicketStream, streamUrl } from '../realtime';
+import { applySignal, backoffMs, listeningOf, openTicketStream, streamUrl } from '../realtime';
 
 class FakeEventSource {
   static all: FakeEventSource[] = [];
@@ -77,6 +77,33 @@ describe('POS realtime client', () => {
     await vi.waitFor(() => expect(FakeEventSource.all).toHaveLength(1));
     expect(FakeEventSource.all[0].url).toContain('access_token=ACCESS');
     h.close();
+  });
+
+  // #110 review: a tables-only role cannot hold a ticket; it keeps the legacy stream, quietly and without retrying.
+  it('a 403 on the ticket route uses the legacy URL on the tables stream, without a toast', async () => {
+    post.mockRejectedValueOnce({ response: { status: 403 } });
+    const h = openTicketStream('/pos/tables/stream', {}, { onMessage: () => {} });
+    await vi.waitFor(() => expect(FakeEventSource.all).toHaveLength(1));
+    expect(FakeEventSource.all[0].url).toContain('access_token=ACCESS');
+    expect(post.mock.calls[0][2]).toMatchObject({ silentForbidden: true });
+    h.close();
+  });
+
+  it('without a ticket the events stream stops instead of retrying forever', async () => {
+    post.mockRejectedValue({ response: { status: 403 } });
+    const states: boolean[] = [];
+    const h = openTicketStream('/pos/events/stream', {}, { onMessage: () => {}, onState: (s) => states.push(s) });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(FakeEventSource.all).toHaveLength(0);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(states).toEqual([false]);
+    h.close();
+  });
+
+  it('a replica that lost LISTEN reports listening=false, so screens poll fast', () => {
+    expect(listeningOf({ type: 'hello', listening: false })).toBe(false);
+    expect(listeningOf({ type: 'status', listening: true })).toBe(true);
+    expect(listeningOf({ type: 'signal', kind: 'order' })).toBeNull();
   });
 
   it('signals invalidate the matching queries; a kitchen "ready" names the order for the waiter', () => {

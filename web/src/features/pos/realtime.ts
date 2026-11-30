@@ -11,7 +11,9 @@ import { getPosToken } from '@/features/pos/pos-session';
 import { tx } from '@/lib/i18n/tx';
 
 export interface PosSignal {
-  type: 'signal' | 'hello';
+  type: 'signal' | 'hello' | 'status';
+  /** hello / status: false while the replica has lost its LISTEN connection (signals are not arriving). */
+  listening?: boolean;
   kind: string;
   id?: string | null;
   branchId?: string | null;
@@ -22,16 +24,23 @@ export interface PosSignal {
   at?: number;
 }
 
-/** A ticket for one stream connect; null when the API predates tickets (404) — then the legacy query token is used. */
+/**
+ * A ticket for one stream connect; null when the API predates tickets (404) or the user may not hold one (403, e.g. a
+ * tables-only role) — then the legacy query token is used on the streams that still accept it.
+ */
 export async function fetchStreamTicket(): Promise<string | null> {
   try {
-    const res = await api.post<{ ticket: string }>('/pos/stream-ticket', {});
+    const res = await api.post<{ ticket: string }>('/pos/stream-ticket', {}, { silentForbidden: true } as any);
     return res.data?.ticket ?? null;
   } catch (e: any) {
-    if (e?.response?.status === 404) return null;
+    const status = e?.response?.status;
+    if (status === 404 || status === 403) return null;
     throw e;
   }
 }
+
+/** Streams that accept the legacy access_token when no ticket can be had; others need a ticket (ADR-S097 §4). */
+export const LEGACY_TOKEN_STREAMS = ['/pos/tables/stream', '/pos/kds/stream', '/communication/stream'];
 
 /** Build the stream URL: ticket when available, else the legacy access_token / pos_token query (older API, C5). */
 export function streamUrl(path: string, ticket: string | null, params: Record<string, string | undefined> = {}): string {
@@ -87,6 +96,11 @@ export function openTicketStream(
       return;
     }
     if (closed) return;
+    if (!ticket && !LEGACY_TOKEN_STREAMS.includes(path)) {
+      // No ticket and no legacy fallback on this stream: stop (polling stays on) instead of retrying forever.
+      handlers.onState?.(false);
+      return;
+    }
     es = new EventSource(streamUrl(path, ticket, params));
     es.onopen = () => {
       attempt = 0;
@@ -128,6 +142,11 @@ export function usePosRealtimeConnected(): boolean {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => connected);
 }
 
+/** hello / status messages say whether the replica is receiving signals; null for any other message. */
+export function listeningOf(msg: any): boolean | null {
+  return (msg?.type === 'hello' || msg?.type === 'status') && typeof msg.listening === 'boolean' ? msg.listening : null;
+}
+
 /** Query keys refreshed for each signal kind. */
 export const SIGNAL_KEYS: Record<string, string[][]> = {
   order: [['pos-orders'], ['pos-order'], ['pos-tab'], ['pos-tables']],
@@ -164,11 +183,14 @@ export function usePosSignals(opts: { branchId?: string | null; readyToasts?: bo
     if (!enabled || !useAuthStore.getState().accessToken) return;
     const handle = openTicketStream('/pos/events/stream', { branchId: branchId ?? undefined }, {
       onMessage: (msg) => {
+        // A replica that lost its LISTEN connection says so: poll at the fast rate until it is back.
+        const listening = listeningOf(msg);
+        if (listening !== null) setConnected(listening);
         const text = applySignal(qc, msg, { readyToasts });
         if (text) toast.success(text);
       },
       onReconnect: () => applySignal(qc, { type: 'signal', kind: 'resync' }),
-      onState: setConnected,
+      onState: (up) => { if (!up) setConnected(false); },
     });
     return () => handle.close();
   }, [qc, branchId, readyToasts, enabled]);
