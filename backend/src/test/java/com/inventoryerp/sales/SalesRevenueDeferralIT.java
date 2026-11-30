@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.accounting.application.AccountResolverService;
+import com.inventoryerp.inventory.application.InventoryIntegrityService;
+import com.inventoryerp.inventory.application.InventoryIntegrityService.IntegrityReport;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -19,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -58,6 +61,9 @@ class SalesRevenueDeferralIT extends ApiTestSupport {
 
     @Autowired
     SalesFulfilmentService fulfilment;
+
+    @Autowired
+    InventoryIntegrityService integrity;
 
     @Autowired
     DataSource dataSource;
@@ -556,5 +562,71 @@ class SalesRevenueDeferralIT extends ApiTestSupport {
                     + "/credit-undelivered", Map.of("reason", "x"), key(token));
             assertThat(r.status()).as(r.raw().body()).isEqualTo(403);
         }
+    }
+
+    /** The rows of integrity check {@code key} (either section). */
+    List<Map<String, Object>> integrityRows(String key) {
+        IntegrityReport r = TenantContext.run(TenantContext.TenantStore.organization(demoOrg), () -> integrity.run(null));
+        return Stream.concat(r.checks().stream(), r.reportOnlyChecks().stream()).filter(c -> key.equals(c.key()))
+                .findFirst().orElseThrow().rows();
+    }
+
+    @Test
+    @DisplayName("IIP S5 a return received but not yet closed holds its revenue again (it moves with COGS); closing it"
+            + " with a credit note releases it with no double effect")
+    void receivedReturnDefersRevenue() {
+        String c = customer();
+        String so = order(c, goods, 10);
+        invoice(so);
+        JsonNode t = trip(so, 10);
+        issue(t);
+        pod(t, 10, 0);
+        assertThat(qtyDeferred(so)).isEqualTo(0);
+        assertThat(revenue(c)).isEqualByComparingTo("-1000");
+
+        String r = ok(201, "POST", "/sales/returns", Map.of("orderId", so, "reason", "damaged", "lines", List.of(Map.of(
+                "orderLineId", lineId(so), "quantity", 2)))).get("id").asString();
+        ok(200, "POST", "/sales/returns/" + r + "/approve", null);
+        money("/sales/returns/" + r + "/receive", Map.of());
+        drainOutboxFully();
+        assertThat(qtyDeferred(so)).as("2 received back, not credited yet").isEqualTo(2);
+        assertThat(revenue(c)).isEqualByComparingTo("-800");
+        assertThat(liability(c)).isEqualByComparingTo("-200");
+
+        money("/sales/returns/" + r + "/inspect", Map.of());
+        JsonNode closed = money("/sales/returns/" + r + "/close", Map.of("outcome", "credit_note"));
+        drainOutboxFully();
+        assertThat(qtyDeferred(so)).isEqualTo(0);
+        assertThat(liability(c)).isEqualByComparingTo("0");
+        Object cnAccount = jdbc.sql("SELECT \"accountId\" FROM \"DocumentLine\" WHERE \"documentId\" = ?")
+                .param(closed.get("creditNoteId").asString()).query().listOfRows().get(0).get("accountId");
+        // no returns account configured: the credit note debits the product's income account
+        BigDecimal net = revenue(c).add(cnAccount == null || income.equals(cnAccount) ? BigDecimal.ZERO
+                : balance((String) cnAccount, c));
+        assertThat(net).as("net revenue: 1000 invoiced − 200 credited, the deferral released once")
+                .isEqualByComparingTo("-800");
+        int movements = entries("sales_revenue_deferral", so) + entries("sales_revenue_release", so);
+        resync(so);
+        assertThat(entries("sales_revenue_deferral", so) + entries("sales_revenue_release", so)).isEqualTo(movements);
+        ledger.receivableTiesOut(c);
+        ledger.trialBalanceZero();
+    }
+
+    @Test
+    @DisplayName("IIP S4 invoice_undelivered leaves a sales-order invoice to the order's own deferral: a line closed"
+            + " short by credit-undelivered is not listed")
+    void invoiceUndeliveredSkipsSalesOrderInvoices() {
+        String c = customer();
+        String so = order(c, goods, 10);
+        String inv = invoice(so);
+        JsonNode t = trip(so, 6);
+        issue(t);
+        pod(t, 6, 0);
+        money("/sales/orders/" + so + "/lines/" + lineId(so) + "/credit-undelivered", Map.of("reason", "rest cancelled"));
+        drainOutboxFully();
+        jdbc.sql("UPDATE \"FleetDeliveryOrder\" SET status = 'closed' WHERE \"sourceType\" = 'sales_order' AND"
+                + " \"sourceId\" = ? AND status NOT IN ('cancelled', 'closed')").param(so).update();
+        assertThat(integrityRows(InventoryIntegrityService.INVOICE_UNDELIVERED).stream()
+                .map(r -> String.valueOf(r.get("invoiceId")))).doesNotContain(inv);
     }
 }
