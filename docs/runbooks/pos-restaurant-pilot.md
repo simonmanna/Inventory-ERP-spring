@@ -61,6 +61,18 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 4. Deploy a new web build during the shift. The till shows "An update is ready — it installs after this sale". It never
    reloads with items in the cart or a payment pending.
 
+**Partial save (`PARTIAL_COMMIT`), supervisor recovery.** A synced sale that failed after its invoice was saved shows in
+`/sync/dead-letters` as `PARTIAL_COMMIT` (its code becomes `OPERATION_INCOMPLETE` once the till re-sends it). The
+server never re-runs it: a re-send answers `OPERATION_INCOMPLETE` and writes nothing, and Retry / Recover refuse it.
+The supervisor:
+
+1. Investigates the dead letter, with a note.
+2. Opens the sale's invoice. Its order carries the op id as `clientOperationKey`; the dead letter shows the cart and
+   the till's provisional number. If the invoice is unpaid, collects the payment once against that invoice (POS
+   invoice payment, with one `Idempotency-Key`). If the sale stopped before its invoice, settles the open order instead.
+   Never rings the sale again.
+3. Resolves the dead letter with a note naming the invoice. The sync reconciliation then stops reporting the op.
+
 ## 4. Relay drill (cloud modes)
 
 1. Revoke the relay device. Its leased jobs return to the queue; the revoked relay gets 401.
@@ -104,10 +116,10 @@ Every item must be ticked, or explicitly waived by the owner in writing.
   - retry-safe order create
   - voided quantity as a running total, and the kitchen-waste retry route (W1)
   - per-customer locking of loyalty, store credit and tabs (W7)
-- [ ] **Offline partial-save recovery: open gap.** A stepped `sale.checkout` that fails after part of it was saved
-  (`PARTIAL_COMMIT`) is covered only at the sync-ledger level, with no end-to-end test. Before go-live, either:
-  - add a test-only fault hook and an end-to-end IT, or
-  - the owner accepts the gap and the supervisor recovery steps are rehearsed in the offline drill.
+- [x] **Offline partial-save recovery** (W8). A stepped `sale.checkout` that fails after part of it was saved
+  (`PARTIAL_COMMIT`) is proven end to end by `SyncPartialCommitIT`, using the test-only fault hook
+  `FaultPoints.POS_CHECKOUT_AFTER_INVOICE`: it is never run twice, and the supervisor recovery below completes it
+  exactly once. Also covered at the ledger level by `SyncLedgerIT`.
 - [ ] Service-charge tax treatment confirmed by the owner (only if service charge is enabled; not built yet).
 - [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).
 - [ ] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
