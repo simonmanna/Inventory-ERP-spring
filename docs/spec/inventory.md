@@ -787,6 +787,17 @@ IPR review 3, stream R3 (branch `fix/ipr-review3`, **pending owner sign-off**; e
   squared by a negative-stock cost correction (value-only ledger row, Dr cost of sales / Cr stock).
 - **Count freeze (#7) and late corrections (#6):** see the count spec §6 and §4.4a.
 
+### IIP enhancements (not in Nest)
+
+Stage J6 of the inventory integration program (2026-11-30). New features under new routes, no Nest counterpart; nothing
+existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
+
+- **E1 — Lots & Serials.** `GET /inventory/items/{productId}/serials?status=&locationId=` and
+  `GET /inventory/serials/lookup?serial=` (`inventory:read`; location scope applied; `unitCost` null without
+  `inventory_valuation:read`; another organization gets 404 / an empty list). The lookup matches the serial number
+  case-insensitively and returns status, location, lot and the last 10 ledger rows of that unit. Web: a
+  "Lots & Serials" tab on the item page and `/inventory/serial-lookup`. Inventory route matrix 153 → 155.
+
 ## Status
 
 P3a: 69/69 routes. Tests: `InventoryIT` (locations, items, ledger, document flows incl. approve + reverse, transit,

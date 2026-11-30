@@ -207,6 +207,7 @@ const CostCenterAccountingPage = lazy(() => import('@/pages/costing/CostCenterAc
 const SupplierPerformancePage = lazy(() => import('@/pages/procurement/supplier-performance').then((m) => ({ default: m.SupplierPerformancePage })));
 const InventoryItemsPage = lazy(() => import('@/pages/inventory/InventoryItemsPage').then((m) => ({ default: m.InventoryItemsPage })));
 const InventoryDetailPage = lazy(() => import('@/pages/inventory/InventoryDetailPage'));
+const SerialLookupPage = lazy(() => import('@/pages/inventory/SerialLookupPage'));
 const StockAdjustmentsPage = lazy(() => import('@/pages/inventory/StockAdjustmentsPage').then((m) => ({ default: m.StockAdjustmentsPage })));
 const WastePage = lazy(() => import('@/pages/inventory/WastePage').then((m) => ({ default: m.WastePage })));
 const StockTransfersPage = lazy(() => import('@/pages/inventory/StockTransfersPage').then((m) => ({ default: m.StockTransfersPage })));
@@ -573,6 +574,7 @@ export function App() {
             <Route path="/inventory" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryItemsPage /></RequirePermission>} />
             <Route path="/inventory/items" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryItemsPage /></RequirePermission>} />
             <Route path="/inventory/items/:productId" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryDetailPage /></RequirePermission>} />
+            <Route path="/inventory/serial-lookup" element={<RequirePermission permission={PERMISSIONS.inventory.read}><SerialLookupPage /></RequirePermission>} />
             <Route path="/inventory/adjustments" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockAdjustmentsPage /></RequirePermission>} />
             <Route path="/inventory/waste" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><WastePage /></RequirePermission>} />
             <Route path="/inventory/transfers" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockTransfersPage /></RequirePermission>} />
