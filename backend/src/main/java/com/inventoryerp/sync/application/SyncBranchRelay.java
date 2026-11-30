@@ -613,6 +613,9 @@ public class SyncBranchRelay {
         extra.put("offlinePolicy", policy);
         extra.put("serverId", branch.serverId());
         extra.put("deviceBranchId", device.get("branchId"));
+        // #112 review (W5): the HQ-issued receipt prefix, mirrored with the device, reaches tills behind a branch too.
+        extra.put("devicePrefix", inTx(() -> jdbc.sql("SELECT prefix FROM \"PosDevice\" WHERE id = ?")
+                .param(device.get("id")).query(String.class).optional().orElse(null)));
         extra.put("relay", Map.of("mode", "branch", "pendingHqPosting", pendingCount()));
         return extra;
     }

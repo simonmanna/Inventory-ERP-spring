@@ -77,11 +77,12 @@ export function isRecordedOffline(e: unknown): e is RecordedOfflineError {
 /**
  * `OFF-<server-issued device prefix>-<device sequence, 6 digits>`. W5: the prefix is unique per organisation (the server
  * assigns it); the old first-4-hex-of-the-id form collided between devices. Before the device has its prefix (an
- * install registered by an older version, until its next pull) the whole device id is used — long, but unique.
+ * install registered by an older version, until its next pull) 12 hex of the device id are used (#112 review: short
+ * enough for a 58 mm receipt, 48 bits — unlike the old 4).
  */
 export function provisionalNumber(device: { id: string; prefix?: string } | string, deviceSeq: number): string {
   const d = typeof device === 'string' ? { id: device } : device;
-  const tag = d.prefix?.trim() ? d.prefix.trim().toUpperCase() : d.id.replace(/-/g, '').toUpperCase();
+  const tag = d.prefix?.trim() ? d.prefix.trim().toUpperCase() : d.id.replace(/-/g, '').slice(0, 12).toUpperCase();
   return `OFF-${tag}-${String(deviceSeq).padStart(6, '0')}`;
 }
 

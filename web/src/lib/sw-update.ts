@@ -9,10 +9,19 @@
  * - POS remediation W5: a new worker installs and WAITS (src/sw.ts). The page lets it take over only when it is safe —
  *   not on a POS screen, or on a POS screen with an empty cart and no payment in flight — checked every 15 s, so a till
  *   updates between sales within seconds instead of mid-payment. "Update now" in the toast forces it.
+ * - #112 review: the decision covers every tab (lib/sw-coordination.ts) — any tab mid-sale vetoes, and a tab switched
+ *   anyway reloads only once its sale is over. The page also stamps "update-aware" so a new worker knows to wait.
  * - When the new worker takes control, reload once so the cashier runs code that matches the server.
  */
 import { toast } from 'sonner';
 import { useCartStore } from '@/features/pos/cart.store';
+import {
+  CHANNEL_NAME,
+  answerUpdateQueries,
+  askOtherTabs,
+  reloadWhenSafe,
+  stampUpdateAware,
+} from '@/lib/sw-coordination';
 
 /** May the page reload onto a new build right now? */
 export function safeToApplyUpdate(state: { pathname: string; cartLines: number; operationPending: boolean }): boolean {
@@ -27,12 +36,25 @@ export function installServiceWorkerUpdater() {
   let refreshing = false;
   let hadController = Boolean(navigator.serviceWorker.controller);
   let toasted = false;
+  let asking = false;
+
+  /** Is THIS tab between sales? */
+  const localSafe = () => {
+    const cart = useCartStore.getState();
+    return safeToApplyUpdate({ pathname: window.location.pathname, cartLines: cart.lines.length,
+      operationPending: cart.operationPending });
+  };
+  const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
+  if (channel) answerUpdateQueries(channel, localSafe);
+  const stamp = () => void stampUpdateAware().catch(() => { /* storage unavailable: the worker just won't wait */ });
+  stamp();
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // A first-ever install also claims clients; only reload for real updates.
+    // A first-ever install also claims clients; only reload for real updates — and never mid-sale (another tab may
+    // have activated the new build).
     if (hadController && !refreshing) {
       refreshing = true;
-      window.location.reload();
+      reloadWhenSafe(localSafe, () => window.location.reload());
     }
     hadController = true;
   });
@@ -42,18 +64,22 @@ export function installServiceWorkerUpdater() {
   void navigator.serviceWorker.ready.then((registration) => {
     const check = () => void registration.update().catch(() => { /* offline till: next tick retries */ });
     window.setInterval(check, 30 * 60 * 1000);
-    window.addEventListener('focus', check);
+    window.addEventListener('focus', () => { stamp(); check(); });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') check();
     });
 
-    window.setInterval(() => {
+    window.setInterval(async () => {
+      stamp();
       const waiting = registration.waiting;
-      if (!waiting || !hadController) return;
-      const cart = useCartStore.getState();
-      if (safeToApplyUpdate({ pathname: window.location.pathname, cartLines: cart.lines.length,
-        operationPending: cart.operationPending })) {
-        activate(waiting);
+      if (!waiting || !hadController || asking) return;
+      if (localSafe()) {
+        asking = true;
+        try {
+          if (!channel || await askOtherTabs(channel)) activate(registration.waiting);
+        } finally {
+          asking = false;
+        }
       } else if (!toasted) {
         toasted = true;
         toast.info('An update is ready — it installs after this sale.', {
