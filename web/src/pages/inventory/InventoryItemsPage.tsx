@@ -18,6 +18,8 @@ import { formatMoney } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { DirectStockActions } from './DirectStockActions';
 import { tx } from '@/lib/i18n/tx';
+import { ExportCsvButton } from '@/features/inventory/stock-export-button';
+import { exportStockLevels } from '@/features/inventory/stock-export';
 import { apiErrorMessage } from '@/lib/api-error';
 import { useSeesCost } from '@/features/inventory/cost-visibility';
 
@@ -90,6 +92,7 @@ export function InventoryItemsPage() {
           <h1 className="text-2xl font-semibold">{tx('Stock Levels')}</h1>
           <div className="flex items-center gap-2">
             <DirectStockActions />
+            <ExportCsvButton onExport={() => exportStockLevels(params)} />
             <Button variant="outline" size="sm" onClick={() => items.refetch()}>
               <RefreshCw className="mr-2 h-3 w-3" />{tx('Refresh')}
             </Button>

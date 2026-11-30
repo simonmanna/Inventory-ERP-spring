@@ -209,6 +209,7 @@ const InventoryItemsPage = lazy(() => import('@/pages/inventory/InventoryItemsPa
 const InventoryDetailPage = lazy(() => import('@/pages/inventory/InventoryDetailPage'));
 const SerialLookupPage = lazy(() => import('@/pages/inventory/SerialLookupPage'));
 const ProductImportPage = lazy(() => import('@/pages/products/ProductImportPage'));
+const CountSheetPrintPage = lazy(() => import('@/pages/inventory/CountSheetPrintPage'));
 const StockAdjustmentsPage = lazy(() => import('@/pages/inventory/StockAdjustmentsPage').then((m) => ({ default: m.StockAdjustmentsPage })));
 const WastePage = lazy(() => import('@/pages/inventory/WastePage').then((m) => ({ default: m.WastePage })));
 const StockTransfersPage = lazy(() => import('@/pages/inventory/StockTransfersPage').then((m) => ({ default: m.StockTransfersPage })));
@@ -343,6 +344,8 @@ export function App() {
           {/* Customer portal (PORTAL-1) — customers never see the staff shell. */}
           {portalRoutes}
           {procurementPrintRoutes}
+          {/* IIP E5 — printable count sheet, chrome-less. */}
+          <Route path="/inventory/count/:id/sheet" element={<RequirePermission permission={PERMISSIONS.inventoryCount.read}><CountSheetPrintPage /></RequirePermission>} />
           <Route element={<AppShell />}>
             <Route path="/" element={<DashboardPage />} />
             {/* POS terminal — full-screen cashier UI. Renders outside the app shell. */}

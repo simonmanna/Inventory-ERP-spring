@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Fragment } from 'react';
-import { ClipboardList, History, Play, Save, CheckCircle2, XCircle, Search, Eye, ChevronRight } from 'lucide-react';
+import { ClipboardList, History, Play, Save, CheckCircle2, XCircle, Search, Eye, ChevronRight, Printer } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,6 +20,8 @@ import { dateTime } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { useLookups } from './inventory-reports/filters';
 import { tx } from '@/lib/i18n/tx';
+import { ExportCsvButton } from '@/features/inventory/stock-export-button';
+import { exportCount } from '@/features/inventory/stock-export';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { countLinesFor, countedAfterScan } from '@/features/inventory/scan-lines';
 
@@ -584,6 +586,15 @@ export function InventoryCountPage() {
               </span>
             </div>
             <div className={`flex gap-2 ${isDraft ? '' : 'hidden'}`}>
+              {!isPreview && (
+                <Button size="sm" variant="ghost" asChild>
+                  <a href={`/inventory/count/${session.id}/sheet`} target="_blank" rel="noreferrer">
+                    <Printer className="mr-1 h-4 w-4" /> {tx('Count sheet')}
+                  </a>
+                </Button>
+              )}
+              <ExportCsvButton onExport={() => exportCount(session.countCode ?? 'preview', session.lines,
+                (l) => edits[(l as CountLine).id]?.countedQty ?? (l as CountLine).countedQty)} />
               <Button size="sm" variant="ghost" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
                 <XCircle className="mr-1 h-4 w-4" /> {tx('Cancel')}
               </Button>
