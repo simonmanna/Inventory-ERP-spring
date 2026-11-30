@@ -166,6 +166,9 @@ public class StockReversalService {
                     + doc.get("status") + "); cancel it instead");
         }
         assertNoLivePickOrder(kind, id, code, spec.label());
+        if ("stock_adjustment".equals(kind)) {
+            assertNotCountAdjustment(id, code);
+        }
         int claim = jdbc.sql("UPDATE \"" + spec.table() + "\" SET status = 'reversed', \"reversedAt\" = " + NOW
                         + ", \"reversedById\" = ?, \"reversalReason\" = ?, \"updatedAt\" = " + NOW
                         + " WHERE id = ? AND \"organizationId\" = ? AND \"reversedAt\" IS NULL AND status = 'completed'")
@@ -186,6 +189,22 @@ public class StockReversalService {
         audit.recordInTx(AuditInput.of(spec.entity(), id, "update", null,
                 Obj.of("status", "reversed", "reversalReason", reason.trim(), "code", code)));
         return docs.withItems(header(spec, id));
+    }
+
+    /**
+     * IIP S10: the adjustment a submitted count (inventory or bottle count) posted stays: reversing it would leave the
+     * count submitted while the stock no longer matches what was counted. Count again to correct it.
+     */
+    private void assertNotCountAdjustment(String id, String code) {
+        String count = jdbc.sql("SELECT \"countCode\" FROM \"InventoryCountSession\" WHERE \"organizationId\" = ?"
+                        + " AND \"adjustmentId\" = ? AND status = 'submitted' AND \"deletedAt\" IS NULL"
+                        + " UNION ALL SELECT \"countCode\" FROM \"BottleCountSession\" WHERE \"organizationId\" = ?"
+                        + " AND \"adjustmentId\" = ? AND status = 'submitted' AND \"deletedAt\" IS NULL LIMIT 1")
+                .params(org(), id, org(), id).query(String.class).optional().orElse(null);
+        if (count != null) {
+            throw ApiException.badRequest("Adjustment " + code + " was posted by count " + count + ", which is"
+                    + " submitted; it cannot be reversed. Count the stock again to correct it");
+        }
     }
 
     /**

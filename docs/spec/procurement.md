@@ -68,6 +68,12 @@ same points as Nest. No subscribers in this module.
 
 ## Deviations
 
+- **IIP N15 / M-17 (2026-11-30, pending owner review).** A goods-receipt draft created without `receivedAt` is stored
+  with `receivedAt` = `createdAt` (one timestamp) and is dated when it is posted (`receivedAt` set to the post time,
+  stock, GRNI, FX rate and the backdate limit use it). Nest kept the creation time, so a draft keyed in more than
+  `inventory.maxBackdateDays` before posting was refused. A receipt date given explicitly (screen, offline
+  `grn.receive`) is kept as before. Test: `IipCountsEngineIT.undatedDraftReceiptDatedAtPost`.
+
 - **IPR Phase 1a, LK-1 (2026-11-27).** The PO receive route and goods-receipt post take the supplier lock
   (`BillReceiptMatcherService.lockSupplier`) before they update any purchase-order row. A bill post takes the same
   order (supplier → receipt lines → PO lines → PO), so a receipt and a bill on the same order no longer deadlock

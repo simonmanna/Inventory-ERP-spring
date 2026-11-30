@@ -103,7 +103,7 @@ public class BeverageCountController {
     @RequirePermissions(Permissions.BEVERAGE__COUNT)
     public Map<String, Object> submit(@PathVariable String id,
             @Valid @RequestBody(required = false) SubmitBottleCountRequest dto) {
-        return counts.submit(id, dto == null ? null
+        return counts.submitChecked(id, dto == null ? null
                 : new Approval(dto.approverId(), dto.approverEmail(), dto.managerPin(), dto.unweighedReason()));
     }
 

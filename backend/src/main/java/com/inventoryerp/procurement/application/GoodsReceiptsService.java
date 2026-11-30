@@ -222,16 +222,17 @@ public class GoodsReceiptsService {
             params.add(partnerId);
             params.add(stringOrNull(input.get("branchId")));
             params.add(String.valueOf(warehouseId));
-            if (hasReceivedAt) {
-                params.add(SqlRows.ts(EntityPatch.toInstant(String.valueOf(receivedAt))));
-            }
+            // IIP N15 / M-17: a draft without a receipt date is stamped with its creation time in both columns
+            // (receivedAt = createdAt marks it undated); posting dates it at the post (see post).
+            java.sql.Timestamp stamp = SqlRows.ts(Instant.now().truncatedTo(ChronoUnit.MILLIS));
+            params.add(hasReceivedAt ? SqlRows.ts(EntityPatch.toInstant(String.valueOf(receivedAt))) : stamp);
             params.add(stringOrNull(input.get("notes")));
             params.add(user());
+            params.add(hasReceivedAt ? SqlRows.ts(Instant.now().truncatedTo(ChronoUnit.MILLIS)) : stamp);
             Map<String, Object> row = SqlRows.one(GoodsReceiptNote.class, jdbc.sql("INSERT INTO \"GoodsReceiptNote\""
                             + " (id, \"organizationId\", \"receiptNumber\", \"purchaseOrderId\", \"partnerId\", \"branchId\","
                             + " \"warehouseId\", \"receivedAt\", status, notes, \"createdBy\", \"createdAt\", \"updatedAt\")"
-                            + " VALUES (?, ?, ?, ?, ?, ?, ?, " + (hasReceivedAt ? "?" : NOW) + ", 'draft', ?, ?, " + NOW
-                            + ", " + NOW + ") RETURNING *")
+                            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, " + NOW + ") RETURNING *")
                     .params(params));
             List<Map<String, Object>> created = new ArrayList<>();
             int idx = 0;
@@ -479,7 +480,11 @@ public class GoodsReceiptsService {
                 qcGate.assertComplete("goods_receipt", id, List.of());
             }
             // Atomic draft→posted claim: only one concurrent post can match.
+            // IIP N15 / M-17: an undated draft (receivedAt = createdAt) is received when it is posted, so an old
+            // draft is not refused by the backdate limit; a receipt date given explicitly is kept.
             int claim = jdbc.sql("UPDATE \"GoodsReceiptNote\" SET status = 'posted', \"postedAt\" = " + NOW + ","
+                            + " \"receivedAt\" = CASE WHEN \"receivedAt\" = \"createdAt\" THEN " + NOW
+                            + " ELSE \"receivedAt\" END,"
                             + " \"postedById\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\" = ?"
                             + " AND status = 'draft' AND \"deletedAt\" IS NULL")
                     .params(user(), id, orgId).update();
@@ -543,7 +548,7 @@ public class GoodsReceiptsService {
                 }
             }
 
-            Instant date = grn.get("receivedAt") != null ? (Instant) grn.get("receivedAt")
+            Instant date = updated.get("receivedAt") != null ? (Instant) updated.get("receivedAt")
                     : Instant.now().truncatedTo(ChronoUnit.MILLIS);
             // ADR-S088 limit 2 (IPR 1b): a back-office receipt is not backdated past inventory.maxBackdateDays
             // (offline device receipts are exempt); the closed-period rule stays the engine's period check.

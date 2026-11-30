@@ -603,6 +603,27 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
     the PPV difference); it is refused when the goods are no longer on hand (`Bill <n> cannot be cancelled: …`), where
     before it issued whatever FIFO / average picked. GRN, PO receive and bill auto-receive rows carry `sourceLineId`.
 
+73. **IIP stage J3 (2026-11-30, pending owner review).**
+    - **C-4:** `StockService.adjust` refuses, when `inventory.allowNegativeStock` is off, an adjustment that would take
+      a quant below zero (`Insufficient stock for <name>: on hand <q>, requested <|delta|>.`). Not refused: a count's
+      own posting (inventory count session, bottle count's embedded adjustment — D1: a count records what is there),
+      a late count correction, a POS sale drain and work replayed from an offline device. A back-office adjustment
+      approved from the screen counts to `qtyActual` ≥ 0 against the on-hand under the lock, so it reaches the check
+      only through delta callers (fuel-tank dip reconciliation, a stale delta).
+    - **S6:** an adjustment line naming a lot of a lot-tracked product is counted against that lot's quantity
+      (`qtySystem`, the drift check and the posted delta) and moves only that lot; the offline `stock.adjust` op uses
+      the same basis. Before, the lot line was measured against the whole quant.
+    - **S10:** reversing a stock adjustment is refused while a submitted inventory or bottle count references it
+      (`Adjustment <code> was posted by count <count>, which is submitted; it cannot be reversed. Count the stock again
+      to correct it`).
+    - **S8:** new route `POST /inventory/stock-outs/{id}/cancel` (not in Nest; `inventory_doc:approve`, idempotent,
+      200, same shape as the approve) discards a pending stock-out, as the waste and adjustment cancel do.
+    - **S12:** count requests have size limits: `lines` and `scopeProductIds` ≤ 10 000, `scopeCategoryIds` ≤ 1 000,
+      `missingSerials` / `foundSerials` ≤ 10 000 per line, `notes` ≤ 2 000, `reason` / `forceReason` ≤ 1 000, `name`
+      ≤ 200 characters (a count sheet saves every line of a location at once, so its line limit is above the stock
+      documents' 1 000).
+    - **N3:** see "Negative stock policy" (offline stock-out).
+
 ### Negative stock policy (as built; R5a evidence for gate G3)
 
 - `inventory.allowNegativeStock` (`SettingRegistry`) defaults to **on**: every issue may take a quant below zero
@@ -616,10 +637,11 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
   be deducted and need review: Insufficient stock …`, an alert is raised, it retries with back-off and becomes
   `failed` after `maxAttempts`; it is handled in the Posting Monitor (`/pos/posting-monitor`). Stock never goes below
   zero then.
-- **Offline issues** (`stock.out` pushed through `/sync/push`) reuse direct stock-out. Allowed: the issue posts and an
-  `offline_negative_stock` exception records the shortfall (`/sync/stock-discrepancies`). Strict: the op **fails**
-  (`status: failed`, `httpStatus 400`, `code BUSINESS_RULE`, not retryable, dead-lettered) and nothing moves — unlike
-  offline transfer dispatches, which are kept and held (`offline_held_posting`).
+- **Offline issues** (`stock.out` pushed through `/sync/push`) reuse direct stock-out. The issue posts and an
+  `offline_negative_stock` exception records the shortfall (`/sync/stock-discrepancies`), **strict or not** (IIP N3,
+  ADR-S083 S4, owner decision 2026-11-30: accept and flag, never refuse — before, strict failed the op with 400 and
+  dead-lettered it). The item stock policy `block` and a lot-tracked block still apply, as for a sale drain. An online
+  direct stock-out stays strict.
 - **Transfers** never take their source below zero, whatever the setting (`Insufficient stock at source`), but they
   ignore sales reservations: a dispatch may leave a location over-reserved (only `processing_job_input`
   reservations block an issue); the integrity `reservations` check reports it as `over_reserved`.

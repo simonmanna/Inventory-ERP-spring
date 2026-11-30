@@ -456,6 +456,14 @@ public class InventoryController {
         return stockDocs.approveStockOut(id);
     }
 
+    /** IIP S8 (not in Nest): discard a pending stock-out, as the waste and adjustment cancel routes do. */
+    @PostMapping("/stock-outs/{id}/cancel")
+    @Idempotent
+    @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
+    public Map<String, Object> cancelStockOut(@PathVariable String id) {
+        return stockDocs.cancelStockOut(id);
+    }
+
     // ---- Waste
 
     @PostMapping("/waste")

@@ -752,7 +752,7 @@ public class StockService {
         boolean lotBlock = bool(product, "batchTracking") && "block".equals(str(product, "stockPolicy"));
         // inventory.allowNegativeStock=false blocks every issue except a POS / offline sale being drained (that sale
         // already happened; it keeps following the item stock policy).
-        boolean strict = !allowNegative && !isSaleDrain(dto);
+        boolean strict = !allowNegative && !isSaleDrain(dto) && !dto.acceptShortfall;
         if (!allowNegative || dto.requireAvailable || lotBlock) {
             BigDecimal available = usesLayers
                     ? lots(org, dto, variantId, "SELECT COALESCE(SUM(quantity), 0)", pickable, "", null)
@@ -775,7 +775,7 @@ public class StockService {
             // IPR E-1a: a sale drain is refused only where the availability rules above would refuse it.
             boolean saleRefusable = dto.requireAvailable || "block".equals(str(product, "stockPolicy")) || lotBlock;
             assertSalesReservationsLeft(org, dto, productName, variantKey, dto.locationId, qty,
-                    dec(stockItem, "quantity"), !isSaleDrain(dto) || saleRefusable);
+                    dec(stockItem, "quantity"), !(isSaleDrain(dto) || dto.acceptShortfall) || saleRefusable);
         }
 
         String ledgerCode = seq.next("stock_move", "STK/", 6);
@@ -1159,6 +1159,16 @@ public class StockService {
         BigDecimal delta = counted.subtract(currentQty);
         if (delta.signum() == 0) {
             return new Adjusted(null, Money.ZERO, null, Money.ZERO, null);
+        }
+        if (delta.signum() < 0 && counted.signum() < 0 && !countOrReplay(dto)) {
+            // IIP C-4: an adjustment that would take the quant below zero honours inventory.allowNegativeStock as an
+            // issue does. A count (it records what is physically there, D1), its late correction, and work replayed
+            // from an offline device (flagged instead, ADR-S083 S4) are never refused here.
+            SettingContext nctx = new SettingContext(dto.productId, str(product, "categoryId"), dto.locationId);
+            if (!settings.resolveBool("inventory.allowNegativeStock", nctx)) {
+                throw ApiException.badRequest("Insufficient stock for " + str(product, "name") + ": on hand "
+                        + JsNumbers.dec(currentQty) + ", requested " + JsNumbers.dec(delta.abs()) + ".");
+            }
         }
         if (delta.signum() > 0) {
             // D2: a count that adds stock is a receipt — never onto the legacy no-variant quant or an inactive variant.
@@ -1851,15 +1861,37 @@ public class StockService {
                     .params(org, r.get("locationId"), r.get("productId"), r.get("variantId"),
                             ((Number) r.get("seq")).longValue(), SqlRows.ts((Instant) r.get("eff")), r.get("batchId")));
             if (line == null) {
+                // IIP P1-C: a submitted bottle count (beverage) of the cell whose weighing was after the movement
+                // posted against a book without it, exactly as an inventory count line does. Its submit runs under
+                // the same quant locks, so a submitted session seen here was measured before this row.
+                line = r.get("variantId") != null ? null : SqlRows.one(jdbc.sql("SELECT l.id,"
+                                + " COALESCE(l.\"countedAt\", s.\"startedAt\") AS cutoff, s.id AS \"sessionId\","
+                                + " s.\"countCode\", 'bottle' AS \"countType\", a.\"adjCode\" FROM \"BottleCountLine\" l"
+                                + " JOIN \"BottleCountSession\" s ON s.id = l.\"sessionId\""
+                                + " LEFT JOIN \"StockAdjustment\" a ON a.id = s.\"adjustmentId\" AND a.\"organizationId\" = s.\"organizationId\""
+                                + " WHERE s.\"organizationId\" = ? AND s.status = 'submitted' AND s.\"deletedAt\" IS NULL"
+                                + " AND s.\"locationId\" = ? AND l.\"productId\" = ? AND l.\"countedMl\" IS NOT NULL"
+                                + " AND COALESCE(l.\"countedAt\", s.\"startedAt\") > ?"
+                                + " ORDER BY s.\"submittedAt\", s.id LIMIT 1")
+                        .params(org, r.get("locationId"), r.get("productId"), SqlRows.ts((Instant) r.get("eff"))));
+            }
+            if (line == null) {
                 continue;
             }
+            boolean bottle = "bottle".equals(line.get("countType"));
             boolean done = !jdbc.sql("SELECT 1 FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND \"referenceType\""
                             + " = ? AND \"sourceLineId\" = ? AND \"referenceId\" = ? LIMIT 1")
                     .params(org, LATE_COUNT_CORRECTION, line.get("id"), r.get("id")).query().listOfRows().isEmpty();
             if (done) {
                 continue;
             }
-            String varianceRow = jdbc.sql("SELECT id FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND"
+            String varianceRow = bottle
+                    ? (line.get("adjCode") == null ? null : jdbc.sql("SELECT id FROM \"InventoryLedger\" WHERE"
+                            + " \"organizationId\" = ? AND \"referenceType\" = 'stock_adjustment' AND \"referenceId\" = ?"
+                            + " AND \"productId\" = ? AND \"locationId\" = ? AND \"quantityChange\" <> 0 ORDER BY seq LIMIT 1")
+                            .params(org, line.get("adjCode"), r.get("productId"), r.get("locationId"))
+                            .query(String.class).optional().orElse(null))
+                    : jdbc.sql("SELECT id FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND"
                             + " \"sourceLineId\" = ? AND \"referenceType\" = 'stock_adjustment' AND \"quantityChange\" <> 0"
                             + " ORDER BY seq LIMIT 1")
                     .params(org, line.get("id")).query(String.class).optional().orElse(null);
@@ -2214,6 +2246,16 @@ public class StockService {
     public static final String COST_CORRECTION_KEY = "inventory:cost_correction:";
 
     /** A POS / offline sale being drained into stock: it already happened, so the negative-stock setting never blocks. */
+    /** IIP C-4: a move exempt from strict negative stock on an adjustment (see {@link #adjust}). */
+    private static boolean countOrReplay(StockMove dto) {
+        if (dto.countSessionId != null || dto.countPosting || dto.acceptShortfall || isSaleDrain(dto)
+                || LATE_COUNT_CORRECTION.equals(dto.sourceType)) {
+            return true;
+        }
+        EffectiveTime.Context c = EffectiveTime.current();
+        return c != null && c.offline();
+    }
+
     private static boolean isSaleDrain(StockMove dto) {
         String source = dto.sourceType == null ? "" : dto.sourceType;
         return source.startsWith("pos") || "menu_recipe".equals(source);

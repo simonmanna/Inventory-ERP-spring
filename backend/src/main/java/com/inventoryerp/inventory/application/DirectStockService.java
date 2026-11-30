@@ -202,6 +202,11 @@ public class DirectStockService {
         }
         String code = seq.next("direct_stock_out", "DSO-", 5);
         boolean allowNegative = settings.resolveBool("inventory.allowNegativeStock", ctx);
+        // IIP N3 (ADR-S083 S4, owner decision 2026-11-30): a stock-out replayed from an offline device already
+        // happened; strict negative stock does not refuse it (the sync op flags the location that went below zero).
+        com.inventoryerp.kernel.common.EffectiveTime.Context timeCtx = com.inventoryerp.kernel.common.EffectiveTime
+                .current();
+        boolean offlineReplay = timeCtx != null && timeCtx.offline();
         List<Line> ordered = new ArrayList<>(dto.items());
         ordered.sort(Comparator.comparing(Line::productId)
                 .thenComparing(l -> l.variantId() == null ? "" : l.variantId()));
@@ -210,9 +215,10 @@ public class DirectStockService {
         for (Line item : ordered) {
             StockMove m = StockMove.of(item.productId(), dto.locationId(), item.quantity()).variant(item.variantId())
                     .moveType("issue").strategy(item.distStrategy() != null ? item.distStrategy() : "FEFO")
-                    .batch(item.batchNumber()).source("direct_stock_out", code).requireAvailable(!allowNegative)
+                    .batch(item.batchNumber()).source("direct_stock_out", code).requireAvailable(!allowNegative && !offlineReplay)
                     .notes(item.notes() != null ? item.notes() : dto.notes())
                     .people(dto.responsibleById(), dto.approvedById()).manual().honourReservations(null);
+            m.acceptShortfall = offlineReplay;
             Issued res = stock.issue(m);
             total = total.add(res.totalValue());
             results.add(Obj.of("productId", item.productId(), "quantity", JsNumbers.js(item.quantity()),

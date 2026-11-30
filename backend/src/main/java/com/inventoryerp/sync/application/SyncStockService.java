@@ -356,7 +356,9 @@ public class SyncStockService {
             if (change == null || change.signum() == 0) {
                 throw ApiException.badRequest("Every adjustment line needs a non-zero qtyChange");
             }
-            BigDecimal onHand = onHand(locationId, str(l.get("productId")), str(l.get("variantId")));
+            // IIP S6: a line naming a lot of a lot-tracked product changes that lot (the adjustment counts it alone).
+            BigDecimal onHand = docs.systemQty(str(l.get("productId")), str(l.get("variantId")), locationId,
+                    str(l.get("batchNumber")));
             items.add(new DocLine(str(l.get("productId")), str(l.get("variantId")), str(l.get("unit")),
                     str(l.get("batchNumber")), null, null, null, onHand.add(change), null));
         }
