@@ -83,12 +83,58 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+POS restaurant W8b — tips (ADR-S100, branch `phase/R-pos-w8-tips`, **approved by the owner 2026-11-30**; a new
+feature, no Nest equivalent):
+
+- **Tips on POS payments and their pay-out.** Optional `tip` on checkout / settle / split-bill settle / invoice payment
+  (additive request field; the response gains `tip` only when one is taken); two new routes `GET /pos/tips`,
+  `POST /pos/tips/payout`; new capability key `tips`; X/Z gain `tips*` totals only for a shift with tips. Tips are a
+  liability (2190), never revenue. Cash tips and tip pay-outs are also counted in `payInsTotal` / `payOutsTotal`.
+
+POS restaurant W8a — service charge (ADR-S099, branch `phase/R-pos-w8-service-charge`, **approved by the owner
+2026-11-30**; a new feature, no Nest equivalent):
+
+- **Optional service charge on POS bills.** Off by default (then nothing changes). When the `serviceCharge`
+  capability and the `pos.serviceCharge` setting are on, POS billing adds one `InvoiceItem` (`lineKind =
+  service_charge`) credited to Service Charge Income 4150, with VAT when taxable. Additive response fields only:
+  `serviceCharge` on the quote and on the split state's `summary`, `totals.serviceChargeTotal` on X/Z, new optional
+  quote inputs `tableId` / `orderType`, new settings key and capability key. A web till of an older build that quotes
+  without the charge gets the existing 400 "The price changed…" until reloaded.
+
+POS restaurant readiness W8 split rounding (branch `phase/R-pos-w8-split-rounding`, **owner decision 2026-11-30**):
+
+- **Split bills are in whole currency units.** Nest's equal split (whose route always failed with a 500) priced each
+  bill's share as fractional quantity × price, so 35,000 UGX split 3 ways was 11,666.662 / 11,666.662 / 11,666.676 and
+  change and the drawer carried fractions. Each bill's share of a line is now rounded half-up to the organisation
+  currency's decimals, and once the whole line is assigned the last bill takes the remainder, so the bills add up to
+  the tab exactly (11,667 / 11,667 / 11,666). The share keeps its quantity; the amount is carried by a whole unit
+  price and a fixed discount (reason "Split rounding" when the line had none), raised above the menu price only when a
+  share was rounded up. Whole lines on one bill are unchanged. With tax-exclusive prices each bill rounds its own VAT,
+  so the bills' VAT can differ from the whole tab's by the rounding.
+- **A split takes the tab's Order lock.** `split/equal` and `bills` lock the Order row and re-read the tab, as the
+  settle does, so a split and a full settle can no longer both succeed.
+- **Kitchen tickets of a table order are labelled "T101 · ORD-…"** (Nest: the order number), so the waiter's "Ready"
+  badge and the KDS name the table.
+
 POS restaurant readiness W7 (PR #114, **approved by the owner 2026-11-30**):
 
 - **Per-customer locking of loyalty, store credit and customer tabs.** Nest read and wrote these balances without a
   lock (lost updates, double redemption). Each points, credit and tab write now takes a transaction-scoped
   per-customer lock; points ledger rows are stamped strictly after the customer's newest row. Routes, messages and
   single-call results are unchanged; only concurrent calls for one customer now run one after the other.
+- **Store credit and customer tabs are reused / reactivated instead of a second row** (W8, branch
+  `phase/R-pos-w8-credit-tab`, approved by the owner 2026-11-30). `StoreCredit` and `CustomerTab` are unique per
+  `(organizationId, partnerId)`; Nest inserts a second row once the first is spent / settled to 0 and gets 409. Under
+  the W7 customer lock:
+  - `issueCredit` finds the customer's row whatever `isActive` is; an inactive row is reactivated (`isActive = true`),
+    its ledger history kept and the issue added to its balance. Its old `expiresAt` is cleared, because a new issue
+    carries no expiry (as on a new row). An active row's expiry is not touched.
+  - A refund to store credit (`PaymentService`, outbound `store_credit`) that leaves an inactive row with a positive
+    balance reactivates it and clears its old expiry the same way. Inbound use is unchanged.
+  - `tab/open` and `tab/charge` with no open tab reopen the customer's closed tab (`isOpen = true`, `closedAt = null`,
+    `openedAt = now`), keeping its balance, ledger and credit limit (`tab/open` replaces the limit only when the request
+    sends one, and sets `cashSessionId` from the request).
+  - Routes, response shapes and messages are unchanged.
 
 IPR Phase 2, stream C (branch `fix/ipr-2`, **pending owner sign-off**):
 
@@ -447,8 +493,8 @@ Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
   - a partial void followed by a whole void, and a partial void followed by an order cancel;
   - waste and restock refunds;
   - stock posting timed at invoice and at payment.
-- **Known limitation found in review, not changed in W1: store credit cannot be reissued after its balance reaches
-  0.**
+- **Known limitation found in review, not changed in W1 — FIXED in W8 (see Deviations): store credit cannot be
+  reissued after its balance reaches 0.**
   - When a customer's credit is spent to 0, `StoreCredit.isActive` becomes false.
   - `issueCredit` looks only for an active row. It then tries to insert a second row and hits the unique key
     `StoreCredit (organizationId, partnerId)`, so the customer gets 409 "conflicts with one that was just
@@ -603,8 +649,18 @@ No migration. Additive fields only; older clients ignore them.
    and replay (`SyncIT`, `SyncCrossBatchIT`), replay after the idempotency record is gone and concurrent same-opId
    (`SyncO0IT`), clock skew and revoked device / supervisor recovery (`SyncRevocationIT`), device integrity
    (`SyncDeviceIntegrityIT`). `PARTIAL_COMMIT` is covered at the ledger level (`SyncLedgerIT`: anchoring on the first
-   commit); there is no end-to-end IT because no stepped handler can be made to fail after its first commit without a
-   test-only fault hook — recorded as a gap. Branch isolation of relays and print jobs was proven in W2 (C3).
+   commit) and, since W8 (branch `phase/R-pos-w8-partial-save`), end to end by `SyncPartialCommitIT`: the test-only
+   hook `kernel/common/FaultPoints` (point `POS_CHECKOUT_AFTER_INVOICE`, armed per opId from test code only; disarmed it
+   is a no-op, arming needs JUnit on the classpath, and `ArchitectureTests` forbids production callers) makes an
+   offline `sale.checkout` fail after its invoice committed, before its payment. Proven through `POST /sync/push`: the
+   op is `PARTIAL_COMMIT` (not retryable), the ledger row stays `committed`, a re-push with the fault still armed or
+   disarmed answers `OPERATION_INCOMPLETE` and writes nothing (one order, one invoice, no payment), dead-letter retry
+   and revocation recovery refuse it, and the supervisor recovery — investigate, collect the payment once against the
+   existing invoice (`POST /pos/invoices/{id}/payments`, idempotent), resolve the dead letter — leaves exactly the
+   footprint of an uninterrupted sale of the same cart (one invoice, one payment, the same journal entries, all
+   balanced, one stock posting). Fix found by the IT: the reconciliation's `committedOps` check kept reporting such an
+   op forever after the supervisor closed its dead letter; it now skips ops whose dead letter is `resolved` or
+   `discarded`. Branch isolation of relays and print jobs was proven in W2 (C3).
 4. **Review of #112 (2026-11-30):** fixed with red→green tests (`SyncBranchRelayIT` devicePrefix, web
    `sw-coordination.test.ts`, `store.test.ts`, `provisional-prefix.test.ts`) — one tab's update reloaded a till in
    another tab mid-sale; pre-W5 tills never took the new worker; no `devicePrefix` behind a branch server; a pull could
@@ -647,6 +703,20 @@ No migration.
    race test passed when both sides failed (now one must win and the loser get a 4xx); `create` lost its OpenAPI
    response type; the demo seed stopped on an existing table number. The race helper uses a thread per caller.
 
+### Restaurant readiness W8 — split rounding (2026-11-30, branch `phase/R-pos-w8-split-rounding`)
+
+Found by the scripted pilot drill (§2.8) and by CI (`PosResilienceW6IT.splitRacesTabSettle`). No migration.
+
+1. **Whole-currency split bills** (see Deviations). `PosSplitService.resolvedBillLines` → `roundShare`; bills are listed
+   and the remainder goes to the last one in a stable order (created, then label, then id). Edge: with item-assigned
+   fractional shares settled before the line is fully assigned, the remainder lands on the last bill only if it is
+   still open, so the bills can then differ from the line by the rounding (at most half a unit per bill).
+2. **Split vs settle race** fixed by the Order lock above.
+3. **Ticket label** names the table.
+4. `PosSplitRoundingIT` (5 tests, all red before the fix): 35,000 / 3 → 11,667 / 11,667 / 11,666 with whole change and
+   invoices = bills = tab; several lines split 3 and 7 ways stay whole and add up; whole-item splits keep the menu
+   price; a split waits for a settle holding the order and then refuses; the table name on tickets.
+
 ### Restaurant readiness W7 (2026-11-29, branch `phase/R-pos-w7-later`, PR #114; deviations owner-approved 2026-11-30)
 
 No migration. W7 builds only what needs no owner decision.
@@ -674,8 +744,8 @@ No migration. W7 builds only what needs no owner decision.
 
    | Item | Decision | State |
    |---|---|---|
-   | Service charge | A separate, configurable bill line. Tax treatment is configurable and must be confirmed before production. | Not built. Own PR; the GL account and tax setting go to the owner before go-live. |
-   | Tips | Credit a `tips_payable` liability, kept out of revenue and out of the sales and Z sales totals. Pay out from the shift's cash. | Not built. Own PR. |
+   | Service charge | A separate, configurable bill line. Tax treatment is configurable and must be confirmed before production. | Built in W8a (ADR-S099): account 4150, default taxable; see below. |
+   | Tips | Credit a `tips_payable` liability, kept out of revenue and out of the sales and Z sales totals. Pay out from the shift's cash. | Built in W8b (ADR-S100): Tips Payable 2190; see below. |
    | Loyalty / customer-tab GL | Keep the Nest behaviour: no GL postings. | Kept. See the limitation below. |
    | Split by seat | Deferred to separate work. | Not built. |
    | Shared Android table tabs | Deferred to separate work. | Not built. |
@@ -700,16 +770,68 @@ No migration. W7 builds only what needs no owner decision.
         with HALF_UP.
      4. Keep the response JSON identical (`PosSql.js`).
    - Existing rows are not rewritten. A mismatch found in step 1 goes to the owner.
-5. **Pre-existing bug found (Nest has it too, not fixed).** When a customer's store credit is spent to 0, the row
-   becomes `isActive = false`. A later `issueCredit` looks only for an active row, tries to insert a second row, and
-   hits the unique key, so the customer gets 409. Fixing it (reactivate the row) is a deviation, approved by the owner
-   on 2026-11-30; the fix is not built yet (its own PR).
-6. **Pre-existing bug found in the #114 review (Nest has it too, not fixed): a settled tab cannot be reopened.**
+5. **Pre-existing bug found (Nest has it too) — FIXED in W8.** When a customer's store credit is spent to 0, the row
+   becomes `isActive = false`. A later `issueCredit` looked only for an active row, tried to insert a second row, and
+   hit the unique key, so the customer got 409; a refund to store credit topped up the inactive row, which stayed
+   unusable. W8 (branch `phase/R-pos-w8-credit-tab`, deviation approved by the owner 2026-11-30) reactivates the row on
+   issue and on a refund that leaves a positive balance (see Deviations). Tests: `PosLoyaltyReopenIT` "store credit
+   spent to zero is reissued on the same row and is usable again", "a refund to store credit after the balance reached
+   zero leaves the credit usable", and "parallel re-issue and re-open for one customer" (red before, green after).
+6. **Pre-existing bug found in the #114 review (Nest has it too) — FIXED in W8: a settled tab can be reopened.**
    `settleTab` closes the tab (`isOpen = false`) when it is paid to 0, but `CustomerTab (organizationId, partnerId)` is
-   unique for all rows. `getTab` looks only for an open tab, so the next `tab/open` or `tab/charge` for that customer
-   inserts a second row and gets 409. Proposed fix, same shape as the store-credit one: reopen the closed row under the
-   customer lock. A deviation; the owner approved the deviations on 2026-11-30 — the fix itself is not built yet
-   (its own PR, together with the store-credit one).
+   unique for all rows. `getTab` looked only for an open tab, so the next `tab/open` or `tab/charge` inserted a second
+   row and got 409. W8 reopens the closed row under the customer lock (see Deviations). Tests: `PosLoyaltyReopenIT`
+   "a tab settled to zero reopens on the same row for open and for charge" and "parallel re-issue and re-open for one
+   customer" (red before, green after).
+
+### Restaurant readiness W8a — service charge (2026-11-30, branch `phase/R-pos-w8-service-charge`; owner-approved 2026-11-30)
+
+ADR-S099, migration V744 (`InvoiceItem."lineKind"`, nullable). A new, owner-approved feature (no Nest equivalent);
+off by default, so every existing route and test behaves as before.
+
+1. **Setting** `serviceCharge` in the `pos` module config (`PATCH /pos/settings`, partial objects merge; `GET` serves it
+   resolved with `active`): `enabled` (false), `percent` (0, 0–100), `taxable` (true), `label` ("Service charge", ≤ 60),
+   `appliesTo` (`dine_in` | `all`, default `dine_in`), `taxId` (null = `accounting.defaultSalesTaxId`).
+2. **Capability** `serviceCharge` (on only in the `restaurant` profile; overridable). Taken only when capability, enabled
+   and percent > 0 all hold.
+3. **Bill line.** One extra `InvoiceItem` (`lineKind = service_charge`): quantity 1, price = percent of the net bill
+   (after discounts, before tax), HALF_UP to the organisation currency's decimals (UGX 0;
+   2 if unknown; the proportional refund share and each split bill's charge too), tax-exclusive, revenue to **Service Charge Income 4150**
+   (mapping `pos_service_charge_income`, auto-created). Only POS billing (`generatePosInvoice`) adds it; rental, repair
+   and back-office billing never do.
+4. **Consistency.** Quote (`POST /pos/orders/quote` accepts optional `tableId`, `orderType`; returns `serviceCharge` only
+   when charged), checkout stale check, saved-order preflight, invoice, split bills (each bill on its own share; split
+   state `summary.serviceCharge`), pre-bill and receipts ("Service charge 10%:" row), refunds (proportional share on a
+   partial refund; the last item takes what is left), X/Z report (`totals.serviceChargeTotal`, a "Service charge"
+   `byCategory` bucket), top items (excluded).
+5. **Offline / Android:** never applied to a replayed offline sale (`sale.checkout`), so devices keep their own prices.
+6. **Web:** POS Settings "Service charge" card, capability toggle, service-charge row on the order panel and the bill
+   preview; the quote sends what the cart is sold as (`features/pos/service-charge.ts`).
+
+Tests: `PosServiceChargeIT` (9, red before the change, green after), web `service-charge.test.ts`.
+
+### Restaurant readiness W8b — tips (2026-11-30, branch `phase/R-pos-w8-tips`; owner-approved 2026-11-30)
+
+ADR-S100, migration V745 (new table `PosTip`, RLS). A new, owner-approved feature (no Nest equivalent); a request
+without `tip` behaves exactly as before.
+
+1. **Input** `tip {amount, method: cash|card|mobile_money|bank, accountId?, staffUserId?}` on checkout, tab / order
+   settle, split-bill settle and invoice payment. Needs the `tips` capability (restaurant profile) and an open register;
+   refused on credit. Checked before invoicing.
+2. **Same transaction and idempotency as the payment**; one tip per invoice; the response gains `tip`.
+3. **GL:** cash tip = drawer `pay_in` (Dr drawer / Cr **Tips Payable 2190**, mapping `pos_tips_payable`, auto-created);
+   card / mobile-money / bank tip = journal `pos_tip` (Dr tender account / Cr 2190). Never on the invoice, AR, revenue
+   or VAT. Change = handed − tenders − cash tip.
+4. **Pay-out** `POST /pos/tips/payout` (`cash_session:cash_out`, Idempotency-Key, 200): drawer `pay_out` Dr 2190 / Cr
+   drawer, capped at the shift's outstanding tips (all methods) and the drawer's cash. `GET /pos/tips?cashSessionId=`
+   (`cash_session:read`) = the shift's tips.
+5. **Reports:** X/Z `totals.tipsCollected`, `tipsByMethod`, `tipsPaidOut`, `tipsOutstanding` (only when the shift has
+   tips); sales totals exclude tips; expected cash = previous + cash tips − tips paid out.
+6. **Offline / Android:** Android sends no tip; a queued web sale keeps its tip and records it on replay.
+7. **Web:** payment-dialog tip input (also per split bill), shift-close "Tips" panel with "Pay out tips", capability
+   toggle.
+
+Tests: `PosTipsIT` (8, red before the change, green after), `PosSaleIT` matrix 243, web `tips.test.ts`.
 
 ## Status
 

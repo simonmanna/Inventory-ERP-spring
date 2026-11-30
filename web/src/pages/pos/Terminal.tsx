@@ -44,6 +44,7 @@ import { MenuGrid } from './MenuGrid';
 import { OrderPanel } from './OrderPanel';
 import { PrintBlockedDialog } from './PrintBlockedDialog';
 import { PaymentDialog } from './PaymentDialog';
+import type { TipInput } from '@/features/pos/tips';
 import { DiscountDialog } from './DiscountDialog';
 import { LineDiscountDialog } from './LineDiscountDialog';
 import { CustomerDialog } from './CustomerDialog';
@@ -435,6 +436,10 @@ const TerminalPage: React.FC = () => {
   const estimatedTotal = useCartStore(selectTotal);
   const saleQuote = useSaleQuote();
   const total = saleQuote.data?.total ?? estimatedTotal;
+  /* ADR-S099: the service charge the server quote carries (restaurant table bills), shown as its own line. */
+  const serviceChargeRow = saleQuote.data?.serviceCharge
+    ? { label: saleQuote.data.serviceCharge.label, amount: Number(saleQuote.data.serviceCharge.amount) }
+    : undefined;
   const tableId = useCartStore((s) => s.tableId);
   const addLine = useCartStore((s) => s.addLine);
   const setQuantity = useCartStore((s) => s.setQuantity);
@@ -1595,7 +1600,7 @@ const TerminalPage: React.FC = () => {
     finish();
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
     // Offline the quote cannot be had; the cart total stands in and the queued
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
@@ -1638,6 +1643,7 @@ const TerminalPage: React.FC = () => {
           overrideById: input.overrideById, overridePin: input.overridePin,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
+          tip: input.tip,
           transactionDiscountPercent: effectiveTxPct,
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
           transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -1689,6 +1695,7 @@ const TerminalPage: React.FC = () => {
           orderId: activeOrderId,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
+          tip: input.tip,
           transactionDiscountPercent: effectiveTxPct,
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
           transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -1762,6 +1769,7 @@ const TerminalPage: React.FC = () => {
       expectedTotal: total,
       tenders: input.tenders,
       amountTendered: input.amountTendered,
+      tip: input.tip,
       transactionDiscountPercent: effectiveTxPct,
       transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
       transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -2319,6 +2327,7 @@ const TerminalPage: React.FC = () => {
             onLineDiscount={onLineDiscount}
             onPrintBill={onPrintBill}
             quotedTotal={saleQuote.data?.total}
+            serviceCharge={serviceChargeRow}
             canOverridePrice={false}
             onCharge={onCharge}
             onSplit={onSplit}
@@ -2445,6 +2454,7 @@ const TerminalPage: React.FC = () => {
         customerName={customer?.name}
         creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
+        tipsEnabled={caps.tips}
       />
       <OverrideDialog
         open={!!overrideKind}
@@ -2515,6 +2525,7 @@ const TerminalPage: React.FC = () => {
         tableId={tableId ?? null}
         tableLabel={activeTableLabel ?? undefined}
         cashSessionId={session?.id}
+        tipsEnabled={caps.tips}
         onClose={() => setShowSplit(false)}
         onTableClosed={() => {
           setShowSplit(false);
@@ -2546,8 +2557,9 @@ const TerminalPage: React.FC = () => {
         title={tx('Bill Receipt')}
         lines={cartToReceiptLines(lines)}
         total={total}
+        serviceCharge={serviceChargeRow}
         discountPercent={transactionDiscountPercent || undefined}
-        discountAmount={total - lines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
+        discountAmount={total - (saleQuote.data?.serviceCharge?.total ?? 0) - lines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
         orderTypeLabel={orderTypeLabel ?? undefined}
         tableLabel={activeTableLabel ?? undefined}
         customerName={customer?.name}

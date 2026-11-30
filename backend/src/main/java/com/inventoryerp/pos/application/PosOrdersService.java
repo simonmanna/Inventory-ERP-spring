@@ -126,13 +126,21 @@ public class PosOrdersService {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
         List<Resolved> resolved = resolveLines(lines);
-        Totals totals = prepare(PricingPolicy.discountedLines(preparedInputs(resolved), input));
+        List<DocumentBuilderService.LineInput> inputs =
+                PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
+        Totals itemTotals = builder.prepareLines(inputs);
+        PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
+        Totals totals = charge == null ? itemTotals : charge.totals();
         PricingPolicy.Verdict authority = pricing.evaluate(pricingLines(resolved), input);
         List<Map<String, Object>> base = new ArrayList<>();
         resolved.forEach(r -> base.add(r.toMap()));
-        return Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
+        Map<String, Object> out = Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
                 "discountTotal", PosSql.js(totals.discountTotal()), "taxAmount", PosSql.js(totals.taxAmount()),
-                "total", PosSql.js(totals.total()), "lines", totals.prepared(), "authority", authority.toMap());
+                "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", authority.toMap());
+        if (charge != null) {
+            out.put("serviceCharge", charge.toMap()); // ADR-S099: additive, only when a charge applies
+        }
+        return out;
     }
 
     /** Resolved lines + their totals, for the checkout / tab paths (quote without serialization). */
@@ -142,8 +150,25 @@ public class PosOrdersService {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
         List<Resolved> resolved = resolveLines(lines);
-        Totals totals = prepare(PricingPolicy.discountedLines(preparedInputs(resolved), input));
-        return new Quote(resolved, totals.total().doubleValue());
+        List<DocumentBuilderService.LineInput> inputs =
+                PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
+        Totals itemTotals = builder.prepareLines(inputs);
+        PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
+        return new Quote(resolved, (charge == null ? itemTotals : charge.totals()).total().doubleValue());
+    }
+
+    /** The order type a cart is sold as: the stated one, else dine-in at a table, else takeaway (as checkout). */
+    static Object cartOrderType(Map<String, Object> input) {
+        return input.get("orderType") != null ? input.get("orderType")
+                : PosSql.truthy(input.get("tableId")) ? "dine_in" : "takeaway";
+    }
+
+    private PosServiceCharge serviceCharge;
+
+    /** ADR-S099. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setServiceCharge(PosServiceCharge serviceCharge) {
+        this.serviceCharge = serviceCharge;
     }
 
     static List<Map<String, Object>> pricingLines(List<Resolved> resolved) {
@@ -806,7 +831,7 @@ public class PosOrdersService {
                 k.put("course", item.get("course"));
                 kdsItems.add(k);
             }
-            List<String> ticketIds = kds.createTicketsForSale(null, orderId, (String) order.get("orderNumber"),
+            List<String> ticketIds = kds.createTicketsForSale(null, orderId, ticketLabel(order),
                     order.get("orderType") == null ? null : order.get("orderType").toString(), null, kdsItems, true);
             for (Object[] d : deltas) {
                 @SuppressWarnings("unchecked")
@@ -1392,4 +1417,20 @@ public class PosOrdersService {
         return (String) db.insert(com.inventoryerp.core.domain.Partner.class, Obj.of("organizationId", orgId,
                 "code", "WALKIN", "name", "Walk-in Customer", "isCustomer", true, "isCompany", false)).get("id");
     }
+
+    /**
+     * POS W8 (owner decision 2026-11-30): a table order's kitchen tickets read "T101 · ORD-…", so the waiter's "Ready"
+     * badge and the KDS name the table; other orders keep the order number (Nest: the order number only).
+     */
+    private String ticketLabel(Map<String, Object> order) {
+        String number = (String) order.get("orderNumber");
+        Object tableId = order.get("tableId");
+        if (tableId == null) {
+            return number;
+        }
+        String name = jdbc.sql("SELECT name FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(tableId, org()).query(String.class).optional().orElse(null);
+        return name == null || name.isBlank() ? number : name + " · " + number;
+    }
+
 }

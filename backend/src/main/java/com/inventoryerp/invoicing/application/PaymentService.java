@@ -901,8 +901,16 @@ public class PaymentService {
         if (after.signum() < 0) {
             throw ApiException.badRequest("Insufficient customer store credit");
         }
-        jdbc.sql("UPDATE \"StoreCredit\" SET balance = ?, \"updatedAt\" = " + NOW + " WHERE id = ?")
-                .params(after, credit.get("id")).update();
+        if ("outbound".equals(direction) && after.signum() > 0 && !Boolean.TRUE.equals(credit.get("isActive"))) {
+            // POS W8 (approved deviation): a refund into a credit spent to zero (inactive) leaves it usable again. The
+            // spent credit's old expiry does not apply to refunded money (a new credit carries none); an active row's
+            // expiry is unchanged.
+            jdbc.sql("UPDATE \"StoreCredit\" SET balance = ?, \"isActive\" = true, \"expiresAt\" = NULL,"
+                    + " \"updatedAt\" = " + NOW + " WHERE id = ?").params(after, credit.get("id")).update();
+        } else {
+            jdbc.sql("UPDATE \"StoreCredit\" SET balance = ?, \"updatedAt\" = " + NOW + " WHERE id = ?")
+                    .params(after, credit.get("id")).update();
+        }
         jdbc.sql("INSERT INTO \"StoreCreditLedger\" (id, \"organizationId\", \"storeCreditId\", delta, \"balanceAfter\","
                         + " reason, \"documentId\", \"createdBy\", \"createdAt\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, " + NOW + ")")
                 .params(UUID.randomUUID().toString(), org, credit.get("id"), delta, after,

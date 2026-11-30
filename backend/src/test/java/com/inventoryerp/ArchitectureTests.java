@@ -86,4 +86,11 @@ class ArchitectureTests {
                     "com.inventoryerp.kernel..", "com.inventoryerp.core..", "com.inventoryerp.pos..",
                     "com.inventoryerp.accounting..", "com.inventoryerp.inventory..")
             .allowEmptyShould(true);
+
+    /** Test-only fault points are armed from test code only (production may only pass them, disarmed). */
+    @ArchTest
+    static final ArchRule productionNeverArmsFaultPoints = noClasses()
+            .should().callMethod(com.inventoryerp.kernel.common.FaultPoints.class, "arm",
+                    com.inventoryerp.kernel.common.FaultPoints.Point.class, String.class)
+            .allowEmptyShould(true);
 }

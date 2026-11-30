@@ -85,7 +85,8 @@ public class PosSalesController {
             Double guestCount,
             @OneOf({"dine_in", "takeaway", "delivery"}) String orderType,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
-            @OneOf({"tender", "credit"}) String settleMode) {}
+            @OneOf({"tender", "credit"}) String settleMode,
+            @Valid PosOrderDtos.TipRequest tip) {}
 
     /** {@code VoidDto}. */
     public record VoidRequest(
@@ -140,7 +141,8 @@ public class PosSalesController {
             String cashSessionId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
             @OneOf({"tender", "credit"}) String settleMode,
-            String partnerId) {}
+            String partnerId,
+            @Valid PosOrderDtos.TipRequest tip) {}
 
     private final PosService svc;
     private final PosInvoiceService billing;

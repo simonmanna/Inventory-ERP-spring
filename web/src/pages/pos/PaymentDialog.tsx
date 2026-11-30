@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { PaymentMethod, PaymentTender } from './types';
 import { tx } from '@/lib/i18n/tx';
+import { settleWithTip, tipMethodsFor, tipPayload, type TipInput, type TipMethod } from '@/features/pos/tips';
 
 /** The pay panel offers the tender kinds PLUS a non-tender "settle on account"
  *  mode (credit_settlement) that books the sale to the customer's AR instead of
@@ -60,7 +61,11 @@ interface Props {
     amountTendered?: number;
     overrideById?: string;
     overridePin?: string;
+    /** ADR-S100: a tip taken with this payment (not revenue, never on the invoice). */
+    tip?: TipInput;
   }) => Promise<void>;
+  /** ADR-S100: show the tip input (the `tips` capability). */
+  tipsEnabled?: boolean;
   /** Enables the "Charge to account" (postpaid credit) action — true when a real customer is selected. */
   creditEnabled?: boolean;
   /** Runs the credit (postpaid AR) sale through the Order→Invoice→Receipt pipeline. */
@@ -75,7 +80,7 @@ interface Props {
 
 export const PaymentDialog: React.FC<Props> = ({
   open, total, effectiveDiscountPercent = 0, storeCreditBalance = 0, onRequestOverride, onClose, onSettle,
-  creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer,
+  creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer, tipsEnabled = false,
 }) => {
   const { data: paymentMethods = [] } = usePosPaymentMethods();
   /** Configured method chosen within the active kind (the "provider" step). */
@@ -93,6 +98,8 @@ export const PaymentDialog: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [overrideId, setOverrideId] = useState<string | undefined>(undefined);
   const [overridePin, setOverridePin] = useState<string | undefined>(undefined);
+  const [tipAmount, setTipAmount] = useState('');
+  const [tipMethod, setTipMethod] = useState<TipMethod>('cash');
 
   useEffect(() => {
     if (!open) return;
@@ -106,6 +113,8 @@ export const PaymentDialog: React.FC<Props> = ({
     setOverridePin(undefined);
     setActiveKind('cash');
     setMethodId('');
+    setTipAmount('');
+    setTipMethod('cash');
   }, [open, total]);
 
   // Store-credit tile only appears when the selected customer carries a balance.
@@ -147,8 +156,12 @@ export const PaymentDialog: React.FC<Props> = ({
   const remaining = Math.max(0, total - paid);
   // Change = cash over-tender: each tender's raw entered amount minus the amount
   // actually applied to the bill (only cash is allowed to exceed the bill).
-  const change = useMemo(() => changeDue(tenders, tenderRaw), [tenders, tenderRaw]);
-  const amountTendered = paid + change;
+  const rawChange = useMemo(() => changeDue(tenders, tenderRaw), [tenders, tenderRaw]);
+  const tipMethods = tipMethodsFor(tenders);
+  const tip = tipsEnabled ? tipPayload(Number(tipAmount), tipMethods.includes(tipMethod) ? tipMethod : 'cash', tenders)
+    : undefined;
+  // A cash tip is kept out of the change (ADR-S100); the handed-over cash must cover it.
+  const { amountTendered, change } = settleWithTip(paid, rawChange, tip);
   const creditUsed = useMemo(
     () => tenders.filter((t) => t.method === 'store_credit').reduce((s, t) => s + t.amount, 0),
     [tenders],
@@ -230,10 +243,11 @@ export const PaymentDialog: React.FC<Props> = ({
       await onSettle({
         tenders,
         transactionDiscountPercent: 0,
-        // Only sent when the customer overpaid in cash; exact payments omit it.
-        amountTendered: change > 0 ? amountTendered : undefined,
+        // Only sent when the customer overpaid in cash (or left a cash tip); exact payments omit it.
+        amountTendered,
         overrideById: overrideId,
         overridePin: overridePin,
+        tip,
       });
     } catch (e: any) {
       setError(e?.message || e?.response?.data?.message || tx('Payment failed'));
@@ -494,6 +508,28 @@ export const PaymentDialog: React.FC<Props> = ({
                 <div className="flex justify-between font-bold text-amber-600"><span>{tx('Change')}</span><span className="font-mono">{fmt(change)}</span></div>
               ) : null}
             </div>
+            {tipsEnabled && !isCredit ? (
+              <div className="mt-2 rounded border border-slate-200 bg-white p-2 space-y-1.5" data-testid="tip-input">
+                <Label className="text-xs text-slate-600">{tx('Tip (not part of the bill)')}</Label>
+                <div className="flex gap-1.5">
+                  <Input
+                    type="number" min={0} inputMode="decimal" className="h-8 text-sm"
+                    placeholder="0" value={tipAmount} onChange={(e) => setTipAmount(e.target.value)}
+                  />
+                  <select
+                    className="h-8 rounded border border-slate-300 text-xs px-1"
+                    value={tipMethods.includes(tipMethod) ? tipMethod : 'cash'}
+                    onChange={(e) => setTipMethod(e.target.value as TipMethod)}
+                    aria-label={tx('Tip paid by')}
+                  >
+                    {tipMethods.map((m) => <option key={m} value={m}>{TENDER_KIND_LABEL[m] ?? m}</option>)}
+                  </select>
+                </div>
+                {tip ? (
+                  <div className="flex justify-between text-xs text-indigo-700"><span>{tx('Tip')}</span><span className="font-mono">{fmt(tip.amount)}</span></div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="mt-3 flex-1 overflow-y-auto space-y-1.5">
               {tenders.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center mt-4">{tx('No tenders yet')}</p>

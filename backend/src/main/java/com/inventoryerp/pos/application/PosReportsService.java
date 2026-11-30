@@ -819,7 +819,7 @@ public class PosReportsService {
         String w = saleWhere(orgId, r, filters, params);
         StringBuilder sql = new StringBuilder("SELECT ii.\"productId\", ii.\"menuItemId\", sum(ii.quantity) AS q,"
                 + " sum(ii.total) AS t, sum(ii.\"refundedQty\") AS rq FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id ="
-                + " ii.\"invoiceId\" WHERE ii.\"organizationId\" = ? AND " + w);
+                + " ii.\"invoiceId\" WHERE ii.\"organizationId\" = ? AND ii.\"lineKind\" IS NULL AND " + w);
         if (categoryId != null) {
             int colon = categoryId.indexOf(':');
             String tree = null;

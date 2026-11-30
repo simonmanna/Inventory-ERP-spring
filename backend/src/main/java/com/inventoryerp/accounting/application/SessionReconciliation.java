@@ -33,6 +33,9 @@ import tools.jackson.databind.JsonNode;
 @Component
 public class SessionReconciliation {
 
+    /** {@code InvoiceItem.lineKind} of the POS service-charge line (ADR-S099). */
+    private static final String SERVICE_CHARGE = "service_charge";
+
     /** Most open orders returned for display; the blocker itself is a full count. */
     public static final int OPEN_ORDER_DISPLAY_LIMIT = 50;
 
@@ -140,7 +143,48 @@ public class SessionReconciliation {
         List<Map<String, Object>> movements = SqlRows.list(jdbc.sql("SELECT * FROM \"CashMovement\" WHERE \"organizationId\" = :org"
                         + " AND \"cashSessionId\" = :sid AND \"paymentId\" IS NULL AND \"counterpartAccountId\" IN (:ids)")
                 .param("org", organizationId).param("sid", sessionId).param("ids", ids));
-        return expectations(session, ids, payments, settlements, movements);
+        // ADR-S100: a card / mobile-money / bank tip lands on its tender account like a receipt (cash tips are drawer
+        // movements and never reach a tracked non-drawer account).
+        List<Map<String, Object>> withTips = new java.util.ArrayList<>(payments);
+        for (Map<String, Object> t : SqlRows.list(jdbc.sql("SELECT \"accountId\", amount FROM \"PosTip\" WHERE"
+                        + " \"organizationId\" = :org AND \"cashSessionId\" = :sid AND kind = 'tip'"
+                        + " AND \"paymentMethod\" <> 'cash' AND \"accountId\" IN (:ids)")
+                .param("org", organizationId).param("sid", sessionId).param("ids", ids))) {
+            Map<String, Object> receipt = new LinkedHashMap<>(t);
+            receipt.put("direction", "inbound");
+            withTips.add(receipt);
+        }
+        return expectations(session, ids, withTips, settlements, movements);
+    }
+
+    /**
+     * ADR-S100: the shift's tips on their own — never in sales: {@code tipsCollected}, {@code tipsByMethod},
+     * {@code tipsPaidOut}, {@code tipsOutstanding}; only when the shift has any. Cash tips and tip pay-outs are drawer
+     * movements, so they are also inside {@code payInsTotal} / {@code payOutsTotal} and {@code expectedCash}.
+     */
+    private void putTips(Map<String, Object> totals, String organizationId, String sessionId) {
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT kind, \"paymentMethod\", sum(amount) AS amount"
+                + " FROM \"PosTip\" WHERE \"organizationId\" = ? AND \"cashSessionId\" = ?"
+                + " GROUP BY kind, \"paymentMethod\" ORDER BY kind, \"paymentMethod\"").params(organizationId, sessionId));
+        if (rows.isEmpty()) {
+            return;
+        }
+        BigDecimal collected = BigDecimal.ZERO;
+        BigDecimal paidOut = BigDecimal.ZERO;
+        Map<String, Object> byMethod = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            BigDecimal amount = SqlRows.dec(r, "amount");
+            if ("tip".equals(r.get("kind"))) {
+                collected = collected.add(amount);
+                byMethod.put(String.valueOf(r.get("paymentMethod")), plain(amount));
+            } else {
+                paidOut = paidOut.add(amount);
+            }
+        }
+        totals.put("tipsCollected", plain(collected));
+        totals.put("tipsByMethod", byMethod);
+        totals.put("tipsPaidOut", plain(paidOut));
+        totals.put("tipsOutstanding", plain(collected.subtract(paidOut)));
     }
 
     /** The expectation formula over the shift's payments, tender settlements and drawer movements (pure). */
@@ -470,6 +514,7 @@ public class SessionReconciliation {
         }
         Map<String, Map<String, Object>> categories = new LinkedHashMap<>();
         BigDecimal approvedDiscounts = BigDecimal.ZERO;
+        BigDecimal serviceCharge = BigDecimal.ZERO;
         Map<String, List<Map<String, Object>>> itemsByInvoice = new HashMap<>();
         List<String> invoiceIds = invoices.stream().map(i -> (String) i.get("id")).toList();
         if (!invoiceIds.isEmpty()) {
@@ -487,7 +532,13 @@ public class SessionReconciliation {
         }
         for (Map<String, Object> invoice : invoices) {
             for (Map<String, Object> item : itemsByInvoice.getOrDefault((String) invoice.get("id"), List.of())) {
-                Map<String, Object> category = item.get("_catId") == null ? null
+                // ADR-S099: the POS service charge is revenue of its own, not an "Uncategorised" item.
+                boolean service = SERVICE_CHARGE.equals(item.get("lineKind"));
+                if (service) {
+                    serviceCharge = serviceCharge.add(SqlRows.dec(item, "subtotal"));
+                }
+                Map<String, Object> category = service ? Map.of("id", SERVICE_CHARGE, "name", "Service charge")
+                        : item.get("_catId") == null ? null
                         : Map.of("id", item.get("_catId"), "name", item.get("_catName"));
                 String key = category == null ? "uncategorised" : (String) category.get("id");
                 Map<String, Object> cat = category;
@@ -546,6 +597,10 @@ public class SessionReconciliation {
         totals.put("payOutsTotal", plain(movementTotal(movements, "pay_out")));
         totals.put("adjustments", plain(movementTotal(movements, "adjustment")));
         totals.put("expectedCash", plain(expectedCash));
+        if (serviceCharge.signum() != 0) {
+            totals.put("serviceChargeTotal", plain(serviceCharge)); // ADR-S099: net of tax, part of netRevenue
+        }
+        putTips(totals, organizationId, (String) session.get("id"));
 
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("asOf", Instant.now());

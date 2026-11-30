@@ -59,6 +59,8 @@ export type OrderTypeOption = 'dine-in' | 'takeaway' | 'delivery';
 
 interface Props {
   quotedTotal?: number;
+  /** ADR-S099: the service charge the server quote carries (net of tax), shown as its own row. */
+  serviceCharge?: { label: string; amount: number };
   customerName?: string;
   orderTypeLabel?: string;
   orderType: OrderTypeOption;
@@ -146,6 +148,7 @@ const MoreCard: React.FC<{
 
 export const OrderPanel: React.FC<Props> = ({
   quotedTotal,
+  serviceCharge,
   customerName,
   orderType,
   onChangeOrderType,
@@ -424,6 +427,12 @@ export const OrderPanel: React.FC<Props> = ({
           <div className="pos-totals-row">
             <span>{tx('Discount (')}{transactionDiscountPercent}%)</span>
             <span className="pos-amt text-emerald-600">−{fmt(txDisc)}</span>
+          </div>
+        ) : null}
+        {serviceCharge && serviceCharge.amount > 0 ? (
+          <div className="pos-totals-row" data-testid="pos-service-charge">
+            <span>{serviceCharge.label}</span>
+            <span className="pos-amt">{fmt(serviceCharge.amount)}</span>
           </div>
         ) : null}
         <div className="pos-totals-row big">

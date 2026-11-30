@@ -907,6 +907,31 @@ public class CashSessionService {
         return movement(id);
     }
 
+    /**
+     * A drawer movement another module records inside its own transaction, with its GL (pay-in Dr drawer / Cr
+     * counterpart; pay-out Dr counterpart / Cr drawer). ADR-S100 tips: a cash tip is a pay-in against Tips Payable, a
+     * tip pay-out a pay-out from it. The caller owns permission and ownership checks; the session must be open and a
+     * pay-out cannot exceed the drawer's expected cash.
+     */
+    public Map<String, Object> recordSystemMovement(String sessionId, String movementType, BigDecimal amount,
+            String reason, String counterpartAccountId) {
+        if (!List.of("pay_in", "pay_out").contains(movementType) || amount == null || amount.signum() <= 0) {
+            throw ApiException.badRequest("A system movement is a positive pay_in or pay_out");
+        }
+        Map<String, Object> s = lockOpenSession(sessionId);
+        if ("pay_out".equals(movementType) && amount.compareTo(computeExpected(s)) > 0) {
+            throw ApiException.badRequest("The drawer does not contain enough cash for this movement");
+        }
+        assertMovementCounterpart(s, movementType, counterpartAccountId);
+        String id = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"CashMovement\" (id, \"organizationId\", \"cashSessionId\", \"movementType\", amount, reason,"
+                        + " \"counterpartAccountId\", \"performedBy\") VALUES (?, ?, ?, ?::\"CashMovementType\", ?, ?, ?, ?)")
+                .params(id, org(), sessionId, movementType, amount, reason, counterpartAccountId, TenantContext.userId())
+                .update();
+        postMovementGl(s, movementType, amount, id, reason, counterpartAccountId);
+        return movement(id);
+    }
+
     // ------------------------------------------------------------------ reads
 
     /** The open session on a register (or the caller's own), with register and movements; {@code null} when none. */

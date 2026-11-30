@@ -145,7 +145,10 @@ final class PosOrderDtos {
             String overrideById,
             String branchId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
-            @NotNull(message = ARR) @Valid List<OrderLineRequest> lines) {}
+            @NotNull(message = ARR) @Valid List<OrderLineRequest> lines,
+            // ADR-S099 (additive): what the cart will be sold as, so the quote carries any service charge.
+            String tableId,
+            @OneOf({"dine_in", "takeaway", "delivery"}) String orderType) {}
 
     /** {@code TenderDto}. */
     public record TenderRequest(
@@ -164,7 +167,16 @@ final class PosOrderDtos {
             Double amountTendered,
             String cashSessionId,
             Boolean allowPartial,
-            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt) {}
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
+            @Valid TipRequest tip) {}
+
+    /** ADR-S100: a tip taken with the payment (not revenue; never on the invoice). */
+    public record TipRequest(
+            @NotNull(message = NUM) @Positive(message = POSITIVE) Double amount,
+            @NotNull(message = "method must be one of the following values: cash, card, mobile_money, bank")
+            @OneOf({"cash", "card", "mobile_money", "bank"}) String method,
+            String accountId,
+            String staffUserId) {}
 
     /** {@code SettleCreditDto}. */
     public record SettleCreditRequest(String partnerId, String notes) {}

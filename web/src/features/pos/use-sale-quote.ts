@@ -3,6 +3,7 @@ import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCartStore } from './cart.store';
 import { cartLinePayload } from './cart-payload';
+import { quoteOrderType, type ServiceChargeQuote } from './service-charge';
 
 export function useSaleQuote() {
   const cart = useCartStore();
@@ -10,10 +11,12 @@ export function useSaleQuote() {
   const body = {
     lines: cart.lines.map(cartLinePayload), transactionDiscountPercent: cart.transactionDiscountPercent,
     transactionDiscountType: cart.transactionDiscountType, transactionDiscountAmount: cart.transactionDiscountAmount,
+    // ADR-S099: what the cart is sold as, so the quote carries any service charge the settle will take.
+    tableId: cart.tableId || undefined, orderType: quoteOrderType(cart.orderType, cart.tableId),
   };
   return useQuery({
     queryKey: ['pos-sale-quote', organizationId, body],
-    queryFn: async () => (await api.post<{ total: number; subtotal: number; taxAmount: number; discountTotal: number; pricingVersion: number }>('/pos/orders/quote', body)).data,
+    queryFn: async () => (await api.post<{ total: number; subtotal: number; taxAmount: number; discountTotal: number; pricingVersion: number; serviceCharge?: ServiceChargeQuote }>('/pos/orders/quote', body)).data,
     enabled: cart.lines.length > 0 && !!organizationId,
     staleTime: 15_000, retry: false,
   });
