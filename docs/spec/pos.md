@@ -83,6 +83,16 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+POS restaurant W8a — service charge (ADR-S099, branch `phase/R-pos-w8-service-charge`, **approved by the owner
+2026-11-30**; a new feature, no Nest equivalent):
+
+- **Optional service charge on POS bills.** Off by default (then nothing changes). When the `serviceCharge`
+  capability and the `pos.serviceCharge` setting are on, POS billing adds one `InvoiceItem` (`lineKind =
+  service_charge`) credited to Service Charge Income 4150, with VAT when taxable. Additive response fields only:
+  `serviceCharge` on the quote and on the split state's `summary`, `totals.serviceChargeTotal` on X/Z, new optional
+  quote inputs `tableId` / `orderType`, new settings key and capability key. A web till of an older build that quotes
+  without the charge gets the existing 400 "The price changed…" until reloaded.
+
 POS restaurant readiness W7 (PR #114, **approved by the owner 2026-11-30**):
 
 - **Per-customer locking of loyalty, store credit and customer tabs.** Nest read and wrote these balances without a
