@@ -961,7 +961,11 @@ const TerminalPage: React.FC = () => {
         st.setOrderId((order as any).id);
         st.setTabVersion((order as any).version);
         adoptServerLines((order as any)?.items ?? [], st.lines);
-        orderSaveSig.current = creatingSignature;
+        // #113 review: a replayed create returns the order as first saved; baseline on the server's lines so the
+        // auto-save pushes whatever the cart gained since.
+        const serverItems = (order as any)?.items;
+        orderSaveSig.current = Array.isArray(serverItems) && serverItems.length !== st.lines.length
+          ? orderSig(serverItems.map(serverLineToCart)) : creatingSignature;
       }
     }).catch(() => { /* offline / failed — keep local cart, settle via checkout */ })
       .finally(() => { pendingOrderCreate.current = false; });

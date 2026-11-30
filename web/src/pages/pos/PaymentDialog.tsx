@@ -1,3 +1,4 @@
+import { changeDue, tenderLeg } from './tender-math';
 import {
   methodsByKind, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
   type PosPaymentMethod as PosMethod,
@@ -146,10 +147,7 @@ export const PaymentDialog: React.FC<Props> = ({
   const remaining = Math.max(0, total - paid);
   // Change = cash over-tender: each tender's raw entered amount minus the amount
   // actually applied to the bill (only cash is allowed to exceed the bill).
-  const change = useMemo(
-    () => tenders.reduce((s, t, i) => s + Math.max(0, (tenderRaw[i] ?? t.amount) - t.amount), 0),
-    [tenders, tenderRaw],
-  );
+  const change = useMemo(() => changeDue(tenders, tenderRaw), [tenders, tenderRaw]);
   const amountTendered = paid + change;
   const creditUsed = useMemo(
     () => tenders.filter((t) => t.method === 'store_credit').reduce((s, t) => s + t.amount, 0),
@@ -200,14 +198,13 @@ export const PaymentDialog: React.FC<Props> = ({
       setError(`Choose which ${TENDER_KIND_LABEL[activeKind] ?? activeKind} account this payment went to`);
       return;
     }
-    let amount = Math.min(tenderNum, remaining);
-    if (activeKind === 'store_credit') amount = Math.min(amount, availableCredit);
-    if (amount <= 0) return;
-    const method: PaymentMethod = activeKind;
     // Cash may exceed the bill (customer overpays → change). The tender LEG stays
     // clamped to `remaining` so tenders still sum to the total (backend guard),
     // while the raw amount handed over is remembered to compute the change.
-    const raw = method === 'cash' ? tenderNum : amount;
+    const leg = tenderLeg({ entered: tenderNum, remaining, method: activeKind, availableCredit });
+    if (!leg) return;
+    const { amount, raw } = leg;
+    const method: PaymentMethod = activeKind;
     // Cash carries no account: the register's own drawer wins server-side.
     const accountId = method === 'cash' ? undefined : selectedMethod?.accountId ?? undefined;
     setTenders((prev) => [...prev, { method, amount, accountId, reference: reference.trim() || undefined }]);

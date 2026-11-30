@@ -435,6 +435,16 @@ public class IdempotencyService {
      */
     public Result executeWithKey(String key, String requestHash, String method, String path, JsonNode payload,
             Supplier<Result> handler) {
+        return executeWithKey(key, requestHash, method, path, payload, handler, false);
+    }
+
+    /**
+     * As above. {@code releaseOnFailure}: the caller guarantees that a failed {@code handler} committed nothing (one
+     * write transaction, rolled back), so the key is released and a retry with it runs again — the HTTP interceptor
+     * does the same after a rollback. Never for handlers that may commit before they fail.
+     */
+    public Result executeWithKey(String key, String requestHash, String method, String path, JsonNode payload,
+            Supplier<Result> handler, boolean releaseOnFailure) {
         Begin begin = begin(new Request(key, requestHash, method == null ? "OP" : method, path == null ? "sync" : path,
                 payload));
         if (begin instanceof Replay r) {
@@ -453,6 +463,9 @@ public class IdempotencyService {
             Object body = e.hasBody() ? e.body() : com.inventoryerp.kernel.web.GlobalExceptionHandler.nestBody(e.status(), e.getMessage());
             Replay r = fail(p.operation(), e.status().value(), body, true);
             if (r == null) {
+                if (releaseOnFailure) {
+                    release(p.operation());
+                }
                 throw e;
             }
             if (r.statusCode() >= 400) {
@@ -462,6 +475,9 @@ public class IdempotencyService {
         } catch (RuntimeException e) {
             Replay r = fail(p.operation(), 500, null, false);
             if (r == null) {
+                if (releaseOnFailure) {
+                    release(p.operation());
+                }
                 throw e;
             }
             return new Result(true, r.statusCode(), r.body());
