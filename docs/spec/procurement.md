@@ -172,6 +172,19 @@ Same as Nest, kept on purpose:
   `null` explicitly) but leaves `description` / `notes` / `terms` untouched when omitted.
 - Business timestamps Nest sets with `new Date()` use the database clock (`clock_timestamp()`), as in every module.
 
+IIP J4 (branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)):
+
+- **F7: a return-to-vendor ships from each receipt's warehouse, in the receipt's lot.** A note line that takes open
+  quantity from several receipts issues per (warehouse, lot) of the receipt lines it consumed (the named location when
+  the note names one), not the whole line from the first receipt's warehouse; a lot-tracked line pins the receipt
+  line's batch (MANUAL), so another supplier's older lot is not returned.
+- **M-20: the location a note names is checked.** It must still exist (400 "The return location no longer exists"),
+  be in the user's data scope (403 "This location is outside your data access") and hold stock (virtual / transit:
+  400 "Goods are returned to a supplier from a stock location, not from <name> (<type>)").
+- **LK-2: a goods-receipt reversal takes the supplier lock** (the bill matcher's advisory lock) right after the
+  receipt row and before the receipt lines and the order — the order a receipt post and a bill post take.
+
+
 ## Status
 
 P4: 36/36 routes (33 procurement + 3 three-way-match). Services: `PurchaseRequestsService`,

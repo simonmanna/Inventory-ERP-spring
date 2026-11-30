@@ -302,6 +302,13 @@ SG-0 stabilization (2026-11-06), owner-approved 2026-11-27:
 - **`POST /sales/rebates/accruals/{id}/settle` requires an `Idempotency-Key`** (X-1b, owner-approved 2026-11-27): it
   issues a credit note, like the other money routes of R2.
 
+- **IIP N8: a lot-tracked invoice line ships from its branch** (branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)). The
+  warehouse holding the lot is chosen among the warehouses of the default warehouse's branch only (the invoice's branch
+  when it has one), for the line's variant; when none of them covers the line the default warehouse is kept and the
+  issue reports the shortage, as a line without lots does. It searched every warehouse of the organisation and ignored
+  the variant.
+
+
 ## Extensions beyond Nest (ADR-S005)
 
 These are additive routes the owner asked for. Nest has no counterpart.
