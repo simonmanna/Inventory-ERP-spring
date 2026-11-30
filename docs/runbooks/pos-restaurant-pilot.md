@@ -63,7 +63,9 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 
 ## 4. Relay drill (cloud modes)
 
-1. Revoke the relay device. Its leased jobs return to the queue; the revoked relay gets 401.
+1. Revoke the relay device. The revoked relay gets 401. Its leased jobs are not re-queued: when their lease (60 s) runs
+   out they turn `uncertain` and wait in print health for a person to confirm or reprint them (ADR-S096 C1,
+   `docs/spec/pos.md` W2 item 4). Jobs still queued go to the branch's other relays.
 2. Re-enrol a second relay for the same printer. Jobs print once, never on both relays.
 3. A relay in branch A cannot see or acknowledge branch B jobs (also proven by W2 ITs).
 
@@ -80,6 +82,78 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 - Print jobs: none left `failed` or `uncertain` unacknowledged (Printers page).
 - Sync: no dead letters on the pilot devices (`/sync/dead-letters`).
 - Kitchen waste: the voided steak only, with its ingredients consumed once.
+
+## 7. Scripted drill (non-production stack)
+
+`tools/demo-data/restaurant/drill.py` runs §2–§6 through the HTTP API. For each step it prints PASS, FAIL or SKIP with
+evidence (ids, counts, amounts), and it exits non-zero when any step fails. It needs only the Python 3 standard library.
+
+**Never run it on production.** It sells, voids, splits, closes a shift and kills the API process. It refuses port 3001
+and any host that is not loopback, unless `--i-know-this-is-not-production` is passed. Use a copy of the database on
+its own port with its own API process, after `run.py --confirm DEMO --restaurant-mode` with server printers.
+
+```bash
+cd tools/demo-data/restaurant
+# Fake ESC/POS printers: each job is saved as DIR/<port>-<n>.bin; --stuck accepts no connection (a hung printer).
+python3 drill.py serve-printer 9101 /tmp/printers &   # kitchen
+python3 drill.py serve-printer 9102 /tmp/printers &   # bar
+python3 drill.py serve-printer 9103 --stuck &         # for §2.5
+ERP_BASE=http://127.0.0.1:3021/api/v1 DRILL_PASSWORD='<drill users password>' python3 drill.py --confirm DEMO \
+  --psql "docker exec <db container> psql -U postgres -d erp" --printer-dir /tmp/printers \
+  --kitchen-down '<stop the 9101 printer>' --kitchen-up '<start it again>' \
+  --slow-printer 127.0.0.1:9103 --api-restart '<kill -9 the API, then start it>' \
+  --replica2 http://127.0.0.1:3022/api/v1 --replica2-start '<start replica 2>' --replica2-stop '<stop it>' \
+  --ingredient <tracked product id with stock in the POS warehouse> [--steps 2.1,2.2,...]
+```
+
+- **Users.** The drill uses these accounts, which share one password:
+
+  | Account | Role in the drill |
+  |---|---|
+  | admin | setup |
+  | manager | approvals (the drill sets an override PIN) |
+  | john | waiter 1 |
+  | peter.okello | waiter 2 |
+  | sarah | cashier |
+  | chef | KDS |
+
+  Login is limited to 10 per 5 minutes per address, so the drill caches the tokens next to the seed state file (mode
+  0600) and refreshes them.
+- **Fixtures.** The drill creates these once and records them in `drill-state.<ORG>.json`:
+  - a DRILL register;
+  - a tracked "DRILL sirloin steak" whose recipe is one unit of `--ingredient`, because §2.11 needs stock to move;
+  - a DRILL service product;
+  - for §2.5, a DRILL printer, station and dish on the stuck printer.
+- **Re-runs.** Each run takes the next free table, starting from T101. An interrupted run leaves its shift open, and
+  the next run continues that shift.
+- **Missing options.** A step whose option is not passed is skipped:
+  - `--psql` turns on the read-only SQL checks (stock, GL, payments, print jobs, dead letters);
+  - the printer and restart commands turn on §2.4, §2.5 and §5.
+
+| Step | What the drill checks |
+|---|---|
+| 2.1 | The shift opens. The KDS and the waiter open their streams with one-time stream tickets (`hello` with `listening=true`); a reused ticket gets 401. |
+| 2.2–2.3 | Nothing goes to the kitchen on save. Sending course 1 prints one kitchen KOT (soup only) and one bar KOT (juices), creates KDS tickets, and signals in under 2 s. |
+| 2.4 | With the printer down, the job is `queued` with its error and listed in print health. A retry prints exactly one ticket, and no KDS line is duplicated. |
+| 2.5 | The API is killed while the job is `printing` (stuck printer). After the restart the job is `uncertain` and not re-sent. A retry gets 409 and a waiter's reprint gets 403. The COPY prints once and the original becomes `superseded`. |
+| 2.6 | The KDS "ready" signal reaches the waiter's stream. |
+| 2.7 | Two saves race with the same version: one gets 201, the other 409. Nothing is lost, and the loser reloads and re-adds its item. |
+| 2.8 | Equal split in 3, paid by card plus cash with change. Each share is in whole currency units, and invoices = payments = the bill. |
+| 2.9 | Parallel settles with different keys record one payment. With the same key: one payment, and the replay returns the same result. |
+| 2.10 | Hold an order, serve another customer, recall the hold once, and settle it. |
+| 2.11 | Void after fire: without a PIN it gets 403. With a PIN it works and a replay changes nothing. One kitchen-waste ledger row; stock consumed once. |
+| 2.12 | Close the shift (the manager approves leaving card and MoMo uncounted). Z-report tenders = payments by tender. |
+| 3 | The device is enrolled and gets `devicePrefix` on pull. Two `sale.checkout` ops numbered `OFF-<prefix>-<seq>` are applied; the replay answers `replayed`; each sale is in the shift once. |
+| 4 | A branch relay pulls and acks. Two relays pulling in parallel never get the same job. A branch-B relay sees and acks nothing of branch A. A revoked relay gets 401, and its leased jobs end `uncertain` and listed in print health. |
+| 5 | Replica 2's stream gets replica 1's signal in under 2 s. After replica 2 restarts, the old ticket gets 401, and a new ticket gets `hello` and then signals. |
+| 6 | Each shift invoice has a balanced journal equal to its total. Allocations = invoices and Z = payments. No print job is left failed or uncertain, and no dead letter is open on the drill device. |
+
+**Still manual:**
+- paper legibility on a real printer;
+- in the browser: the terminal's print banner, the "queued" toast and the "Ready" badge;
+- a browser till offline across a reload (§3.1–3.2), and the update prompt (§3.4);
+- the Android relay and `tools/print-relay` on real hardware;
+- a real load balancer for §5.
 
 ## Go / no-go
 
@@ -112,6 +186,9 @@ Every item must be ticked, or explicitly waived by the owner in writing.
 - [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).
 - [ ] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
 - [ ] Known bug accepted or fixed: a customer tab settled to 0 cannot be opened or charged again (409).
+- [ ] Known bug accepted or fixed (scripted drill, 2026-11-30): "split equally" gives bills in fractions of a shilling.
+  For example, 35,000 UGX split 3 ways gives 11,666.662 + 11,666.662 + 11,666.676. The invoices, cash payments,
+  change (1,333.338) and the drawer's expected cash carry those fractions.
 - [ ] Database backup taken and rollback build ready (§0).
 
 **Not in this pilot:**
