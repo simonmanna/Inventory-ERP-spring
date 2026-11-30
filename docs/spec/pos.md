@@ -579,19 +579,30 @@ No migration. Additive fields only; older clients ignore them.
 
 1. **Server-issued receipt prefix.** `GET /sync/pull` adds `devicePrefix` (the device's `PosDevice.prefix`, unique per
    organisation, already returned by register). Web stores it at registration and on every pull; provisional numbers are
-   `OFF-<prefix>-<seq>`, and without a prefix (an install registered before W5, until its next pull) the full device id
-   instead of its first 4 hex (which collided). Android adopts it on pull; manual enrolment no longer defaults to `D1`
-   (blank → `D` + 6 characters of the device id until the first pull replaces it).
-2. **No mid-sale build swap.** The service worker no longer calls `skipWaiting` on install while a window is open. The
-   page posts `SKIP_WAITING` when safe — off the POS, or on the POS with an empty cart and no payment pending — and
-   otherwise shows "An update is ready — it installs after this sale" with "Update now". A till on a pre-W5 build adopts
-   this after one reload.
+   `OFF-<prefix>-<seq>`, and without a prefix (an install registered before W5, until its next pull) 12 hex of the
+   device id instead of its first 4 (which collided). Android adopts it on pull; manual enrolment no longer defaults to
+   `D1` (blank → `D` + 6 characters of the device id until the first pull replaces it). A pull through an ADR-S083 O7
+   branch server carries `devicePrefix` too. The web writes the prefix in the pull's own IndexedDB transaction, only
+   onto the device it pulled for. Android shows the prefix read-only on a connected till (standalone tills set their
+   own).
+2. **No mid-sale build swap.** The service worker no longer calls `skipWaiting` on install while an update-aware page
+   is open (pages stamp `erp-sw-meta` in Cache Storage; a stamp older than 10 minutes, or none, means only pre-W5
+   pages are open, and the worker takes over as before so those tills are not stranded on an old build). A page posts
+   `SKIP_WAITING` only when it is safe — off the POS, or on the POS with an empty cart and no payment pending — **and**
+   no other tab vetoes over a `BroadcastChannel` (`lib/sw-coordination.ts`); otherwise it shows "An update is ready — it
+   installs after this sale" with "Update now". A tab switched to the new worker anyway reloads only once its own sale
+   is over.
 3. **Offline drills (verification).** Already covered by existing ITs and re-run green on W5: offline sale → reconnect
    and replay (`SyncIT`, `SyncCrossBatchIT`), replay after the idempotency record is gone and concurrent same-opId
    (`SyncO0IT`), clock skew and revoked device / supervisor recovery (`SyncRevocationIT`), device integrity
    (`SyncDeviceIntegrityIT`). `PARTIAL_COMMIT` is covered at the ledger level (`SyncLedgerIT`: anchoring on the first
    commit); there is no end-to-end IT because no stepped handler can be made to fail after its first commit without a
    test-only fault hook — recorded as a gap. Branch isolation of relays and print jobs was proven in W2 (C3).
+4. **Review of #112 (2026-11-30):** fixed with red→green tests (`SyncBranchRelayIT` devicePrefix, web
+   `sw-coordination.test.ts`, `store.test.ts`, `provisional-prefix.test.ts`) — one tab's update reloaded a till in
+   another tab mid-sale; pre-W5 tills never took the new worker; no `devicePrefix` behind a branch server; a pull could
+   overwrite a re-registered device; 43-character fallback receipt numbers; the Android prefix field was silently
+   reverted.
 
 ## Status
 
