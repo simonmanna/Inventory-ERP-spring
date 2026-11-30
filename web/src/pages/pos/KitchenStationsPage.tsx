@@ -14,8 +14,9 @@ import {
   type KitchenStationFE,
 } from './pos-features-api';
 import { tx } from '@/lib/i18n/tx';
+import { usePrinters } from './print-jobs-api';
 
-const EMPTY = { name: '', code: '', color: '#6366f1', icon: '' };
+const EMPTY = { name: '', code: '', color: '#6366f1', icon: '', printerId: '' };
 
 const KitchenStationsPage: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
@@ -26,6 +27,8 @@ const KitchenStationsPage: React.FC = () => {
   const update = useUpdateStation();
   const del = useDeleteStation();
   const reorder = useReorderStations();
+  const { data: printers = [] } = usePrinters();
+  const printerName = (id: string | null) => printers.find((p) => p.id === id)?.name;
 
   const [editing, setEditing] = useState<KitchenStationFE | null>(null);
   const [form, setForm] = useState(EMPTY);
@@ -34,7 +37,7 @@ const KitchenStationsPage: React.FC = () => {
   const openNew = () => { setEditing(null); setForm(EMPTY); setShowForm(true); };
   const openEdit = (s: KitchenStationFE) => {
     setEditing(s);
-    setForm({ name: s.name, code: s.code, color: s.color ?? '#6366f1', icon: s.icon ?? '' });
+    setForm({ name: s.name, code: s.code, color: s.color ?? '#6366f1', icon: s.icon ?? '', printerId: s.printerId ?? '' });
     setShowForm(true);
   };
 
@@ -45,10 +48,10 @@ const KitchenStationsPage: React.FC = () => {
     }
     try {
       if (editing) {
-        await update.mutateAsync({ id: editing.id, name: form.name, color: form.color, icon: form.icon || null });
+        await update.mutateAsync({ id: editing.id, name: form.name, color: form.color, icon: form.icon || null, printerId: form.printerId || null });
         notify.success(tx('Station updated'));
       } else {
-        await create.mutateAsync({ name: form.name, code: form.code.trim().toLowerCase(), color: form.color, icon: form.icon || undefined });
+        await create.mutateAsync({ name: form.name, code: form.code.trim().toLowerCase(), color: form.color, icon: form.icon || undefined, printerId: form.printerId || undefined });
         notify.success(tx('Station created'));
       }
       setShowForm(false);
@@ -123,6 +126,14 @@ const KitchenStationsPage: React.FC = () => {
               <Label>{tx('Icon (lucide name, optional)')}</Label>
               <Input value={form.icon} onChange={(e) => setForm({ ...form, icon: e.target.value })} placeholder={tx('e.g. Pizza')} />
             </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label>{tx('Kitchen ticket printer')}</Label>
+              <select className="h-9 w-full rounded border bg-background px-2" value={form.printerId}
+                onChange={(e) => setForm({ ...form, printerId: e.target.value })}>
+                <option value="">{tx('Default (organisation printer from POS settings)')}</option>
+                {printers.filter((p) => p.enabled).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
             <div className="sm:col-span-2 flex justify-end gap-2">
               <Button variant="outline" onClick={() => setShowForm(false)}>{tx('Cancel')}</Button>
               <Button onClick={save} disabled={create.isPending || update.isPending}>{tx('Save')}</Button>
@@ -144,7 +155,9 @@ const KitchenStationsPage: React.FC = () => {
                   {s.isDefault && <Badge variant="secondary" className="gap-1"><Star className="h-3 w-3" /> {tx('default')}</Badge>}
                   {!s.isActive && <Badge variant="outline" className="text-muted-foreground">{tx('inactive')}</Badge>}
                 </div>
-                <div className="text-xs text-muted-foreground font-mono">{s.code}</div>
+                <div className="text-xs text-muted-foreground font-mono">
+                  {s.code}{s.printerId && <span className="font-sans"> · {tx('prints to')} {printerName(s.printerId) ?? tx('a removed printer')}</span>}
+                </div>
               </div>
               {canEdit && (
                 <div className="flex items-center gap-1">

@@ -322,6 +322,22 @@ fun MoreScreen(
                         TextButton(onClick = { vm.savePrinter(printer) }) { Text("Save") }
                     },
                 )
+                // ADR-S096: print this branch's kitchen tickets for a cloud API (printers set to "relay").
+                var relay by remember { mutableStateOf(vm.config.printRelayEnabled) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Kitchen print relay", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Print the kitchen tickets of relay printers on this network",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = relay,
+                        onCheckedChange = { relay = it; vm.config.printRelayEnabled = it },
+                    )
+                }
             }
         }
 

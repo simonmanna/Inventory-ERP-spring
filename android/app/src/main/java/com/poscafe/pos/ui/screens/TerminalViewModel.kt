@@ -351,8 +351,12 @@ class TerminalViewModel @Inject constructor(
         val host = config.printerHost
         viewModelScope.launch {
             if (host != null) {
-                runCatching { printer.printKot(host = host, title = tableLabel(table), lines = round) }
-                    .onFailure { error = "KOT print failed: ${it.message}" }
+                val printed = runCatching { printer.printKot(host = host, title = tableLabel(table), lines = round) }
+                if (printed.isFailure) {
+                    // ADR-S096: the round did not reach the kitchen, so it stays unfired; pressing again resends it.
+                    error = "KOT print failed: ${printed.exceptionOrNull()?.message} — the items were not sent; try again"
+                    return@launch
+                }
             }
             firedLineIds = firedLineIds + round.map { it.lineId }
             tabRepo.save(table.id, cart, guestCount = 0, partnerId = selectedCustomer?.id, firedLineIds = firedLineIds, actorUserId = auth.current?.userId)

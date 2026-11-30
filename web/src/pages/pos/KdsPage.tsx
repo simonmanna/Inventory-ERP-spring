@@ -20,6 +20,7 @@ import {
 } from './pos-features-api';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { PrintHealthBanner } from './PrintHealthBanner';
 
 type Layout = 'columns' | 'queue' | 'grid' | 'tv' | 'expo';
 const LAYOUTS: Array<{ id: Layout; label: string; icon: React.ComponentType<any> }> = [
@@ -344,6 +345,7 @@ const KdsPage: React.FC = () => {
 
   return (
     <div className="pos-reports-shell" style={{ minHeight: '100vh' }}>
+      <PrintHealthBanner />
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <div className="flex items-center gap-3">

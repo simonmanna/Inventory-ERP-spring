@@ -70,6 +70,7 @@ public class PosOrdersService {
     private final PosVariantService variants;
     private final PosAccompanimentService accompaniments;
     private final PosModifiersService modifiers;
+    private final KitchenStationResolver stations;
     private final PosKdsService kds;
     private final PosOverridesService overrides;
     private final PosReceiptsService receipts;
@@ -90,7 +91,9 @@ public class PosOrdersService {
             WorkflowService workflows, MilestoneService milestones, PricingPolicy pricing,
             OrderMutationPolicy mutationPolicy, KitchenWaste kitchenWaste, OrderStockReversalService orderStock,
             PlatformTransactionManager txm,
-            org.springframework.beans.factory.ObjectProvider<ProductLifecycleGuard> lifecycleGuard) {
+            org.springframework.beans.factory.ObjectProvider<ProductLifecycleGuard> lifecycleGuard,
+            KitchenStationResolver stations) {
+        this.stations = stations;
         this.lifecycleGuard = lifecycleGuard;
         this.db = db;
         this.jdbc = db.jdbc();
@@ -802,6 +805,11 @@ public class PosOrdersService {
         if (paper.get("kotNumber") != null) {
             out.put("kotNumber", paper.get("kotNumber"));
         }
+        // ADR-S096 (review #109): the caller can tell a paper ticket that is queued or failed from one that printed.
+        if (paper.get("printStatus") != null) {
+            out.put("printStatus", paper.get("printStatus"));
+            out.put("printJobIds", paper.get("printJobIds"));
+        }
         return out;
     }
 
@@ -843,108 +851,15 @@ public class PosOrdersService {
     }
 
     private String stationForOrderItem(Map<String, Object> it, Map<String, String> cache) {
-        String override = explicitStationFor(it, cache);
-        if (!override.isEmpty()) {
-            return override;
-        }
-        String orgId = org();
-        if (PosSql.truthy(it.get("comboId"))) {
-            String key = "c:" + it.get("comboId");
-            if (cache.containsKey(key)) {
-                return cache.get(key);
-            }
-            Map<String, Object> combo = modifiers.getCombo((String) it.get("comboId"));
-            List<String> stations = new ArrayList<>();
-            if (combo != null) {
-                for (Object o : PosSql.list(combo.get("items"))) {
-                    String s = jdbc.sql("SELECT station FROM \"Product\" WHERE id = ? AND \"organizationId\" = ?"
-                            + " AND \"deletedAt\" IS NULL").params(PosSql.map(o).get("productId"), orgId)
-                            .query(String.class).optional().orElse(null);
-                    if (s != null && !s.isEmpty()) {
-                        stations.add(s);
-                    }
-                }
-            }
-            String station = stations.isEmpty() ? defaultStationCode(cache) : pickPrimaryStation(stations);
-            cache.put(key, station);
-            return station;
-        }
-        if (PosSql.truthy(it.get("menuItemId"))) {
-            String key = "m:" + it.get("menuItemId");
-            if (cache.containsKey(key)) {
-                return cache.get(key);
-            }
-            List<String> stations = new ArrayList<>();
-            for (String s : jdbc.sql("SELECT p.station FROM \"MenuProduct\" mp LEFT JOIN \"Product\" p ON p.id = mp.\"productId\""
-                    + " WHERE mp.\"menuItemId\" = ? AND mp.\"organizationId\" = ?").params(it.get("menuItemId"), orgId)
-                    .query(String.class).list()) {
-                if (s != null && !s.isEmpty()) {
-                    stations.add(s);
-                }
-            }
-            String st = stations.isEmpty() ? defaultStationCode(cache) : pickPrimaryStation(stations);
-            cache.put(key, st);
-            return st;
-        }
-        if (PosSql.truthy(it.get("productId"))) {
-            String key = "p:" + it.get("productId");
-            if (cache.containsKey(key)) {
-                return cache.get(key);
-            }
-            String s = jdbc.sql("SELECT station FROM \"Product\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
-                    .params(it.get("productId"), orgId).query(String.class).optional().orElse(null);
-            String st = s != null && !s.isEmpty() ? s : defaultStationCode(cache);
-            cache.put(key, st);
-            return st;
-        }
-        return defaultStationCode(cache);
+        return stations.stationForOrderItem(it, cache);
     }
 
     private String explicitStationFor(Map<String, Object> it, Map<String, String> cache) {
-        if (!PosSql.truthy(it.get("menuItemId"))) {
-            return "";
-        }
-        String key = "mo:" + it.get("menuItemId");
-        String cached = cache.get(key);
-        if (cached != null) {
-            return cached;
-        }
-        String code = jdbc.sql("SELECT \"stationCode\" FROM \"MenuItem\" WHERE id = ? AND \"organizationId\" = ?"
-                        + " AND \"deletedAt\" IS NULL").params(it.get("menuItemId"), org())
-                .query(String.class).optional().orElse(null);
-        String c = code == null ? "" : code;
-        cache.put(key, c);
-        return c;
-    }
-
-    private String defaultStationCode(Map<String, String> cache) {
-        String cached = cache.get("__default__");
-        if (cached != null) {
-            return cached;
-        }
-        String code = jdbc.sql("SELECT code FROM \"KitchenStation\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL"
-                + " AND \"isDefault\" = true LIMIT 1").param(org()).query(String.class).optional().orElse("cafe");
-        cache.put("__default__", code);
-        return code;
+        return stations.explicitStationFor(it, cache);
     }
 
     static String pickPrimaryStation(List<String> stations) {
-        if (stations.isEmpty()) {
-            return "cafe";
-        }
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (String s : stations) {
-            counts.merge(s, 1, Integer::sum);
-        }
-        String best = stations.getFirst();
-        int bestCount = -1;
-        for (Map.Entry<String, Integer> e : counts.entrySet()) {
-            if (e.getValue() > bestCount) {
-                best = e.getKey();
-                bestCount = e.getValue();
-            }
-        }
-        return best;
+        return KitchenStationResolver.pickPrimaryStation(stations);
     }
 
     private Integer prepTimeForItem(Map<String, Object> it, Map<String, Integer> cache) {

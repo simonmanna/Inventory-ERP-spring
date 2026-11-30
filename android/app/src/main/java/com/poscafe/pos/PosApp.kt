@@ -16,6 +16,7 @@ class PosApp : Application(), Configuration.Provider {
     @Inject lateinit var connectivity: ConnectivityMonitor
     @Inject lateinit var queueWatcher: QueueWatcher
     @Inject lateinit var config: com.poscafe.pos.data.DeviceConfig
+    @Inject lateinit var printRelay: com.poscafe.pos.printing.PrintRelay
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -28,5 +29,6 @@ class PosApp : Application(), Configuration.Provider {
         com.poscafe.pos.data.backup.BackupWorker.apply(this, config.autoBackup)
         connectivity.start()
         queueWatcher.start()
+        printRelay.start()
     }
 }
