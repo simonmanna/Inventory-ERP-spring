@@ -43,10 +43,13 @@ public class PosPrintJobService {
     private final TransactionTemplate tx;
     private final AuditService audit;
     private final ObjectProvider<PosReceiptsService> receipts;
+    private final PosRealtime realtime;
     private final ObjectProvider<PosPrintLifecycleService> printLog;
 
     public PosPrintJobService(PosDb db, PlatformTransactionManager txm, AuditService audit,
-            ObjectProvider<PosReceiptsService> receipts, ObjectProvider<PosPrintLifecycleService> printLog) {
+            ObjectProvider<PosReceiptsService> receipts, PosRealtime realtime,
+            ObjectProvider<PosPrintLifecycleService> printLog) {
+        this.realtime = realtime;
         this.jdbc = db.jdbc();
         this.tx = new TransactionTemplate(txm);
         this.audit = audit;
@@ -269,6 +272,14 @@ public class PosPrintJobService {
                 + " \"leaseOwner\" = NULL, \"leaseExpiresAt\" = NULL, \"updatedAt\" = now()"
                 + " WHERE id = ? AND \"leaseOwner\" = ? AND status = 'printing'")
                 .params(message.length() > 500 ? message.substring(0, 500) : message, jobId, owner).update();
+        printSignal(jobId);
+    }
+
+    /** ADR-S097: a job changed in a way people must see (failed, uncertain, retried) — print health refetches. */
+    private void printSignal(String jobId) {
+        jdbc.sql("SELECT \"organizationId\", \"branchId\", status FROM \"PosPrintJob\" WHERE id = ?").param(jobId)
+                .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}).optional()
+                .ifPresent(r -> realtime.signal(r[0], r[1], "print", jobId, Map.of("status", r[2])));
     }
 
     static PosReceiptsService.Target targetFor(String connection) {
@@ -306,6 +317,7 @@ public class PosPrintJobService {
                         + " WHERE \"organizationId\" = ? AND status = 'printing' AND \"leaseExpiresAt\" < now()")
                         .param(orgId).update();
                 if (lost > 0) {
+                    realtime.signal(orgId, null, "print", null, Map.of("status", "uncertain"));
                     log.warn("[print] {} job(s) lost their lease without an ack; marked uncertain (org {})", lost, orgId);
                 }
                 for (String id : jdbc.sql("SELECT id FROM \"PosPrintJob\" WHERE \"organizationId\" = ? AND status ="
@@ -378,6 +390,7 @@ public class PosPrintJobService {
         if (changed == 0) {
             throw ApiException.conflict("This print job is no longer leased to this device");
         }
+        printSignal(jobId);
         return serialize(row(jobId));
     }
 
