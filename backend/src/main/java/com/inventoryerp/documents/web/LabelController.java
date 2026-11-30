@@ -35,7 +35,7 @@ public class LabelController {
     @GetMapping("/sources/{type}")
     @RequirePermissions(Permissions.LABEL__PRINT)
     public List<Map<String, Object>> sources(
-            @PathVariable @OneOf({"product", "stockpile", "ticket"}) String type,
+            @PathVariable @OneOf({"product", "stockpile", "ticket", "lot", "prep"}) String type,
             @RequestParam(required = false) String search) {
         return labels.sources(type, search);
     }

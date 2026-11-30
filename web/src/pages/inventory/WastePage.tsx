@@ -32,6 +32,7 @@ import {
   type StockLevel, fetchAllStockLevels, fmtQty, apiErrorMessage as errMsg,
 } from '@/features/inventory/stock-levels';
 import { tx } from '@/lib/i18n/tx';
+import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { VariantSelect } from '@/features/products/variant-select';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
 
@@ -204,6 +205,13 @@ export function WastePage() {
     }
   };
 
+  /** IIP E4: a scanned product fills the first empty line, or a new one. */
+  const addScanned = (hit: ScannedProduct) => {
+    const open = lines.find((l) => !l.productId);
+    if (open) updateLine(open.key, { productId: hit.productId, variantId: hit.variantId ?? null });
+    else setLines((p) => [...p, { ...blankLine(), productId: hit.productId, variantId: hit.variantId ?? null,
+      isExpiry: formCategory === 'expired' }]);
+  };
   const resetForm = () => { setLines([blankLine()]); setNotes(''); setFormCategory('breakage'); setResponsibleId(''); setApprovedId(''); };
 
   const filled = lines.filter((l) => l.productId);
@@ -575,6 +583,7 @@ export function WastePage() {
                   <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
                 </Button>
               </div>
+              {locationId && <ScanToAdd onProduct={addScanned} />}
               {!locationId ? (
                 <div className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
                   {tx('Select the location the stock is written off from.')}

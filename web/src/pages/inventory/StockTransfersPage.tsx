@@ -31,6 +31,7 @@ import {
 } from '@/features/inventory/transfers-api';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { VariantSelect } from '@/features/products/variant-select';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
 
@@ -153,6 +154,15 @@ export function StockTransfersPage() {
     const p = products.get(productId);
     if (!p) return;
     updateLine(uid, { productId, variantId: null, productName: p.name });
+  };
+
+  /** IIP E4: a scanned product fills the first empty line, or a new one. */
+  const addScanned = (hit: ScannedProduct) => {
+    const patch = { productId: hit.productId, variantId: hit.variantId ?? null,
+      productName: hit.product?.name ?? hit.productId };
+    const open = lines.find((l) => !l.productId);
+    if (open) updateLine(open.uid, patch);
+    else setLines((cur) => [...cur, { ...newLine(), ...patch }]);
   };
 
   const confirmTransfer = () => {
@@ -408,6 +418,7 @@ export function StockTransfersPage() {
                   <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
                 </Button>
               </div>
+              <ScanToAdd onProduct={addScanned} />
               <div className="rounded-md border overflow-x-auto">
                 <table className="w-full min-w-[420px] text-sm">
                   <thead>

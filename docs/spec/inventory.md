@@ -850,6 +850,61 @@ Evidence: [J5.md](../audits/iip-evidence/J5.md). Branch `phase/IIP-j5`.
   for the lot / serial trace reads; `InventoryLedger_organizationId_referenceType_referenceId_idx` is dropped as an
   exact prefix of `InventoryLedger_reference_seq_idx` (V654). Schema-only: no row changes.
 
+### IIP enhancements (not in Nest)
+
+Stage J6 of the inventory integration program (2026-11-30). New features under new routes, no Nest counterpart; nothing
+existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
+
+- **E1 — Lots & Serials.** `GET /inventory/items/{productId}/serials?status=&locationId=` and
+  `GET /inventory/serials/lookup?serial=` (`inventory:read`; location scope applied; `unitCost` null without
+  `inventory_valuation:read`; another organization gets 404 / an empty list). The lookup matches the serial number
+  case-insensitively and returns status, location, lot and the last 10 ledger rows of that unit. Web: a
+  "Lots & Serials" tab on the item page and `/inventory/serial-lookup`. Inventory route matrix 153 → 155.
+- **E2 — expiring-lot alert.** New alert type `expiring_lot` (daily, weekly repeat, bell + e-mail) fed by
+  `ExpiringLotAlertSource`: active lots with stock whose expiry falls within the lead days, or has passed (critical).
+  Lead days = the alert rule's threshold when the organization sets one, else the new organization setting
+  `inventory.expiryAlertDays` (default 30). One alert per lot and state (expiring / expired) per period (the alert
+  engine's dedupe). Recipients default to holders of `inventory_doc:approve` (new per-type default in `AlertTypes`;
+  every other type keeps `alerts:read`); the rule can name another permission. No new route. Alert catalog 11 → 12.
+- **E3 — product-master import** (core module, `ProductImportService`, migration V753 `ProductImportRun`). Routes under
+  `/products/import`: `POST preview`, `POST read-xlsx` (multipart `file`, first sheet → table of strings) and
+  `POST apply` (`product:create`; `apply` needs an Idempotency-Key, `approve: true` and the `previewToken`, answers
+  200), `GET runs` (`product:read`). Built like the opening-stock import: the preview token hashes the resolved rows and
+  each existing product's `updatedAt`; a changed input is 409 "Preview is stale — preview and import again"; the same
+  rows again are 409 "This file was already imported (run PIM-…)". A new code creates a product through
+  `ProductService.create`; an existing code updates master data only (name, SKU, barcode, description, category, sales
+  price, min / reorder quantity, active, can be sold) through `ProductService.update` and needs `product:update` too
+  (403 otherwise). Type, unit, costing method, cost price and tracking flags cannot change by import (row error). The
+  whole file applies in one transaction under a per-organization advisory lock (all or nothing); at most 5,000 rows.
+  Web: `/products/import` (button "Import" on the products list), CSV or .xlsx.
+- **E4 — barcode scan on stock forms** (web only, no new route). `components/scan/scan-box.tsx`: the warehouse
+  tablet's scan box (keyboard wedge + camera via `BarcodeDetector` where it exists), now shared, plus `ScanToAdd`, which
+  resolves a code with the existing `GET /products/resolve-barcode` (`product:read`). On the adjustment, waste and
+  transfer forms a scan fills the first empty line (or adds one); on a count a scan adds 1 (or the pack quantity) to
+  the matching line, and narrows the sheet when the product is counted per lot.
+- **E5 — count sheet and CSV exports** (web only, no new route). `/inventory/count/{id}/sheet`: a printable count sheet
+  (product, code, lot / serial, unit, blank "counted" column; no system quantity is printed so the count stays blind).
+  CSV export on Stock Levels, Stock Ledger and a count (`features/inventory/stock-export.ts`, button
+  `ExportCsvButton`); each export reads the existing list route with the current filters, so location scope and cost
+  hiding apply exactly as on screen.
+- **E6 — lot and prep labels.** `POST /labels/render` and `GET /labels/sources/{type}` accept two new types:
+  `lot` (an `InventoryBatch`: product name, "Lot X", "EXP yyyy-MM-dd" in the business time zone, Code 128 of the lot
+  number) and `prep` (a product: "Prep <date>" and "USE BY <date>"; `prepDate` defaults to today, `useBy` or
+  `useByDays` 0–3650 is required — 400 "useBy or useByDays is required for prep labels", 400 "useBy must not be
+  before prepDate"). PDF and ZPL. Same permission (`label:print`), same tenancy (another organization's lot is 404).
+- **E7 — serial capture on purchase receipts** (procurement; deviation recorded in `procurement.md` → Deviations,
+  migration V754). PO receive and goods-receipt lines accept `serialNumbers`; the engine's existing receive rules apply
+  ("Serial policy is \"required\": … needs exactly N serial number(s) (base units), got M"), so
+  `inventory.serialPolicy=required` now works end to end on purchases. Web: a "Serial numbers" box per product line on
+  the goods-receipt screen (new line, comma or semicolon between serials).
+- **E8 — scheduled ABC refresh and cycle-count-due alert** (opt-in, both off by default). Organization settings
+  `inventory.abcAutoRefresh` and `inventory.cycleCountDueAlerts` (bool, default false). `AbcRefreshJob` (02:45 UTC,
+  ShedLock `inventory-abc-refresh`, `app.jobs.enabled`) runs `WarehouseAbcService.classify` for each location of an
+  organization that has ABC classes, when that organization switched the refresh on; a location that refuses (for
+  example warehouse management off) is skipped. New alert type `cycle_count_due` (daily, weekly repeat, bell + e-mail,
+  recipients default to `inventory_count:submit` holders): one alert per location with products due and not in an
+  open cycle count, only while `inventory.cycleCountDueAlerts` is on. No new route. Alert catalog 12 → 13.
+
 ## Status
 
 P3a: 69/69 routes. Tests: `InventoryIT` (locations, items, ledger, document flows incl. approve + reverse, transit,

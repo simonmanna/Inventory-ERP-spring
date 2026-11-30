@@ -2135,6 +2135,15 @@ Not verified yet: the tours driven by hand in a browser.
   (`inventory_valuation:post`, Idempotency-Key), `GET …/runs`, `…/runs/{id}`, `…/runs/{id}/batches/{batchId}`,
   `…/runs/{id}/reconciliation` (`inventory_valuation:read`); web `/inventory/opening-stock` — `OpeningStockImportIT`,
   [evidence](audits/ipr-evidence/4-opening-stock.md)
+- [x] IIP J6 E1 (2026-11-30, not in Nest): `GET /api/v1/inventory/items/{productId}/serials`,
+  `GET /api/v1/inventory/serials/lookup` (`inventory:read`); web Lots & Serials tab + `/inventory/serial-lookup` —
+  `SerialTraceIT`, [evidence](audits/iip-evidence/J6.md)
+- [x] IIP J6 E3 (2026-11-30, not in Nest, V753): `POST /api/v1/products/import/preview`, `…/read-xlsx`, `…/apply`
+  (`product:create`; updates also `product:update`; Idempotency-Key required), `GET /api/v1/products/import/runs`
+  (`product:read`); web `/products/import` — `ProductImportIT`, [evidence](audits/iip-evidence/J6.md)
+- [x] IIP J6 E7 (2026-11-30, deviation, V754): optional `serialNumbers` on `POST /api/v1/procurement/purchase-orders/{id}/receive`
+  and goods-receipt lines, passed to the stock engine at post; web serial box on the goods-receipt screen —
+  `GrnSerialCaptureIT`, [evidence](audits/iip-evidence/J6.md)
 
 ## Inventory hardening R1 (corruption blockers, gate G1; owner-approved 2026-11-23)
 

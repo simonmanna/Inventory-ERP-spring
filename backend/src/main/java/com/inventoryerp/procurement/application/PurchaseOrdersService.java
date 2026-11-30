@@ -88,11 +88,23 @@ public class PurchaseOrdersService {
     /** {@code ReceiveLineDto}. */
     public record ReceiveLineInput(String purchaseOrderLineId, String productId, String description,
             BigDecimal quantity, BigDecimal unitCost, String batchNumber, String expiryDate, String notes,
-            String variantId) {
+            String variantId, List<String> serialNumbers) {
 
         public ReceiveLineInput(String purchaseOrderLineId, String productId, String description, BigDecimal quantity,
                 BigDecimal unitCost, String batchNumber, String expiryDate, String notes) {
-            this(purchaseOrderLineId, productId, description, quantity, unitCost, batchNumber, expiryDate, notes, null);
+            this(purchaseOrderLineId, productId, description, quantity, unitCost, batchNumber, expiryDate, notes, null,
+                    null);
+        }
+
+        public ReceiveLineInput(String purchaseOrderLineId, String productId, String description, BigDecimal quantity,
+                BigDecimal unitCost, String batchNumber, String expiryDate, String notes, String variantId) {
+            this(purchaseOrderLineId, productId, description, quantity, unitCost, batchNumber, expiryDate, notes,
+                    variantId, null);
+        }
+
+        /** IIP E7: the line's serial numbers (empty when none were captured). */
+        public List<String> serials() {
+            return serialNumbers == null ? List.of() : serialNumbers;
         }
     }
 
@@ -734,6 +746,7 @@ public class PurchaseOrdersService {
                             rln.description(), rln.quantity(), r.unitCost() != null ? r.unitCost() : BigDecimal.ZERO,
                             rln.batchNumber(), SqlRows.ts(ProcurementSql.date(rln.expiryDate())), rln.notes(), ++idx,
                             r.unit().uomId(), r.unit().factor(), r.variantId())));
+            GrnSerials.store(jdbc, (String) lines.getLast().get("id"), orgId, rln.serials()); // IIP E7
         }
         grn.put("lines", lines);
         return grn;
@@ -811,6 +824,9 @@ public class PurchaseOrdersService {
         }
         if (dto.lines() == null || dto.lines().isEmpty()) {
             throw ApiException.badRequest("At least one line required");
+        }
+        for (ReceiveLineInput l : dto.lines()) {
+            GrnSerials.check(l.serials(), l.description()); // IIP E7
         }
         if (!exists("SELECT count(*) FROM \"InventoryLocation\" WHERE id = ? AND \"organizationId\" = ?",
                 dto.warehouseId(), orgId)) {
@@ -960,6 +976,9 @@ public class PurchaseOrdersService {
                         .expiry(rln.expiryDate())
                         .reference("GRN " + receiptNumber)
                         .sourceLine((String) grnLines.get(lineIdx).get("id")); // IPR 1d: the receipt line
+                if (!rln.serials().isEmpty()) {
+                    move.serials(rln.serials()); // IIP E7
+                }
                 Received received = stock.receiveForDocument(move, GlReceiptContext.grni("goods_receipt", grnId, date));
                 BigDecimal lineNet = Money.dec(received.actualValue());
                 Map<String, Object> poLine = r.resolvedLineId() == null ? null : poLines.get(r.resolvedLineId());

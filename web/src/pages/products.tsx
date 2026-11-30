@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Edit, Eye, Package, Plus, Trash2, Loader2 } from 'lucide-react';
+import { Edit, Eye, Package, Plus, Trash2, Loader2, Upload } from 'lucide-react';
 import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -322,6 +322,11 @@ export function ProductsPage() {
                     total={meta?.total}
                     fetchAll={fetchAll}
                   />
+                  {canCreateProduct && (
+                    <Button size="sm" variant="outline" onClick={() => navigate('/products/import')}>
+                      <Upload className="mr-1 h-4 w-4" /> {tx('Import')}
+                    </Button>
+                  )}
                   {canCreateProduct && (
                     <Button size="sm" onClick={() => navigate('/products/new')}>
                       <Plus className="mr-1 h-4 w-4" /> {tx('New Product')}

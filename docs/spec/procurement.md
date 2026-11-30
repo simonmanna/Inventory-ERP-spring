@@ -166,6 +166,7 @@ Post-parity fixes (ADR-PROCUREMENT-001 wave 1, `fix(procurement)!`, 2026-10-30; 
 | P1-7 | vendor bill priced above a vouchered receipt | difference silently dropped (AP at receipt value) | Dr PPV / Cr AP for the difference; bill residual carries it; receipt lines locked `FOR UPDATE` while matching |
 | I5 S-3 | landed cost / voucher post and reversal on lots, serials and averages | re-costs lots and serials without the stock engine's quant lock (a concurrent issue could read the old cost) | takes the engine's quant locks first and writes layer costs through the inventory API `LayerCostWriter` (module boundary); no route change |
 | P1-12 | receiving a service / non-tracked product | put into stock and vouchered — and the bill expensed it again (AP twice) | not stocked, not vouchered; billed as an expense |
+| IIP E7 | serial numbers on purchase receipts | `ReceiveLineDto` has no serials: a product under `inventory.serialPolicy=required` could not be received by PO or goods receipt | optional `serialNumbers` (array of non-blank strings, ≤ 10,000, no repeats) on `POST /purchase-orders/:id/receive` lines and on goods-receipt lines (draft, ad-hoc); stored on `GoodsReceiptLine."serialNumbers"` (jsonb, V754) and handed to the stock engine at post, which enforces the policy and one serial per base unit; goods-receipt lines carry the extra `serialNumbers` field in responses. Omitted = Nest behaviour |
 
 Same as Nest, kept on purpose:
 

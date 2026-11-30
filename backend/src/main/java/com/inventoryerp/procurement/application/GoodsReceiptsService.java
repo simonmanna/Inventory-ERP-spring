@@ -287,6 +287,8 @@ public class GoodsReceiptsService {
                                         : null,
                                 stringOrNull(ln.get("notes")), ++idx, unit.uomId(), unit.factor(),
                                 variant == null ? null : variant.id())));
+                GrnSerials.store(jdbc, (String) created.getLast().get("id"), orgId,
+                        GrnSerials.fromInput(ln.get("serialNumbers"), ln.get("description")));
             }
             row.put("lines", created);
             if (qcGate != null) {
@@ -385,6 +387,9 @@ public class GoodsReceiptsService {
             throw ApiException.badRequest("Receipt line \"" + description + "\": quantity must be a number greater"
                     + " than zero");
         }
+        // IIP E7: optional serial numbers per line (well-formed and distinct; the engine checks them against the
+        // quantity and the serial policy when the receipt posts).
+        GrnSerials.fromInput(ln.get("serialNumbers"), description);
         if (ln.get("unitCost") != null) {
             BigDecimal unitCost = number(ln.get("unitCost"));
             if (unitCost == null || unitCost.signum() < 0) {
@@ -596,6 +601,10 @@ public class GoodsReceiptsService {
                         .expiry(ln.get("expiryDate") == null ? null : ln.get("expiryDate").toString())
                         .reference("GRN " + grn.get("receiptNumber")).effectiveAt(effectiveAt)
                         .sourceLine((String) ln.get("id")); // IPR 1d: the receipt line on its ledger row
+                List<String> serials = GrnSerials.of(jdbc, (String) ln.get("id"), orgId); // IIP E7
+                if (!serials.isEmpty()) {
+                    move.serials(serials);
+                }
                 Received received = stock.receiveForDocument(move, GlReceiptContext.grni("goods_receipt", id, date));
                 BigDecimal lineNet = Money.dec(received.actualValue());
                 receiptNet = receiptNet.add(lineNet);

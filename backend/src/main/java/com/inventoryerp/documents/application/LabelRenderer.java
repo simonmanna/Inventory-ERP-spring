@@ -32,8 +32,16 @@ public final class LabelRenderer {
     private static final float MARGIN = 12f;
     private static final int MAX_TEXT = 40;
 
-    /** One label: the text lines and the value in the barcode. */
-    public record Label(String title, String subtitle, String code) {}
+    /**
+     * One label: the text lines and the value in the barcode. {@code note} (IIP E6, may be null) is a third, bold line
+     * such as "USE BY 2026-12-02".
+     */
+    public record Label(String title, String subtitle, String code, String note) {
+
+        public Label(String title, String subtitle, String code) {
+            this(title, subtitle, code, null);
+        }
+    }
 
     private LabelRenderer() {}
 
@@ -71,6 +79,11 @@ public final class LabelRenderer {
         cb.showTextAligned(PdfContentByte.ALIGN_LEFT, fit(label.title(), textWidth), MARGIN, HEIGHT - 26, 0);
         cb.setFontAndSize(font, 9);
         cb.showTextAligned(PdfContentByte.ALIGN_LEFT, fit(label.subtitle(), textWidth), MARGIN, HEIGHT - 42, 0);
+        boolean note = label.note() != null && !label.note().isBlank();
+        if (note) {
+            cb.setFontAndSize(font, 12);
+            cb.showTextAligned(PdfContentByte.ALIGN_LEFT, fit(label.note(), textWidth), MARGIN, HEIGHT - 60, 0);
+        }
         cb.endText();
         cb.setRGBColorFill(0, 0, 0);
         if (qr) {
@@ -84,7 +97,8 @@ public final class LabelRenderer {
         } else {
             BitMatrix m = code128Matrix(label.code());
             float barWidth = (WIDTH - 2 * MARGIN) / m.getWidth();
-            modules(cb, m, MARGIN, HEIGHT - 56, barWidth, 80f / m.getHeight());
+            // With a note line the bars start lower and are shorter.
+            modules(cb, m, MARGIN, note ? HEIGHT - 68 : HEIGHT - 56, barWidth, (note ? 64f : 80f) / m.getHeight());
             cb.beginText();
             cb.setFontAndSize(font, 10);
             cb.showTextAligned(PdfContentByte.ALIGN_CENTER, fit(ascii(label.code()), MAX_TEXT), WIDTH / 2, MARGIN, 0);
@@ -125,6 +139,9 @@ public final class LabelRenderer {
             out.append("^XA^CI28^PW812^LL480\n");
             out.append("^FO30,30^A0N,40,40^FD").append(zplField(fit(label.title(), MAX_TEXT))).append("^FS\n");
             out.append("^FO30,85^A0N,26,26^FD").append(zplField(fit(label.subtitle(), MAX_TEXT))).append("^FS\n");
+            if (label.note() != null && !label.note().isBlank()) {
+                out.append("^FO30,120^A0N,32,32^FD").append(zplField(fit(label.note(), MAX_TEXT))).append("^FS\n");
+            }
             if (QR.equals(symbology)) {
                 out.append("^FO520,130^BQN,2,7^FDMA,").append(code).append("^FS\n");
                 out.append("^FO30,420^A0N,26,26^FD").append(code).append("^FS\n");
