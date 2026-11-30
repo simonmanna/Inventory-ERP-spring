@@ -185,8 +185,11 @@ public class PosLoyaltyService {
             lockCustomer("credit", partnerId);
             jdbc.sql("SELECT id FROM \"StoreCredit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
                     .params(orgId, partnerId).query().listOfRows();
-            Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?"
-                    + " AND \"isActive\" = true", orgId, partnerId);
+            // W8 (approved deviation): StoreCredit is unique per customer, so a credit spent to zero (inactive) is
+            // reactivated on the same row, ledger history kept, instead of a second row that hit the unique key (409).
+            Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?",
+                    orgId, partnerId);
+            boolean reactivate = row != null && !Boolean.TRUE.equals(row.get("isActive"));
             if (row == null) {
                 row = db.insert(StoreCredit.class, Obj.of("organizationId", orgId, "partnerId", partnerId, "source", source,
                         "notes", notes));
@@ -221,6 +224,11 @@ public class PosLoyaltyService {
                             new PostingRequest.Line(liability, null, amt, null, "Store credit issued", null, null, null))));
             double newBalance = num(row.get("balance")) + amount;
             Map<String, Object> data = Obj.of("balance", PosSql.decOf(newBalance));
+            if (reactivate) {
+                // a new issue carries no expiry (as on a new row); the spent credit's old expiry does not apply to it
+                data.put("isActive", true);
+                data.put("expiresAt", null);
+            }
             if (notes != null && !notes.isEmpty()) {
                 data.put("notes", notes);
             }
@@ -273,6 +281,14 @@ public class PosLoyaltyService {
             if (existing != null) {
                 return existing;
             }
+            Map<String, Object> closed = closedTab(partnerId);
+            if (closed != null) {
+                Map<String, Object> data = Obj.of("cashSessionId", cashSessionId);
+                if (creditLimit != null) {
+                    data.put("creditLimit", PosSql.dec(creditLimit));
+                }
+                return reopen(closed, data);
+            }
             return db.insert(CustomerTab.class, Obj.of("organizationId", org(), "partnerId", partnerId,
                     "creditLimit", creditLimit == null ? 0 : PosSql.dec(creditLimit), "cashSessionId", cashSessionId,
                     "openedAt", PosDb.raw(NOW)));
@@ -287,7 +303,10 @@ public class PosLoyaltyService {
         return tx.execute(st -> {
             lockCustomer("tab", partnerId);
             Map<String, Object> tab = getTab(partnerId);
-            if (tab == null) {
+            Map<String, Object> closed = tab == null ? closedTab(partnerId) : null;
+            if (closed != null) {
+                tab = reopen(closed, Obj.of());
+            } else if (tab == null) {
                 tab = db.insert(CustomerTab.class, Obj.of("organizationId", orgId, "partnerId", partnerId,
                         "openedAt", PosDb.raw(NOW)));
             }
@@ -325,6 +344,24 @@ public class PosLoyaltyService {
             }
             return Obj.of("balance", PosSql.js(newBalance));
         });
+    }
+
+    /** The customer's closed tab row (CustomerTab is unique per customer, so at most one). */
+    private Map<String, Object> closedTab(String partnerId) {
+        return db.first(CustomerTab.class, "\"organizationId\" = ? AND \"partnerId\" = ? AND \"isOpen\" = false",
+                org(), partnerId);
+    }
+
+    /**
+     * W8 (approved deviation): reopen a tab settled to zero on its own row (the unique key allows one per customer),
+     * keeping its credit limit unless {@code data} sets one, its balance and its ledger history. Call under the tab
+     * lock.
+     */
+    private Map<String, Object> reopen(Map<String, Object> closed, Map<String, Object> data) {
+        data.put("isOpen", true);
+        data.put("closedAt", null);
+        data.put("openedAt", PosDb.raw(NOW));
+        return db.update(CustomerTab.class, data, "id = ?", closed.get("id"));
     }
 
     /**

@@ -110,8 +110,10 @@ Every item must be ticked, or explicitly waived by the owner in writing.
   - the owner accepts the gap and the supervisor recovery steps are rehearsed in the offline drill.
 - [ ] Service-charge tax treatment confirmed by the owner (only if service charge is enabled; not built yet).
 - [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).
-- [ ] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
-- [ ] Known bug accepted or fixed: a customer tab settled to 0 cannot be opened or charged again (409).
+- [x] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
+  **Fixed in W8** (`PosLoyaltyReopenIT`).
+- [x] Known bug accepted or fixed: a customer tab settled to 0 cannot be opened or charged again (409).
+  **Fixed in W8** (`PosLoyaltyReopenIT`).
 - [ ] Database backup taken and rollback build ready (§0).
 
 **Not in this pilot:**
