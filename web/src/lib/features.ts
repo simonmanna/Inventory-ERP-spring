@@ -1,4 +1,5 @@
 import { tx } from '@/lib/i18n/tx';
+import { terminalShell } from '@/features/pos/capabilities';
 /**
  * Developer-configurable module features.
  *
@@ -83,12 +84,13 @@ export const serverModuleAvailable = (catalog: CatalogModule[] | undefined | nul
 const SECTION_POS_MODES: Record<string, string[]> = {};
 
 /**
- * Does the POS mode allow a nav entry limited to `modes`? Menus and tables belong
- * to the cafe/restaurant flow; retail and rental terminals never use them. An
- * unknown mode (settings still loading or unreadable) hides nothing.
+ * Does the POS mode allow a nav entry limited to `modes`? `modes` names terminal shells
+ * (`cafe` = every food-service mode: cafe, restaurant, takeaway, bar — ADR-S098), so menus
+ * and tables show in all of them and never in retail or rental. An unknown mode (settings
+ * still loading or unreadable) hides nothing.
  */
 export const posModeAllows = (modes: string[] | undefined, posMode?: string): boolean =>
-  !modes || !posMode || modes.includes(posMode);
+  !modes || !posMode || modes.includes(terminalShell(posMode));
 
 /** A feature is on unless it has been explicitly switched off. */
 export const featureEnabled = (

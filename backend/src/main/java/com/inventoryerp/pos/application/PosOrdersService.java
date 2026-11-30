@@ -418,7 +418,7 @@ public class PosOrdersService {
     /**
      * Best-effort auto-send of lines pinned to a prep station. ADR-S098: skipped when the capability
      * {@code autoFireOnSave} is off (restaurant default — the waiter sends each course); with {@code courses} on, only
-     * the first course and lines without a course go automatically.
+     * the order's first (lowest) course and lines without a course go automatically.
      */
     public Map<String, Object> autoSendRoutedLines(String orderId) {
         try {
@@ -426,7 +426,11 @@ public class PosOrdersService {
             if (!Boolean.TRUE.equals(caps.get("autoFireOnSave"))) {
                 return null;
             }
-            return fireKitchen(orderId, null, true, Boolean.TRUE.equals(caps.get("courses")) ? 1.0 : null);
+            // #111: the order's first course is its lowest course number (an order may start at course 2).
+            Double first = Boolean.TRUE.equals(caps.get("courses")) ? jdbc.sql("SELECT min(course)::float8 FROM"
+                    + " \"OrderItem\" WHERE \"orderId\" = ? AND \"organizationId\" = ? AND quantity > 0").params(orderId, org())
+                    .query(Double.class).optional().orElse(null) : null;
+            return fireKitchen(orderId, null, true, first);
         } catch (RuntimeException e) {
             log.warn("auto-send to KDS failed for order {}: {}", orderId, e.getMessage());
             return null;
@@ -725,6 +729,12 @@ public class PosOrdersService {
 
     /** As above; {@code maxCourse} (auto-send with courses) holds back lines of a later course. */
     public Map<String, Object> fireKitchen(String orderId, Double course, boolean onlyRouted, Double maxCourse) {
+        return fireKitchen(orderId, course, onlyRouted, maxCourse, false);
+    }
+
+    /** As above; {@code uncoursedOnly} (#111 "Send items") sends only lines without a course. */
+    public Map<String, Object> fireKitchen(String orderId, Double course, boolean onlyRouted, Double maxCourse,
+            boolean uncoursedOnly) {
         String orgId = org();
         Map<String, Object> order = db.first(Order.class, "id = ? AND \"organizationId\" = ?", orderId, orgId);
         if (order == null) {
@@ -753,6 +763,9 @@ public class PosOrdersService {
                     continue;
                 }
                 if (maxCourse != null && it.get("course") != null && num(it.get("course")) > maxCourse) {
+                    continue;
+                }
+                if (uncoursedOnly && it.get("course") != null) {
                     continue;
                 }
                 if (onlyRouted && explicitStationFor(it, stationCache).isEmpty()) {
