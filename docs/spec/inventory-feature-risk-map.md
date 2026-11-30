@@ -76,26 +76,26 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 
 | P2 | Finding (short) | Promoted when | Status | Evidence |
 |---|---|---|---|---|
-| X-3 | Manual moves out of QC quarantine or rental locations | `qc_checks` or `quality_lots` or `rental` | open | |
+| X-3 | Manual moves out of QC quarantine or rental locations | `qc_checks` or `quality_lots` or `rental` | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
 | X-4 | Offline sales against negative-stock refusal | `offline_devices` + `negative_stock_blocked` | open | |
-| X-6 | POS refund restock not linked to its issue | `pos_refunds` | open | |
+| X-6 | Online POS refund with restock while the sale's stock job is pending or abandoned | `pos_refunds` | open | |
 | X-7 | Rental serial units | `rental_serial_units` | open | |
-| X-8 | POS order stock paths | `pos_orders` | open | |
+| X-8 | POS order stock paths | `pos_orders` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
 | X-9 | Manufacturing simple orders | `manufacturing_orders` | open | |
 | X-10 | POS kitchen voids | `pos_kitchen_voids` | open | |
 | X-11 | Repair parts | `repair` | open | |
 | F4 | Sales returns of variant products | `sales_returns` + `variants` | open | |
 | F5 | Sales-order reservations | `sales_order_reservations` | open | |
-| F6 | Vendor bills with automatic receipt | `vendor_bill_auto_receive` | open | |
+| F6 | Vendor bills with automatic receipt | `vendor_bill_auto_receive` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
 | F7 | Debit notes across warehouses | `debit_notes` + `multi_warehouse` | open | |
 | F8 | Serial products received through procurement | `serial_products` + `procurement_receipts` | open | |
 | F9 | Branches with two or more warehouses | `multi_warehouse_branches` | open | |
 | F10 | Branch-restricted users and sales returns | `branch_restricted_users` + `sales_returns` | open | |
-| F11 | Vendor bills | `vendor_bills` | open | |
+| F11 | Vendor bills | `vendor_bills` | fixed | `docs/audits/ipr-evidence/12-residuals.md` |
 | C-4 | Negative stock refused | `negative_stock_blocked` | open | |
 | C-6 | FIFO products and revaluations | `fifo_products` + `revaluations` | open | |
-| C-8 | Tracking changes on stocked products | `serial_products` or `lot_expiry_products` (conservative: no audit trail of tracking changes is queried) | open | |
-| C-9 | Serial products | `serial_products` | open | |
+| C-8 | Tracking changes on stocked products | `serial_products` or `lot_expiry_products` (conservative: no audit trail of tracking changes is queried) | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
+| C-9 | Serial products | `serial_products` | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
 | S6 | Lot products and adjustments | `lot_products` + `adjustments` | open | |
 | S8 | Stock-outs | `stock_outs` | open | |
 | S10 | Count sessions | `count_sessions` | open | |
@@ -103,7 +103,7 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | S12 | Count sessions | `count_sessions` | open | |
 | S13 | Any inventory use | `inventory_in_use` | open | |
 | S14 | Reservations | `reservations` | fixed | `docs/audits/ipr-evidence/3-security-controls.md` |
-| GL-7 | AVCO with returns to supplier, claims or stage postings | `avco_products` + `rtv_claims_stage` | open | |
+| GL-7 | AVCO with returns to supplier, claims or stage postings | `avco_products` + `rtv_claims_stage` | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
 | GL-9 | Revaluations | `revaluations` | open | |
 | S-6 | Any inventory use | `inventory_in_use` | fixed | `docs/audits/ipr-evidence/4-golive-p2.md` |
 | S-8 | CSV exports | `csv_exports` | fixed | `docs/audits/ipr-evidence/3-security-controls.md` |
@@ -127,7 +127,10 @@ independent review reopens goes back to `open` here.
   `InventoryFeatureRiskMapDocTest` (plain JUnit, seconds) fails when the doc and the code disagree or the evidence
   file is missing.
 - **Integrator, after merging the other streams:** tick each P2 whose evidence file is merged (the stream evidence files
-  are under `docs/audits/ipr-evidence/`). Candidates by stream: X-3, C-8 (engine stream E2); X-8, F11 (wave 3); X-7,
-  X-10, F4–F10, C-6, C-9, S6, S8, S10–S12, GL-9, S-9, S-10 per their streams' evidence.
+  are under `docs/audits/ipr-evidence/`). Ticked in IIP J5 (2026-11-30, fix commits verified on `main`): X-3, C-8,
+  C-9, GL-7 (`1cd-serial-restock.md`), X-8, F6 (`w3-engine-closeout.md`; F6's vendor-bill cancel caller closed there),
+  F11 (`12-residuals.md`). X-6 now names what is still open (the online refund against a pending or abandoned sale
+  job); the original "refund restock not linked" defect was fixed in IPR. Still candidates: X-7, X-10, F4, F5, F7–F10,
+  C-6, S6, S8, S10–S12, GL-9, S-9, S-10 per their streams' evidence.
 - A new feature needs a definition in `InventoryFeatureUsageService` (bounded count over indexed columns) and a row in
   the features table. `InventoryIntegrityP0IT.staticMaps` fails when a P2 names a feature that does not exist.
