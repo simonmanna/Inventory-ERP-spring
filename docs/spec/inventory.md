@@ -803,6 +803,17 @@ existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
   `inventory.expiryAlertDays` (default 30). One alert per lot and state (expiring / expired) per period (the alert
   engine's dedupe). Recipients default to holders of `inventory_doc:approve` (new per-type default in `AlertTypes`;
   every other type keeps `alerts:read`); the rule can name another permission. No new route. Alert catalog 11 → 12.
+- **E3 — product-master import** (core module, `ProductImportService`, migration V753 `ProductImportRun`). Routes under
+  `/products/import`: `POST preview`, `POST read-xlsx` (multipart `file`, first sheet → table of strings) and
+  `POST apply` (`product:create`; `apply` needs an Idempotency-Key, `approve: true` and the `previewToken`, answers
+  200), `GET runs` (`product:read`). Built like the opening-stock import: the preview token hashes the resolved rows and
+  each existing product's `updatedAt`; a changed input is 409 "Preview is stale — preview and import again"; the same
+  rows again are 409 "This file was already imported (run PIM-…)". A new code creates a product through
+  `ProductService.create`; an existing code updates master data only (name, SKU, barcode, description, category, sales
+  price, min / reorder quantity, active, can be sold) through `ProductService.update` and needs `product:update` too
+  (403 otherwise). Type, unit, costing method, cost price and tracking flags cannot change by import (row error). The
+  whole file applies in one transaction under a per-organization advisory lock (all or nothing); at most 5,000 rows.
+  Web: `/products/import` (button "Import" on the products list), CSV or .xlsx.
 
 ## Status
 

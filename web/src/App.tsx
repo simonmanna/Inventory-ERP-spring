@@ -208,6 +208,7 @@ const SupplierPerformancePage = lazy(() => import('@/pages/procurement/supplier-
 const InventoryItemsPage = lazy(() => import('@/pages/inventory/InventoryItemsPage').then((m) => ({ default: m.InventoryItemsPage })));
 const InventoryDetailPage = lazy(() => import('@/pages/inventory/InventoryDetailPage'));
 const SerialLookupPage = lazy(() => import('@/pages/inventory/SerialLookupPage'));
+const ProductImportPage = lazy(() => import('@/pages/products/ProductImportPage'));
 const StockAdjustmentsPage = lazy(() => import('@/pages/inventory/StockAdjustmentsPage').then((m) => ({ default: m.StockAdjustmentsPage })));
 const WastePage = lazy(() => import('@/pages/inventory/WastePage').then((m) => ({ default: m.WastePage })));
 const StockTransfersPage = lazy(() => import('@/pages/inventory/StockTransfersPage').then((m) => ({ default: m.StockTransfersPage })));
@@ -377,6 +378,7 @@ export function App() {
             <Route path="/suppliers/:partnerId/ledger" element={<SupplierLedgerPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/products/new" element={<ProductEditPage />} />
+            <Route path="/products/import" element={<RequirePermission permission={PERMISSIONS.product.create}><ProductImportPage /></RequirePermission>} />
             <Route path="/products/specifications" element={<ProductSpecsPage />} />
             <Route path="/products/:id/edit" element={<ProductEditPage />} />
             <Route path="/uom" element={<UomPage />} />
