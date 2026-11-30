@@ -122,6 +122,19 @@ POS restaurant readiness W7 (PR #114, **approved by the owner 2026-11-30**):
   lock (lost updates, double redemption). Each points, credit and tab write now takes a transaction-scoped
   per-customer lock; points ledger rows are stamped strictly after the customer's newest row. Routes, messages and
   single-call results are unchanged; only concurrent calls for one customer now run one after the other.
+- **Store credit and customer tabs are reused / reactivated instead of a second row** (W8, branch
+  `phase/R-pos-w8-credit-tab`, approved by the owner 2026-11-30). `StoreCredit` and `CustomerTab` are unique per
+  `(organizationId, partnerId)`; Nest inserts a second row once the first is spent / settled to 0 and gets 409. Under
+  the W7 customer lock:
+  - `issueCredit` finds the customer's row whatever `isActive` is; an inactive row is reactivated (`isActive = true`),
+    its ledger history kept and the issue added to its balance. Its old `expiresAt` is cleared, because a new issue
+    carries no expiry (as on a new row). An active row's expiry is not touched.
+  - A refund to store credit (`PaymentService`, outbound `store_credit`) that leaves an inactive row with a positive
+    balance reactivates it and clears its old expiry the same way. Inbound use is unchanged.
+  - `tab/open` and `tab/charge` with no open tab reopen the customer's closed tab (`isOpen = true`, `closedAt = null`,
+    `openedAt = now`), keeping its balance, ledger and credit limit (`tab/open` replaces the limit only when the request
+    sends one, and sets `cashSessionId` from the request).
+  - Routes, response shapes and messages are unchanged.
 
 IPR Phase 2, stream C (branch `fix/ipr-2`, **pending owner sign-off**):
 
@@ -480,8 +493,8 @@ Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
   - a partial void followed by a whole void, and a partial void followed by an order cancel;
   - waste and restock refunds;
   - stock posting timed at invoice and at payment.
-- **Known limitation found in review, not changed in W1: store credit cannot be reissued after its balance reaches
-  0.**
+- **Known limitation found in review, not changed in W1 — FIXED in W8 (see Deviations): store credit cannot be
+  reissued after its balance reaches 0.**
   - When a customer's credit is spent to 0, `StoreCredit.isActive` becomes false.
   - `issueCredit` looks only for an active row. It then tries to insert a second row and hits the unique key
     `StoreCredit (organizationId, partnerId)`, so the customer gets 409 "conflicts with one that was just
@@ -757,16 +770,19 @@ No migration. W7 builds only what needs no owner decision.
         with HALF_UP.
      4. Keep the response JSON identical (`PosSql.js`).
    - Existing rows are not rewritten. A mismatch found in step 1 goes to the owner.
-5. **Pre-existing bug found (Nest has it too, not fixed).** When a customer's store credit is spent to 0, the row
-   becomes `isActive = false`. A later `issueCredit` looks only for an active row, tries to insert a second row, and
-   hits the unique key, so the customer gets 409. Fixing it (reactivate the row) is a deviation, approved by the owner
-   on 2026-11-30; the fix is not built yet (its own PR).
-6. **Pre-existing bug found in the #114 review (Nest has it too, not fixed): a settled tab cannot be reopened.**
+5. **Pre-existing bug found (Nest has it too) — FIXED in W8.** When a customer's store credit is spent to 0, the row
+   becomes `isActive = false`. A later `issueCredit` looked only for an active row, tried to insert a second row, and
+   hit the unique key, so the customer got 409; a refund to store credit topped up the inactive row, which stayed
+   unusable. W8 (branch `phase/R-pos-w8-credit-tab`, deviation approved by the owner 2026-11-30) reactivates the row on
+   issue and on a refund that leaves a positive balance (see Deviations). Tests: `PosLoyaltyReopenIT` "store credit
+   spent to zero is reissued on the same row and is usable again", "a refund to store credit after the balance reached
+   zero leaves the credit usable", and "parallel re-issue and re-open for one customer" (red before, green after).
+6. **Pre-existing bug found in the #114 review (Nest has it too) — FIXED in W8: a settled tab can be reopened.**
    `settleTab` closes the tab (`isOpen = false`) when it is paid to 0, but `CustomerTab (organizationId, partnerId)` is
-   unique for all rows. `getTab` looks only for an open tab, so the next `tab/open` or `tab/charge` for that customer
-   inserts a second row and gets 409. Proposed fix, same shape as the store-credit one: reopen the closed row under the
-   customer lock. A deviation; the owner approved the deviations on 2026-11-30 — the fix itself is not built yet
-   (its own PR, together with the store-credit one).
+   unique for all rows. `getTab` looked only for an open tab, so the next `tab/open` or `tab/charge` inserted a second
+   row and got 409. W8 reopens the closed row under the customer lock (see Deviations). Tests: `PosLoyaltyReopenIT`
+   "a tab settled to zero reopens on the same row for open and for charge" and "parallel re-issue and re-open for one
+   customer" (red before, green after).
 
 ### Restaurant readiness W8a — service charge (2026-11-30, branch `phase/R-pos-w8-service-charge`; owner-approved 2026-11-30)
 
