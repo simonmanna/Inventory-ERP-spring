@@ -415,6 +415,7 @@ public class PosOrdersService {
         Map<String, Object> saved = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
+            assertNoSplitInProgress(orderId);
             assertVersion(order, dto.get("expectedVersion"));
             requireSellableAtTill(resolved, orderId);
             writeItems(orderId, resolved, true, false, dto);
@@ -472,6 +473,7 @@ public class PosOrdersService {
         Map<String, Object> result = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
+            assertNoSplitInProgress(orderId);
             requireSellableAtTill(resolved, orderId);
             Map<String, Object> opts = new LinkedHashMap<>();
             if (dto.containsKey("transactionDiscountPercent")) {
@@ -511,6 +513,7 @@ public class PosOrdersService {
             if ("cancelled".equals(order.get("status")) || "closed".equals(order.get("status"))) {
                 return order;
             }
+            assertNoSplitInProgress(orderId);
             if (expectedVersion != null) {
                 assertVersion(order, expectedVersion);
             }
@@ -535,12 +538,14 @@ public class PosOrdersService {
             if (!firedLost.isEmpty()) {
                 List<KitchenWaste.Line> lines = new ArrayList<>();
                 for (OrderMutationPolicy.FiredLine f : firedLost) {
-                    // The cancel takes the whole remaining line: units gone = voided before + what was left.
-                    double voidedBefore = jdbc.sql("SELECT coalesce(\"voidedQty\", 0) FROM \"OrderItem\" WHERE id = ?"
-                            + " AND \"organizationId\" = ?").params(f.id(), orgId).query(BigDecimal.class).single()
-                            .doubleValue();
-                    lines.add(new KitchenWaste.Line(f.id(), Math.min(f.quantity(), f.kitchenPrintedQty()),
-                            voidedBefore + f.quantity()));
+                    // The cancel takes the whole remaining line: units gone = voided before + what was left; the
+                    // fired units still on the line (a partial void took unfired units first) are the waste.
+                    Map<String, Object> q = SqlRows.one(jdbc.sql("SELECT coalesce(\"voidedQty\", 0) AS voided, quantity,"
+                            + " coalesce(\"kitchenPrintedQty\", 0) AS fired FROM \"OrderItem\" WHERE id = ?"
+                            + " AND \"organizationId\" = ?").params(f.id(), orgId));
+                    BigDecimal quantity = PosSql.dec(q.get("quantity"));
+                    lines.add(new KitchenWaste.Line(f.id(), quantity.min(PosSql.dec(q.get("fired"))),
+                            PosSql.dec(q.get("voided")).add(quantity)));
                 }
                 kitchenWaste.record(orgId, orderId, lines, reason == null ? "Order cancelled" : reason, overrideById);
             }
@@ -560,6 +565,7 @@ public class PosOrdersService {
         Object[] outcome = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
+            assertNoSplitInProgress(orderId);
             Map<String, Object> row = db.first(OrderItem.class, "id = ? AND \"orderId\" = ? AND \"organizationId\" = ?",
                     itemId, orderId, orgId);
             if (row == null) {
@@ -608,11 +614,16 @@ public class PosOrdersService {
             orderStock.onItemVoided(orderId, (String) row.get("id"), asked, current);
             // W1 / C2: the fired part is wasted in this transaction (each line under its own savepoint), so a crash can
             // no longer commit the void and lose the waste. Nest wasted after the void, un-awaited.
-            if (firedQty.signum() > 0) {
+            // IIP P1-B (owner-approved deviation): a partial void takes the unfired units first (kitchenPrintedQty above
+            // drops to min(fired, remaining)), so only the fired units it actually took are wasted:
+            // max(0, asked − (current − fired)). Nest wasted min(asked, fired), i.e. units never cooked.
+            BigDecimal firedTaken = whole ? current.min(firedQty)
+                    : asked.subtract(current.subtract(firedQty)).max(BigDecimal.ZERO).min(firedQty);
+            if (firedTaken.signum() > 0) {
                 // Keyed by the line's units voided so far including this void (= the new voidedQty).
                 BigDecimal unitsGone = voidedBefore.add(asked);
-                kitchenWaste.record(orgId, orderId, List.of(new KitchenWaste.Line((String) row.get("id"),
-                        asked.min(firedQty).doubleValue(), unitsGone.doubleValue())), reason, overrideById);
+                kitchenWaste.record(orgId, orderId, List.of(new KitchenWaste.Line((String) row.get("id"), firedTaken,
+                        unitsGone)), reason, overrideById);
             }
             TableStatus.recompute(jdbc, orgId, (String) order.get("tableId"));
             audit.recordInTx(AuditInput.of("OrderItem", (String) row.get("id"), "cancel", null, Obj.of("kind", "item_void",
@@ -682,6 +693,7 @@ public class PosOrdersService {
         return tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
+            assertNoSplitInProgress(orderId);
             String status = jdbc.sql("SELECT status::text FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ?")
                     .params(targetTableId, orgId).query(String.class).optional().orElse(null);
             if (status == null) {
@@ -728,6 +740,8 @@ public class PosOrdersService {
             Map<String, Object> source = targetFirst ? second : first;
             assertEditable(target);
             assertEditable(source);
+            assertNoSplitInProgress(targetOrderId);
+            assertNoSplitInProgress(sourceOrderId);
             List<Resolved> merged = new ArrayList<>();
             for (Map<String, Object> it : itemsWithModifiers(targetOrderId)) {
                 merged.add(PosLines.itemToResolved(it));
@@ -1367,6 +1381,22 @@ public class PosOrdersService {
             throw ApiException.conflict("Order is closed");
         }
     }
+
+    /**
+     * IIP P1-A: a tab with a split bill that is not void (open or settled) is frozen. Its lines are billed through the
+     * split bills, so a void, cancel, item change, move, merge or table split of the source would waste, bill or issue
+     * them a second time. Call under the order lock (a split takes the table, then the order lock).
+     */
+    public void assertNoSplitInProgress(String orderId) {
+        if (orderId != null && jdbc.sql("SELECT count(*) FROM \"SplitBill\" WHERE \"sourceOrderId\" = ? AND"
+                + " \"organizationId\" = ? AND status::text <> 'void'").params(orderId, org()).query(Long.class).single() > 0) {
+            throw ApiException.badRequest(SPLIT_IN_PROGRESS);
+        }
+    }
+
+    /** The refusal of a change to a tab with split bills (PosService.saveTabItems' message). */
+    public static final String SPLIT_IN_PROGRESS =
+            "Split in progress — settle or cancel the split before changing this order.";
 
     static void assertVersion(Map<String, Object> order, Object expected) {
         if (expected == null) {
