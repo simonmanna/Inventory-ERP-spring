@@ -556,13 +556,20 @@ ADR-S098. No migration. Post-parity extension; existing routes keep their contra
    blindClose) and `capabilityOverrides`; `PATCH /pos/settings` accepts `capabilities` (unknown key or non-boolean →
    400 "Unknown POS capability: x"). Existing modes keep today's behaviour (C5): only `restaurant` holds the kitchen.
    `PosModeGuardTest` forbids mode-name comparisons outside the resolver.
-2. **Courses.** Auto-send on save is skipped when `autoFireOnSave` is off; with `courses` on it sends only course 1 and
-   uncoursed lines. `POST /pos/orders/{id}/fire-kitchen {course}` now also limits the paper KOT to that course (it printed
-   every unprinted line before). The table tab save carries `course` (the DTO accepted it but the service dropped it).
+2. **Courses.** Auto-send on save is skipped when `autoFireOnSave` is off; with `courses` on it sends only the order's first
+   (lowest-numbered) course and uncoursed lines. `POST /pos/orders/{id}/fire-kitchen {course}` now also limits the
+   paper KOT to that course (it printed every unprinted line before); `{uncoursedOnly: true}` (additive field) sends
+   only lines without a course ("Send items"). The table tab save carries `course` (the DTO accepted it but the service dropped it).
 3. **Web.** Course chip on the selected line, "Send course n / Send all" row, Hold / Held for walk-ins, equal split 2–12
    ways, settle "order/price changed" → reload + close payment, capability overrides on POS Settings, blind close via
    the capability.
 4. **Device sync** keeps `setting.set pos.mode` limited to cafe / retail (Android knows only those).
+5. **Review of #111 (2026-11-30):** fixed with red→green tests (`PosRestaurantWorkflowIT` #111 cases,
+   `PosModeGuardTest`, web `capabilities.test.ts`) — "Send items" fired every held course; auto-fire needed a course 1;
+   Menu / Modifiers / Tables / Zones vanished from the sidebar in restaurant, takeaway and bar (nav `posModes` now name
+   terminal shells, and the guard also catches `.includes(posMode)`); walk-in orders were not re-read after a stale
+   settle or a course send; "order version is required" was mistaken for "order moved"; capabilities on every order
+   save no longer read the whole settings payload.
 
 Not in W4: service charge and tips (owner GL decision), split by seat (needs a seat on order lines).
 

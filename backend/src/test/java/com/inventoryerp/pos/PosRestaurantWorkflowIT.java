@@ -156,6 +156,29 @@ class PosRestaurantWorkflowIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("#111: 'Send items' sends only lines without a course; held courses stay held")
+    void uncoursedOnlyKeepsCoursesHeld() {
+        ok(200, "PATCH", "/pos/settings", Map.of("posMode", "restaurant"));
+        String p = routedProduct();
+        String id = order(List.of(line(p, null), line(p, 2)));
+        assertThat(tickets(id)).isZero();
+        ok(201, "POST", "/pos/orders/" + id + "/fire-kitchen", Map.of("uncoursedOnly", true));
+        assertThat(tickets(id)).as("the uncoursed drink went").isEqualTo(1);
+        assertThat(firedCourses(id)).as("course 2 still held").isEmpty();
+        ok(201, "POST", "/pos/orders/" + id + "/fire-kitchen", Map.of("course", 2));
+        assertThat(firedCourses(id)).containsExactly(2);
+    }
+
+    @Test
+    @DisplayName("#111: auto-fire with courses sends the order's first course even when it is not numbered 1")
+    void autoFireSendsLowestCourse() {
+        ok(200, "PATCH", "/pos/settings", Map.of("posMode", "restaurant", "capabilities", Map.of("autoFireOnSave", true)));
+        String p = routedProduct();
+        String id = order(List.of(line(p, 2), line(p, 3)));
+        assertThat(firedCourses(id)).as("course 2 is this order's first course").containsExactly(2);
+    }
+
+    @Test
     @DisplayName("a table tab keeps each line's course across auto-saves")
     void tabKeepsCourse() {
         String tableId = ok(201, "POST", "/pos/tables", Map.of("name", "RW " + sfx, "number",
