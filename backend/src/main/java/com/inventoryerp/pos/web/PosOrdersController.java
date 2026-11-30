@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.pos.application.PosInvoiceService;
 import com.inventoryerp.pos.application.PosOrdersService;
+import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.pos.web.PosOrderDtos.AddOrderItemsRequest;
 import com.inventoryerp.pos.web.PosOrderDtos.CancelOrderRequest;
 import com.inventoryerp.pos.web.PosOrderDtos.CreateOrderRequest;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.json.JsonMapper;
 
 /** {@code /pos/orders} (port of {@code PosOrdersController} in {@code order/pos-orders.controller.ts}). */
 @RestController
@@ -40,8 +42,11 @@ public class PosOrdersController {
     private final PosOrdersService orders;
     private final PosInvoiceService billing;
     private final IdempotencyService idempotency;
+    private final JsonMapper mapper;
 
-    public PosOrdersController(PosOrdersService orders, PosInvoiceService billing, IdempotencyService idempotency) {
+    public PosOrdersController(PosOrdersService orders, PosInvoiceService billing, IdempotencyService idempotency,
+            JsonMapper mapper) {
+        this.mapper = mapper;
         this.orders = orders;
         this.billing = billing;
         this.idempotency = idempotency;
@@ -90,22 +95,27 @@ public class PosOrdersController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.POS__CHECKOUT)
-    public Object create(@Valid @RequestBody CreateOrderRequest dto,
+    public Map<String, Object> create(@Valid @RequestBody CreateOrderRequest dto,
             @RequestHeader(value = "Idempotency-Key", required = false) String keyHeader) {
         String key = IdempotencyService.readKey(keyHeader);
+        Map<String, Object> order;
         if (key == null) {
-            return createAndSend(dto);
+            order = orders.createOrder(PosDtos.data(dto));
+        } else {
+            // POS remediation W6: a create retried after its response was lost returns the first order instead of
+            // opening a second one. The key stays optional and the status stays 201 (Android and older web builds send
+            // none); @Idempotent is not used because it rewrites the status to 200.
+            // #113 review: the key names the sale (the web sends its cart key), so a retry whose cart grew meanwhile
+            // still gets the order already made — the client then saves the extra lines with PUT items. Only the
+            // create itself runs under the key (one transaction): a refused or failed create committed nothing and
+            // releases the key, and kitchen routing below can never leave a created order behind a pending record.
+            Object body = idempotency.executeWithKey("pos-order-create:" + key, "pos-order-create", "POST",
+                    "/pos/orders", null, () -> new IdempotencyService.Result(false, 201,
+                            orders.createOrder(PosDtos.data(dto))), true).body();
+            // a replay hands back the stored JSON: typed back to a map so OpenAPI keeps the response shape
+            order = body instanceof Map<?, ?> m ? PosSql.map(m) : PosSql.map(mapper.convertValue(body, Map.class));
         }
-        // POS remediation W6: a create retried after its response was lost (same key, same body) returns the first
-        // order instead of opening a second one. The key stays optional and the status stays 201 (Android and older
-        // web builds send none); @Idempotent is not used because it rewrites the status to 200.
-        return idempotency.executeWithKey("pos-order-create:" + key, idempotency.hashPayload(dto), "POST", "/pos/orders",
-                null, () -> new IdempotencyService.Result(false, 201, createAndSend(dto))).body();
-    }
-
-    private Map<String, Object> createAndSend(CreateOrderRequest dto) {
-        Map<String, Object> order = orders.createOrder(PosDtos.data(dto));
-        orders.autoSendRoutedLines((String) order.get("id"));
+        orders.autoSendRoutedLines((String) order.get("id")); // best effort, never throws; a replay sends nothing new
         return order;
     }
 

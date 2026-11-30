@@ -94,18 +94,48 @@ class Api:
         except urllib.error.HTTPError as e:
             raise SystemExit(f"{method} {path} -> {e.code}: {e.read().decode()[:700]}")
 
+    def try_call(self, method, path, body=None):
+        """Like call(), but a 409 (already exists) answers None instead of stopping the run."""
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(BASE + path, data=data, method=method)
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as res:
+                text = res.read().decode()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as e:
+            if e.code == 409:
+                return None
+            raise SystemExit(f"{method} {path} -> {e.code}: {e.read().decode()[:700]}")
+
 
 def floor(api):
+    # #113 review: table numbers and zone keys are unique per organisation, so an existing tenant may already have
+    # them. Adopt what exists instead of failing halfway; skip a number held by a deleted table (still unique).
+    zones = {z.get("key"): z["id"] for z in (api.call("GET", "/pos/tables/zones") or [])}
+    tables = {int(t["number"]): t["id"] for t in (api.call("GET", "/pos/tables") or []) if t.get("number") is not None}
     for key, name, colour in ZONES:
-        once(f"zone.{key}", lambda: api.call("POST", "/pos/tables/zones", {"key": key, "name": name,
-                                                                          "color": colour})["id"])
+        once(f"zone.{key}", lambda: zones.get(key) or api.call("POST", "/pos/tables/zones", {
+            "key": key, "name": name, "color": colour})["id"])
+    skipped = []
     for zone, first, count, seats, shape in TABLES:
         for i in range(count):
             n = first + i
-            once(f"table.{n}", lambda: api.call("POST", "/pos/tables", {
+            if f"table.{n}" in STATE:
+                continue
+            if n in tables:
+                once(f"table.{n}", lambda: tables[n])
+                continue
+            created = api.try_call("POST", "/pos/tables", {
                 "name": f"T{n}", "number": n, "seats": seats, "zone": zone, "shape": shape,
-                "posX": 40 + (i % 4) * 140, "posY": 40 + (i // 4) * 140})["id"])
-    log("floor: zones", len(ZONES), "tables", sum(t[2] for t in TABLES))
+                "posX": 40 + (i % 4) * 140, "posY": 40 + (i // 4) * 140})
+            if created is None:
+                skipped.append(n)
+            else:
+                once(f"table.{n}", lambda: created["id"])
+    log("floor: zones", len(ZONES), "tables", sum(t[2] for t in TABLES) - len(skipped),
+        f"(skipped numbers held by deleted tables: {skipped})" if skipped else "")
 
 
 def stations(api):

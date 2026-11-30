@@ -81,6 +81,8 @@ class PosResilienceW6IT extends ApiTestSupport {
     static List<Res> race(int n, IntFunction<Res> body) {
         CountDownLatch go = new CountDownLatch(1);
         List<CompletableFuture<Res>> fs = new ArrayList<>();
+        // A thread per caller: the common pool may have one worker on a small CI runner and run them one by one.
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         for (int i = 0; i < n; i++) {
             int idx = i;
             fs.add(CompletableFuture.supplyAsync(() -> {
@@ -90,10 +92,14 @@ class PosResilienceW6IT extends ApiTestSupport {
                     Thread.currentThread().interrupt();
                 }
                 return body.apply(idx);
-            }));
+            }, pool));
         }
         go.countDown();
-        return fs.stream().map(CompletableFuture::join).toList();
+        try {
+            return fs.stream().map(CompletableFuture::join).toList();
+        } finally {
+            pool.shutdown();
+        }
     }
 
     static String deadConnection() throws IOException {
@@ -124,6 +130,34 @@ class PosResilienceW6IT extends ApiTestSupport {
         assertThat(retry.status()).isEqualTo(201);
         orders.add(retry.body().get("id").asString());
         assertThat(retry.body().get("id").asString()).as("the retry replays the first create").isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("#113: a create refused with a 4xx keeps nothing reserved — the same key re-runs and answers again")
+    void refusedCreateReleasesKey() {
+        String key = UUID.randomUUID().toString();
+        Map<String, Object> bad = Map.of("orderType", "takeaway", "guestCount", 1, "cashSessionId",
+                UUID.randomUUID().toString(), "lines", List.of(line("Soup", 1)));
+        Res first = keyed("POST", "/pos/orders", bad, key);
+        assertThat(first.status()).as(first.raw().body()).isBetween(400, 499);
+        Res again = keyed("POST", "/pos/orders", bad, key);
+        assertThat(again.status()).as("not OPERATION_PENDING: " + again.raw().body()).isEqualTo(first.status());
+    }
+
+    @Test
+    @DisplayName("#113: the key names the sale — a retry with more lines returns the order already made, never a second")
+    void retryWithMoreLinesReturnsFirstOrder() {
+        String key = UUID.randomUUID().toString();
+        Res first = keyed("POST", "/pos/orders", Map.of("orderType", "takeaway", "guestCount", 1, "cashSessionId",
+                sessionId, "lines", List.of(line("Soup", 1))), key);
+        assertThat(first.status()).as(first.raw().body()).isEqualTo(201);
+        String id = first.body().get("id").asString();
+        orders.add(id);
+        Res retry = keyed("POST", "/pos/orders", Map.of("orderType", "takeaway", "guestCount", 1, "cashSessionId",
+                sessionId, "lines", List.of(line("Soup", 1), line("Bread", 1))), key);
+        assertThat(retry.status()).as(retry.raw().body()).isEqualTo(201);
+        orders.add(retry.body().get("id").asString());
+        assertThat(retry.body().get("id").asString()).as("same order; the client then saves the new line").isEqualTo(id);
     }
 
     @Test
@@ -161,8 +195,12 @@ class PosResilienceW6IT extends ApiTestSupport {
                         "tenders", List.of(Map.of("method", "cash", "amount", 10000))), UUID.randomUUID().toString()));
         boolean split = res.get(0).status() == 201;
         boolean settled = res.get(1).status() == 200;
-        assertThat(split && settled).as("never both: " + res.get(0).raw().body() + " | " + res.get(1).raw().body())
-                .isFalse();
+        String both = res.get(0).raw().body() + " | " + res.get(1).raw().body();
+        assertThat(split && settled).as("never both: " + both).isFalse();
+        // #113 review: the race was really run — one side won, and the loser was refused cleanly (never a 5xx).
+        assertThat(split || settled).as("one of them succeeds: " + both).isTrue();
+        Res loser = split ? res.get(1) : res.get(0);
+        assertThat(loser.status()).as("the loser is refused, not crashed: " + both).isBetween(400, 499);
         assertThat(paid(orderId)).as("never over-collected").isLessThanOrEqualTo(new BigDecimal("10000"));
     }
 

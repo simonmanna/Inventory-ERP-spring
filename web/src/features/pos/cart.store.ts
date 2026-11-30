@@ -264,7 +264,10 @@ export const useCartStore = create<CartState>()(
       setCashSession: (id) => set({ cashSessionId: id }),
       setServerLineIds: (map) => set({ serverLineIds: map }),
       setTabVersion: (v) => set({ tabVersion: v }),
-      setOrderId: (id) => set({ orderId: id }),
+      // #113 review: detaching the cart from its order (closed elsewhere, emptied and cancelled) makes the next create a
+      // new sale, so it gets a new key — the old one would replay the old order. Never while a payment is in flight.
+      setOrderId: (id) => set((s) => (id === undefined && s.orderId !== undefined && !s.operationPending
+        ? { orderId: id, idempotencyKey: newLineId() } : { orderId: id })),
       setOrderType: (type) => set({ orderType: type }),
       setTable: (id, number, name) => set({ tableId: id, tableNumber: number, tableName: name }),
       markSentToKitchen: (v) => set({ sentToKitchen: v }),

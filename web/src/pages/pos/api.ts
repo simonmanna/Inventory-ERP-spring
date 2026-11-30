@@ -1049,10 +1049,12 @@ export function useCreateOrder() {
       tableId?: string; partnerId?: string; waiterId?: string; branchId?: string;
       cashSessionId?: string; guestCount?: number; notes?: string; lines?: OrderLineBody[];
     }) => {
-      // POS remediation W6: the create carries an Idempotency-Key that is kept (per payload) until a definitive
-      // answer, so a create whose response was lost is resent under the same key and the server returns the order it
-      // already made instead of opening a second one.
-      return idempotentPost<Order>('/pos/orders', { ...draftPricing(useCartStore.getState()), ...body });
+      // POS remediation W6: a create whose response was lost is resent under the same key and the server returns the
+      // order it already made instead of opening a second one. #113 review: the key is the cart's sale key, not the
+      // payload's — the next attempt usually carries more lines, and must still find the first order.
+      const cart = useCartStore.getState();
+      return (await api.post<Order>('/pos/orders', { ...draftPricing(cart), ...body },
+        { headers: { 'Idempotency-Key': `order-create-${cart.idempotencyKey}` } })).data;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-tables'] });

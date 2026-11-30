@@ -608,11 +608,14 @@ No migration. Additive fields only; older clients ignore them.
 
 No migration.
 
-1. **Order create is retry-safe.** `POST /pos/orders` accepts an optional `Idempotency-Key`. The same key and body replay
-   the first order, so a create whose response was lost no longer opens a second open order. The status stays 201 and
-   the key stays optional (Android and older web builds send none). `@Idempotent` is not used because it rewrites the
-   status to 200. The web walk-in create sends the key through `idempotentPost`, which keeps it per payload until a
-   definitive answer.
+1. **Order create is retry-safe.** `POST /pos/orders` accepts an optional `Idempotency-Key`. The key names the sale:
+   any later create with it replays the first order (the body is not compared — the next attempt usually carries more
+   lines, and the client then saves them with `PUT items`), so a create whose response was lost no longer opens a
+   second open order. Only the create runs under the key; a refused or failed create committed nothing and releases
+   the key, so a retry runs again and gets the real answer (never `OPERATION_PENDING`). Kitchen auto-send runs after,
+   best effort. The status stays 201 and the key stays optional (Android and older web builds send none);
+   `@Idempotent` is not used because it rewrites the status to 200. The web sends `order-create-<cart sale key>`;
+   the cart gets a new sale key when it is cleared or detached from its order.
 2. **Resilience ITs** (`PosResilienceW6IT`):
    - create retry
    - two waiters saving one table (one wins, no mixed lines)
@@ -627,9 +630,15 @@ No migration.
    idempotency key (stable during a sale, rotates after clear, frozen while a payment is pending). 409 recovery
    (`capabilities.test.ts`) and the print-failure wording (`print-jobs-api.test.ts`) are covered by W2 and W4.
 4. **Restaurant demo seed:** `tools/demo-data/restaurant/run.py` (API only, localhost only, `--confirm DEMO`,
-   re-runnable). Not run against any environment.
+   re-runnable; adopts existing zones and tables with the same key or number, skips numbers held by deleted tables).
+   Not run against any environment.
 5. **Pilot runbook:** `docs/runbooks/pos-restaurant-pilot.md`, with drills per deployment mode, reconciliation and
    go/no-go.
+6. **Review of #113 (2026-11-30):** fixed with red→green tests (`PosResilienceW6IT` #113 cases, web
+   `cart-key.test.ts`) — a failed keyed create kept its key pending for good; the key followed the payload, so a lost
+   response plus one more item still opened a second order; kitchen routing ran inside the keyed create; the split
+   race test passed when both sides failed (now one must win and the loser get a 4xx); `create` lost its OpenAPI
+   response type; the demo seed stopped on an existing table number. The race helper uses a thread per caller.
 
 ## Status
 
