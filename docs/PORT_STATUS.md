@@ -586,6 +586,7 @@ freeze `uomId` + `uomFactor` (V5). Owner-approved 2026-11-27 — see "Deviations
 - [x] POST /api/v1/inventory/stock-outs — InventoryController.createStockOut
 - [x] POST /api/v1/inventory/stock-outs/:id/approve — InventoryController.approveStockOut
 - [x] POST /api/v1/inventory/stock-outs/:id/reverse — InventoryController.reverseStockOut
+- [x] POST /api/v1/inventory/stock-outs/:id/cancel — InventoryController.cancelStockOut (IIP S8, not in Nest)
 - [x] GET /api/v1/inventory/transfers — InventoryController.listTransfers
 - [x] POST /api/v1/inventory/transfers — InventoryController.createTransfer
 - [x] GET /api/v1/inventory/transfers/:id — InventoryController.getTransfer

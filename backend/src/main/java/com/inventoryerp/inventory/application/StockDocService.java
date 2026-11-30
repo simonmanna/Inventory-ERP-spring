@@ -284,6 +284,24 @@ public class StockDocService {
         return withItems(stockOut(id));
     }
 
+    /**
+     * IIP S8: discard a not-yet-posted stock-out (not in Nest; mirrors the waste and adjustment cancel). Same response
+     * shape as the approve.
+     */
+    @Transactional
+    public Map<String, Object> cancelStockOut(String id) {
+        Map<String, Object> doc = stockOut(id);
+        if (doc == null) {
+            throw ApiException.notFound("Stock-out not found");
+        }
+        scope.assertAllowed(str(doc, "locationId"));
+        assertPostable(str(doc, "status"), doc.get("postedAt"));
+        if (cancel("StockOut", id) == 0) {
+            throw ApiException.badRequest("Stock-out was posted or cancelled concurrently");
+        }
+        return withItems(stockOut(id));
+    }
+
     // ================================================================== Waste
 
     /** Create a pending waste record valued at the current running average. */
@@ -608,8 +626,7 @@ public class StockDocService {
                         dto.notes(), user, dto.responsibleById(), dto.approvedById(), user)
                 .update();
         for (DocLine i : dto.items()) {
-            Map<String, Object> si = lookups.stockItem(i.productId(), i.variantId(), dto.locationId());
-            BigDecimal qtySystem = si == null ? Money.ZERO : dec(si, "quantity");
+            BigDecimal qtySystem = systemQty(i.productId(), i.variantId(), dto.locationId(), i.batchNumber());
             jdbc.sql("INSERT INTO \"StockAdjustmentItem\" (id, \"organizationId\", \"adjId\", \"productId\", \"variantId\","
                             + " \"productName\", unit, \"qtySystem\", \"qtyActual\", \"qtyDiff\", \"batchNumber\")"
                             + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -681,9 +698,8 @@ public class StockDocService {
         if (!embedded) {
             List<String> drifted = new ArrayList<>();
             for (Map<String, Object> item : items) {
-                Map<String, Object> si = lookups.stockItem(str(item, "productId"), str(item, "variantId"),
-                        str(doc, "locationId"));
-                BigDecimal nowQty = si == null ? Money.ZERO : dec(si, "quantity");
+                BigDecimal nowQty = systemQty(str(item, "productId"), str(item, "variantId"), str(doc, "locationId"),
+                        str(item, "batchNumber"));
                 basis.put(item.get("id"), nowQty);
                 if (nowQty.compareTo(dec(item, "qtySystem")) != 0) {
                     drifted.add(item.get("productName") + " (counted against " + JsNumbers.dec(dec(item, "qtySystem"))
@@ -719,6 +735,8 @@ public class StockDocService {
                     .people(str(doc, "responsibleById"), user != null ? user : str(doc, "approvedById")).manual();
             m.deltaQuantity = dec(item, "qtyActual").subtract(basis.getOrDefault(item.get("id"), dec(item, "qtySystem")));
             m.effectiveAt = offlineAt;
+            // IIP C-4: an embedded adjustment is a bottle count's variance (a physical count, D1).
+            m.countPosting = embedded;
             stock.adjust(m);
         }
         jdbc.sql("UPDATE \"StockAdjustment\" SET status = 'completed', \"approvedById\" = ?, \"approvedAt\" = " + NOW
@@ -842,6 +860,26 @@ public class StockDocService {
             throw ApiException.conflict("Location " + open.get("name") + " has an open count " + open.get("countCode")
                     + "; submit or cancel the count before approving an adjustment there");
         }
+    }
+
+    /**
+     * IIP S6: the system quantity an adjustment line is counted against — the named lot's quantity at the location
+     * when the line names a lot of a lot-tracked product (the line counts that lot only, and its variance posts to that
+     * lot), else the whole quant.
+     */
+    public BigDecimal systemQty(String productId, String variantId, String locationId, String batchNumber) {
+        if (batchNumber != null && !batchNumber.isBlank()) {
+            Boolean lotTracked = jdbc.sql("SELECT \"batchTracking\" FROM \"Product\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(productId, org()).query(Boolean.class).optional().orElse(false);
+            if (Boolean.TRUE.equals(lotTracked)) {
+                return jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"InventoryBatch\" WHERE \"organizationId\" = ?"
+                                + " AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? AND \"locationId\" = ?"
+                                + " AND \"batchNumber\" = ? AND \"isActive\" = true")
+                        .params(org(), productId, variantId, locationId, batchNumber).query(BigDecimal.class).single();
+            }
+        }
+        Map<String, Object> si = lookups.stockItem(productId, variantId, locationId);
+        return si == null ? Money.ZERO : dec(si, "quantity");
     }
 
     /** Discard a not-yet-posted adjustment. */

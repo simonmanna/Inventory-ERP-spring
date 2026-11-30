@@ -9,6 +9,7 @@ import com.inventoryerp.beverage.domain.BottleCountSession;
 import com.inventoryerp.inventory.application.StockDocService;
 import com.inventoryerp.inventory.application.StockDocService.DocInput;
 import com.inventoryerp.inventory.application.StockDocService.DocLine;
+import com.inventoryerp.inventory.application.SaleStockDrain;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
@@ -38,7 +39,10 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -91,10 +95,15 @@ public class BeverageCountService {
     private final StockDocService stockDoc;
 
     private final StockService stock;
+    private final org.springframework.beans.factory.ObjectProvider<SaleStockDrain> saleDrain;
+    private final TransactionTemplate requiredTx;
 
     public BeverageCountService(JdbcClient jdbc, SequenceService seq, AuditService audit, PasswordService password,
-            StockDocService stockDoc, StockService stock) {
+            StockDocService stockDoc, StockService stock,
+            org.springframework.beans.factory.ObjectProvider<SaleStockDrain> saleDrain, PlatformTransactionManager txm) {
         this.stock = stock;
+        this.saleDrain = saleDrain;
+        this.requiredTx = new TransactionTemplate(txm);
         this.jdbc = jdbc;
         this.seq = seq;
         this.audit = audit;
@@ -414,6 +423,25 @@ public class BeverageCountService {
     // ── submit ───────────────────────────────────────────────────────────────
 
     /**
+     * {@link #submit} from the screen. IIP P1-C (as the inventory count, IPR 1b / D1): the not-done POS sale stock
+     * postings issuing at the count's location are processed first, with no transaction open (each job commits on its
+     * own), so a shot sold before the bottle was weighed is in the book the count compares with; then the submit runs
+     * in one transaction.
+     */
+    public Map<String, Object> submitChecked(String id, Approval dto) {
+        SaleStockDrain drain = saleDrain.getIfAvailable();
+        if (drain != null && !TransactionSynchronizationManager.isActualTransactionActive()) {
+            String loc = jdbc.sql("SELECT \"locationId\" FROM \"BottleCountSession\" WHERE id = ? AND \"organizationId\" = ?"
+                    + " AND \"deletedAt\" IS NULL AND status = 'draft'").params(id, org()).query(String.class).optional()
+                    .orElse(null);
+            if (loc != null) {
+                drain.drainAt(loc);
+            }
+        }
+        return requiredTx.execute(s -> submit(id, dto));
+    }
+
+    /**
      * Finalise the count: a reason on every flagged line, manager approval (not the counter) when any line is over
      * tolerance or physically impossible, then the variance adjustment, the immutable measurement log, the session
      * claim and the audit row — one transaction.
@@ -484,6 +512,20 @@ public class BeverageCountService {
                 cells.add(cell);
             }
             stock.lockQuants(loc, cells);
+            // IIP P1-C: a sale posting of the location that is failed or retrying is refused, as a count submit is
+            // (it would post after this count and be taken twice); the screen submit drained the rest first.
+            SaleStockDrain drain = saleDrain.getIfAvailable();
+            com.inventoryerp.kernel.common.EffectiveTime.Context timeCtx = com.inventoryerp.kernel.common.EffectiveTime
+                    .current();
+            if (drain != null && (timeCtx == null || !timeCtx.offline())) {
+                Set<String> products = new LinkedHashSet<>();
+                counted.forEach(l -> products.add(str(l, "productId")));
+                int stuck = drain.stuckAt(loc, products);
+                if (stuck > 0) {
+                    throw ApiException.conflict(stuck + " sale stock posting(s) at this location are not done; resolve"
+                            + " them in the Posting Monitor, then submit the count again");
+                }
+            }
             for (Map<String, Object> l : counted) {
                 java.time.Instant at = l.get("countedAt") instanceof java.time.Instant t ? t
                         : (java.time.Instant) session.get("startedAt");

@@ -24,7 +24,7 @@ import tools.jackson.databind.JsonNode;
  * docs/spec/inventory.md, "Negative stock policy"). {@code inventory.allowNegativeStock} is on by default; off ("strict")
  * blocks back-office and direct issues, while a POS sale drained by its stock-posting job keeps following the item
  * stock policy only ({@code block} refuses the line, which stays on the job for the Posting Monitor). Offline issues
- * are flagged {@code offline_negative_stock} when allowed and fail (dead-lettered) when strict. Transfers never take
+ * are flagged {@code offline_negative_stock}, strict or not (IIP N3, ADR-S083 S4). Transfers never take
  * their source below zero but ignore sales reservations (the integrity report flags the over-reservation). Partial receipts and a recall of a transit transfer conserve
  * quantities (the integrity report stays green).
  */
@@ -200,20 +200,23 @@ class NegativeStockPolicyIT extends InventoryAuditSupport {
     }
 
     @Test
-    @DisplayName("(b) offline sale synced after the stock was sold online: strict refuses it (failed op, no stock move)")
+    @DisplayName("(b) IIP N3: offline stock-out synced after the stock was sold online: strict accepts and flags it"
+            + " (ADR-S083 S4, owner decision 2026-11-30); an online one stays refused")
     void offlineAfterConsumedStrict() {
         orgSetting("inventory.allowNegativeStock", "false");
         String p = product("OFF-S");
         receive(p, 1, 10);
         okA(200, "POST", "/inventory/direct-stock/out", direct(main, List.of(item(p, 1, null))));
         JsonNode r = pushStockOut(p, 1, Instant.now().minusSeconds(600));
-        assertThat(r.get("status").asString()).as(r.toString()).isEqualTo("failed");
-        assertThat(r.get("httpStatus").asInt()).isEqualTo(400);
-        assertThat(r.get("code").asString()).isEqualTo("BUSINESS_RULE");
-        assertThat(r.get("retryable").asBoolean()).isFalse();
-        assertThat(r.get("error").asString()).startsWith("Insufficient stock");
-        assertThat(onHand(p, main)).isEqualByComparingTo("0");
-        assertThat(negativeFlags(p)).isZero();
+        assertThat(r.get("status").asString()).as(r.toString()).isEqualTo("applied");
+        assertThat(onHand(p, main)).isEqualByComparingTo("-1");
+        assertThat(negativeFlags(p)).isEqualTo(1);
+        Res online = api("POST", "/inventory/direct-stock/out", direct(main, List.of(item(p, 1, null))));
+        assertThat(online.status()).as(online.raw().body()).isEqualTo(400);
+        assertThat(online.body().get("message").asString()).startsWith("Insufficient stock");
+        assertThat(onHand(p, main)).isEqualByComparingTo("-1");
+        assertThat(quantInvariantBreaks()).isEmpty();
+        assertGlTieOut();
     }
 
     // ------------------------------------------------------------------ (c), (d) transfers

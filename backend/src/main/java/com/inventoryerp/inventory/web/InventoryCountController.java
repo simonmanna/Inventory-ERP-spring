@@ -12,6 +12,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -31,14 +32,30 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/inventory/counts")
 public class InventoryCountController {
 
+    /**
+     * IIP S12: request size limits. A count sheet carries every line of a location (the screen saves them all at once),
+     * so its limits are above the stock documents' {@code MAX_LINES} (1000); text limits match the stock documents.
+     */
+    static final int MAX_COUNT_LINES = 10_000;
+
+    static final int MAX_SERIALS = 10_000;
+
+    static final int MAX_CATEGORIES = 1_000;
+
+    private static final String COUNT_LINES = "must contain no more than " + MAX_COUNT_LINES + " elements";
+    private static final String SERIALS = "must contain no more than " + MAX_SERIALS + " elements";
+    private static final String CATEGORIES = "must contain no more than " + MAX_CATEGORIES + " elements";
+    private static final String NOTES = "must be shorter than or equal to 2000 characters";
+    private static final String TEXT = "must be shorter than or equal to 1000 characters";
+
     /** {@code StartCountDto}; {@code freezeLocation} is an IPR 1b extension (count spec section 6). */
     public record StartCountRequest(
             @NotNull(message = "must be a string") @NotEmpty(message = "should not be empty") String locationId,
             @OneOf({"opening", "closing", "cycle", "spot"}) String countType,
-            String notes,
+            @Size(max = 2000, message = NOTES) String notes,
             Boolean blind,
-            List<String> scopeCategoryIds,
-            List<String> scopeProductIds,
+            @Size(max = MAX_CATEGORIES, message = CATEGORIES) List<String> scopeCategoryIds,
+            @Size(max = MAX_COUNT_LINES, message = COUNT_LINES) List<String> scopeProductIds,
             Boolean restart,
             Boolean freezeLocation) {}
 
@@ -49,18 +66,19 @@ public class InventoryCountController {
     public record SaveCountLine(
             @NotNull(message = "must be a string") @NotEmpty(message = "should not be empty") String lineId,
             @DecimalMin(value = "0", message = "must not be less than 0") BigDecimal countedQty,
-            String reason,
-            List<String> missingSerials,
-            List<String> foundSerials) {}
+            @Size(max = 1000, message = TEXT) String reason,
+            @Size(max = MAX_SERIALS, message = SERIALS) List<String> missingSerials,
+            @Size(max = MAX_SERIALS, message = SERIALS) List<String> foundSerials) {}
 
     /** {@code SaveCountDraftDto}. */
     public record SaveCountDraftRequest(
-            @NotNull(message = "must be an array") List<@Valid SaveCountLine> lines,
-            String name,
-            String notes) {}
+            @NotNull(message = "must be an array") @Size(max = MAX_COUNT_LINES, message = COUNT_LINES)
+                    List<@Valid SaveCountLine> lines,
+            @Size(max = 200, message = "must be shorter than or equal to 200 characters") String name,
+            @Size(max = 2000, message = NOTES) String notes) {}
 
     /** {@code SubmitCountDto}. */
-    public record SubmitCountRequest(Boolean force, String forceReason) {}
+    public record SubmitCountRequest(Boolean force, @Size(max = 1000, message = TEXT) String forceReason) {}
 
     private final InventoryCountService counts;
 
