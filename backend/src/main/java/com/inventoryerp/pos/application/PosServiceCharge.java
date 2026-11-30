@@ -21,8 +21,8 @@ import org.springframework.stereotype.Component;
  * ADR-S099 — the restaurant service charge on the one shared invoice core.
  *
  * <p>The charge is an extra bill line priced by {@link DocumentBuilderService#prepareLines}: quantity 1, unit price =
- * {@code percent} of the bill's net subtotal (after line and bill discounts, before tax), rounded HALF_UP to 2
- * decimals; revenue account "Service Charge Income" (code 4150, mapping {@code pos_service_charge_income}, created on
+ * {@code percent} of the bill's net subtotal (after line and bill discounts, before tax), rounded HALF_UP to the
+ * organisation currency's decimals (UGX 0; 2 when unknown); revenue account "Service Charge Income" (code 4150, mapping {@code pos_service_charge_income}, created on
  * first use); tax = the setting's {@code taxId}, else the organisation's default sales tax, when the setting is taxable
  * (charged on top: the line is never tax-inclusive). The quote, the payment preflight, the invoice, the split bills and
  * the pre-bill all price it here, so they agree to the cent.
@@ -84,7 +84,9 @@ public class PosServiceCharge {
         if (!policy.appliesTo(orderType) || base.subtotal().signum() <= 0) {
             return null;
         }
-        BigDecimal amount = base.subtotal().multiply(policy.percent()).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+        // Whole currency units (owner decision 2026-11-30: UGX bills carry no fractions; 2 if the currency is unknown).
+        BigDecimal amount = base.subtotal().multiply(policy.percent()).divide(HUNDRED, builder.moneyScale(),
+                RoundingMode.HALF_UP);
         if (amount.signum() <= 0) {
             return null;
         }

@@ -732,7 +732,8 @@ off by default, so every existing route and test behaves as before.
 2. **Capability** `serviceCharge` (on only in the `restaurant` profile; overridable). Taken only when capability, enabled
    and percent > 0 all hold.
 3. **Bill line.** One extra `InvoiceItem` (`lineKind = service_charge`): quantity 1, price = percent of the net bill
-   (after discounts, before tax), HALF_UP to 2 decimals, tax-exclusive, revenue to **Service Charge Income 4150**
+   (after discounts, before tax), HALF_UP to the organisation currency's decimals (UGX 0;
+   2 if unknown; the proportional refund share and each split bill's charge too), tax-exclusive, revenue to **Service Charge Income 4150**
    (mapping `pos_service_charge_income`, auto-created). Only POS billing (`generatePosInvoice`) adds it; rental, repair
    and back-office billing never do.
 4. **Consistency.** Quote (`POST /pos/orders/quote` accepts optional `tableId`, `orderType`; returns `serviceCharge` only
@@ -744,7 +745,7 @@ off by default, so every existing route and test behaves as before.
 6. **Web:** POS Settings "Service charge" card, capability toggle, service-charge row on the order panel and the bill
    preview; the quote sends what the cart is sold as (`features/pos/service-charge.ts`).
 
-Tests: `PosServiceChargeIT` (8, red before the change, green after), web `service-charge.test.ts`.
+Tests: `PosServiceChargeIT` (9, red before the change, green after), web `service-charge.test.ts`.
 
 ## Status
 

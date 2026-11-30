@@ -1283,6 +1283,11 @@ public class PosInvoiceService {
                             new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO});
                     subtotal = SqlRows.dec(src, "subtotal").subtract(done[0]).max(BigDecimal.ZERO);
                     tax = SqlRows.dec(src, "taxAmount").subtract(done[1]).max(BigDecimal.ZERO);
+                } else if (PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))) {
+                    // ADR-S099: the charge's proportional share is whole currency units, like the charge itself.
+                    int scale = builder.moneyScale();
+                    subtotal = subtotal.setScale(scale, RoundingMode.HALF_UP);
+                    tax = tax.setScale(scale, RoundingMode.HALF_UP);
                 }
                 total = total.add(subtotal).add(tax);
                 if (src.get("accountId") == null) {

@@ -309,6 +309,15 @@ public class DocumentBuilderService implements RecurringDocumentWriter, Counterp
     }
 
     /** Decimal places of the organization currency (VAT lines round to it); null when unknown. */
+    /**
+     * Decimals of the organisation currency ({@code Currency.decimalPlaces}; UGX = 0), or 2 when it is unknown: the
+     * scale whole money amounts on a bill are rounded to (ADR-S099 service charge).
+     */
+    public int moneyScale() {
+        Integer scale = currencyScale();
+        return scale == null ? 2 : scale;
+    }
+
     private Integer currencyScale() {
         String orgId = TenantContext.optionalOrganizationId();
         if (orgId == null) {

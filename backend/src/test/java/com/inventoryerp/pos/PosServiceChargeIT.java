@@ -49,6 +49,20 @@ class PosServiceChargeIT extends ApiTestSupport {
                 .get("id").asString();
         adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
         ok(201, "POST", "/pos/override/pin", Map.of("pin", PIN));
+        oddProductId = ok(201, "POST", "/products", Map.of("code", "SCO-" + sfx, "name", "Soup " + sfx,
+                "productType", "service", "salesPrice", 11111, "taxId", vatId)).get("id").asString();
+    }
+
+    String oddProductId;
+
+    /** 11,111 (UGX, 0 decimals) a unit, VAT 18 % — three make a 33,333 net bill whose 10 % is fractional. */
+    Map<String, Object> oddLine(int qty) {
+        return Map.of("productId", oddProductId, "description", "Soup", "quantity", qty, "unitPrice", 11111,
+                "taxId", vatId, "taxInclusive", false);
+    }
+
+    static void assertWhole(BigDecimal v, String what) {
+        assertThat(v.stripTrailingZeros().scale()).as(what + " " + v.toPlainString() + " in whole UGX").isLessThanOrEqualTo(0);
     }
 
     @AfterEach
@@ -305,6 +319,55 @@ class PosServiceChargeIT extends ApiTestSupport {
         assertThat(dec(second.get("amount"))).isEqualByComparingTo("64900");
         assertThat(second.get("status").asString()).isEqualTo("refunded");
         assertThat((BigDecimal) serviceLines(inv).getFirst().get("refundedQty")).isEqualByComparingTo("1");
+    }
+
+    @Test
+    @DisplayName("UGX (0 decimals): 10 % of 33,333 is 3,333, not 3,333.30; refund and split shares are whole too")
+    void roundsToCurrencyDecimals() {
+        restaurant(false);
+        JsonNode q = ok(201, "POST", "/pos/orders/quote", Map.of("orderType", "dine_in", "lines", List.of(oddLine(3))));
+        BigDecimal charge = q.get("serviceCharge").get("amount").decimalValue();
+        assertThat(charge).isEqualByComparingTo("3333");
+        assertWhole(charge, "charge");
+        BigDecimal total = q.get("total").decimalValue();
+        Res r = keyed("POST", "/pos/checkout", new LinkedHashMap<>(Map.of("cashSessionId", sessionId, "orderType",
+                "dine_in", "lines", List.of(oddLine(3)), "expectedTotal", total,
+                "tenders", List.of(Map.of("method", "cash", "amount", total)))), UUID.randomUUID().toString());
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+        orders.add(r.body().get("orderId").asString());
+        String inv = r.body().get("invoiceId").asString();
+        assertThat((BigDecimal) serviceLines(inv).getFirst().get("subtotal")).isEqualByComparingTo("3333");
+        assertThat(credited(inv, "pos_invoice", "4150")).isEqualByComparingTo("3333");
+
+        // refund 1 of 3: the charge's share is 3,333 / 3 = 1,111 (not 1,110.998889)
+        String itemLine = jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE \"invoiceId\" = ? AND \"lineKind\" IS NULL")
+                .param(inv).query(String.class).single();
+        Map<String, Object> body = new LinkedHashMap<>(Map.of("reason", "Cold", "overrideById", adminId,
+                "overridePin", PIN, "stockDisposition", "no_return", "cashSessionId", sessionId,
+                "lines", List.of(Map.of("lineId", itemLine, "quantity", 1))));
+        JsonNode refund = money(200, "POST", "/pos/invoices/" + inv + "/refund", body);
+        BigDecimal reversed = credited(refund.get("refundId").asString(), "pos_refund", "4150").negate();
+        assertThat(reversed).isEqualByComparingTo("1111");
+        JsonNode rest = money(200, "POST", "/pos/invoices/" + inv + "/refund", new LinkedHashMap<>(Map.of("reason",
+                "Cold", "overrideById", adminId, "overridePin", PIN, "stockDisposition", "no_return", "cashSessionId",
+                sessionId, "lines", List.of(Map.of("lineId", itemLine, "quantity", 2)))));
+        BigDecimal reversedRest = credited(rest.get("refundId").asString(), "pos_refund", "4150").negate();
+        assertThat(reversedRest).as("the last refund takes what is left").isEqualByComparingTo("2222");
+
+        // split 3 soups equally in 2: each bill's charge is 10 % of 16,666.5 = 1,667 (whole), not 1,666.65
+        String tableId = table();
+        String orderId = ok(201, "POST", "/pos/tabs/" + tableId + "/save", Map.of("cashSessionId", sessionId,
+                "lines", List.of(oddLine(3)), "newRound", true)).get("id").asString();
+        orders.add(orderId);
+        JsonNode state = ok(201, "POST", "/pos/tabs/" + tableId + "/split/equal", Map.of("count", 2));
+        JsonNode billOne = state.get("bills").get(0);
+        BigDecimal due = billOne.get("totalAmount").decimalValue();
+        JsonNode paid = money(200, "POST", "/pos/split-bills/" + billOne.get("id").asString() + "/settle",
+                Map.of("cashSessionId", sessionId, "expectedTotal", due,
+                        "tenders", List.of(Map.of("method", "cash", "amount", due))));
+        BigDecimal billCharge = credited(paid.get("invoiceId").asString(), "pos_invoice", "4150");
+        assertWhole(billCharge, "split bill charge");
+        assertThat(billCharge).isEqualByComparingTo("1667");
     }
 
     @Test

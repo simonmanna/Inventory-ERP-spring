@@ -26,7 +26,10 @@ Restaurants add a service charge to table bills. Nest had none. W4 left it out p
    tab / order settle, split-bill settle, `POST /pos/orders/:id/invoice`) can add it.
 4. **One line on the one invoice core.** `PosServiceCharge` appends one more `LineInput` and re-prices through
    `DocumentBuilderService.prepareLines`:
-   - quantity 1, unit price = `percent × net subtotal / 100`, rounded HALF_UP to 2 decimals. The net subtotal is the
+   - quantity 1, unit price = `percent × net subtotal / 100`, rounded HALF_UP to the organisation currency's decimals
+     (`Currency.decimalPlaces` of `Organization.currencyCode`, as `DocumentBuilderService` rounds tax: UGX 0, so whole
+     shillings; 2 only when the currency is unknown — owner decision 2026-11-30, POS bills carry whole units). The net
+     subtotal is the
      items after line and bill discounts and before tax (so tax-inclusive prices count without their tax);
    - account = **Service Charge Income, code 4150, category `revenue`, mapping `pos_service_charge_income`**, created
      with its mapping on first use by `AccountResolverService.ensureByCode` (the pattern used by 4190 Sales Rebates,
@@ -46,7 +49,8 @@ Restaurants add a service charge to table bills. Nest had none. W4 left it out p
 6. **Refunds.** A full refund reverses every line, the charge included. A partial refund that names only items adds
    the charge's share = refunded items' net ÷ bill items' net (6 decimals, HALF_UP) as a fractional `refundedQty` of
    the service line, through the existing per-line refund arithmetic (tax split, "last units take what is left"). The
-   refund that returns the last item takes exactly what is left of the charge. Restock skips the service line.
+   share's amount and tax are rounded HALF_UP to the currency decimals (UGX: 3,333 × 1/3 = 1,111, not 1,110.998889). The
+   refund that returns the last item takes exactly what is left of the charge (2,222). Restock skips the service line.
 7. **Reports.** It is revenue: invoice totals and `netRevenue` include it. The X/Z report gains
    `totals.serviceChargeTotal` (net of tax, only when non-zero) and a `byCategory` bucket "Service charge" (was
    "Uncategorised"). Top items exclude the line. Stock posting never sees it (it is not an order line; the
@@ -69,7 +73,11 @@ Bill: 2 × Steak 50,000 = 100,000 net.
 
 Split equally in 2: each bill 50,000 + VAT 9,000 + service 5,000 + VAT 900 = **64,900**; Dr AR 64,900 / Cr revenue
 50,000, 4150 5,000, VAT 9,900. Rounding: each split is charged on its own net, so the parts can differ from the
-whole-tab charge by up to 0.005 per bill (e.g. 100,000 in 3 → 3 × 3,333.33 = 9,999.99, not 10,000.00).
+whole-tab charge by up to half a currency unit per bill (UGX: 3 soups of 11,111 split in 2 → each bill 10 % of
+16,666.5 = 1,667, together 3,334 against 3,333 for the whole tab). Whole-unit item amounts per split bill come with
+the split-rounding PR (`phase/R-pos-w8-split-rounding`).
+
+Fractional percentages on UGX: 10 % of 33,333 = **3,333** (not 3,333.30); Dr AR / Cr 4150 3,333.
 
 ## Consequences and risks
 
@@ -87,6 +95,7 @@ corrected by refund, never by editing rows.
 
 ## Tests
 
-`PosServiceChargeIT` (8): disabled = unchanged; taxable line + VAT + 4150 + receipt; not taxable; capability / order
+`PosServiceChargeIT` (9): disabled = unchanged; taxable line + VAT + 4150 + receipt; not taxable; capability / order
 type / `appliesTo` / validation; table tab pre-bill + settle + X-report; split equally; proportional refund; idempotent
-replay. Web: `service-charge.test.ts`, `capabilities.test.ts`.
+replay; UGX whole-unit rounding of the charge, the refund share and the split-bill charge. Web:
+`service-charge.test.ts`, `capabilities.test.ts`.
