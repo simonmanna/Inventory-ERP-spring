@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.inventory.web.SerialTraceController;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.ApiTestSupport;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
@@ -52,6 +53,11 @@ class SerialTraceIT extends ApiTestSupport {
         String loc = ok(201, "POST", "/inventory/locations", Map.of("code", "SL-" + suffix(), "name", "Serial loc",
                 "type", "warehouse")).get("id").asString();
         String p = serialProduct();
+        // One unit through the engine, then its serial (as InventoryIT does): quant, ledger and serials agree.
+        String admin = jdbc.sql("SELECT id FROM \"User\" WHERE \"organizationId\" = ? AND email = 'admin@demo.test'")
+                .param(demoOrg).query(String.class).single();
+        ok(200, "POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById", admin,
+                "approvedById", admin, "items", List.of(Map.of("productId", p, "quantity", 1, "unitCost", 25))));
         String sn1 = "SN-" + suffix();
         String sn2 = "SN-" + suffix();
         serial(p, loc, sn1, "in_stock");

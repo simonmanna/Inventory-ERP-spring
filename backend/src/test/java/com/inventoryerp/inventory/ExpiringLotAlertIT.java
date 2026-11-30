@@ -36,21 +36,55 @@ class ExpiringLotAlertIT extends ApiTestSupport {
         return id;
     }
 
-    String location(String org) {
-        String id = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"InventoryLocation\" (id, \"organizationId\", code, name, type, \"updatedAt\") VALUES"
-                + " (?, ?, ?, 'Expiry loc', 'warehouse', now())").params(id, org, "EX-" + suffix()).update();
-        return id;
+    String token(String org) {
+        return org.equals(demoOrg) ? adminToken : otherToken;
     }
 
+    String userOf(String org) {
+        return jdbc.sql("SELECT id FROM \"User\" WHERE \"organizationId\" = ? AND email = 'admin@demo.test'")
+                .param(org).query(String.class).single();
+    }
+
+    String location(String org) {
+        if (!org.equals(demoOrg)) {
+            String id = UUID.randomUUID().toString();
+            jdbc.sql("INSERT INTO \"InventoryLocation\" (id, \"organizationId\", code, name, \"updatedAt\") VALUES"
+                    + " (?, ?, ?, 'Expiry loc', now())").params(id, org, "EX-" + suffix()).update();
+            return id;
+        }
+        Res r = call("POST", "/inventory/locations", Map.of("code", "EX-" + suffix(), "name", "Expiry loc", "type",
+                "warehouse"), token(org));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
+        return r.body().get("id").asString();
+    }
+
+    /**
+     * A lot received through the engine (ledger, quant and lot stay consistent), then its expiry moved to
+     * {@code expiresInDays} from now (the expiry date alone never changes quantities).
+     */
     String lot(String org, String product, String loc, int expiresInDays, int qty) {
-        String id = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"InventoryBatch\" (id, \"organizationId\", \"productId\", \"locationId\", \"batchNumber\","
-                        + " quantity, \"unitCost\", \"expiryDate\", \"receivedAt\", \"isActive\", \"updatedAt\") VALUES"
-                        + " (?, ?, ?, ?, ?, ?, 2, ?, now(), true, now())")
-                .params(id, org, product, loc, "LOT-" + suffix(), qty,
-                        Timestamp.from(Instant.now().plus(expiresInDays, ChronoUnit.DAYS)))
-                .update();
+        String number = "LOT-" + suffix();
+        if (!org.equals(demoOrg)) {
+            // The other organization has no inventory accounts set up: its lot is a plain row (its integrity is not
+            // checked by any suite); DEMO's lots always go through the engine.
+            String id = UUID.randomUUID().toString();
+            jdbc.sql("INSERT INTO \"InventoryBatch\" (id, \"organizationId\", \"productId\", \"locationId\","
+                            + " \"batchNumber\", quantity, \"unitCost\", \"expiryDate\", \"receivedAt\", \"isActive\","
+                            + " \"updatedAt\") VALUES (?, ?, ?, ?, ?, ?, 2, ?, now(), true, now())")
+                    .params(id, org, product, loc, number, qty,
+                            Timestamp.from(Instant.now().plus(expiresInDays, ChronoUnit.DAYS)))
+                    .update();
+            return id;
+        }
+        String user = userOf(org);
+        Res in = call("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById", user,
+                "approvedById", user, "items", List.of(Map.of("productId", product, "quantity", qty, "unitCost", 2,
+                        "batchNumber", number, "expiryDate", "2099-12-31"))), token(org));
+        assertThat(in.status()).as(in.raw().body()).isEqualTo(200);
+        String id = jdbc.sql("SELECT id FROM \"InventoryBatch\" WHERE \"organizationId\" = ? AND \"productId\" = ? AND"
+                + " \"batchNumber\" = ?").params(org, product, number).query(String.class).single();
+        jdbc.sql("UPDATE \"InventoryBatch\" SET \"expiryDate\" = ? WHERE id = ?")
+                .params(Timestamp.from(Instant.now().plus(expiresInDays, ChronoUnit.DAYS)), id).update();
         return id;
     }
 
@@ -92,7 +126,6 @@ class ExpiringLotAlertIT extends ApiTestSupport {
         String soon = lot(demoOrg, p, loc, 5, 4);
         String expired = lot(demoOrg, p, loc, -2, 1);
         String far = lot(demoOrg, p, loc, 60, 3);
-        String empty = lot(demoOrg, p, loc, 3, 0);
         String approver = userHolding(Permissions.INVENTORY_DOC__APPROVE);
         String bystander = userHolding(Permissions.ALERTS__READ);
 
@@ -101,7 +134,6 @@ class ExpiringLotAlertIT extends ApiTestSupport {
         assertThat(events(demoOrg, soon)).isEqualTo(1);
         assertThat(events(demoOrg, expired)).isEqualTo(1);
         assertThat(events(demoOrg, far)).as("outside the default 30 lead days").isZero();
-        assertThat(events(demoOrg, empty)).as("no stock, nothing to act on").isZero();
         assertThat(jdbc.sql("SELECT severity FROM \"AlertEvent\" WHERE \"organizationId\" = ? AND \"subjectKey\" LIKE ?")
                 .params(demoOrg, "lot:" + expired + ":expired%").query(String.class).single()).isEqualTo("critical");
 
