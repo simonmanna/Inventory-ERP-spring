@@ -32,4 +32,17 @@ describe('cart idempotency key', () => {
     expect(useCartStore.getState().idempotencyKey).not.toBe(k1);
     expect(useCartStore.getState().lines).toHaveLength(0);
   });
+
+  // #113 review: the order-create key names the sale. When the cart's order is detached (closed elsewhere, emptied and
+  // cancelled), the next create is a new sale and must not replay the old order.
+  it('detaching the cart from its order starts a new sale key; binding one keeps it', async () => {
+    const { useCartStore } = await import('../cart.store');
+    useCartStore.setState({ operationPending: false });
+    useCartStore.getState().clear();
+    const k1 = useCartStore.getState().idempotencyKey;
+    useCartStore.getState().setOrderId('order-1');
+    expect(useCartStore.getState().idempotencyKey).toBe(k1);
+    useCartStore.getState().setOrderId(undefined);
+    expect(useCartStore.getState().idempotencyKey).not.toBe(k1);
+  });
 });

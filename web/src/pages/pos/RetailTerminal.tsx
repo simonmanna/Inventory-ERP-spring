@@ -306,7 +306,10 @@ const RetailTerminal: React.FC = () => {
       if (!st.orderId && st.lines.length > 0) {
         st.setOrderId((order as any).id);
         st.setTabVersion((order as any).version);
-        orderSaveSig.current = creatingSignature;
+        // #113 review: a replayed create holds the lines first saved; baseline on them so the auto-save adds the rest.
+        const serverItems = (order as any)?.items;
+        orderSaveSig.current = Array.isArray(serverItems) && serverItems.length !== st.lines.length
+          ? orderSig(serverItems.map(serverLineToCart)) : creatingSignature;
       }
     }).catch(() => { /* offline / failed — local cart still sells via checkout */ })
       .finally(() => { pendingOrderCreate.current = false; });
