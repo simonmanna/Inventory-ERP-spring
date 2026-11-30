@@ -66,6 +66,9 @@ class SalesRevenueDeferralIT extends ApiTestSupport {
     InventoryIntegrityService integrity;
 
     @Autowired
+    com.inventoryerp.sales.application.SalesOrderService orderService;
+
+    @Autowired
     DataSource dataSource;
 
     final String sfx = UUID.randomUUID().toString().substring(0, 8);
@@ -628,5 +631,58 @@ class SalesRevenueDeferralIT extends ApiTestSupport {
                 + " \"sourceId\" = ? AND status NOT IN ('cancelled', 'closed')").param(so).update();
         assertThat(integrityRows(InventoryIntegrityService.INVOICE_UNDELIVERED).stream()
                 .map(r -> String.valueOf(r.get("invoiceId")))).doesNotContain(inv);
+    }
+    @Test
+    @DisplayName("IIP R1 P2-1 a return closed as replacement or none settles nothing on the sale: its revenue held"
+            + " while it was open is released")
+    void returnClosedWithoutCreditReleases() {
+        for (String outcome : List.of("replacement", "none")) {
+            String c = customer();
+            String so = order(c, goods, 10);
+            invoice(so);
+            JsonNode t = trip(so, 10);
+            issue(t);
+            pod(t, 10, 0);
+            String r = ok(201, "POST", "/sales/returns", Map.of("orderId", so, "reason", "damaged", "lines", List.of(
+                    Map.of("orderLineId", lineId(so), "quantity", 2)))).get("id").asString();
+            ok(200, "POST", "/sales/returns/" + r + "/approve", null);
+            money("/sales/returns/" + r + "/receive", Map.of());
+            drainOutboxFully();
+            assertThat(qtyDeferred(so)).as(outcome + ": 2 back, still open").isEqualTo(2);
+
+            money("/sales/returns/" + r + "/inspect", Map.of());
+            money("/sales/returns/" + r + "/close", Map.of("outcome", outcome));
+            drainOutboxFully();
+            assertThat(qtyDeferred(so)).as(outcome + ": nothing credited, the deferral is released").isEqualTo(0);
+            assertThat(liability(c)).as(outcome).isEqualByComparingTo("0");
+            assertThat(revenue(c)).as(outcome + ": the invoice stands in full").isEqualByComparingTo("-1000");
+            int movements = entries("sales_revenue_deferral", so) + entries("sales_revenue_release", so);
+            resync(so);
+            assertThat(entries("sales_revenue_deferral", so) + entries("sales_revenue_release", so))
+                    .isEqualTo(movements);
+            ledger.receivableTiesOut(c);
+        }
+        ledger.trialBalanceZero();
+    }
+    @Test
+    @DisplayName("IIP R1 P3-7: an order whose reservation re-plan failed after a fulfilment rebuild is flagged and the"
+            + " nightly reconcile re-plans it and clears the flag")
+    void failedReservationFollowIsRerun() {
+        String c = customer();
+        String so = order(c, goods, 5);
+        String line = lineId(so);
+        String reserved = "SELECT COALESCE(sum(quantity), 0) FROM \"StockReservation\" WHERE \"sourceType\" ="
+                + " 'sales_order_line' AND \"sourceId\" = ? AND status = 'active'";
+        assertThat(jdbc.sql(reserved).param(line).query(BigDecimal.class).single()).isEqualByComparingTo("5");
+        // the state a failed follow-up leaves: reservations not re-planned, the order flagged
+        jdbc.sql("DELETE FROM \"StockReservation\" WHERE \"sourceType\" = 'sales_order_line' AND \"sourceId\" = ?")
+                .param(line).update();
+        jdbc.sql("UPDATE \"SalesOrder\" SET \"reservationFollowPending\" = true WHERE id = ?").param(so).update();
+
+        new com.inventoryerp.sales.application.SalesReconcileJob(jdbc, fulfilment, billing, orderService, deferrals,
+                txm).refollowReservations();
+        assertThat(jdbc.sql(reserved).param(line).query(BigDecimal.class).single()).isEqualByComparingTo("5");
+        assertThat(jdbc.sql("SELECT \"reservationFollowPending\" FROM \"SalesOrder\" WHERE id = ?").param(so)
+                .query(Boolean.class).single()).isFalse();
     }
 }

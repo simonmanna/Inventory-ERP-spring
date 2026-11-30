@@ -333,6 +333,12 @@ Spring-only (the sales module has no Nest counterpart); no route, path or JSON f
 - **Revenue deferral (owner decision 2026-11-30, S5):** `T = max(N − (D − R − W), 0)` with R = goods received back on
   returns (`qtyReturned`), no longer only the credited part, so revenue is held again as soon as the receipt reverses
   COGS; closing the return with a credit lowers N by the same quantity. The unbilled accrual already used this R.
+  IIP R1 (P2-2 of the review, P2-1 there): R counts a return while it is open (received / inspected) and once closed
+  with `credit_note` or `refund`; a return closed as `replacement` or `none` settles nothing on the sale and drops out
+  of R, in the deferral and the unbilled accrual alike (`qtyReturned` itself is unchanged).
+- **R1 (P3-7) reservation follow-up:** when re-planning a sales order's reservations after a fulfilment rebuild fails
+  (after commit, its own transaction), the order is flagged (`SalesOrder.reservationFollowPending`, V756) and the
+  nightly sales reconcile re-plans it and clears the flag.
   Close-short and credit-undelivered still count returns once credited, so goods on an open return are credited
   through the return, never twice. A return closed with outcome `none` / `replacement` keeps its quantity deferred
   (same R as the accrual).

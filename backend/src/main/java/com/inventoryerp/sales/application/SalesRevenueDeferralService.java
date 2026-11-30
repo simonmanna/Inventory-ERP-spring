@@ -275,7 +275,12 @@ public class SalesRevenueDeferralService {
     /** Per order line of the order: product, net invoiced, net dispatched, returned-and-credited and written off. */
     private List<Map<String, Object>> figures(String orderId) {
         return raw("""
-                SELECT l.id, l.description, l."productId", l."qtyReturnCredited" AS rc, l."qtyReturned" AS rr,
+                SELECT l.id, l.description, l."productId", l."qtyReturnCredited" AS rc,
+                       COALESCE((SELECT sum(rl."receivedQty" - COALESCE(rl."rejectedQty", 0))
+                                   FROM "SalesReturnLine" rl JOIN "SalesReturn" r ON r.id = rl."returnId"
+                                  WHERE rl."orderLineId" = l.id AND r."physicalReturn"
+                                    AND (r.status IN ('received', 'inspected')
+                                         OR (r.status = 'closed' AND r.outcome IN ('credit_note', 'refund')))), 0) AS rr,
                        l."qtyWrittenOff" AS w,
                        COALESCE((SELECT sum(k.quantity) FROM "SalesInvoiceLink" k JOIN "Document" d ON d.id = k."documentId"
                                   WHERE k."orderLineId" = l.id AND k.kind = 'regular'
@@ -298,10 +303,11 @@ public class SalesRevenueDeferralService {
 
     /**
      * {@code T} for one line of {@link #figures}: never below 0, never above what is net invoiced. IIP J2 (S5, owner
-     * decision 2026-11-30): the deferral subtracts goods received back on returns ({@code qtyReturned}, received −
-     * rejected), not only the credited ones, so revenue moves with the COGS the receipt already reversed; once the
-     * return is credited the credit note lowers N by the same quantity (no double effect). The unbilled accrual uses
-     * the same R, so the two stay mirrors.
+     * decision 2026-11-30): the deferral subtracts goods received back on returns (received − rejected), not only the
+     * credited ones, so revenue moves with the COGS the receipt already reversed; once the return is credited the credit
+     * note lowers N by the same quantity (no double effect). IIP R1 (P2-1): a return closed as {@code replacement} or
+     * {@code none} settles nothing on this sale, so it drops out of R and its deferral is released. The unbilled accrual
+     * uses the same R, so the two stay mirrors.
      */
     private static BigDecimal target(Map<String, Object> l) {
         return target(l, dec(l.get("rr")));

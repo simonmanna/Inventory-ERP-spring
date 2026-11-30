@@ -87,6 +87,8 @@ public class SalesUnbilledAccrualService {
                  ret AS (
                    SELECT rl."orderLineId" AS lid,
                           sum(CASE WHEN r."physicalReturn" AND r."receivedAt" < ?
+                                        AND NOT (r.status = 'closed' AND r.outcome IN ('replacement', 'none')
+                                                 AND r."closedAt" < ?)
                                    THEN rl."receivedQty" - COALESCE(rl."rejectedQty", 0) ELSE 0 END) AS returned,
                           sum(CASE WHEN NOT r."physicalReturn" AND r.status = 'closed'
                                         AND r.outcome IN ('credit_note', 'refund') AND r."closedAt" < ?
@@ -383,7 +385,7 @@ public class SalesUnbilledAccrualService {
         Map<String, String> revenueAccounts = new HashMap<>();
         List<Figure> out = new ArrayList<>();
         List<Map<String, Object>> problems = new ArrayList<>();
-        for (Map<String, Object> r : raw(FIGURES, end, org(), end, end, end, org(), org(), end, end, end, org())) {
+        for (Map<String, Object> r : raw(FIGURES, end, org(), end, end, end, end, org(), org(), end, end, end, org())) {
             BigDecimal dispatched = dec(r.get("dispatched"));
             BigDecimal returned = dec(r.get("returned"));
             BigDecimal written = dec(r.get("written"));

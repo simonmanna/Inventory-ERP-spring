@@ -156,7 +156,8 @@ public class SalesFulfilmentService {
      * IIP LK-4: the order's reservations are re-planned once the rebuild has committed, in their own transaction (sales
      * order → cells in the engine's order), never while a dispatch still holds the quant locks of the cells it issued
      * (a reservation cell of another product taken then is out of the engine's lock order). Reservations are soft
-     * state: a failure here is logged and leaves the committed rebuild as it is.
+     * state: a failure here is logged and leaves the committed rebuild as it is. IIP R1 (P3-7): the order is then
+     * flagged ({@code reservationFollowPending}) and the nightly {@link SalesReconcileJob} re-plans it.
      */
     private void followAfterCommit(String orderId) {
         Runnable follow = () -> {
@@ -166,6 +167,14 @@ public class SalesFulfilmentService {
                 org.slf4j.LoggerFactory.getLogger(SalesFulfilmentService.class).warn(
                         "Re-planning the reservations of sales order {} after a fulfilment rebuild failed: {}", orderId,
                         e.getMessage());
+                try {
+                    followTx.executeWithoutResult(st -> db.update("UPDATE \"SalesOrder\" SET"
+                            + " \"reservationFollowPending\" = true WHERE id = ? AND \"organizationId\" = ?", orderId,
+                            org()));
+                } catch (RuntimeException flag) {
+                    org.slf4j.LoggerFactory.getLogger(SalesFulfilmentService.class).error(
+                            "Could not flag sales order {} for a reservation re-plan: {}", orderId, flag.getMessage());
+                }
             }
         };
         if (followTx == null) {
@@ -181,6 +190,31 @@ public class SalesFulfilmentService {
         } else {
             follow.run();
         }
+    }
+
+    /**
+     * IIP R1 (P3-7): re-plan the reservations of every order of the current organisation whose follow-up after a
+     * fulfilment rebuild failed, one transaction per order; the flag clears with a successful re-plan. Returns how many
+     * were re-planned.
+     */
+    public int refollowPending() {
+        int done = 0;
+        for (Map<String, Object> r : db.rows("SELECT id FROM \"SalesOrder\" WHERE \"organizationId\" = ? AND"
+                + " \"reservationFollowPending\" ORDER BY id", org())) {
+            String orderId = (String) r.get("id");
+            try {
+                followTx.executeWithoutResult(st -> {
+                    atp.followOrder(orderId);
+                    db.update("UPDATE \"SalesOrder\" SET \"reservationFollowPending\" = false WHERE id = ? AND"
+                            + " \"organizationId\" = ?", orderId, org());
+                });
+                done++;
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(SalesFulfilmentService.class).warn(
+                        "Re-planning the reservations of sales order {} failed again: {}", orderId, e.getMessage());
+            }
+        }
+        return done;
     }
 
     /** Per order line: quantities from the fleet delivery orders of this sales order (not cancelled). */
