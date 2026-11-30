@@ -545,15 +545,18 @@ public class PosOrdersService {
                 overrides.verifyOperationApproval(overrideById, (String) dto.get("overridePin"), "void");
             }
             BigDecimal remaining = current.subtract(asked);
+            BigDecimal voidedBefore = PosSql.dec(row.get("voidedQty"));
             if (whole) {
+                // W1 review (deviation): voidedQty is the line's running total; Nest overwrote it with the remaining
+                // quantity, so a whole void after a partial one under-reported the voided units (audit, waste, LP).
                 db.update(OrderItem.class, Obj.of("cancelled", true, "cancelledAt", PosDb.raw(NOW), "cancelReason", reason,
-                        "voidedBy", user(), "voidApprovedBy", overrideById, "voidedQty", current),
+                        "voidedBy", user(), "voidApprovedBy", overrideById, "voidedQty", voidedBefore.add(current)),
                         "id = ?", row.get("id"));
             } else {
                 db.update(OrderItem.class, Obj.of("quantity", remaining,
                         "kitchenPrintedQty", row.get("kitchenPrintedQty") == null ? null : firedQty.min(remaining),
                         "kotPrintedQty", PosSql.dec(row.get("kotPrintedQty")).min(remaining),
-                        "voidedQty", PosSql.dec(row.get("voidedQty")).add(asked), "cancelReason", reason,
+                        "voidedQty", voidedBefore.add(asked), "cancelReason", reason,
                         "voidedBy", user(), "voidApprovedBy", overrideById), "id = ?", row.get("id"));
             }
             recomputeOrderTotals(orderId, Map.of());
@@ -563,8 +566,8 @@ public class PosOrdersService {
             // W1 / C2: the fired part is wasted in this transaction (each line under its own savepoint), so a crash can
             // no longer commit the void and lose the waste. Nest wasted after the void, un-awaited.
             if (firedQty.signum() > 0) {
-                // Keyed by the line's units voided so far including this void (whole voids overwrite voidedQty).
-                BigDecimal unitsGone = PosSql.dec(row.get("voidedQty")).add(asked);
+                // Keyed by the line's units voided so far including this void (= the new voidedQty).
+                BigDecimal unitsGone = voidedBefore.add(asked);
                 kitchenWaste.record(orgId, orderId, List.of(new KitchenWaste.Line((String) row.get("id"),
                         asked.min(firedQty).doubleValue(), unitsGone.doubleValue())), reason, overrideById);
             }

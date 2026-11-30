@@ -557,6 +557,6 @@ class PosSaleIT extends ApiTestSupport {
     void authorizationMatrix() {
         // 219 ported Nest routes + 5 post-parity /returns routes (docs/spec/pos.md "Deviations") + the Posting Monitor
         // abandon route (review 2026-11-17, ACR-17) + POST /pos/cash-drawer/openings (LP2b, 2026-11-19).
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(226);
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(227);
     }
 }
