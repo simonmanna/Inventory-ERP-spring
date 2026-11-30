@@ -19,7 +19,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * ADR-S097 live updates: {@code POST /pos/stream-ticket} issues a one-time ticket that opens any POS event stream
- * (any signed-in user — the stream route checks its own permission), and {@code GET /pos/events/stream} relays change
+ * (to a user who can open a till or a KDS — each stream route still checks its own permission), and {@code GET /pos/events/stream} relays change
  * signals ({@code kind, id, branchId, …}) for this organisation, optionally only one branch's.
  */
 @RestController
@@ -35,6 +35,7 @@ public class PosRealtimeController {
     }
 
     @PostMapping("/stream-ticket")
+    @RequirePermissions(value = {Permissions.POS__READ, Permissions.POS__KDS}, anyOf = true)
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> streamTicket(HttpServletRequest request) {
         return tickets.issue((AuthUser) request.getAttribute(AuthUser.ATTRIBUTE), TenantContext.posUserId());
