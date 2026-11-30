@@ -96,7 +96,7 @@ Every item must be ticked, or explicitly waived by the owner in writing.
 
 - [ ] PRs #108 → #114 reviewed and merged in order; CI green on `main` after the last merge.
 - [ ] The demo seed has been run on a non-production DEMO stack, and §2–§6 have passed for the chosen deployment mode.
-- [ ] Deviations approved by the owner (`docs/spec/pos.md`):
+- [x] Deviations approved by the owner on 2026-11-30 (`docs/spec/pos.md`):
   - split-bill needs `pos:checkout`
   - print delivery and reprint as COPY
   - stream tickets (`pos:read` or `pos:kds`)

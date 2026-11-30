@@ -83,7 +83,7 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
-POS restaurant readiness W7 (PR #114, **pending owner sign-off**):
+POS restaurant readiness W7 (PR #114, **approved by the owner 2026-11-30**):
 
 - **Per-customer locking of loyalty, store credit and customer tabs.** Nest read and wrote these balances without a
   lock (lost updates, double redemption). Each points, credit and tab write now takes a transaction-scoped
@@ -389,7 +389,7 @@ Same as Nest, kept on purpose:
   `offline_clock_skew` (stored at the receive time) with `payload.channel = online`, once per request and time.
   Report-only: these two kinds no longer hold a period close (they never were unposted sale lines).
 
-### Restaurant readiness W1 (2026-11-29, branch `phase/R-pos-w1-correctness`, awaiting owner approval)
+### Restaurant readiness W1 (2026-11-29, branch `phase/R-pos-w1-correctness`, PR #108; deviations owner-approved 2026-11-30)
 
 Audit: `docs/audits/2026-11-29-pos-restaurant-readiness.md`. Lifecycle: `docs/spec/pos-restaurant-lifecycle.md`.
 Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
@@ -465,7 +465,7 @@ Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
     - tests: spend to 0, then reissue, giving 201 and one row; and parallel reissues.
   - Needs owner approval.
 
-### Restaurant readiness W2 (2026-11-29, branch `phase/R-pos-w2-printing`, owner-approved, PR #109)
+### Restaurant readiness W2 (2026-11-29, branch `phase/R-pos-w2-printing`, PR #109; deviations owner-approved 2026-11-30)
 
 ADR-S096, migration V742 (`PosPrinter`, `PosPrintJob`). Post-parity extension; every Nest route keeps its contract.
 
@@ -517,7 +517,7 @@ ADR-S096, migration V742 (`PosPrinter`, `PosPrintJob`). Post-parity extension; e
     - every print-job and printer query is filtered by organisation;
     - fire-kitchen returns `printStatus` and `printJobIds`, as the ADR says.
 
-### Restaurant readiness W3 (2026-11-29, branch `phase/R-pos-w3-realtime`)
+### Restaurant readiness W3 (2026-11-29, branch `phase/R-pos-w3-realtime`, PR #110; deviations owner-approved 2026-11-30)
 
 ADR-S097, migration V743 (`PosStreamTicket`). Post-parity extension; existing stream routes keep their contract.
 
@@ -554,7 +554,7 @@ Not in W3: Android has no SSE (it keeps polling); the communication inbox stream
 connection pooler in transaction mode (pgbouncer) cannot carry `LISTEN` — the listener uses a direct connection;
 signals sent while a replica's listener reconnects are lost (clients receive `resync`, polling covers the gap).
 
-### Restaurant readiness W4 (2026-11-29, branch `phase/R-pos-w4-workflow`)
+### Restaurant readiness W4 (2026-11-29, branch `phase/R-pos-w4-workflow`, PR #111; deviations owner-approved 2026-11-30)
 
 ADR-S098. No migration. Post-parity extension; existing routes keep their contract.
 
@@ -580,7 +580,7 @@ ADR-S098. No migration. Post-parity extension; existing routes keep their contra
 
 Not in W4: service charge and tips (owner GL decision), split by seat (needs a seat on order lines).
 
-### Restaurant readiness W5 (2026-11-29, branch `phase/R-pos-w5-offline`)
+### Restaurant readiness W5 (2026-11-29, branch `phase/R-pos-w5-offline`, PR #112; deviations owner-approved 2026-11-30)
 
 No migration. Additive fields only; older clients ignore them.
 
@@ -611,7 +611,7 @@ No migration. Additive fields only; older clients ignore them.
    overwrite a re-registered device; 43-character fallback receipt numbers; the Android prefix field was silently
    reverted.
 
-### Restaurant readiness W6 (2026-11-29, branch `phase/R-pos-w6-pilot`)
+### Restaurant readiness W6 (2026-11-29, branch `phase/R-pos-w6-pilot`, PR #113; deviations owner-approved 2026-11-30)
 
 No migration.
 
@@ -647,7 +647,7 @@ No migration.
    race test passed when both sides failed (now one must win and the loser get a 4xx); `create` lost its OpenAPI
    response type; the demo seed stopped on an existing table number. The race helper uses a thread per caller.
 
-### Restaurant readiness W7 (2026-11-29, branch `phase/R-pos-w7-later`)
+### Restaurant readiness W7 (2026-11-29, branch `phase/R-pos-w7-later`, PR #114; deviations owner-approved 2026-11-30)
 
 No migration. W7 builds only what needs no owner decision.
 
@@ -702,13 +702,14 @@ No migration. W7 builds only what needs no owner decision.
    - Existing rows are not rewritten. A mismatch found in step 1 goes to the owner.
 5. **Pre-existing bug found (Nest has it too, not fixed).** When a customer's store credit is spent to 0, the row
    becomes `isActive = false`. A later `issueCredit` looks only for an active row, tries to insert a second row, and
-   hits the unique key, so the customer gets 409. Fixing it (reactivate the row) is a deviation that needs owner
-   approval.
+   hits the unique key, so the customer gets 409. Fixing it (reactivate the row) is a deviation, approved by the owner
+   on 2026-11-30; the fix is not built yet (its own PR).
 6. **Pre-existing bug found in the #114 review (Nest has it too, not fixed): a settled tab cannot be reopened.**
    `settleTab` closes the tab (`isOpen = false`) when it is paid to 0, but `CustomerTab (organizationId, partnerId)` is
    unique for all rows. `getTab` looks only for an open tab, so the next `tab/open` or `tab/charge` for that customer
    inserts a second row and gets 409. Proposed fix, same shape as the store-credit one: reopen the closed row under the
-   customer lock. A deviation; needs owner approval.
+   customer lock. A deviation; the owner approved the deviations on 2026-11-30 — the fix itself is not built yet
+   (its own PR, together with the store-credit one).
 
 ## Status
 
