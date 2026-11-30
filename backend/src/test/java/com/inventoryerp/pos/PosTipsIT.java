@@ -258,6 +258,34 @@ class PosTipsIT extends ApiTestSupport {
 
     @Test
     @Order(7)
+    @DisplayName("W8 drill: a manager (cash_session:cash_out) pays out the tips of a cashier's own shift at close")
+    void managerPaysOutCashierShift() {
+        String cashier = tokenHolding("cash_session:open", "cash_session:read", "pos:read", "pos:checkout");
+        String till = ok(201, "POST", "/cash-registers", Map.of("code", "TIPC-" + sfx, "name", "Cashier till " + sfx))
+                .get("id").asString();
+        Res opened = call("POST", "/cash-sessions/open", Map.of("cashRegisterId", till, "openingFloat", 0),
+                Map.of("Authorization", "Bearer " + cashier, "Idempotency-Key", UUID.randomUUID().toString()));
+        assertThat(opened.status()).as(opened.raw().body()).isEqualTo(200);
+        String shift = opened.body().get("id").asString();
+        try {
+            Map<String, Object> body = checkoutBody("cash", Map.of("amount", 2000, "method", "cash"), 120000);
+            body.put("cashSessionId", shift);
+            Res sale = call("POST", "/pos/checkout", body, Map.of("Authorization", "Bearer " + cashier,
+                    "Idempotency-Key", UUID.randomUUID().toString()));
+            assertThat(sale.status()).as(sale.raw().body()).isEqualTo(200);
+            orders.add(sale.body().get("orderId").asString());
+            // the admin holds cash_session:cash_out but is not the shift's cashier (shared drawer off)
+            JsonNode out = money(200, "POST", "/pos/tips/payout", Map.of("cashSessionId", shift, "amount", 2000));
+            assertThat(dec(out.get("outstanding"))).isEqualByComparingTo("0");
+            assertThat(credited("cash_movement", out.get("cashMovementId").asString(), "2190"))
+                    .isEqualByComparingTo("-2000");
+        } finally {
+            forceCloseSessions(List.of(till));
+        }
+    }
+
+    @Test
+    @Order(7)
     @DisplayName("pay-out needs cash_session:cash_out (403); another organisation sees no shift (404)")
     void permissionAndTenancy() {
         String cashier = tokenHolding("cash_session:open", "cash_session:read", "pos:read");

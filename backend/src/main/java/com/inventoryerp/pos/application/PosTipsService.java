@@ -180,9 +180,10 @@ public class PosTipsService {
             if (!"open".equals(s.get("status"))) {
                 throw ApiException.badRequest("Session is not open");
             }
-            if (!String.valueOf(s.get("userId")).equals(user()) && !settings.sharedDrawer()) {
-                throw ApiException.forbidden("This cash session belongs to a different cashier");
-            }
+            // W8 drill (owner: tips are cashed out at shift close): the pay-out is a supervisor's act, authorised by
+            // cash_session:cash_out on the route, on any open shift of the organisation. Cashiers normally lack that
+            // permission, so an owner-only rule left a cashier's tips unpayable. Capped at the shift's outstanding
+            // tips; the paying user is recorded on the PosTip row and the cash movement.
             BigDecimal outstanding = outstanding(orgId, cashSessionId);
             if (amount.compareTo(outstanding) > 0) {
                 throw ApiException.badRequest("Tips paid out cannot exceed the tips payable for this shift ("
