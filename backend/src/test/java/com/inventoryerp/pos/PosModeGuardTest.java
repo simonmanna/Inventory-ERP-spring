@@ -23,7 +23,9 @@ class PosModeGuardTest {
     static final Pattern MODE_COMPARE = Pattern.compile(
             "(posMode|pos\\.mode|\\bmode\\b)[^;\\n]*(===?|!==?|\\.equals\\()\\s*['\"]?(cafe|retail|rental|restaurant|takeaway|bar)['\"]"
                     + "|['\"](cafe|retail|rental|restaurant|takeaway|bar)['\"]\\s*(===?|!==?)\\s*posMode"
-                    + "|\"(cafe|retail|rental|restaurant|takeaway|bar)\"\\.equals\\((posMode|mode)\\b");
+                    + "|\"(cafe|retail|rental|restaurant|takeaway|bar)\"\\.equals\\((posMode|mode)\\b"
+                    // #111: a raw mode in a list check (`modes.includes(posMode)`) misses the new modes
+                    + "|\\.includes\\((posMode|mode)\\)");
 
     static final Set<String> ALLOWED = Set.of(
             "PosCapabilities.java", // the resolver
