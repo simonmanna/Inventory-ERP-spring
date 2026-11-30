@@ -138,9 +138,49 @@ public class SalesFulfilmentService {
                 deferrals.resync(orderId, "fulfilment");
             }
             orders.refreshStatus(orderId);
-            atp.followOrder(orderId);
+            followAfterCommit(orderId);
         }
         return changed;
+    }
+
+    private org.springframework.transaction.support.TransactionTemplate followTx;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setFollowTransactions(org.springframework.transaction.PlatformTransactionManager txm) {
+        this.followTx = new org.springframework.transaction.support.TransactionTemplate(txm);
+        this.followTx.setPropagationBehavior(
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /**
+     * IIP LK-4: the order's reservations are re-planned once the rebuild has committed, in their own transaction (sales
+     * order → cells in the engine's order), never while a dispatch still holds the quant locks of the cells it issued
+     * (a reservation cell of another product taken then is out of the engine's lock order). Reservations are soft
+     * state: a failure here is logged and leaves the committed rebuild as it is.
+     */
+    private void followAfterCommit(String orderId) {
+        Runnable follow = () -> {
+            try {
+                followTx.executeWithoutResult(st -> atp.followOrder(orderId));
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(SalesFulfilmentService.class).warn(
+                        "Re-planning the reservations of sales order {} after a fulfilment rebuild failed: {}", orderId,
+                        e.getMessage());
+            }
+        };
+        if (followTx == null) {
+            atp.followOrder(orderId);
+        } else if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            follow.run();
+                        }
+                    });
+        } else {
+            follow.run();
+        }
     }
 
     /** Per order line: quantities from the fleet delivery orders of this sales order (not cancelled). */

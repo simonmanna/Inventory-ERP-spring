@@ -1,6 +1,7 @@
 package com.inventoryerp.inventory;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.inventoryerp.inventory.application.LayerCostWriter;
 import com.inventoryerp.inventory.audit.InventoryAuditSupport;
@@ -519,6 +520,26 @@ class InventoryEngineHardeningIT extends InventoryAuditSupport {
         assertThat(row.get("variantId")).isEqualTo(variant);
         assertThat(dec(row.get("totalValue"))).isEqualByComparingTo("50");
         assertIntegrityGreen();
+    }
+
+    @Test
+    @DisplayName("IIP X-7: a rental checkout moves the unit's own serial or nothing (pinned, never another unit's)")
+    void rentalTransferPinsTheUnitSerial() {
+        String p = product("RENT-PIN", Map.of("serialTracking", true));
+        String stockLoc = asOrg(() -> rentalLocations.resolve(org, "stock"));
+        String other = "RP0-" + sfx();
+        String unitSerial = "RP1-" + sfx();
+        receive(p, stockLoc, 1, 40, m -> m.serials(List.of(other)));
+        receive(p, alt, 1, 50, m -> m.serials(List.of(unitSerial)));
+        String serialId = jdbc.sql("SELECT id FROM \"InventorySerial\" WHERE \"organizationId\" = ? AND"
+                + " \"serialNumber\" = ?").params(org, unitSerial).query(String.class).single();
+        String unitId = insert("RentalUnit", Map.of("organizationId", org, "unitCode", "U-" + sfx(), "productId", p,
+                "inventorySerialId", serialId, "updatedAt", now()));
+        assertThatThrownBy(() -> asOrgRun(() -> rentalPosting.checkoutTransfer("AG-" + sfx(), p, 1, unitId)))
+                .hasMessageContaining("Serial number(s) not available at the source location: " + unitSerial);
+        assertThat(jdbc.sql("SELECT \"locationId\" FROM \"InventorySerial\" WHERE \"organizationId\" = ? AND"
+                + " \"serialNumber\" = ?").params(org, other).query(String.class).single())
+                .as("another unit's serial stays").isEqualTo(stockLoc);
     }
 
     // ------------------------------------------------------------------ P2-11 audit trail, cost gating

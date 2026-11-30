@@ -106,6 +106,14 @@ public class DebitNotesService {
         this.tx = new TransactionTemplate(txm);
     }
 
+    private com.inventoryerp.inventory.application.LocationScope locationScope;
+
+    /** IIP M-20: the user's data scope for the location a return names (setter: keeps the constructor as it is). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLocationScope(com.inventoryerp.inventory.application.LocationScope locationScope) {
+        this.locationScope = locationScope;
+    }
+
     /** Draft note with lines; tax is computed at post time. */
     public Map<String, Object> create(CreateInput input) {
         String orgId = org();
@@ -629,7 +637,8 @@ public class DebitNotesService {
                 noteTax = noteTax.add(lineTax(ln, false, new java.util.LinkedHashMap<>()));
                 BigDecimal qty = Money.dec(ln.get("quantity"));
                 Map<String, Object> product = ln.get("productId") == null ? null : SqlRows.one(jdbc.sql("SELECT"
-                        + " \"trackInventory\", \"productType\"::text AS \"productType\" FROM \"Product\" WHERE id = ?"
+                        + " \"trackInventory\", \"batchTracking\", \"productType\"::text AS \"productType\" FROM"
+                        + " \"Product\" WHERE id = ?"
                         + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(ln.get("productId"), orgId));
                 boolean isStock = product != null && Boolean.TRUE.equals(product.get("trackInventory"))
                         && ("stockable".equals(product.get("productType"))
@@ -657,27 +666,33 @@ public class DebitNotesService {
                 BigDecimal apPriceFunctional = functional(apPrice, rate);
                 apFunctional = apFunctional.add(apPriceFunctional);
                 grniCleared = grniCleared.add(grniValue);
-                Map<String, Object> location = chosen != null ? chosen
-                        : consumed.isEmpty() || consumed.getFirst().warehouseId() == null ? defaultReturnLocation(orgId)
-                                : SqlRows.one(jdbc.sql("SELECT * FROM \"InventoryLocation\" WHERE id = ? AND"
-                                        + " \"organizationId\" = ?").params(consumed.getFirst().warehouseId(), orgId));
-                if (isStock && qty.signum() > 0 && location != null) {
-                    StockMove move = StockMove.of((String) ln.get("productId"), (String) location.get("id"), qty)
-                            .variant((String) ln.get("variantId"))
-                            .uom((String) ln.get("uomId"), ln.get("uomFactor") == null ? null
-                                    : Money.dec(ln.get("uomFactor")))
-                            .moveType("return_to_supplier").skipGl().requireAvailable(true).source("debit_note", id)
-                            .reference((String) note.get("noteNumber"));
-                    Issued issueRes = stock.issue(move);
-                    BigDecimal cost = issueRes == null ? Money.ZERO : Money.dec(issueRes.totalValue());
-                    if (cost.signum() > 0) {
-                        // IPR GL-8 (deviation): credit the account the product's receipts debit (its STOCK_IN rule or
-                        // inventory account override), not the organisation's stock valuation account, so the
-                        // per-account tie-out keeps following the product.
-                        String stockAccount = stockPosting.stockAccount((String) ln.get("productId"), cost);
-                        postingLines.add(com.inventoryerp.inventory.application.StockPostingService.stampLine(
-                                Line.credit(stockAccount, JsNumbers.dec(cost), null), (String) ln.get("productId"),
-                                (String) location.get("id")));
+                // IIP F7 / M-20: the goods leave from each receipt's own warehouse (or the location the note names),
+                // in the receipt line's lot — one issue per (location, lot), not the whole line from the first one.
+                List<ReturnPart> parts = returnParts(consumed, chosen, qty, orgId);
+                if (isStock && qty.signum() > 0 && !parts.isEmpty()) {
+                    BigDecimal cost = Money.ZERO;
+                    for (ReturnPart part : parts) {
+                        StockMove move = StockMove.of((String) ln.get("productId"), part.locationId(), part.quantity())
+                                .variant((String) ln.get("variantId"))
+                                .uom((String) ln.get("uomId"), ln.get("uomFactor") == null ? null
+                                        : Money.dec(ln.get("uomFactor")))
+                                .moveType("return_to_supplier").skipGl().requireAvailable(true)
+                                .source("debit_note", id).reference((String) note.get("noteNumber"));
+                        if (part.batchNumber() != null && Boolean.TRUE.equals(product.get("batchTracking"))) {
+                            move.batch(part.batchNumber()).strategy("MANUAL");
+                        }
+                        Issued issueRes = stock.issue(move);
+                        BigDecimal partCost = issueRes == null ? Money.ZERO : Money.dec(issueRes.totalValue());
+                        if (partCost.signum() > 0) {
+                            // IPR GL-8 (deviation): credit the account the product's receipts debit (its STOCK_IN rule
+                            // or inventory account override), not the organisation's stock valuation account, so the
+                            // per-account tie-out keeps following the product.
+                            String stockAccount = stockPosting.stockAccount((String) ln.get("productId"), partCost);
+                            postingLines.add(com.inventoryerp.inventory.application.StockPostingService.stampLine(
+                                    Line.credit(stockAccount, JsNumbers.dec(partCost), null),
+                                    (String) ln.get("productId"), part.locationId()));
+                        }
+                        cost = cost.add(partCost);
                     }
                     // Return variance: supplier credit (price) plus GRNI cleared vs the stock cost removed.
                     BigDecimal diff = apPriceFunctional.add(grniValue).subtract(cost);
@@ -737,10 +752,68 @@ public class DebitNotesService {
             stashed = String.valueOf(m.get("locationId"));
         }
         if (stashed != null && !stashed.isEmpty()) {
-            return SqlRows.one(jdbc.sql("SELECT * FROM \"InventoryLocation\" WHERE id = ?"
+            Map<String, Object> loc = SqlRows.one(jdbc.sql("SELECT * FROM \"InventoryLocation\" WHERE id = ?"
                     + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(stashed, orgId));
+            // IIP M-20: the named location is in the user's data scope and holds stock (not a virtual or transit one).
+            if (loc == null) {
+                throw ApiException.badRequest("The return location no longer exists");
+            }
+            if (locationScope != null) {
+                locationScope.assertAllowed(stashed);
+            }
+            String type = String.valueOf(loc.get("type"));
+            if ("virtual".equals(type) || "transit".equals(type)) {
+                throw ApiException.badRequest("Goods are returned to a supplier from a stock location, not from "
+                        + loc.get("name") + " (" + type + ")");
+            }
+            return loc;
         }
         return null;
+    }
+
+    /** One stock issue of a return line: where from, how much (in the note line's unit) and which lot. */
+    private record ReturnPart(String locationId, BigDecimal quantity, String batchNumber) {}
+
+    /**
+     * IIP F7: the issues of a returned line. The receipt quantities it consumed, grouped by (warehouse, lot): from the
+     * location the note names when it names one, else each receipt's warehouse; what no receipt covers (a return
+     * against a bill) from the named location, else the default return warehouse.
+     */
+    private List<ReturnPart> returnParts(List<Consumed> consumed, Map<String, Object> chosen, BigDecimal qty,
+            String orgId) {
+        Map<List<String>, BigDecimal> grouped = new java.util.LinkedHashMap<>();
+        BigDecimal covered = Money.ZERO;
+        String fallback = null;
+        for (Consumed c : consumed) {
+            String loc = chosen != null ? (String) chosen.get("id") : c.warehouseId();
+            if (loc == null) {
+                if (fallback == null) {
+                    Map<String, Object> d = defaultReturnLocation(orgId);
+                    fallback = d == null ? null : (String) d.get("id");
+                }
+                loc = fallback;
+            }
+            if (loc == null) {
+                continue;
+            }
+            String lot = c.batchNumber() == null || c.batchNumber().isBlank() ? null : c.batchNumber();
+            grouped.merge(java.util.Arrays.asList(loc, lot), c.noteQuantity(), BigDecimal::add);
+            covered = covered.add(c.noteQuantity());
+        }
+        BigDecimal rest = qty.subtract(covered);
+        if (rest.signum() > 0) {
+            String loc = chosen != null ? (String) chosen.get("id") : null;
+            if (loc == null) {
+                Map<String, Object> d = defaultReturnLocation(orgId);
+                loc = d == null ? null : (String) d.get("id");
+            }
+            if (loc != null) {
+                grouped.merge(java.util.Arrays.asList(loc, null), rest, BigDecimal::add);
+            }
+        }
+        List<ReturnPart> out = new ArrayList<>();
+        grouped.forEach((k, v) -> out.add(new ReturnPart(k.get(0), v, k.get(1))));
+        return out;
     }
 
     /**
@@ -755,7 +828,7 @@ public class DebitNotesService {
 
     /** Open receipt quantity a return took: in the note line's unit and the receipt line's, at the receipt cost. */
     private record Consumed(String receiptLineId, BigDecimal noteQuantity, BigDecimal receiptQuantity,
-            boolean vouchered, BigDecimal unitCost, String warehouseId) {}
+            boolean vouchered, BigDecimal unitCost, String warehouseId, String batchNumber) {}
 
     /**
      * Gap fix h03-F4: take a returned line's quantity off the supplier's open (unbilled) posted receipt lines of the
@@ -768,7 +841,8 @@ public class DebitNotesService {
         BigDecimal noteFactor = ln.get("uomFactor") != null && Money.dec(ln.get("uomFactor")).signum() > 0
                 ? Money.dec(ln.get("uomFactor")) : units.factorToBase(productId, (String) ln.get("uomId"));
         List<Map<String, Object>> open = SqlRows.list(jdbc.sql("SELECT l.id, l.quantity, l.\"billedQuantity\","
-                        + " l.\"unitCost\", l.\"uomFactor\", l.\"uomId\", r.\"purchaseOrderId\", r.\"warehouseId\","
+                        + " l.\"unitCost\", l.\"uomFactor\", l.\"uomId\", l.\"batchNumber\", r.\"purchaseOrderId\","
+                        + " r.\"warehouseId\","
                         + " (SELECT COALESCE(sum(b.quantity), 0) FROM \"VendorBillReceiptMatch\" b WHERE"
                         + " b.\"goodsReceiptLineId\" = l.id AND b.\"organizationId\" = l.\"organizationId\") AS"
                         + " \"billMatched\" FROM"
@@ -821,7 +895,7 @@ public class DebitNotesService {
                             l.get("purchaseOrderId") != null, Money.dec(l.get("unitCost")))
                     .update();
             out.add(new Consumed((String) l.get("id"), take, takeInReceipt, l.get("purchaseOrderId") != null,
-                    Money.dec(l.get("unitCost")), (String) l.get("warehouseId")));
+                    Money.dec(l.get("unitCost")), (String) l.get("warehouseId"), (String) l.get("batchNumber")));
             remaining = remaining.subtract(take);
         }
         if (SupplierReturnLedger.q(remaining).signum() > 0) {

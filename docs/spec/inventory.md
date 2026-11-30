@@ -809,6 +809,27 @@ IPR review 3, stream R3 (branch `fix/ipr-review3`, **pending owner sign-off**; e
   squared by a negative-stock cost correction (value-only ledger row, Dr cost of sales / Cr stock).
 - **Count freeze (#7) and late corrections (#6):** see the count spec §6 and §4.4a.
 
+IIP J4 (cross-module GL and engine integration, branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)):
+
+- **OI-1: issues post their exact value.** Fleet tyre fitment, project material issue, quarry explosive issue and
+  return, quality downgrade and branch transfer (distribution costing) post the journal at the value the ledger issued
+  (6 dp), not rounded to cents, so `valuation_vs_gl_by_product` stays exact (it drifted 0.002–0.005 per issue at an odd
+  AVCO cost and held the period close). The document fields stay at their column's 2 dp; a project's `wipTieOut` can
+  show a sub-cent difference per issue line (its cost lines keep 2 dp).
+- **OI-4: `unlinked_restocks` also lists the posted-document reversals** (`goods_receipt_reversal` −,
+  `stock_out_reversal` +, `waste_reversal` +, `stock_adjustment_reversal` ±, `stock_transfer_reversal` ± without its
+  transfer moves, `quarry_extraction_reversal` −, `crushing_survey_reversal` ±, `production_stage_reversal` ±,
+  `fleet_fuel_issue_reversal` +) and a fleet work-order `reversal_in` row.
+- **GL-9: revaluation / NRV dates.** A document dated after today is refused (400 "Revaluation date cannot be in the
+  future"); one older than `inventory.maxBackdateDays` is refused (400 "Revaluation date is more than N days in the
+  past"), at create and at post. Document choice: the posted amount is the quantity on hand at posting × the change,
+  and the journal is dated on the revaluation date, so a post is refused when the pool's quantity moved after that day
+  (400 "Stock of X moved after the revaluation date D; date the revaluation today").
+- **C-6: a revaluation reversal restores each lot.** Posting records the quant's running average and every open lot's
+  unit cost (`InventoryRevaluationLine.costsBefore`, V752); the reversal puts those back instead of flattening every lot
+  to the pool's average. Lines posted before V752 keep the old behaviour.
+
+
 ## Status
 
 P3a: 69/69 routes. Tests: `InventoryIT` (locations, items, ledger, document flows incl. approve + reverse, transit,

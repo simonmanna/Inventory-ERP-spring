@@ -596,6 +596,12 @@ approve):
   `orderLineId`, `receivedQty`) asks staff to check and restock by hand. Like other open stock exceptions it holds a
   period close until resolved.
 
+- **IIP LK-4: reservations follow a fulfilment rebuild after its commit** (branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)).
+  `SalesFulfilmentService.rebuild` re-plans the order's reservations (`followOrder`) once its transaction committed, in
+  a transaction of its own (sales order → cells in the engine's order), not while a dispatch still holds the quant
+  locks of the cells it issued. Reservations are soft state: a failure there is logged and the rebuild stays committed.
+
+
 ## Central pricing engine (ADR-S022)
 
 `SalesPricingEngine` prices every channel (sales directly; POS orders, invoices, manual delivery orders and CRM through

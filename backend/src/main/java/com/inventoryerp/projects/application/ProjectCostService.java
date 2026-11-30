@@ -170,7 +170,9 @@ public class ProjectCostService {
         Issued issued = stock.issue(StockMove.of(in.productId(), location, in.quantity()).source("project_issue", id)
                 .notes(in.notes() == null ? "Issue to project " + p.get("code") : in.notes()).date(date).skipGl()
                 .honourReservations(null)); // IPR E-1a
-        BigDecimal value = issued.totalValue().setScale(2, RoundingMode.HALF_UP);
+        // IIP OI-1: the journal takes the exact value the ledger issued (6 dp), so the product's stock account follows
+        // its ledger; the cost line keeps it at its column's 2 dp.
+        BigDecimal value = issued.totalValue();
         String text = "Project " + p.get("code") + " · " + w.get("code") + " · material";
         List<Line> lines = new ArrayList<>();
         String stockAccount = null;

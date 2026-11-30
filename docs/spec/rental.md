@@ -176,6 +176,11 @@ when `app.jobs.enabled` and `app.modules.rental`). Per org in its tenant scope: 
   Tests `RentalStockLifecycleIT` (clean, damaged, partial and missing, with integrity and GL tie-out),
   `RentalIT.lifecycle` (expects RENT-OUT 0 and the swapped unit still in cleaning after inspection).
 
+- **IIP X-7: the unit's serial is pinned on its moves** (branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)). A rental move
+  of a unit with an inventory serial names that serial; when it is not at the source location the move is refused
+  (400 "Serial number(s) not available at the source location: <serial>") instead of moving another unit's serial.
+
+
 ## Same as Nest, kept on purpose (owner may want these fixed after parity)
 
 - Deposits are a sub-ledger only: collection, refund, forfeit and application post no journal entry.

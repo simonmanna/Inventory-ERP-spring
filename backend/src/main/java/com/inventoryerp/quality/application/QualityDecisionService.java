@@ -270,7 +270,7 @@ public class QualityDecisionService {
             }
             net.merge(fromAccount, carried.negate(), BigDecimal::add);
             net.forEach((account, amount) -> {
-                BigDecimal a = amount.setScale(2, RoundingMode.HALF_UP);
+                BigDecimal a = amount; // IIP OI-1: exact (the journal follows the ledger)
                 if (a.signum() > 0) {
                     lines.add(StockPostingService.stampLine(Line.debit(account, JsNumbers.dec(a), label),
                             account.equals(toAccount) ? toProduct : null, null));
@@ -282,8 +282,10 @@ public class QualityDecisionService {
         } else {
             // Hardening R3: gross lines per product (stamped), so each product's stock-account value follows its
             // ledger — also when both products post to one account.
-            BigDecimal in = newValue.setScale(2, RoundingMode.HALF_UP);
-            BigDecimal loss = writeDown.setScale(2, RoundingMode.HALF_UP);
+            // IIP OI-1: exact values (the journal follows the ledger: the first grade left at carried, the second
+            // grade entered at newValue).
+            BigDecimal in = newValue;
+            BigDecimal loss = writeDown;
             if (in.signum() > 0) {
                 lines.add(StockPostingService.stampLine(Line.debit(toAccount, JsNumbers.dec(in), label), toProduct,
                         null));
