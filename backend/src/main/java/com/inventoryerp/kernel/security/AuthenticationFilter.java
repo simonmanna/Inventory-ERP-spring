@@ -28,8 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
  * Invalid or absent tokens fall through unauthenticated; the access guard enforces.
  *
  * <ul>
- *   <li>{@code Authorization: Bearer} access token; on the SSE paths only, {@code ?access_token=} (legacy clients) or a
- *       one-time {@code ?ticket=} from {@code POST /pos/stream-ticket} (ADR-S097).
+ *   <li>{@code Authorization: Bearer} access token; on the SSE paths only, a one-time {@code ?ticket=} from
+ *       {@code POST /pos/stream-ticket} (ADR-S097), or {@code ?access_token=} on the pre-ticket streams (legacy clients).
  *   <li>{@code X-Pos-User} (or {@code ?pos_token=} on SSE paths): a valid POS token of the same
  *       organization makes the cashier the acting user. A revoked cashier gets 401 with
  *       {@code X-Pos-Session: revoked}, except on the PIN screens.
@@ -44,6 +44,10 @@ public class AuthenticationFilter extends OncePerRequestFilter {
     /** Routes allowed to authenticate from a query-string token (EventSource cannot send headers). */
     public static final List<String> EVENT_STREAM_PATHS =
             List.of("/pos/tables/stream", "/pos/kds/stream", "/communication/stream", "/pos/events/stream");
+
+    /** ADR-S097 §4: the legacy {@code ?access_token=} stays on the pre-ticket streams only; new streams take tickets. */
+    static final List<String> LEGACY_TOKEN_STREAM_PATHS =
+            List.of("/pos/tables/stream", "/pos/kds/stream", "/communication/stream");
 
     /** Request attribute holding the enrolled device {@code {id, organizationId, branchId}}. */
     public static final String DEVICE_ATTRIBUTE = "erp.posDevice";
@@ -94,7 +98,8 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         }
         if (header != null && header.startsWith("Bearer ")) {
             token = header.substring("Bearer ".length());
-        } else if (eventStream && request.getParameter("access_token") != null) {
+        } else if (eventStream && LEGACY_TOKEN_STREAM_PATHS.stream().anyMatch(path::endsWith)
+                && request.getParameter("access_token") != null) {
             token = request.getParameter("access_token");
         }
         if (token != null) {

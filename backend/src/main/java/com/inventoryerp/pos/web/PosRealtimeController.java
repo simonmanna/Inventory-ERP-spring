@@ -18,9 +18,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * ADR-S097 live updates: {@code POST /pos/stream-ticket} issues a one-time ticket that opens any POS event stream
- * (to a user who can open a till or a KDS — each stream route still checks its own permission), and {@code GET /pos/events/stream} relays change
- * signals ({@code kind, id, branchId, …}) for this organisation, optionally only one branch's.
+ * ADR-S097 live updates: {@code POST /pos/stream-ticket} issues a one-time ticket that opens any POS event stream (to
+ * a user who can open a till or a KDS — each stream route still checks its own permission), and
+ * {@code GET /pos/events/stream} relays change signals ({@code kind, id, branchId, …}) for this organisation, optionally
+ * only one branch's. Signals carry no state, so a kitchen-only user ({@code pos:kds}) may receive them too.
  */
 @RestController
 @RequestMapping("/pos")
@@ -42,7 +43,7 @@ public class PosRealtimeController {
     }
 
     @GetMapping("/events/stream")
-    @RequirePermissions(Permissions.POS__READ)
+    @RequirePermissions(value = {Permissions.POS__READ, Permissions.POS__KDS}, anyOf = true)
     public SseEmitter events(@RequestParam(required = false) String branchId) {
         return realtime.connect(branchId);
     }
