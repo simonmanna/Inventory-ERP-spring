@@ -43,8 +43,9 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 6. **Ready.** The KDS bumps the soup to ready, and T1 shows "Ready: T101 …" within about 1 s.
 7. **Two waiters.** T1 and T2 both add an item to T101 at the same moment. One saves; the other is told the order changed
    and reloads, then re-adds its item. Nothing is silently dropped, duplicated, or mixed between the two saves.
-8. **Split.** Split T101 equally three ways. Settle one third by card from the till and two thirds by cash. Change is
-   shown correctly.
+8. **Split.** Split T101 equally three ways. Every bill is in whole currency units and the bills add up to the tab
+   (e.g. 35,000 → 11,667 / 11,667 / 11,666). Settle one third by card from the till and two thirds by cash. Change is
+   shown correctly, in whole units.
 9. **Double settle.** On a new table, press Pay on T1 and on the till together, with different keys. Exactly one payment
    and one invoice are recorded; the other side is refused.
 10. **Hold / recall.** Take a walk-in takeaway order, Hold it, serve another customer, then recall and settle the held
@@ -65,6 +66,18 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 3. Reconnect. Both sales sync, get final numbers, and appear once in the shift.
 4. Deploy a new web build during the shift. The till shows "An update is ready — it installs after this sale". It never
    reloads with items in the cart or a payment pending.
+
+**Partial save (`PARTIAL_COMMIT`), supervisor recovery.** A synced sale that failed after its invoice was saved shows in
+`/sync/dead-letters` as `PARTIAL_COMMIT` (its code becomes `OPERATION_INCOMPLETE` once the till re-sends it). The
+server never re-runs it: a re-send answers `OPERATION_INCOMPLETE` and writes nothing, and Retry / Recover refuse it.
+The supervisor:
+
+1. Investigates the dead letter, with a note.
+2. Opens the sale's invoice. Its order carries the op id as `clientOperationKey`; the dead letter shows the cart and
+   the till's provisional number. If the invoice is unpaid, collects the payment once against that invoice (POS
+   invoice payment, with one `Idempotency-Key`). If the sale stopped before its invoice, settles the open order instead.
+   Never rings the sale again.
+3. Resolves the dead letter with a note naming the invoice. The sync reconciliation then stops reporting the op.
 
 ## 4. Relay drill (cloud modes)
 
@@ -109,10 +122,10 @@ Every item must be ticked, or explicitly waived by the owner in writing.
   - retry-safe order create
   - voided quantity as a running total, and the kitchen-waste retry route (W1)
   - per-customer locking of loyalty, store credit and tabs (W7)
-- [ ] **Offline partial-save recovery: open gap.** A stepped `sale.checkout` that fails after part of it was saved
-  (`PARTIAL_COMMIT`) is covered only at the sync-ledger level, with no end-to-end test. Before go-live, either:
-  - add a test-only fault hook and an end-to-end IT, or
-  - the owner accepts the gap and the supervisor recovery steps are rehearsed in the offline drill.
+- [x] **Offline partial-save recovery** (W8). A stepped `sale.checkout` that fails after part of it was saved
+  (`PARTIAL_COMMIT`) is proven end to end by `SyncPartialCommitIT`, using the test-only fault hook
+  `FaultPoints.POS_CHECKOUT_AFTER_INVOICE`: it is never run twice, and the supervisor recovery below completes it
+  exactly once. Also covered at the ledger level by `SyncLedgerIT`.
 - [x] Service-charge tax treatment decided by the owner (2026-11-30: configurable, default taxable at the default sales
   tax; income to Service Charge Income 4150). Built in W8a (ADR-S099); drill §2.12.
 - [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).

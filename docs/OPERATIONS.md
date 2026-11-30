@@ -291,6 +291,7 @@ Rules:
    - `watermarks`: the device acknowledged ops the restore lost; make sure it is online and syncing (it re-pushes them),
      then run again
    - `committedOps`: verify the business rows of each op; it is also an `OPERATION_INCOMPLETE` dead letter
+     (or `PARTIAL_COMMIT`); once that dead letter is resolved or discarded with a note, the check stops reporting it
    - `unbalancedJournals`, `receivables`, `payables`: hand to accounting before the period is closed
    - `stock`: rebuild or count the listed cells (Inventory → reconciliation)
 
