@@ -11,6 +11,7 @@ import com.inventoryerp.accounting.application.TenderAccount;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.common.Savepoints;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.settings.SettingResolverService;
 import com.inventoryerp.kernel.settings.SettingResolverService.SettingContext;
@@ -23,11 +24,14 @@ import com.inventoryerp.pos.domain.StoreCredit;
 import com.inventoryerp.pos.domain.StoreCreditLedger;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Loyalty points, store credit and manual customer tabs (port of {@code pos-loyalty.service.ts}). */
@@ -98,11 +102,20 @@ public class PosLoyaltyService {
         if (earned <= 0) {
             return Obj.of("points", 0, "balance", PosSql.js(points(partnerId)));
         }
+        return pointsTx(() -> {
+            lockCustomer("points", partnerId);
+            return earnLocked(program, partnerId, documentId, earned, reason);
+        });
+    }
+
+    private Map<String, Object> earnLocked(Map<String, Object> program, String partnerId, String documentId,
+            double earned, String reason) {
         double newBalance = points(partnerId) + earned;
         int expireDays = PosSql.intOf(program.get("pointsExpireDays"));
         db.insert(LoyaltyLedger.class, Obj.of("organizationId", org(), "partnerId", partnerId, "delta", PosSql.decOf(earned),
                 "balanceAfter", PosSql.decOf(newBalance), "reason", reason == null ? "sale" : reason, "documentId", documentId,
-                "expiresAt", expireDays > 0 ? Instant.now().plusSeconds(expireDays * 24L * 3600) : null));
+                "expiresAt", expireDays > 0 ? Instant.now().plusSeconds(expireDays * 24L * 3600) : null,
+                "createdAt", nextLedgerTime(partnerId)));
         return Obj.of("points", PosSql.js(earned), "balance", PosSql.js(newBalance));
     }
 
@@ -113,6 +126,14 @@ public class PosLoyaltyService {
         if (pts < min) {
             throw ApiException.badRequest("Minimum redemption is " + min + " points");
         }
+        return pointsTx(() -> {
+            lockCustomer("points", partnerId);
+            return redeemLocked(program, partnerId, pts, documentId);
+        });
+    }
+
+    private Map<String, Object> redeemLocked(Map<String, Object> program, String partnerId, double pts,
+            String documentId) {
         double current = points(partnerId);
         if (pts > current) {
             throw ApiException.badRequest("Insufficient points — have " + JsFormat.str(current) + ", need " + JsFormat.str(pts));
@@ -120,7 +141,8 @@ public class PosLoyaltyService {
         double value = pts * num(program.get("currencyPerPoint"));
         double newBalance = current - pts;
         db.insert(LoyaltyLedger.class, Obj.of("organizationId", org(), "partnerId", partnerId, "delta", PosSql.decOf(-pts),
-                "balanceAfter", PosSql.decOf(newBalance), "reason", "redemption", "documentId", documentId));
+                "balanceAfter", PosSql.decOf(newBalance), "reason", "redemption", "documentId", documentId,
+                "createdAt", nextLedgerTime(partnerId)));
         return Obj.of("redeemed", PosSql.js(pts), "ugxValue", PosSql.js(value), "balance", PosSql.js(newBalance));
     }
 
@@ -159,6 +181,8 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Choose the account funding this store credit");
         }
         return tx.execute(st -> {
+            // W7: the row lock below finds nothing for a customer's first credit; the customer lock covers that case.
+            lockCustomer("credit", partnerId);
             jdbc.sql("SELECT id FROM \"StoreCredit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
                     .params(orgId, partnerId).query().listOfRows();
             Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?"
@@ -216,6 +240,10 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
+            // W7: lock the customer and the credit row like issueCredit does, so a concurrent issue or redeem is not lost.
+            lockCustomer("credit", partnerId);
+            jdbc.sql("SELECT id FROM \"StoreCredit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
+                    .params(orgId, partnerId).query(String.class).list();
             Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?"
                     + " AND \"isActive\" = true", orgId, partnerId);
             if (row == null || num(row.get("balance")) < amount) {
@@ -239,13 +267,16 @@ public class PosLoyaltyService {
     }
 
     public Map<String, Object> openTab(String partnerId, Object creditLimit, String cashSessionId) {
-        Map<String, Object> existing = getTab(partnerId);
-        if (existing != null) {
-            return existing;
-        }
-        return db.insert(CustomerTab.class, Obj.of("organizationId", org(), "partnerId", partnerId,
-                "creditLimit", creditLimit == null ? 0 : PosSql.dec(creditLimit), "cashSessionId", cashSessionId,
-                "openedAt", PosDb.raw(NOW)));
+        return tx.execute(st -> {
+            lockCustomer("tab", partnerId);
+            Map<String, Object> existing = getTab(partnerId);
+            if (existing != null) {
+                return existing;
+            }
+            return db.insert(CustomerTab.class, Obj.of("organizationId", org(), "partnerId", partnerId,
+                    "creditLimit", creditLimit == null ? 0 : PosSql.dec(creditLimit), "cashSessionId", cashSessionId,
+                    "openedAt", PosDb.raw(NOW)));
+        });
     }
 
     public Map<String, Object> chargeTab(String partnerId, String documentId, double amount, String reason) {
@@ -254,6 +285,7 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
+            lockCustomer("tab", partnerId);
             Map<String, Object> tab = getTab(partnerId);
             if (tab == null) {
                 tab = db.insert(CustomerTab.class, Obj.of("organizationId", orgId, "partnerId", partnerId,
@@ -278,6 +310,7 @@ public class PosLoyaltyService {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
+            lockCustomer("tab", partnerId);
             Map<String, Object> tab = getTab(partnerId);
             if (tab == null) {
                 throw ApiException.notFound("No open tab for this customer");
@@ -292,5 +325,41 @@ public class PosLoyaltyService {
             }
             return Obj.of("balance", PosSql.js(newBalance));
         });
+    }
+
+    /**
+     * POS remediation W7: serialise read-balance-then-write per customer and ledger kind (points, credit, tab) for the rest of
+     * the transaction. Without it two tills at once lost a tab charge or spent the same points twice.
+     */
+    /**
+     * #114 review: the balance is the newest ledger row's {@code balanceAfter}, ordered by {@code createdAt}
+     * (milliseconds). Under the customer lock each new row is stamped strictly after the newest one, so two rows never
+     * tie and a row stamped ahead (another replica's clock) never hides a later one.
+     */
+    private Instant nextLedgerTime(String partnerId) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant latest = jdbc.sql("SELECT max(\"createdAt\") FROM \"LoyaltyLedger\" WHERE \"organizationId\" = ?"
+                + " AND \"partnerId\" = ?").params(org(), partnerId).query(Instant.class).optional().orElse(null);
+        return latest == null || now.isAfter(latest) ? now : latest.plusMillis(1);
+    }
+
+    /**
+     * #114 review: points work in its own transaction, or — called inside a caller's transaction (a sale's settle,
+     * an offline replay) — in a savepoint, so a failure here rolls back only the points and never dooms the sale.
+     */
+    private <T> T pointsTx(Supplier<T> body) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            return tx.execute(st -> body.get());
+        }
+        Object[] out = new Object[1];
+        Savepoints.runIsolated(jdbc, () -> out[0] = body.get());
+        @SuppressWarnings("unchecked")
+        T result = (T) out[0];
+        return result;
+    }
+
+    private void lockCustomer(String kind, String partnerId) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?))").param("pos-loyalty:" + kind + ":" + org() + ":" + partnerId)
+                .query((rs, n) -> 1).list();
     }
 }
