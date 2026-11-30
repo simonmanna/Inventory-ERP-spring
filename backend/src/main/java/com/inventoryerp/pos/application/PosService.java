@@ -326,7 +326,7 @@ public class PosService {
         } catch (RuntimeException e) {
             log.error("loyalty earnPoints failed: {}", e.getMessage());
         }
-        events.publish(DomainEvents.POS_SALE_COMPLETED, Obj.of("organizationId", orgId, "invoiceId", invoice.get("id"),
+        events.publishOnCommit(DomainEvents.POS_SALE_COMPLETED, Obj.of("organizationId", orgId, "invoiceId", invoice.get("id"),
                 "invoiceNumber", invoice.get("invoiceNumber"), "cashSessionId", input.get("cashSessionId"),
                 "total", PosSql.jsString(invoice.get("totalAmount"))));
         String receiptText = null;

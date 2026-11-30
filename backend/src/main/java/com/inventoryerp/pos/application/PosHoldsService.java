@@ -71,7 +71,7 @@ public class PosHoldsService {
             String totalStr = JsFormat.str(total);
             audit.recordInTx(AuditInput.of("PosHold", (String) hold.get("id"), "create", null, Obj.of("name", hold.get("name"),
                     "totalAmount", totalStr)));
-            events.publish(DomainEvents.POS_HOLD_CREATED, Obj.of("organizationId", orgId, "holdId", hold.get("id"),
+            events.publishOnCommit(DomainEvents.POS_HOLD_CREATED, Obj.of("organizationId", orgId, "holdId", hold.get("id"),
                     "name", hold.get("name"), "total", totalStr, "heldById", user() == null ? "" : user()));
             return withLines(hold);
         });
@@ -121,7 +121,7 @@ public class PosHoldsService {
                     "recalledAt", PosDb.raw(NOW)), "id = ? AND \"organizationId\" = ?", id, orgId);
             audit.recordInTx(AuditInput.of("PosHold", id, "update", Obj.of("status", "open"),
                     Obj.of("status", "recalled", "recalledById", user())));
-            events.publish(DomainEvents.POS_HOLD_RECALLED, Obj.of("organizationId", orgId, "holdId", id,
+            events.publishOnCommit(DomainEvents.POS_HOLD_RECALLED, Obj.of("organizationId", orgId, "holdId", id,
                     "recalledById", user() == null ? "" : user()));
             return withLines(updated);
         });
@@ -135,7 +135,7 @@ public class PosHoldsService {
                     "cancelledAt", PosDb.raw(NOW)), "id = ? AND \"organizationId\" = ?", id, orgId);
             audit.recordInTx(AuditInput.of("PosHold", id, "update", Obj.of("status", "open"),
                     Obj.of("status", "cancelled", "cancelledById", user())));
-            events.publish(DomainEvents.POS_HOLD_DELETED, Obj.of("organizationId", orgId, "holdId", id));
+            events.publishOnCommit(DomainEvents.POS_HOLD_DELETED, Obj.of("organizationId", orgId, "holdId", id));
             return updated;
         });
     }

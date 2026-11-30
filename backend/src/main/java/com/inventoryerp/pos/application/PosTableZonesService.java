@@ -59,7 +59,7 @@ public class PosTableZonesService {
         Map<String, Object> changes = new LinkedHashMap<>();
         changes.put("zones", true);
         changes.putAll(extra);
-        events.publish(DomainEvents.POS_TABLE_UPDATED, Obj.of("organizationId", organizationId, "tableId", "",
+        events.publishOnCommit(DomainEvents.POS_TABLE_UPDATED, Obj.of("organizationId", organizationId, "tableId", "",
                 "changes", changes));
     }
 

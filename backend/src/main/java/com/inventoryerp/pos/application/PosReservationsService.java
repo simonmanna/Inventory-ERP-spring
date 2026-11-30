@@ -167,7 +167,7 @@ public class PosReservationsService {
                             JsonConfig.toJsIso(endAt), "customerName", row.get("customerName"))));
             return row;
         });
-        events.publish(DomainEvents.POS_TABLE_RESERVATION_CREATED, Obj.of("organizationId", orgId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_RESERVATION_CREATED, Obj.of("organizationId", orgId,
                 "reservationId", created.get("id"), "tableId", created.get("tableId"),
                 "startAt", iso(created.get("startAt")), "endAt", iso(created.get("endAt"))));
         return created;
@@ -242,7 +242,7 @@ public class PosReservationsService {
         if (orderId != null) {
             payload.put("orderId", orderId);
         }
-        events.publish(DomainEvents.POS_TABLE_RESERVATION_SEATED, payload);
+        events.publishOnCommit(DomainEvents.POS_TABLE_RESERVATION_SEATED, payload);
         return updated;
     }
 
@@ -261,7 +261,7 @@ public class PosReservationsService {
             tables.syncTableStatus((String) existing.get("tableId"));
             return updated;
         });
-        events.publish(DomainEvents.POS_TABLE_RESERVATION_CANCELLED, Obj.of("organizationId", orgId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_RESERVATION_CANCELLED, Obj.of("organizationId", orgId,
                 "reservationId", id, "tableId", r.get("tableId")));
         return r;
     }
@@ -282,7 +282,7 @@ public class PosReservationsService {
             tables.syncTableStatus((String) existing.get("tableId"));
             return updated;
         });
-        events.publish(DomainEvents.POS_TABLE_RESERVATION_NO_SHOW, Obj.of("organizationId", orgId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_RESERVATION_NO_SHOW, Obj.of("organizationId", orgId,
                 "reservationId", id, "tableId", r.get("tableId")));
         return r;
     }

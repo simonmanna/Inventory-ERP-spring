@@ -192,6 +192,18 @@ export function PostingMonitorPage() {
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Assign failed')),
   });
 
+  // W1 review: a kitchen-waste exception recorded with its line can be issued again; the waste key keeps it once.
+  const retryWaste = useMutation({
+    mutationFn: async (id: string) =>
+      (await api.post<{ status: string; reason?: string }>(`/pos/posting-monitor/exceptions/${id}/retry`, {})).data,
+    onSuccess: (r) => {
+      if (r?.status === 'resolved') notify.success(tx('Waste issued'));
+      else notify.error(r?.reason ?? tx('Still failing'));
+      qc.invalidateQueries({ queryKey: ['posting-monitor'] });
+    },
+    onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Failed')),
+  });
+
   const retry = useMutation({
     mutationFn: async (id: string) => (await api.post(`/pos/posting-monitor/jobs/${id}/retry`, {})).data,
     onSuccess: () => {
@@ -334,6 +346,11 @@ export function PostingMonitorPage() {
                     {ex.status === 'open' ? (
                       canOverride && (
                       <div className="flex justify-end gap-2">
+                        {ex.kind === 'kitchen_waste' && payload?.unitsGone != null && (
+                          <Button size="sm" variant="outline" disabled={retryWaste.isPending} onClick={() => retryWaste.mutate(ex.id)}>
+                            <RefreshCw className="h-3.5 w-3.5" /> {tx('Retry')}
+                          </Button>
+                        )}
                         <Button size="sm" variant="outline" onClick={() => { setAssigning(ex); setAssignee(ex.assignedToId ?? ''); }}>
                           <UserPlus className="h-3.5 w-3.5" /> {tx('Assign')}
                         </Button>

@@ -82,6 +82,13 @@ public class StockPostingController {
         return svc.assignException(id, dto.assignedToId());
     }
 
+    @PostMapping("/exceptions/{id}/retry")
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequirePermissions(Permissions.POS__OVERRIDE)
+    public Map<String, Object> retryException(@PathVariable String id) {
+        return svc.retryException(id);
+    }
+
     @PostMapping("/exceptions/{id}/resolve")
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.POS__OVERRIDE)

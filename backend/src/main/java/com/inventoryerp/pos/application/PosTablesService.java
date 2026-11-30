@@ -370,7 +370,7 @@ public class PosTablesService {
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("Table number " + JsFormat.str(num(number)) + " already exists");
         }
-        events.publish(DomainEvents.POS_TABLE_CREATED, Obj.of("organizationId", orgId, "tableId", created.get("id"),
+        events.publishOnCommit(DomainEvents.POS_TABLE_CREATED, Obj.of("organizationId", orgId, "tableId", created.get("id"),
                 "number", created.get("number"), "name", created.get("name")));
         return created;
     }
@@ -434,7 +434,7 @@ public class PosTablesService {
             throw ApiException.conflict("Table number " + (dto.get("number") == null ? "undefined"
                     : JsFormat.str(num(dto.get("number")))) + " already exists");
         }
-        events.publish(DomainEvents.POS_TABLE_UPDATED, Obj.of("organizationId", orgId, "tableId", id, "changes",
+        events.publishOnCommit(DomainEvents.POS_TABLE_UPDATED, Obj.of("organizationId", orgId, "tableId", id, "changes",
                 PosSql.defined("name", dto.get("name"), "number", dto.get("number"), "seats", dto.get("seats"))));
         return updated;
     }
@@ -455,7 +455,7 @@ public class PosTablesService {
             audit.recordInTx(AuditInput.of("PosTable", id, "delete", null, Obj.of("active", false)));
             return u;
         });
-        events.publish(DomainEvents.POS_TABLE_DELETED, Obj.of("organizationId", orgId, "tableId", id));
+        events.publishOnCommit(DomainEvents.POS_TABLE_DELETED, Obj.of("organizationId", orgId, "tableId", id));
         return t;
     }
 
@@ -483,7 +483,7 @@ public class PosTablesService {
         });
         @SuppressWarnings("unchecked")
         Map<String, Object> current = (Map<String, Object>) r[1];
-        events.publish(DomainEvents.POS_TABLE_STATUS_CHANGED, PosSql.defined("organizationId", orgId, "tableId", id,
+        events.publishOnCommit(DomainEvents.POS_TABLE_STATUS_CHANGED, PosSql.defined("organizationId", orgId, "tableId", id,
                 "from", r[0], "to", current.get("status"), "reason", reason));
         return current;
     }
@@ -590,7 +590,7 @@ public class PosTablesService {
                     "reassignedDocs", docIds, "actorId", user())));
             return new Object[] {source, target, docIds};
         });
-        events.publish(DomainEvents.POS_TABLE_MERGED, Obj.of("organizationId", orgId, "sourceId", sourceId, "targetId", targetId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_MERGED, Obj.of("organizationId", orgId, "sourceId", sourceId, "targetId", targetId,
                 "orderIds", r[2], "actorId", user() == null ? "" : user()));
         return Obj.of("sourceId", sourceId, "targetId", targetId, "mergedSource", r[0], "target", r[1],
                 "reassignedDocuments", r[2]);
@@ -618,7 +618,7 @@ public class PosTablesService {
                     Obj.of("mergedIntoId", null)));
             return updated;
         });
-        events.publish(DomainEvents.POS_TABLE_UNMERGED, Obj.of("organizationId", orgId, "tableId", sourceId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_UNMERGED, Obj.of("organizationId", orgId, "tableId", sourceId,
                 "actorId", user() == null ? "" : user()));
         return t;
     }
@@ -665,7 +665,7 @@ public class PosTablesService {
                     "documents", ids, "actorId", user())));
             return ids;
         });
-        events.publish(DomainEvents.POS_TABLE_TRANSFERRED, Obj.of("organizationId", orgId, "sourceId", sourceId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_TRANSFERRED, Obj.of("organizationId", orgId, "sourceId", sourceId,
                 "targetId", targetId, "orderIds", docIds, "actorId", user() == null ? "" : user()));
         return Obj.of("sourceId", sourceId, "targetId", targetId, "transferredDocuments", docIds);
     }
@@ -813,7 +813,7 @@ public class PosTablesService {
             return Obj.of("sourceId", sourceId, "targetId", targetId, "targetOrderId", targetOrderId,
                     "movedSummary", movedSummary, "source", sourceFresh, "target", targetFresh);
         });
-        events.publish(DomainEvents.POS_TABLE_TRANSFERRED, Obj.of("organizationId", orgId, "sourceId", sourceId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_TRANSFERRED, Obj.of("organizationId", orgId, "sourceId", sourceId,
                 "targetId", targetId, "orderIds", List.of(res.get("targetOrderId")), "actorId", user() == null ? "" : user()));
         return res;
     }
@@ -917,7 +917,7 @@ public class PosTablesService {
                     "sourceOrderId", sourceOrderId, "newOrderIds", created, "actorId", user())));
             return Obj.of("sourceOrderId", sourceOrderId, "newOrderIds", created);
         });
-        events.publish(DomainEvents.POS_TABLE_SPLIT, Obj.of("organizationId", orgId, "sourceOrderId", sourceOrderId,
+        events.publishOnCommit(DomainEvents.POS_TABLE_SPLIT, Obj.of("organizationId", orgId, "sourceOrderId", sourceOrderId,
                 "newOrderIds", res.get("newOrderIds"), "actorId", user() == null ? "" : user()));
         return res;
     }

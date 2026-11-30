@@ -665,7 +665,7 @@ public class PosInvoiceService {
                 log.warn("reservation skipped for {}: {}", invoice.get("invoiceNumber"), e.getMessage());
             }
             fiscalizeInvoice(invoice);
-            events.publish(DomainEvents.POS_ORDER_INVOICED, Obj.of("organizationId", orgId, "orderId", orderId,
+            events.publishOnCommit(DomainEvents.POS_ORDER_INVOICED, Obj.of("organizationId", orgId, "orderId", orderId,
                     "invoiceId", invoice.get("id"), "invoiceNumber", invoice.get("invoiceNumber")));
             audit.record(AuditInput.of("Invoice", (String) invoice.get("id"), "post", null, Obj.of("kind", "invoice_generated",
                     "orderId", orderId, "total", JsNumbers.dec(SqlRows.dec(invoice, "totalAmount")))));
@@ -1003,10 +1003,10 @@ public class PosInvoiceService {
         if (Boolean.TRUE.equals(result.get("settled")) && !external) {
             Map<String, Object> closed = PosSql.map(result.get("closed"));
             if (closed != null) {
-                events.publish(DomainEvents.POS_ORDER_CLOSED, Obj.of("organizationId", orgId, "orderId", closed.get("orderId"),
+                events.publishOnCommit(DomainEvents.POS_ORDER_CLOSED, Obj.of("organizationId", orgId, "orderId", closed.get("orderId"),
                         "invoiceId", invoiceId));
             }
-            events.publish(DomainEvents.POS_INVOICE_SETTLED, Obj.of("organizationId", orgId, "invoiceId", invoiceId,
+            events.publishOnCommit(DomainEvents.POS_INVOICE_SETTLED, Obj.of("organizationId", orgId, "invoiceId", invoiceId,
                     "invoiceNumber", result.get("invoiceNumber"), "paymentMode", result.get("paymentMode")));
         }
         BigDecimal tendersSum = (BigDecimal) result.get("tendersSum");
@@ -1022,7 +1022,7 @@ public class PosInvoiceService {
             return;
         }
         printReceiptSafe(invoiceId);
-        events.publish(DomainEvents.POS_INVOICE_SETTLED, Obj.of("organizationId", org(), "invoiceId", invoiceId,
+        events.publishOnCommit(DomainEvents.POS_INVOICE_SETTLED, Obj.of("organizationId", org(), "invoiceId", invoiceId,
                 "invoiceNumber", invoice.get("invoiceNumber"), "paymentMode",
                 invoice.get("paymentMode") == null ? "mixed" : invoice.get("paymentMode")));
     }
@@ -1067,10 +1067,10 @@ public class PosInvoiceService {
         });
         Map<String, Object> closed = PosSql.map(result.get("closed"));
         if (closed != null) {
-            events.publish(DomainEvents.POS_ORDER_CLOSED, Obj.of("organizationId", orgId, "orderId", closed.get("orderId"),
+            events.publishOnCommit(DomainEvents.POS_ORDER_CLOSED, Obj.of("organizationId", orgId, "orderId", closed.get("orderId"),
                     "invoiceId", invoiceId));
         }
-        events.publish(DomainEvents.POS_INVOICE_CREDITED, Obj.of("organizationId", orgId, "invoiceId", invoiceId,
+        events.publishOnCommit(DomainEvents.POS_INVOICE_CREDITED, Obj.of("organizationId", orgId, "invoiceId", invoiceId,
                 "invoiceNumber", result.get("invoiceNumber"), "partnerId", result.get("partnerId"),
                 "amount", result.get("amount")));
         audit.record(AuditInput.of("Invoice", invoiceId, "update", null, Obj.of("kind", "credit_issue",
@@ -1127,7 +1127,7 @@ public class PosInvoiceService {
             }
             audit.recordInTx(AuditInput.of("Invoice", invoiceId, "update", null, Obj.of("kind", "write_off",
                     "reason", reason, "amount", amt)));
-            events.publish(DomainEvents.POS_INVOICE_WRITTEN_OFF, Obj.of("organizationId", orgId, "invoiceId", invoiceId,
+            events.publishOnCommit(DomainEvents.POS_INVOICE_WRITTEN_OFF, Obj.of("organizationId", orgId, "invoiceId", invoiceId,
                     "invoiceNumber", invoice.get("invoiceNumber"), "amount", amt));
             Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "settlementStatus", "written_off", "amount", amt);
             BusinessOutcome.record(jdbc, outcome, true);
@@ -1346,7 +1346,7 @@ public class PosInvoiceService {
                     throw ApiException.badRequest("Select the current open register for the cash refund");
                 }
                 Map<String, Object> returned = payments.createCustomerRefund(new PaymentService.PaymentInput(partnerId,
-                        JsonConfig.toJsIso(Instant.now()), PosSql.decOf(share.doubleValue()), method,
+                        JsonConfig.toJsIso(Instant.now()), share, method,
                         "cash".equals(method) ? null : (String) a.get("accountId"),
                         "Refund " + refundId + " of " + a.get("paymentNumber"), null, null, cashSessionId, null, null,
                         (String) a.get("paymentId")), true, true);
@@ -2360,8 +2360,8 @@ public class PosInvoiceService {
                 "invoiceId", ctx.invoiceId(), "productId", productId,
                 "quantity", r != null && r.baseQuantity() != null ? r.baseQuantity() : fallbackQty,
                 "baseQuantity", r == null ? null : r.baseQuantity(), "baseUomId", r == null ? null : r.baseUomId(),
-                "unitCost", r == null || r.unitCost() == null ? BigDecimal.ZERO : PosSql.decOf(r.unitCost().doubleValue()),
-                "totalValue", r == null || r.totalValue() == null ? BigDecimal.ZERO : PosSql.decOf(r.totalValue().doubleValue()),
+                "unitCost", r == null || r.unitCost() == null ? BigDecimal.ZERO : r.unitCost(),
+                "totalValue", r == null || r.totalValue() == null ? BigDecimal.ZERO : r.totalValue(),
                 "variantMultiplier", multiplier, "componentType", componentType, "componentId", componentId));
     }
 
