@@ -1081,7 +1081,7 @@ public class FleetDispatchService {
      */
     @Transactional
     public Map<String, Object> dispatchAt(String id, BigDecimal odometer, Instant at) {
-        Locked k = lockTrip(id);
+        Locked k = lockTripForStock(id);
         Map<String, Object> t = k.trip();
         Map<String, Object> order = k.order();
         String code = (String) t.get("code");
@@ -1225,7 +1225,7 @@ public class FleetDispatchService {
      */
     @Transactional
     public Map<String, Object> proofOfDelivery(String id, PodInput in) {
-        Locked k = lockTrip(id);
+        Locked k = lockTripForStock(id);
         Map<String, Object> t = k.trip();
         Map<String, Object> order = k.order();
         String code = (String) t.get("code");
@@ -1517,7 +1517,7 @@ public class FleetDispatchService {
      */
     @Transactional
     public Map<String, Object> returnLoad(String id, ReturnInput in) {
-        Locked k = lockTrip(id);
+        Locked k = lockTripForStock(id);
         Map<String, Object> t = k.trip();
         Map<String, Object> order = k.order();
         String code = (String) t.get("code");
@@ -1614,6 +1614,24 @@ public class FleetDispatchService {
         Map<String, Object> t = require(id, false);
         Map<String, Object> order = orders.require((String) t.get("deliveryOrderId"), true);
         return new Locked(require(id, true), order);
+    }
+
+    /**
+     * IIP J2 (S3): {@link #lockTrip} for a step that moves stock (dispatch, proof of delivery, load return): the source
+     * document and its lines are locked first (sales order → order lines → delivery order → trip → stock), the order
+     * the sales delivery routes (sales order first) and a sales return's receive (order → lines → stock) use, so the
+     * trip never holds a stock lock while waiting for the order lines a return holds.
+     */
+    private Locked lockTripForStock(String id) {
+        Map<String, Object> t = require(id, false);
+        Map<String, Object> order = orders.require((String) t.get("deliveryOrderId"), false);
+        if (order.get("sourceType") != null && order.get("sourceId") != null) {
+            DeliverySourcePort port = orders.sourcePort((String) order.get("sourceType"), (String) order.get("sourceId"));
+            if (port != null) {
+                port.lockForStock((String) order.get("sourceId"));
+            }
+        }
+        return lockTrip(id);
     }
 
     /** Product variant of a load line, from its delivery-order line (ADR-S058; null without variants). */
