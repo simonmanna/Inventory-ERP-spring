@@ -392,19 +392,40 @@ Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
 - **`POST /pos/orders/:id/fire-kitchen` on a cancelled (or merged-away) order → 409 `Order is cancelled`**, and no
   KDS ticket is raised. Checked under the order lock. A billed order still fires, because counter checkout fires
   after the invoice.
-- **`POST /pos/orders/:id/reopen` keeps one open tab per table.** A reopen is refused with 409 `Table already has
-  an open order (<number>)` while another tab is open on that table. The table is locked before the order, in the
-  same order used when a tab is opened.
+- **`POST /pos/orders/:id/reopen` keeps one open dine-in tab per table.** Reopening a dine-in order is refused with
+  409 `Table already has an open order (<number>)` while another dine-in tab is open on that table. This is the same
+  rule `createOrder` applies. Locks follow every other order change (session, order, then table), so a reopen cannot
+  deadlock against a void or save.
 - **`POST /pos/orders/:id/merge` locks both orders in id order**, so opposite merges queue rather than deadlock.
   The loser gets 409 `Order is cancelled`.
 - **KDS transitions are compare-and-set on the status.** When two screens bump the same ticket, the loser gets the
-  same 400 `Cannot <action> a <status> ticket` as a stale bump. Nest updated by id only.
+  same 400 `Cannot <action> a <status> ticket` as a stale bump. When the winner's new status would still allow the
+  loser's action, the loser gets 400 `This ticket was just changed on another screen; refresh and try again`
+  instead. Nest updated by id only.
 - **KDS status is mirrored onto the order line.** Start, ready, recall and serve now set `OrderItem.kitchenStatus`
   (`sent` → `preparing` → `ready` → `served`) from the least advanced live ticket that carries the line. Nest left it
   at `sent`. This is a read-model addition; nothing reads it for money.
-- **Kitchen waste is part of the void/cancel transaction.** It is written with the void or cancel, each line under
-  its own savepoint. A failed line rolls back alone and is still recorded as an `InventoryException`. Nest wrote it
-  after the void, un-awaited, so a crash could commit the void and lose the waste.
+- **Kitchen waste is part of the void/cancel transaction, and a failure is durable, visible and recoverable.**
+  - Waste is written with the void or cancel, all under savepoints. Nest wrote it after the void, un-awaited, so a
+    crash could commit the void and lose the waste.
+  - A waste failure never rolls back the void. Every line that is not issued leaves an open `kitchen_waste`
+    `InventoryException` on the Posting Monitor. Its payload holds the order, line, quantity, units gone, reason and
+    approver. This covers a stock error, a missing stock location (previously only logged), and a failure of the
+    whole waste block.
+  - If even that row cannot be written inside the void, it is written in its own transaction right after the void
+    commits.
+  - **New route (addition): `POST /pos/posting-monitor/exceptions/:id/retry`** (`pos:override`, 201).
+    - It issues the line's waste again.
+    - On success it resolves the exception ("Waste issued on retry"). On failure it keeps the exception open with
+      the new reason.
+    - It is idempotent on the waste key, so stock never leaves twice.
+    - The Posting Monitor shows a Retry button on kitchen-waste exceptions.
+  - The waste key is `itemId:<cumulative units voided or cancelled after this event>`. It is unique per void or
+    cancel. Nest's `itemId:voidedQty` repeated after a partial void and skipped real waste.
+- **`OrderItem.voidedQty` is the running total (deviation).** A whole void after a partial void now records
+  previous + remaining (e.g. 2 + 2 = 4). Nest overwrote it with the remaining quantity (2), which under-reported
+  voided units in the audit, waste and loss-prevention reads. An order cancel leaves the line's void history
+  unchanged.
 - **POS facts are published on commit.** Order, invoice, sale, table, reservation, hold, KDS and fulfilment events
   use `publishOnCommit` and are dropped if the write rolls back. Nest published them even on rollback. PIN login and
   override signals still publish either way.
@@ -413,8 +434,29 @@ Tests: `PosW1CorrectnessIT`, `PosVoidWasteStockIT`, `PosW1UnitTest`.
   stops precision loss above about 15 significant digits.
 - **Proven, not changed:** two terminals settling the same order at once (different keys, or the same key in
   parallel) give exactly one invoice and one payment. Invoice creation under the order lock and payment under the
-  invoice row lock decide the winner; the other request is refused, or gets the idempotent replay. The void/waste/stock matrix (before/after fire, two
-  partial voids, waste and restock refunds, timing at invoice and at payment) consumes each unit exactly once.
+  invoice row lock decide the winner; the other request is refused, or gets the idempotent replay. The
+  void/waste/stock matrix consumes each unit exactly once. It covers:
+  - void before and after fire, and two partial voids;
+  - a partial void followed by a whole void, and a partial void followed by an order cancel;
+  - waste and restock refunds;
+  - stock posting timed at invoice and at payment.
+- **Known limitation found in review, not changed in W1: store credit cannot be reissued after its balance reaches
+  0.**
+  - When a customer's credit is spent to 0, `StoreCredit.isActive` becomes false.
+  - `issueCredit` looks only for an active row. It then tries to insert a second row and hits the unique key
+    `StoreCredit (organizationId, partnerId)`, so the customer gets 409 "conflicts with one that was just
+    completed".
+  - A refund to store credit (`PaymentService`, outbound) adds to the inactive row's balance but leaves it inactive.
+    Paying with that credit is then refused with "Customer store credit is unavailable or expired", although the
+    balance is positive.
+  - Nest has the same defects. No money is lost (requests roll back whole, and the refunded balance stays in the
+    ledger), but a returning customer cannot get or use credit again.
+  - **Proposed fix** (own small PR, deviation, no migration):
+    - look up the customer's row whatever `isActive` is (under the W7 customer lock), and reactivate it on issue;
+    - keep `balance` and the ledger continuous, and write an audit entry;
+    - a refund to store credit reactivates the row when its balance becomes positive;
+    - tests: spend to 0, then reissue, giving 201 and one row; and parallel reissues.
+  - Needs owner approval.
 
 ### Restaurant readiness W2 (2026-11-29, branch `phase/R-pos-w2-printing`, awaiting owner approval)
 
