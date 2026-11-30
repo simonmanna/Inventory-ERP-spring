@@ -446,8 +446,10 @@ class Drill:
         return self.as_("admin").ok("GET", f"/pos/print-jobs?orderId={order_id}")
 
     def payments_by_tender(self, session):
-        rows = self.sql('SELECT p."paymentMethod"::text, sum(p.amount) FROM "Payment" p WHERE p."cashSessionId" = %s'
-                        ' AND p.direction::text = \'inbound\' AND p.status::text <> \'voided\' AND p."voidedAt" IS NULL'
+        # Net of refunds paid out of the shift (the Z-report's tender figures are net).
+        rows = self.sql('SELECT p."paymentMethod"::text, sum(CASE WHEN p.direction::text = \'inbound\' THEN p.amount'
+                        ' ELSE -p.amount END) FROM "Payment" p WHERE p."cashSessionId" = %s AND p.direction::text IN'
+                        ' (\'inbound\', \'outbound\') AND p.status::text <> \'voided\' AND p."voidedAt" IS NULL'
                         ' GROUP BY 1 ORDER BY 1', session)
         return {r[0]: D(r[1]) for r in rows}
 
@@ -484,6 +486,8 @@ def money(x):
 @step("0", "setup: logins, settings, drill register, manager PIN, drill fixtures")
 def s_setup(d):
     adm = d.as_("admin")
+    if "service_charge_restore" in d.state:  # an interrupted §2.12 left the charge on
+        _restore_service_charge(d)
     settings = adm.ok("GET", "/pos/settings")
     caps = settings.get("capabilities") or {}
     d.ctx["caps"] = caps
@@ -503,6 +507,10 @@ def s_setup(d):
         d.state["pin"] = str(10_000_000 + int.from_bytes(os.urandom(4), "big") % 89_999_999)
         d.save()
     d.as_("manager").ok("POST", "/pos/override/pin", {"pin": d.state["pin"]})
+    # When the manager works the till, the shift close's "not counted" approval comes from the admin.
+    d.ctx["approver"] = "admin" if USERS["cashier"] == USERS["manager"] else "manager"
+    if d.ctx["approver"] == "admin":
+        adm.ok("POST", "/pos/override/pin", {"pin": d.state["pin"][::-1]})
     # §2.11 needs a fired dish whose waste moves stock: a tracked "DRILL steak" with a one-ingredient recipe.
     if "item.steak" not in d.state:
         ing = d.args.ingredient
@@ -691,7 +699,14 @@ def s_ready(d):
                                  and e.get("status") == "ready", 3, since=t0 - 0.2)
     if not w:
         raise Fail(f"waiter stream got no ready signal for ticket {soup['id']} within 3 s")
-    return f"ticket={soup['id'][:8]} ready signal after {w['_at'] - t0:.2f}s label={w.get('label')!r}"
+    ev = f"ticket={soup['id'][:8]} ready signal after {w['_at'] - t0:.2f}s label={w.get('label')!r}"
+    # PR #120: a table order's ticket is labelled "<table name> · <order number>", so the badge names the table.
+    table = f"T{d.ctx.get('table_no')}"
+    if not str(w.get("label") or "").startswith(table + " · "):
+        raise Fail(f"the ready signal does not name the table {table} | " + ev)
+    if not str(soup.get("label") or "").startswith(table + " · "):
+        raise Fail(f"the KDS ticket label {soup.get('label')!r} does not name the table | " + ev)
+    return ev
 
 
 @step("2.11", "void the fired steak with manager PIN, reason 'Dropped': kitchen waste once, stock consumed once")
@@ -831,6 +846,8 @@ def s_split(d):
         errs.append(f"equal split shares {fractional} are not whole currency units ({decimals} decimals): the bills,"
                     " invoices, cash payments and change carry fractions no till can pay")
     for _, due, tendered, change, _ in out[1:]:
+        if change is not None and D(str(change)) % unit != 0:
+            errs.append(f"change {change} is not in whole currency units")
         if change is None or money(change) != money(tendered - due):
             errs.append(f"change {change} for due {due} tendered {tendered} (want {tendered - due})")
     fresh = cash.ok("GET", f"/pos/orders/{oid}")
@@ -955,6 +972,325 @@ def s_hold(d):
     if isinstance(sale.body, dict) and sale.body.get("invoiceId"):
         d.ctx.setdefault("drill_invoices", []).append(sale.body["invoiceId"])
     return ev
+
+
+# ═════════════════════════════════════ §2.12 service charge, §2.13 tips ═════════════════════════════════════
+
+def _credited(d, source_type, source_id, code):
+    """Net credit (credit − debit, base currency) that entries of source_type/source_id put on account `code`."""
+    return D(d.sql1('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN "JournalEntry" e'
+                    ' ON e.id = l."journalEntryId" JOIN "Account" a ON a.id = l."accountId" WHERE e."sourceType" = %s'
+                    ' AND e."sourceId" = %s AND a.code = %s', source_type, source_id, code))
+
+
+def _account_net(d, source_type, source_id, account_id):
+    return D(d.sql1('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN "JournalEntry" e'
+                    ' ON e.id = l."journalEntryId" WHERE e."sourceType" = %s AND e."sourceId" = %s AND'
+                    ' l."accountId" = %s', source_type, source_id, account_id))
+
+
+def _imbalance(d, source_type, source_id):
+    return D(d.sql1('SELECT coalesce(sum(l."baseDebit") - sum(l."baseCredit"), 0) FROM "JournalLine" l JOIN'
+                    ' "JournalEntry" e ON e.id = l."journalEntryId" WHERE e."sourceType" = %s AND e."sourceId" = %s',
+                    source_type, source_id))
+
+
+def _tax_account(d, tax_id):
+    return d.sql1('SELECT coalesce(t."accountId", (SELECT m."accountId" FROM "AccountMapping" m WHERE'
+                  ' m."organizationId" = t."organizationId" AND m.key = \'tax_payable\' AND m."deletedAt" IS NULL))'
+                  ' FROM "Tax" t WHERE t.id = %s', tax_id)
+
+
+def _whole(x, unit=D(1)):
+    return D(str(x)) % unit == 0
+
+
+def _restore_service_charge(d):
+    saved = d.state.get("service_charge_restore")
+    if saved is None:
+        return
+    body = {k: v for k, v in saved.items() if v is not None}
+    body["taxId"] = saved.get("taxId") or ""
+    d.as_("admin").ok("PATCH", "/pos/settings", {"serviceCharge": body})
+    d.state.pop("service_charge_restore", None)
+    d.save()
+
+
+@step("2.12", "service charge 10 % taxable on dine-in: own line in quote, pre-bill and invoice, whole UGX; Cr 4150 +"
+              " VAT; walk-in not charged; partial refund reverses its share; setting restored")
+def s_service_charge(d):
+    sid = d.session_id()
+    if not d.args.psql:
+        raise Skip("needs --psql for the GL checks")
+    adm, cash = d.as_("admin"), d.as_("cashier")
+    settings = adm.ok("GET", "/pos/settings")
+    sc0 = settings.get("serviceCharge") or {}
+    if "service_charge_restore" not in d.state:  # kept on disk so an interrupted run still restores it
+        d.state["service_charge_restore"] = {k: sc0.get(k) for k in ("enabled", "percent", "taxable", "label",
+                                                                     "appliesTo", "taxId")}
+        d.save()
+    org = d.sql1('SELECT "organizationId" FROM "CashSession" WHERE id = %s', sid)
+    default_tax = d.sql1('SELECT value #>> \'{}\' FROM "Setting" WHERE "organizationId" = %s AND key ='
+                         ' \'accounting.defaultSalesTaxId\' LIMIT 1', org)
+    tax_id, tax_note = default_tax, "default sales tax"
+    if not tax_id:
+        taxes = adm.ok("GET", "/taxes")
+        taxes = taxes.get("data", taxes) if isinstance(taxes, dict) else taxes
+        vat = next((t for t in taxes if D(str(t.get("rate") or 0)) > 0 and t.get("isActive", True)), None)
+        tax_id, tax_note = (vat or {}).get("id"), f"no default sales tax: setting taxId={(vat or {}).get('name')}"
+    rate = D(d.sql1('SELECT rate FROM "Tax" WHERE id = %s', tax_id)) if tax_id else D(0)
+    errs, ev = [], [tax_note]
+    try:
+        adm.ok("PATCH", "/pos/settings", {"serviceCharge": {"enabled": True, "percent": 10, "taxable": True,
+                                                            "appliesTo": "dine_in", "taxId": tax_id or ""}})
+        active = (adm.ok("GET", "/pos/settings").get("serviceCharge") or {}).get("active")
+        if not active:
+            raise Fail("serviceCharge.active is false after enabling it (capability off?)")
+        # 1. A table bill.
+        n, tid = d.free_table(105)
+        lines = [d.line("RS-SALAD", 1, 1), d.line("RS-SAMOSA", 1, 1), d.line("RS-CHICKEN", 1, 2, price=28000)]
+        lines[2]["description"] = "Chicken stew with matooke"
+        tab = d.as_("waiter1").ok("POST", f"/pos/tabs/{tid}/save", {"cashSessionId": sid, "lines": lines,
+                                                                  "guestCount": 2, "newRound": True})
+        oid = tab["id"]
+        net = D(14000 + 9000 + 28000)
+        charge = (net * D("0.10")).quantize(D(1), rounding="ROUND_HALF_UP")
+        charge_tax = (charge * rate / 100).quantize(D(1), rounding="ROUND_HALF_UP")
+        q = cash.ok("POST", "/pos/orders/quote", {"orderType": "dine_in", "tableId": tid, "lines": lines})
+        qsc = q.get("serviceCharge") or {}
+        ev.append(f"T{n} net {net}: quote charge={qsc.get('amount')} tax={qsc.get('taxAmount')} total={q.get('total')}"
+                  f" label={qsc.get('label')!r}")
+        if D(str(qsc.get("amount", -1))) != charge or D(str(qsc.get("taxAmount", -1))) != charge_tax:
+            errs.append(f"quote charge {qsc} != {charge} + tax {charge_tax}")
+        if not all(_whole(qsc.get(k, 0)) for k in ("amount", "taxAmount", "total")) or not _whole(q.get("total")):
+            errs.append("quote amounts not in whole UGX")
+        prebill = cash.call("GET", f"/pos/receipts/{oid}/text")
+        pre_ok = isinstance(prebill.body, str) and "Service charge 10%" in prebill.body
+        ev.append(f"pre-bill row={pre_ok}")
+        if not pre_ok:
+            errs.append(f"pre-bill text has no 'Service charge 10%' row ({prebill.status})")
+        total = D(str(q.get("total")))
+        r = cash.keyed("POST", f"/pos/tabs/{tid}/settle", {
+            "cashSessionId": sid, "expectedTotal": float(total),
+            "tenders": [{"method": "card", "amount": float(total), "accountId": d.ctx.get("card_account")}]})
+        if r.status != 200:
+            raise Fail(f"settle the table bill: {r}")
+        inv = r.body["invoiceId"]
+        d.ctx.setdefault("drill_invoices", []).append(inv)
+        svc = d.sql('SELECT ii.description, ii.subtotal, ii."taxAmount", a.code FROM "InvoiceItem" ii LEFT JOIN'
+                    ' "Account" a ON a.id = ii."accountId" WHERE ii."invoiceId" = %s AND ii."lineKind" ='
+                    ' \'service_charge\'', inv)
+        inv_total = D(d.sql1('SELECT "totalAmount" FROM "Invoice" WHERE id = %s', inv))
+        c4150 = _credited(d, "pos_invoice", inv, "4150")
+        vat = _account_net(d, "pos_invoice", inv, _tax_account(d, tax_id)) if tax_id else D(0)
+        imb = _imbalance(d, "pos_invoice", inv)
+        ev.append(f"invoice total={inv_total} service line={svc}; GL Cr 4150={c4150} Cr VAT={vat} imbalance={imb}")
+        if len(svc) != 1 or D(svc[0][1]) != charge or svc[0][3] != "4150" or D(svc[0][2]) != charge_tax:
+            errs.append(f"invoice service-charge line wrong: {svc}")
+        if inv_total != total or not _whole(inv_total):
+            errs.append(f"invoice total {inv_total} != quote {total}")
+        if c4150 != charge or vat != charge_tax or imb != 0:
+            errs.append(f"GL: 4150 {c4150} (want {charge}), VAT {vat} (want {charge_tax}), imbalance {imb}")
+        # 2. A walk-in takeaway sale is never charged.
+        walk_lines = [{"productId": d.state["product.takeaway"], "description": "DRILL takeaway juice",
+                       "quantity": 1, "unitPrice": 7000}]
+        wq = cash.ok("POST", "/pos/orders/quote", {"orderType": "takeaway", "lines": walk_lines})
+        w = cash.keyed("POST", "/pos/checkout", {"cashSessionId": sid, "orderType": "takeaway", "lines": walk_lines,
+                                                 "tenders": [{"method": "cash", "amount": 7000}]})
+        if w.status != 200:
+            raise Fail(f"walk-in checkout: {w}")
+        d.ctx["drill_invoices"].append(w.body["invoiceId"])
+        wsvc = d.sql1('SELECT count(*) FROM "InvoiceItem" WHERE "invoiceId" = %s AND "lineKind" = \'service_charge\'',
+                      w.body["invoiceId"])
+        ev.append(f"walk-in quote serviceCharge={wq.get('serviceCharge')} total={wq.get('total')}, invoice lines={wsvc}")
+        if wq.get("serviceCharge") or wsvc != "0" or D(str(wq.get("total"))) != 7000:
+            errs.append("a takeaway walk-in was charged")
+        # 3. A dine-in bill of 2 items, refund 1: half the charge (and its VAT) is reversed.
+        two = [{"productId": d.state["product.takeaway"], "description": "DRILL takeaway juice", "quantity": 2,
+                "unitPrice": 7000}]
+        q2 = cash.ok("POST", "/pos/orders/quote", {"orderType": "dine_in", "lines": two})
+        t2 = D(str(q2.get("total")))
+        s2 = cash.keyed("POST", "/pos/checkout", {"cashSessionId": sid, "orderType": "dine_in", "lines": two,
+                                                  "expectedTotal": float(t2),
+                                                  "tenders": [{"method": "cash", "amount": float(t2)}]})
+        if s2.status != 200:
+            raise Fail(f"dine-in checkout for the refund: {s2}")
+        inv2 = s2.body["invoiceId"]
+        d.ctx["drill_invoices"].append(inv2)
+        item_line = d.sql1('SELECT id FROM "InvoiceItem" WHERE "invoiceId" = %s AND "lineKind" IS NULL', inv2)
+        ref = d.as_("manager").keyed("POST", f"/pos/invoices/{inv2}/refund", {
+            "reason": "DRILL cold dish", "overrideById": d.uid("manager"), "overridePin": d.state["pin"],
+            "stockDisposition": "no_return", "cashSessionId": sid, "lines": [{"lineId": item_line, "quantity": 1}]})
+        if ref.status != 200:
+            raise Fail(f"partial refund: {ref}")
+        charge2 = D(str((q2.get("serviceCharge") or {}).get("amount", 0)))
+        tax2 = D(str((q2.get("serviceCharge") or {}).get("taxAmount", 0)))
+        rid = ref.body.get("refundId")
+        rev = -_credited(d, "pos_refund", rid, "4150")
+        rq = d.sql1('SELECT "refundedQty" FROM "InvoiceItem" WHERE "invoiceId" = %s AND "lineKind" ='
+                    ' \'service_charge\'', inv2)
+        want_rev = (charge2 / 2).quantize(D(1), rounding="ROUND_HALF_UP")
+        # the item is untaxed (DRILL product); the charge's half and the VAT on that half come back with it
+        want_amt = D(7000) + want_rev + (tax2 / 2).quantize(D(1), rounding="ROUND_HALF_UP")
+        ev.append(f"dine-in 14,000: charge={charge2} tax={tax2} total={t2}; refund 1 of 2 amount={ref.body.get('amount')}"
+                  f" 4150 reversed={rev} service refundedQty={rq}")
+        if rev != want_rev or D(rq) != D("0.5") or not _whole(ref.body.get("amount")):
+            errs.append(f"refund reversed {rev} of the charge (want {want_rev}), refundedQty {rq}")
+        if D(str(ref.body.get("amount"))) != want_amt.quantize(D(1), rounding="ROUND_HALF_UP"):
+            errs.append(f"refund amount {ref.body.get('amount')} != {want_amt}")
+        d.ctx["service_charge_net"] = charge + charge2 - rev
+        d.ctx["service_charge_invoices"] = [inv, inv2]
+    finally:
+        _restore_service_charge(d)
+        after = (adm.ok("GET", "/pos/settings").get("serviceCharge") or {})
+        ev.append(f"setting restored (enabled={after.get('enabled')} active={after.get('active')})")
+    if errs:
+        raise Fail("; ".join(errs) + " | " + "; ".join(ev))
+    return "; ".join(ev)
+
+
+@step("2.13", "tips: cash tip (change net of tip) + card tip + tip on a split bill; invoices exclude tips; GL Dr tender"
+              " / Cr 2190; X-report tips apart from sales; same key replays the tip once")
+def s_tips(d):
+    sid = d.session_id()
+    if not d.args.psql:
+        raise Skip("needs --psql for the GL checks")
+    cash, mgr = d.as_("cashier"), d.as_("manager")
+    errs, ev = [], []
+    expected = lambda: D(str(cash.ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+    x0 = mgr.ok("GET", f"/pos/reports/x-report?cashSessionId={sid}").get("totals") or {}
+    tips_before = D(str(x0.get("tipsCollected") or 0))
+    sales_before = D(str(x0.get("salesTotal") or 0))
+    lines = [d.line("RS-SOUP", 1, 1), d.line("RS-SALAD", 1, 1)]  # 26,000, no tax on the demo menu
+    bills = []
+
+    def tab(pref):
+        n, tid = d.free_table(pref)
+        t = d.as_("waiter1").ok("POST", f"/pos/tabs/{tid}/save", {"cashSessionId": sid, "lines": lines,
+                                                                "guestCount": 2, "newRound": True})
+        return n, tid, D(str(cash.ok("GET", f"/pos/orders/{t['id']}")["totalAmount"]))
+    # Cash tip: the customer hands 40,000 for a 26,000 bill and leaves 5,000 → change 9,000. Replay once.
+    n, tid, total = tab(106)
+    e0 = expected()
+    key = str(uuid.uuid4())
+    body = {"cashSessionId": sid, "expectedTotal": float(total), "tenders": [{"method": "cash", "amount": float(total)}],
+            "amountTendered": 40000, "tip": {"amount": 5000, "method": "cash"}}
+    r1 = cash.call("POST", f"/pos/tabs/{tid}/settle", body, key)
+    if r1.status != 200:
+        raise Fail(f"settle with a cash tip: {r1}")
+    e1 = expected()
+    r2 = cash.call("POST", f"/pos/tabs/{tid}/settle", body, key)
+    e2 = expected()
+    inv1 = r1.body["invoiceId"]
+    bills.append(inv1)
+    tips1 = d.sql('SELECT id, "cashMovementId", amount FROM "PosTip" WHERE "invoiceId" = %s AND kind = \'tip\'', inv1)
+    mv = tips1[0][1] if tips1 else None
+    c2190 = _credited(d, "cash_movement", mv, "2190") if mv else None
+    ev.append(f"cash tip T{n}: change={r1.body.get('change')} tip={r1.body.get('tip', {}).get('amount')}; replay "
+              f"{r2.status} same invoice={r2.body.get('invoiceId') == inv1 if isinstance(r2.body, dict) else False}"
+              f" tips rows={len(tips1)}; drawer +{e1 - e0} (replay +{e2 - e1}); GL movement Cr 2190={c2190}")
+    if D(str(r1.body.get("change"))) != 9000:
+        errs.append(f"change {r1.body.get('change')} (want 9000 = 40000 − 26000 − 5000 tip)")
+    if r2.status != 200 or r2.body.get("invoiceId") != inv1 or len(tips1) != 1 or e2 != e1:
+        errs.append("replaying the same key posted the tip again or answered differently")
+    if e1 - e0 != total + 5000:
+        errs.append(f"drawer grew {e1 - e0} (want bill {total} + tip 5000)")
+    if c2190 != 5000 or _imbalance(d, "cash_movement", mv) != 0:
+        errs.append(f"cash tip GL Cr 2190 {c2190} (want 5000)")
+    # Card tip 3,000 on a card-paid bill: Dr card account / Cr 2190, drawer unchanged.
+    n, tid, total = tab(107)
+    e0 = expected()
+    card = d.ctx.get("card_account")
+    r = cash.keyed("POST", f"/pos/tabs/{tid}/settle", {
+        "cashSessionId": sid, "expectedTotal": float(total),
+        "tenders": [{"method": "card", "amount": float(total), "accountId": card}],
+        "tip": {"amount": 3000, "method": "card", "accountId": card}})
+    if r.status != 200:
+        raise Fail(f"settle with a card tip: {r}")
+    inv2 = r.body["invoiceId"]
+    bills.append(inv2)
+    tip2 = d.sql('SELECT id FROM "PosTip" WHERE "invoiceId" = %s AND kind = \'tip\'', inv2)
+    tid2 = tip2[0][0] if tip2 else "-"
+    c2190 = _credited(d, "pos_tip", tid2, "2190")
+    dr_card = -_account_net(d, "pos_tip", tid2, card)
+    ev.append(f"card tip T{n}: GL Dr card {dr_card} / Cr 2190 {c2190}; drawer change {expected() - e0}")
+    if c2190 != 3000 or dr_card != 3000 or expected() != e0:
+        errs.append(f"card tip GL Dr card {dr_card} / Cr 2190 {c2190} (want 3000), drawer moved")
+    # Tip on a split bill: split 2, bill 1 cash with a 1,000 cash tip, bill 2 by card.
+    n, tid, total = tab(108)
+    st = cash.ok("POST", f"/pos/tabs/{tid}/split/equal", {"count": 2})
+    sb = st["bills"]
+    p1 = cash.keyed("POST", f"/pos/split-bills/{sb[0]['id']}/settle", {
+        "cashSessionId": sid, "tenders": [{"method": "cash", "amount": float(sb[0]["totalAmount"])}],
+        "tip": {"amount": 1000, "method": "cash"}})
+    p2 = cash.keyed("POST", f"/pos/split-bills/{sb[1]['id']}/settle", {
+        "cashSessionId": sid, "tenders": [{"method": "card", "amount": float(sb[1]["totalAmount"]), "accountId": card}]})
+    if p1.status != 200 or p2.status != 200:
+        raise Fail(f"split-bill settles: {p1} | {p2}")
+    bills += [p1.body["invoiceId"], p2.body["invoiceId"]]
+    tip3 = d.sql('SELECT amount FROM "PosTip" WHERE "invoiceId" = %s AND kind = \'tip\'', p1.body["invoiceId"])
+    ev.append(f"split T{n}: bills={[b['totalAmount'] for b in sb]} tip on bill 1={tip3}")
+    if len(tip3) != 1 or D(tip3[0][0]) != 1000:
+        errs.append(f"split-bill tip rows {tip3}")
+    d.ctx.setdefault("drill_invoices", []).extend(bills)
+    # Invoices exclude tips; the X-report keeps tips apart from sales.
+    inv_sum = sum((D(d.sql1('SELECT "totalAmount" FROM "Invoice" WHERE id = %s', b)) for b in bills), D(0))
+    x = mgr.ok("GET", f"/pos/reports/x-report?cashSessionId={sid}").get("totals") or {}
+    tips_delta = D(str(x.get("tipsCollected") or 0)) - tips_before
+    sales_delta = D(str(x.get("salesTotal") or 0)) - sales_before
+    ev.append(f"invoices of the 3 tabs={inv_sum} (tabs 3×26,000); X tipsCollected +{tips_delta} byMethod="
+              f"{x.get('tipsByMethod')} salesTotal +{sales_delta} outstanding={x.get('tipsOutstanding')}")
+    if inv_sum != D(78000):
+        errs.append(f"invoices of the tipped bills total {inv_sum}, not 78,000 (a tip reached the invoice?)")
+    if tips_delta != 9000:
+        errs.append(f"X tipsCollected grew {tips_delta} (want 9000)")
+    if sales_delta != 78000:
+        errs.append(f"X salesTotal grew {sales_delta} (want 78000: tips excluded)")
+    d.ctx["tips_collected"] = tips_before + tips_delta
+    if errs:
+        raise Fail("; ".join(errs) + " | " + "; ".join(ev))
+    return "; ".join(ev)
+
+
+def _payout_tips(d, sid):
+    """§2.13 at close: pay the shift's outstanding tips out of the drawer; Tips Payable for the shift nets to 0.
+    Returns (evidence, error or None); a refused pay-out does not stop the close."""
+    if d.ctx.get("tips_collected") is None or not d.args.psql:
+        return "no tips taken this run", None
+    tries = []
+    for who in ("cashier", "manager"):  # the shift's cashier first, then a manager (holds cash_session:cash_out)
+        api = d.as_(who)
+        summary = api.call("GET", f"/pos/tips?cashSessionId={sid}")
+        if summary.status != 200:
+            tries.append(f"{who}: GET /pos/tips {summary.status}")
+            continue
+        out = D(str(summary.body.get("outstanding")))
+        e0 = D(str(d.as_("cashier").ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+        too = api.keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": float(out + 1),
+                                                       "reason": "DRILL too much"})
+        ok = api.keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": float(out),
+                                                      "reason": "DRILL tips to floor staff"})
+        msg = lambda r: (r.body or {}).get("message") if isinstance(r.body, dict) else r.body
+        tries.append(f"{who}: payout {out + 1} -> {too.status} {msg(too)!r}; payout {out} -> {ok.status}"
+                     + ("" if ok.status == 200 else f" {msg(ok)!r}"))
+        if ok.status != 200:
+            continue
+        e1 = D(str(d.as_("cashier").ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+        mv = ok.body.get("cashMovementId")
+        dr2190 = -_credited(d, "cash_movement", mv, "2190")
+        net2190 = D(d.sql1('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN'
+                           ' "JournalEntry" e ON e.id = l."journalEntryId" JOIN "Account" a ON a.id = l."accountId"'
+                           ' WHERE a.code = \'2190\' AND ((e."sourceType" = \'cash_movement\' AND e."sourceId" IN'
+                           ' (SELECT "cashMovementId" FROM "PosTip" WHERE "cashSessionId" = %s)) OR (e."sourceType" ='
+                           ' \'pos_tip\' AND e."sourceId" IN (SELECT id FROM "PosTip" WHERE "cashSessionId" = %s)))',
+                           sid, sid))
+        ev = "; ".join(tries) + (f"; GL Dr 2190 {dr2190} / Cr drawer; drawer {e0} -> {e1}; 2190 net for the shift="
+                                 f"{net2190}")
+        d.ctx["tips_paid"] = out
+        if too.status != 400 or dr2190 != out or e0 - e1 != out or net2190 != 0:
+            return ev, "tips payout figures wrong"
+        return ev, None
+    return "; ".join(tries), "nobody could pay out the shift's tips (tips stay on 2190)"
 
 
 # ═════════════════════════════════════ §3 offline (API level) ═════════════════════════════════════
@@ -1254,10 +1590,11 @@ def s_replicas(d):
 
 # ═════════════════════════════════════ §2.12 close, §6 reconciliation ═════════════════════════════════════
 
-@step("2.12", "close the shift (blind close if on): Z-report totals == payments by tender")
+@step("2.14", "pay out the shift's tips, close the shift (blind close if on): Z-report == payments by tender")
 def s_close(d):
     sid = d.session_id()
     cash = d.as_("cashier")
+    tips_ev, tips_err = _payout_tips(d, sid)
     expected = cash.ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]
     body = {"sessionId": sid, "closingCounted": float(D(str(expected))), "notes": "DRILL close"}
     tracked = d.sql('SELECT DISTINCT "accountId" FROM "PosPaymentMethod" WHERE "organizationId" = (SELECT'
@@ -1265,8 +1602,9 @@ def s_close(d):
                     ' "trackInShift" AND "accountId" IS NOT NULL', sid) if d.args.psql else []
     if tracked:
         body["uncountedAccounts"] = {r[0]: "Card batch settled separately (drill)" for r in tracked}
-        body["approvedById"] = d.uid("manager")
-        body["managerPin"] = d.state["pin"]
+        approver = d.ctx.get("approver", "manager")
+        body["approvedById"] = d.uid(approver)
+        body["managerPin"] = d.state["pin"] if approver == "manager" else d.state["pin"][::-1]
     r = cash.keyed("POST", "/cash-sessions/close", body)
     if r.status != 200:
         raise Fail(f"close: {r}")
@@ -1278,7 +1616,23 @@ def s_close(d):
         raise Fail(f"z-report: {z}")
     d.ctx["z"] = z.body
     zt = _z_tenders(z.body)
-    ev = f"expected cash={expected} blindClose={d.ctx['caps'].get('blindClose')}; Z tenders={ {k: str(v) for k, v in zt.items()} }"
+    zt_tot = z.body.get("totals") or {} if isinstance(z.body, dict) else {}
+    ev = (tips_ev + f"; expected cash={expected} blindClose={d.ctx['caps'].get('blindClose')}; "
+          f"Z tenders={ {k: str(v) for k, v in zt.items()} }; Z serviceChargeTotal={zt_tot.get('serviceChargeTotal')}"
+          f" tipsCollected={zt_tot.get('tipsCollected')} tipsPaidOut={zt_tot.get('tipsPaidOut')}"
+          f" tipsOutstanding={zt_tot.get('tipsOutstanding')}")
+    if tips_err:
+        raise Fail(tips_err + " | " + ev)
+    if d.ctx.get("tips_collected") is not None:
+        want = d.ctx["tips_collected"]
+        if (D(str(zt_tot.get("tipsCollected", 0))) != want or D(str(zt_tot.get("tipsPaidOut", 0))) != want
+                or D(str(zt_tot.get("tipsOutstanding", 0))) != 0):
+            raise Fail(f"Z-report tips do not show {want} collected and paid out, 0 outstanding | " + ev)
+    if d.args.psql:
+        lines = D(d.sql1('SELECT coalesce(sum(subtotal), 0) FROM "InvoiceItem" WHERE "lineKind" = \'service_charge\''
+                         ' AND "invoiceId" IN (SELECT id FROM "Invoice" WHERE "cashSessionId" = %s)', sid))
+        if D(str(zt_tot.get("serviceChargeTotal") or 0)) != lines:
+            raise Fail(f"Z serviceChargeTotal != service-charge lines of the shift's invoices ({lines}) | " + ev)
     if not d.args.psql:
         return ev + " (payments not checked: no --psql)"
     pays = d.payments_by_tender(sid)
@@ -1341,7 +1695,46 @@ def s_reconcile(d):
                ' (\'open\', \'investigating\')', d.ctx.get("sync_device") or "-")
     if dl:
         errs.append(f"sync dead letters open: {dl}")
-    ev = (f"invoices={len(inv)} GL ok={n_ok}; invoices total={inv_total} allocated={alloc} payments={paid_total}; "
+    extra = []
+    if d.sql1('SELECT count(*) FROM "InvoiceItem" WHERE "lineKind" = \'service_charge\' AND "invoiceId" IN (SELECT'
+              ' id FROM "Invoice" WHERE "cashSessionId" = %s)', sid) != "0":
+        sc_sql = ('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN "JournalEntry" e'
+                  ' ON e.id = l."journalEntryId" JOIN "Account" a ON a.id = l."accountId" WHERE a.code = \'4150\' AND')
+        gl_sales = D(d.sql1(sc_sql + ' e."sourceType" = \'pos_invoice\' AND e."sourceId" IN (SELECT id FROM'
+                            ' "Invoice" WHERE "cashSessionId" = %s)', sid))
+        gl_refunds = D(d.sql1(sc_sql + ' e."sourceType" = \'pos_refund\' AND e."sourceId" IN (SELECT id FROM'
+                              ' "PosRefund" WHERE "invoiceId" IN (SELECT id FROM "Invoice" WHERE "cashSessionId" = %s))',
+                              sid))
+        lines4150 = D(d.sql1('SELECT coalesce(sum(subtotal), 0) FROM "InvoiceItem" WHERE "lineKind" ='
+                             ' \'service_charge\' AND "invoiceId" IN (SELECT id FROM "Invoice" WHERE'
+                             ' "cashSessionId" = %s)', sid))
+        refunded = D(d.sql1('SELECT coalesce(sum(round(subtotal * "refundedQty")), 0) FROM "InvoiceItem" WHERE'
+                            ' "lineKind" = \'service_charge\' AND "invoiceId" IN (SELECT id FROM "Invoice" WHERE'
+                            ' "cashSessionId" = %s)', sid))
+        zsc = D(str(((z or {}).get("totals") or {}).get("serviceChargeTotal") or 0))
+        extra.append(f"service charge: invoice lines={lines4150} = GL Cr 4150 on sales {gl_sales} = Z {zsc}; refunded"
+                     f" {refunded} = GL Dr 4150 on refunds {-gl_refunds}")
+        if not (gl_sales == lines4150 == zsc) or -gl_refunds != refunded:
+            errs.append("service charge GL 4150 / invoice lines / Z disagree")
+    if d.sql1('SELECT count(*) FROM "PosTip" WHERE "cashSessionId" = %s', sid) != "0":
+        coll = D(d.sql1('SELECT coalesce(sum(amount), 0) FROM "PosTip" WHERE "cashSessionId" = %s AND kind = \'tip\'',
+                        sid))
+        paid = D(d.sql1('SELECT coalesce(sum(amount), 0) FROM "PosTip" WHERE "cashSessionId" = %s AND kind ='
+                        ' \'payout\'', sid))
+        net2190 = D(d.sql1('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN'
+                           ' "JournalEntry" e ON e.id = l."journalEntryId" JOIN "Account" a ON a.id = l."accountId"'
+                           ' WHERE a.code = \'2190\' AND ((e."sourceType" = \'cash_movement\' AND e."sourceId" IN'
+                           ' (SELECT "cashMovementId" FROM "PosTip" WHERE "cashSessionId" = %s)) OR (e."sourceType" ='
+                           ' \'pos_tip\' AND e."sourceId" IN (SELECT id FROM "PosTip" WHERE "cashSessionId" = %s)))',
+                           sid, sid))
+        zt = (z or {}).get("totals") or {}
+        extra.append(f"tips: collected={coll} paid out={paid} 2190 net={net2190} Z collected/paid/outstanding="
+                     f"{zt.get('tipsCollected')}/{zt.get('tipsPaidOut')}/{zt.get('tipsOutstanding')}")
+        if (coll != D(str(zt.get("tipsCollected") or 0)) or paid != D(str(zt.get("tipsPaidOut") or 0))
+                or net2190 != coll - paid or D(str(zt.get("tipsOutstanding") or 0)) != coll - paid):
+            errs.append("tips GL 2190 / PosTip / Z disagree")
+    ev = ("; ".join(extra) + "; " if extra else "") + (
+          f"invoices={len(inv)} GL ok={n_ok}; invoices total={inv_total} allocated={alloc} payments={paid_total}; "
           f"print jobs unresolved={len(bad)}; dead letters={len(dl)}")
     if errs:
         raise Fail("; ".join(errs) + " | " + ev)
@@ -1380,6 +1773,7 @@ def main():
     ap.add_argument("--replica2")
     ap.add_argument("--replica2-start")
     ap.add_argument("--replica2-stop")
+    ap.add_argument("--cashier-email", help="the till user (default sarah@demo.test)")
     ap.add_argument("--ingredient", help="product id used as the tracked steak's recipe ingredient (§2.11)")
     ap.add_argument("--i-know-this-is-not-production", action="store_true", dest="not_prod")
     args = ap.parse_args()
@@ -1393,6 +1787,8 @@ def main():
     password = os.environ.get("DRILL_PASSWORD")
     if not password:
         raise SystemExit("Set DRILL_PASSWORD (the drill users' password).")
+    if args.cashier_email:
+        USERS["cashier"] = args.cashier_email
     global DRILL_STATE_FILE, TOKEN_FILE
     here = os.path.dirname(os.path.abspath(args.seed_state))
     DRILL_STATE_FILE = os.path.join(here, f"drill-state.{ORG}.json")
@@ -1402,8 +1798,8 @@ def main():
     for role in USERS:
         d.tokens.get(role)
     wanted = set(args.steps.split(",")) if args.steps else None
-    order = ["0", "2.1", "2.2", "2.3", "2.4", "2.6", "2.11", "2.7", "2.8", "2.9", "2.10", "3", "4", "2.5", "5",
-             "2.12", "6"]
+    order = ["0", "2.1", "2.2", "2.3", "2.4", "2.6", "2.11", "2.7", "2.8", "2.9", "2.10", "2.12", "2.13", "3", "4",
+             "2.5", "5", "2.14", "6"]
     byn = {n: (n, t, f) for n, t, f in STEPS}
     fails = 0
     for n in order:
