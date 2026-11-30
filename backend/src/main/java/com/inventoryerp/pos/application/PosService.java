@@ -176,6 +176,10 @@ public class PosService {
         // checkout refused at invoicing (e.g. strict availability) leaves an unfired order, so cancelling it records no
         // kitchen waste for food that was never made.
         fireKitchenQuietly(orderId);
+        // Test-only, disarmed in production (see FaultPoints): a stepped sale failing between invoice and payment.
+        com.inventoryerp.kernel.common.FaultPoints.reached(
+                com.inventoryerp.kernel.common.FaultPoints.Point.POS_CHECKOUT_AFTER_INVOICE,
+                op == null ? null : op.key());
         Map<String, Object> pay = isCredit ? billing.settleCredit((String) invoice.get("id"), Obj.of("partnerId",
                 input.get("partnerId"))) : billing.receivePayment((String) invoice.get("id"), paymentDto(input));
         Map<String, Object> result = afterSettle(orgId, invoice, input, pay, isCredit);
