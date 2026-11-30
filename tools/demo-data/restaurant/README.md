@@ -26,3 +26,9 @@ existing beverage/menu demo data.
 
 `--restaurant-mode` changes the organisation's POS settings (courses on, kitchen held until "Send course"). Switch back
 in POS settings → mode, or `PATCH /pos/settings {"posMode":"cafe","capabilities":{}}`.
+
+## Scripted pilot drill
+
+`drill.py` runs the pilot drill (`docs/runbooks/pos-restaurant-pilot.md` §2–§6) against this demo through the API, on a
+non-production stack only; see runbook §7 for the options and what stays manual. It also serves the fake printers
+(`python3 drill.py serve-printer 9101 DIR`).
