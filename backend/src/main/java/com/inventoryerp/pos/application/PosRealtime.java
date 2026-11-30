@@ -215,8 +215,9 @@ public class PosRealtime implements SmartLifecycle {
                 log.warn("POS realtime handler failed: {}", e.toString());
             }
         }
-        broadcast("{\"type\":\"signal\",\"kind\":\"resync\"}");
-        broadcast("{\"type\":\"status\",\"kind\":\"status\",\"listening\":true}");
+        // One task per client writes both in order (separate tasks could deliver "listening" before "resync").
+        broadcast("{\"type\":\"signal\",\"kind\":\"resync\"}",
+                "{\"type\":\"status\",\"kind\":\"status\",\"listening\":true}");
     }
 
     /** #110 review: tell clients this replica lost its LISTEN connection, so they poll at the fast rate meanwhile. */
@@ -224,9 +225,13 @@ public class PosRealtime implements SmartLifecycle {
         broadcast("{\"type\":\"status\",\"kind\":\"status\",\"listening\":false}");
     }
 
-    private void broadcast(String json) {
+    private void broadcast(String... payloads) {
         for (Client c : clients) {
-            writers.execute(() -> write(c, json));
+            writers.execute(() -> {
+                for (String json : payloads) {
+                    write(c, json);
+                }
+            });
         }
     }
 

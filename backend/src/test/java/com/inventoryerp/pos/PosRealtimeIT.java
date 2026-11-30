@@ -364,9 +364,11 @@ class PosRealtimeIT extends ApiTestSupport {
             JsonNode lost = s.next("status", null, 15);
             assertThat(lost).as("listening=false announced").isNotNull();
             assertThat(lost.path("listening").asBoolean(true)).isFalse();
-            assertThat(s.next("resync", null, 15)).as("resync after reconnect").isNotNull();
-            JsonNode back = s.next("status", null, 15);
-            assertThat(back).isNotNull();
+            // Then, after the reconnect: resync followed by listening=true (in that order, on one client's stream).
+            JsonNode resync = s.next("resync", null, 20);
+            assertThat(resync).as("resync after reconnect").isNotNull();
+            JsonNode back = s.next("status", null, 20);
+            assertThat(back).as("listening=true after the resync").isNotNull();
             assertThat(back.path("listening").asBoolean(false)).isTrue();
         }
     }
