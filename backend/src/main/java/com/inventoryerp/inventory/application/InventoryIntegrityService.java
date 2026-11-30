@@ -939,7 +939,9 @@ public class InventoryIntegrityService {
      * included). IPR 1d: a source type is linked once it has written a linked row; from then on an unlinked row of that
      * type written after its first linked one ({@code afterLinked}) is a regression and fails the check. Rows written
      * before (history, never repaired) and source types still unlinked (deferred: vendor-bill cancel, production
-     * reversal) are listed only. Self-calibrating: no cut-off date to configure.
+     * reversal) are listed only. Self-calibrating: no cut-off date to configure. IIP J2 (S2): transfers are never
+     * restocks (a sales return's quarantine move after inspection is a transfer of goods already back), so their rows
+     * are left out.
      */
     private IntegrityCheck unlinkedRestocks(String loc) {
         String locL = loc == null ? "" : " AND l.\"locationId\" = :loc";
@@ -958,6 +960,7 @@ public class InventoryIntegrityService {
                        count(*) OVER () AS failures_total
                   FROM "InventoryLedger" l LEFT JOIN firsts fi ON fi.rt = l."referenceType"
                  WHERE l."organizationId" = :org AND l."reversesLedgerId" IS NULL AND l."quantityChange" <> 0
+                   AND l.type::text NOT IN ('transfer_in', 'transfer_out')
                    AND ((l."referenceType" IN (%s) AND l."quantityChange" > 0)
                      OR (l."referenceType" IN (%s) AND l."quantityChange" < 0)
                      OR l."referenceType" IN (%s)
@@ -1134,7 +1137,9 @@ public class InventoryIntegrityService {
      * any {@code sales_invoice} issue of its own). The delivery orders of an invoice are found as
      * {@code CreditNoteService.invoiceIssueSource} finds them: from the invoice, allocated to it, or of its sales order
      * (shared by every invoice of the order, so an order invoiced in parts is judged per invoice against the whole
-     * order's deliveries).
+     * order's deliveries). IIP J2 (S4): invoices of a sales order are left out: the order's own revenue deferral and
+     * financial reconciliation judge them per order line (its credit-undelivered credit names no product, so a per-product
+     * comparison here would read it as undelivered).
      */
     private IntegrityCheck invoiceUndelivered(String loc) {
         String invariant = "a posted invoice whose delivery orders are cancelled or closed has its invoiced quantity"
@@ -1146,6 +1151,7 @@ public class InventoryIntegrityService {
                                FROM "Document" d
                               WHERE d."organizationId" = :org AND d."documentType" = 'sales_invoice'
                                 AND d.status::text NOT IN ('draft', 'cancelled')
+                                AND d."sourceType" IS DISTINCT FROM 'sales_order'
                                 AND (d.data->>'stockIssuedBy' IS NOT NULL
                                      OR d.data->>'stockAwaitingDelivery' IS NOT NULL)),
                      dos AS (SELECT inv.id AS iid, o.id AS oid, o.status FROM inv JOIN "FleetDeliveryOrder" o
