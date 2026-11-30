@@ -68,6 +68,7 @@ class PosVoidWasteStockIT extends ApiTestSupport {
     @AfterAll
     void cleanup() {
         setTiming("at_invoice");
+        releaseHeldOrders(); // the void-only cases leave unbilled orders, which block later suites' shift close
         forceCloseSessions(List.of(registerId));
     }
 
@@ -236,6 +237,56 @@ class PosVoidWasteStockIT extends ApiTestSupport {
         voidItem(orderId, 2, UUID.randomUUID().toString(), true);
         voidItem(orderId, 2, UUID.randomUUID().toString(), true); // the whole remaining line
         assertConsumed(p, 0, 4);
+        assertThat(voidedQty(orderId)).as("voidedQty is the running total").isEqualByComparingTo("4");
+    }
+
+    BigDecimal voidedQty(String orderId) {
+        return jdbc.sql("SELECT \"voidedQty\" FROM \"OrderItem\" WHERE \"orderId\" = ?").param(orderId)
+                .query(BigDecimal.class).single();
+    }
+
+    String openWasteException(String orderId) {
+        return jdbc.sql("SELECT id FROM \"InventoryException\" WHERE \"organizationId\" = ? AND kind = 'kitchen_waste'"
+                + " AND status = 'open' AND payload->>'orderId' = ?").params(demoOrg, orderId).query(String.class)
+                .optional().orElse(null);
+    }
+
+    @Test
+    @DisplayName("review #108: a waste that cannot be issued keeps the void, leaves an open exception, and a retry"
+            + " issues it exactly once")
+    void wasteFailureIsDurableAndRetryable() {
+        setTiming("at_invoice");
+        // A variant-tracked product with no variant on the line and no variant-less stock cannot be issued.
+        String p = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"trackInventory\","
+                + " \"costingMethod\", \"costPrice\", \"salesPrice\", \"hasVariants\", \"updatedAt\") VALUES (?, ?, ?, ?,"
+                + " 'stockable', true, 'AVCO', 0, 100, true, now())").params(p, demoOrg, "VWF-" + UUID.randomUUID()
+                        .toString().substring(0, 8), "WasteFail " + sfx).update();
+        String orderId = order(p, 2);
+        fire(orderId);
+        voidItem(orderId, 1, UUID.randomUUID().toString(), true);
+        assertThat(voidedQty(orderId)).as("the void committed").isEqualByComparingTo("1");
+        assertThat(wasted(p)).isEqualByComparingTo("0");
+        String ex = openWasteException(orderId);
+        assertThat(ex).as("an open kitchen_waste exception on the Posting Monitor").isNotNull();
+        assertThat(jdbc.sql("SELECT payload->>'unitsGone' FROM \"InventoryException\" WHERE id = ?").param(ex)
+                .query(String.class).single()).as("the retry payload").isEqualTo("1.0");
+
+        Res stillFailing = as("POST", "/pos/posting-monitor/exceptions/" + ex + "/retry", null);
+        assertThat(stillFailing.status()).as(stillFailing.raw().body()).isEqualTo(201);
+        assertThat(stillFailing.body().get("status").asString()).isEqualTo("open");
+        assertThat(wasted(p)).isEqualByComparingTo("0");
+
+        // The cause is fixed (the product is not variant-tracked after all, and has stock), then the retry issues once.
+        jdbc.sql("UPDATE \"Product\" SET \"hasVariants\" = false WHERE id = ?").param(p).update();
+        TenantContext.run(TenantStore.user(demoOrg, adminId), () -> stock.receive(StockMove.of(p, warehouseId,
+                BigDecimal.valueOf(5)).unitCost(BigDecimal.TEN)));
+        Res fixed = as("POST", "/pos/posting-monitor/exceptions/" + ex + "/retry", null);
+        assertThat(fixed.status()).as(fixed.raw().body()).isEqualTo(201);
+        assertThat(fixed.body().get("status").asString()).isEqualTo("resolved");
+        assertThat(wasted(p)).isEqualByComparingTo("1");
+        assertThat(as("POST", "/pos/posting-monitor/exceptions/" + ex + "/retry", null).status()).isEqualTo(400);
+        assertThat(wasted(p)).as("a second retry issues nothing").isEqualByComparingTo("1");
     }
 
     @Test
@@ -250,6 +301,7 @@ class PosVoidWasteStockIT extends ApiTestSupport {
                 adminId, "overridePin", pin), UUID.randomUUID().toString());
         assertThat(cancel.status()).as(cancel.raw().body()).isIn(200, 201);
         assertConsumed(p, 0, 3);
+        assertThat(voidedQty(orderId)).as("the cancel leaves the line's void history alone").isEqualByComparingTo("1");
     }
 
     @ParameterizedTest(name = "{0}")

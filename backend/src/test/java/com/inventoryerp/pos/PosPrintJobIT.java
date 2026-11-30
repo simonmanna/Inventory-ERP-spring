@@ -428,6 +428,119 @@ class PosPrintJobIT extends ApiTestSupport {
                 .isEqualTo(403);
     }
 
+    // ------------------------------------------------------------------ review #109
+
+    /** Point the station that cooks {@code productId} at another printer (the operator's fix). */
+    void repoint(String productId, String printerId) {
+        jdbc.sql("UPDATE \"KitchenStation\" SET \"printerId\" = ? WHERE \"organizationId\" = ? AND code ="
+                + " (SELECT station FROM \"Product\" WHERE id = ?)").params(printerId, demoOrg, productId).update();
+    }
+
+    long kotLogs() {
+        return jdbc.sql("SELECT count(*) FROM \"DocumentPrintLog\" WHERE \"organizationId\" = ? AND type = 'KOT'")
+                .param(demoOrg).query(Long.class).single();
+    }
+
+    @Test
+    @DisplayName("review #109: a job queued for a printer that was disabled shows as undeliverable; retry re-routes it"
+            + " to the station's current printer and prints once")
+    void stuckQueuedJobIsRetriedAndRerouted() throws IOException {
+        String[] dev = device(branchA);
+        String relayPrinter = printer("Relay gone", branchA, "relay", "10.0.0.9:9100", dev[0]);
+        String dish = productAt(relayPrinter);
+        String orderId = order(branchA, dish);
+        kot(orderId);
+        String jobId = (String) jobRows(orderId).getFirst().get("id");
+        ok(200, "PATCH", "/pos/printers/" + relayPrinter, Map.of("enabled", false));
+        JsonNode health = ok(200, "GET", "/pos/print-jobs/health", null);
+        JsonNode stuck = null;
+        for (JsonNode j : health.get("attention")) {
+            if (j.get("id").asString().equals(jobId)) {
+                stuck = j;
+            }
+        }
+        assertThat(stuck).as("the stuck job needs attention at once").isNotNull();
+        assertThat(stuck.get("undeliverable").asBoolean()).isTrue();
+
+        FakePrinter fresh = fakePrinter();
+        repoint(dish, printer("Fresh", null, "server", fresh.connection(), null));
+        JsonNode retried = ok(201, "POST", "/pos/print-jobs/" + jobId + "/retry", null);
+        assertThat(retried.get("id").asString()).as("the same job, re-routed").isEqualTo(jobId);
+        assertThat(retried.get("deliveryMode").asString()).isEqualTo("server");
+        assertThat(retried.get("status").asString()).isEqualTo("printed");
+        awaitReceived(fresh, 1);
+        assertThat(fresh.received).hasSize(1);
+        assertThat(jobRows(orderId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("review #109: a reprint goes to the station's current printer, not the dead one it first used")
+    void reprintReroutes() throws IOException {
+        String dead = printer("Dead grill", null, "server", deadConnection(), null);
+        String dish = productAt(dead);
+        String orderId = order(null, dish);
+        kot(orderId);
+        String jobId = (String) jobRows(orderId).getFirst().get("id");
+        jdbc.sql("UPDATE \"PosPrintJob\" SET status = 'failed' WHERE id = ?").param(jobId).update();
+        FakePrinter fresh = fakePrinter();
+        String freshId = printer("New grill", null, "server", fresh.connection(), null);
+        repoint(dish, freshId);
+        ok(200, "DELETE", "/pos/printers/" + dead, null);
+        JsonNode copy = ok(201, "POST", "/pos/print-jobs/" + jobId + "/reprint", Map.of("reason", "Printer replaced"));
+        assertThat(copy.get("printerId").asString()).isEqualTo(freshId);
+        assertThat(copy.get("status").asString()).isEqualTo("printed");
+        awaitReceived(fresh, 1);
+        assertThat(fresh.received.getFirst()).contains("COPY 1").contains("STATION: New grill")
+                .doesNotContain("Dead grill");
+    }
+
+    @Test
+    @DisplayName("review #109: a printer nothing can deliver to is refused when saved (browser; relay with no branch"
+            + " and no device)")
+    void undeliverablePrintersAreRefused() {
+        Map<String, Object> browser = new LinkedHashMap<>(Map.of("name", "Browser " + sfx, "kind", "kitchen",
+                "deliveryMode", "browser"));
+        Res b = as("POST", "/pos/printers", browser);
+        assertThat(b.status()).as(b.raw().body()).isEqualTo(400);
+        Map<String, Object> relayAnywhere = new LinkedHashMap<>(Map.of("name", "Relay any " + sfx, "kind", "kitchen",
+                "deliveryMode", "relay"));
+        Res r = as("POST", "/pos/printers", relayAnywhere);
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(400);
+        assertThat(r.body().get("message").asString()).isEqualTo("A relay printer needs a branch or a relay device");
+    }
+
+    @Test
+    @DisplayName("review #109: a KOT printed later (relay ack) is written to the print log once; a queued relay KOT"
+            + " answers ok")
+    void printLogWhenPrinted() {
+        String[] dev = device(branchA);
+        String printerId = printer("Relay log", branchA, "relay", "pass", dev[0]);
+        String orderId = order(branchA, productAt(printerId));
+        long before = kotLogs();
+        JsonNode res = kot(orderId);
+        assertThat(res.get("ok").asBoolean()).as("queued for its relay is the normal outcome").isTrue();
+        assertThat(res.get("printStatus").asString()).isEqualTo("queued");
+        assertThat(kotLogs()).as("not printed yet").isEqualTo(before);
+        String jobId = relay(dev[1], "GET", "/pos/print-jobs/relay", null).body().get(0).get("id").asString();
+        relay(dev[1], "POST", "/pos/print-jobs/relay/" + jobId + "/ack", Map.of());
+        relay(dev[1], "POST", "/pos/print-jobs/relay/" + jobId + "/ack", Map.of());
+        assertThat(kotLogs()).as("one log row when it printed, none for the repeated ack").isEqualTo(before + 1);
+    }
+
+    @Test
+    @DisplayName("review #109: a job in flight on its first attempt is not an attention item")
+    void inFlightIsNotAttention() {
+        String[] dev = device(branchA);
+        String printerId = printer("Relay busy", branchA, "relay", "pass", dev[0]);
+        String orderId = order(branchA, productAt(printerId));
+        kot(orderId);
+        String jobId = relay(dev[1], "GET", "/pos/print-jobs/relay", null).body().get(0).get("id").asString();
+        JsonNode health = ok(200, "GET", "/pos/print-jobs/health", null);
+        for (JsonNode j : health.get("attention")) {
+            assertThat(j.get("id").asString()).isNotEqualTo(jobId);
+        }
+    }
+
     static void awaitReceived(FakePrinter p, int n) {
         long until = System.currentTimeMillis() + 5000;
         while (p.received.size() < n && System.currentTimeMillis() < until) {

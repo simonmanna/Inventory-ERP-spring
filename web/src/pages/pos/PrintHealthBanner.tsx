@@ -70,7 +70,10 @@ export const PrintHealthBanner: React.FC = () => {
                   <span className="ml-2 text-xs opacity-80">{tx('Check the kitchen before printing again')}</span>
                 )}
               </span>
-              {canAct && j.status === 'failed' && (
+              {j.undeliverable && (
+                <span className="text-xs opacity-80">{tx('Its printer is unavailable: point the station at another printer, then retry')}</span>
+              )}
+              {canAct && (j.status === 'failed' || (j.status === 'queued' && j.undeliverable)) && (
                 <Button size="sm" variant="outline" onClick={() => run(retry.mutateAsync({ id: j.id }), tx('Sent again'))}>
                   <RotateCcw className="mr-1 h-3.5 w-3.5" /> {tx('Retry')}
                 </Button>
