@@ -27,11 +27,14 @@
 3. **Fan-out per replica.** Each replica holds one dedicated JDBC connection outside the pool that `LISTEN`s, and
    hands every notification to local handlers (the tables snapshot hub) and to the clients of
    `GET /pos/events/stream`, filtered by organisation and, when asked, by branch. After the listener reconnects,
-   clients get `resync` (signals sent during the gap are lost).
+   clients and local handlers get `resync` (signals sent during the gap are lost). The connection keeps the pool's
+   driver properties, uses TCP keepalive and a socket timeout, and is probed every 30 s; while it is down, clients are
+   told `listening: false` and poll at the fast rate.
 4. **One-time stream tickets.** `POST /pos/stream-ticket` returns a random 256-bit ticket valid for 60 s and one use;
    only the SHA-256 is stored (`PosStreamTicket`). On the SSE paths `?ticket=` authenticates as the issuing identity
    (cashier included, re-checked for revocation). A ticket opens nothing but an event stream. `?access_token=` stays
-   accepted on the three old stream paths for older clients (C5).
+   accepted on the three old stream paths for older clients (C5), never on `/pos/events/stream`. Tickets and the
+   events stream need `pos:read` or `pos:kds`; a user without either keeps the legacy tables stream.
 5. **Clients reconnect themselves.** The web never lets `EventSource` retry a used ticket URL: on error it closes,
    backs off 1–30 s, fetches a new ticket and resyncs. Polling stays as the fallback, slower while connected.
 

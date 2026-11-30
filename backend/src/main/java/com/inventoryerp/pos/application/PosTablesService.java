@@ -103,8 +103,8 @@ public class PosTablesService {
                 } catch (RuntimeException e) {
                     log.warn("POS realtime signal failed: {}", e.toString());
                 }
-                if (hub.size() > 0) {
-                    hub.changed(orgId);
+                if (hub.size() > 0 && !realtime.isListening()) {
+                    hub.changed(orgId); // #110 review: when listening, this replica's own NOTIFY refreshes the hub
                 }
             });
         }
@@ -114,6 +114,8 @@ public class PosTablesService {
                 String org = n.path("organizationId").asString("");
                 if (!org.isEmpty()) {
                     hub.changed(org);
+                } else if ("resync".equals(kind)) {
+                    hub.changedAll(); // the listener reconnected: signals in the gap were lost
                 }
             }
         });

@@ -8,6 +8,8 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.nio.charset.StandardCharsets;
+import java.util.Properties;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +55,10 @@ public class PosRealtime implements SmartLifecycle {
     private static final Logger log = LoggerFactory.getLogger(PosRealtime.class);
     private static final int MAX_PAYLOAD = 7000;
     private static final long HEARTBEAT_SECONDS = 25;
+    /** How often the listening connection is probed with a round trip. */
+    static final long PROBE_SECONDS = 30;
+    /** Socket read timeout of the listening connection (must exceed the 5 s notification wait). */
+    static final int SOCKET_TIMEOUT_SECONDS = 30;
     static final long STREAM_TIMEOUT_MS = 30 * 60_000L;
 
     /** One {@code /pos/events/stream} client; {@code branchId} null = every branch. */
@@ -109,7 +115,8 @@ public class PosRealtime implements SmartLifecycle {
             });
         }
         String json = mapper.writeValueAsString(p);
-        if (json.length() > MAX_PAYLOAD) {
+        // pg_notify's 8000 limit counts bytes, not characters (#110 review: multi-byte labels).
+        if (json.getBytes(StandardCharsets.UTF_8).length > MAX_PAYLOAD) {
             p.keySet().retainAll(List.of("organizationId", "kind", "id", "branchId", "at"));
             json = mapper.writeValueAsString(p);
         }
@@ -154,6 +161,11 @@ public class PosRealtime implements SmartLifecycle {
         return clients.size();
     }
 
+    /** True while this replica holds a live {@code LISTEN} connection (signals reach its clients). */
+    public boolean isListening() {
+        return listening != null;
+    }
+
     void dispatch(String payload) {
         JsonNode node;
         try {
@@ -193,8 +205,26 @@ public class PosRealtime implements SmartLifecycle {
         }
     }
 
+    /** The listener (re)connected: local handlers and every client refetch, since signals in the gap were lost. */
     private void resyncAll() {
-        String json = "{\"type\":\"signal\",\"kind\":\"resync\"}";
+        JsonNode node = mapper.readTree("{\"kind\":\"resync\"}");
+        for (Consumer<JsonNode> h : handlers) {
+            try {
+                h.accept(node);
+            } catch (RuntimeException e) {
+                log.warn("POS realtime handler failed: {}", e.toString());
+            }
+        }
+        broadcast("{\"type\":\"signal\",\"kind\":\"resync\"}");
+        broadcast("{\"type\":\"status\",\"kind\":\"status\",\"listening\":true}");
+    }
+
+    /** #110 review: tell clients this replica lost its LISTEN connection, so they poll at the fast rate meanwhile. */
+    private void announceLost() {
+        broadcast("{\"type\":\"status\",\"kind\":\"status\",\"listening\":false}");
+    }
+
+    private void broadcast(String json) {
         for (Client c : clients) {
             writers.execute(() -> write(c, json));
         }
@@ -268,6 +298,7 @@ public class PosRealtime implements SmartLifecycle {
                     resyncAll();
                 }
                 PGConnection pg = c.unwrap(PGConnection.class);
+                long nextProbe = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROBE_SECONDS);
                 while (running) {
                     PGNotification[] ns = pg.getNotifications(5000);
                     if (ns != null) {
@@ -275,13 +306,21 @@ public class PosRealtime implements SmartLifecycle {
                             dispatch(n.getParameter());
                         }
                     }
+                    if (System.nanoTime() >= nextProbe) {
+                        // #110 review: a half-open socket only times out on a round trip; the socket timeout bounds it.
+                        probe(c);
+                        nextProbe = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROBE_SECONDS);
+                    }
                 }
             } catch (SQLException | RuntimeException e) {
                 if (running) {
                     log.warn("POS realtime LISTEN connection lost: {}", e.toString());
                 }
             } finally {
-                listening = null;
+                if (listening != null) {
+                    listening = null;
+                    announceLost();
+                }
             }
             reconnect = true;
             if (running) {
@@ -295,14 +334,51 @@ public class PosRealtime implements SmartLifecycle {
         }
     }
 
-    /** A dedicated connection outside the pool (it is held for the life of the process). */
+    /** A round trip on the listening connection; throws when the connection is dead. */
+    static void probe(Connection c) throws SQLException {
+        try (Statement s = c.createStatement()) {
+            s.execute("SELECT 1");
+        }
+    }
+
+    /**
+     * A dedicated connection outside the pool (it is held for the life of the process). It keeps the pool's driver
+     * properties (sslmode, sslrootcert, options …) and init SQL, and adds TCP keepalive plus a socket timeout so a
+     * silently dropped connection fails the next probe instead of hanging forever.
+     */
     private Connection open() throws SQLException {
         HikariDataSource h = dataSource instanceof HikariDataSource d ? d
                 : dataSource.isWrapperFor(HikariDataSource.class) ? dataSource.unwrap(HikariDataSource.class) : null;
         if (h != null && h.getJdbcUrl() != null) {
-            return DriverManager.getConnection(h.getJdbcUrl(), h.getUsername(), h.getPassword());
+            Connection c = DriverManager.getConnection(h.getJdbcUrl(), listenerProperties(h));
+            String init = h.getConnectionInitSql();
+            if (init != null && !init.isBlank()) {
+                try (Statement s = c.createStatement()) {
+                    s.execute(init);
+                } catch (SQLException e) {
+                    c.close();
+                    throw e;
+                }
+            }
+            return c;
         }
         return dataSource.getConnection();
+    }
+
+    /** Driver properties of the listening connection: the pool's, its credentials, keepalive and a socket timeout. */
+    public static Properties listenerProperties(HikariDataSource h) {
+        Properties p = new Properties();
+        p.putAll(h.getDataSourceProperties());
+        if (h.getUsername() != null) {
+            p.setProperty("user", h.getUsername());
+        }
+        if (h.getPassword() != null) {
+            p.setProperty("password", h.getPassword());
+        }
+        p.setProperty("tcpKeepAlive", "true");
+        p.putIfAbsent("socketTimeout", String.valueOf(SOCKET_TIMEOUT_SECONDS));
+        p.setProperty("ApplicationName", "pos-realtime-listen");
+        return p;
     }
 
     @PreDestroy

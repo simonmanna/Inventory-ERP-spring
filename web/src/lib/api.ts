@@ -230,7 +230,11 @@ api.interceptors.response.use(
       flag.notified = true;
       throw err;
     }
-    if (status === 403) { notify.error(serverMsg || tx('Permission denied')); flag.notified = true; }
+    // `silentForbidden`: the caller handles a 403 itself (e.g. the stream-ticket probe falls back quietly).
+    if (status === 403 && !(original as any)?.silentForbidden) {
+      notify.error(serverMsg || tx('Permission denied'));
+      flag.notified = true;
+    }
     if (status && status >= 500) { notify.error(serverMsg || tx('Server error — please retry')); flag.notified = true; }
     // A cancelled request (a component unmounted, a query superseded) says
     // nothing about the server, so it must not be read as an outage.
