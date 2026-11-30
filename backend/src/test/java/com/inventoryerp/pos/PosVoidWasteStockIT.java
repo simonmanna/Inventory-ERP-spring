@@ -226,6 +226,32 @@ class PosVoidWasteStockIT extends ApiTestSupport {
         assertConsumed(p, 1, 3);
     }
 
+    @Test
+    @DisplayName("review #108: a whole void after a partial void wastes the rest; the second void does not reuse the key")
+    void partialThenWholeVoid() {
+        setTiming("at_invoice");
+        String p = product("PartWhole");
+        String orderId = order(p, 4);
+        fire(orderId);
+        voidItem(orderId, 2, UUID.randomUUID().toString(), true);
+        voidItem(orderId, 2, UUID.randomUUID().toString(), true); // the whole remaining line
+        assertConsumed(p, 0, 4);
+    }
+
+    @Test
+    @DisplayName("review #108: cancelling an order after a partial void wastes the rest of the fired line")
+    void partialVoidThenCancel() {
+        setTiming("at_invoice");
+        String p = product("PartCancel");
+        String orderId = order(p, 3);
+        fire(orderId);
+        voidItem(orderId, 1, UUID.randomUUID().toString(), true);
+        Res cancel = keyed("POST", "/pos/orders/" + orderId + "/cancel", Map.of("reason", "Guest left", "overrideById",
+                adminId, "overridePin", pin), UUID.randomUUID().toString());
+        assertThat(cancel.status()).as(cancel.raw().body()).isIn(200, 201);
+        assertConsumed(p, 0, 3);
+    }
+
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"at_invoice", "at_payment"})
     @DisplayName("void then refund: a waste refund moves nothing more; a restock refund returns only what was sold")
