@@ -122,3 +122,52 @@ Each PR states which tests ran; the full build is left to CI.
 | 3 | N3 / P2-1: an offline stock-out or checkout that goes negative under strict mode is accepted and flagged, never refused. This matches ADR-S083 S4. | Yes |
 | 4 | D7: keep both reorder engines for now and only add the menu entry, or merge them into one. | Menu entry now; merge later |
 | 5 | Merge and deploy: as before, only on the owner's word. | — |
+
+Owner answers (2026-11-30): build all of J1–J6; items 1–4 approved as recommended.
+
+## Build status (2026-12-01)
+
+All stages are built on `phase/IIP-j1` … `phase/IIP-j6` and integrated on `phase/IIP-int`, together with the
+independent-review fixes (R1). Evidence per stage: [J1](iip-evidence/J1.md), [J2](iip-evidence/J2.md),
+[J3](iip-evidence/J3.md), [J4](iip-evidence/J4.md), [J5](iip-evidence/J5.md), [J6](iip-evidence/J6.md),
+[R1](iip-evidence/R1-review-fixes.md). Migrations V750, V752–V756 (V751 unused).
+
+| Stage | Result |
+|---|---|
+| J1 POS ↔ stock | P1-A, P1-B, P2-1, P2-2, X-6, P2-4, P2-5, X-10 fixed; `IipJ1PosStockIT` red → green |
+| J2 Sales returns | S1, N1, N2, S2, S3, S4, S5 fixed; the generic credit note with restock on an SO invoice is refused (owner review); `SalesReturnStockIT` red → green |
+| J3 Counts / offline / engine | P1-C, N3, C-4, S6, S10, S8 (new route), S12, N15 fixed; `IipCountsEngineIT`, `NegativeStockPolicyIT` red → green |
+| J4 Cross-module GL | OI-1, N8, OI-2, OI-3, OI-4, X-7, F7, GL-9, C-6, LK-2, LK-4 fixed (V752); 12 regression tests red → green |
+| J5 Web / ops | D1–D9, N18 fixed (V750); S-10 deferred (would change the report response shape: needs an owner-approved design) |
+| J6 Enhancements | E1–E8 built (V753, V754); not in Nest, listed under "IIP enhancements" in `docs/spec/inventory.md` |
+| R1 Review fixes | An independent review of J1–J4 found no P1. Its 2 P2s and 8 P3s are fixed (V755, V756): returns closed as replacement/none no longer stay deferred; historical fleet `reversal_in` rows no longer fail `unlinked_restocks`; a part-paid split tab is no longer stuck; plus 7 smaller fixes |
+
+**Tests run.** Each stage's targeted classes plus the touched-area ITs (CLASS lines are in the evidence files). On the
+integrated branch:
+- the R1 combined regression set (22 classes);
+- `ApplicationIT`, `InventoryIT` (auth matrix, 156 routes), `ProcurementIT`, `PoBillApplicationIT`;
+- the J6 feature ITs, the alerts, labels and procurement-readiness ITs;
+- `ArchitectureTests` and `ModularityTests`;
+- web: typecheck clean, vitest 42 files / 327 tests passed, i18n check passed.
+
+The full `./gradlew build` was not run locally; CI runs it.
+
+**Not done yet:**
+- browser check in DEMO of the new and changed screens;
+- race ITs for LK-2 and LK-4 (lock-order changes only);
+- a read-only query on live DEMO for historical unlinked `*_reversal` rows before deploy;
+- the owner's reviewer sign-off (closure step 7, second half).
+
+**Deviations awaiting owner approval:**
+- P1-B kitchen waste;
+- C-4 strict adjustments;
+- S8 stock-out cancel route;
+- S10 count-reversal refusal;
+- N15 GRN draft dating;
+- J2 credit-note refusal;
+- R1 split-tab void rule;
+- J4 notes (project WIP sub-cent, GL-9 "moved after date" refusal, LK-4 after-commit re-plan);
+- J5 `stockOnly` parameter;
+- all J6 enhancements, including the E7 `serialNumbers` field on goods-receipt lines.
+
+Each is recorded under Deviations in its `docs/spec/*.md`.
