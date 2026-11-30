@@ -93,6 +93,56 @@ public class SalesCustomerService {
         return out;
     }
 
+    /** Posted receivable per partner (outstanding, overdue) in base currency; credit notes reduce outstanding. */
+    private static final String AR_BY_PARTNER = """
+            SELECT d."partnerId" AS "partnerId",
+                COALESCE(sum(d."amountResidual" * d."exchangeRate") FILTER (WHERE d."documentType"::text IN
+                    ('sales_invoice', 'debit_note')), 0) - COALESCE(sum(d."amountResidual" * d."exchangeRate") FILTER
+                    (WHERE d."documentType"::text = 'credit_note'), 0) AS outstanding,
+                COALESCE(sum(d."amountResidual" * d."exchangeRate") FILTER (WHERE d."documentType"::text IN
+                    ('sales_invoice', 'debit_note') AND d."dueDate" < now()), 0) AS overdue,
+                max(d."issueDate") FILTER (WHERE d."documentType"::text = 'sales_invoice') AS "lastInvoiceDate"
+            FROM "Document" d WHERE d."organizationId" = ? AND d.status::text = 'posted'""";
+
+    /**
+     * Balance, overdue, last invoice, credit limit / hold and suspension for the customers shown on one list page
+     * (at most 200 ids). Unknown or other-org ids are left out.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> balances(String idsCsv) {
+        List<String> ids = idsCsv == null ? List.of() : java.util.Arrays.stream(idsCsv.split(","))
+                .map(String::trim).filter(x -> !x.isEmpty()).distinct().toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        if (ids.size() > 200) {
+            throw ApiException.badRequest("ids must contain at most 200 elements");
+        }
+        String[] arr = ids.toArray(String[]::new);
+        return db.rows("WITH ar AS (" + AR_BY_PARTNER + " AND d.\"partnerId\" = ANY(?::text[]) GROUP BY d.\"partnerId\")"
+                + " SELECT p.id AS \"partnerId\", COALESCE(ar.outstanding, 0) AS outstanding, COALESCE(ar.overdue, 0) AS overdue,"
+                + " ar.\"lastInvoiceDate\", p.\"creditLimit\", COALESCE(p.\"creditHold\", false) AS \"creditHold\","
+                + " p.\"suspendedAt\", p.\"mergedIntoPartnerId\" FROM \"Partner\" p LEFT JOIN ar ON ar.\"partnerId\" = p.id"
+                + " WHERE p.\"organizationId\" = ? AND p.id = ANY(?::text[])", org(), arr, org(), arr);
+    }
+
+    /** Header figures for the customers list: counts by state and the receivable book. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> stats() {
+        Map<String, Object> out = new LinkedHashMap<>(db.row("""
+                SELECT count(*) AS total, count(*) FILTER (WHERE status::text = 'active') AS active,
+                    count(*) FILTER (WHERE status::text <> 'active') AS inactive,
+                    count(*) FILTER (WHERE "suspendedAt" IS NOT NULL) AS suspended,
+                    count(*) FILTER (WHERE COALESCE("creditHold", false)) AS "onCreditHold",
+                    count(*) FILTER (WHERE "createdAt" >= date_trunc('month', now())) AS "newThisMonth"
+                FROM "Partner" WHERE "organizationId" = ? AND "deletedAt" IS NULL AND "isCustomer" = true""", org()));
+        out.putAll(db.row("WITH ar AS (" + AR_BY_PARTNER + " GROUP BY d.\"partnerId\") SELECT COALESCE(sum(ar.outstanding), 0)"
+                + " AS outstanding, COALESCE(sum(ar.overdue), 0) AS overdue, count(*) FILTER (WHERE ar.outstanding > 0) AS"
+                + " \"withBalance\", count(*) FILTER (WHERE ar.overdue > 0) AS \"withOverdue\" FROM ar JOIN \"Partner\" p ON p.id ="
+                + " ar.\"partnerId\" AND p.\"isCustomer\" = true AND p.\"deletedAt\" IS NULL", org()));
+        return out;
+    }
+
     @Transactional
     public Map<String, Object> saveProfile(String id, Map<String, Object> in) {
         Map<String, Object> before = require(id);

@@ -33,6 +33,18 @@ public class SalesCustomerController {
         return svc.duplicates(q);
     }
 
+    @GetMapping("/stats")
+    @RequirePermissions(Permissions.SALES__CUSTOMER_READ)
+    public Map<String, Object> stats() {
+        return svc.stats();
+    }
+
+    @GetMapping("/balances")
+    @RequirePermissions(Permissions.SALES__CUSTOMER_READ)
+    public List<Map<String, Object>> balances(@RequestParam(name = "ids", required = false) String ids) {
+        return svc.balances(ids);
+    }
+
     @GetMapping("/export")
     @RequirePermissions(Permissions.SALES__CUSTOMER_READ)
     public ResponseEntity<byte[]> export() {

@@ -159,7 +159,7 @@ export function PartnersList({ partnerType }: { partnerType?: PartnerTypeFilter 
   useEffect(() => setPage(1), [search]);
 
   const { data, isLoading } = usePartners(
-    { page, pageSize, search: search || undefined },
+    { page, pageSize, search: search || undefined, type: partnerType },
     { enabled: canView },
   );
   const createPartner = useCreatePartner();
@@ -195,13 +195,8 @@ export function PartnersList({ partnerType }: { partnerType?: PartnerTypeFilter 
     defaultValues: defaultFormValues,
   });
 
-  const filteredData = useMemo(() => {
-    if (!data?.data || !partnerType) return data;
-    return {
-      ...data,
-      data: data.data.filter((p) => p[cfg!.key]),
-    };
-  }, [data, partnerType, cfg]);
+  // The type filter runs on the server so paging and totals count only matching partners.
+  const filteredData = data;
 
   const resetForm = useCallback(
     (p?: Partner | null) => {
@@ -253,11 +248,16 @@ export function PartnersList({ partnerType }: { partnerType?: PartnerTypeFilter 
 
   const openEdit = useCallback(
     (p: Partner) => {
+      // Customers / suppliers are edited on their own page (contacts and addresses one at a time).
+      if (partnerType) {
+        navigate(`/${partnerType === 'customer' ? 'customers' : 'suppliers'}/${p.id}?edit=1`);
+        return;
+      }
       setEditing(p);
       resetForm(p);
       setOpen(true);
     },
-    [resetForm],
+    [resetForm, partnerType, navigate],
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -297,8 +297,10 @@ export function PartnersList({ partnerType }: { partnerType?: PartnerTypeFilter 
         // accounting. Never overwrite existing stored values from this form.
         paymentTermId: paymentTermId || null,
       };
-      if (contacts.length > 0) payload.contacts = contacts;
-      if (addresses.length > 0) payload.addresses = addresses;
+      // On edit the API would replace (hard-delete) every existing contact / address with these one-row lists,
+      // so they are only sent on create; existing partners edit them on their own page.
+      if (!editing && contacts.length > 0) payload.contacts = contacts;
+      if (!editing && addresses.length > 0) payload.addresses = addresses;
 
       if (editing) {
         await updatePartner.mutateAsync({ id: editing.id, data: payload as any });
@@ -614,8 +616,8 @@ export function PartnersList({ partnerType }: { partnerType?: PartnerTypeFilter 
             <Tabs defaultValue="general" className="w-full">
               <TabsList className="grid w-full grid-cols-3 mb-2">
                 <TabsTrigger value="general">{tx('General')}</TabsTrigger>
-                <TabsTrigger value="contact">{tx('Contact Person')}</TabsTrigger>
-                <TabsTrigger value="address">{tx('Address')}</TabsTrigger>
+                <TabsTrigger value="contact" disabled={!!editing}>{tx('Contact Person')}</TabsTrigger>
+                <TabsTrigger value="address" disabled={!!editing}>{tx('Address')}</TabsTrigger>
               </TabsList>
 
               {/* ── General tab ── */}

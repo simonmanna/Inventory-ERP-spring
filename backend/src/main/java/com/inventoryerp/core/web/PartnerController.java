@@ -84,6 +84,17 @@ public class PartnerController {
             Boolean isPrimary,
             Boolean isActive) {}
 
+    /** One address of a partner (addresses tab). */
+    public record AddressRequest(
+            @OneOf({"billing", "shipping", "office", "branch", "home"}) String type,
+            String line1,
+            String line2,
+            String city,
+            String state,
+            String postalCode,
+            String country,
+            Boolean isPrimary) {}
+
     private final PartnerService partners;
     private final PartnerProfileService profiles;
 
@@ -95,7 +106,7 @@ public class PartnerController {
     @GetMapping
     @RequirePermissions(Permissions.PARTNER__READ)
     public PageResult<Map<String, Object>> list(@RequestParam Map<String, String> query) {
-        return partners.list(QueryParams.page(query));
+        return partners.list(QueryParams.page(query, "type", "status"), query.get("type"), query.get("status"));
     }
 
     @GetMapping("/{id}")
@@ -121,7 +132,7 @@ public class PartnerController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @RequirePermissions(Permissions.PARTNER__DELETE)
     public void remove(@PathVariable String id) {
-        partners.remove(id);
+        partners.delete(id);
     }
 
     @GetMapping("/{id}/profile")
@@ -155,5 +166,26 @@ public class PartnerController {
     @RequirePermissions(Permissions.PARTNER__UPDATE)
     public void removeContact(@PathVariable String id, @PathVariable String contactId) {
         partners.removeContact(id, contactId);
+    }
+
+    @PostMapping("/{id}/addresses")
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequirePermissions(Permissions.PARTNER__UPDATE)
+    public Map<String, Object> addAddress(@PathVariable String id, @Valid @RequestBody AddressRequest dto) {
+        return partners.addAddress(id, dto);
+    }
+
+    @PatchMapping("/{id}/addresses/{addressId}")
+    @RequirePermissions(Permissions.PARTNER__UPDATE)
+    public Map<String, Object> updateAddress(@PathVariable String id, @PathVariable String addressId,
+            @Valid @RequestBody AddressRequest dto) {
+        return partners.updateAddress(id, addressId, dto);
+    }
+
+    @DeleteMapping("/{id}/addresses/{addressId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @RequirePermissions(Permissions.PARTNER__UPDATE)
+    public void removeAddress(@PathVariable String id, @PathVariable String addressId) {
+        partners.removeAddress(id, addressId);
     }
 }

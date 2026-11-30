@@ -1,10 +1,9 @@
-import { PartnersList } from '@/components/partners/PartnersPage';
 import { PartnerDetailPage } from '@/pages/partners/PartnerDetailPage';
 import { PartnerCreatePage } from '@/pages/partners/PartnerCreatePage';
-import { CustomerImportExport } from '@/pages/partners/CustomerImportExport';
+import { CustomersList } from '@/pages/partners/CustomersList';
 
 export function CustomersPage() {
-  return <div className="space-y-3"><CustomerImportExport /><PartnersList partnerType="customer" /></div>;
+  return <CustomersList />;
 }
 
 export function CustomerDetailPage() {
