@@ -311,6 +311,33 @@ branch scope.
 
 ## Deviations
 
+### IIP J2 — sales returns and stock (2026-11-30, inventory integration program)
+
+Spring-only (the sales module has no Nest counterpart); no route, path or JSON field changes.
+
+- **Inspection moves what came back.** Quarantine / damaged transfers and scrap move exactly the return line's
+  `sales_return` receipt rows: their lots (pinned) and the serial units captured at receive; AVCO goods without lots
+  move at the cost they came back at. Inspection works under `inventory.serialPolicy = required`.
+- **Rejected quantity** is issued back as a linked reversal of the receipt rows (`reversesLedgerId`, the receipt's lot,
+  serial and cost; on-hand required), so the delivery's returnable quantity counts it again. Optional input
+  `lines[].rejectedSerialNumbers` names the rejected units (each must have come back on the line; one per base unit);
+  without it the receipt rows are taken in order. New 400s: "Serial number X did not come back on RMA-…", "Name the N
+  rejected serial numbers of …".
+- **Credit note lines carry the order line's variant** (and its name), so a return of a multi-variant product credits.
+- **Location scope:** receive (receiving location) and inspect (receiving location and the quarantine / damaged
+  target) are refused for a user whose sales data scope does not reach the location: 403 "This location is outside
+  your data access" (`sales:branch_override` holders are unrestricted, as elsewhere in sales).
+- **Lock order:** inspect locks the return, the sales order and its lines before any stock move (as receive). Fleet
+  dispatch, proof of delivery and load return of a sales-order trip lock the order and its lines before the delivery
+  order, the trip and the stock (`DeliverySourcePort.lockForStock`).
+- **Revenue deferral (owner decision 2026-11-30, S5):** `T = max(N − (D − R − W), 0)` with R = goods received back on
+  returns (`qtyReturned`), no longer only the credited part, so revenue is held again as soon as the receipt reverses
+  COGS; closing the return with a credit lowers N by the same quantity. The unbilled accrual already used this R.
+  Close-short and credit-undelivered still count returns once credited, so goods on an open return are credited
+  through the return, never twice. A return closed with outcome `none` / `replacement` keeps its quantity deferred
+  (same R as the accrual).
+- Tests: `SalesReturnStockIT`, `SalesRevenueDeferralIT` (IIP S4, S5).
+
 ### Cash sales retired (ADR-S095, 2026-11-29, V741, owner request)
 
 Spring-only; no parity impact. Branch cash sales (`/sales/cash-sales`, `/sales/branch-profiles`) and the cash Sale

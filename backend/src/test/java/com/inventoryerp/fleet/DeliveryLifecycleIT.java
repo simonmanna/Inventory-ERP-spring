@@ -354,7 +354,8 @@ class DeliveryLifecycleIT extends InventoryAuditSupport {
     }
 
     @Test
-    @DisplayName("F2: after a credit note restocked 4 of a 10 delivery, a return can claim at most the 6 still out")
+    @DisplayName("F2 / IIP J2: a credit note from the invoicing routes cannot restock goods of a sales-order invoice;"
+            + " they come back on a sales return, capped by what the delivery issued")
     void returnCappedByIssued() {
         fresh();
         String customer = partner("Customer", false);
@@ -369,14 +370,18 @@ class DeliveryLifecycleIT extends InventoryAuditSupport {
         drainOutboxFully();
         assertThat(onHand(p, main)).isEqualByComparingTo("40");
         String inv = invoiceOrder(so);
+        // IIP J2: a restock from the invoicing routes would bring the goods back behind the sale (no SalesInvoiceLink,
+        // no return); the sale's own return does it
         Res cn = creditNote(new Delivered(inv, null, p, customer), 4);
-        assertThat(cn.status()).as(cn.raw().body()).isEqualTo(200);
-        assertThat(onHand(p, main)).isEqualByComparingTo("44");
+        assertThat(cn.status()).as(cn.raw().body()).isEqualTo(400);
+        assertThat(cn.body().get("message").asString()).startsWith("Goods sold on a sales order come back on a sales"
+                + " return");
+        assertThat(onHand(p, main)).isEqualByComparingTo("40");
         drainOutboxFully();
 
-        Res tooMuch = returnRequest(so, 7);
+        Res tooMuch = returnRequest(so, 11);
         assertThat(tooMuch.status()).as(tooMuch.raw().body()).isEqualTo(400);
-        Res fine = returnRequest(so, 6);
+        Res fine = returnRequest(so, 10);
         assertThat(fine.status()).as(fine.raw().body()).isEqualTo(201);
         String r = fine.body().get("id").asString();
         okA(200, "POST", "/sales/returns/" + r + "/approve", null);

@@ -33,9 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
  * ADR-S094 C2b (§3.6; AD-2 = A, AD-16 = dispatch): revenue of goods invoiced before they leave is a contract liability
  * until they do.
  *
- * <p>Per order line the deferred quantity is {@code T = max(N − (D − Rc − W), 0)}: net invoiced (posted regular links
- * less posted credit-note links) beyond what transferred and was kept (net dispatched, less goods returned and credited,
- * less quantities written off). {@code T} sits on the newest posted invoice lines of the order line ("layers"), each at
+ * <p>Per order line the deferred quantity is {@code T = max(N − (D − R − W), 0)}: net invoiced (posted regular links
+ * less posted credit-note links) beyond what transferred and was kept (net dispatched, less goods received back on
+ * returns — IIP J2 S5, before: returned and credited — less quantities written off). {@code T} sits on the newest posted invoice lines of the order line ("layers"), each at
  * its own functional amount per unit at its invoice's rate, so the contract liability is never revalued: a dispatch
  * releases the oldest invoiced units, a bring-back holds the newest again, a credit note or a cancelled invoice drops
  * what it no longer bills. Every change posts only the difference to the stored layers: Dr revenue / Cr contract
@@ -124,7 +124,7 @@ public class SalesRevenueDeferralService {
     public BigDecimal undelivered(String orderId, String lineId) {
         for (Map<String, Object> l : figures(orderId)) {
             if (lineId.equals(l.get("id"))) {
-                return target(l);
+                return undeliveredTarget(l);
             }
         }
         return BigDecimal.ZERO;
@@ -275,7 +275,8 @@ public class SalesRevenueDeferralService {
     /** Per order line of the order: product, net invoiced, net dispatched, returned-and-credited and written off. */
     private List<Map<String, Object>> figures(String orderId) {
         return raw("""
-                SELECT l.id, l.description, l."productId", l."qtyReturnCredited" AS rc, l."qtyWrittenOff" AS w,
+                SELECT l.id, l.description, l."productId", l."qtyReturnCredited" AS rc, l."qtyReturned" AS rr,
+                       l."qtyWrittenOff" AS w,
                        COALESCE((SELECT sum(k.quantity) FROM "SalesInvoiceLink" k JOIN "Document" d ON d.id = k."documentId"
                                   WHERE k."orderLineId" = l.id AND k.kind = 'regular'
                                     AND d.status::text IN ('posted', 'paid')), 0)
@@ -295,10 +296,28 @@ public class SalesRevenueDeferralService {
                  ORDER BY l."sortOrder", l.id""", orderId, org());
     }
 
-    /** {@code T} for one line of {@link #figures}: never below 0, never above what is net invoiced. */
+    /**
+     * {@code T} for one line of {@link #figures}: never below 0, never above what is net invoiced. IIP J2 (S5, owner
+     * decision 2026-11-30): the deferral subtracts goods received back on returns ({@code qtyReturned}, received −
+     * rejected), not only the credited ones, so revenue moves with the COGS the receipt already reversed; once the
+     * return is credited the credit note lowers N by the same quantity (no double effect). The unbilled accrual uses
+     * the same R, so the two stay mirrors.
+     */
     private static BigDecimal target(Map<String, Object> l) {
+        return target(l, dec(l.get("rr")));
+    }
+
+    /**
+     * The goods-only figure for the close-short and credit-undelivered checks ({@link #undelivered}): returns count once
+     * credited, so goods received back on an open return are credited through that return, never twice.
+     */
+    private static BigDecimal undeliveredTarget(Map<String, Object> l) {
+        return target(l, dec(l.get("rc")));
+    }
+
+    private static BigDecimal target(Map<String, Object> l, BigDecimal returned) {
         BigDecimal net = dec(l.get("net"));
-        BigDecimal kept = dec(l.get("dispatched")).subtract(dec(l.get("rc"))).subtract(dec(l.get("w")));
+        BigDecimal kept = dec(l.get("dispatched")).subtract(returned).subtract(dec(l.get("w")));
         return net.subtract(kept).min(net).max(BigDecimal.ZERO);
     }
 
