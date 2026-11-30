@@ -83,6 +83,31 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+IIP stage J1 — POS ↔ stock (branch `phase/IIP-j1`, audit `docs/audits/2026-11-30-inventory-integration-audit.md`;
+P1-B and the offline ATP rule **approved by the owner 2026-11-30**):
+
+- **P1-B: a partial void wastes only the fired units it takes.** A partial void takes the unfired units first
+  (`kitchenPrintedQty` drops to `min(fired, remaining)`, as before), so kitchen waste is now
+  `max(0, asked − (quantity − fired))`, not Nest's `min(asked, fired)`, which wasted units that were never cooked. A
+  cancel wastes the fired units still on the line. `KitchenWaste.Line` quantities are decimals (were doubles).
+- **P1-A: a tab with a split bill (any status but `void`) is frozen.** Void, cancel, add / save items, move, merge
+  (either side), table split, item transfer, table transfer and table merge answer 400 `Split in progress — settle or
+  cancel the split before changing this order.` (the existing `saveTabItems` message; an absorbed table merge keeps its
+  409). Nest allowed them, so the split's lines could be billed, issued or wasted twice.
+- **P2-1: POS ATP and the invoice reservation use the till's location** (session register location, else register
+  location; the default warehouse only without one), as the stock issue does. Under `inventory.atpMode = strict` an
+  offline replay (`sale.checkout`, `tab.settle`) that is short is accepted and flagged (`InventoryException` kind
+  `offline_atp_shortfall`, listed on the offline discrepancy report) instead of refused (owner decision 3, ADR-S083 S4).
+- **P2-2: kitchen waste issues combo components and paid modifier / accompaniment components** from the same snapshot
+  the sale's stock job freezes (`PosStockSnapshot`), and at the location the sale issues from (the register's location
+  when the session has none on its own; a session-less tab: its branch's single till location, else the POS default).
+- **X-6: an online restock refund drains the sale's pending stock jobs first**, then restocks what was issued. An
+  `abandoned` job no longer blocks the restock: only the units actually issued (linked rows) come back.
+- **P2-4: an offline `tab.settle` replays under `OfflineReplay`**, like `sale.checkout`.
+- **X-10: a kitchen waste that can be neither issued nor recorded as an exception refuses the void / cancel** with
+  503 `Kitchen waste could not be recorded — try again in a moment` (the change rolls back whole). Before, the failure
+  was deferred to after commit and, if that failed too, only logged.
+
 POS restaurant W8b — tips (ADR-S100, branch `phase/R-pos-w8-tips`, **approved by the owner 2026-11-30**; a new
 feature, no Nest equivalent):
 
