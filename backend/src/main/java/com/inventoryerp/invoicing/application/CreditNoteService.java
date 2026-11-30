@@ -506,6 +506,36 @@ public class CreditNoteService {
         return line.get("uomFactor") == null ? q : q.multiply(Money.dec(line.get("uomFactor")));
     }
 
+    /**
+     * IIP J2 (SO credit link): goods sold on a sales order come back through the sale's return (receive, inspect, close),
+     * which keeps the order's returned and credited quantities and its revenue deferral right. A credit note posted from
+     * the invoicing routes cannot restock them: it would bring the goods back with no {@code SalesInvoiceLink} and no
+     * return. It can still post with disposition scrap (a value credit: no stock moves, the order's quantities do not
+     * change, ADR-S094 §7.3). The sales module's own credits post with disposition {@code none}.
+     */
+    private void assertNotSaleRestock(String invoiceId, String disposition, List<Map<String, Object>> lines) {
+        if (invoiceId == null || !"restock".equals(disposition)) {
+            return;
+        }
+        boolean saleInvoice = "sales_order".equals(jdbc.sql("SELECT \"sourceType\" FROM \"Document\" WHERE id = ? AND"
+                + " \"organizationId\" = ?").params(invoiceId, org()).query(String.class).optional().orElse(null));
+        if (!saleInvoice) {
+            return;
+        }
+        for (Map<String, Object> ln : lines) {
+            if (ln.get("productId") == null || Money.dec(ln.get("quantity")).signum() <= 0) {
+                continue;
+            }
+            Boolean stocked = jdbc.sql("SELECT \"trackInventory\" AND \"productType\"::text IN ('stockable', 'consumable')"
+                    + " FROM \"Product\" WHERE id = ? AND \"organizationId\" = ?").params(ln.get("productId"), org())
+                    .query(Boolean.class).optional().orElse(false);
+            if (Boolean.TRUE.equals(stocked)) {
+                throw ApiException.badRequest("Goods sold on a sales order come back on a sales return: record the return"
+                        + " on the sale, or post this credit note with disposition scrap if no goods come back");
+            }
+        }
+    }
+
     /** Post a credit note; {@code disposition} restock (default) or scrap. */
     @Transactional
     public Map<String, Object> post(String id, String disposition) {
@@ -549,6 +579,7 @@ public class CreditNoteService {
         List<Map<String, Object>> lines = builder.lines(id, false);
         String partnerId = (String) cn.get("partnerId");
         assertWithinInvoice(id, (String) cn.get("reversedDocumentId"), lines);
+        assertNotSaleRestock(credited, disposition, lines);
         // ADR-S094 C1b (AD-15): a credit note on a down-payment invoice takes back the advance it recorded — on the
         // deposit account only — and reduces the deposit (after the entry, below), refused once the deposit was consumed.
         boolean downPayment = credited != null && Boolean.TRUE.equals(jdbc.sql("SELECT data->>'downPaymentFor' IS NOT"
