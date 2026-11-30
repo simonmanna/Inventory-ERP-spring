@@ -152,6 +152,12 @@ public class InventoryQueryService {
             String s = like(q.get("search"));
             params.addAll(List.of(s, s, s));
         }
+        if ("true".equals(q.get("stockOnly"))) {
+            // IIP D6 (post-parity, opt-in): stock-tracked goods only; a product still holding stock stays listed.
+            where.append(" AND (" + STOCK_TRACKED + " OR EXISTS (SELECT 1 FROM \"StockItem\" si0 WHERE"
+                    + " si0.\"organizationId\" = \"Product\".\"organizationId\" AND si0.\"productId\" = \"Product\".id"
+                    + " AND si0.quantity <> 0))");
+        }
         boolean low = "true".equals(q.get("lowStock"));
         boolean out = "true".equals(q.get("outOfStock"));
         if (low || out) {
@@ -422,45 +428,52 @@ public class InventoryQueryService {
                 + " u.\"firstName\", u.\"lastName\", u.id LIMIT 2000").param(TenantContext.organizationId()));
     }
 
-    /** {@code {totalItems, lowStockCount, totalLocations, totalProducts}}. */
+    /**
+     * IIP D6: a stock-tracked product ({@code trackInventory} on a stockable or consumable type), unqualified columns of
+     * {@code "Product"}.
+     */
+    static final String STOCK_TRACKED = "(\"Product\".\"trackInventory\" = true AND \"Product\".\"productType\"::text"
+            + " IN ('stockable', 'consumable'))";
+
+    /** {@code {totalItems, lowStockCount, totalLocations, totalProducts}} (every product, as Nest). */
     public Map<String, Object> getStockStats() {
-        DataScope access = scope.current();
-        if (access.restricted()) {
-            return restrictedStats(access);
-        }
-        List<Map<String, Object>> products = jdbc.sql("SELECT p.id, p.\"minQuantity\","
-                        + " COALESCE((SELECT SUM(si.quantity) FROM \"StockItem\" si WHERE si.\"productId\" = p.id), 0) AS qty,"
-                        + " EXISTS (SELECT 1 FROM \"StockItem\" si WHERE si.\"productId\" = p.id AND si.quantity > 0) AS has"
-                        + " FROM \"Product\" p WHERE p.\"organizationId\" = ? AND p.\"deletedAt\" IS NULL")
-                .param(org()).query().listOfRows();
-        long totalItems = products.stream().filter(p -> Boolean.TRUE.equals(p.get("has"))).count();
-        long low = products.stream().filter(p -> {
-            BigDecimal qty = (BigDecimal) p.get("qty");
-            BigDecimal min = p.get("minQuantity") == null ? Money.ZERO : (BigDecimal) p.get("minQuantity");
-            return min.signum() > 0 && qty.signum() > 0 && qty.compareTo(min) <= 0;
-        }).count();
-        long locations = jdbc.sql("SELECT count(*) FROM \"InventoryLocation\" WHERE \"organizationId\" = ?"
-                + " AND \"isActive\" = true AND \"deletedAt\" IS NULL").param(org()).query(Long.class).single();
-        return Obj.of("totalItems", totalItems, "lowStockCount", low, "totalLocations", locations, "totalProducts",
-                (long) products.size());
+        return getStockStats(false);
     }
 
-    /** {@link #getStockStats} over a restricted user's locations (BR-1). */
-    private Map<String, Object> restrictedStats(DataScope access) {
-        String[] allowed = access.locationArray();
-        List<Map<String, Object>> products = jdbc.sql("SELECT p.id, p.\"minQuantity\","
-                        + " COALESCE((SELECT SUM(si.quantity) FROM \"StockItem\" si WHERE si.\"productId\" = p.id AND"
-                        + " si.\"locationId\" = ANY(?::text[])), 0) AS qty FROM \"Product\" p WHERE"
-                        + " p.\"organizationId\" = ? AND p.\"deletedAt\" IS NULL")
-                .params(allowed, org()).query().listOfRows();
-        long totalItems = products.stream().filter(p -> ((BigDecimal) p.get("qty")).signum() > 0).count();
-        long low = products.stream().filter(p -> {
-            BigDecimal qty = (BigDecimal) p.get("qty");
-            BigDecimal min = p.get("minQuantity") == null ? Money.ZERO : (BigDecimal) p.get("minQuantity");
-            return min.signum() > 0 && qty.signum() > 0 && qty.compareTo(min) <= 0;
-        }).count();
-        return Obj.of("totalItems", totalItems, "lowStockCount", low, "totalLocations", (long) allowed.length,
-                "totalProducts", (long) products.size());
+    /**
+     * {@code {totalItems, lowStockCount, totalLocations, totalProducts}}. IIP D9 / S-9: one SQL aggregate (was every
+     * product loaded and counted in Java); same counts. {@code stockOnly} (IIP D6, opt-in) counts the Stock Levels
+     * universe: stock-tracked products plus any product still holding stock.
+     */
+    public Map<String, Object> getStockStats(boolean stockOnly) {
+        DataScope access = scope.current();
+        boolean restricted = access.restricted();
+        List<Object> params = new ArrayList<>();
+        params.add(org());
+        String locFilter = "";
+        if (restricted) {
+            locFilter = " AND si.\"locationId\" = ANY(?::text[])";
+            params.add(access.locationArray());
+        }
+        params.add(org());
+        String universe = stockOnly
+                ? " AND (" + STOCK_TRACKED.replace("\"Product\".", "p.") + " OR s.nonzero)" : "";
+        // Unrestricted: in stock = any quant above zero (Nest); restricted (BR-1): the in-scope sum above zero.
+        String inStock = restricted ? "COALESCE(s.qty, 0) > 0" : "COALESCE(s.has, false)";
+        Map<String, Object> row = jdbc.sql("SELECT count(*) AS total, count(*) FILTER (WHERE " + inStock + ") AS items,"
+                        + " count(*) FILTER (WHERE COALESCE(p.\"minQuantity\", 0) > 0 AND COALESCE(s.qty, 0) > 0"
+                        + " AND COALESCE(s.qty, 0) <= p.\"minQuantity\") AS low FROM \"Product\" p LEFT JOIN"
+                        + " (SELECT si.\"productId\", SUM(si.quantity) AS qty, bool_or(si.quantity > 0) AS has,"
+                        + " bool_or(si.quantity <> 0) AS nonzero FROM \"StockItem\" si WHERE si.\"organizationId\" = ?"
+                        + locFilter + " GROUP BY si.\"productId\") s ON s.\"productId\" = p.id"
+                        + " WHERE p.\"organizationId\" = ? AND p.\"deletedAt\" IS NULL" + universe)
+                .params(params).query().singleRow();
+        long locations = restricted ? access.locationArray().length
+                : jdbc.sql("SELECT count(*) FROM \"InventoryLocation\" WHERE \"organizationId\" = ?"
+                        + " AND \"isActive\" = true AND \"deletedAt\" IS NULL").param(org()).query(Long.class).single();
+        return Obj.of("totalItems", ((Number) row.get("items")).longValue(), "lowStockCount",
+                ((Number) row.get("low")).longValue(), "totalLocations", locations, "totalProducts",
+                ((Number) row.get("total")).longValue());
     }
 
     /** Paged stock ledger (newest first) with product / variant / location / batch includes. */

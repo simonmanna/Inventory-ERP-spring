@@ -787,6 +787,23 @@ IPR review 3, stream R3 (branch `fix/ipr-review3`, **pending owner sign-off**; e
   squared by a negative-stock cost correction (value-only ledger row, Dr cost of sales / Cr stock).
 - **Count freeze (#7) and late corrections (#6):** see the count spec §6 and §4.4a.
 
+### IIP J5: web and ops (2026-11-30, post-parity; awaiting owner approval)
+
+Evidence: [J5.md](../audits/iip-evidence/J5.md). Branch `phase/IIP-j5`.
+
+- **Stock Levels universe (D6), opt-in.** Nest lists every product on `GET /inventory/product-stock-levels` and counts
+  every product in `GET /inventory/stats`; the default of both routes is unchanged. A new optional query parameter
+  `stockOnly=true` (both routes) keeps stock-tracked goods only (`trackInventory` on a `stockable` or `consumable`
+  product) plus any product that still holds non-zero stock, so legacy stock never disappears from the list. The Stock
+  Levels screen always sends it, so services, fees and subscriptions no longer show as "Out of stock".
+- **`/inventory/stats` as one SQL aggregate (D9 / S-9).** Same JSON and the same counts as Nest's per-product count
+  (unrestricted: in stock = any quant above zero; branch-restricted: the in-scope sum above zero), computed in one
+  `count(*) FILTER` query instead of loading every product into Java. The screen refreshes it every 2 minutes and on
+  window focus (was every 30 s).
+- **Ledger indexes (D8, V750).** Partial indexes on `InventoryLedger ("organizationId", "batchId")` and `("serialId")`
+  for the lot / serial trace reads; `InventoryLedger_organizationId_referenceType_referenceId_idx` is dropped as an
+  exact prefix of `InventoryLedger_reference_seq_idx` (V654). Schema-only: no row changes.
+
 ## Status
 
 P3a: 69/69 routes. Tests: `InventoryIT` (locations, items, ledger, document flows incl. approve + reverse, transit,

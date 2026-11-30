@@ -314,14 +314,16 @@ public class InventoryController {
 
     @GetMapping("/stats")
     @RequirePermissions(Permissions.INVENTORY__READ)
-    public Map<String, Object> stats() {
-        return queries.getStockStats();
+    public Map<String, Object> stats(@RequestParam(required = false) String stockOnly) {
+        // IIP D6 (post-parity, opt-in): ?stockOnly=true counts the Stock Levels universe.
+        return queries.getStockStats("true".equals(stockOnly));
     }
 
     @GetMapping("/product-stock-levels")
     @RequirePermissions(Permissions.INVENTORY__READ)
     public PageResult<Map<String, Object>> productStockLevels(@RequestParam Map<String, String> query) {
-        QueryParams.page(query, "locationId", "lowStock", "outOfStock");
+        // IIP D6 (post-parity, opt-in): stockOnly=true lists stock-tracked goods only.
+        QueryParams.page(query, "locationId", "lowStock", "outOfStock", "stockOnly");
         return queries.listProductStockLevels(query);
     }
 
