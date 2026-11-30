@@ -797,6 +797,12 @@ existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
   `inventory_valuation:read`; another organization gets 404 / an empty list). The lookup matches the serial number
   case-insensitively and returns status, location, lot and the last 10 ledger rows of that unit. Web: a
   "Lots & Serials" tab on the item page and `/inventory/serial-lookup`. Inventory route matrix 153 → 155.
+- **E2 — expiring-lot alert.** New alert type `expiring_lot` (daily, weekly repeat, bell + e-mail) fed by
+  `ExpiringLotAlertSource`: active lots with stock whose expiry falls within the lead days, or has passed (critical).
+  Lead days = the alert rule's threshold when the organization sets one, else the new organization setting
+  `inventory.expiryAlertDays` (default 30). One alert per lot and state (expiring / expired) per period (the alert
+  engine's dedupe). Recipients default to holders of `inventory_doc:approve` (new per-type default in `AlertTypes`;
+  every other type keeps `alerts:read`); the rule can name another permission. No new route. Alert catalog 11 → 12.
 
 ## Status
 

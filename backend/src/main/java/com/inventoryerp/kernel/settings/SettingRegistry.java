@@ -171,6 +171,11 @@ public final class SettingRegistry {
                         + " till or device (offline sync ops, POS sales and payments, cash sessions, cash drawer) are"
                         + " exempt: an older one is accepted and flagged lateSync for review, never refused.",
                 7, null, false, ORG_ONLY);
+        // IIP E2: lead days of the expiring-lot alert (the alert rule's own threshold, when set, wins).
+        def("inventory.expiryAlertDays", "inventory", "number", "Expiry Alert Lead Days",
+                "Lots with stock that expire within this many days (or have expired) raise the daily Expiring lots"
+                        + " alert. An Expiring lots alert rule with its own threshold overrides this.",
+                30, null, false, ORG_ONLY);
         def("inventory.defaultBatchTracking", "inventory", "bool", "Default Batch Tracking (new products)", null,
                 false, null, false, ORG_ONLY);
         def("inventory.defaultExpiryTracking", "inventory", "bool", "Default Expiry Tracking (new products)", null,

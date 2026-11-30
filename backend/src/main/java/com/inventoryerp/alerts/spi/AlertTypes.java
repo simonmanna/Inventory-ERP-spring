@@ -3,6 +3,7 @@ package com.inventoryerp.alerts.spi;
 import com.inventoryerp.kernel.security.Permissions;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /** The alert catalog: every type with its defaults. A type is added here and fed by one or more sources. */
 public final class AlertTypes {
@@ -18,6 +19,8 @@ public final class AlertTypes {
     public static final String CAPA_OVERDUE = "capa_overdue";
     public static final String LP_AGENT_HEALTH = "lp_agent_health";
     public static final String QUALITY_ALERT_OPEN = "quality_alert_open";
+    /** IIP E2: active lots with stock that expire within the lead days (or already expired). */
+    public static final String EXPIRING_LOT = "expiring_lot";
 
     /** Scanned every hour: what the yard should act on today. */
     public static final String HOURLY = "hourly";
@@ -74,10 +77,25 @@ public final class AlertTypes {
                     "hours", "Alert when an edge agent has been offline or degraded this many hours", REPEAT_DAILY,
                     BELL_AND_EMAIL),
             new Definition(QUALITY_ALERT_OPEN, "Quality alerts left open", DAILY, new BigDecimal("3"), "days",
-                    "Alert when a quality alert has stayed open this many days", REPEAT_WEEKLY, BELL_AND_EMAIL));
+                    "Alert when a quality alert has stayed open this many days", REPEAT_WEEKLY, BELL_AND_EMAIL),
+            new Definition(EXPIRING_LOT, "Expiring lots", DAILY, null, "days",
+                    "Lead days before a lot expires; blank uses the inventory setting Expiry Alert Lead Days (default"
+                            + " 30)", REPEAT_WEEKLY, BELL_AND_EMAIL));
 
     /** Who receives a type until its rule says otherwise. */
     public static final String DEFAULT_RECIPIENT_PERMISSION = Permissions.ALERTS__READ;
+
+    /**
+     * IIP E2/E8: types whose recipients default to an inventory permission instead of {@code alerts:read} (the people
+     * who can act on them). A rule's own recipient permission still wins.
+     */
+    private static final Map<String, String> TYPE_RECIPIENT_PERMISSIONS = Map.of(EXPIRING_LOT,
+            Permissions.INVENTORY_DOC__APPROVE);
+
+    /** Who receives {@code type} until its rule says otherwise. */
+    public static String defaultRecipientPermission(String type) {
+        return TYPE_RECIPIENT_PERMISSIONS.getOrDefault(type, DEFAULT_RECIPIENT_PERMISSION);
+    }
 
     private AlertTypes() {}
 
