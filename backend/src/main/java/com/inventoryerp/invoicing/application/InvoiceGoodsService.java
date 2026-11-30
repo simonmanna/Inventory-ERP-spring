@@ -133,9 +133,9 @@ public class InvoiceGoodsService {
                         + " AND b.\"variantId\" IS NOT DISTINCT FROM ? AND b.quantity > 0 AND"
                         + " b.\"isActive\" = true AND l.type = 'warehouse' AND l.\"isActive\" = true AND l.\"deletedAt\" IS"
                         + " NULL AND l.\"branchId\" IS NOT DISTINCT FROM (SELECT f.\"branchId\" FROM \"InventoryLocation\" f"
-                        + " WHERE f.id = ?) GROUP BY b.\"locationId\" HAVING SUM(b.quantity) >= ?"
+                        + " WHERE f.id = ? AND f.\"organizationId\" = ?) GROUP BY b.\"locationId\" HAVING SUM(b.quantity) >= ?"
                         + " ORDER BY (b.\"locationId\" = ?) DESC, MIN(b.\"receivedAt\") LIMIT 1")
-                .params(org, productId, line.get("variantId"), fallback, d(line.get("quantity")).multiply(factor),
+                .params(org, productId, line.get("variantId"), fallback, org, d(line.get("quantity")).multiply(factor),
                         fallback).query(String.class).optional().orElse(fallback);
     }
 

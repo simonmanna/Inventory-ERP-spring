@@ -909,8 +909,8 @@ public class SalesReturnService {
     LineInput creditLine(Map<String, Object> orderLine, BigDecimal qty, String label) {
         // IIP J2 (N1): the order line's variant, so a product sold in several variants can be credited
         String variantId = str(orderLine.get("variantId"));
-        Map<String, Object> variant = variantId == null ? null : db.row("SELECT name FROM \"ProductVariant\" WHERE id = ?",
-                variantId);
+        Map<String, Object> variant = variantId == null ? null : db.row("SELECT name FROM \"ProductVariant\" WHERE id = ?"
+                + " AND \"organizationId\" = ?", variantId, org());
         String variantName = variant == null ? null : str(variant.get("name"));
         return new LineInput(str(orderLine.get("productId")), null, variantId, variantName, str(settings.settings().get(
                 "salesReturnsAccountId")), label + ": " + orderLine.get("description"), qty, dec(orderLine.get(

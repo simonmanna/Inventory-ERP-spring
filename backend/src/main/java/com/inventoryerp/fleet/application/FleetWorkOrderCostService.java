@@ -268,8 +268,8 @@ public class FleetWorkOrderCostService {
                 m.pinnedBatchIds = List.of((String) r.get("batchId"));
             }
             if (r.get("serialId") != null) {
-                m.serials(db.jdbc().sql("SELECT \"serialNumber\" FROM \"InventorySerial\" WHERE id = ?")
-                        .params(r.get("serialId")).query(String.class).list());
+                m.serials(db.jdbc().sql("SELECT \"serialNumber\" FROM \"InventorySerial\" WHERE id = ? AND"
+                        + " \"organizationId\" = ?").params(r.get("serialId"), FleetDb.org()).query(String.class).list());
             }
             stock.issue(m);
             need = need.subtract(qty);
