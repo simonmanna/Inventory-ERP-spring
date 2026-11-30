@@ -18,8 +18,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Food the kitchen had started that leaves an unpaid order is issued as {@code waste} (port of
@@ -67,6 +69,11 @@ public class KitchenWaste {
         }
     }
 
+    /**
+     * Waste the fired part of voided / cancelled lines. Never fails the caller, and never loses a line silently: a line
+     * that cannot be issued leaves an open {@code kitchen_waste} {@code InventoryException} (Posting Monitor) carrying
+     * everything {@link #retryException} needs to issue it later.
+     */
     public void record(String organizationId, String orderId, List<Line> lines, String reason, String approvedById) {
         if (lines.isEmpty()) {
             return;
@@ -75,80 +82,159 @@ public class KitchenWaste {
             recordLines(organizationId, orderId, lines, reason, approvedById);
             return;
         }
-        // Inside the void: a failure here (lookups, the exception row) rolls back to this savepoint and is logged, so it
-        // can neither abort the void's transaction nor be committed half-done.
+        // Inside the void: a failure here (lookups, the exception row) rolls back to this savepoint, so it can neither
+        // abort the void's transaction nor be committed half-done. Then each line is still recorded as an exception.
         try {
             Savepoints.runIsolated(jdbc, () -> recordLines(organizationId, orderId, lines, reason, approvedById));
         } catch (RuntimeException e) {
-            log.error("[waste] kitchen waste for order {} not recorded: {}", orderId, e.toString());
+            log.error("[waste] kitchen waste for order {} failed as a whole: {}", orderId, e.toString());
+            for (Line line : lines) {
+                if (line.quantity() > 0) {
+                    recordFailure(organizationId, orderId, null, null, null, null, BigDecimal.valueOf(line.quantity()),
+                            line.orderItemId() + ":" + JsFormat.str(line.unitsGone()),
+                            retryPayload(orderId, line, reason, approvedById), e);
+                }
+            }
         }
+    }
+
+    /** What a retry needs to waste one line again (W1 review: waste failures are recoverable, not only visible). */
+    private static Map<String, Object> retryPayload(String orderId, Line line, String reason, String approvedById) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("orderId", orderId);
+        m.put("orderItemId", line.orderItemId());
+        m.put("sourceId", line.orderItemId() + ":" + JsFormat.str(line.unitsGone()));
+        m.put("quantity", line.quantity());
+        m.put("unitsGone", line.unitsGone());
+        m.put("reason", reason);
+        m.put("approvedById", approvedById);
+        return m;
     }
 
     private void recordLines(String organizationId, String orderId, List<Line> lines, String reason,
             String approvedById) {
-        Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"orderNumber\", \"cashSessionId\" FROM \"Order\" WHERE id = ?"
-                + " AND \"organizationId\" = ?").params(orderId, organizationId));
-        String registerLocationId = order == null || order.get("cashSessionId") == null ? null
-                : jdbc.sql("SELECT \"registerLocationId\" FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ?")
-                        .params(order.get("cashSessionId"), organizationId).query(String.class).optional().orElse(null);
-        String location = locations.resolve(organizationId, registerLocationId);
-        if (location == null) {
-            log.warn("[waste] no stock location for order {}; kitchen waste not recorded", orderId);
-            return;
-        }
+        Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"orderNumber\", \"cashSessionId\" FROM \"Order\""
+                + " WHERE id = ? AND \"organizationId\" = ?").params(orderId, organizationId));
         String orderNumber = order == null ? orderId : (String) order.get("orderNumber");
+        String location = location(organizationId, order);
         for (Line line : lines) {
             if (!(line.quantity() > 0)) {
                 continue;
             }
-            Map<String, Object> item = SqlRows.one(jdbc.sql("SELECT id, description, \"menuItemId\", \"productId\","
-                    + " \"variantId\" FROM \"OrderItem\" WHERE id = ? AND \"organizationId\" = ?")
-                    .params(line.orderItemId(), organizationId));
-            if (item == null) {
-                continue;
-            }
-            String sourceId = item.get("id") + ":" + JsFormat.str(line.unitsGone());
-            long already = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ?"
-                            + " AND \"referenceType\" = 'pos_kitchen_waste' AND \"referenceId\" = ?")
-                    .params(organizationId, sourceId).query(Long.class).single();
-            if (already > 0) {
-                continue;
-            }
-            BigDecimal lineQty = BigDecimal.valueOf(line.quantity());
-            List<Object[]> components = components(organizationId, item.get("menuItemId"), item.get("productId"),
-                    item.get("variantId"), lineQty);
-            if (components == null) {
-                continue;
-            }
-            List<Object[]> moves = components.stream().filter(c -> ((BigDecimal) c[1]).signum() > 0).toList();
-            if (moves.isEmpty()) {
-                continue;
-            }
-            String notes = item.get("description") + " ×" + JsFormat.str(line.quantity()) + " cancelled after kitchen: "
-                    + reason;
             try {
-                // Post-parity (ADR-S072): one line's components post together in their own transaction (a recipe is
-                // all or nothing) and a failure is recorded as an InventoryException instead of only logged.
-                runLine(() -> {
-                    for (Object[] c : moves) {
-                        StockMove mv = StockMove.of((String) c[0], location, (BigDecimal) c[1]);
-                        mv.uomId = (String) c[2];
-                        mv.variantId = (String) c[3];
-                        mv.moveType = "waste";
-                        mv.sourceType = "pos_kitchen_waste";
-                        mv.sourceId = sourceId;
-                        mv.reference = "Kitchen waste " + orderNumber;
-                        mv.notes = notes;
-                        mv.approvedById = approvedById;
-                        stock.issue(mv);
-                    }
-                });
+                if (location == null) {
+                    throw new IllegalStateException("No stock location for the order's register; waste not issued");
+                }
+                wasteLine(organizationId, orderNumber, location, line, reason, approvedById);
             } catch (RuntimeException e) {
-                log.warn("[waste] {} on {}: {}", item.get("description"), orderNumber, e.getMessage());
-                recordFailure(organizationId, orderNumber, location, item.get("productId"), item.get("menuItemId"),
-                        item.get("description"), lineQty, sourceId, Map.of("orderId", orderId, "orderItemId",
-                                item.get("id"), "sourceId", sourceId), e);
+                log.warn("[waste] line {} on {}: {}", line.orderItemId(), orderNumber, e.getMessage());
+                Map<String, Object> item = SqlRows.one(jdbc.sql("SELECT description, \"menuItemId\", \"productId\""
+                        + " FROM \"OrderItem\" WHERE id = ? AND \"organizationId\" = ?")
+                        .params(line.orderItemId(), organizationId));
+                recordFailure(organizationId, orderNumber, location, item == null ? null : item.get("productId"),
+                        item == null ? null : item.get("menuItemId"), item == null ? null : item.get("description"),
+                        BigDecimal.valueOf(line.quantity()), line.orderItemId() + ":" + JsFormat.str(line.unitsGone()),
+                        retryPayload(orderId, line, reason, approvedById), e);
             }
+        }
+    }
+
+    private String location(String organizationId, Map<String, Object> order) {
+        String registerLocationId = order == null || order.get("cashSessionId") == null ? null
+                : jdbc.sql("SELECT \"registerLocationId\" FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ?")
+                        .params(order.get("cashSessionId"), organizationId).query(String.class).optional().orElse(null);
+        return locations.resolve(organizationId, registerLocationId);
+    }
+
+    /**
+     * Issue one line's waste, all or nothing; already issued (same {@code itemId:unitsGone}) or not inventory-tracked
+     * is a no-op. Throws when the stock cannot be issued.
+     */
+    private void wasteLine(String organizationId, String orderNumber, String location, Line line, String reason,
+            String approvedById) {
+        Map<String, Object> item = SqlRows.one(jdbc.sql("SELECT id, description, \"menuItemId\", \"productId\","
+                + " \"variantId\" FROM \"OrderItem\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(line.orderItemId(), organizationId));
+        if (item == null) {
+            return;
+        }
+        String sourceId = item.get("id") + ":" + JsFormat.str(line.unitsGone());
+        long already = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ?"
+                        + " AND \"referenceType\" = 'pos_kitchen_waste' AND \"referenceId\" = ?")
+                .params(organizationId, sourceId).query(Long.class).single();
+        if (already > 0) {
+            return;
+        }
+        BigDecimal lineQty = BigDecimal.valueOf(line.quantity());
+        List<Object[]> components = components(organizationId, item.get("menuItemId"), item.get("productId"),
+                item.get("variantId"), lineQty);
+        if (components == null) {
+            return;
+        }
+        List<Object[]> moves = components.stream().filter(c -> ((BigDecimal) c[1]).signum() > 0).toList();
+        if (moves.isEmpty()) {
+            return;
+        }
+        String notes = item.get("description") + " ×" + JsFormat.str(line.quantity()) + " cancelled after kitchen: "
+                + reason;
+        // Post-parity (ADR-S072): one line's components post together (a recipe is all or nothing).
+        runLine(() -> {
+            for (Object[] c : moves) {
+                StockMove mv = StockMove.of((String) c[0], location, (BigDecimal) c[1]);
+                mv.uomId = (String) c[2];
+                mv.variantId = (String) c[3];
+                mv.moveType = "waste";
+                mv.sourceType = "pos_kitchen_waste";
+                mv.sourceId = sourceId;
+                mv.reference = "Kitchen waste " + orderNumber;
+                mv.notes = notes;
+                mv.approvedById = approvedById;
+                stock.issue(mv);
+            }
+        });
+    }
+
+    /**
+     * Retry an open {@code kitchen_waste} exception recorded by {@link #record}: issue the line again (idempotent on its
+     * waste key). Success resolves the exception; a failure keeps it open with the new reason. {@code null} when the
+     * exception is not a retryable kitchen-waste line.
+     */
+    public Map<String, Object> retryException(String organizationId, Map<String, Object> exception) {
+        JsonNode payload = payloadOf(exception.get("payload"));
+        if (payload == null || !payload.hasNonNull("orderItemId") || !payload.hasNonNull("unitsGone")) {
+            return null;
+        }
+        String orderId = payload.path("orderId").asString(null);
+        Line line = new Line(payload.get("orderItemId").asString(), payload.path("quantity").asDouble(),
+                payload.get("unitsGone").asDouble());
+        Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"orderNumber\", \"cashSessionId\" FROM \"Order\""
+                + " WHERE id = ? AND \"organizationId\" = ?").params(orderId, organizationId));
+        String orderNumber = order == null ? orderId : (String) order.get("orderNumber");
+        String location = location(organizationId, order);
+        String error = null;
+        try {
+            if (location == null) {
+                throw new IllegalStateException("No stock location for the order's register; waste not issued");
+            }
+            wasteLine(organizationId, orderNumber, location, line, payload.path("reason").asString(null),
+                    payload.path("approvedById").asString(null));
+        } catch (RuntimeException e) {
+            error = e.getMessage() == null ? e.toString() : e.getMessage();
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("ok", error == null);
+        out.put("reason", error);
+        return out;
+    }
+
+    private static JsonNode payloadOf(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return raw instanceof JsonNode n ? n : EntityJson.tree(raw.toString());
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 
@@ -270,11 +356,29 @@ public class KitchenWaste {
     private void recordFailure(String organizationId, String orderNumber, String location, Object productId,
             Object menuItemId, Object description, BigDecimal quantity, String sourceId, Map<String, Object> payload,
             RuntimeException e) {
+        Runnable write = () -> recordFailureRow(organizationId, orderNumber, location, productId, menuItemId,
+                description, quantity, sourceId, payload, e);
         try {
-            runLine(() -> recordFailureRow(organizationId, orderNumber, location, productId, menuItemId, description,
-                    quantity, sourceId, payload, e));
+            runLine(write);
         } catch (RuntimeException re) {
-            log.error("[waste] failed to record the kitchen-waste exception for {}: {}", orderNumber, re.toString());
+            if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+                log.error("[waste] failed to record the kitchen-waste exception for {}: {}", orderNumber, re.toString());
+                return;
+            }
+            // Last resort: the row could not be written inside the void; write it in its own transaction once the void
+            // commits, so the missing waste still shows on the Posting Monitor.
+            log.error("[waste] kitchen-waste exception for {} deferred to after commit: {}", orderNumber, re.toString());
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        lineTx.executeWithoutResult(st -> write.run());
+                    } catch (RuntimeException again) {
+                        log.error("[waste] kitchen-waste exception for {} NOT recorded: {}", orderNumber,
+                                again.toString());
+                    }
+                }
+            });
         }
     }
 

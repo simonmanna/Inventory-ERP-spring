@@ -44,14 +44,17 @@ public class PosPrintJobService {
     private final AuditService audit;
     private final ObjectProvider<PosReceiptsService> receipts;
     private final PosRealtime realtime;
+    private final ObjectProvider<PosPrintLifecycleService> printLog;
 
     public PosPrintJobService(PosDb db, PlatformTransactionManager txm, AuditService audit,
-            ObjectProvider<PosReceiptsService> receipts, PosRealtime realtime) {
+            ObjectProvider<PosReceiptsService> receipts, PosRealtime realtime,
+            ObjectProvider<PosPrintLifecycleService> printLog) {
         this.realtime = realtime;
         this.jdbc = db.jdbc();
         this.tx = new TransactionTemplate(txm);
         this.audit = audit;
         this.receipts = receipts;
+        this.printLog = printLog;
     }
 
     /** Where a station's tickets go: a printer row, the legacy organisation printer, or nowhere. */
@@ -124,6 +127,14 @@ public class PosPrintJobService {
         }
         if (!DELIVERY_MODES.contains(str(p.get("deliveryMode")))) {
             throw ApiException.badRequest("deliveryMode must be one of: server, relay, browser");
+        }
+        // Review #109: nothing delivers browser jobs yet, so a browser printer would queue tickets forever.
+        if ("browser".equals(p.get("deliveryMode"))) {
+            throw ApiException.badRequest("Browser printing is not available yet; choose server or relay delivery");
+        }
+        // Review #109: an unbound relay printer is pulled only by devices of its branch, so it needs one of the two.
+        if ("relay".equals(p.get("deliveryMode")) && p.get("branchId") == null && p.get("relayDeviceId") == null) {
+            throw ApiException.badRequest("A relay printer needs a branch or a relay device");
         }
         if (!KINDS.contains(str(p.get("kind")))) {
             throw ApiException.badRequest("kind must be one of: kitchen, bar, receipt");
@@ -231,17 +242,22 @@ public class PosPrintJobService {
             if (job.get("printerId") == null) {
                 target = r.resolvePrintTarget();
             } else {
-                String connection = jdbc.sql("SELECT connection FROM \"PosPrinter\" WHERE id = ?")
-                        .param(job.get("printerId")).query(String.class).optional().orElse(null);
+                String connection = jdbc.sql("SELECT connection FROM \"PosPrinter\" WHERE id = ? AND"
+                        + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND enabled").params(job.get("printerId"),
+                        job.get("organizationId")).query(String.class).optional().orElseThrow(() ->
+                                new IllegalStateException("The printer was removed or disabled; retry to re-route"));
                 target = targetFor(connection);
             }
             r.sendRaw(target, r.ticketBytes((String) job.get("payload")));
-            jdbc.sql("UPDATE \"PosPrintJob\" SET status = 'printed', \"printedAt\" = now(), \"lastError\" = NULL,"
-                    + " \"leaseExpiresAt\" = NULL, \"updatedAt\" = now() WHERE id = ? AND \"leaseOwner\" = ?"
-                    + " AND status IN ('printing', 'uncertain')").params(jobId, owner).update();
+            int printed = jdbc.sql("UPDATE \"PosPrintJob\" SET status = 'printed', \"printedAt\" = now(),"
+                    + " \"lastError\" = NULL, \"leaseExpiresAt\" = NULL, \"updatedAt\" = now() WHERE id = ?"
+                    + " AND \"leaseOwner\" = ? AND status IN ('printing', 'uncertain')").params(jobId, owner).update();
+            if (printed > 0) {
+                logPrinted(job, (String) job.get("createdById"));
+            }
             if (job.get("printerId") != null) {
-                jdbc.sql("UPDATE \"PosPrinter\" SET \"lastSeenAt\" = now() WHERE id = ?").param(job.get("printerId"))
-                        .update();
+                jdbc.sql("UPDATE \"PosPrinter\" SET \"lastSeenAt\" = now() WHERE id = ? AND \"organizationId\" = ?")
+                        .params(job.get("printerId"), job.get("organizationId")).update();
             }
         } catch (Exception e) {
             String msg = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -337,9 +353,10 @@ public class PosPrintJobService {
         PosReceiptsService r = receipts.getObject();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> j : leased) {
-            Map<String, Object> p = jdbc.sql("SELECT id, name, connection, kind FROM \"PosPrinter\" WHERE id = ?")
-                    .param(j.get("printerId")).query().singleRow();
-            jdbc.sql("UPDATE \"PosPrinter\" SET \"lastSeenAt\" = now() WHERE id = ?").param(p.get("id")).update();
+            Map<String, Object> p = jdbc.sql("SELECT id, name, connection, kind FROM \"PosPrinter\" WHERE id = ? AND"
+                    + " \"organizationId\" = ?").params(j.get("printerId"), device.organizationId()).query().singleRow();
+            jdbc.sql("UPDATE \"PosPrinter\" SET \"lastSeenAt\" = now() WHERE id = ? AND \"organizationId\" = ?")
+                    .params(p.get("id"), device.organizationId()).update();
             Map<String, Object> m = serialize(j);
             m.put("printer", p);
             m.put("escposBase64", Base64.getEncoder().encodeToString(r.ticketBytes((String) j.get("payload"))));
@@ -356,6 +373,9 @@ public class PosPrintJobService {
         Map<String, Object> job = ownedBy(device, jobId);
         if (changed == 0 && !"printed".equals(job.get("status"))) {
             throw ApiException.notFound("Print job not found");
+        }
+        if (changed > 0) {
+            logPrinted(job, (String) job.get("createdById"));
         }
         return serialize(job);
     }
@@ -391,14 +411,23 @@ public class PosPrintJobService {
         return rows.stream().map(PosPrintJobService::serialize).toList();
     }
 
-    /** What needs a person: failed, uncertain, or queued for over a minute; unrouted in the last day as a warning. */
+    /**
+     * What needs a person: failed, uncertain, a queued job that already failed once or waited over a minute, a job
+     * still printing after a retry, and at once a queued job nothing can deliver ({@code undeliverable}: its printer
+     * was removed or disabled, or its relay device revoked; retry re-routes it). Unrouted in the last day is a warning.
+     */
     public Map<String, Object> health() {
         String orgId = org();
-        List<Map<String, Object>> attention = jdbc.sql("SELECT j.*, p.name AS \"printerName\" FROM \"PosPrintJob\" j"
-                + " LEFT JOIN \"PosPrinter\" p ON p.id = j.\"printerId\" WHERE j.\"organizationId\" = ? AND (j.status IN"
-                + " ('failed', 'uncertain') OR (j.status IN ('queued', 'printing') AND (j.attempts > 0 OR j.\"createdAt\""
-                + " < now() - interval '60 seconds'))) ORDER BY j.\"createdAt\" LIMIT 200").param(orgId).query()
-                .listOfRows().stream().map(PosPrintJobService::serialize).toList();
+        String undeliverable = "(j.status = 'queued' AND j.\"printerId\" IS NOT NULL AND (p.id IS NULL OR p.\"deletedAt\""
+                + " IS NOT NULL OR NOT p.enabled OR j.\"deliveryMode\" = 'browser' OR (j.\"deliveryMode\" = 'relay'"
+                + " AND p.\"relayDeviceId\" IS NOT NULL AND EXISTS (SELECT 1 FROM \"PosDevice\" d WHERE d.id ="
+                + " p.\"relayDeviceId\" AND d.\"revokedAt\" IS NOT NULL))))";
+        List<Map<String, Object>> attention = jdbc.sql("SELECT j.*, p.name AS \"printerName\", " + undeliverable
+                + " AS undeliverable FROM \"PosPrintJob\" j LEFT JOIN \"PosPrinter\" p ON p.id = j.\"printerId\""
+                + " WHERE j.\"organizationId\" = ? AND (j.status IN ('failed', 'uncertain') OR " + undeliverable
+                + " OR (j.status = 'queued' AND (j.attempts > 0 OR j.\"createdAt\" < now() - interval '60 seconds'))"
+                + " OR (j.status = 'printing' AND j.attempts > 1)) ORDER BY j.\"createdAt\" LIMIT 200").param(orgId)
+                .query().listOfRows().stream().map(PosPrintJobService::serialize).toList();
         Map<String, Object> counts = new LinkedHashMap<>();
         for (String s : List.of("queued", "printing", "failed", "uncertain")) {
             counts.put(s, jdbc.sql("SELECT count(*) FROM \"PosPrintJob\" WHERE \"organizationId\" = ? AND status = ?")
@@ -417,13 +446,24 @@ public class PosPrintJobService {
         if ("uncertain".equals(job.get("status"))) {
             throw ApiException.conflict("This ticket may already have printed — confirm it or reprint it as a copy");
         }
-        if (!"failed".equals(job.get("status"))) {
-            throw ApiException.conflict("Only a failed print job can be retried");
+        Object status = job.get("status");
+        if (!"failed".equals(status) && !"queued".equals(status)) {
+            throw ApiException.conflict("Only a failed or waiting print job can be retried");
         }
-        jdbc.sql("UPDATE \"PosPrintJob\" SET status = 'queued', attempts = 0, \"nextRetryAt\" = now(), \"updatedAt\" ="
-                + " now() WHERE id = ? AND status = 'failed'").param(jobId).update();
-        audit.record(AuditInput.of("PosPrintJob", jobId, "update", null, Obj.of("kind", "print_retry")));
-        if ("server".equals(job.get("deliveryMode"))) {
+        // Review #109: a retry goes to the station's current printer, so pointing the station at a working printer
+        // fixes a ticket stuck on a removed, disabled or undeliverable one. The job id (and its ticket) stays the same.
+        Route route = currentRoute(job);
+        int changed = jdbc.sql("UPDATE \"PosPrintJob\" SET status = ?, \"printerId\" = ?, \"deliveryMode\" = ?,"
+                + " attempts = 0, \"nextRetryAt\" = now(), \"lastError\" = NULL, \"updatedAt\" = now()"
+                + " WHERE id = ? AND \"organizationId\" = ? AND status = ?")
+                .params("none".equals(route.deliveryMode()) ? "unrouted" : "queued", route.printerId(),
+                        route.deliveryMode(), jobId, org(), status).update();
+        if (changed == 0) {
+            throw ApiException.conflict("This print job changed while retrying; refresh and try again");
+        }
+        audit.record(AuditInput.of("PosPrintJob", jobId, "update", null, Obj.of("kind", "print_retry",
+                "printerId", route.printerId(), "deliveryMode", route.deliveryMode())));
+        if ("server".equals(route.deliveryMode())) {
             deliverServer(jobId);
         }
         return serialize(row(jobId));
@@ -437,8 +477,12 @@ public class PosPrintJobService {
         if (!"uncertain".equals(job.get("status"))) {
             throw ApiException.conflict("Only an uncertain print job can be confirmed");
         }
-        jdbc.sql("UPDATE \"PosPrintJob\" SET status = 'printed', \"printedAt\" = now(), \"resolvedById\" = ?,"
-                + " \"updatedAt\" = now() WHERE id = ? AND status = 'uncertain'").params(user(), jobId).update();
+        int changed = jdbc.sql("UPDATE \"PosPrintJob\" SET status = 'printed', \"printedAt\" = now(),"
+                + " \"resolvedById\" = ?, \"updatedAt\" = now() WHERE id = ? AND \"organizationId\" = ?"
+                + " AND status = 'uncertain'").params(user(), jobId, org()).update();
+        if (changed > 0) {
+            logPrinted(job, user());
+        }
         audit.record(AuditInput.of("PosPrintJob", jobId, "update", null, Obj.of("kind", "print_confirmed")));
         return serialize(row(jobId));
     }
@@ -457,20 +501,37 @@ public class PosPrintJobService {
                 throw ApiException.conflict("This ticket has not been delivered yet — wait for it or retry it");
             }
             String root = job.get("copyOf") != null ? (String) job.get("copyOf") : jobId;
+            // Review #109: copies of one ticket are numbered under the root's lock, so two reprints never share a
+            // number.
+            jdbc.sql("SELECT id FROM \"PosPrintJob\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(root, orgId).query().listOfRows();
             int copy = jdbc.sql("SELECT coalesce(max(\"copyNumber\"), 0) + 1 FROM \"PosPrintJob\" WHERE"
                     + " \"organizationId\" = ? AND (id = ? OR \"copyOf\" = ?)").params(orgId, root, root)
                     .query(Integer.class).single();
-            String original = (String) jdbc.sql("SELECT payload FROM \"PosPrintJob\" WHERE id = ?").param(root)
-                    .query(String.class).single();
+            String originalText = jdbc.sql("SELECT payload FROM \"PosPrintJob\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(root, orgId).query(String.class).single();
+            String original = originalText;
+            Route route = currentRoute(job);
+            // The copy names the printer it now goes to (the original's STATION header may name a replaced one).
+            if (original.startsWith("STATION: ")) {
+                int nl = original.indexOf('\n');
+                original = nl < 0 ? "" : original.substring(nl + 1);
+            }
+            if (route.printerId() != null && route.name() != null) {
+                original = "STATION: " + route.name() + "\n" + original;
+            }
             String payload = "*** COPY " + copy + " — REPRINT " + root.substring(0, 8) + " ***\n" + original;
             String id = UUID.randomUUID().toString();
             jdbc.sql("INSERT INTO \"PosPrintJob\" (id, \"organizationId\", \"branchId\", \"orderId\", \"stationCode\","
                     + " \"printerId\", \"deliveryMode\", kind, \"kotNumber\", payload, status, \"copyOf\", \"copyNumber\","
                     + " \"createdById\") SELECT ?, \"organizationId\", \"branchId\", \"orderId\", \"stationCode\","
-                    + " \"printerId\", \"deliveryMode\", kind, \"kotNumber\", ?, 'queued', ?, ?, ? FROM \"PosPrintJob\""
-                    + " WHERE id = ?").params(id, payload, root, copy, user(), jobId).update();
+                    + " ?, ?, kind, \"kotNumber\", ?, ?, ?, ?, ? FROM \"PosPrintJob\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(id, route.printerId(), route.deliveryMode(), payload,
+                            "none".equals(route.deliveryMode()) ? "unrouted" : "queued", root, copy, user(), jobId, orgId)
+                    .update();
             jdbc.sql("UPDATE \"PosPrintJob\" SET status = 'superseded', \"resolvedById\" = ?, \"updatedAt\" = now()"
-                    + " WHERE id = ? AND status IN ('uncertain', 'failed')").params(user(), jobId).update();
+                    + " WHERE id = ? AND \"organizationId\" = ? AND status IN ('uncertain', 'failed')")
+                    .params(user(), jobId, orgId).update();
             audit.recordInTx(AuditInput.of("PosPrintJob", id, "create", null, Obj.of("kind", "kot_reprint",
                     "copyOf", root, "copyNumber", copy, "reason", reason, "orderId", job.get("orderId"))));
             return id;
@@ -479,6 +540,28 @@ public class PosPrintJobService {
             deliverServer(copyId);
         }
         return serialize(row(copyId));
+    }
+
+    /** The station's printer now (re-resolved on retry / reprint); the job's own printer when it has no station. */
+    private Route currentRoute(Map<String, Object> job) {
+        String station = (String) job.get("stationCode");
+        if (station == null) {
+            return new Route((String) job.get("printerId"), (String) job.get("deliveryMode"), null);
+        }
+        return routeForStation(station, new java.util.HashMap<>());
+    }
+
+    /** Review #109: the print log row is written when a job reaches {@code printed}, however late. */
+    private void logPrinted(Map<String, Object> job, String userId) {
+        if (job.get("orderId") == null) {
+            return;
+        }
+        try {
+            printLog.getObject().recordPrintLog((String) job.get("organizationId"), (String) job.get("orderId"),
+                    "kot_cancel".equals(job.get("kind")) ? "CANCEL" : "KOT", userId);
+        } catch (RuntimeException e) {
+            log.warn("[print] print log for job {} not written: {}", job.get("id"), e.toString());
+        }
     }
 
     Map<String, Object> row(String jobId) {
