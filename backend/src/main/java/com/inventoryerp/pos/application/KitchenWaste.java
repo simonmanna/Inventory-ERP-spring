@@ -23,16 +23,22 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Food the kitchen had started that leaves an unpaid order is issued as {@code waste} (port of
- * {@code order/kitchen-waste.ts}). Runs after the cancellation commits and never undoes it. Each line posts in its own
- * transaction; a line that cannot be issued is recorded as an {@code InventoryException} (kind {@code kitchen_waste}).
+ * {@code order/kitchen-waste.ts}). Called inside the void / cancel transaction (W1 / C2), so the waste commits with it;
+ * everything it writes runs under savepoints and a waste failure never fails or undoes the void. A line that cannot be
+ * issued is recorded as an {@code InventoryException} (kind {@code kitchen_waste}). Outside a transaction each line
+ * posts in its own transaction.
  */
 @Component
 public class KitchenWaste {
 
     private static final Logger log = LoggerFactory.getLogger(KitchenWaste.class);
 
-    /** One wasted line. */
-    public record Line(String orderItemId, double quantity) {}
+    /**
+     * One wasted line. {@code unitsGone} is the line's cumulative quantity voided or cancelled once this event is done;
+     * {@code itemId:unitsGone} keys the waste, so each void or cancel is wasted once and a later one never reuses an
+     * earlier key (the old {@code itemId:voidedQty} key repeated after a partial void and skipped real waste).
+     */
+    public record Line(String orderItemId, double quantity, double unitsGone) {}
 
     private final JdbcClient jdbc;
     private final StockService stock;
@@ -44,7 +50,7 @@ public class KitchenWaste {
         this.jdbc = jdbc;
         this.stock = stock;
         this.locations = locations;
-        // Its own transaction even if a caller ever runs it inside one: a failed line must never mark that rollback-only.
+        // Used only when no transaction is active; inside one, lines run under savepoints (runLine).
         this.lineTx = new TransactionTemplate(txm);
         this.lineTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -65,6 +71,21 @@ public class KitchenWaste {
         if (lines.isEmpty()) {
             return;
         }
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            recordLines(organizationId, orderId, lines, reason, approvedById);
+            return;
+        }
+        // Inside the void: a failure here (lookups, the exception row) rolls back to this savepoint and is logged, so it
+        // can neither abort the void's transaction nor be committed half-done.
+        try {
+            Savepoints.runIsolated(jdbc, () -> recordLines(organizationId, orderId, lines, reason, approvedById));
+        } catch (RuntimeException e) {
+            log.error("[waste] kitchen waste for order {} not recorded: {}", orderId, e.toString());
+        }
+    }
+
+    private void recordLines(String organizationId, String orderId, List<Line> lines, String reason,
+            String approvedById) {
         Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"orderNumber\", \"cashSessionId\" FROM \"Order\" WHERE id = ?"
                 + " AND \"organizationId\" = ?").params(orderId, organizationId));
         String registerLocationId = order == null || order.get("cashSessionId") == null ? null
@@ -81,13 +102,12 @@ public class KitchenWaste {
                 continue;
             }
             Map<String, Object> item = SqlRows.one(jdbc.sql("SELECT id, description, \"menuItemId\", \"productId\","
-                    + " \"variantId\", quantity, \"voidedQty\" FROM \"OrderItem\" WHERE id = ? AND \"organizationId\" = ?")
+                    + " \"variantId\" FROM \"OrderItem\" WHERE id = ? AND \"organizationId\" = ?")
                     .params(line.orderItemId(), organizationId));
             if (item == null) {
                 continue;
             }
-            double voided = PosSql.num(item.get("voidedQty"));
-            String sourceId = item.get("id") + ":" + JsFormat.str(voided != 0 ? voided : line.quantity());
+            String sourceId = item.get("id") + ":" + JsFormat.str(line.unitsGone());
             long already = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ?"
                             + " AND \"referenceType\" = 'pos_kitchen_waste' AND \"referenceId\" = ?")
                     .params(organizationId, sourceId).query(Long.class).single();
@@ -251,6 +271,17 @@ public class KitchenWaste {
             Object menuItemId, Object description, BigDecimal quantity, String sourceId, Map<String, Object> payload,
             RuntimeException e) {
         try {
+            runLine(() -> recordFailureRow(organizationId, orderNumber, location, productId, menuItemId, description,
+                    quantity, sourceId, payload, e));
+        } catch (RuntimeException re) {
+            log.error("[waste] failed to record the kitchen-waste exception for {}: {}", orderNumber, re.toString());
+        }
+    }
+
+    private void recordFailureRow(String organizationId, String orderNumber, String location, Object productId,
+            Object menuItemId, Object description, BigDecimal quantity, String sourceId, Map<String, Object> payload,
+            RuntimeException e) {
+        {
             long open = jdbc.sql("SELECT count(*) FROM \"InventoryException\" WHERE \"organizationId\" = ? AND"
                     + " kind = 'kitchen_waste' AND status = 'open' AND payload->>'sourceId' = ?")
                     .params(organizationId, sourceId).query(Long.class).single();
@@ -265,8 +296,6 @@ public class KitchenWaste {
                             "Kitchen waste: " + description, quantity,
                             reason.length() > 1000 ? reason.substring(0, 1000) : reason, EntityJson.toJson(payload))
                     .update();
-        } catch (RuntimeException re) {
-            log.error("[waste] failed to record the kitchen-waste exception for {}: {}", orderNumber, re.toString());
         }
     }
 }

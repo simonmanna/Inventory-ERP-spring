@@ -506,7 +506,12 @@ public class PosOrdersService {
             if (!firedLost.isEmpty()) {
                 List<KitchenWaste.Line> lines = new ArrayList<>();
                 for (OrderMutationPolicy.FiredLine f : firedLost) {
-                    lines.add(new KitchenWaste.Line(f.id(), Math.min(f.quantity(), f.kitchenPrintedQty())));
+                    // The cancel takes the whole remaining line: units gone = voided before + what was left.
+                    double voidedBefore = jdbc.sql("SELECT coalesce(\"voidedQty\", 0) FROM \"OrderItem\" WHERE id = ?"
+                            + " AND \"organizationId\" = ?").params(f.id(), orgId).query(BigDecimal.class).single()
+                            .doubleValue();
+                    lines.add(new KitchenWaste.Line(f.id(), Math.min(f.quantity(), f.kitchenPrintedQty()),
+                            voidedBefore + f.quantity()));
                 }
                 kitchenWaste.record(orgId, orderId, lines, reason == null ? "Order cancelled" : reason, overrideById);
             }
@@ -572,8 +577,10 @@ public class PosOrdersService {
             // W1 / C2: the fired part is wasted in this transaction (each line under its own savepoint), so a crash can
             // no longer commit the void and lose the waste. Nest wasted after the void, un-awaited.
             if (firedQty.signum() > 0) {
+                // Keyed by the line's units voided so far including this void (whole voids overwrite voidedQty).
+                BigDecimal unitsGone = PosSql.dec(row.get("voidedQty")).add(asked);
                 kitchenWaste.record(orgId, orderId, List.of(new KitchenWaste.Line((String) row.get("id"),
-                        asked.min(firedQty).doubleValue())), reason, overrideById);
+                        asked.min(firedQty).doubleValue(), unitsGone.doubleValue())), reason, overrideById);
             }
             TableStatus.recompute(jdbc, orgId, (String) order.get("tableId"));
             audit.recordInTx(AuditInput.of("OrderItem", (String) row.get("id"), "cancel", null, Obj.of("kind", "item_void",
@@ -606,14 +613,9 @@ public class PosOrdersService {
     public Map<String, Object> reopenOrder(String orderId) {
         String orgId = org();
         return tx.execute(st -> {
-            // W1 (POS readiness audit): the one-open-tab rule holds for a reopen too. The table is locked before the
-            // order, as when an order is opened (table, then session), so a reopen and a new tab cannot deadlock.
-            String tableId = jdbc.sql("SELECT \"tableId\" FROM \"Order\" WHERE id = ? AND \"organizationId\" = ?")
-                    .params(orderId, orgId).query(String.class).optional().orElse(null);
-            if (tableId != null) {
-                jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
-                        .params(tableId, orgId).query().listOfRows();
-            }
+            // W1 (POS readiness audit): the one-open-tab rule holds for a reopen of a dine-in tab, as createOrder checks
+            // it. Locks follow the other order changes (session, order, then the table that TableStatus updates), so a
+            // reopen cannot deadlock against a void or a save on the same table.
             Map<String, Object> order = lockOrder(orderId);
             if (order.get("invoiceId") != null) {
                 throw ApiException.conflict("Billed orders cannot be reopened");
@@ -621,13 +623,14 @@ public class PosOrdersService {
             if (!"cancelled".equals(order.get("status"))) {
                 throw ApiException.badRequest("Only a cancelled order can be reopened");
             }
-            if (!java.util.Objects.equals(tableId, order.get("tableId"))) {
-                throw ApiException.conflict("The order moved to another table; refresh and try again");
-            }
-            if (tableId != null) {
+            String tableId = (String) order.get("tableId");
+            if ("dine_in".equals(order.get("orderType")) && PosSql.truthy(tableId)) {
+                jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                        .params(tableId, orgId).query().listOfRows();
                 Map<String, Object> held = SqlRows.one(jdbc.sql("SELECT id, \"orderNumber\" FROM \"Order\" WHERE"
-                        + " \"organizationId\" = ? AND \"tableId\" = ? AND \"invoiceId\" IS NULL AND id <> ?"
-                        + " AND status::text IN " + TableStatus.HELD_SQL + " LIMIT 1").params(orgId, tableId, orderId));
+                        + " \"organizationId\" = ? AND \"tableId\" = ? AND \"orderType\" = 'dine_in'"
+                        + " AND \"invoiceId\" IS NULL AND id <> ? AND status::text IN " + TableStatus.HELD_SQL
+                        + " LIMIT 1").params(orgId, tableId, orderId));
                 if (held != null) {
                     throw ApiException.conflict("Table already has an open order (" + held.get("orderNumber") + ")");
                 }
