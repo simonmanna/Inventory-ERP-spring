@@ -21,6 +21,8 @@ public final class AlertTypes {
     public static final String QUALITY_ALERT_OPEN = "quality_alert_open";
     /** IIP E2: active lots with stock that expire within the lead days (or already expired). */
     public static final String EXPIRING_LOT = "expiring_lot";
+    /** IIP E8: locations with ABC-classified products due for a cycle count (opt-in setting). */
+    public static final String CYCLE_COUNT_DUE = "cycle_count_due";
 
     /** Scanned every hour: what the yard should act on today. */
     public static final String HOURLY = "hourly";
@@ -80,7 +82,9 @@ public final class AlertTypes {
                     "Alert when a quality alert has stayed open this many days", REPEAT_WEEKLY, BELL_AND_EMAIL),
             new Definition(EXPIRING_LOT, "Expiring lots", DAILY, null, "days",
                     "Lead days before a lot expires; blank uses the inventory setting Expiry Alert Lead Days (default"
-                            + " 30)", REPEAT_WEEKLY, BELL_AND_EMAIL));
+                            + " 30)", REPEAT_WEEKLY, BELL_AND_EMAIL),
+            new Definition(CYCLE_COUNT_DUE, "Cycle counts due", DAILY, null, null, null, REPEAT_WEEKLY,
+                    BELL_AND_EMAIL));
 
     /** Who receives a type until its rule says otherwise. */
     public static final String DEFAULT_RECIPIENT_PERMISSION = Permissions.ALERTS__READ;
@@ -90,7 +94,7 @@ public final class AlertTypes {
      * who can act on them). A rule's own recipient permission still wins.
      */
     private static final Map<String, String> TYPE_RECIPIENT_PERMISSIONS = Map.of(EXPIRING_LOT,
-            Permissions.INVENTORY_DOC__APPROVE);
+            Permissions.INVENTORY_DOC__APPROVE, CYCLE_COUNT_DUE, Permissions.INVENTORY_COUNT__SUBMIT);
 
     /** Who receives {@code type} until its rule says otherwise. */
     public static String defaultRecipientPermission(String type) {

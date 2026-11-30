@@ -829,6 +829,18 @@ existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
   number) and `prep` (a product: "Prep <date>" and "USE BY <date>"; `prepDate` defaults to today, `useBy` or
   `useByDays` 0–3650 is required — 400 "useBy or useByDays is required for prep labels", 400 "useBy must not be
   before prepDate"). PDF and ZPL. Same permission (`label:print`), same tenancy (another organization's lot is 404).
+- **E7 — serial capture on purchase receipts** (procurement; deviation recorded in `procurement.md` → Deviations,
+  migration V754). PO receive and goods-receipt lines accept `serialNumbers`; the engine's existing receive rules apply
+  ("Serial policy is \"required\": … needs exactly N serial number(s) (base units), got M"), so
+  `inventory.serialPolicy=required` now works end to end on purchases. Web: a "Serial numbers" box per product line on
+  the goods-receipt screen (new line, comma or semicolon between serials).
+- **E8 — scheduled ABC refresh and cycle-count-due alert** (opt-in, both off by default). Organization settings
+  `inventory.abcAutoRefresh` and `inventory.cycleCountDueAlerts` (bool, default false). `AbcRefreshJob` (02:45 UTC,
+  ShedLock `inventory-abc-refresh`, `app.jobs.enabled`) runs `WarehouseAbcService.classify` for each location of an
+  organization that has ABC classes, when that organization switched the refresh on; a location that refuses (for
+  example warehouse management off) is skipped. New alert type `cycle_count_due` (daily, weekly repeat, bell + e-mail,
+  recipients default to `inventory_count:submit` holders): one alert per location with products due and not in an
+  open cycle count, only while `inventory.cycleCountDueAlerts` is on. No new route. Alert catalog 12 → 13.
 
 ## Status
 

@@ -53,8 +53,8 @@ class AlertsIT extends ApiTestSupport {
     void catalog() {
         JsonNode rules = ok(200, "GET", "/alerts/rules", null);
         assertThat(rules.size()).as("AlertTypes.ALL, incl. lp_agent_health (ADR-S077), quality_alert_open (ADR-S087),"
-                + " expiring_lot (IIP E2)")
-                .isEqualTo(12);
+                + " expiring_lot (IIP E2), cycle_count_due (IIP E8)")
+                .isEqualTo(13);
         JsonNode updated = ok(200, "PUT", "/alerts/rules/credit_limit_breach", rule(true, 85, List.of("in_app")));
         assertThat(updated.get("threshold").asDouble()).isEqualTo(85d);
         assertThat(updated.get("customized").asBoolean()).isTrue();
