@@ -166,6 +166,14 @@ public class PosInvoiceService {
         this.serviceCharge = serviceCharge;
     }
 
+    private PosTipsService tips;
+
+    /** ADR-S100 (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTips(PosTipsService tips) {
+        this.tips = tips;
+    }
+
     // ─── preflight ───
 
     /** Reject known tender / configuration problems before creating financial work. */
@@ -928,6 +936,12 @@ public class PosInvoiceService {
             }
             List<Map<String, Object>> tenders = normalizeTenders(dto, residual, Boolean.TRUE.equals(dto.get("allowPartial")));
             BigDecimal tendersSum = tenderSum(tenders);
+            // ADR-S100: a tip rides on the payment (never on the invoice); a cash tip comes out of the cash handed over.
+            PosTipsService.Tip tip = PosTipsService.parse(dto.get("tip"));
+            if (tip != null) {
+                tips.preflight(tip, cashSessionId);
+            }
+            BigDecimal cashTip = tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO;
             boolean anyCash = tenders.stream().anyMatch(t -> "cash".equals(t.get("method")));
             if (anyCash && !PosSql.truthy(cashSessionId)) {
                 throw ApiException.badRequest("Select an open register for a cash payment");
@@ -935,7 +949,7 @@ public class PosInvoiceService {
             Object amountTendered = dto.get("amountTendered");
             if (amountTendered != null) {
                 double h = num(amountTendered);
-                if (!Double.isFinite(h) || PosSql.dec(amountTendered).compareTo(tendersSum) < 0
+                if (!Double.isFinite(h) || PosSql.dec(amountTendered).compareTo(tendersSum.add(cashTip)) < 0
                         || (!anyCash && PosSql.dec(amountTendered).compareTo(tendersSum) > 0)) {
                     throw ApiException.badRequest("Cash handed over is invalid for these tenders");
                 }
@@ -996,15 +1010,24 @@ public class PosInvoiceService {
                 createReceipt(invoice, "merchant_copy", lastPaymentId);
             }
             Map<String, Object> closed = settled ? closeOrderForInvoice(invoiceId) : null;
-            Number change = changeOf(amountTendered, tendersSum);
-            BusinessOutcome.record(jdbc, Obj.of("invoiceId", invoiceId, "invoiceNumber", invoice.get("invoiceNumber"),
+            Map<String, Object> tipView = tip == null ? null
+                    : PosTipsService.view(tips.record(invoice, tip, (String) cashSessionId));
+            Number change = changeOf(amountTendered, tendersSum.add(cashTip));
+            Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "invoiceNumber", invoice.get("invoiceNumber"),
                     "total", PosSql.js(invoice.get("totalAmount")), "settlementStatus", settlementStatus,
                     "paymentMode", paymentMode, "receiptId", receipt.get("id"), "paymentIds", paymentIds,
-                    "change", change, "amountDue", PosSql.js(fresh.get("amountResidual")), "settleMode", "tender"),
-                    true);
-            return Obj.of("paymentIds", paymentIds, "tendersSum", tendersSum, "settled", settled, "paymentMode", paymentMode,
-                    "settlementStatus", settlementStatus, "receiptId", receipt.get("id"), "closed", closed,
-                    "invoiceNumber", invoice.get("invoiceNumber"));
+                    "change", change, "amountDue", PosSql.js(fresh.get("amountResidual")), "settleMode", "tender");
+            if (tipView != null) {
+                outcome.put("tip", tipView);
+            }
+            BusinessOutcome.record(jdbc, outcome, true);
+            Map<String, Object> res = Obj.of("paymentIds", paymentIds, "tendersSum", tendersSum.add(cashTip), "settled",
+                    settled, "paymentMode", paymentMode, "settlementStatus", settlementStatus, "receiptId",
+                    receipt.get("id"), "closed", closed, "invoiceNumber", invoice.get("invoiceNumber"));
+            if (tipView != null) {
+                res.put("tip", tipView);
+            }
+            return res;
         });
         if (!external) {
             printReceiptSafe(invoiceId);
@@ -1019,9 +1042,13 @@ public class PosInvoiceService {
                     "invoiceNumber", result.get("invoiceNumber"), "paymentMode", result.get("paymentMode")));
         }
         BigDecimal tendersSum = (BigDecimal) result.get("tendersSum");
-        return Obj.of("paymentIds", result.get("paymentIds"), "invoiceId", invoiceId,
+        Map<String, Object> paid = Obj.of("paymentIds", result.get("paymentIds"), "invoiceId", invoiceId,
                 "settlementStatus", result.get("settlementStatus"), "paymentMode", result.get("paymentMode"),
                 "receiptId", result.get("receiptId"), "change", changeOf(dto.get("amountTendered"), tendersSum));
+        if (result.get("tip") != null) {
+            paid.put("tip", result.get("tip"));
+        }
+        return paid;
     }
 
     /** Post-commit side effects of a payment taken inside a caller's transaction. */

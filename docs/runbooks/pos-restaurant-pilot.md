@@ -56,8 +56,15 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
     add two mains, print the pre-bill: it shows "Service charge 10%" as its own row and the total includes it plus its
     VAT. Settle by card. The receipt shows the same row; the GL entry credits Service Charge Income (4150) with the
     charge and VAT payable with the VAT on items and charge. A takeaway sale on the same till has no charge.
-13. **Close shift** with blind close (if the capability is on). The Z-report matches the payments; with the service
-    charge on, it shows `Service charge` in the categories and the service-charge total.
+13. **Tips (restaurant mode, ADR-S100).** Settle a cash bill of 118,000: the customer hands 130,000 and leaves a 5,000
+    cash tip (enter 5,000, method Cash, in the payment dialog): change shown and returned is 7,000. Settle a card bill
+    with a 3,000 card tip. Check: neither invoice total includes the tip; the GL shows Dr drawer / Cr Tips Payable 2190
+    5,000 and Dr card account / Cr 2190 3,000; the X-report shows "Tips collected 8,000" apart from sales and the
+    expected drawer cash includes the 5,000. At shift close, "Pay out tips" 8,000 (card tips too are paid from the
+    drawer): expected cash drops by 8,000 and Tips Payable for the shift is 0. Paying out more is refused.
+14. **Close shift** with blind close (if the capability is on). The Z-report matches the payments; with the service
+    charge on, it shows `Service charge` in the categories and the service-charge total; with tips, the tips collected
+    and paid out on their own.
 
 ## 3. Offline drill (web till)
 
@@ -128,13 +135,14 @@ Every item must be ticked, or explicitly waived by the owner in writing.
   exactly once. Also covered at the ledger level by `SyncLedgerIT`.
 - [x] Service-charge tax treatment decided by the owner (2026-11-30: configurable, default taxable at the default sales
   tax; income to Service Charge Income 4150). Built in W8a (ADR-S099); drill §2.12.
+- [x] Tips decided by the owner (2026-11-30: liability Tips Payable 2190, out of sales, paid out from the shift's drawer,
+  `cash_session:cash_out`). Built in W8b (ADR-S100); drill §2.13.
 - [ ] Known limitation accepted: loyalty points and customer tabs post no GL (Nest behaviour).
 - [ ] Known bug accepted or fixed: store credit cannot be issued again once a customer's balance has reached 0 (409).
 - [ ] Known bug accepted or fixed: a customer tab settled to 0 cannot be opened or charged again (409).
 - [ ] Database backup taken and rollback build ready (§0).
 
 **Not in this pilot:**
-- tips (decided, not built until ADR-S100 lands)
 - split by seat and shared Android table tabs (deferred)
 - EFRIS fiscal receipts (deferred)
 

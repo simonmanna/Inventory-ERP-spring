@@ -83,6 +83,14 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+POS restaurant W8b — tips (ADR-S100, branch `phase/R-pos-w8-tips`, **approved by the owner 2026-11-30**; a new
+feature, no Nest equivalent):
+
+- **Tips on POS payments and their pay-out.** Optional `tip` on checkout / settle / split-bill settle / invoice payment
+  (additive request field; the response gains `tip` only when one is taken); two new routes `GET /pos/tips`,
+  `POST /pos/tips/payout`; new capability key `tips`; X/Z gain `tips*` totals only for a shift with tips. Tips are a
+  liability (2190), never revenue. Cash tips and tip pay-outs are also counted in `payInsTotal` / `payOutsTotal`.
+
 POS restaurant W8a — service charge (ADR-S099, branch `phase/R-pos-w8-service-charge`, **approved by the owner
 2026-11-30**; a new feature, no Nest equivalent):
 
@@ -724,7 +732,7 @@ No migration. W7 builds only what needs no owner decision.
    | Item | Decision | State |
    |---|---|---|
    | Service charge | A separate, configurable bill line. Tax treatment is configurable and must be confirmed before production. | Built in W8a (ADR-S099): account 4150, default taxable; see below. |
-   | Tips | Credit a `tips_payable` liability, kept out of revenue and out of the sales and Z sales totals. Pay out from the shift's cash. | Not built. Own PR. |
+   | Tips | Credit a `tips_payable` liability, kept out of revenue and out of the sales and Z sales totals. Pay out from the shift's cash. | Built in W8b (ADR-S100): Tips Payable 2190; see below. |
    | Loyalty / customer-tab GL | Keep the Nest behaviour: no GL postings. | Kept. See the limitation below. |
    | Split by seat | Deferred to separate work. | Not built. |
    | Shared Android table tabs | Deferred to separate work. | Not built. |
@@ -785,6 +793,29 @@ off by default, so every existing route and test behaves as before.
    preview; the quote sends what the cart is sold as (`features/pos/service-charge.ts`).
 
 Tests: `PosServiceChargeIT` (9, red before the change, green after), web `service-charge.test.ts`.
+
+### Restaurant readiness W8b — tips (2026-11-30, branch `phase/R-pos-w8-tips`; owner-approved 2026-11-30)
+
+ADR-S100, migration V745 (new table `PosTip`, RLS). A new, owner-approved feature (no Nest equivalent); a request
+without `tip` behaves exactly as before.
+
+1. **Input** `tip {amount, method: cash|card|mobile_money|bank, accountId?, staffUserId?}` on checkout, tab / order
+   settle, split-bill settle and invoice payment. Needs the `tips` capability (restaurant profile) and an open register;
+   refused on credit. Checked before invoicing.
+2. **Same transaction and idempotency as the payment**; one tip per invoice; the response gains `tip`.
+3. **GL:** cash tip = drawer `pay_in` (Dr drawer / Cr **Tips Payable 2190**, mapping `pos_tips_payable`, auto-created);
+   card / mobile-money / bank tip = journal `pos_tip` (Dr tender account / Cr 2190). Never on the invoice, AR, revenue
+   or VAT. Change = handed − tenders − cash tip.
+4. **Pay-out** `POST /pos/tips/payout` (`cash_session:cash_out`, Idempotency-Key, 200): drawer `pay_out` Dr 2190 / Cr
+   drawer, capped at the shift's outstanding tips (all methods) and the drawer's cash. `GET /pos/tips?cashSessionId=`
+   (`cash_session:read`) = the shift's tips.
+5. **Reports:** X/Z `totals.tipsCollected`, `tipsByMethod`, `tipsPaidOut`, `tipsOutstanding` (only when the shift has
+   tips); sales totals exclude tips; expected cash = previous + cash tips − tips paid out.
+6. **Offline / Android:** Android sends no tip; a queued web sale keeps its tip and records it on replay.
+7. **Web:** payment-dialog tip input (also per split bill), shift-close "Tips" panel with "Pay out tips", capability
+   toggle.
+
+Tests: `PosTipsIT` (8, red before the change, green after), `PosSaleIT` matrix 243, web `tips.test.ts`.
 
 ## Status
 

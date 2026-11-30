@@ -124,6 +124,7 @@ public class PosService {
         String cashSessionId = requireCashSession(input);
         input.put("cashSessionId", cashSessionId);
         boolean isCredit = "credit".equals(input.get("settleMode"));
+        preflightTip(input, isCredit);
         if (isCredit) {
             assertCreditCustomer((String) input.get("partnerId"));
         }
@@ -192,6 +193,9 @@ public class PosService {
             ordered.put(k, out.get(k));
         }
         ordered.put("discountPercent", PosSql.js(effectiveDiscount));
+        if (pay != null && pay.get("tip") != null) {
+            ordered.put("tip", pay.get("tip"));
+        }
         putReceipt(ordered, out);
         if (offlineVariance != null) {
             offlineVariance.put("invoiceId", invoice.get("id"));
@@ -304,7 +308,7 @@ public class PosService {
     private static Map<String, Object> paymentDto(Map<String, Object> input) {
         Map<String, Object> d = new LinkedHashMap<>();
         for (String k : List.of("tenders", "paymentMethod", "amountTendered", "cashSessionId", "occurredAt",
-                "allowPartial")) {
+                "allowPartial", "tip")) {
             if (input.get(k) != null) {
                 d.put(k, input.get(k));
             }
@@ -739,6 +743,7 @@ public class PosService {
             order.put("partnerId", partnerId);
         }
         boolean isCredit = "credit".equals(input.get("settleMode"));
+        preflightTip(input, isCredit);
         if (isCredit) {
             assertCreditCustomer((String) order.get("partnerId"));
         }
@@ -784,8 +789,31 @@ public class PosService {
         if (tableStatus != null) {
             out.put("tableStatus", tableStatus);
         }
+        if (pay != null && pay.get("tip") != null) {
+            out.put("tip", pay.get("tip"));
+        }
         putReceipt(out, res);
         return out;
+    }
+
+    private PosTipsService tips;
+
+    /** ADR-S100 (setter: keeps this service's constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTips(PosTipsService tips) {
+        this.tips = tips;
+    }
+
+    /** ADR-S100: refuse a tip that cannot be booked before the sale is invoiced. */
+    private void preflightTip(Map<String, Object> input, boolean isCredit) {
+        PosTipsService.Tip tip = PosTipsService.parse(input.get("tip"));
+        if (tip == null) {
+            return;
+        }
+        if (isCredit) {
+            throw ApiException.badRequest("A tip is taken with a payment, not on credit");
+        }
+        tips.preflight(tip, input.get("cashSessionId"));
     }
 
     /** Credit needs a real, named customer within their limit. */

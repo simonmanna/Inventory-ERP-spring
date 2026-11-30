@@ -558,7 +558,8 @@ class PosSaleIT extends ApiTestSupport {
         // 219 ported Nest routes + 5 post-parity /returns routes (docs/spec/pos.md "Deviations") + the Posting Monitor
         // abandon route (review 2026-11-17, ACR-17) + POST /pos/cash-drawer/openings (LP2b, 2026-11-19)
         // + 12 ADR-S096 print routes (4 /pos/printers, 8 /pos/print-jobs incl. 3 device-token relay routes)
-        // + 2 ADR-S097 realtime routes + POST /pos/posting-monitor/exceptions/:id/retry (W1 review).
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(241);
+        // + 2 ADR-S097 realtime routes + POST /pos/posting-monitor/exceptions/:id/retry (W1 review)
+        // + 2 ADR-S100 tip routes (GET /pos/tips, POST /pos/tips/payout).
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(243);
     }
 }
