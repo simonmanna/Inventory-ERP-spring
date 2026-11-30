@@ -78,6 +78,18 @@ public class InventoryFeatureUsageService {
     /** Evidence of the IPR residuals (decimal bill receipt cost). */
     static final String EVIDENCE_RESIDUALS = "docs/audits/ipr-evidence/12-residuals.md";
 
+    /** Evidence of IIP J1 (POS stock: split-bill freeze, partial voids, restock refunds). */
+    static final String EVIDENCE_IIP_J1 = "docs/audits/iip-evidence/J1.md";
+
+    /** Evidence of IIP J2 (sales returns: variants, location scope, deferral). */
+    static final String EVIDENCE_IIP_J2 = "docs/audits/iip-evidence/J2.md";
+
+    /** Evidence of IIP J3 (counts, offline and engine). */
+    static final String EVIDENCE_IIP_J3 = "docs/audits/iip-evidence/J3.md";
+
+    /** Evidence of IIP J4 (valuation, reversals, cross-module lock order). */
+    static final String EVIDENCE_IIP_J4 = "docs/audits/iip-evidence/J4.md";
+
     private record Def(String key, String label, String sql) {}
 
     /** Ledger rows of the organisation with one of the given reference types (index on org, referenceType). */
@@ -185,39 +197,39 @@ public class InventoryFeatureUsageService {
             p2("X-3", "Manual moves out of QC quarantine or rental locations", List.of("qc_checks"),
                     List.of("quality_lots"), List.of("rental")).fixed(EVIDENCE_1CD),
             p2("X-4", "Offline sales against negative-stock refusal", List.of("offline_devices",
-                    "negative_stock_blocked")),
+                    "negative_stock_blocked")).fixed(EVIDENCE_IIP_J3),
             p2("X-6", "Online POS refund with restock while the sale's stock job is pending or abandoned",
-                    List.of("pos_refunds")),
-            p2("X-7", "Rental serial units", List.of("rental_serial_units")),
+                    List.of("pos_refunds")).fixed(EVIDENCE_IIP_J1),
+            p2("X-7", "Rental serial units", List.of("rental_serial_units")).fixed(EVIDENCE_IIP_J4),
             p2("X-8", "POS order stock paths", List.of("pos_orders")).fixed(EVIDENCE_W3),
             p2("X-9", "Manufacturing simple orders", List.of("manufacturing_orders")),
             p2("X-10", "POS kitchen voids", List.of("pos_kitchen_voids")),
             p2("X-11", "Repair parts", List.of("repair")),
-            p2("F4", "Sales returns of variant products", List.of("sales_returns", "variants")),
+            p2("F4", "Sales returns of variant products", List.of("sales_returns", "variants")).fixed(EVIDENCE_IIP_J2),
             p2("F5", "Sales-order reservations", List.of("sales_order_reservations")),
             p2("F6", "Vendor bills with automatic receipt", List.of("vendor_bill_auto_receive")).fixed(EVIDENCE_W3),
-            p2("F7", "Debit notes across warehouses", List.of("debit_notes", "multi_warehouse")),
+            p2("F7", "Debit notes across warehouses", List.of("debit_notes", "multi_warehouse")).fixed(EVIDENCE_IIP_J4),
             p2("F8", "Serial products received through procurement", List.of("serial_products",
                     "procurement_receipts")),
-            p2("F9", "Branches with two or more warehouses", List.of("multi_warehouse_branches")),
+            p2("F9", "Branches with two or more warehouses", List.of("multi_warehouse_branches")).fixed(EVIDENCE_IIP_J4),
             p2("F10", "Branch-restricted users and sales returns", List.of("branch_restricted_users",
-                    "sales_returns")),
+                    "sales_returns")).fixed(EVIDENCE_IIP_J2),
             p2("F11", "Vendor bills", List.of("vendor_bills")).fixed(EVIDENCE_RESIDUALS),
-            p2("C-4", "Negative stock refused", List.of("negative_stock_blocked")),
-            p2("C-6", "FIFO products and revaluations", List.of("fifo_products", "revaluations")),
+            p2("C-4", "Negative stock refused", List.of("negative_stock_blocked")).fixed(EVIDENCE_IIP_J3),
+            p2("C-6", "FIFO products and revaluations", List.of("fifo_products", "revaluations")).fixed(EVIDENCE_IIP_J4),
             p2("C-8", "Tracking changes on stocked products", List.of("serial_products"),
                     List.of("lot_expiry_products")).fixed(EVIDENCE_1CD),
             p2("C-9", "Serial products", List.of("serial_products")).fixed(EVIDENCE_1CD),
-            p2("S6", "Lot products and adjustments", List.of("lot_products", "adjustments")),
-            p2("S8", "Stock-outs", List.of("stock_outs")),
-            p2("S10", "Count sessions", List.of("count_sessions")),
+            p2("S6", "Lot products and adjustments", List.of("lot_products", "adjustments")).fixed(EVIDENCE_IIP_J3),
+            p2("S8", "Stock-outs", List.of("stock_outs")).fixed(EVIDENCE_IIP_J3),
+            p2("S10", "Count sessions", List.of("count_sessions")).fixed(EVIDENCE_IIP_J3),
             p2("S11", "Warehouse bins", List.of("warehouse_bins")),
-            p2("S12", "Count sessions", List.of("count_sessions")),
+            p2("S12", "Count sessions", List.of("count_sessions")).fixed(EVIDENCE_IIP_J3),
             p2("S13", "Any inventory use", List.of("inventory_in_use")),
             p2("S14", "Reservations", List.of("reservations")).fixed(EVIDENCE_PHASE3),
             p2("GL-7", "AVCO with returns to supplier, claims or stage postings", List.of("avco_products",
                     "rtv_claims_stage")).fixed(EVIDENCE_1CD),
-            p2("GL-9", "Revaluations", List.of("revaluations")),
+            p2("GL-9", "Revaluations", List.of("revaluations")).fixed(EVIDENCE_IIP_J4),
             p2("S-6", "Any inventory use", List.of("inventory_in_use")).fixed(EVIDENCE_PHASE4),
             p2("S-8", "CSV exports", List.of("csv_exports")).fixed(EVIDENCE_PHASE3),
             p2("S-9", "Large catalogue (more than 10,000 products)", List.of("large_catalogue")),

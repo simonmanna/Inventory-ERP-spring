@@ -77,34 +77,34 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | P2 | Finding (short) | Promoted when | Status | Evidence |
 |---|---|---|---|---|
 | X-3 | Manual moves out of QC quarantine or rental locations | `qc_checks` or `quality_lots` or `rental` | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
-| X-4 | Offline sales against negative-stock refusal | `offline_devices` + `negative_stock_blocked` | open | |
-| X-6 | Online POS refund with restock while the sale's stock job is pending or abandoned | `pos_refunds` | open | |
-| X-7 | Rental serial units | `rental_serial_units` | open | |
+| X-4 | Offline sales against negative-stock refusal | `offline_devices` + `negative_stock_blocked` | fixed | `docs/audits/iip-evidence/J3.md` |
+| X-6 | Online POS refund with restock while the sale's stock job is pending or abandoned | `pos_refunds` | fixed | `docs/audits/iip-evidence/J1.md` |
+| X-7 | Rental serial units | `rental_serial_units` | fixed | `docs/audits/iip-evidence/J4.md` |
 | X-8 | POS order stock paths | `pos_orders` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
 | X-9 | Manufacturing simple orders | `manufacturing_orders` | open | |
 | X-10 | POS kitchen voids | `pos_kitchen_voids` | open | |
 | X-11 | Repair parts | `repair` | open | |
-| F4 | Sales returns of variant products | `sales_returns` + `variants` | open | |
+| F4 | Sales returns of variant products | `sales_returns` + `variants` | fixed | `docs/audits/iip-evidence/J2.md` |
 | F5 | Sales-order reservations | `sales_order_reservations` | open | |
 | F6 | Vendor bills with automatic receipt | `vendor_bill_auto_receive` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
-| F7 | Debit notes across warehouses | `debit_notes` + `multi_warehouse` | open | |
+| F7 | Debit notes across warehouses | `debit_notes` + `multi_warehouse` | fixed | `docs/audits/iip-evidence/J4.md` |
 | F8 | Serial products received through procurement | `serial_products` + `procurement_receipts` | open | |
-| F9 | Branches with two or more warehouses | `multi_warehouse_branches` | open | |
-| F10 | Branch-restricted users and sales returns | `branch_restricted_users` + `sales_returns` | open | |
+| F9 | Branches with two or more warehouses | `multi_warehouse_branches` | fixed | `docs/audits/iip-evidence/J4.md` |
+| F10 | Branch-restricted users and sales returns | `branch_restricted_users` + `sales_returns` | fixed | `docs/audits/iip-evidence/J2.md` |
 | F11 | Vendor bills | `vendor_bills` | fixed | `docs/audits/ipr-evidence/12-residuals.md` |
-| C-4 | Negative stock refused | `negative_stock_blocked` | open | |
-| C-6 | FIFO products and revaluations | `fifo_products` + `revaluations` | open | |
+| C-4 | Negative stock refused | `negative_stock_blocked` | fixed | `docs/audits/iip-evidence/J3.md` |
+| C-6 | FIFO products and revaluations | `fifo_products` + `revaluations` | fixed | `docs/audits/iip-evidence/J4.md` |
 | C-8 | Tracking changes on stocked products | `serial_products` or `lot_expiry_products` (conservative: no audit trail of tracking changes is queried) | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
 | C-9 | Serial products | `serial_products` | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
-| S6 | Lot products and adjustments | `lot_products` + `adjustments` | open | |
-| S8 | Stock-outs | `stock_outs` | open | |
-| S10 | Count sessions | `count_sessions` | open | |
+| S6 | Lot products and adjustments | `lot_products` + `adjustments` | fixed | `docs/audits/iip-evidence/J3.md` |
+| S8 | Stock-outs | `stock_outs` | fixed | `docs/audits/iip-evidence/J3.md` |
+| S10 | Count sessions | `count_sessions` | fixed | `docs/audits/iip-evidence/J3.md` |
 | S11 | Warehouse bins | `warehouse_bins` | open | |
-| S12 | Count sessions | `count_sessions` | open | |
+| S12 | Count sessions | `count_sessions` | fixed | `docs/audits/iip-evidence/J3.md` |
 | S13 | Any inventory use | `inventory_in_use` | open | |
 | S14 | Reservations | `reservations` | fixed | `docs/audits/ipr-evidence/3-security-controls.md` |
 | GL-7 | AVCO with returns to supplier, claims or stage postings | `avco_products` + `rtv_claims_stage` | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
-| GL-9 | Revaluations | `revaluations` | open | |
+| GL-9 | Revaluations | `revaluations` | fixed | `docs/audits/iip-evidence/J4.md` |
 | S-6 | Any inventory use | `inventory_in_use` | fixed | `docs/audits/ipr-evidence/4-golive-p2.md` |
 | S-8 | CSV exports | `csv_exports` | fixed | `docs/audits/ipr-evidence/3-security-controls.md` |
 | S-9 | Large catalogue | `large_catalogue` | open | |
@@ -130,7 +130,9 @@ independent review reopens goes back to `open` here.
   are under `docs/audits/ipr-evidence/`). Ticked in IIP J5 (2026-11-30, fix commits verified on `main`): X-3, C-8,
   C-9, GL-7 (`1cd-serial-restock.md`), X-8, F6 (`w3-engine-closeout.md`; F6's vendor-bill cancel caller closed there),
   F11 (`12-residuals.md`). X-6 now names what is still open (the online refund against a pending or abandoned sale
-  job); the original "refund restock not linked" defect was fixed in IPR. Still candidates: X-7, X-10, F4, F5, F7–F10,
-  C-6, S6, S8, S10–S12, GL-9, S-9, S-10 per their streams' evidence.
+  job); the original "refund restock not linked" defect was fixed in IPR. Ticked in IIP R1 (2026-11-30, fixes verified
+  on `phase/IIP-int`, evidence under `docs/audits/iip-evidence/`): X-6 (`J1.md`), F4 / N1 and F10 / N2 (`J2.md`),
+  X-4 / N3, C-4, S6, S8, S10, S12 (`J3.md`), X-7, F7, F9 / N8, C-6, GL-9 (`J4.md`); the R1 review fixes to X-6, S6,
+  F7 and GL-9 are in `R1-review-fixes.md`. Still candidates: X-9, X-10, X-11, F5, F8, S11, S13, S-9, S-10.
 - A new feature needs a definition in `InventoryFeatureUsageService` (bounded count over indexed columns) and a row in
   the features table. `InventoryIntegrityP0IT.staticMaps` fails when a P2 names a feature that does not exist.
