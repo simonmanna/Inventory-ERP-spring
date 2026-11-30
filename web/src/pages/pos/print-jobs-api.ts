@@ -23,6 +23,8 @@ export interface PrintJobFE {
   copyNumber: number | null;
   createdAt: string;
   payload?: string;
+  /** Health only: queued for a printer that was removed or disabled, or whose relay device was revoked. */
+  undeliverable?: boolean;
 }
 
 export interface PrinterFE {
