@@ -43,8 +43,9 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 6. **Ready.** The KDS bumps the soup to ready, and T1 shows "Ready: T101 …" within about 1 s.
 7. **Two waiters.** T1 and T2 both add an item to T101 at the same moment. One saves; the other is told the order changed
    and reloads, then re-adds its item. Nothing is silently dropped, duplicated, or mixed between the two saves.
-8. **Split.** Split T101 equally three ways. Settle one third by card from the till and two thirds by cash. Change is
-   shown correctly.
+8. **Split.** Split T101 equally three ways. Every bill is in whole currency units and the bills add up to the tab
+   (e.g. 35,000 → 11,667 / 11,667 / 11,666). Settle one third by card from the till and two thirds by cash. Change is
+   shown correctly, in whole units.
 9. **Double settle.** On a new table, press Pay on T1 and on the till together, with different keys. Exactly one payment
    and one invoice are recorded; the other side is refused.
 10. **Hold / recall.** Take a walk-in takeaway order, Hold it, serve another customer, then recall and settle the held

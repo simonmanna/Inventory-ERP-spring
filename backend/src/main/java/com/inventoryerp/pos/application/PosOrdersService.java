@@ -806,7 +806,7 @@ public class PosOrdersService {
                 k.put("course", item.get("course"));
                 kdsItems.add(k);
             }
-            List<String> ticketIds = kds.createTicketsForSale(null, orderId, (String) order.get("orderNumber"),
+            List<String> ticketIds = kds.createTicketsForSale(null, orderId, ticketLabel(order),
                     order.get("orderType") == null ? null : order.get("orderType").toString(), null, kdsItems, true);
             for (Object[] d : deltas) {
                 @SuppressWarnings("unchecked")
@@ -1392,4 +1392,20 @@ public class PosOrdersService {
         return (String) db.insert(com.inventoryerp.core.domain.Partner.class, Obj.of("organizationId", orgId,
                 "code", "WALKIN", "name", "Walk-in Customer", "isCustomer", true, "isCompany", false)).get("id");
     }
+
+    /**
+     * POS W8 (owner decision 2026-11-30): a table order's kitchen tickets read "T101 · ORD-…", so the waiter's "Ready"
+     * badge and the KDS name the table; other orders keep the order number (Nest: the order number only).
+     */
+    private String ticketLabel(Map<String, Object> order) {
+        String number = (String) order.get("orderNumber");
+        Object tableId = order.get("tableId");
+        if (tableId == null) {
+            return number;
+        }
+        String name = jdbc.sql("SELECT name FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(tableId, org()).query(String.class).optional().orElse(null);
+        return name == null || name.isBlank() ? number : name + " · " + number;
+    }
+
 }
