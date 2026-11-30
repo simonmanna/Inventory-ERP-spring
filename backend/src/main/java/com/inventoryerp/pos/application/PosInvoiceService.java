@@ -33,6 +33,7 @@ import com.inventoryerp.invoicing.domain.ReceiptItem;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.JsNumbers;
+import com.inventoryerp.shared.web.EntityJson;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.common.Savepoints;
@@ -237,56 +238,12 @@ public class PosInvoiceService {
         return settings.resolveString("inventory.stockPostingTiming", SettingContext.EMPTY);
     }
 
-    /**
-     * Phase I2 (audit U-4): base units per 1 {@code uomId} of the product, frozen at checkout so a retried posting
-     * issues what was sold even after a unit change; null (resolve at posting, as before) when no unit or no conversion.
-     */
-    private String frozenFactor(Object productId, Object uomId) {
-        if (productId == null || uomId == null) {
-            return null;
-        }
-        BigDecimal f = uom.tryFactorToBase((String) productId, (String) uomId);
-        return f == null ? null : f.stripTrailingZeros().toPlainString();
-    }
+    private PosStockSnapshot stockSnapshot;
 
-    /**
-     * Phase I2 (audit U-4): the paid modifiers' and accompaniments' stock components of an order item, with their
-     * quantity, unit and frozen factor, so posting does not re-read a configuration edited after the sale.
-     */
-    private List<Map<String, Object>> extrasSnapshot(Map<String, Object> item, String orgId) {
-        List<Map<String, Object>> extras = new ArrayList<>();
-        for (Object o : PosSql.list(item.get("modifiers"))) {
-            String modifierId = (String) PosSql.map(o).get("modifierId");
-            if (modifierId == null) {
-                continue;
-            }
-            Map<String, Object> mod = SqlRows.one(jdbc.sql("SELECT \"inventoryItemId\", \"consumptionQty\","
-                    + " \"consumptionUomId\" FROM \"Modifier\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
-                    .params(modifierId, orgId));
-            if (mod != null && mod.get("inventoryItemId") != null) {
-                extras.add(extra(modifierId, "modifier", mod));
-            }
-        }
-        List<String> accIds = PosSql.strings(item.get("accompanimentOptionIds"));
-        if (!accIds.isEmpty()) {
-            List<Object> params = new ArrayList<>(accIds);
-            params.add(orgId);
-            for (Map<String, Object> opt : SqlRows.list(jdbc.sql("SELECT id, \"inventoryItemId\", \"consumptionQty\","
-                    + " \"consumptionUomId\" FROM \"AccompanimentOption\" WHERE id IN (" + PosSql.marks(accIds.size())
-                    + ") AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(params))) {
-                if (opt.get("inventoryItemId") != null) {
-                    extras.add(extra((String) opt.get("id"), "accompaniment", opt));
-                }
-            }
-        }
-        return extras;
-    }
-
-    private Map<String, Object> extra(String componentId, String componentType, Map<String, Object> row) {
-        return Obj.of("componentId", componentId, "componentType", componentType, "productId", row.get("inventoryItemId"),
-                "quantity", row.get("consumptionQty") == null ? null : PosSql.js(row.get("consumptionQty")),
-                "uomId", row.get("consumptionUomId"),
-                "uomFactor", frozenFactor(row.get("inventoryItemId"), row.get("consumptionUomId")));
+    /** IIP P2-2: the per-line stock snapshot, shared with kitchen waste (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setStockSnapshot(PosStockSnapshot stockSnapshot) {
+        this.stockSnapshot = stockSnapshot;
     }
 
     /**
@@ -306,46 +263,8 @@ public class PosInvoiceService {
         }
         Map<String, Object> recipeSnapshot = new LinkedHashMap<>();
         for (Map<String, Object> item : itemsWithModifiers(orderId)) {
-            if (item.get("menuItemId") != null) {
-                Boolean tracked = jdbc.sql("SELECT \"isInventoryTracked\" FROM \"MenuItem\" WHERE id = ? AND \"organizationId\" = ?"
-                        + " AND \"deletedAt\" IS NULL").params(item.get("menuItemId"), orgId).query(Boolean.class)
-                        .optional().orElse(null);
-                List<Map<String, Object>> ingredients = new ArrayList<>();
-                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM \"MenuProduct\""
-                        + " WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(item.get("menuItemId"), orgId))) {
-                    ingredients.add(Obj.of("productId", ing.get("productId"), "quantity", PosSql.js(ing.get("quantity")),
-                            "uomId", ing.get("uomId"), "uomFactor", frozenFactor(ing.get("productId"), ing.get("uomId"))));
-                }
-                Object multiplier = item.get("variantId") == null ? null : jdbc.sql("SELECT \"qtyMultiplier\" FROM"
-                                + " \"MenuItemVariant\" WHERE id = ? AND \"menuItemId\" = ? AND \"organizationId\" = ?"
-                                + " AND \"deletedAt\" IS NULL")
-                        .params(item.get("variantId"), item.get("menuItemId"), orgId).query(PosSql.SCALAR).optional().orElse(null);
-                recipeSnapshot.put((String) item.get("id"), Obj.of("kind", "menu", "tracked", Boolean.TRUE.equals(tracked),
-                        "multiplier", multiplier == null ? 1 : PosSql.js(multiplier), "ingredients", ingredients));
-            } else if (item.get("comboId") != null) {
-                List<Map<String, Object>> components = new ArrayList<>();
-                boolean active = jdbc.sql("SELECT count(*) FROM \"Combo\" WHERE id = ? AND \"organizationId\" = ? AND \"isActive\" = true")
-                        .params(item.get("comboId"), orgId).query(Long.class).single() > 0;
-                if (active) {
-                    for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT ci.id, ci.\"productId\", ci.quantity,"
-                            + " p.\"trackInventory\", p.\"productType\"::text AS \"productType\", p.\"salesUomId\" FROM \"ComboItem\" ci"
-                            + " LEFT JOIN \"Product\" p ON p.id = ci.\"productId\" WHERE ci.\"comboId\" = ?")
-                            .param(item.get("comboId")))) {
-                        components.add(Obj.of("id", c.get("id"), "productId", c.get("productId"),
-                                "quantity", PosSql.js(c.get("quantity")), "trackInventory", Boolean.TRUE.equals(c.get("trackInventory")),
-                                "productType", c.get("productType"), "uomId", c.get("salesUomId"),
-                                "uomFactor", frozenFactor(c.get("productId"), c.get("salesUomId"))));
-                    }
-                }
-                recipeSnapshot.put((String) item.get("id"), Obj.of("kind", "combo", "components", components));
-            }
-            List<Map<String, Object>> extras = extrasSnapshot(item, orgId);
-            if (!extras.isEmpty()) {
-                Map<String, Object> entry = new LinkedHashMap<>(PosSql.map(recipeSnapshot.get((String) item.get("id"))));
-                if (entry.isEmpty()) {
-                    entry.put("kind", "extras");
-                }
-                entry.put("extras", extras);
+            Map<String, Object> entry = stockSnapshot.entry(item, orgId);
+            if (entry != null) {
                 recipeSnapshot.put((String) item.get("id"), entry);
             }
         }
@@ -486,7 +405,8 @@ public class PosInvoiceService {
         String timing = stockPostingTiming();
         String atpMode = settings.resolveString("inventory.atpMode", SettingContext.EMPTY);
         if (atpMode != null && !"post_commit".equals(atpMode)) {
-            atpCheck(items, atpMode);
+            atpCheck(items, atpMode, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
+                    : (String) dto.get("cashSessionId"), orderId);
         }
         if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
             assertVariantsChosen(items, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
@@ -690,9 +610,14 @@ public class PosInvoiceService {
         return invoice;
     }
 
-    private void atpCheck(List<Map<String, Object>> items, String atpMode) {
+    /**
+     * IIP P2-1: availability at the till's location (the session's register location, else its register's), where the
+     * sale issues — not the default warehouse. Under an offline replay a strict shortfall is accepted and flagged
+     * ({@code offline_atp_shortfall}), never refused: the sale was already paid on the device (owner decision 3).
+     */
+    private void atpCheck(List<Map<String, Object>> items, String atpMode, String cashSessionId, String orderId) {
         String orgId = org();
-        String warehouse = locations.resolve(orgId, null);
+        String warehouse = locations.resolve(orgId, sessionLocation(cashSessionId));
         if (warehouse == null) {
             return;
         }
@@ -718,7 +643,7 @@ public class PosInvoiceService {
                         continue;
                     }
                     atp((String) c.get("productId"), null, warehouse, base, "Low stock for \"" + it.get("description")
-                            + "\": need " + JsNumbers.dec(base) + " of component, %s available", atpMode);
+                            + "\": need " + JsNumbers.dec(base) + " of component, %s available", atpMode, orderId);
                 }
             } else if (it.get("menuItemId") != null) {
                 for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
@@ -730,7 +655,7 @@ public class PosInvoiceService {
                         continue;
                     }
                     atp((String) ing.get("productId"), null, warehouse, base, "Low stock for \"" + it.get("description")
-                            + "\": need " + JsNumbers.dec(base) + " of ingredient, %s available", atpMode);
+                            + "\": need " + JsNumbers.dec(base) + " of ingredient, %s available", atpMode, orderId);
                 }
             } else if (it.get("productId") != null) {
                 String productId = (String) it.get("productId");
@@ -739,7 +664,7 @@ public class PosInvoiceService {
                     continue;
                 }
                 atp(productId, (String) it.get("variantId"), warehouse, base, "Low stock for \"" + it.get("description")
-                        + "\": need " + JsFormat.str(base.doubleValue()) + ", %s available", atpMode);
+                        + "\": need " + JsFormat.str(base.doubleValue()) + ", %s available", atpMode, orderId);
             }
         }
     }
@@ -750,16 +675,36 @@ public class PosInvoiceService {
      * sale-unit quantity with the parent product's base-unit stock.
      */
     private void atp(String productId, String variantId, String warehouse, BigDecimal q, String template,
-            String atpMode) {
+            String atpMode, String orderId) {
         Map<String, Object> atp = reservations.availableToPromise(productId, warehouse, variantId);
         BigDecimal available = dec(atp.get("available"));
         if (q.compareTo(available) > 0) {
             String msg = String.format(template, PosSql.jsString(atp.get("available")));
+            if ("strict".equals(atpMode) && com.inventoryerp.kernel.common.OfflineReplay.active()) {
+                flagOfflineShortfall(orderId, productId, variantId, warehouse, q, available, msg);
+                return;
+            }
             if ("strict".equals(atpMode)) {
                 throw ApiException.badRequest(msg);
             }
             log.warn("[atp] {}", msg);
         }
+    }
+
+    /** IIP P2-1: an offline sale short under strict ATP, flagged on the offline discrepancy report. */
+    private void flagOfflineShortfall(String orderId, String productId, String variantId, String locationId,
+            BigDecimal needed, BigDecimal available, String msg) {
+        log.warn("[atp] offline replay accepted short: {}", msg);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("orderId", orderId);
+        payload.put("variantId", variantId);
+        payload.put("needed", JsNumbers.dec(needed));
+        payload.put("available", JsNumbers.dec(available));
+        jdbc.sql("INSERT INTO \"InventoryException\" (id, \"organizationId\", \"locationId\", \"productId\","
+                + " description, quantity, kind, reason, payload, status) VALUES (?, ?, ?, ?, ?, ?,"
+                + " 'offline_atp_shortfall', ?, ?::jsonb, 'open')").params(java.util.UUID.randomUUID().toString(), org(),
+                        locationId, productId, "Sold offline beyond available stock", needed.subtract(available),
+                        msg.length() > 1000 ? msg.substring(0, 1000) : msg, EntityJson.toJson(payload)).update();
     }
 
     private List<Map<String, Object>> itemsWithModifiers(String orderId) {
@@ -1186,6 +1131,23 @@ public class PosInvoiceService {
             overrides.verifyOperationApproval(overrideById, overridePin, "manual_refund");
             throw ApiException.badRequest("Choose the returned goods disposition");
         }
+        if ("restock".equals(stockDisposition)) {
+            // IIP X-6: a restock first posts the sale's pending stock (as the offline replay does,
+            // SyncPushService.drainSaleStockPostings): claimed, per-line keyed work, safe to repeat, run outside any
+            // caller transaction (each line commits on its own, as in the worker). A failure leaves the job pending and
+            // the refund refuses below.
+            TransactionTemplate outside = new TransactionTemplate(tx.getTransactionManager());
+            outside.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+            outside.executeWithoutResult(st -> {
+                for (String job : pendingStockPostingJobs(invoiceId)) {
+                    try {
+                        processStockPostingJob(job);
+                    } catch (RuntimeException e) {
+                        log.warn("stock posting {} before refund failed: {}", job, e.toString());
+                    }
+                }
+            });
+        }
         return refundAs(invoiceId, reason, overrideById, overridePin, stockDisposition, cashSessionId, linesIn);
     }
 
@@ -1406,7 +1368,8 @@ public class PosInvoiceService {
             if ("restock".equals(stockDisposition)) {
                 // T-1: an order-timed job may not carry the invoice yet; it is found by the order.
                 long jobs = jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE (\"invoiceId\" = ? OR (\"orderId\" = ?"
-                        + " AND \"invoiceId\" IS NULL)) AND \"organizationId\" = ? AND status <> 'done'").params(invoiceId,
+                        + " AND \"invoiceId\" IS NULL)) AND \"organizationId\" = ? AND status NOT IN ('done', 'abandoned')")
+                        .params(invoiceId,
                                 inv.get("orderId") == null ? "" : inv.get("orderId"), orgId).query(Long.class).single();
                 if (jobs > 0) {
                     throw ApiException.badRequest("Resolve pending stock posting before restocking this return");
@@ -1499,6 +1462,13 @@ public class PosInvoiceService {
     private void restockLine(Map<String, Object> inv, List<Map<String, Object>> invItems, Map<String, Object> src,
             BigDecimal quantity, String refundId) {
         if (restockLinked(inv, src, quantity, refundId)) {
+            return;
+        }
+        // IIP X-6: the sale's job was abandoned (a supervisor gave up on it): a line it never issued has nothing to
+        // bring back. Only linked issue rows (above) are restocked.
+        if (jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE \"organizationId\" = ? AND status = 'abandoned' AND"
+                + " (\"invoiceId\" = ? OR (\"orderId\" = ? AND \"invoiceId\" IS NULL))").params(org(), inv.get("id"),
+                        orderKey(inv)).query(Long.class).single() > 0) {
             return;
         }
         // A line issued before R4 (its issue rows carry no sourceLineId): the proportional restock it always had.
@@ -1811,7 +1781,7 @@ public class PosInvoiceService {
                 + " \"organizationId\" = ? AND status = 'done'").params(orderId, orgId).query(Long.class).single() > 0) {
             return;
         }
-        String warehouse = locations.resolve(orgId, null);
+        String warehouse = saleLocation(invoice); // IIP P2-1: at the till, where the sale issues
         if (warehouse == null) {
             return;
         }

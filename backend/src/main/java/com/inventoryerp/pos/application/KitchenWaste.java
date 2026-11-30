@@ -6,7 +6,9 @@ import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.common.Savepoints;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.common.Money;
+import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
+import org.springframework.http.HttpStatus;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +20,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -40,18 +41,27 @@ public class KitchenWaste {
      * {@code itemId:unitsGone} keys the waste, so each void or cancel is wasted once and a later one never reuses an
      * earlier key (the old {@code itemId:voidedQty} key repeated after a partial void and skipped real waste).
      */
-    public record Line(String orderItemId, double quantity, double unitsGone) {}
+    public record Line(String orderItemId, BigDecimal quantity, BigDecimal unitsGone) {
+
+        /** The waste key's {@code unitsGone} part, as the double-based key was written before (e.g. {@code 2}). */
+        String key() {
+            return orderItemId + ":" + JsFormat.str(unitsGone.doubleValue());
+        }
+    }
 
     private final JdbcClient jdbc;
     private final StockService stock;
     private final PosStockLocation locations;
+    private final PosStockSnapshot snapshots;
 
     private final TransactionTemplate lineTx;
 
-    public KitchenWaste(JdbcClient jdbc, StockService stock, PosStockLocation locations, PlatformTransactionManager txm) {
+    public KitchenWaste(JdbcClient jdbc, StockService stock, PosStockLocation locations, PosStockSnapshot snapshots,
+            PlatformTransactionManager txm) {
         this.jdbc = jdbc;
         this.stock = stock;
         this.locations = locations;
+        this.snapshots = snapshots;
         // Used only when no transaction is active; inside one, lines run under savepoints (runLine).
         this.lineTx = new TransactionTemplate(txm);
         this.lineTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -89,9 +99,8 @@ public class KitchenWaste {
         } catch (RuntimeException e) {
             log.error("[waste] kitchen waste for order {} failed as a whole: {}", orderId, e.toString());
             for (Line line : lines) {
-                if (line.quantity() > 0) {
-                    recordFailure(organizationId, orderId, null, null, null, null, BigDecimal.valueOf(line.quantity()),
-                            line.orderItemId() + ":" + JsFormat.str(line.unitsGone()),
+                if (line.quantity().signum() > 0) {
+                    recordFailure(organizationId, orderId, null, null, null, null, line.quantity(), line.key(),
                             retryPayload(orderId, line, reason, approvedById), e);
                 }
             }
@@ -103,9 +112,10 @@ public class KitchenWaste {
         Map<String, Object> m = new java.util.LinkedHashMap<>();
         m.put("orderId", orderId);
         m.put("orderItemId", line.orderItemId());
-        m.put("sourceId", line.orderItemId() + ":" + JsFormat.str(line.unitsGone()));
-        m.put("quantity", line.quantity());
-        m.put("unitsGone", line.unitsGone());
+        m.put("sourceId", line.key());
+        // Stored as before (JSON doubles), so rows written by earlier releases and new ones read back alike.
+        m.put("quantity", line.quantity().doubleValue());
+        m.put("unitsGone", line.unitsGone().doubleValue());
         m.put("reason", reason);
         m.put("approvedById", approvedById);
         return m;
@@ -113,12 +123,11 @@ public class KitchenWaste {
 
     private void recordLines(String organizationId, String orderId, List<Line> lines, String reason,
             String approvedById) {
-        Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"orderNumber\", \"cashSessionId\" FROM \"Order\""
-                + " WHERE id = ? AND \"organizationId\" = ?").params(orderId, organizationId));
+        Map<String, Object> order = orderRow(organizationId, orderId);
         String orderNumber = order == null ? orderId : (String) order.get("orderNumber");
         String location = location(organizationId, order);
         for (Line line : lines) {
-            if (!(line.quantity() > 0)) {
+            if (line.quantity().signum() <= 0) {
                 continue;
             }
             try {
@@ -133,17 +142,39 @@ public class KitchenWaste {
                         .params(line.orderItemId(), organizationId));
                 recordFailure(organizationId, orderNumber, location, item == null ? null : item.get("productId"),
                         item == null ? null : item.get("menuItemId"), item == null ? null : item.get("description"),
-                        BigDecimal.valueOf(line.quantity()), line.orderItemId() + ":" + JsFormat.str(line.unitsGone()),
-                        retryPayload(orderId, line, reason, approvedById), e);
+                        line.quantity(), line.key(), retryPayload(orderId, line, reason, approvedById), e);
             }
         }
     }
 
+    private Map<String, Object> orderRow(String organizationId, String orderId) {
+        return SqlRows.one(jdbc.sql("SELECT id, \"orderNumber\", \"cashSessionId\", \"branchId\" FROM \"Order\""
+                + " WHERE id = ? AND \"organizationId\" = ?").params(orderId, organizationId));
+    }
+
+    /**
+     * IIP P2-2: where the waste is issued, as the sale issues: the order's till (the session's register location, else
+     * its register's location — the old lookup ignored the register's). A tab without a session (a table split or an
+     * item transfer creates one) uses its branch's till location when the branch's registers name exactly one;
+     * otherwise the POS default location, as a session-less sale.
+     */
     private String location(String organizationId, Map<String, Object> order) {
-        String registerLocationId = order == null || order.get("cashSessionId") == null ? null
-                : jdbc.sql("SELECT \"registerLocationId\" FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ?")
-                        .params(order.get("cashSessionId"), organizationId).query(String.class).optional().orElse(null);
-        return locations.resolve(organizationId, registerLocationId);
+        String preferred = null;
+        if (order != null && order.get("cashSessionId") != null) {
+            Map<String, Object> s = SqlRows.one(jdbc.sql("SELECT cs.\"registerLocationId\", cr.\"locationId\" FROM"
+                    + " \"CashSession\" cs LEFT JOIN \"CashRegister\" cr ON cr.id = cs.\"cashRegisterId\" WHERE cs.id = ?"
+                    + " AND cs.\"organizationId\" = ?").params(order.get("cashSessionId"), organizationId));
+            if (s != null) {
+                preferred = s.get("registerLocationId") != null ? (String) s.get("registerLocationId")
+                        : (String) s.get("locationId");
+            }
+        } else if (order != null && order.get("branchId") != null) {
+            List<String> tills = jdbc.sql("SELECT DISTINCT \"locationId\" FROM \"CashRegister\" WHERE \"organizationId\" = ?"
+                    + " AND \"branchId\" = ? AND \"locationId\" IS NOT NULL AND \"isActive\" = true AND \"deletedAt\" IS NULL")
+                    .params(organizationId, order.get("branchId")).query(String.class).list();
+            preferred = tills.size() == 1 ? tills.getFirst() : null;
+        }
+        return locations.resolve(organizationId, preferred);
     }
 
     /**
@@ -153,21 +184,20 @@ public class KitchenWaste {
     private void wasteLine(String organizationId, String orderNumber, String location, Line line, String reason,
             String approvedById) {
         Map<String, Object> item = SqlRows.one(jdbc.sql("SELECT id, description, \"menuItemId\", \"productId\","
-                + " \"variantId\" FROM \"OrderItem\" WHERE id = ? AND \"organizationId\" = ?")
+                + " \"variantId\", \"comboId\", \"accompanimentOptionIds\" FROM \"OrderItem\" WHERE id = ?"
+                + " AND \"organizationId\" = ?")
                 .params(line.orderItemId(), organizationId));
         if (item == null) {
             return;
         }
-        String sourceId = item.get("id") + ":" + JsFormat.str(line.unitsGone());
+        String sourceId = line.key();
         long already = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ?"
                         + " AND \"referenceType\" = 'pos_kitchen_waste' AND \"referenceId\" = ?")
                 .params(organizationId, sourceId).query(Long.class).single();
         if (already > 0) {
             return;
         }
-        BigDecimal lineQty = BigDecimal.valueOf(line.quantity());
-        List<Object[]> components = components(organizationId, item.get("menuItemId"), item.get("productId"),
-                item.get("variantId"), lineQty);
+        List<Object[]> components = lineComponents(organizationId, item, line.quantity());
         if (components == null) {
             return;
         }
@@ -175,14 +205,15 @@ public class KitchenWaste {
         if (moves.isEmpty()) {
             return;
         }
-        String notes = item.get("description") + " ×" + JsFormat.str(line.quantity()) + " cancelled after kitchen: "
-                + reason;
+        String notes = item.get("description") + " ×" + JsFormat.str(line.quantity().doubleValue())
+                + " cancelled after kitchen: " + reason;
         // Post-parity (ADR-S072): one line's components post together (a recipe is all or nothing).
         runLine(() -> {
-            for (Object[] c : moves) {
+            for (Object[] c : StockMove.inLockOrder(moves, m -> (String) m[0], m -> (String) m[4])) {
                 StockMove mv = StockMove.of((String) c[0], location, (BigDecimal) c[1]);
                 mv.uomId = (String) c[2];
-                mv.variantId = (String) c[3];
+                mv.uomFactor = c[2] == null ? null : (BigDecimal) c[3];
+                mv.variantId = (String) c[4];
                 mv.moveType = "waste";
                 mv.sourceType = "pos_kitchen_waste";
                 mv.sourceId = sourceId;
@@ -205,10 +236,9 @@ public class KitchenWaste {
             return null;
         }
         String orderId = payload.path("orderId").asString(null);
-        Line line = new Line(payload.get("orderItemId").asString(), payload.path("quantity").asDouble(),
-                payload.get("unitsGone").asDouble());
-        Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"orderNumber\", \"cashSessionId\" FROM \"Order\""
-                + " WHERE id = ? AND \"organizationId\" = ?").params(orderId, organizationId));
+        Line line = new Line(payload.get("orderItemId").asString(), decimal(payload.path("quantity")),
+                decimal(payload.get("unitsGone")));
+        Map<String, Object> order = orderRow(organizationId, orderId);
         String orderNumber = order == null ? orderId : (String) order.get("orderNumber");
         String location = location(organizationId, order);
         String error = null;
@@ -225,6 +255,55 @@ public class KitchenWaste {
         out.put("ok", error == null);
         out.put("reason", error);
         return out;
+    }
+
+    private static BigDecimal decimal(JsonNode n) {
+        return n == null || n.isMissingNode() || n.isNull() ? BigDecimal.ZERO : new BigDecimal(n.asString());
+    }
+
+    /**
+     * IIP P2-2: the moves of a wasted order line, {@code {productId, quantity, uomId, uomFactor, variantId}}: the line's
+     * entry of the sale's stock snapshot (the job's frozen one when the sale already has a job, else built now, as the
+     * job would) — recipe, combo components and paid modifier / accompaniment components — or, for a plain tracked
+     * product line, the product in its sales unit with its variant, plus its extras. {@code null} when the line moves
+     * no stock.
+     */
+    private List<Object[]> lineComponents(String organizationId, Map<String, Object> item, BigDecimal lineQty) {
+        Map<String, Object> entry = jobSnapshot(organizationId, item);
+        if (entry == null) {
+            List<Map<String, Object>> withMods = new ArrayList<>(List.of(new java.util.LinkedHashMap<>(item)));
+            PosModifiers.attach(jdbc, withMods, com.inventoryerp.pos.domain.OrderItemModifier.class, "OrderItemModifier",
+                    "orderItemId");
+            entry = snapshots.entry(withMods.getFirst(), organizationId);
+        }
+        List<Object[]> out = new ArrayList<>();
+        if (item.get("menuItemId") == null && item.get("comboId") == null && item.get("productId") != null) {
+            Map<String, Object> product = SqlRows.one(jdbc.sql("SELECT \"trackInventory\", \"salesUomId\" FROM \"Product\""
+                    + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
+                    .params(item.get("productId"), organizationId));
+            if (product != null && Boolean.TRUE.equals(product.get("trackInventory"))) {
+                // Post-parity (ADR-S072): the order line is in the product's sales unit and names its
+                // ProductVariant; Nest wasted the parent product in its base unit.
+                out.add(new Object[] {item.get("productId"), lineQty, product.get("salesUomId"), null,
+                        item.get("variantId")});
+            }
+        }
+        out.addAll(PosStockSnapshot.moves(entry, lineQty));
+        return out.isEmpty() && entry == null && item.get("productId") == null ? null : out;
+    }
+
+    /** The line's entry in its sale's job snapshot, when the sale already has a job that froze one. */
+    private Map<String, Object> jobSnapshot(String organizationId, Map<String, Object> item) {
+        Object orderId = jdbc.sql("SELECT \"orderId\" FROM \"OrderItem\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(item.get("id"), organizationId).query(String.class).optional().orElse(null);
+        if (orderId == null) {
+            return null;
+        }
+        String raw = jdbc.sql("SELECT \"recipeSnapshot\"::text FROM \"StockPostingJob\" WHERE \"organizationId\" = ?"
+                + " AND \"orderId\" = ? AND \"recipeSnapshot\" IS NOT NULL ORDER BY \"createdAt\" LIMIT 1")
+                .params(organizationId, orderId).query(String.class).optional().orElse(null);
+        Object entry = raw == null ? null : PosSql.map(PosSql.java(EntityJson.tree(raw))).get((String) item.get("id"));
+        return entry instanceof Map<?, ?> ? PosSql.map(entry) : null;
     }
 
     private static JsonNode payloadOf(Object raw) {
@@ -361,24 +440,12 @@ public class KitchenWaste {
         try {
             runLine(write);
         } catch (RuntimeException re) {
-            if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-                log.error("[waste] failed to record the kitchen-waste exception for {}: {}", orderNumber, re.toString());
-                return;
-            }
-            // Last resort: the row could not be written inside the void; write it in its own transaction once the void
-            // commits, so the missing waste still shows on the Posting Monitor.
-            log.error("[waste] kitchen-waste exception for {} deferred to after commit: {}", orderNumber, re.toString());
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    try {
-                        lineTx.executeWithoutResult(st -> write.run());
-                    } catch (RuntimeException again) {
-                        log.error("[waste] kitchen-waste exception for {} NOT recorded: {}", orderNumber,
-                                again.toString());
-                    }
-                }
-            });
+            // IIP X-10: neither the waste nor its exception row could be written. Never only log it (the old after-commit
+            // fallback could fail the same way and lose the waste silently): refuse, so the void or cancel rolls back
+            // whole and can be retried, or the device op fails and is replayed.
+            log.error("[waste] kitchen-waste exception for {} could not be recorded: {}", orderNumber, re.toString());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Kitchen waste could not be recorded — try again in a moment");
         }
     }
 

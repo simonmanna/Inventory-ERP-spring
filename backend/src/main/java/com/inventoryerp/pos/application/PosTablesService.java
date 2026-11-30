@@ -555,8 +555,8 @@ public class PosTablesService {
             if ("out_of_service".equals(source.get("status")) || "out_of_service".equals(target.get("status"))) {
                 throw ApiException.conflict("Cannot merge an out-of-service table");
             }
-            List<Map<String, Object>> involved = SqlRows.list(jdbc.sql("SELECT o.status::text AS status, o.\"branchId\","
-                    + " o.\"invoiceId\" FROM \"PosTableOrder\" l LEFT JOIN \"Order\" o ON o.id = l.\"orderId\""
+            List<Map<String, Object>> involved = SqlRows.list(jdbc.sql("SELECT o.id, o.status::text AS status,"
+                    + " o.\"branchId\", o.\"invoiceId\" FROM \"PosTableOrder\" l LEFT JOIN \"Order\" o ON o.id = l.\"orderId\""
                     + " WHERE l.\"tableId\" IN (?, ?) AND l.\"closedAt\" IS NULL AND l.\"organizationId\" = ?")
                     .params(sourceId, targetId, orgId));
             for (Map<String, Object> o : involved) {
@@ -565,6 +565,8 @@ public class PosTablesService {
                     throw ApiException.conflict("Cannot merge settled tables");
                 }
             }
+            // IIP P1-A: a tab with split bills is frozen on either side of a merge.
+            involved.forEach(o -> orders.assertNoSplitInProgress((String) o.get("id")));
             LinkedHashSet<Object> branches = new LinkedHashSet<>();
             involved.forEach(o -> {
                 if (o.get("branchId") != null) {
@@ -679,6 +681,7 @@ public class PosTablesService {
             if (ids.isEmpty()) {
                 throw ApiException.badRequest("No open orders on the source table");
             }
+            ids.forEach(id -> orders.assertNoSplitInProgress((String) id)); // IIP P1-A
             for (Map<String, Object> l : links) {
                 db.update(PosTableOrder.class, Obj.of("tableId", targetId), "id = ?", l.get("id"));
                 if (l.get("orderId") != null) {
@@ -757,6 +760,13 @@ public class PosTablesService {
                     : db.first(Order.class, "id = ?", sourceLink.get("orderId"));
             if (sourceOrder == null || sourceOrder.get("invoiceId") != null || !TableStatus.isHeld(sourceOrder.get("status"))) {
                 throw ApiException.badRequest("No open order on the source table");
+            }
+            // IIP P1-A: neither tab may have split bills (the target's lines are rebuilt too).
+            orders.assertNoSplitInProgress((String) sourceOrder.get("id"));
+            Map<String, Object> targetTab = SqlRows.one(jdbc.sql("SELECT \"orderId\" FROM \"PosTableOrder\" WHERE"
+                    + " \"tableId\" = ? AND \"closedAt\" IS NULL AND \"organizationId\" = ? LIMIT 1").params(targetId, orgId));
+            if (targetTab != null) {
+                orders.assertNoSplitInProgress((String) targetTab.get("orderId"));
             }
             Map<String, Double> byLine = new LinkedHashMap<>();
             for (Map<String, Object> it : items) {
@@ -861,6 +871,7 @@ public class PosTablesService {
             if (sourceOrder.get("invoiceId") != null || !TableStatus.isHeld(sourceOrder.get("status"))) {
                 throw ApiException.badRequest("Only an open (un-billed) bill can be split — a billed sale cannot be re-split");
             }
+            orders.assertNoSplitInProgress(sourceOrderId); // IIP P1-A
             List<Map<String, Object>> srcItems = liveItems(sourceOrderId);
             Map<String, Double> used = new LinkedHashMap<>();
             for (Map<String, Object> split : splits) {

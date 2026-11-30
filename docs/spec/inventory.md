@@ -926,6 +926,7 @@ Organisation-level checks are skipped under a location filter.
 | `delivery_return_overlap` | F3: fleet put-back + linked returns > quantity the trips issued, per delivery group and product |
 | `quality_hold_unquarantined` | quality lot on hold still in a non-quarantine location |
 | `period_shifted` | informational: movements whose journal falls in another fiscal period than the movement (org time zone) |
+| `pos_invoice_unposted` | IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue row (organisation level; skipped under `manual` timing) |
 | `feature_risk` | P2 findings promoted by feature use (organisation level), see [feature-risk map](inventory-feature-risk-map.md) |
 
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in
