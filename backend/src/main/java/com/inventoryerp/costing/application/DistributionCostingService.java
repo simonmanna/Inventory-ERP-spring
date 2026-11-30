@@ -358,8 +358,8 @@ public class DistributionCostingService {
         Map<String, Object> out = SqlRows.one(jdbc.sql("SELECT id, \"totalValue\" FROM \"InventoryLedger\" WHERE"
                 + " \"organizationId\" = ? AND \"referenceType\" = ? AND \"referenceId\" = ? AND type::text ="
                 + " 'transfer_in' LIMIT 1").params(org(), TRANSFER_SOURCE, id));
-        BigDecimal value = out == null ? BigDecimal.ZERO : SqlRows.dec(out, "totalValue").setScale(2,
-                RoundingMode.HALF_UP);
+        // IIP OI-1: exact (the journal follows the ledger, per product and location)
+        BigDecimal value = out == null ? BigDecimal.ZERO : SqlRows.dec(out, "totalValue");
         String text = "Branch transfer " + number;
         List<Line> lines = new ArrayList<>();
         if (value.signum() > 0) {

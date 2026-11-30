@@ -170,7 +170,14 @@ public class RentalPostingService {
         if (unit != null) {
             m.variantId = (String) unit.get("variantId");
             if (unit.get("inventorySerialId") != null) {
-                m.prefer(null, List.of((String) unit.get("inventorySerialId")));
+                // IIP X-7: the unit's own serial moves (pinned): a unit whose serial is not at the source location is
+                // refused instead of moving another unit's serial.
+                String serial = db.jdbc().sql("SELECT \"serialNumber\" FROM \"InventorySerial\" WHERE id = ? AND"
+                        + " \"organizationId\" = ?").params(unit.get("inventorySerialId"), RentalRows.org())
+                        .query(String.class).optional().orElse(null);
+                if (serial != null) {
+                    m.serials(List.of(serial));
+                }
             }
         }
         stock.transfer(m);

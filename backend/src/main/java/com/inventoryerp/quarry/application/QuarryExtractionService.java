@@ -390,8 +390,11 @@ public class QuarryExtractionService {
         }
         String note = "Reversal of extraction " + log.get("code") + ": " + reason.trim();
         if (log.get("stockLedgerCode") != null) {
+            // IIP OI-3 / M-10: only stone still on hand in the stockpile (not reserved) goes back out, whatever
+            // inventory.allowNegativeStock says — as a goods-receipt reversal (H9a).
             stockReversal.reverseLedgerSource(new LedgerSource(STOCK_SOURCE, id, STOCK_REVERSAL_SOURCE, id,
-                    List.of(STOCK_SOURCE), note, null));
+                    List.of(STOCK_SOURCE), note, null, "Extraction " + log.get("code") + " cannot be reversed",
+                    "Adjust the stockpile with a survey or stock adjustment instead."));
         }
         String reversalId = postings.reverse((String) log.get("journalEntryId"), note);
         String org = QuarryDb.org();

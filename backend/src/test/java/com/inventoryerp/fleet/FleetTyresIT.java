@@ -183,6 +183,27 @@ class FleetTyresIT extends FleetSafetyTestSupport {
     }
 
     @Test
+    @DisplayName("IIP OI-1: tyres at an odd AVCO cost post the exact issued value (per-product GL follows the ledger)")
+    void oddCostTyreIssuesTieOut() {
+        String productId = ok(201, "POST", "/products", Map.of("code", "TYR-ODD-" + sfx, "name", "Odd tyre " + sfx,
+                "productType", "stockable", "salesPrice", 2000, "costPrice", 1000)).get("id").asString();
+        TenantContext.run(TenantStore.user(demoOrg, adminId), () -> stock.receive(StockMove.of(productId, location,
+                new BigDecimal("6")).unitCost(new BigDecimal("1234.567891")).source("fleet_tyre_it", sfx)));
+        BigDecimal before = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, productId);
+        for (int i = 0; i < 6; i++) {
+            String vehicleId = vehicle(Map.of("homeLocationId", location)).get("id").asString();
+            String tyreId = tyre(Map.of("productId", productId)).get("id").asString();
+            Res fit = money("POST", "/fleet/tyres/" + tyreId + "/fit", Map.of("vehicleId", vehicleId, "position",
+                    "A1L"));
+            assertThat(fit.status()).as(fit.raw().body()).isEqualTo(200);
+        }
+        assertThat(onHand(productId)).isEqualByComparingTo("0");
+        BigDecimal after = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, productId);
+        assertThat(after.subtract(before)).as("per-product ledger − GL moved by the tyre issues").isEqualByComparingTo(
+                "0");
+    }
+
+    @Test
     @DisplayName("stocked tyre: first fitment issues 1 unit once (replay, refit), GL balanced on the cost centre")
     void stockIssueOnce() {
         String cc = costCenter();

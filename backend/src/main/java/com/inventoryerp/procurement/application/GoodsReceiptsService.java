@@ -686,6 +686,15 @@ public class GoodsReceiptsService {
             // post cannot slip in between the check and the reversal.
             jdbc.sql("SELECT id FROM \"GoodsReceiptNote\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                     .params(id, orgId).query().listOfRows();
+            // IIP LK-2: the supplier lock before the receipt lines and the order, the order post and a bill post take
+            // (supplier → PO line → PO), so a reversal and a bill on the same order cannot deadlock.
+            if (billMatcher != null) {
+                String supplierFirst = grn.get("partnerId") != null ? (String) grn.get("partnerId")
+                        : poId == null ? null : jdbc.sql("SELECT \"partnerId\" FROM \"PurchaseOrder\" WHERE id = ? AND"
+                                + " \"organizationId\" = ?").params(poId, orgId).query(String.class).optional()
+                                .orElse(null);
+                billMatcher.lockSupplier(orgId, supplierFirst);
+            }
             long landedNow = jdbc.sql("SELECT count(*) FROM \"LandedCost\" WHERE \"organizationId\" = ? AND status IN"
                     + " ('posted', 'approved') AND (\"goodsReceiptId\" = ? OR id IN (SELECT \"landedCostId\" FROM"
                     + " \"LandedCostReceipt\" WHERE \"organizationId\" = ? AND \"goodsReceiptId\" = ?))")

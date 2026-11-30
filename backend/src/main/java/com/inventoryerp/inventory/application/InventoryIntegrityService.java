@@ -110,7 +110,13 @@ public class InventoryIntegrityService {
             Map.entry("production_order_cancel", 1), Map.entry("sales_invoice_cancel", 1), Map.entry("credit_note", 1),
             Map.entry("debit_note_reversal", 1), Map.entry("pos_order_cancel", 1),
             Map.entry("pos_order_void", 1), Map.entry("repair_part_return", 1), Map.entry("vendor_bill_cancel", -1),
-            Map.entry("credit_note_cancel", -1));
+            Map.entry("credit_note_cancel", -1),
+            // IIP OI-4: the posted-document reversals (StockReversalService.reverseLedgerSource links every row; a
+            // transfer reversal's transfer moves back are not restocks and are left out below).
+            Map.entry("goods_receipt_reversal", -1), Map.entry("stock_out_reversal", 1), Map.entry("waste_reversal", 1),
+            Map.entry("stock_adjustment_reversal", 0), Map.entry("stock_transfer_reversal", 0),
+            Map.entry("quarry_extraction_reversal", -1), Map.entry("crushing_survey_reversal", 0),
+            Map.entry("production_stage_reversal", 0), Map.entry("fleet_fuel_issue_reversal", 1));
 
     /** The checks on stock value (the ones that hold a period close when the monitor raises them). */
     public static final List<String> VALUE_CHECKS = List.of(VALUATION_VS_SUBLEDGER, VALUATION_VS_GL,
@@ -961,7 +967,9 @@ public class InventoryIntegrityService {
                    AND ((l."referenceType" IN (%s) AND l."quantityChange" > 0)
                      OR (l."referenceType" IN (%s) AND l."quantityChange" < 0)
                      OR l."referenceType" IN (%s)
-                     OR (l."referenceType" = 'fleet_work_order' AND l.type::text = 'return_in'))%s
+                     OR (l."referenceType" = 'fleet_work_order' AND l.type::text IN ('return_in', 'reversal_in')))
+                   AND NOT (l."referenceType" = 'stock_transfer_reversal'
+                            AND l.type::text IN ('transfer_in', 'transfer_out'))%s
                  GROUP BY 1, 2
                  ORDER BY count(*) DESC, 1, 2""".formatted(in, out, both, in, out, both, locL), params(loc, null));
         long rows = f.rows().stream().mapToLong(r -> ((Number) r.get("rows")).longValue()).sum();

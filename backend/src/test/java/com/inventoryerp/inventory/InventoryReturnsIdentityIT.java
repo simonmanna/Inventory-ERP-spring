@@ -148,6 +148,37 @@ class InventoryReturnsIdentityIT extends ApiTestSupport {
     // ------------------------------------------------------------------ P1-1 returns keep identity
 
     @Test
+    @DisplayName("IIP N8: a lot-tracked manual invoice never issues from another branch's warehouse")
+    void lotInvoiceStaysInItsBranch() {
+        String branchA = UUID.randomUUID().toString();
+        String branchB = UUID.randomUUID().toString();
+        for (String b : List.of(branchA, branchB)) {
+            jdbc.sql("INSERT INTO \"Branch\" (id, \"organizationId\", code, name, \"isActive\", \"updatedAt\") VALUES"
+                    + " (?, ?, ?, ?, true, now())").params(b, demoOrg, "N8-" + sfx(), "N8 branch " + sfx()).update();
+        }
+        String whA = UUID.randomUUID().toString();
+        String whB = UUID.randomUUID().toString();
+        for (String[] w : List.of(new String[] {whA, branchA}, new String[] {whB, branchB})) {
+            jdbc.sql("INSERT INTO \"InventoryLocation\" (id, \"organizationId\", code, name, type, \"branchId\","
+                    + " \"updatedAt\") VALUES (?, ?, ?, ?, 'warehouse', ?, now())").params(w[0], demoOrg, "N8W-" + sfx(),
+                            "N8 store " + sfx(), w[1]).update();
+        }
+        String p = product("N8 lot", true, false);
+        String lot = "N8-" + sfx();
+        inTx(() -> stock.receive(StockMove.of(p, whB, BigDecimal.valueOf(5)).unitCost(BigDecimal.TEN).batch(lot)
+                .expiry("2031-01-31T00:00:00.000Z")));
+        String inv = ok(200, "POST", "/invoices", Map.of("partnerId", customer, "issueDate", today, "lines",
+                List.of(Map.of("productId", p, "quantity", 2, "unitPrice", 100)))).get("id").asString();
+        jdbc.sql("UPDATE \"Document\" SET \"branchId\" = ? WHERE id = ?").params(branchA, inv).update();
+        Res posted = as("POST", "/invoices/" + inv + "/post", null);
+        assertThat(lotQty(p, lot)).as("branch B's lot untouched (post " + posted.status() + ": "
+                + posted.raw().body() + ")").isEqualByComparingTo("5");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND \"productId\" = ?"
+                + " AND \"locationId\" = ? AND \"quantityChange\" < 0").params(demoOrg, p, whB).query(Long.class)
+                .single()).isZero();
+    }
+
+    @Test
     @DisplayName("invoice cancel restores the same lots (no new lot) at their cost and location, linked to the issue")
     void invoiceCancelRestoresTheSameLots() {
         String[] p = lotProduct();

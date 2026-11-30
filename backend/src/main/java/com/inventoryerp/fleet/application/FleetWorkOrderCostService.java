@@ -327,10 +327,21 @@ public class FleetWorkOrderCostService {
                 if (SqlRows.dec(l, "returnedQuantity").signum() > 0) {
                     throw ApiException.badRequest("Part of this line was returned; reverse the returns first");
                 }
-                stock.receive(StockMove.of((String) l.get("productId"), (String) l.get("locationId"),
-                        SqlRows.dec(l, "quantity")).variant((String) l.get("variantId"))
-                        .unitCost(SqlRows.dec(l, "unitCost")).moveType("reversal_in").source(SOURCE, code)
-                        .reference(code).notes("Reversal of a part issued to work order " + code));
+                // IIP OI-2: the part comes back against its issue row (its lots, serial units and cost;
+                // reversesLedgerId), with no restock journal: the issue journal is reversed below.
+                String issueCode = (String) l.get("stockLedgerCode");
+                stockReturns.returnFromSource(
+                        new com.inventoryerp.inventory.application.StockReversalService.ReturnFromSource(
+                                issueCode != null
+                                        ? com.inventoryerp.inventory.application.StockReversalService.IssueSource
+                                                .ledgerCodes(List.of(issueCode))
+                                        : com.inventoryerp.inventory.application.StockReversalService.IssueSource
+                                                .of(SOURCE, code),
+                                List.of(com.inventoryerp.inventory.application.StockReversalService.ReturnLine.of(
+                                        (String) l.get("productId"), (String) l.get("variantId"),
+                                        SqlRows.dec(l, "quantity"))),
+                                SOURCE, code, code, "Reversal of a part issued to work order " + code, null,
+                                (String) l.get("locationId"), false, "reversal_in"));
             }
             case "part_return" -> {
                 Map<String, Object> part = line(workOrderId, (String) l.get("returnOfLineId"), true);

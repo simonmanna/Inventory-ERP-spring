@@ -96,6 +96,29 @@ class QualityLotsIT extends QualityTestSupport {
     }
 
     @Test
+    @DisplayName("IIP OI-1: a downgrade at odd costs posts the exact values (per-product GL follows the ledger)")
+    void oddCostDowngradeTieOut() {
+        String first = product("Odd cement", true);
+        String second = product("Odd cement second grade", true);
+        JsonNode spec = activeSpec(first, false);
+        plan("incoming", first, spec.get("id").asString(), Map.of("holdPolicy", "quarantine", "samplingMethod", "fixed",
+                "sampleSize", 1));
+        String batch = "ODD-" + sfx;
+        String grnId = grn(supplier, first, 7, new BigDecimal("1234.567891"), batch).get("id").asString();
+        drainOutbox();
+        String lotId = lotsOf("goods_receipt", grnId).get(0).get("id").asString();
+        BigDecimal firstBefore = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, first);
+        BigDecimal secondBefore = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, second);
+        Res down = money("POST", "/quality/inspection-lots/" + lotId + "/downgrade", Map.of("productId", second,
+                "unitCost", new BigDecimal("1000.123457"), "toLocationId", warehouse, "reason", "Moisture"));
+        assertThat(down.status()).as(down.raw().body()).isEqualTo(200);
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, first).subtract(firstBefore))
+                .as("first grade").isEqualByComparingTo("0");
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, second).subtract(secondBefore))
+                .as("second grade").isEqualByComparingTo("0");
+    }
+
+    @Test
     @DisplayName("GRN → incoming lot quarantines the received batch → fail → NCR → reject (idempotent) + downgrade")
     void incomingFailRejectDowngrade() {
         String cement = product("Cement 42.5N", true);

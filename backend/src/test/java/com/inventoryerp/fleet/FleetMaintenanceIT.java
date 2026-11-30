@@ -275,6 +275,44 @@ class FleetMaintenanceIT extends ApiTestSupport {
     // ------------------------------------------------------------------ parts
 
     @Test
+    @DisplayName("IIP OI-2: reversing a lot-tracked part line restocks against its issue rows (lots, cost, link)")
+    void partReversalIsLinked() {
+        String v = vehicle(7000);
+        String wo = workOrder(v, "corrective");
+        String part = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"trackInventory\","
+                        + " \"batchTracking\", \"costingMethod\", \"costPrice\", \"salesPrice\", \"updatedAt\")"
+                        + " VALUES (?, ?, ?, ?, 'stockable', true, true, 'FIFO'::\"CostingMethod\", 0, 0, now())")
+                .params(part, demoOrg, "LP-" + sfx + "-" + (++seq), "Lot filter " + sfx + "-" + seq).update();
+        TenantContext.run(TenantStore.user(demoOrg, adminId), () -> stock.receive(StockMove.of(part, store,
+                new BigDecimal("2")).unitCost(new BigDecimal("10.123457")).batch("OI2-A")));
+        TenantContext.run(TenantStore.user(demoOrg, adminId), () -> stock.receive(StockMove.of(part, store,
+                new BigDecimal("3")).unitCost(new BigDecimal("30.987654")).batch("OI2-B")));
+        BigDecimal drift = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, part);
+        JsonNode issued = line(money("/fleet/work-orders/" + wo + "/parts", Map.of("productId", part, "locationId",
+                store, "quantity", 3)), "part", 0);
+        String lineId = issued.get("id").asString();
+        money("/fleet/work-orders/" + wo + "/lines/" + lineId + "/reverse", Map.of("reason", "wrong part"));
+        assertThat(onHand(part)).isEqualByComparingTo("5");
+        Map<String, BigDecimal> lots = new LinkedHashMap<>();
+        jdbc.sql("SELECT \"batchNumber\", SUM(quantity) AS q FROM \"InventoryBatch\" WHERE \"productId\" = ? AND"
+                + " \"locationId\" = ? AND \"isActive\" = true GROUP BY 1").params(part, store).query().listOfRows()
+                .forEach(r -> lots.put((String) r.get("batchNumber"), (BigDecimal) r.get("q")));
+        assertThat(lots.get("OI2-A")).as("lots " + lots).isEqualByComparingTo("2");
+        assertThat(lots.get("OI2-B")).as("lots " + lots).isEqualByComparingTo("3");
+        List<Map<String, Object>> back = jdbc.sql("SELECT type::text AS type, \"reversesLedgerId\" FROM"
+                + " \"InventoryLedger\" WHERE \"productId\" = ? AND \"quantityChange\" > 0 AND \"referenceType\" ="
+                + " 'fleet_work_order'").param(part).query().listOfRows();
+        assertThat(back).as("restock rows").isNotEmpty();
+        assertThat(back).allSatisfy(r -> {
+            assertThat(r.get("type")).isEqualTo("reversal_in");
+            assertThat(r.get("reversesLedgerId")).as("linked to the issue row").isNotNull();
+        });
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, part))
+                .as("issue journal reversed, no restock journal").isEqualByComparingTo(drift);
+    }
+
+    @Test
     @DisplayName("parts: stock issue + balanced GL on the unit's cost centre, idempotent replay, returns, reversals")
     void partsIssueReturnReverse() {
         String v = vehicle(5000);

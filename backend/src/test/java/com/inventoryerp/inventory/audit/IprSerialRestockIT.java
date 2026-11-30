@@ -385,6 +385,39 @@ class IprSerialRestockIT extends InventoryAuditSupport {
         }
     }
 
+    @Test
+    @DisplayName("IIP OI-4: unlinked_restocks also watches the posted-document reversals (goods_receipt_reversal)")
+    void unlinkedDocumentReversalFails() {
+        AuditOrg o = newOrg();
+        String saved = org;
+        String savedToken = auditToken;
+        String savedUser = auditUserId;
+        String savedMain = main;
+        org = o.id();
+        auditToken = o.token();
+        auditUserId = o.userId();
+        main = o.main();
+        try {
+            String p = product(o, "UNL-GRN", Map.of("costPrice", 2));
+            asOrg(() -> stock.receive(StockMove.of(p, main, BigDecimal.valueOf(5)).unitCost(BigDecimal.TWO)
+                    .source("goods_receipt", "grn-1")));
+            asOrgRun(() -> reversals.reverseLedgerSource(new StockReversalService.LedgerSource("goods_receipt",
+                    "grn-1", "goods_receipt_reversal", "grn-1", List.of("goods_receipt"), "test reversal", null)));
+            JsonNode c = integrityCheck(integrityReport(), "unlinked_restocks");
+            assertThat(c.get("ok").asBoolean()).as(c.toString()).isTrue();
+            receive(p, main, 2, 2, null);
+            asOrg(() -> stock.issue(StockMove.of(p, main, BigDecimal.ONE).source("goods_receipt_reversal", "grn-2")));
+            c = integrityCheck(integrityReport(), "unlinked_restocks");
+            assertThat(c.get("ok").asBoolean()).as(c.toString()).isFalse();
+            assertThat(c.get("failures").asLong()).isEqualTo(1);
+        } finally {
+            org = saved;
+            auditToken = savedToken;
+            auditUserId = savedUser;
+            main = savedMain;
+        }
+    }
+
     // ------------------------------------------------------------------ GL-7 (stream F request)
 
     BigDecimal signedValue(String p, String loc) {

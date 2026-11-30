@@ -484,7 +484,7 @@ public class QuarryExplosiveService {
             m.responsibleById = user;
             m.approvedById = (String) i.get("decidedBy");
             Issued out = stock.issue(m);
-            BigDecimal value = out.totalValue().setScale(2, RoundingMode.HALF_UP);
+            BigDecimal value = out.totalValue(); // IIP OI-1: exact (the journal follows the ledger)
             byProduct.merge((String) l.get("productId"), value, BigDecimal::add);
             total = total.add(value);
             kg = kg.add(qty.multiply(netKg((String) l.get("explosiveId"))));
@@ -562,8 +562,8 @@ public class QuarryExplosiveService {
                                     (String) l.get("productId"), null, qty)),
                             STOCK_RETURN, id, (String) i.get("code"), "Unused explosives returned · " + i.get("code"),
                             null, (String) magazine.get("locationId"), false, "return_in"));
-            BigDecimal value = backRows.stream().map(r -> r.totalValue()).reduce(BigDecimal.ZERO, BigDecimal::add)
-                    .setScale(2, RoundingMode.HALF_UP);
+            // IIP OI-1: exact (the journal follows the ledger)
+            BigDecimal value = backRows.stream().map(r -> r.totalValue()).reduce(BigDecimal.ZERO, BigDecimal::add);
             String backCode = backRows.isEmpty() ? null : backRows.getFirst().ledgerCode();
             byProduct.merge((String) l.get("productId"), value, BigDecimal::add);
             total = total.add(value);
