@@ -618,8 +618,18 @@ No migration. Additive fields only; older clients ignore them.
    and replay (`SyncIT`, `SyncCrossBatchIT`), replay after the idempotency record is gone and concurrent same-opId
    (`SyncO0IT`), clock skew and revoked device / supervisor recovery (`SyncRevocationIT`), device integrity
    (`SyncDeviceIntegrityIT`). `PARTIAL_COMMIT` is covered at the ledger level (`SyncLedgerIT`: anchoring on the first
-   commit); there is no end-to-end IT because no stepped handler can be made to fail after its first commit without a
-   test-only fault hook — recorded as a gap. Branch isolation of relays and print jobs was proven in W2 (C3).
+   commit) and, since W8 (branch `phase/R-pos-w8-partial-save`), end to end by `SyncPartialCommitIT`: the test-only
+   hook `kernel/common/FaultPoints` (point `POS_CHECKOUT_AFTER_INVOICE`, armed per opId from test code only; disarmed it
+   is a no-op, arming needs JUnit on the classpath, and `ArchitectureTests` forbids production callers) makes an
+   offline `sale.checkout` fail after its invoice committed, before its payment. Proven through `POST /sync/push`: the
+   op is `PARTIAL_COMMIT` (not retryable), the ledger row stays `committed`, a re-push with the fault still armed or
+   disarmed answers `OPERATION_INCOMPLETE` and writes nothing (one order, one invoice, no payment), dead-letter retry
+   and revocation recovery refuse it, and the supervisor recovery — investigate, collect the payment once against the
+   existing invoice (`POST /pos/invoices/{id}/payments`, idempotent), resolve the dead letter — leaves exactly the
+   footprint of an uninterrupted sale of the same cart (one invoice, one payment, the same journal entries, all
+   balanced, one stock posting). Fix found by the IT: the reconciliation's `committedOps` check kept reporting such an
+   op forever after the supervisor closed its dead letter; it now skips ops whose dead letter is `resolved` or
+   `discarded`. Branch isolation of relays and print jobs was proven in W2 (C3).
 4. **Review of #112 (2026-11-30):** fixed with red→green tests (`SyncBranchRelayIT` devicePrefix, web
    `sw-coordination.test.ts`, `store.test.ts`, `provisional-prefix.test.ts`) — one tab's update reloaded a till in
    another tab mid-sale; pre-W5 tills never took the new worker; no `devicePrefix` behind a branch server; a pull could
