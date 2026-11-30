@@ -64,6 +64,17 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+### Credit notes on sales-order invoices cannot restock (IIP J2, 2026-11-30)
+
+Spring-only documents (sales-order invoices, ADR-S094); Nest invoices are unaffected. `POST /credit-notes/:id/post`
+with disposition `restock` (the default) is refused for a credit note against an invoice whose `sourceType` is
+`sales_order` when a line names a stock-tracked product: 400 "Goods sold on a sales order come back on a sales return:
+record the return on the sale, or post this credit note with disposition scrap if no goods come back". Such a restock
+wrote no `SalesInvoiceLink` and no return, so stock came back behind the order (returned and credited quantities,
+returnable quantity, revenue deferral). With `?disposition=scrap` it posts as a value credit (ADR-S094 §7.3: no stock
+move, `qtyCredited` unchanged). The sales module's own credits (return close, credit-undelivered, credit flow) post
+with disposition `none` and are unaffected. Test: `SalesReturnStockIT`.
+
 ### Receipt details on Register Payment (owner request, 2026-11-29)
 
 Improvement beyond Nest parity, web plus one DMS record type; no route, posting or payment rule changes.
