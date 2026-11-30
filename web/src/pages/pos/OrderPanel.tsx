@@ -95,7 +95,8 @@ interface Props {
   /** ADR-S098: lines carry a course (chip on the selected line). */
   courses?: boolean;
   /** ADR-S098: send one course (null = everything unsent) to the kitchen. */
-  onSendCourse?: (course: number | null) => void;
+  /** `course` null with `uncoursedOnly` = lines without a course only; null alone = everything unsent. */
+  onSendCourse?: (course: number | null, uncoursedOnly?: boolean) => void;
   /** Park current cart as a held order (retail; cafe walk-ins when the mode has hold/recall). */
   onHold?: () => void;
   /** Retail: open held-orders recall dialog. */
@@ -554,7 +555,7 @@ export const OrderPanel: React.FC<Props> = ({
           <span className="font-semibold text-slate-600">{tx('Kitchen:')}</span>
           {unsentCourses(lines).map((c) => (
             <button key={String(c)} type="button" className="rounded border px-2 py-1 font-semibold hover:bg-slate-100"
-              disabled={cannotTransact} onClick={() => onSendCourse(c)}>
+              disabled={cannotTransact} onClick={() => onSendCourse(c, c == null)}>
               {c == null ? tx('Send items') : tx('Send course {{n}}', { n: c })}
             </button>
           ))}

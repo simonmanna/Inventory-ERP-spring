@@ -1831,17 +1831,32 @@ const TerminalPage: React.FC = () => {
 
   /* ADR-S098 — courses: send one course (or everything still unsent) to the kitchen. The server sends that course's
    * KDS tickets and paper KOT only; later courses stay held until the waiter sends them. */
-  const onSendCourse = async (course: number | null) => {
+  /* #111 — re-read a walk-in order quietly (no "changed elsewhere" toast): lines, version and kitchen-sent quantities. */
+  const reloadWalkIn = async (orderId: string) => {
+    const view: any = (await api.get(`/pos/orders/${orderId}/resume`)).data;
+    const st = useCartStore.getState();
+    if (st.tableId || st.orderId !== orderId || !view?.id) return;
+    const serverLines = ((view.lines ?? []) as any[]).map(serverLineToCart);
+    st.load(serverLines, draftRestore(view));
+    st.setTabVersion(view.version);
+    st.setOrderId(view.id);
+    adoptServerLines(view.lines ?? [], serverLines);
+    orderSaveSig.current = orderSig(serverLines);
+  };
+
+  const onSendCourse = async (course: number | null, uncoursedOnly = false) => {
     try {
       await flushCurrentOrder({ requireServer: true });
       const open = tableId ? await resolveOpenOrder() : null;
       const id = open?.orderId ?? useCartStore.getState().orderId;
       if (!id) { toast.error(tx('Save the order before sending it to the kitchen')); return; }
-      const res: any = (await api.post(`/pos/orders/${id}/fire-kitchen`, course == null ? {} : { course })).data;
+      const body = course != null ? { course } : uncoursedOnly ? { uncoursedOnly: true } : {};
+      const res: any = (await api.post(`/pos/orders/${id}/fire-kitchen`, body)).data;
       if (!res?.count) toast.info(tx('Nothing new to send'));
       else toast.success(course == null ? tx('Sent to the kitchen') : tx('Course {{c}} sent to the kitchen', { c: course }));
       queryClient.invalidateQueries({ queryKey: ['pos-print-health'] });
       if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); }
+      else await reloadWalkIn(id);
     } catch (e: any) {
       toast.error(e?.response?.data?.message || e?.message || tx('Could not send to the kitchen'));
     }
@@ -1863,7 +1878,11 @@ const TerminalPage: React.FC = () => {
     setShowPayment(false);
     setIsTabSettle(false);
     queryClient.invalidateQueries({ queryKey: ['pos-sale-quote'] });
-    if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); }
+    if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); return; }
+    const orderId = useCartStore.getState().orderId;
+    if (orderId) {
+      try { await reloadWalkIn(orderId); } catch { toast.error(tx('Could not re-read this order. Your cart is preserved — try again.')); }
+    }
   };
 
   /**

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/i18n/tx', () => ({ tx: (s: string) => s }));
+import { posModeAllows } from '@/lib/features';
 import { isStaleOrderError, nextCourse, resolveCapabilities, terminalShell, unsentCourses } from '../capabilities';
 
 // ADR-S098 / C4: screens read capabilities; older APIs (no `capabilities`) fall back to the mode profile (C5).
@@ -39,5 +40,18 @@ describe('POS capabilities', () => {
     expect(isStaleOrderError({ response: { status: 409, data: { message: 'A request with this Idempotency-Key is still in progress' } } })).toBe(false);
     expect(isStaleOrderError({ response: { status: 400, data: { message: 'Insufficient tender' } } })).toBe(false);
     expect(isStaleOrderError(new Error('network'))).toBe(false);
+    // #111: a missing version is a client bug, not "the order moved" — show the real message.
+    expect(isStaleOrderError({ response: { status: 409, data: { message: 'An order version is required before replacing saved items' } } })).toBe(false);
+    expect(isStaleOrderError({ response: { status: 400, data: { message: 'An order version is required before clearing saved items' } } })).toBe(false);
+    expect(isStaleOrderError({ response: { status: 400, data: { message: 'Saved order changed; review the current order before billing' } } })).toBe(true);
+    expect(isStaleOrderError({ response: { status: 400, data: { message: 'The split price changed. Refresh the bill before paying' } } })).toBe(true);
+  });
+
+  // #111: Menu, Modifiers, Tables and Zones belong to every food-service mode, not only "cafe".
+  it('the sidebar keeps the menu and table pages in restaurant, takeaway and bar modes', () => {
+    for (const m of ['cafe', 'restaurant', 'takeaway', 'bar']) expect(posModeAllows(['cafe'], m)).toBe(true);
+    for (const m of ['retail', 'rental']) expect(posModeAllows(['cafe'], m)).toBe(false);
+    expect(posModeAllows(['retail'], 'retail')).toBe(true);
+    expect(posModeAllows(['cafe'], undefined)).toBe(true);
   });
 });

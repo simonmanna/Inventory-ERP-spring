@@ -86,5 +86,5 @@ export function isStaleOrderError(e: any): boolean {
   // Only the explicit "it moved" refusals: a bare 409 can also mean "the same payment is still in progress", and
   // reloading then would mint a new idempotency key — a second charge. Those keep the existing recovery path.
   return (status === 400 || status === 409)
-    && /saved order changed|price changed|refresh the quote|changed on another terminal|order version/i.test(msg);
+    && /saved order changed|price changed|refresh the quote|refresh the bill|changed on another terminal/i.test(msg);
 }
