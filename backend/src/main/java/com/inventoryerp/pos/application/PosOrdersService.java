@@ -802,6 +802,11 @@ public class PosOrdersService {
         if (paper.get("kotNumber") != null) {
             out.put("kotNumber", paper.get("kotNumber"));
         }
+        // ADR-S096 (review #109): the caller can tell a paper ticket that is queued or failed from one that printed.
+        if (paper.get("printStatus") != null) {
+            out.put("printStatus", paper.get("printStatus"));
+            out.put("printJobIds", paper.get("printJobIds"));
+        }
         return out;
     }
 
