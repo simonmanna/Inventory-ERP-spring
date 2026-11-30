@@ -76,6 +76,22 @@ public class PosSplitService {
         return new Object[] {o, items};
     }
 
+    /**
+     * W8: {@link #loadOpenTab} with the tab's Order row locked first. A settle bills the order under that lock and
+     * checks for split bills there, so a split must take it too: otherwise a split committed after the settle checked,
+     * and both went through (CI, {@code PosResilienceW6IT.splitRacesTabSettle}). Re-read after the lock, so a split
+     * that waited for a settle sees the billed order and refuses.
+     */
+    private Object[] loadOpenTabLocked(String tableId) {
+        Map<String, Object> link = SqlRows.one(jdbc.sql("SELECT \"orderId\" FROM \"PosTableOrder\" WHERE \"tableId\" = ?"
+                + " AND \"closedAt\" IS NULL AND \"organizationId\" = ? ORDER BY \"openedAt\" DESC LIMIT 1").params(tableId, org()));
+        if (link != null && link.get("orderId") != null) {
+            jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(link.get("orderId"), org()).query().listOfRows();
+        }
+        return loadOpenTab(tableId);
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> order(Object[] tab) {
         return (Map<String, Object>) tab[0];
@@ -88,7 +104,7 @@ public class PosSplitService {
 
     private List<Map<String, Object>> bills(String sourceOrderId) {
         List<Map<String, Object>> bills = db.list(SplitBill.class, "\"sourceOrderId\" = ? AND \"organizationId\" = ?"
-                + " AND status::text <> 'void' ORDER BY \"createdAt\" ASC", sourceOrderId, org());
+                + " AND status::text <> 'void' ORDER BY " + BILL_ORDER, sourceOrderId, org());
         for (Map<String, Object> b : bills) {
             b.put("items", db.list(SplitBillItem.class, "\"splitBillId\" = ? ORDER BY \"createdAt\", id", b.get("id")));
         }
@@ -127,7 +143,7 @@ public class PosSplitService {
         String orgId = org();
         int n = (int) Math.max(1, Math.min(20, Math.floor(count)));
         return withTableLock(tableId, () -> {
-            Object[] tab = loadOpenTab(tableId);
+            Object[] tab = loadOpenTabLocked(tableId);
             if (order(tab) == null) {
                 throw ApiException.badRequest("No open tab on this table to split");
             }
@@ -157,7 +173,7 @@ public class PosSplitService {
         String orgId = org();
         int n = (int) Math.max(2, Math.min(20, Math.floor(count)));
         return withTableLock(tableId, () -> {
-            Object[] tab = loadOpenTab(tableId);
+            Object[] tab = loadOpenTabLocked(tableId);
             if (order(tab) == null) {
                 throw ApiException.badRequest("No open tab on this table to split");
             }
@@ -351,10 +367,10 @@ public class PosSplitService {
                 if (invoice == null || !"settled".equals(invoice.get("s"))) {
                     throw ApiException.conflict("Review this legacy split invoice before collecting more payment");
                 }
-                double paid = num(invoice.get("amountPaid"));
-                double tendered = invoice.get("amountTendered") != null ? num(invoice.get("amountTendered")) : paid;
+                BigDecimal paid = PosSql.dec(invoice.get("amountPaid"));
+                BigDecimal tendered = invoice.get("amountTendered") != null ? PosSql.dec(invoice.get("amountTendered")) : paid;
                 return Obj.of("billId", billId, "invoiceId", bill.get("invoiceId"), "invoiceNumber", invoice.get("invoiceNumber"),
-                        "settlementStatus", "settled", "change", PosSql.js(Math.max(0, tendered - paid)), "tableClosed", false,
+                        "settlementStatus", "settled", "change", PosSql.js(Money.max(BigDecimal.ZERO, tendered.subtract(paid))), "tableClosed", false,
                         "alreadySettled", true);
             }
             Object[] tab = loadOpenTab((String) bill.get("tableId"));
@@ -453,6 +469,8 @@ public class PosSplitService {
             in.add(l);
         }
         List<Map<String, Object>> all = PricingPolicy.discountedLines(in, order);
+        Map<String, List<Object[]>> cover = coverage((String) order.get("id"));
+        Integer scale = currencyScale();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Object o : PosSql.list(bill.get("items"))) {
             Map<String, Object> a = PosSql.map(o);
@@ -473,9 +491,96 @@ public class PosSplitService {
                 mods.add(mm);
             }
             l.put("modifiers", mods);
+            if (scale != null) {
+                roundShare(l, src, (String) bill.get("id"), cover.getOrDefault((String) src.get("id"), List.of()), scale);
+            }
             out.add(l);
         }
         return out;
+    }
+
+    /** Bills in a stable order: created, then "Bill 2" before "Bill 10", then id. The last one takes remainders. */
+    private static final String BILL_ORDER = "\"createdAt\" ASC, length(label), label, id";
+
+    /** Per source line, the non-void bills holding a share of it: {billId, quantity}, in {@link #BILL_ORDER}. */
+    private Map<String, List<Object[]>> coverage(String sourceOrderId) {
+        Map<String, List<Object[]>> out = new LinkedHashMap<>();
+        if (sourceOrderId == null) {
+            return out;
+        }
+        jdbc.sql("SELECT i.\"sourceItemId\", b.id AS \"billId\", i.quantity FROM \"SplitBillItem\" i JOIN \"SplitBill\" b"
+                + " ON b.id = i.\"splitBillId\" WHERE b.\"sourceOrderId\" = ? AND b.\"organizationId\" = ?"
+                + " AND b.status::text <> 'void' ORDER BY b.\"createdAt\" ASC, length(b.label), b.label, b.id")
+                .params(sourceOrderId, org()).query().listOfRows()
+                .forEach(r -> out.computeIfAbsent((String) r.get("sourceItemId"), k -> new ArrayList<>())
+                        .add(new Object[] {r.get("billId"), PosSql.dec(r.get("quantity"))}));
+        return out;
+    }
+
+    /**
+     * POS W8 (owner decision 2026-11-30, pilot drill §2.8): a bill's share of a line is in whole currency units. A share
+     * of a line split across bills is its net amount × quantity share, rounded half-up to the currency's decimals; once
+     * the whole line is assigned, the last bill takes the remainder, so the bills add up to the tab exactly
+     * (35,000 / 3 → 11,667 / 11,667 / 11,666). The share keeps its quantity (stock and assignment stay exact); the amount
+     * is carried by a whole unit price and a fixed discount, so quantity × price has at most 6 decimals and
+     * {@code quantity × unitPrice − discount} is the rounded share exactly. The price is raised above the menu price
+     * only when the share was rounded up (the discount then takes back the fraction). A whole line on one bill is left
+     * as it is.
+     */
+    private static void roundShare(Map<String, Object> l, Map<String, Object> src, String billId, List<Object[]> cover,
+            int scale) {
+        BigDecimal q = PosSql.decOf(num(l.get("quantity")));
+        BigDecimal whole = PosSql.decOf(num(src.get("quantity")));
+        if (q.compareTo(whole) >= 0 || whole.signum() <= 0) {
+            return;
+        }
+        BigDecimal price = PosSql.dec(src.get("unitPrice"));
+        BigDecimal net = whole.multiply(price).subtract(PosSql.dec(src.get("discountAmount")));
+        BigDecimal assigned = BigDecimal.ZERO;
+        for (Object[] c : cover) {
+            assigned = assigned.add((BigDecimal) c[1]);
+        }
+        boolean full = assigned.subtract(whole).abs().compareTo(new BigDecimal("0.000001")) <= 0;
+        boolean last = !cover.isEmpty() && billId.equals(cover.getLast()[0]);
+        BigDecimal target;
+        if (full && last) {
+            target = net;
+            for (Object[] c : cover.subList(0, cover.size() - 1)) {
+                target = target.subtract(share(net, (BigDecimal) c[1], whole, scale));
+            }
+        } else {
+            target = share(net, q, whole, scale);
+        }
+        if (target.signum() < 0) {
+            return;
+        }
+        BigDecimal unit = price;
+        if (q.multiply(unit).compareTo(target) < 0) {
+            unit = Money.div(target, q);
+        }
+        if (unit.stripTrailingZeros().scale() > 0) {
+            unit = unit.setScale(0, RoundingMode.CEILING);
+        }
+        BigDecimal discount = q.multiply(unit).subtract(target);
+        l.put("unitPrice", unit.doubleValue());
+        l.put("discountType", "fixed_amount");
+        l.put("discountPercent", 0.0);
+        l.put("discountAmount", discount.stripTrailingZeros().doubleValue());
+        if (discount.signum() > 0 && (l.get("discountReason") == null || l.get("discountReason").toString().isBlank())) {
+            l.put("discountReason", "Split rounding");
+        }
+    }
+
+    private static BigDecimal share(BigDecimal net, BigDecimal q, BigDecimal whole, int scale) {
+        return Money.div(net.multiply(q), whole).setScale(scale, RoundingMode.HALF_UP);
+    }
+
+    /** The organisation currency's decimals (as the document engine rounds tax), or null when unknown. */
+    private Integer currencyScale() {
+        String code = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(org())
+                .query(String.class).optional().orElse(null);
+        return code == null ? null : jdbc.sql("SELECT \"decimalPlaces\" FROM \"Currency\" WHERE code = ?").param(code)
+                .query(Integer.class).optional().orElse(null);
     }
 
     interface BillFn {
