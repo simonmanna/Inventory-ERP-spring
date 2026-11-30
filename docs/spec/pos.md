@@ -674,7 +674,7 @@ No migration. W7 builds only what needs no owner decision.
 
    | Item | Decision | State |
    |---|---|---|
-   | Service charge | A separate, configurable bill line. Tax treatment is configurable and must be confirmed before production. | Not built. Own PR; the GL account and tax setting go to the owner before go-live. |
+   | Service charge | A separate, configurable bill line. Tax treatment is configurable and must be confirmed before production. | Built in W8a (ADR-S099): account 4150, default taxable; see below. |
    | Tips | Credit a `tips_payable` liability, kept out of revenue and out of the sales and Z sales totals. Pay out from the shift's cash. | Not built. Own PR. |
    | Loyalty / customer-tab GL | Keep the Nest behaviour: no GL postings. | Kept. See the limitation below. |
    | Split by seat | Deferred to separate work. | Not built. |
@@ -710,6 +710,31 @@ No migration. W7 builds only what needs no owner decision.
    inserts a second row and gets 409. Proposed fix, same shape as the store-credit one: reopen the closed row under the
    customer lock. A deviation; the owner approved the deviations on 2026-11-30 — the fix itself is not built yet
    (its own PR, together with the store-credit one).
+
+### Restaurant readiness W8a — service charge (2026-11-30, branch `phase/R-pos-w8-service-charge`; owner-approved 2026-11-30)
+
+ADR-S099, migration V744 (`InvoiceItem."lineKind"`, nullable). A new, owner-approved feature (no Nest equivalent);
+off by default, so every existing route and test behaves as before.
+
+1. **Setting** `serviceCharge` in the `pos` module config (`PATCH /pos/settings`, partial objects merge; `GET` serves it
+   resolved with `active`): `enabled` (false), `percent` (0, 0–100), `taxable` (true), `label` ("Service charge", ≤ 60),
+   `appliesTo` (`dine_in` | `all`, default `dine_in`), `taxId` (null = `accounting.defaultSalesTaxId`).
+2. **Capability** `serviceCharge` (on only in the `restaurant` profile; overridable). Taken only when capability, enabled
+   and percent > 0 all hold.
+3. **Bill line.** One extra `InvoiceItem` (`lineKind = service_charge`): quantity 1, price = percent of the net bill
+   (after discounts, before tax), HALF_UP to 2 decimals, tax-exclusive, revenue to **Service Charge Income 4150**
+   (mapping `pos_service_charge_income`, auto-created). Only POS billing (`generatePosInvoice`) adds it; rental, repair
+   and back-office billing never do.
+4. **Consistency.** Quote (`POST /pos/orders/quote` accepts optional `tableId`, `orderType`; returns `serviceCharge` only
+   when charged), checkout stale check, saved-order preflight, invoice, split bills (each bill on its own share; split
+   state `summary.serviceCharge`), pre-bill and receipts ("Service charge 10%:" row), refunds (proportional share on a
+   partial refund; the last item takes what is left), X/Z report (`totals.serviceChargeTotal`, a "Service charge"
+   `byCategory` bucket), top items (excluded).
+5. **Offline / Android:** never applied to a replayed offline sale (`sale.checkout`), so devices keep their own prices.
+6. **Web:** POS Settings "Service charge" card, capability toggle, service-charge row on the order panel and the bill
+   preview; the quote sends what the cart is sold as (`features/pos/service-charge.ts`).
+
+Tests: `PosServiceChargeIT` (8, red before the change, green after), web `service-charge.test.ts`.
 
 ## Status
 

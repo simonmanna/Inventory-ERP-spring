@@ -33,6 +33,9 @@ import tools.jackson.databind.JsonNode;
 @Component
 public class SessionReconciliation {
 
+    /** {@code InvoiceItem.lineKind} of the POS service-charge line (ADR-S099). */
+    private static final String SERVICE_CHARGE = "service_charge";
+
     /** Most open orders returned for display; the blocker itself is a full count. */
     public static final int OPEN_ORDER_DISPLAY_LIMIT = 50;
 
@@ -470,6 +473,7 @@ public class SessionReconciliation {
         }
         Map<String, Map<String, Object>> categories = new LinkedHashMap<>();
         BigDecimal approvedDiscounts = BigDecimal.ZERO;
+        BigDecimal serviceCharge = BigDecimal.ZERO;
         Map<String, List<Map<String, Object>>> itemsByInvoice = new HashMap<>();
         List<String> invoiceIds = invoices.stream().map(i -> (String) i.get("id")).toList();
         if (!invoiceIds.isEmpty()) {
@@ -487,7 +491,13 @@ public class SessionReconciliation {
         }
         for (Map<String, Object> invoice : invoices) {
             for (Map<String, Object> item : itemsByInvoice.getOrDefault((String) invoice.get("id"), List.of())) {
-                Map<String, Object> category = item.get("_catId") == null ? null
+                // ADR-S099: the POS service charge is revenue of its own, not an "Uncategorised" item.
+                boolean service = SERVICE_CHARGE.equals(item.get("lineKind"));
+                if (service) {
+                    serviceCharge = serviceCharge.add(SqlRows.dec(item, "subtotal"));
+                }
+                Map<String, Object> category = service ? Map.of("id", SERVICE_CHARGE, "name", "Service charge")
+                        : item.get("_catId") == null ? null
                         : Map.of("id", item.get("_catId"), "name", item.get("_catName"));
                 String key = category == null ? "uncategorised" : (String) category.get("id");
                 Map<String, Object> cat = category;
@@ -546,6 +556,9 @@ public class SessionReconciliation {
         totals.put("payOutsTotal", plain(movementTotal(movements, "pay_out")));
         totals.put("adjustments", plain(movementTotal(movements, "adjustment")));
         totals.put("expectedCash", plain(expectedCash));
+        if (serviceCharge.signum() != 0) {
+            totals.put("serviceChargeTotal", plain(serviceCharge)); // ADR-S099: net of tax, part of netRevenue
+        }
 
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("asOf", Instant.now());

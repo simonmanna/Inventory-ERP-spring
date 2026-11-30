@@ -158,6 +158,14 @@ public class PosInvoiceService {
         this.tx = new TransactionTemplate(txm);
     }
 
+    private PosServiceCharge serviceCharge;
+
+    /** ADR-S099 (setter: keeps the constructor of this widely used service unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setServiceCharge(PosServiceCharge serviceCharge) {
+        this.serviceCharge = serviceCharge;
+    }
+
     // ─── preflight ───
 
     /** Reject known tender / configuration problems before creating financial work. */
@@ -207,34 +215,11 @@ public class PosInvoiceService {
         });
     }
 
-    /** Saved-order variant of {@link #preflightPayment}. */
+    /** Saved-order variant of {@link #preflightPayment} (ADR-S099: the total includes any service charge). */
     public void preflightOrderPayment(Map<String, Object> order, Map<String, Object> input) {
         List<Map<String, Object>> items = order.get("items") != null ? PosOrdersService.maps(order.get("items"))
                 : db.list(OrderItem.class, "\"orderId\" = ? AND cancelled = false", order.get("id"));
-        Map<String, Object> discountInput = new LinkedHashMap<>(input);
-        discountInput.put("transactionDiscountType", input.get("transactionDiscountType") != null
-                ? input.get("transactionDiscountType")
-                : order.get("transactionDiscountType") != null ? order.get("transactionDiscountType") : "percentage");
-        discountInput.put("transactionDiscountAmount", input.get("transactionDiscountAmount") != null
-                ? input.get("transactionDiscountAmount")
-                : order.get("transactionDiscountAmount") != null ? order.get("transactionDiscountAmount") : 0);
-        discountInput.put("transactionDiscountPercent", input.get("transactionDiscountPercent") != null
-                ? input.get("transactionDiscountPercent")
-                : order.get("transactionDiscountPercent") != null ? order.get("transactionDiscountPercent") : 0);
-        List<Map<String, Object>> lines = new ArrayList<>();
-        for (Map<String, Object> i : items) {
-            if (Boolean.TRUE.equals(i.get("cancelled"))) {
-                continue;
-            }
-            Map<String, Object> l = new LinkedHashMap<>(i);
-            l.put("quantity", num(i.get("quantity")));
-            l.put("unitPrice", num(i.get("unitPrice")));
-            l.put("discountPercent", num(i.get("discountPercent")));
-            l.put("discountAmount", num(i.get("discountAmount")));
-            l.put("discountType", i.get("discountType") == null ? null : i.get("discountType").toString());
-            lines.add(l);
-        }
-        Totals totals = builder.prepareLines(PosLines.lineInputs(PricingPolicy.discountedLines(lines, discountInput)));
+        Totals totals = serviceCharge.savedOrder(order, items, input).withCharge();
         String partnerId = input.get("partnerId") != null ? (String) input.get("partnerId") : (String) order.get("partnerId");
         preflightPayment(totals.total().doubleValue(), input, partnerId);
     }
@@ -448,6 +433,20 @@ public class PosInvoiceService {
      * transaction (post-commit side effects skipped).
      */
     public Map<String, Object> generateInvoice(String orderId, Map<String, Object> dtoIn, boolean external) {
+        return generateInvoice(orderId, dtoIn, external, false);
+    }
+
+    /**
+     * ADR-S099: bill a POS sale (counter checkout, tab / order settle, split bill, the POS invoice route). Only these
+     * carry the restaurant service charge; rental, repair and back-office orders billed through
+     * {@link #generateInvoice(String, Map, boolean)} never do.
+     */
+    public Map<String, Object> generatePosInvoice(String orderId, Map<String, Object> dto, boolean external) {
+        return generateInvoice(orderId, dto, external, true);
+    }
+
+    private Map<String, Object> generateInvoice(String orderId, Map<String, Object> dtoIn, boolean external,
+            boolean posSale) {
         Map<String, Object> dto = dtoIn == null ? Map.of() : dtoIn;
         String orgId = org();
         Map<String, Object> order = db.first(Order.class, "id = ? AND \"organizationId\" = ?", orderId, orgId);
@@ -557,7 +556,12 @@ public class PosInvoiceService {
             if (order.get("cashSessionId") == null && cashSessionId != null) {
                 db.update(Order.class, Obj.of("cashSessionId", cashSessionId), "id = ?", orderId);
             }
-            Totals totals = builder.prepareLines(PosLines.lineInputs(lineInputs));
+            List<DocumentBuilderService.LineInput> inputs = PosLines.lineInputs(lineInputs);
+            Totals itemTotals = builder.prepareLines(inputs);
+            // ADR-S099: the service charge is one more line of the same invoice (own revenue account, own tax).
+            PosServiceCharge.Charge charge = posSale && serviceCharge != null
+                    ? serviceCharge.compute(inputs, itemTotals, order.get("orderType"), true) : null;
+            Totals totals = charge == null ? itemTotals : charge.totals();
             if (dto.get("expectedTotal") != null
                     && totals.total().subtract(dec(dto.get("expectedTotal"))).abs().compareTo(new BigDecimal("0.000001")) > 0) {
                 throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
@@ -587,7 +591,7 @@ public class PosInvoiceService {
             String invId = (String) inv.get("id");
             for (int i = 0; i < totals.prepared().size(); i++) {
                 PreparedLine p = totals.prepared().get(i);
-                Map<String, Object> src = items.get(i);
+                Map<String, Object> src = i < items.size() ? items.get(i) : Map.of("lineKind", PosServiceCharge.LINE_KIND);
                 Grouped accounts = builder.groupForPosting((String) order.get("partnerId"), List.of(p.asRow()), "sales", null);
                 Map<String, Object> data = new LinkedHashMap<>();
                 data.put("organizationId", orgId);
@@ -617,8 +621,13 @@ public class PosInvoiceService {
                 data.put("lineNumber", p.lineNumber());
                 data.put("uomId", p.uomId());
                 data.put("uomFactor", p.uomFactor());
-                data.put("punchedById", src.get("punchedById") != null ? src.get("punchedById") : order.get("waiterId"));
+                boolean serviceLine = PosServiceCharge.LINE_KIND.equals(src.get("lineKind"));
+                data.put("punchedById", serviceLine ? null
+                        : src.get("punchedById") != null ? src.get("punchedById") : order.get("waiterId"));
                 data.put("punchedByName", src.get("punchedByName"));
+                if (serviceLine) {
+                    data.put("lineKind", PosServiceCharge.LINE_KIND);
+                }
                 Map<String, Object> item = db.insert(InvoiceItem.class, data);
                 for (Object o : PosSql.list(src.get("modifiers"))) {
                     Map<String, Object> m = PosSql.map(o);
@@ -1222,6 +1231,9 @@ public class PosInvoiceService {
             if (requested.isEmpty()) {
                 throw ApiException.badRequest("Nothing remains to refund");
             }
+            if (linesIn != null) {
+                addServiceChargeShare(invItems, byId, requested);
+            }
             Set<Object> seen = new HashSet<>();
             List<Object[]> selections = new ArrayList<>();
             for (Map<String, Object> sel : requested) {
@@ -1237,7 +1249,8 @@ public class PosInvoiceService {
                 if (quantity.signum() <= 0 || quantity.compareTo(remaining) > 0) {
                     throw ApiException.badRequest("Refund quantity exceeds the remaining quantity");
                 }
-                if ("restock".equals(stockDisposition) && src.get("productId") == null && src.get("menuItemId") == null) {
+                if ("restock".equals(stockDisposition) && src.get("productId") == null && src.get("menuItemId") == null
+                        && !PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))) {
                     throw ApiException.badRequest("Cannot restock this line type");
                 }
                 selections.add(new Object[] {src, quantity});
@@ -1369,6 +1382,9 @@ public class PosInvoiceService {
                 for (Object[] s : selections) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> src = (Map<String, Object>) s[0];
+                    if (PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))) {
+                        continue; // ADR-S099: a service charge has no goods to return
+                    }
                     restockLine(inv, invItems, src, (BigDecimal) s[1], refundId);
                 }
             }
@@ -1399,6 +1415,53 @@ public class PosInvoiceService {
             BusinessOutcome.record(jdbc, outcome, true);
             return outcome;
         });
+    }
+
+    /**
+     * ADR-S099: a partial refund of sold items also refunds the service charge in proportion — the refunded items' net
+     * value over the bill's item net value (6 decimals, HALF_UP), and exactly what is left of it once every item is
+     * refunded. Added only when the request does not name the service-charge line itself.
+     */
+    private static void addServiceChargeShare(List<Map<String, Object>> invItems, Map<String, Map<String, Object>> byId,
+            List<Map<String, Object>> requested) {
+        Map<String, Object> svc = invItems.stream().filter(it -> PosServiceCharge.LINE_KIND.equals(it.get("lineKind")))
+                .findFirst().orElse(null);
+        if (svc == null || requested.stream().anyMatch(r -> svc.get("id").equals(r.get("lineId")))) {
+            return;
+        }
+        BigDecimal left = SqlRows.dec(svc, "quantity").subtract(SqlRows.dec(svc, "refundedQty"));
+        BigDecimal itemsNet = BigDecimal.ZERO;
+        for (Map<String, Object> it : invItems) {
+            if (it != svc) {
+                itemsNet = itemsNet.add(SqlRows.dec(it, "subtotal"));
+            }
+        }
+        if (left.signum() <= 0 || itemsNet.signum() <= 0) {
+            return;
+        }
+        Map<String, BigDecimal> asked = new HashMap<>();
+        BigDecimal refundedNet = BigDecimal.ZERO;
+        for (Map<String, Object> r : requested) {
+            Map<String, Object> src = byId.get((String) r.get("lineId"));
+            if (src == null || SqlRows.dec(src, "quantity").signum() == 0) {
+                return; // refused below with the usual message
+            }
+            BigDecimal q = dec(r.get("quantity"));
+            asked.merge((String) src.get("id"), q, BigDecimal::add);
+            refundedNet = refundedNet.add(Money.div(SqlRows.dec(src, "subtotal").multiply(q), SqlRows.dec(src, "quantity")));
+        }
+        boolean allItemsBack = true;
+        for (Map<String, Object> it : invItems) {
+            if (it != svc && SqlRows.dec(it, "refundedQty").add(asked.getOrDefault((String) it.get("id"), BigDecimal.ZERO))
+                    .compareTo(SqlRows.dec(it, "quantity")) < 0) {
+                allItemsBack = false;
+            }
+        }
+        BigDecimal share = allItemsBack ? left
+                : refundedNet.divide(itemsNet, 6, RoundingMode.HALF_UP).min(left);
+        if (share.signum() > 0) {
+            requested.add(Obj.of("lineId", svc.get("id"), "quantity", share));
+        }
     }
 
     private void restockLine(Map<String, Object> inv, List<Map<String, Object>> invItems, Map<String, Object> src,
@@ -2171,7 +2234,8 @@ public class PosInvoiceService {
         Map<Integer, Map<String, Object>> unitByLine = new LinkedHashMap<>();
         if (ctx.invoiceId() != null) {
             for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT id, \"lineNumber\", \"uomId\", \"uomFactor\" FROM"
-                    + " \"InvoiceItem\" WHERE \"invoiceId\" = ? AND \"organizationId\" = ?").params(ctx.invoiceId(), orgId))) {
+                    + " \"InvoiceItem\" WHERE \"invoiceId\" = ? AND \"organizationId\" = ? AND \"lineKind\" IS NULL")
+                    .params(ctx.invoiceId(), orgId))) {
                 invoiceItemByLine.put(PosSql.intOf(r.get("lineNumber")), (String) r.get("id"));
                 if (r.get("uomFactor") != null || r.get("uomId") != null) {
                     unitByLine.put(PosSql.intOf(r.get("lineNumber")), r);

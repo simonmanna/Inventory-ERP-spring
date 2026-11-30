@@ -12,18 +12,20 @@ export interface PosCapabilities {
   holdRecall: boolean;
   splitBySeat: boolean;
   blindClose: boolean;
+  /** ADR-S099: the restaurant service charge may be taken (the POS setting must also enable it). */
+  serviceCharge: boolean;
 }
 
-const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose'];
+const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose', 'serviceCharge'];
 
 const PROFILES: Record<string, boolean[]> = {
-  // tables courses kds autoFire hold seat blind
-  cafe: [true, false, true, true, true, false, false],
-  restaurant: [true, true, true, false, true, true, false],
-  takeaway: [false, false, true, true, true, false, false],
-  bar: [true, false, true, true, true, false, false],
-  retail: [false, false, false, true, true, false, false],
-  rental: [false, false, false, true, false, false, false],
+  // tables courses kds autoFire hold seat blind service
+  cafe: [true, false, true, true, true, false, false, false],
+  restaurant: [true, true, true, false, true, true, false, true],
+  takeaway: [false, false, true, true, true, false, false, false],
+  bar: [true, false, true, true, true, false, false, false],
+  retail: [false, false, false, true, true, false, false, false],
+  rental: [false, false, false, true, false, false, false, false],
 };
 
 /** Labels for the settings page (blind close is set by "show closing amounts"). */
@@ -34,6 +36,7 @@ export const CAPABILITY_LABELS: Partial<Record<keyof PosCapabilities, string>> =
   autoFireOnSave: tx('Send to kitchen when items are saved'),
   holdRecall: tx('Hold and recall orders'),
   splitBySeat: tx('Split bills by seat'),
+  serviceCharge: tx('Service charge on bills'),
 };
 
 /** Every mode the API accepts, for the settings pickers. */

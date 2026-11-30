@@ -145,7 +145,10 @@ final class PosOrderDtos {
             String overrideById,
             String branchId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
-            @NotNull(message = ARR) @Valid List<OrderLineRequest> lines) {}
+            @NotNull(message = ARR) @Valid List<OrderLineRequest> lines,
+            // ADR-S099 (additive): what the cart will be sold as, so the quote carries any service charge.
+            String tableId,
+            @OneOf({"dine_in", "takeaway", "delivery"}) String orderType) {}
 
     /** {@code TenderDto}. */
     public record TenderRequest(

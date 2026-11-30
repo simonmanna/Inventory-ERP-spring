@@ -181,6 +181,6 @@ public class PosOrdersController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__CHECKOUT)
     public Map<String, Object> generateInvoice(@PathVariable String id, @Valid @RequestBody GenerateInvoiceRequest dto) {
-        return billing.generateInvoice(id, PosDtos.data(dto));
+        return billing.generatePosInvoice(id, PosDtos.data(dto), false);
     }
 }

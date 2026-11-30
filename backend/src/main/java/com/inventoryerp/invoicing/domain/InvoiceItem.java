@@ -134,6 +134,10 @@ public class InvoiceItem {
     @Column(name = "uomFactor", precision = 20, scale = 10)
     private BigDecimal uomFactor;
 
+    /** {@code null} = a sold item; {@code service_charge} = the POS service-charge line (V744, ADR-S099). */
+    @Column(name = "lineKind")
+    private String lineKind;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "invoiceId", insertable = false, updatable = false)
     private Invoice invoice;
@@ -414,5 +418,13 @@ public class InvoiceItem {
 
     public void setUomFactor(BigDecimal uomFactor) {
         this.uomFactor = uomFactor;
+    }
+
+    public String getLineKind() {
+        return lineKind;
+    }
+
+    public void setLineKind(String lineKind) {
+        this.lineKind = lineKind;
     }
 }

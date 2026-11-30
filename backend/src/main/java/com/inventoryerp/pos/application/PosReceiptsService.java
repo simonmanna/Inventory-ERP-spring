@@ -29,6 +29,7 @@ import com.inventoryerp.shared.web.ApiException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -100,6 +101,14 @@ public class PosReceiptsService {
         this.tx = new TransactionTemplate(txm);
     }
 
+    private PosServiceCharge serviceCharge;
+
+    /** ADR-S099. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setServiceCharge(PosServiceCharge serviceCharge) {
+        this.serviceCharge = serviceCharge;
+    }
+
     public PosPrintLifecycleService lifecycle() {
         return printLifecycle;
     }
@@ -112,7 +121,35 @@ public class PosReceiptsService {
 
     /** Invoice.subtotal is after discount: reconstruct the pre-discount subtotal. */
     private static double receiptSubtotal(Map<String, Object> inv) {
-        return num(inv.get("subtotal")) + num(inv.get("discountTotal"));
+        return num(inv.get("subtotal")) + num(inv.get("discountTotal")) - serviceChargeAmount(inv);
+    }
+
+    /** ADR-S099: the bill's service charge (net of tax), shown as its own total row; 0 when none. */
+    private static double serviceChargeAmount(Map<String, Object> inv) {
+        Map<String, Object> sc = PosSql.map(inv.get("serviceCharge"));
+        return sc == null ? 0 : num(sc.get("amount"));
+    }
+
+    private static String serviceChargeLabel(Map<String, Object> inv) {
+        Map<String, Object> sc = PosSql.map(inv.get("serviceCharge"));
+        return (sc == null || sc.get("label") == null ? "Service charge" : sc.get("label").toString()) + ":";
+    }
+
+    /** ADR-S099: moves the service-charge line(s) out of the item rows into {@code inv.serviceCharge}. */
+    private static void separateServiceCharge(Map<String, Object> inv, List<Map<String, Object>> lines) {
+        BigDecimal amount = BigDecimal.ZERO;
+        String label = null;
+        for (java.util.Iterator<Map<String, Object>> it = lines.iterator(); it.hasNext();) {
+            Map<String, Object> l = it.next();
+            if (PosServiceCharge.LINE_KIND.equals(l.get("lineKind"))) {
+                amount = amount.add(PosSql.dec(l.get("subtotal")));
+                label = (String) l.get("description");
+                it.remove();
+            }
+        }
+        if (label != null) {
+            inv.put("serviceCharge", Obj.of("label", label, "amount", PosSql.js(amount)));
+        }
     }
 
     // ─────────────────────────── resolution ───────────────────────────
@@ -147,6 +184,7 @@ public class PosReceiptsService {
             inv.put("documentNumber", inv.get("invoiceNumber"));
             inv.put("partner", partner);
             inv.put("cashierName", cashierName);
+            separateServiceCharge(inv, lines);
             inv.put("lines", lines);
             inv.put("orderType", orderType);
             inv.put("tableName", table == null ? null : table.get("name"));
@@ -189,6 +227,17 @@ public class PosReceiptsService {
         out.put("cashierName", cashierName);
         out.put("lines", lines);
         out.put("orderType", order.get("orderType"));
+        // ADR-S099: the pre-bill of an open order shows the service charge the settle will take.
+        PosServiceCharge.Charge charge = serviceCharge == null ? null
+                : serviceCharge.savedOrder(order, items, Map.of()).charge();
+        if (charge != null) {
+            out.put("subtotal", charge.totals().subtotal());
+            out.put("taxAmount", charge.totals().taxAmount());
+            out.put("totalAmount", charge.totals().total());
+            out.put("amountResidual", PosSql.js(charge.totals().total()));
+            out.put("serviceCharge", Obj.of("label", charge.line().description(), "amount",
+                    PosSql.js(charge.line().subtotal())));
+        }
         out.put("tableName", table == null ? null : table.get("name"));
         return out;
     }
@@ -349,6 +398,9 @@ public class PosReceiptsService {
         if (num(inv.get("discountTotal")) > 0) {
             lines.add(padEnd("Discount:", r - 10) + padStart("-" + ugx(inv.get("discountTotal")), 10));
         }
+        if (serviceChargeAmount(inv) > 0) {
+            lines.add(padEnd(serviceChargeLabel(inv), r - 10) + padStart(ugx(serviceChargeAmount(inv)), 10));
+        }
         if (num(inv.get("taxAmount")) > 0) {
             lines.add(padEnd("Tax:", r - 10) + padStart(ugx(inv.get("taxAmount")), 10));
         }
@@ -465,6 +517,9 @@ public class PosReceiptsService {
             if (PosSql.truthy(inv.get("discountApprovedBy"))) {
                 lines.add("  Approved: " + inv.get("discountApprovedBy"));
             }
+        }
+        if (serviceChargeAmount(inv) > 0) {
+            lines.add(two(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv)), w));
         }
         if (num(inv.get("taxAmount")) > 0) {
             lines.add(two("Tax:", ugx(inv.get("taxAmount")), w));
@@ -589,6 +644,10 @@ public class PosReceiptsService {
             }
             doc.add(new Paragraph("-".repeat(42), courier8));
             doc.add(new Paragraph(padEnd("Subtotal:", 33) + padStart(ugx(receiptSubtotal(inv)), 9), courier8));
+            if (serviceChargeAmount(inv) > 0) {
+                doc.add(new Paragraph(padEnd(serviceChargeLabel(inv), 33) + padStart(ugx(serviceChargeAmount(inv)), 9),
+                        courier8));
+            }
             if (num(inv.get("taxAmount")) > 0) {
                 doc.add(new Paragraph(padEnd("Tax:", 33) + padStart(ugx(inv.get("taxAmount")), 9), courier8));
             }
@@ -709,6 +768,9 @@ public class PosReceiptsService {
         }
         if (PosSql.truthy(inv.get("discountReason"))) {
             lines.add(ticketTotal("Why:", inv.get("discountReason").toString()));
+        }
+        if (serviceChargeAmount(inv) > 0) {
+            lines.add(ticketTotal(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv))));
         }
         if (num(inv.get("taxAmount")) > 0) {
             lines.add(ticketTotal("Tax:", ugx(inv.get("taxAmount"))));

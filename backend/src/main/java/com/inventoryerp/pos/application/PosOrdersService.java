@@ -126,13 +126,21 @@ public class PosOrdersService {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
         List<Resolved> resolved = resolveLines(lines);
-        Totals totals = prepare(PricingPolicy.discountedLines(preparedInputs(resolved), input));
+        List<DocumentBuilderService.LineInput> inputs =
+                PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
+        Totals itemTotals = builder.prepareLines(inputs);
+        PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
+        Totals totals = charge == null ? itemTotals : charge.totals();
         PricingPolicy.Verdict authority = pricing.evaluate(pricingLines(resolved), input);
         List<Map<String, Object>> base = new ArrayList<>();
         resolved.forEach(r -> base.add(r.toMap()));
-        return Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
+        Map<String, Object> out = Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
                 "discountTotal", PosSql.js(totals.discountTotal()), "taxAmount", PosSql.js(totals.taxAmount()),
-                "total", PosSql.js(totals.total()), "lines", totals.prepared(), "authority", authority.toMap());
+                "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", authority.toMap());
+        if (charge != null) {
+            out.put("serviceCharge", charge.toMap()); // ADR-S099: additive, only when a charge applies
+        }
+        return out;
     }
 
     /** Resolved lines + their totals, for the checkout / tab paths (quote without serialization). */
@@ -142,8 +150,25 @@ public class PosOrdersService {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
         List<Resolved> resolved = resolveLines(lines);
-        Totals totals = prepare(PricingPolicy.discountedLines(preparedInputs(resolved), input));
-        return new Quote(resolved, totals.total().doubleValue());
+        List<DocumentBuilderService.LineInput> inputs =
+                PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
+        Totals itemTotals = builder.prepareLines(inputs);
+        PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
+        return new Quote(resolved, (charge == null ? itemTotals : charge.totals()).total().doubleValue());
+    }
+
+    /** The order type a cart is sold as: the stated one, else dine-in at a table, else takeaway (as checkout). */
+    static Object cartOrderType(Map<String, Object> input) {
+        return input.get("orderType") != null ? input.get("orderType")
+                : PosSql.truthy(input.get("tableId")) ? "dine_in" : "takeaway";
+    }
+
+    private PosServiceCharge serviceCharge;
+
+    /** ADR-S099. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setServiceCharge(PosServiceCharge serviceCharge) {
+        this.serviceCharge = serviceCharge;
     }
 
     static List<Map<String, Object>> pricingLines(List<Resolved> resolved) {

@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePosSettings, useUpdatePosSettings, type PosNavVisibility } from '@/features/pos/api';
+import { serviceChargeForm, type ServiceChargeSettings } from '@/features/pos/service-charge';
+import { useTaxes } from '@/features/accounting/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 
@@ -17,6 +19,9 @@ export function PosSettingsPage() {
   const [showClosingAmounts, setShowClosingAmounts] = useState(true);
   /** ADR-S098: organisation overrides of the mode's capabilities (absent = mode default). */
   const [capOverrides, setCapOverrides] = useState<Partial<PosCapabilities>>({});
+  /** ADR-S099: restaurant service charge (own bill line, own revenue account, tax per setting). */
+  const [serviceCharge, setServiceCharge] = useState<ServiceChargeSettings>(serviceChargeForm(undefined));
+  const { data: taxes } = useTaxes({ pageSize: 200 });
   const [nav, setNav] = useState<Required<PosNavVisibility>>({
     showDashboard: true,
     showKitchenDisplay: true,
@@ -28,6 +33,7 @@ export function PosSettingsPage() {
     setSharedDrawer(settings?.sharedDrawer === true);
     setShowClosingAmounts(settings?.showClosingAmounts !== false);
     setCapOverrides(((settings as any)?.capabilityOverrides ?? {}) as Partial<PosCapabilities>);
+    setServiceCharge(serviceChargeForm((settings as any)?.serviceCharge));
     setNav({
       showDashboard: settings?.showDashboard !== false,
       showKitchenDisplay: settings?.showKitchenDisplay !== false,
@@ -37,7 +43,9 @@ export function PosSettingsPage() {
 
   const handleSave = async () => {
     try {
-      await update.mutateAsync({ posMode, sharedDrawer, showClosingAmounts, ...nav, capabilities: capOverrides } as any);
+      await update.mutateAsync({ posMode, sharedDrawer, showClosingAmounts, ...nav, capabilities: capOverrides,
+        serviceCharge: { enabled: serviceCharge.enabled, percent: serviceCharge.percent, taxable: serviceCharge.taxable,
+          label: serviceCharge.label, appliesTo: serviceCharge.appliesTo, taxId: serviceCharge.taxId ?? '' } } as any);
       notify.success(tx('POS settings saved'));
     } catch {
       notify.error(tx('Failed to save POS settings'));
@@ -101,6 +109,61 @@ export function PosSettingsPage() {
                 );
               })}
             </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{tx('Service charge')}</CardTitle>
+            <CardDescription>
+              {tx('A percentage of the bill (after discounts, before tax) added as its own line and booked to Service Charge Income. It is taken only where the mode allows it (restaurant by default) and never on sales recorded offline.')}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" className="rounded" checked={serviceCharge.enabled}
+                onChange={(e) => setServiceCharge({ ...serviceCharge, enabled: e.target.checked })} />
+              {tx('Add a service charge to bills')}
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm">
+                <span>{tx('Percentage')}</span>
+                <input type="number" min={0} max={100} step="0.01" className="h-9 w-full rounded border bg-background px-2"
+                  value={serviceCharge.percent}
+                  onChange={(e) => setServiceCharge(serviceChargeForm({ ...serviceCharge, percent: Number(e.target.value) }))} />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span>{tx('Label on the bill')}</span>
+                <input type="text" maxLength={60} className="h-9 w-full rounded border bg-background px-2"
+                  value={serviceCharge.label}
+                  onChange={(e) => setServiceCharge({ ...serviceCharge, label: e.target.value })} />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span>{tx('Applies to')}</span>
+                <select className="h-9 w-full rounded border bg-background px-2" value={serviceCharge.appliesTo}
+                  onChange={(e) => setServiceCharge({ ...serviceCharge, appliesTo: e.target.value as 'dine_in' | 'all' })}>
+                  <option value="dine_in">{tx('Dine-in and table orders')}</option>
+                  <option value="all">{tx('All orders')}</option>
+                </select>
+              </label>
+              <label className="space-y-1 text-sm">
+                <span>{tx('Tax on the service charge')}</span>
+                <select className="h-9 w-full rounded border bg-background px-2"
+                  value={!serviceCharge.taxable ? 'none' : serviceCharge.taxId || 'default'}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setServiceCharge({ ...serviceCharge, taxable: v !== 'none', taxId: v === 'none' || v === 'default' ? null : v });
+                  }}>
+                  <option value="default">{tx('Default sales tax')}</option>
+                  <option value="none">{tx('Not taxable')}</option>
+                  {(taxes?.data ?? []).map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {serviceCharge.enabled && !resolveCapabilities({ posMode, capabilities: capOverrides }).serviceCharge ? (
+              <p className="text-xs text-amber-700">{tx('This mode does not take a service charge. Turn on "Service charge on bills" above to use it.')}</p>
+            ) : null}
           </CardContent>
         </Card>
         <Card>

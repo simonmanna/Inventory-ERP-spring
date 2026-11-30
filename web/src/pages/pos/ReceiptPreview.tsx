@@ -35,6 +35,8 @@ interface Props {
   previousSubtotal?: number;
   /** For additional bills: grand total including all items */
   grandTotal?: number;
+  /** ADR-S099: the bill's service charge (net of tax), printed as its own row. */
+  serviceCharge?: { label: string; amount: number };
   onPrint?: () => void;
 }
 
@@ -60,6 +62,7 @@ function buildThermalHtml(p: {
   subtitle?: string;
   previousSubtotal?: number;
   grandTotal?: number;
+  serviceCharge?: { label: string; amount: number };
 }): string {
   const W = 44;
   const out: string[] = [];
@@ -122,6 +125,9 @@ function buildThermalHtml(p: {
     if (p.discountPercent && p.discountPercent > 0) {
       out.push(two(`Discount (${p.discountPercent}%)`, '-' + money(p.discountAmount ?? 0)));
     }
+    if (p.serviceCharge && p.serviceCharge.amount > 0) {
+      out.push(two(p.serviceCharge.label, ugx(p.serviceCharge.amount)));
+    }
     if (p.subtitle && p.previousSubtotal != null && p.grandTotal != null) {
       out.push(two(tx('Previous Total'), ugx(p.previousSubtotal)));
       out.push(two(tx('Additional Total'), ugx(p.total)));
@@ -165,16 +171,16 @@ function buildThermalHtml(p: {
 export const ReceiptPreview: React.FC<Props> = ({
   open, onClose, type, title, lines, total,
   discountPercent, discountAmount, orderTypeLabel, tableLabel, customerName,
-  subtitle, previousSubtotal, grandTotal, onPrint,
+  subtitle, previousSubtotal, grandTotal, serviceCharge, onPrint,
 }) => {
   const [printed, setPrinted] = useState(false);
 
   const html = useMemo(
     () => buildThermalHtml({
       type, lines, total, discountPercent, discountAmount,
-      orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal,
+      orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal, serviceCharge,
     }),
-    [type, lines, total, discountPercent, discountAmount, orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal],
+    [type, lines, total, discountPercent, discountAmount, orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal, serviceCharge],
   );
 
   const doPrint = () => {
