@@ -342,7 +342,7 @@ class InvoicingIT extends ApiTestSupport {
         // FX-2 D (ADR-S082): +2 (deposit classification review, classify).
         // Finance audit B2: +1 (opening-balance batch reverse).
         // IPR F1: + POST /invoices/{id}/issue-undelivered.
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.invoicing")).isEqualTo(82);
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.invoicing")).isEqualTo(83);
         // ADR-S052: +2 expense return/submit, +6 limits/settings, +18 claims/advances, +7 petty cash,
         // +14 schedules, +8 reports.
         assertThat(assertAuthorizationMatrix("com.inventoryerp.expenses")).isEqualTo(73);

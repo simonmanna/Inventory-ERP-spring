@@ -192,6 +192,16 @@ public class FinanceExtensionsController {
         return pdf("statement.pdf", statements.pdf("ap", partnerId, from, to));
     }
 
+    /** STMT-1: e-mail a supplier its statement (PDF attached; default recipient the supplier's e-mail). */
+    @PostMapping("/reports/ap/suppliers/{partnerId}/statement/email")
+    @RequirePermissions(Permissions.REPORT__AR)
+    public Map<String, Object> emailSupplierStatement(@PathVariable String partnerId,
+            @RequestParam(required = false) String from, @RequestParam(required = false) String to,
+            @Valid @RequestBody(required = false) EmailRequest dto) {
+        return statements.email("ap", partnerId, from, to, dto == null ? null : dto.to(),
+                dto == null ? null : dto.message());
+    }
+
     // ------------------------------------------------------------------ invoice delivery
 
     @GetMapping("/invoices/{id}/pdf")

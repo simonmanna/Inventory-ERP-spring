@@ -78,6 +78,7 @@ export function CustomersList() {
   const canEdit = hasPermission(PERMISSIONS.partners.edit);
   const canDelete = hasPermission(PERMISSIONS.partners.delete);
   const canFinance = hasPermission(PERMISSIONS.sales.customerRead);
+  const canStatement = hasPermission(PERMISSIONS.report.ar);
   const currency = useOrgCurrency();
 
   const [page, setPage] = useState(1);
@@ -251,7 +252,7 @@ export function CustomersList() {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => navigate(`/customers/${p.id}`)}><Eye className="mr-2 h-4 w-4" />{tx('Open')}</DropdownMenuItem>
                 {canEdit && <DropdownMenuItem onClick={() => navigate(`/customers/${p.id}?edit=1`)}><Pencil className="mr-2 h-4 w-4" />{tx('Edit')}</DropdownMenuItem>}
-                {canFinance && <DropdownMenuItem onClick={() => navigate(`/customers/${p.id}?tab=statement`)}><Wallet className="mr-2 h-4 w-4" />{tx('Statement')}</DropdownMenuItem>}
+                {canStatement && <DropdownMenuItem onClick={() => navigate(`/customers/${p.id}?tab=statement`)}><Wallet className="mr-2 h-4 w-4" />{tx('Statement')}</DropdownMenuItem>}
                 {canDelete && (
                   <>
                     <DropdownMenuSeparator />
@@ -267,7 +268,7 @@ export function CustomersList() {
       },
     );
     return cols;
-  }, [byId, balances.isLoading, canFinance, canEdit, canDelete, navigate]);
+  }, [byId, balances.isLoading, canFinance, canEdit, canDelete, canStatement, navigate]);
 
   if (!canView) {
     return (

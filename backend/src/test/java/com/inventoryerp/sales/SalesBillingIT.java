@@ -264,8 +264,8 @@ class SalesBillingIT extends ApiTestSupport {
         assertThat(pdf.statusCode()).isEqualTo(200);
         String text = new org.openpdf.text.pdf.parser.PdfTextExtractor(new org.openpdf.text.pdf.PdfReader(pdf.body()))
                 .getTextFromPage(1);
-        assertThat(text).contains("Advances / deposits held on account", "Deposits held: 12000000",
-                "Net amount due after deposits: -7000000");
+        assertThat(text).contains("Advances / deposits held on account", "Deposits held: 12,000,000.00",
+                "Net amount due after deposits: -7,000,000.00");
     }
 
     @Test

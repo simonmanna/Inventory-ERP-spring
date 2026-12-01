@@ -32,12 +32,12 @@ import {
 import { FollowupPanel } from './FollowupTab';
 import { CustomerProfileTab } from './CustomerProfileTab';
 import { AddressesTab } from './AddressesTab';
+import { StatementPanel } from './StatementPanel';
 import { QualificationBadge, type SupplierBalance } from './SuppliersList';
 import { formatAmount } from '@/components/money/money-ui';
 import { useOpenCreditInvoices } from '@/pages/pos/api';
 import { RecordCreditPaymentDialog, type CreditPaymentTarget } from '@/pages/pos/RecordCreditPaymentDialog';
 import { useSupplierLedger } from '@/features/invoicing/api';
-import { useStatement } from '@/features/finance/api';
 import { useQuery } from '@tanstack/react-query';
 import { CrmPartnerTab } from '@/features/crm/partner-tab';
 import { tx } from '@/lib/i18n/tx';
@@ -421,10 +421,10 @@ function TabLedger({ partnerId }: { partnerId: string }) {
   );
 }
 
-/** Consolidated AR when the user may read it; cashiers without that permission keep their POS credit view. */
-function TabStatement({ partnerId }: { partnerId: string }) {
+/** Consolidated AR statement when the user may read it; cashiers without that permission keep their POS credit view. */
+function TabStatement({ partner }: { partner: Partner }) {
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  return hasPermission(PERMISSIONS.report.ar) ? <ArStatementView partnerId={partnerId} /> : <PosStatementView partnerId={partnerId} />;
+  return hasPermission(PERMISSIONS.report.ar) ? <ArStatementView partner={partner} /> : <PosStatementView partnerId={partner.id} />;
 }
 
 interface CreditExposure {
@@ -434,81 +434,31 @@ interface CreditExposure {
   overdue: { amount: number; maxDays: number };
 }
 
-function ArStatementView({ partnerId }: { partnerId: string }) {
+function ArStatementView({ partner }: { partner: Partner }) {
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canCredit = hasPermission(PERMISSIONS.credit.read);
-  const { data, isLoading } = useStatement('ar', partnerId, {});
   const { data: credit } = useQuery({
-    queryKey: ['credit', 'exposure', partnerId],
+    queryKey: ['credit', 'exposure', partner.id],
     enabled: canCredit,
-    queryFn: async () => (await api.get<CreditExposure>(`/credit/partners/${partnerId}/exposure`)).data,
+    queryFn: async () => (await api.get<CreditExposure>(`/credit/partners/${partner.id}/exposure`)).data,
   });
-
-  if (isLoading) return <div className="p-8"><Skeleton className="h-48 w-full" /></div>;
-  if (!data) return <div className="p-8 text-center text-muted-foreground">{tx('No statement data.')}</div>;
 
   return (
     <div className="space-y-4">
       {credit?.creditHold ? (
-        <div className="rounded-lg border-2 border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
           {tx('On credit hold — new credit sales are blocked for this customer.')}
         </div>
       ) : null}
-      <div className="grid gap-4 sm:grid-cols-4">
-        <Card><CardContent className="pt-6">
-          <div className="text-sm text-muted-foreground">{tx('Outstanding')}</div>
-          <div className="text-2xl font-bold">{money(data.closingBalance)}</div>
-        </CardContent></Card>
-        {credit ? (
-          <>
-            <Card><CardContent className="pt-6">
-              <div className="text-sm text-muted-foreground">{tx('Overdue')}</div>
-              <div className="text-2xl font-bold">{money(credit.overdue.amount)}</div>
-            </CardContent></Card>
-            <Card><CardContent className="pt-6">
-              <div className="text-sm text-muted-foreground">{tx('Credit Limit')}</div>
-              <div className="text-2xl font-bold">{credit.effectiveLimit > 0 ? money(credit.effectiveLimit) : tx('No limit')}</div>
-            </CardContent></Card>
-            <Card><CardContent className="pt-6">
-              <div className="text-sm text-muted-foreground">{tx('Available')}</div>
-              <div className="text-2xl font-bold">{credit.headroom == null ? '—' : money(credit.headroom)}</div>
-            </CardContent></Card>
-          </>
-        ) : null}
-      </div>
-      {hasPermission(PERMISSIONS.pos.read) ? <PosOpenInvoices partnerId={partnerId} /> : null}
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{tx('Date')}</TableHead>
-                <TableHead>{tx('Type')}</TableHead>
-                <TableHead>{tx('Reference')}</TableHead>
-                <TableHead className="text-right">{tx('Debit')}</TableHead>
-                <TableHead className="text-right">{tx('Credit')}</TableHead>
-                <TableHead className="text-right">{tx('Balance')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.lines.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">{tx('No account activity.')}</TableCell>
-                </TableRow>
-              ) : data.lines.map((l, i) => (
-                <TableRow key={`${l.entryId}-${i}`}>
-                  <TableCell className="text-sm">{date(l.date)}</TableCell>
-                  <TableCell className="text-xs capitalize">{l.type.replace(/_/g, ' ')}</TableCell>
-                  <TableCell className="font-mono text-xs">{l.reference}</TableCell>
-                  <TableCell className="text-right">{Number(l.debit) ? money(l.debit) : '-'}</TableCell>
-                  <TableCell className="text-right">{Number(l.credit) ? money(l.credit) : '-'}</TableCell>
-                  <TableCell className="text-right font-medium">{money(l.balance)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+      {credit ? (
+        <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg border bg-muted/30 px-4 py-2 text-sm">
+          <span className="text-muted-foreground">{tx('Credit limit')}: <span className="font-medium text-foreground">{credit.effectiveLimit > 0 ? money(credit.effectiveLimit) : tx('No limit')}</span></span>
+          <span className="text-muted-foreground">{tx('Available')}: <span className="font-medium text-foreground">{credit.headroom == null ? '—' : money(credit.headroom)}</span></span>
+          {credit.overdue.amount > 0 && <span className="text-muted-foreground">{tx('Overdue')}: <span className="font-medium text-rose-600 dark:text-rose-400">{money(credit.overdue.amount)} ({credit.overdue.maxDays}d)</span></span>}
+        </div>
+      ) : null}
+      {hasPermission(PERMISSIONS.pos.read) ? <PosOpenInvoices partnerId={partner.id} /> : null}
+      <StatementPanel side="ar" partnerId={partner.id} partnerName={partner.name} partnerEmail={partner.email ?? partner.contacts?.find((c) => c.isPrimary)?.email} />
     </div>
   );
 }
@@ -837,6 +787,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState(searchParams.get('tab') ?? 'overview');
   const canCompliance = hasPermission(PERMISSIONS.compliance.read);
+  const canStatement = hasPermission(PERMISSIONS.report.ar);
   const canFinance = partnerType === 'customer' && hasPermission(PERMISSIONS.sales.customerRead);
   const { data: balance } = useQuery({
     queryKey: ['sales', 'customer-balances', partnerId],
@@ -932,6 +883,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
     tabs.push({ value: 'statement', label: tx('Statement'), icon: BookOpen });
   } else {
     tabs.push({ value: 'purchase-orders', label: tx('Purchases'), icon: ShoppingCart });
+    if (canStatement) tabs.push({ value: 'statement', label: tx('Statement'), icon: FileText });
     tabs.push({ value: 'ledger', label: tx('Ledger'), icon: BookOpen });
   }
   if (!isCustomer && canCompliance) tabs.push({ value: 'compliance', label: tx('Compliance'), icon: ShieldCheck });
@@ -1125,13 +1077,18 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
 
         {isCustomer ? (
           <TabsContent value="statement" className="mt-5">
-            <TabStatement partnerId={partner.id} />
+            <TabStatement partner={partner} />
           </TabsContent>
         ) : (
           <>
             <TabsContent value="purchase-orders" className="mt-5">
               <TabPurchaseOrders partnerId={partner.id} />
             </TabsContent>
+            {canStatement && (
+              <TabsContent value="statement" className="mt-5">
+                <StatementPanel side="ap" partnerId={partner.id} partnerName={partner.name} partnerEmail={partner.email ?? primary?.email} />
+              </TabsContent>
+            )}
             <TabsContent value="ledger" className="mt-5">
               <TabLedger partnerId={partner.id} />
             </TabsContent>
