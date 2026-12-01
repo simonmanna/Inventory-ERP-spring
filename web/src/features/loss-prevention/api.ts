@@ -414,7 +414,10 @@ export interface BranchRow {
   openCases: number; slaBreaches: number; confirmedLoss: string | null;
 }
 export interface StaffingRow { hour: number; peopleIn: string; staffHours: number; sales: number; peoplePerStaff: string | null; advice: string | null }
-export interface AbandonmentRow { zoneId: string; name: string; tillId: string; waits: number; abandoned: number; abandonmentRate: string | null }
+export interface AbandonmentRow {
+  zoneId: string; name: string; tillId: string; waits: number; served: number; abandoned: number;
+  incomplete: number; duplicates: number; abandonmentRate: string | null; coverage: string | null;
+}
 export interface BriefingItem { kind: string; severity: 'info' | 'warning' | 'critical'; text: string; link: string }
 
 const opsQuery = <T,>(path: string, filters: Filters) => ({

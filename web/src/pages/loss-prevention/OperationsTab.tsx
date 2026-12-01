@@ -59,8 +59,13 @@ export function OperationsTab() {
   const abandonCols: Column<AbandonmentRow>[] = [
     { key: 'name', header: tx('Queue'), render: (r) => r.name },
     { key: 'waits', header: tx('Waited'), render: (r) => r.waits },
+    { key: 'served', header: tx('Served'), render: (r) => r.served },
     { key: 'abandoned', header: tx('Left without a sale'), render: (r) => r.abandoned },
     { key: 'rate', header: tx('Rate'), render: (r) => percent(r.abandonmentRate) },
+    {
+      key: 'coverage', header: tx('Coverage'),
+      render: (r) => <span title={tx('Waits left out: inferred, or during a camera gap')}>{percent(r.coverage)}{r.incomplete ? ` · ${r.incomplete} ${tx('incomplete')}` : ''}</span>,
+    },
   ];
 
   return (

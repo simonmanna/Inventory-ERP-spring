@@ -92,37 +92,199 @@ public class LpOperationsService {
     }
 
     /**
-     * Queue abandonment per queue zone linked to a till: people who waited in the queue (a person dwell) and after
-     * whom no sale was recorded at that till within {@value #ABANDON_MINUTES} minutes of leaving.
+     * Queue abandonment per queue zone linked to a till. A wait is a person dwell observed in the zone; it is served
+     * when a sale is recorded at the linked till between the start of the wait and {@value #ABANDON_MINUTES} minutes
+     * after it ends, and each sale serves one wait only (earliest-ending wait first). Waits sent twice (same zone, same
+     * start and end, or the same {@code trackId}) count once; a wait with no usable start or end, not observed, or
+     * overlapping a camera gap of the zone is counted as incomplete and left out of the rate. Arrival order does not
+     * matter: everything is ordered by the times observed.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> abandonment(ReportQuery q) {
         Base b = base(q);
-        String sql = "SELECT z.id AS \"zoneId\", z.name, z.\"linkedId\" AS \"tillId\", count(*) AS waits,"
-                + " count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM \"LpEvent\" s WHERE s.\"organizationId\" ="
-                + " e.\"organizationId\" AND s.type = 'sale.completed' AND s.payload->>'tillId' = z.\"linkedId\" AND"
-                + " s.\"occurredAt\" BETWEEN ((e.payload->>'startedAt')::timestamptz AT TIME ZONE 'UTC') AND"
-                + " ((e.payload->>'endedAt')::timestamptz AT TIME ZONE 'UTC') + make_interval(mins => ?))) AS"
-                + " abandoned"
-                + " FROM \"LpEvent\" e JOIN \"LpZone\" z ON z.id = e.\"deviceId\" AND z.\"organizationId\" = e.\"organizationId\"" + b.where()
-                + " AND e.type = 'vision.dwell' AND e.\"observationStatus\" = 'observed' AND coalesce(e.payload->>'class',"
-                + " 'person') = 'person' AND z.\"zoneType\" = 'queue' AND z.\"linkedType\" = 'till'"
-                + " AND e.payload->>'startedAt' IS NOT NULL AND e.payload->>'endedAt' IS NOT NULL"
-                + " GROUP BY z.id, z.name, z.\"linkedId\" ORDER BY z.name";
-        List<Object> params = new ArrayList<>();
-        params.add(ABANDON_MINUTES);
-        params.addAll(b.params());
-        List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql(sql).params(params))) {
-            long waits = ((Number) r.get("waits")).longValue();
-            long abandoned = ((Number) r.get("abandoned")).longValue();
-            rows.add(Obj.of("zoneId", r.get("zoneId"), "name", r.get("name"), "tillId", r.get("tillId"), "waits",
-                    waits, "abandoned", abandoned, "abandonmentRate", waits == 0 ? null
-                            : BigDecimal.valueOf(abandoned).divide(BigDecimal.valueOf(waits), 4, RoundingMode.HALF_UP)));
+        String sql = "SELECT e.id, z.id AS \"zoneId\", z.name, z.\"linkedId\" AS \"tillId\", e.\"observationStatus\" AS"
+                + " status, e.payload->>'startedAt' AS \"startedAt\", e.payload->>'endedAt' AS \"endedAt\","
+                + " e.payload->>'trackId' AS \"trackId\" FROM \"LpEvent\" e JOIN \"LpZone\" z ON z.id = e.\"deviceId\""
+                + " AND z.\"organizationId\" = e.\"organizationId\"" + b.where() + " AND e.type = 'vision.dwell'"
+                + " AND coalesce(e.payload->>'class', 'person') = 'person' AND z.\"zoneType\" = 'queue' AND"
+                + " z.\"linkedType\" = 'till' ORDER BY e.seq";
+        List<Map<String, Object>> dwells = SqlRows.list(jdbc.sql(sql).params(b.params()));
+        Map<String, ZoneTally> zones = new LinkedHashMap<>();
+        Map<String, List<Wait>> waitsByZone = new LinkedHashMap<>();
+        java.time.Instant first = null;
+        java.time.Instant last = null;
+        for (Map<String, Object> d : dwells) {
+            String zoneId = (String) d.get("zoneId");
+            ZoneTally t = zones.computeIfAbsent(zoneId, k -> new ZoneTally(zoneId, (String) d.get("name"),
+                    (String) d.get("tillId")));
+            java.time.Instant from = instant(d.get("startedAt"));
+            java.time.Instant to = instant(d.get("endedAt"));
+            if (!"observed".equals(d.get("status")) || from == null || to == null || to.isBefore(from)) {
+                t.incomplete++;
+                continue;
+            }
+            waitsByZone.computeIfAbsent(zoneId, k -> new ArrayList<>()).add(new Wait((String) d.get("id"), from, to,
+                    (String) d.get("trackId")));
+            first = first == null || from.isBefore(first) ? from : first;
+            last = last == null || to.isAfter(last) ? to : last;
         }
+        if (first != null) {
+            java.time.Instant until = last.plus(java.time.Duration.ofMinutes(ABANDON_MINUTES));
+            Map<String, List<java.time.Instant[]>> gaps = new LinkedHashMap<>();
+            for (Map<String, Object> g : SqlRows.list(jdbc.sql("SELECT \"deviceId\" AS zone, payload->>'from' AS"
+                    + " \"from\", payload->>'to' AS \"to\" FROM \"LpEvent\" WHERE \"organizationId\" = ? AND type ="
+                    + " 'vision.gap' AND \"deviceId\" IN (" + marks(waitsByZone.size()) + ")").params(gapParams(
+                            waitsByZone.keySet())))) {
+                java.time.Instant gf = instant(g.get("from"));
+                java.time.Instant gt = instant(g.get("to"));
+                if (gf != null && gt != null) {
+                    gaps.computeIfAbsent((String) g.get("zone"), k -> new ArrayList<>()).add(
+                            new java.time.Instant[] {gf, gt});
+                }
+            }
+            List<String> tills = zones.values().stream().map(z -> z.tillId).distinct().toList();
+            List<Object> sp = new ArrayList<>();
+            sp.add(TenantContext.organizationId());
+            sp.addAll(tills);
+            sp.add(java.time.LocalDateTime.ofInstant(first.minus(java.time.Duration.ofMinutes(1)), java.time.ZoneOffset.UTC));
+            sp.add(java.time.LocalDateTime.ofInstant(until.plus(java.time.Duration.ofMinutes(1)), java.time.ZoneOffset.UTC));
+            Map<String, List<java.time.Instant>> sales = new LinkedHashMap<>();
+            for (Map<String, Object> s : SqlRows.list(jdbc.sql("SELECT DISTINCT ON (coalesce(\"transactionId\", id))"
+                    + " payload->>'tillId' AS till, \"occurredAt\" FROM \"LpEvent\" WHERE \"organizationId\" = ? AND"
+                    + " type = 'sale.completed' AND payload->>'tillId' IN (" + marks(tills.size()) + ") AND"
+                    + " \"occurredAt\" BETWEEN ? AND ? ORDER BY coalesce(\"transactionId\", id), seq").params(sp))) {
+                sales.computeIfAbsent((String) s.get("till"), k -> new ArrayList<>()).add(at(s.get("occurredAt")));
+            }
+            for (var e : waitsByZone.entrySet()) {
+                ZoneTally t = zones.get(e.getKey());
+                List<Wait> kept = new ArrayList<>();
+                List<java.time.Instant[]> zoneGaps = gaps.getOrDefault(e.getKey(), List.of());
+                for (Wait w : dedupe(e.getValue(), t)) {
+                    if (zoneGaps.stream().anyMatch(g -> g[0].isBefore(w.to()) && g[1].isAfter(w.from()))) {
+                        t.incomplete++;
+                    } else {
+                        kept.add(w);
+                    }
+                }
+                t.waits = kept.size();
+                t.served = matchServed(kept, sales.getOrDefault(t.tillId, List.of()), ABANDON_MINUTES);
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        zones.values().stream().sorted(java.util.Comparator.comparing(z -> String.valueOf(z.name))).forEach(t -> {
+            long abandoned = t.waits - t.served;
+            long seen = t.waits + t.incomplete;
+            rows.add(Obj.of("zoneId", t.zoneId, "name", t.name, "tillId", t.tillId, "waits", t.waits, "served",
+                    t.served, "abandoned", abandoned, "incomplete", t.incomplete, "duplicates", t.duplicates,
+                    "abandonmentRate", t.waits == 0 ? null : BigDecimal.valueOf(abandoned).divide(BigDecimal.valueOf(
+                            t.waits), 4, RoundingMode.HALF_UP), "coverage", seen == 0 ? null : BigDecimal.valueOf(
+                                    t.waits).divide(BigDecimal.valueOf(seen), 4, RoundingMode.HALF_UP)));
+        });
         return Obj.of("from", b.period().from().toString(), "to", b.period().to().toString(), "rows", rows,
                 "abandonMinutes", ABANDON_MINUTES, "note", "Someone who left the queue without a sale may have been"
-                        + " served elsewhere or been staff; read it as a trend, not a count of lost customers.");
+                        + " served elsewhere or been staff; read it as a trend, not a count of lost customers. Waits"
+                        + " with a camera gap or no end are counted as incomplete and left out of the rate.");
+    }
+
+    /** One observed wait: the ledger row, when it started and ended, and the tracker's number when sent. */
+    record Wait(String id, java.time.Instant from, java.time.Instant to, String trackId) {}
+
+    private static final class ZoneTally {
+        final String zoneId;
+        final String name;
+        final String tillId;
+        long waits;
+        long served;
+        long incomplete;
+        long duplicates;
+
+        ZoneTally(String zoneId, String name, String tillId) {
+            this.zoneId = zoneId;
+            this.name = name;
+            this.tillId = tillId;
+        }
+    }
+
+    /** The same wait sent twice (a resend under a new id, a replayed outbox): same track, or same start and end. */
+    private static List<Wait> dedupe(List<Wait> waits, ZoneTally t) {
+        Map<String, Wait> byKey = new LinkedHashMap<>();
+        for (Wait w : waits) {
+            String key = w.trackId() != null && !w.trackId().isBlank() ? "track:" + w.trackId()
+                    : "time:" + w.from() + "|" + w.to();
+            Wait seen = byKey.get(key);
+            if (seen == null) {
+                byKey.put(key, w);
+            } else {
+                t.duplicates++;
+                // A track reported twice keeps its longest extent.
+                byKey.put(key, new Wait(seen.id(), seen.from().isBefore(w.from()) ? seen.from() : w.from(),
+                        seen.to().isAfter(w.to()) ? seen.to() : w.to(), seen.trackId()));
+            }
+        }
+        return new ArrayList<>(byKey.values());
+    }
+
+    /**
+     * How many waits a sale served, each sale serving one wait: waits by end time, each takes the earliest unused sale
+     * in [start, end + minutes]. Earliest deadline first is optimal for matching intervals to points.
+     */
+    static long matchServed(List<Wait> waits, List<java.time.Instant> sales, int minutes) {
+        List<Wait> byEnd = new ArrayList<>(waits);
+        byEnd.sort(java.util.Comparator.comparing(Wait::to).thenComparing(Wait::from));
+        List<java.time.Instant> pool = new ArrayList<>(sales);
+        pool.sort(null);
+        boolean[] used = new boolean[pool.size()];
+        long served = 0;
+        for (Wait w : byEnd) {
+            java.time.Instant deadline = w.to().plus(java.time.Duration.ofMinutes(minutes));
+            for (int i = 0; i < pool.size(); i++) {
+                java.time.Instant s = pool.get(i);
+                if (!used[i] && !s.isBefore(w.from()) && !s.isAfter(deadline)) {
+                    used[i] = true;
+                    served++;
+                    break;
+                }
+            }
+        }
+        return served;
+    }
+
+    private static String marks(int n) {
+        return String.join(", ", java.util.Collections.nCopies(Math.max(n, 1), "?"));
+    }
+
+    private static List<Object> gapParams(java.util.Collection<String> zones) {
+        List<Object> p = new ArrayList<>();
+        p.add(TenantContext.organizationId());
+        p.addAll(zones);
+        if (zones.isEmpty()) {
+            p.add("");
+        }
+        return p;
+    }
+
+    private static java.time.Instant instant(Object v) {
+        if (v == null || v.toString().isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.OffsetDateTime.parse(v.toString()).toInstant();
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private static java.time.Instant at(Object v) {
+        if (v instanceof java.sql.Timestamp ts) {
+            return ts.toLocalDateTime().toInstant(java.time.ZoneOffset.UTC);
+        }
+        if (v instanceof java.time.LocalDateTime l) {
+            return l.toInstant(java.time.ZoneOffset.UTC);
+        }
+        if (v instanceof java.time.OffsetDateTime o) {
+            return o.toInstant();
+        }
+        return (java.time.Instant) v;
     }
 
     /**

@@ -1980,7 +1980,9 @@ channels per event. The actor is never told.
   nightly job, POS-to-Service compliance with coverage (withheld below 0.80), web card. Engines unchanged. Tests:
   `LpVisionEngineTest.correlationShadow`, `LpCorrelationIT`, `LpReconIT`, `LpLedgerIT`, `LpEventValidatorTest`.
 - [x] AI-5 operations: `/loss-prevention/operations/{service-times,abandonment,staffing,branches,briefing}` (read only,
-  no migration), web tab "Operations". Tests: `LpOperationsIT`, `LpReconIT`, web `risk.test.ts`.
+  no migration), web tab "Operations". Tests: `LpOperationsIT`, `LpReconIT`, web `risk.test.ts`. Owner review 2026-12-01:
+  abandonment matches one sale to one wait, counts duplicates once and leaves inferred / camera-gap waits out with a
+  coverage figure — `LpAbandonmentIT` (served, abandoned, duplicate, out-of-order, incomplete), `LpOperationsMatchingTest`.
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 
