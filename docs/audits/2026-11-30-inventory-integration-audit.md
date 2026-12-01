@@ -158,7 +158,7 @@ The full `./gradlew build` was not run locally; CI runs it.
 - a read-only query on live DEMO for historical unlinked `*_reversal` rows before deploy;
 - the owner's reviewer sign-off (closure step 7, second half).
 
-**Deviations awaiting owner approval:**
+**Deviations (approved by the owner on 2026-12-01):**
 - P1-B kitchen waste;
 - C-4 strict adjustments;
 - S8 stock-out cancel route;
