@@ -24,6 +24,7 @@ import { RiskTab, RulePerformancePanel } from '@/pages/loss-prevention/RiskTab';
 import { useLpLiveUpdates } from '@/features/loss-prevention/api';
 import { ComplianceCard } from '@/pages/loss-prevention/ComplianceCard';
 import { OperationsTab } from '@/pages/loss-prevention/OperationsTab';
+import { AssistantSettingsPanel } from '@/pages/loss-prevention/AssistantPanel';
 import { AI_OPS_ALERTS_ENABLED, AI_OPS_LP_ENABLED } from './access';
 
 /**
@@ -139,6 +140,7 @@ export function AiOperationsPage() {
           <TabsContent value="rules" className="mt-4 space-y-6">
             {lp && <Part show={alerts} icon={ShieldAlert} title={tx('Loss-prevention rules')}><RulesTab canConfigure={canConfigure} /></Part>}
             {lp && <Part show icon={ShieldAlert} title={tx('Rule performance')}><RulePerformancePanel /></Part>}
+            {lp && canConfigure && <Part show icon={ShieldAlert} title={tx('AI assistant (read-only)')}><AssistantSettingsPanel /></Part>}
             {alerts && <Part show={lp} icon={BellRing} title={tx('Alert settings')}><AlertSettingsTab canManage={canManageAlerts} /></Part>}
           </TabsContent>
           {vision && canConfigure && (

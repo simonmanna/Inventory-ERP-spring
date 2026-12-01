@@ -432,3 +432,36 @@ export const useLpStaffing = (f: Filters) =>
 export const useLpAbandonment = (f: Filters) => useQuery(opsQuery<{ rows: AbandonmentRow[]; note: string }>('abandonment', f));
 export const useLpBriefing = (f: Filters) =>
   useQuery(opsQuery<{ businessDate: string; items: BriefingItem[]; note: string }>('briefing', f));
+
+// ------------------------------------------------------------------ AI-6 (ADR-S102), read-only assistant
+
+export interface AssistantSettings {
+  enabled: boolean; provider: 'anthropic' | 'openai_compatible'; baseUrl: string | null; model: string | null;
+  keyConfigured: boolean; defaultModel: string; note: string;
+}
+export interface AssistantDraft {
+  kind: string; status: 'ok' | 'rejected' | 'refused'; text: string | null; citedIds: string[];
+  message: string | null; disclaimer: string;
+}
+
+export const useLpAssistantSettings = (enabled = true) => useQuery({
+  queryKey: [...KEY, 'assistant-settings'],
+  enabled,
+  queryFn: async () => (await api.get<AssistantSettings>(`${BASE}/assistant/settings`)).data,
+});
+
+export const useSaveLpAssistantSettings = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { enabled?: boolean; provider?: string; baseUrl?: string; model?: string; apiKey?: string }) =>
+      (await api.put<AssistantSettings>(`${BASE}/assistant/settings`, body)).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...KEY, 'assistant-settings'] }),
+  });
+};
+
+export const useLpAssistantDraft = () => useMutation({
+  mutationFn: async (req: { caseId: string } | { date?: string; branchId?: string }) =>
+    'caseId' in req
+      ? (await api.post<AssistantDraft>(`${BASE}/assistant/cases/${req.caseId}/narrative`)).data
+      : (await api.post<AssistantDraft>(`${BASE}/assistant/summary`, req)).data,
+});

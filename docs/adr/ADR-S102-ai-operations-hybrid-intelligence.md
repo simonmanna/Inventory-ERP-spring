@@ -67,7 +67,7 @@ POS↔camera correlation layer.
 | AI-3 | Model registry, HTTP Range evidence (LPE2), ONVIF/NVR adapters, validated activities | built against simulated devices; pilot site + validated activities deferred |
 | AI-4 | Correlation model and service (shadow first), POS-to-Service Compliance | built (shadow mode; engine switch-over awaits owner approval) |
 | AI-5 | Service times, queues, staffing, briefing | built (read-only routes, Operations tab) |
-| AI-6 | Read-only assistant | deferred |
+| AI-6 | Read-only assistant | built, off by default (provider choice still the owner's; deviations in spec) |
 
 ## Consequences
 

@@ -1093,6 +1093,40 @@ person. Routes under `/loss-prevention/operations` (`from`, `to`, `branchId`, la
 
 Table turns stay on `GET /insights/tables` and `/insights/occupancy` (LP6b). Web: tab "Operations".
 
+## Read-only AI assistant (AI-6, ADR-S102)
+
+**Off by default, per organization.** `LpAssistantSetting` (V815, RLS): `enabled`, `provider` (`anthropic` |
+`openai_compatible`), `baseUrl` (https only, OpenAI-compatible only), `model` (default `claude-opus-5-5` for
+Anthropic; required for OpenAI-compatible), and the API key encrypted with the kernel `EncryptionService` (never
+returned; `keyConfigured` only). Switching on needs a stored key. Every settings change is audited (without the key).
+
+**What it does.** Drafts a **case narrative** (`POST /loss-prevention/assistant/cases/{id}/narrative`,
+`lp:investigate`; the case is read through `LpCaseService.get`, so scope and the hide-own-case rule apply) and a
+**daily summary** (`POST /assistant/summary {date?, branchId?}`, `lp:view`; from the AI-5 briefing and branch
+comparison). The server gathers the read-only context itself: the model gets **no tools and no SQL**. People are
+pseudonymised (`staff-n`, consistent within a call, including inside payloads) before anything leaves the server.
+
+**Output checks** — a draft is shown only when it is non-empty, every `[ref:<id>]` citation names a record of the
+context (a narrative must cite at least one), and it uses no word of guilt or crime (stole, theft, fraud, guilty,
+…). Otherwise `status: rejected` with the reason, and the text is withheld. A provider refusal is `refused`.
+Nothing is written to the case: the assistant cannot note, assign, approve or close anything.
+
+**Audit.** Every call, shown or not, is appended to `LpAssistantLog` (V815, RLS, append-only): user, kind, subject,
+provider, model, full prompt (pseudonymised), response, citations, status, reason, token counts. `GET
+/assistant/log?limit` (`lp:configure`) lists it without prompts. Settings: `GET|PUT /assistant/settings`
+(`lp:configure`).
+
+**Providers.** `AiProvider` with two adapters over JDK `HttpClient` (`AiHttp`, 10 s connect / 120 s answer, no
+redirects): Claude Messages API (`anthropic-version: 2026-10-21`, effort `medium`, server-side refusal fallback
+`fallbacks: "default"`) and OpenAI-compatible `/chat/completions`. Web: settings under Rules & settings, "Draft a
+narrative (AI)" on a case, "Draft the day's summary (AI)" on Operations.
+
+**Deviations from the AI-6 plan (owner to approve).** (1) Raw HTTPS instead of the official Anthropic Java SDK:
+AGENTS.md §3 admits no new library without an ADR; switching to the SDK is a one-class change once approved.
+(2) The key is encrypted with the kernel `EncryptionService`, not `CommSecretService`: the communication providers
+package is not an exposed module interface. (3) No rate limit per user yet. (4) The provider and the external-LLM
+decision remain the owner's (deferred 2026-12-01); nothing is enabled anywhere.
+
 ## Known limits (by design)
 
 - A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it
