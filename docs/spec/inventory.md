@@ -642,6 +642,12 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
     even after the mapping changed. No migration; the demo seed has no place for optional inventory mappings (the
     chart-of-accounts template is generated from the Nest reference), so DEMO stays unmapped until set on the screen.
     Evidence: `docs/audits/k-evidence/K2.md`, `K2AdjustmentAccountsIT`.
+    **K-review N3 (owner-approved as built, 2026-12-01):** (a) `stock_expiry_expense` is shared on purpose: an
+    organisation that mapped it for waste / expiry write-offs (deviation 68) now also sends adjustments with reason
+    `expired` there — expired stock goes to the expiry account, whichever document records it. (b) Precedence: an
+    explicit reason mapping wins over the organisation's own `ADJUSTMENT_GAIN` / `ADJUSTMENT_LOSS` posting rule (the
+    rule's gain / loss-side lines move to the mapped account; the stock side keeps the rule's account). An unmapped
+    reason keeps the rule.
 
 ### Negative stock policy (as built; R5a evidence for gate G3)
 
@@ -917,6 +923,37 @@ Evidence: [K4](../audits/k-evidence/K4.md).
   order is not closed / cancelled.
 - **S11:** report-only checks `bin_drift` and `pick_orders_orphaned` (table above). Neither changes anything; the
   existing reconcile and pick-order cancel routes are the remedies, run by a user.
+
+### K-review: one reservation measure, flags for every type (2026-12-01, not in Nest; awaiting owner approval)
+
+Evidence: [K-review](../audits/k-evidence/K-review.md).
+
+- **R1: one measure.** An issuer that honours reservations (`StockMove.honourReservations`, every K1 back-office
+  issuer, the transfer path and `StockReservationService.assertNotReservedForSalesOrders`) measures free stock as on
+  hand less **every** active reservation at the cell — sales orders, processing jobs, repair parts and any other source
+  (production orders, POS bills, manual) — other than its own holder ids (matched on `sourceId`, any type). It runs
+  under the cell locks the engine already holds (L4 advisory, L5 `StockItem`). Which refusal: the reservations are
+  layered processing jobs → repair parts → other documents → sales orders, and the first layer the move does not fit
+  beside names the message (the processing / repair / sales-order texts verbatim; new: `Insufficient unreserved stock
+  for <p>: on hand <n>, reserved for other documents <r>, requested <q>.`). The sales-order message's "free" is on hand
+  less every reservation. Issuers that do not honour reservations (counts, quarantine flows, adjustments: K1
+  exemptions) keep the processing / repair guard only.
+- **Holders.** A repair part's issue holds its part id and consumes the reservation after the stock move (R6: cell
+  locks before the reservation row); a production order's material consumption and a stage material issue hold the
+  order id (their `production_order` reservation); POS sale drains hold the bill's invoice id; a sales order's delivery
+  holds its line (as before). A processing job still consumes its inputs' reservations before the stage issue.
+- **R2: flags.** An accepted sale drain (POS, offline replay, kitchen waste) that eats into any reservation type raises
+  `reservation_overdrawn` (the reason names the types; payload adds `salesReserved`, `repairReserved`,
+  `processingReserved`, `otherReserved`). A POS drain refused by its own availability rule is still refused for
+  sales-order reservations only. The report-only check `reservations_overdrawn` covers sales-order, repair-part and
+  processing-job reservations (production-order, POS-bill and manual reservations may run ahead of stock by design).
+  The gating `reservations` check sets aside the larger of the sales-order overdraw (K1) and the open
+  `reservation_overdrawn` quantity at the cell, so a flagged drain over any type keeps it green; once the flag is
+  resolved while the cell is still over-reserved, the gating check reports it.
+- **R3:** reserving or issuing a repair part checks the location against the caller's branch scope (403
+  `This location is outside your data access`).
+- **R4:** after partial outputs of a STANDARD order, the variance register rows carry the whole order's quantity and
+  standard / actual totals; the journal is unchanged.
 
 ### IIP enhancements (not in Nest)
 
