@@ -3,6 +3,7 @@ package com.inventoryerp.procurement.web;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.procurement.application.ProcurementPolicyService.PolicyContext;
+import com.inventoryerp.procurement.application.SupplierBalanceService;
 import com.inventoryerp.procurement.application.SupplierService;
 import com.inventoryerp.procurement.application.SupplierService.BankAccountInput;
 import com.inventoryerp.procurement.application.SupplierService.CertificateInput;
@@ -68,9 +69,25 @@ public class SupplierController {
             BigDecimal quantity, String validFrom, String validTo) {}
 
     private final SupplierService suppliers;
+    private final SupplierBalanceService balances;
 
-    public SupplierController(SupplierService suppliers) {
+    public SupplierController(SupplierService suppliers, SupplierBalanceService balances) {
         this.suppliers = suppliers;
+        this.balances = balances;
+    }
+
+    /** SUPP-1: header figures of the suppliers list (counts, payables, open orders). */
+    @GetMapping("/stats")
+    @RequirePermissions(Permissions.SUPPLIER__READ)
+    public Map<String, Object> stats() {
+        return balances.stats();
+    }
+
+    /** SUPP-1: payable / overdue / activity / qualification per supplier, for at most 200 comma-separated ids. */
+    @GetMapping("/balances")
+    @RequirePermissions(Permissions.SUPPLIER__READ)
+    public List<Map<String, Object>> balances(@RequestParam(required = false) String ids) {
+        return balances.balances(ids);
     }
 
     @GetMapping

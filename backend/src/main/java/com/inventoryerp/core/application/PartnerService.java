@@ -205,14 +205,18 @@ public class PartnerService extends BaseCrudService<Partner> {
     boolean hasTransactions(String id) {
         String org = TenantContext.organizationId();
         StringBuilder sql = new StringBuilder("SELECT ");
-        List<String> tables = List.of("Document", "JournalLine", "Payment", "SalesOrder", "SalesQuotation",
-                "PurchaseOrder", "GoodsReceiptNote", "Order", "CustomerDeposit", "Invoice");
-        for (int i = 0; i < tables.size(); i++) {
+        // table:column — customer side, then supplier side (SUPP-1: expenses, debit notes, quotes and claims too)
+        List<String> refs = List.of("Document:partnerId", "JournalLine:partnerId", "Payment:partnerId",
+                "SalesOrder:partnerId", "SalesQuotation:partnerId", "Order:partnerId", "CustomerDeposit:partnerId",
+                "Invoice:partnerId", "PurchaseOrder:partnerId", "GoodsReceiptNote:partnerId", "DebitNote:partnerId",
+                "SupplierQuotation:partnerId", "SupplierClaim:partnerId", "Expense:supplierId");
+        for (int i = 0; i < refs.size(); i++) {
             if (i > 0) {
                 sql.append(" OR ");
             }
-            sql.append("EXISTS (SELECT 1 FROM \"").append(tables.get(i))
-                    .append("\" WHERE \"partnerId\" = ?1 AND \"organizationId\" = ?2)");
+            String[] ref = refs.get(i).split(":");
+            sql.append("EXISTS (SELECT 1 FROM \"").append(ref[0]).append("\" WHERE \"").append(ref[1])
+                    .append("\" = ?1 AND \"organizationId\" = ?2)");
         }
         Object r = em.createNativeQuery(sql.toString()).setParameter(1, id).setParameter(2, org).getSingleResult();
         return Boolean.TRUE.equals(r);

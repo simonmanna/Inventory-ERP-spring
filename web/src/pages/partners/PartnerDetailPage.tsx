@@ -32,6 +32,7 @@ import {
 import { FollowupPanel } from './FollowupTab';
 import { CustomerProfileTab } from './CustomerProfileTab';
 import { AddressesTab } from './AddressesTab';
+import { QualificationBadge, type SupplierBalance } from './SuppliersList';
 import { formatAmount } from '@/components/money/money-ui';
 import { useOpenCreditInvoices } from '@/pages/pos/api';
 import { RecordCreditPaymentDialog, type CreditPaymentTarget } from '@/pages/pos/RecordCreditPaymentDialog';
@@ -307,30 +308,26 @@ interface PORow {
 }
 
 function TabPurchaseOrders({ partnerId }: { partnerId: string }) {
-  const [orders, setOrders] = useState<PORow[]>([]);
-  const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    api.get<PaginatedResult<PORow>>('/procurement/purchase-orders', { params: { partnerId, pageSize: 10 } })
-      .then((r) => setOrders(r.data.data))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [partnerId]);
-
-  if (loading) return <div className="p-8 text-center text-muted-foreground"><Skeleton className="h-48 w-full" /></div>;
-
-  const statusColors: Record<string, string> = {
-    draft: 'bg-gray-100 text-gray-700',
-    active: 'bg-blue-100 text-blue-700',
-    partially_received: 'bg-amber-100 text-amber-700',
-    received: 'bg-emerald-100 text-emerald-700',
-    cancelled: 'bg-red-100 text-red-700',
-  };
+  const orders = useQuery({
+    queryKey: ['purchase-orders', 'supplier', partnerId],
+    queryFn: async () => (await api.get<PaginatedResult<PORow>>('/procurement/purchase-orders', { params: { partnerId, pageSize: 20 } })).data,
+    retry: false,
+  });
+  const rows = orders.data?.data ?? [];
 
   return (
-    <Card>
-      <CardContent className="p-0">
+    <SectionCard
+      title={tx('Purchase orders')}
+      action={
+        <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => navigate('/procurement/purchase-orders')}>
+          {tx('View all POs →')}
+        </Button>
+      }
+    >
+      {orders.isLoading || orders.isError ? (
+        <LoadState loading={orders.isLoading} error={orders.isError} onRetry={() => orders.refetch()} />
+      ) : (
         <Table>
           <TableHeader>
             <TableRow>
@@ -341,26 +338,22 @@ function TabPurchaseOrders({ partnerId }: { partnerId: string }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {orders.length === 0 ? (
+            {rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">{tx('No purchases found.')}</TableCell>
               </TableRow>
-            ) : orders.map((po) => (
+            ) : rows.map((po) => (
               <TableRow key={po.id} className="cursor-pointer hover:bg-muted/50" onClick={() => navigate(`/procurement/purchase-orders/${po.id}`)}>
                 <TableCell className="font-mono text-xs font-medium">{po.orderNumber}</TableCell>
                 <TableCell className="text-sm">{date(po.orderDate)}</TableCell>
                 <TableCell className="text-right font-medium">{money(po.totalAmount)}</TableCell>
-                <TableCell>
-                  <span className={`inline-flex px-2.5 py-0.5 rounded text-xs font-semibold ${statusColors[po.status] ?? 'bg-gray-100 text-gray-700'}`}>
-                    {po.status.replace(/_/g, ' ')}
-                  </span>
-                </TableCell>
+                <TableCell><StatusPill status={po.status} /></TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
-      </CardContent>
-    </Card>
+      )}
+    </SectionCard>
   );
 }
 
@@ -653,136 +646,178 @@ interface ExpenseRow {
   status: string;
 }
 
-interface ExpenseApiResponse {
-  data: ExpenseRow[];
-  total: number;
+interface BillRow {
+  id: string;
+  documentNumber: string | null;
+  reference: string | null;
+  issueDate: string;
+  dueDate: string | null;
+  totalAmount: string;
+  amountResidual: string;
+  status: string;
 }
 
+/** Status pill colours that read in light and dark mode. */
+const STATUS_TONE: Record<string, string> = {
+  draft: 'bg-muted text-muted-foreground',
+  submitted: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  approved: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  sent: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  acknowledged: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  active: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  partially_received: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  received: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  billed: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  closed: 'bg-muted text-muted-foreground',
+  posted: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  paid: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  cancelled: 'bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  rejected: 'bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  void: 'bg-rose-500/10 text-rose-700 dark:text-rose-300',
+};
+
+function StatusPill({ status }: { status: string }) {
+  return (
+    <span className={`inline-flex rounded px-2.5 py-0.5 text-xs font-semibold capitalize ${STATUS_TONE[status.toLowerCase()] ?? 'bg-muted text-muted-foreground'}`}>
+      {status.toLowerCase().replace(/_/g, ' ')}
+    </span>
+  );
+}
+
+function SectionCard({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between rounded-t-lg border-b bg-muted/30 px-5 pb-3 pt-4">
+        <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{title}</CardTitle>
+        {action}
+      </CardHeader>
+      <CardContent className="p-0">{children}</CardContent>
+    </Card>
+  );
+}
+
+function LoadState({ loading, error, onRetry }: { loading: boolean; error: boolean; onRetry: () => void }) {
+  if (loading) return <div className="p-4"><Skeleton className="h-32 w-full" /></div>;
+  if (error) {
+    return (
+      <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
+        {tx('Could not load this list.')}
+        <Button size="sm" variant="outline" onClick={onRetry}>{tx('Try again')}</Button>
+      </div>
+    );
+  }
+  return null;
+}
+
+/** The supplier's vendor bills (with what is still open) and the expenses booked against it. */
 function TabExpensesPurchases({ partnerId }: { partnerId: string }) {
-  const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
-  const [expensesLoading, setExpensesLoading] = useState(true);
-  const [pos, setPos] = useState<PORow[]>([]);
-  const [posLoading, setPosLoading] = useState(true);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    api.get<ExpenseApiResponse>('/expenses', { params: { supplierId: partnerId, limit: 5 } })
-      .then((r) => setExpenses(r.data.data ?? []))
-      .catch(() => {})
-      .finally(() => setExpensesLoading(false));
-    api.get<PaginatedResult<PORow>>('/procurement/purchase-orders', { params: { partnerId, pageSize: 5 } })
-      .then((r) => setPos(r.data.data ?? []))
-      .catch(() => {})
-      .finally(() => setPosLoading(false));
-  }, [partnerId]);
-
-  const expStatusColors: Record<string, string> = {
-    DRAFT: 'bg-gray-100 text-gray-700',
-    APPROVED: 'bg-blue-100 text-blue-700',
-    POSTED: 'bg-emerald-100 text-emerald-700',
-    REJECTED: 'bg-red-100 text-red-700',
-    VOID: 'bg-red-100 text-red-700',
-  };
-
-  const poStatusColors: Record<string, string> = {
-    draft: 'bg-gray-100 text-gray-700',
-    active: 'bg-blue-100 text-blue-700',
-    partially_received: 'bg-amber-100 text-amber-700',
-    received: 'bg-emerald-100 text-emerald-700',
-    cancelled: 'bg-red-100 text-red-700',
-  };
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canBills = hasPermission(PERMISSIONS.expense.read);
+  const bills = useQuery({
+    queryKey: ['vendor-bills', 'supplier', partnerId],
+    queryFn: async () => (await api.get<PaginatedResult<BillRow>>('/vendor-bills', { params: { partnerId, pageSize: 10 } })).data,
+    enabled: canBills,
+    retry: false,
+  });
+  const expenses = useQuery({
+    queryKey: ['expenses', 'supplier', partnerId],
+    queryFn: async () => (await api.get<{ data: ExpenseRow[]; total: number }>('/expenses', { params: { supplierId: partnerId, limit: 10 } })).data,
+    retry: false,
+  });
+  const billRows = bills.data?.data ?? [];
+  const expenseRows = expenses.data?.data ?? [];
+  const now = Date.now();
 
   return (
     <div className="space-y-6">
-      {/* Expenses Section */}
-      <Card>
-        <CardHeader className="pb-3 px-5 pt-4 bg-muted/30 border-b rounded-t-lg flex flex-row items-center justify-between">
-          <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{tx('Expenses')}</CardTitle>
+      {canBills && (
+        <SectionCard
+          title={tx('Vendor bills')}
+          action={
+            <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => navigate('/vendor-bills')}>
+              {tx('View all bills →')}
+            </Button>
+          }
+        >
+          {bills.isLoading || bills.isError ? (
+            <LoadState loading={bills.isLoading} error={bills.isError} onRetry={() => bills.refetch()} />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{tx('Bill #')}</TableHead>
+                  <TableHead>{tx('Date')}</TableHead>
+                  <TableHead>{tx('Due')}</TableHead>
+                  <TableHead className="text-right">{tx('Total')}</TableHead>
+                  <TableHead className="text-right">{tx('Open')}</TableHead>
+                  <TableHead>{tx('Status')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {billRows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">{tx('No bills from this supplier yet.')}</TableCell>
+                  </TableRow>
+                ) : billRows.map((b) => {
+                  const open = Number(b.amountResidual) || 0;
+                  const late = open > 0 && b.dueDate != null && new Date(b.dueDate).getTime() < now - 86_400_000 && b.status !== 'draft';
+                  return (
+                    <TableRow key={b.id} className="cursor-pointer hover:bg-muted/50" onClick={() => navigate(`/vendor-bills/${b.id}`)}>
+                      <TableCell className="font-mono text-xs font-medium">{b.documentNumber ?? tx('Draft')}{b.reference && <div className="font-sans text-muted-foreground">{b.reference}</div>}</TableCell>
+                      <TableCell className="text-sm">{date(b.issueDate)}</TableCell>
+                      <TableCell className={`text-sm ${late ? 'font-medium text-rose-600 dark:text-rose-400' : ''}`}>{b.dueDate ? date(b.dueDate) : '—'}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(b.totalAmount)}</TableCell>
+                      <TableCell className={`text-right font-medium tabular-nums ${open === 0 ? 'text-muted-foreground' : ''}`}>{money(open)}</TableCell>
+                      <TableCell><StatusPill status={b.status} /></TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </SectionCard>
+      )}
+
+      <SectionCard
+        title={tx('Expenses')}
+        action={
           <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => navigate('/expenses')}>
             {tx('View all expenses →')}
           </Button>
-        </CardHeader>
-        <CardContent className="p-0">
-          {expensesLoading ? (
-            <div className="p-4"><Skeleton className="h-32 w-full" /></div>
-          ) : (
-            <Table>
-              <TableHeader>
+        }
+      >
+        {expenses.isLoading || expenses.isError ? (
+          <LoadState loading={expenses.isLoading} error={expenses.isError} onRetry={() => expenses.refetch()} />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{tx('Code')}</TableHead>
+                <TableHead>{tx('Title')}</TableHead>
+                <TableHead>{tx('Date')}</TableHead>
+                <TableHead className="text-right">{tx('Amount')}</TableHead>
+                <TableHead>{tx('Status')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {expenseRows.length === 0 ? (
                 <TableRow>
-                  <TableHead>{tx('Code')}</TableHead>
-                  <TableHead>{tx('Title')}</TableHead>
-                  <TableHead>{tx('Date')}</TableHead>
-                  <TableHead className="text-right">{tx('Amount')}</TableHead>
-                  <TableHead>{tx('Status')}</TableHead>
+                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">{tx('No expenses found.')}</TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {expenses.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">{tx('No expenses found.')}</TableCell>
-                  </TableRow>
-                ) : expenses.map((exp) => (
-                  <TableRow key={exp.id} className="cursor-pointer hover:bg-muted/50" onClick={() => navigate(`/expenses/${exp.id}`)}>
-                    <TableCell className="font-mono text-xs font-medium">{exp.expenseCode}</TableCell>
-                    <TableCell className="text-sm">{exp.title}</TableCell>
-                    <TableCell className="text-sm">{date(exp.expenseDate)}</TableCell>
-                    <TableCell className="text-right font-medium">{money(exp.amount)}</TableCell>
-                    <TableCell>
-                      <span className={`inline-flex px-2.5 py-0.5 rounded text-xs font-semibold ${expStatusColors[exp.status] ?? 'bg-gray-100 text-gray-700'}`}>
-                        {exp.status}
-                      </span>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Purchase Orders Section */}
-      <Card>
-        <CardHeader className="pb-3 px-5 pt-4 bg-muted/30 border-b rounded-t-lg flex flex-row items-center justify-between">
-          <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{tx('Purchases')}</CardTitle>
-          <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => navigate('/procurement/purchase-orders')}>
-            {tx('View all POs →')}
-          </Button>
-        </CardHeader>
-        <CardContent className="p-0">
-          {posLoading ? (
-            <div className="p-4"><Skeleton className="h-32 w-full" /></div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{tx('Order #')}</TableHead>
-                  <TableHead>{tx('Date')}</TableHead>
-                  <TableHead className="text-right">{tx('Amount')}</TableHead>
-                  <TableHead>{tx('Status')}</TableHead>
+              ) : expenseRows.map((exp) => (
+                <TableRow key={exp.id} className="cursor-pointer hover:bg-muted/50" onClick={() => navigate(`/expenses/${exp.id}`)}>
+                  <TableCell className="font-mono text-xs font-medium">{exp.expenseCode}</TableCell>
+                  <TableCell className="text-sm">{exp.title}</TableCell>
+                  <TableCell className="text-sm">{date(exp.expenseDate)}</TableCell>
+                  <TableCell className="text-right font-medium">{money(exp.amount)}</TableCell>
+                  <TableCell><StatusPill status={exp.status} /></TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pos.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">{tx('No purchases found.')}</TableCell>
-                  </TableRow>
-                ) : pos.map((po) => (
-                  <TableRow key={po.id} className="cursor-pointer hover:bg-muted/50" onClick={() => navigate(`/procurement/purchase-orders/${po.id}`)}>
-                    <TableCell className="font-mono text-xs font-medium">{po.orderNumber}</TableCell>
-                    <TableCell className="text-sm">{date(po.orderDate)}</TableCell>
-                    <TableCell className="text-right font-medium">{money(po.totalAmount)}</TableCell>
-                    <TableCell>
-                      <span className={`inline-flex px-2.5 py-0.5 rounded text-xs font-semibold ${poStatusColors[po.status] ?? 'bg-gray-100 text-gray-700'}`}>
-                        {po.status.replace(/_/g, ' ')}
-                      </span>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </SectionCard>
     </div>
   );
 }
@@ -808,6 +843,13 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
     queryFn: async () => (await api.get<Array<{ outstanding: number | string; overdue: number | string; creditLimit: number | string | null;
       creditHold: boolean; suspendedAt: string | null; lastInvoiceDate: string | null }>>('/sales/customers/balances', { params: { ids: partnerId } })).data[0] ?? null,
     enabled: canFinance && !!partnerId,
+    retry: false,
+  });
+  const canSupplierFinance = partnerType === 'supplier' && hasPermission(PERMISSIONS.supplier.read);
+  const { data: payable } = useQuery({
+    queryKey: ['supplier-balances', partnerId],
+    queryFn: async () => (await api.get<SupplierBalance[]>('/procurement/suppliers/balances', { params: { ids: partnerId } })).data[0] ?? null,
+    enabled: canSupplierFinance && !!partnerId,
     retry: false,
   });
   // `?edit=1` (from the list's Edit action) opens the general form once the record has loaded.
@@ -881,7 +923,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
   if (isCustomer) tabs.push({ value: 'customer-profile', label: tx('Customer Profile'), icon: Users });
   if (isCustomer) tabs.push({ value: 'sales-config', label: tx('Sales Config'), icon: SlidersHorizontal });
   tabs.push({ value: 'accounting', label: tx('Accounting'), icon: Landmark });
-  tabs.push({ value: isCustomer ? 'invoices' : 'expenses-purchases', label: isCustomer ? tx('Invoices') : tx('Expenses/Purchases'), icon: isCustomer ? DollarSign : Receipt });
+  tabs.push({ value: isCustomer ? 'invoices' : 'expenses-purchases', label: isCustomer ? tx('Invoices') : tx('Bills & expenses'), icon: isCustomer ? DollarSign : Receipt });
   tabs.push({ value: 'payments', label: isCustomer ? tx('Payments and Follow-ups') : tx('Payments'), icon: Activity });
   if (canCrm) {
     tabs.push({ value: 'crm', label: tx('CRM'), icon: Handshake });
@@ -981,6 +1023,38 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
             <div className="text-xs font-medium text-muted-foreground">{tx('Last invoice')}</div>
             <div className="mt-0.5 text-lg font-semibold">{balance.lastInvoiceDate ? date(balance.lastInvoiceDate) : <span className="text-sm font-normal text-muted-foreground">{tx('None yet')}</span>}</div>
           </div>
+        </div>
+      )}
+      {canSupplierFinance && payable && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('We owe')}</div>
+            <div className="mt-0.5 text-lg font-semibold tabular-nums">{formatAmount(Number(payable.payable) || 0)}</div>
+            {Number(payable.unapplied) > 0 && <div className="text-xs text-muted-foreground">{formatAmount(Number(payable.unapplied))} {tx('paid in advance, not yet applied')}</div>}
+          </div>
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('Overdue')}</div>
+            <div className={`mt-0.5 text-lg font-semibold tabular-nums ${Number(payable.overdue) > 0 ? 'text-rose-600 dark:text-rose-400' : ''}`}>{formatAmount(Number(payable.overdue) || 0)}</div>
+            {Number(payable.dueSoon) > 0 && <div className="text-xs text-muted-foreground">{formatAmount(Number(payable.dueSoon))} {tx('due in 7 days')}</div>}
+          </div>
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('Qualification')}</div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <QualificationBadge status={payable.lifecycleStatus} />
+              {payable.riskClass && <span className="text-xs capitalize text-muted-foreground">{tx('Risk')}: {payable.riskClass}</span>}
+            </div>
+            {payable.certificatesExpiring > 0 && <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">{tx('A certificate expires within 30 days')}</div>}
+          </div>
+          <div className="rounded-xl border bg-card px-4 py-3 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">{tx('Activity')}</div>
+            <div className="mt-0.5 text-lg font-semibold">{payable.lastBillDate ? date(payable.lastBillDate) : <span className="text-sm font-normal text-muted-foreground">{tx('No bills yet')}</span>}</div>
+            <div className="text-xs text-muted-foreground">{payable.openOrders} {payable.openOrders === 1 ? tx('open order') : tx('open orders')}</div>
+          </div>
+        </div>
+      )}
+      {(payable?.lifecycleStatus === 'suspended' || payable?.lifecycleStatus === 'blacklisted') && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+          {tx('This supplier is {{status}}: new purchase orders are refused until procurement reinstates it.', { status: payable.lifecycleStatus === 'blacklisted' ? tx('blacklisted') : tx('suspended') })}
         </div>
       )}
       {balance?.suspendedAt && (

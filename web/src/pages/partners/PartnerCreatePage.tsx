@@ -203,6 +203,20 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel }: {
         const dups = (await api.get<Array<{ code: string; name: string }>>('/sales/customers/duplicates', { params: { name: general.name, email: general.email || undefined, phone: general.phone || undefined } })).data;
         if (dups.length && !confirm(`${tx('Possible duplicate')}: ${dups.map((d) => `${d.code} ${d.name}`).join(', ')}. ${tx('Create anyway?')}`)) return;
       } catch { /* the check is advisory: a user without access still creates */ }
+    } else {
+      // SUPP-1: the same supplier entered twice splits its bills, payments and AP balance across two records
+      try {
+        const name = general.name.trim().toLowerCase();
+        const email = general.email.trim().toLowerCase();
+        const tin = (general.taxNumber ?? '').trim().toLowerCase();
+        const terms = [general.name.trim(), tin].filter(Boolean);
+        const found = (await Promise.all(terms.map((search) => api.get<{ data: Array<{ id: string; code: string; name: string; email: string | null; taxNumber: string | null }> }>(
+          '/partners', { params: { type: 'supplier', search, pageSize: 10 } }).then((r) => r.data.data)))).flat();
+        const dups = [...new Map(found.filter((p) => p.name.trim().toLowerCase() === name
+          || (!!email && p.email?.trim().toLowerCase() === email)
+          || (!!tin && p.taxNumber?.trim().toLowerCase() === tin)).map((p) => [p.id, p])).values()];
+        if (dups.length && !confirm(`${tx('Possible duplicate')}: ${dups.map((d) => `${d.code} ${d.name}`).join(', ')}. ${tx('Create anyway?')}`)) return;
+      } catch { /* advisory only */ }
     }
     const clean = cleanProfile(profile);
     const body: Record<string, unknown> = {

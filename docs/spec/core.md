@@ -183,3 +183,28 @@ Additive routes and guards for the `/customers` screens (not in the Nest referen
 - Web: the customers list and the list's Edit action no longer send `contacts`/`addresses` on update (the PATCH
   replaces the whole set with a hard delete); existing partners edit contacts and addresses one at a time on their page.
 - Tests: `core/PartnerProfileIT` (`listFilters`, `addresses`, `deleteGuard`), `sales/SalesCustomerIT` (`balancesAndStats`, authz matrix).
+
+### Suppliers production readiness (2026-12-01, SUPP-1)
+
+Same treatment for the `/suppliers` screens (additive, not in the Nest reference):
+
+| Route | Permission | Notes |
+|---|---|---|
+| `GET /procurement/suppliers/stats` | `supplier:read` | suppliers total / active / inactive / new this month; qualification counts (approved, blocked = suspended + blacklisted, unqualified = no profile, prospect or provisional); suppliers with a certificate expiring within 30 days; payable, overdue, due in 7 days, unapplied, suppliers with a balance / overdue; open purchase orders (count, value in base currency) |
+| `GET /procurement/suppliers/balances?ids=a,b` | `supplier:read` | per supplier (≤ 200 ids, other-org ids dropped): payable, overdue, dueSoon, unapplied, lastBillDate, lastOrderDate, openOrders, lifecycleStatus, riskClass, certificatesExpiring |
+| `DELETE /partners/:id` | `partner:delete` | the CUST-1 409 guard now also counts `DebitNote`, `SupplierQuotation`, `SupplierClaim` and `Expense.supplierId` |
+
+- Payables use the single AP measure (`accounting.ApOpenItemsSql`: open vendor bills at their carrying rate + open
+  receipt-voucher payables, less unapplied supplier payments, base currency), so a supplier's `payable` equals its row
+  of `GET /reports/ap/aging` and the stats total equals the aging total. `overdue` = due at least one full day ago, i.e.
+  every aging bucket except `current`. "Open" purchase orders: `submitted, approved, sent, acknowledged,
+  partially_received, active`.
+- Web: new `SuppliersList` (KPIs linking to AP aging and purchase orders, status tabs, server sort, payable / overdue /
+  unapplied, qualification + expiring certificate, last bill / open orders, row actions). The supplier page gets a
+  payables strip, a suspended / blacklisted banner, and a "Bills & expenses" tab that lists the supplier's vendor bills
+  with what is still open (it used to repeat the purchase-orders table); status colours work in dark mode and failed
+  loads show a retry instead of an empty table. Creating a supplier warns about a possible duplicate (same name, email or
+  TIN). The generic partner list opens a both-ways partner on the page of the list it was clicked from.
+- Tests: `invoicing/VendorBillListIT.supplierBalancesAndStats` (ties to the AP aging, tenant isolation, 200-id cap),
+  `procurement/ProcurementSupplierPolicyIT` (authz matrix 28), `core/PartnerProfileIT.deleteGuard` (supplier bill /
+  expense → 409).

@@ -57,7 +57,7 @@ export const RULES: readonly Rule[] = [
     'budget-vs-actual', 'consolidated', 'cost-center-pnl', 'cost-center-matrix', 'profitability', 'tax-summary',
     'tax-pack', /^fx-/, 'inventory-valuation', 'inventory-gl-tieout', 'inventory-integrity',
     'inventory-feature-usage', 'tieout', /^journal/, 'account-ledger',
-    'supplier-ledger', 'money-overview', 'money-activity', /^dashboard-/, 'sales-analysis', 'sales', 'bi',
+    'supplier-ledger', 'supplier-stats', 'supplier-balances', 'money-overview', 'money-activity', /^dashboard-/, 'sales-analysis', 'sales', 'bi',
     'bi-datasets', 'analytics', 'crm-analytics', 'procurement-analytics', /reconciliation$/, 'year-closing-balances',
     'opening-balances', 'cash-account-transactions', 'statement', 'customer-statement', 'branch-comparison',
     'ops-dashboard', 'fixed-assets-dashboard', 'grni-reconciliation', 'three-way-match', 'job-costing',
