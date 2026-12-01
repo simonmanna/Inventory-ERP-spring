@@ -500,7 +500,7 @@ public class ProductionService {
                     .requireAvailable(materialsMustBeOnHand())
                     // IPR 1d (SW-4, E-1a): the material line on its ledger row; stock reserved for sales orders is
                     // not consumed.
-                    .sourceLine(str(line, "id")).honourReservations(null);
+                    .sourceLine(str(line, "id")).honourReservations(List.of(id)); // K-review: its own reservation
             if ("rework".equals(order.get("orderKind"))) {
                 // IPR wave 3 (new defect, X-3 × rework): a rework order consumes the held units from QC quarantine;
                 // that is the quality flow taking them back, not a consumption the hold must refuse.
@@ -753,8 +753,11 @@ public class ProductionService {
         reservations.release(SOURCE, id);
         costing.recordVariances(id);
         if (standardUnit != null) {
+            // K-review (R4): the register rows cover the whole order — the partial receipts (their quantity and the
+            // standard value they took out of WIP) with the last one; the journal (the residual) is unchanged.
             String varianceJe = standards.postProductionVariances(id, code, str(order, "outputProductId"),
-                    pool.subtract(outputValue), qtyProducedBase, outputValue, stockPosting.wipAccount(), date);
+                    pool.subtract(outputValue), qtyProducedBase.add(partials.quantityBase()),
+                    outputValue.add(partials.wipCredit()), stockPosting.wipAccount(), date);
             if (varianceJe != null) {
                 db.jdbc().sql("UPDATE \"ProductionOrder\" SET \"varianceJournalEntryId\" = ? WHERE id = ?")
                         .params(varianceJe, id).update();

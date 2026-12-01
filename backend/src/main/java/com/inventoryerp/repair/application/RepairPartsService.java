@@ -3,6 +3,7 @@ package com.inventoryerp.repair.application;
 import static com.inventoryerp.repair.application.RepairDb.nz;
 
 import com.inventoryerp.core.domain.Product;
+import com.inventoryerp.inventory.application.LocationScope;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockMove.Issued;
 import com.inventoryerp.inventory.application.StockReversalService;
@@ -29,7 +30,7 @@ import org.springframework.stereotype.Service;
  *
  * <p>K4 (X-11): a reserved part with a product and a location holds its stock through an inventory
  * {@code StockReservation} (source {@code repair_part}, id = the part): other issuers see less free stock and the
- * engine keeps them off it. The issue consumes the reservation; deleting the part, or cancelling or closing its repair
+ * engine keeps them off it. The issue consumes the reservation (after the stock move, K-review R6); deleting the part, or cancelling or closing its repair
  * order, releases it.
  */
 @Service
@@ -46,13 +47,15 @@ public class RepairPartsService {
     private final StockService stock;
     private final StockReversalService reversals;
     private final StockReservationService reservations;
+    private final LocationScope scope;
 
     public RepairPartsService(RepairDb db, StockService stock, StockReversalService reversals,
-            StockReservationService reservations) {
+            StockReservationService reservations, LocationScope scope) {
         this.db = db;
         this.stock = stock;
         this.reversals = reversals;
         this.reservations = reservations;
+        this.scope = scope;
     }
 
     public List<Map<String, Object>> listParts(Map<String, String> query) {
@@ -156,14 +159,13 @@ public class RepairPartsService {
             if (!PosSql.truthy(part.get("productId"))) {
                 throw ApiException.badRequest("Part has no linked product — stock cannot be relieved");
             }
+            // K-review (R3): the source location must be in the caller's branch scope (403 otherwise).
+            scope.assertAllowed(locationId.toString());
             Object ref = order != null && order.get("repairNumber") != null ? order.get("repairNumber")
                     : part.get("repairOrderId");
 
             BigDecimal quantity = RepairDb.jsNumOrZero(part.get("quantity"));
             Object variantId = nz(dto.get("variantId"), part.get("variantId"));
-            // K4 (X-11): the part's own reservation turns into this issue (consumed first, like a processing job's
-            // input), so the engine's reservation guard does not count it against the part itself.
-            reservations.consume(StockReservationService.REPAIR_PART, id);
             StockMove move = StockMove.of((String) part.get("productId"), locationId.toString(), quantity)
                     .variant(PosSql.truthy(variantId) ? variantId.toString() : null).sourceLine(id);
             move.moveType = "issue";
@@ -171,8 +173,12 @@ public class RepairPartsService {
             move.sourceId = id;
             move.reference = "Repair " + ref;
             move.notes = dto.get("notes") == null ? null : dto.get("notes").toString();
-            move.honourReservations(null); // K1 (F5): stock reserved for sales orders is not a repair part
+            // K1 (F5) / K-review (R1, R6): the issue leaves every other document's reservation alone; the part is
+            // the holder of its own, which the issue consumes afterwards: cell locks (L4/L5, taken by the issue)
+            // before the reservation row (L6).
+            move.honourReservations(List.of(id));
             Issued issued = stock.issue(move);
+            reservations.consume(StockReservationService.REPAIR_PART, id);
 
             BigDecimal totalCost = issued.totalValue().abs().setScale(6, java.math.RoundingMode.HALF_UP);
             BigDecimal unitCost = quantity.signum() > 0

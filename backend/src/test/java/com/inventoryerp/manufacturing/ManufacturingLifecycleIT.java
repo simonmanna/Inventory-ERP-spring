@@ -515,6 +515,41 @@ class ManufacturingLifecycleIT extends InventoryAuditSupport {
         green("STANDARD equivalence");
     }
 
+    /** The standard-cost variance register rows of an order: kind → (quantity, standard, actual, amount). */
+    Map<String, List<BigDecimal>> varianceRegister(String orderId) {
+        Map<String, List<BigDecimal>> out = new java.util.TreeMap<>();
+        asOrgRun(() -> jdbc.sql("SELECT kind::text AS kind, SUM(quantity) AS q, SUM(\"standardCost\") AS s,"
+                + " SUM(\"actualCost\") AS a, SUM(amount) AS m FROM \"StandardCostVariance\" WHERE \"organizationId\" = ?"
+                + " AND \"sourceId\" = ? GROUP BY 1").params(org, orderId).query().listOfRows().forEach(r -> out.put(
+                        (String) r.get("kind"), List.of(((BigDecimal) r.get("q")).stripTrailingZeros(),
+                                ((BigDecimal) r.get("s")).stripTrailingZeros(),
+                                ((BigDecimal) r.get("a")).stripTrailingZeros(),
+                                ((BigDecimal) r.get("m")).stripTrailingZeros()))));
+        return out;
+    }
+
+    @Test
+    @DisplayName("K-review R4: after a partial and Complete, the STANDARD variance register rows cover the whole order"
+            + " (quantity, standard and actual totals) like one Complete")
+    void partialOutputStandardVarianceRegister() {
+        String flour = prod("KRFLOUR");
+        String cake = prod("KRCAKE");
+        stockIn(bakery, flour, 80, 100);
+        activateStandard(cake, 18);
+        String bomId = bom(cake, flour, 20, 4, Map.of("overheadCost", 40));
+        String single = started(bomId);
+        okA(201, "POST", PO + single + "/complete", Map.of("qtyProduced", 20));
+        String split = started(bomId);
+        keyedOk(PO + split + "/partial-output", Map.of("quantity", 5));
+        okA(201, "POST", PO + split + "/complete", Map.of("qtyProduced", 15));
+        Map<String, List<BigDecimal>> one = varianceRegister(single);
+        assertThat(one).as("one complete has a variance register row").isNotEmpty();
+        assertThat(one.values().iterator().next().get(0)).as("produced quantity").isEqualByComparingTo("20");
+        assertThat(one.values().iterator().next().get(1)).as("standard total 20 × 18").isEqualByComparingTo("360");
+        assertThat(varianceRegister(split)).as("partial + complete register = one complete").isEqualTo(one);
+        green("STANDARD variance register after a partial");
+    }
+
     // ------------------------------------------------------------------ WIP-3 late cost on a cancelled order
 
     @Test

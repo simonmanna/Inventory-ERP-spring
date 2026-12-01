@@ -1297,7 +1297,9 @@ public class StageExecutionService implements StageCheckpointResults {
                 .strategy(m.get("distStrategy") != null ? str(m, "distStrategy") : "FEFO")
                 .batch(batchNumber != null ? batchNumber : str(m, "batchNumber")).date(date).source(SOURCE, pid)
                 .notes(code).skipGl().requireAvailable(strict || production.materialsMustBeOnHand()) // ACR-19
-                .honourReservations(null); // K1 (F5): stage materials leave sales-order reservations alone
+                // K1 (F5) / K-review (R1): stage materials leave other documents' reservations alone; the order's own
+                // (production_order, sourceId = the order) is its holder.
+                .honourReservations(List.of(str(c.order, "id")));
         Issued res = stock.issue(move);
         stockPosting.postProductionConsume(str(m, "productId"), res.totalValue(), date, SOURCE, pid,
                 "Stage material · " + code);

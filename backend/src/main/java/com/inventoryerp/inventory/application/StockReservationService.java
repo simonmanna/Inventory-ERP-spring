@@ -133,11 +133,15 @@ public class StockReservationService {
      * K4 (X-11): {@link #reserve} for a document that may only hold stock the cell has: after the reservation (under
      * the cell lock it takes), every active reservation at the cell together must stay within its on-hand quantity,
      * else the reservation is refused with the processing-job wording. The location must exist (404
-     * {@code Location not found}).
+     * {@code Location not found}) and be in the caller's branch scope (K-review R3: 403
+     * {@code This location is outside your data access}).
      */
     @Transactional
     public Map<String, Object> reserveFromStock(Reserve dto) {
         lookups.requireLocation(dto.locationId());
+        scope.assertAllowed(dto.locationId()); // K-review (R3): the caller's branch scope, as reserveForUser
+        // reserve() takes the cell locks (L4 advisory, L5 StockItem) before its row (L6); the measure below runs under
+        // them in this transaction, so a concurrent reserve or issue of the cell waits until commit.
         Map<String, Object> row = reserve(dto);
         BigDecimal onHand = jdbc.sql("SELECT COALESCE(sum(quantity), 0) FROM \"StockItem\" WHERE \"organizationId\" = ?"
                         + " AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ?")
