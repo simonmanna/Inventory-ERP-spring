@@ -46,11 +46,13 @@ public class RepairService {
     private final RepairDb db;
     private final SequenceService seq;
     private final LifecycleRegistry lifecycles;
+    private final RepairPartsService parts;
 
-    public RepairService(RepairDb db, SequenceService seq, LifecycleRegistry lifecycles) {
+    public RepairService(RepairDb db, SequenceService seq, LifecycleRegistry lifecycles, RepairPartsService parts) {
         this.db = db;
         this.seq = seq;
         this.lifecycles = lifecycles;
+        this.parts = parts;
     }
 
     // ─── orders ───
@@ -164,7 +166,8 @@ public class RepairService {
 
     /**
      * Guarded transition with a status-history row. The order is read and locked inside the transaction, so two
-     * concurrent transitions cannot both pass the lifecycle check against the same stale status.
+     * concurrent transitions cannot both pass the lifecycle check against the same stale status. K4 (X-11): moving to
+     * {@code cancelled} or {@code closed} releases the stock the order's parts still hold, in the same transaction.
      */
     Map<String, Object> transition(String id, String to, String action, Object note, Map<String, Object> extra) {
         String orgId = RepairDb.org();
@@ -201,6 +204,9 @@ public class RepairService {
             Map<String, Object> updated = db.update(RepairOrder.class, id, data);
             db.insert(RepairStatusHistory.class, Obj.of("organizationId", orgId, "repairOrderId", id,
                     "fromStatus", from, "toStatus", to, "action", action, "note", note, "changedBy", userId));
+            if ("cancelled".equals(to) || "closed".equals(to)) {
+                parts.releaseOrderParts(id);
+            }
             return updated;
         });
     }

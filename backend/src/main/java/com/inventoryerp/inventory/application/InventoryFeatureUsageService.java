@@ -96,6 +96,9 @@ public class InventoryFeatureUsageService {
     /** Evidence of IIP J6 (enhancements, incl. E7 serial capture on PO / GRN receipt). */
     static final String EVIDENCE_IIP_J6 = "docs/audits/iip-evidence/J6.md";
 
+    /** Evidence of K4 (X-11 repair reservations hold stock; S11 bin drift and orphan pick-order checks). */
+    static final String EVIDENCE_K4 = "docs/audits/k-evidence/K4.md";
+
     private record Def(String key, String label, String sql) {}
 
     /** Ledger rows of the organisation with one of the given reference types (index on org, referenceType). */
@@ -210,7 +213,7 @@ public class InventoryFeatureUsageService {
             p2("X-8", "POS order stock paths", List.of("pos_orders")).fixed(EVIDENCE_W3),
             p2("X-9", "Manufacturing simple orders", List.of("manufacturing_orders")),
             p2("X-10", "POS kitchen voids", List.of("pos_kitchen_voids")).fixed(EVIDENCE_IIP_J1),
-            p2("X-11", "Repair parts", List.of("repair")),
+            p2("X-11", "Repair parts", List.of("repair")).fixed(EVIDENCE_K4),
             p2("F4", "Sales returns of variant products", List.of("sales_returns", "variants")).fixed(EVIDENCE_IIP_J2),
             p2("F5", "Sales-order reservations", List.of("sales_order_reservations")),
             p2("F6", "Vendor bills with automatic receipt", List.of("vendor_bill_auto_receive")).fixed(EVIDENCE_W3),
@@ -229,7 +232,7 @@ public class InventoryFeatureUsageService {
             p2("S6", "Lot products and adjustments", List.of("lot_products", "adjustments")).fixed(EVIDENCE_IIP_J3),
             p2("S8", "Stock-outs", List.of("stock_outs")).fixed(EVIDENCE_IIP_J3),
             p2("S10", "Count sessions", List.of("count_sessions")).fixed(EVIDENCE_IIP_J3),
-            p2("S11", "Warehouse bins", List.of("warehouse_bins")),
+            p2("S11", "Warehouse bins", List.of("warehouse_bins")).fixed(EVIDENCE_K4),
             p2("S12", "Count sessions", List.of("count_sessions")).fixed(EVIDENCE_IIP_J3),
             p2("S13", "Any inventory use", List.of("inventory_in_use")),
             p2("S14", "Reservations", List.of("reservations")).fixed(EVIDENCE_PHASE3),

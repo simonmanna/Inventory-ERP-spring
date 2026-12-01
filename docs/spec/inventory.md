@@ -850,6 +850,24 @@ Evidence: [J5.md](../audits/iip-evidence/J5.md). Branch `phase/IIP-j5`.
   for the lot / serial trace reads; `InventoryLedger_organizationId_referenceType_referenceId_idx` is dropped as an
   exact prefix of `InventoryLedger_reference_seq_idx` (V654). Schema-only: no row changes.
 
+### K4: repair reservations and warehouse checks (2026-12-01, not in Nest; awaiting owner approval)
+
+Evidence: [K4](../audits/k-evidence/K4.md).
+
+- **X-11: a repair part's reservation is a stock reservation.** `StockReservationService.REPAIR_PART`
+  (`repair_part`, source id = the part) is written by `POST /repair/orders/{id}/parts` when the part names a product and
+  a location. New `StockReservationService.reserveFromStock`: refuses when all active reservations at the cell together
+  would exceed its on-hand quantity (400 `Insufficient unreserved stock for <product>: on hand <n>, already reserved
+  <r>, requested <q>.`, the processing-job wording) and 404 `Location not found` for an unknown location.
+- **The engine keeps other issues off repair reservations** like processing-job reservations (same exemptions:
+  reversals and POS): 400 `Insufficient unreserved stock for <product>: on hand <n>, reserved for repair orders <r>,
+  requested <q>.` (`, reserved for processing jobs <p>` is added when both hold the cell). The processing-only refusal
+  keeps its text. Transfers and receipts are not checked (as for processing).
+- The `reservations` gating check now judges `repair_part` sources: active while the part is `reserved` and its repair
+  order is not closed / cancelled.
+- **S11:** report-only checks `bin_drift` and `pick_orders_orphaned` (table above). Neither changes anything; the
+  existing reconcile and pick-order cancel routes are the remedies, run by a user.
+
 ### IIP enhancements (not in Nest)
 
 Stage J6 of the inventory integration program (2026-11-30). New features under new routes, no Nest counterpart; nothing
@@ -1045,6 +1063,8 @@ Organisation-level checks are skipped under a location filter.
 | `quality_hold_unquarantined` | quality lot on hold still in a non-quarantine location |
 | `period_shifted` | informational: movements whose journal falls in another fiscal period than the movement (org time zone) |
 | `pos_invoice_unposted` | IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue row (organisation level; skipped under `manual` timing) |
+| `bin_drift` | K4 (S11): per (location, product, variant) with bins, binned + staged > ledger quantity + issued awaiting ship (the warehouse overview's `mismatch`; `excessQty` = what `POST /warehouse/locations/{id}/reconcile` would trim). Report-only: an issue outside the pick orders (POS, stock-out without a pick) causes it by design |
+| `pick_orders_orphaned` | K4 (S11): open sourced pick order whose document is gone (`source_missing`), cancelled / rejected / reversed (`source_cancelled`), or done / delivered / closed / completed with nothing of its issue at the location left for this order (`source_fulfilled`); rows show `openPickQty` (still in bins) and `stagedQty`. Cleared by `POST /warehouse/pick-orders/{id}/cancel` |
 | `feature_risk` | P2 findings promoted by feature use (organisation level), see [feature-risk map](inventory-feature-risk-map.md) |
 
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in

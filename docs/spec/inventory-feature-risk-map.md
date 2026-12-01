@@ -83,7 +83,7 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | X-8 | POS order stock paths | `pos_orders` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
 | X-9 | Manufacturing simple orders | `manufacturing_orders` | open | |
 | X-10 | POS kitchen voids | `pos_kitchen_voids` | fixed | `docs/audits/iip-evidence/J1.md` |
-| X-11 | Repair parts | `repair` | open | |
+| X-11 | Repair parts | `repair` | fixed | `docs/audits/k-evidence/K4.md` |
 | F4 | Sales returns of variant products | `sales_returns` + `variants` | fixed | `docs/audits/iip-evidence/J2.md` |
 | F5 | Sales-order reservations | `sales_order_reservations` | open | |
 | F6 | Vendor bills with automatic receipt | `vendor_bill_auto_receive` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
@@ -99,7 +99,7 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | S6 | Lot products and adjustments | `lot_products` + `adjustments` | fixed | `docs/audits/iip-evidence/J3.md` |
 | S8 | Stock-outs | `stock_outs` | fixed | `docs/audits/iip-evidence/J3.md` |
 | S10 | Count sessions | `count_sessions` | fixed | `docs/audits/iip-evidence/J3.md` |
-| S11 | Warehouse bins | `warehouse_bins` | open | |
+| S11 | Warehouse bins | `warehouse_bins` | fixed | `docs/audits/k-evidence/K4.md` |
 | S12 | Count sessions | `count_sessions` | fixed | `docs/audits/iip-evidence/J3.md` |
 | S13 | Any inventory use | `inventory_in_use` | open | |
 | S14 | Reservations | `reservations` | fixed | `docs/audits/ipr-evidence/3-security-controls.md` |
