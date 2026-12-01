@@ -1950,7 +1950,10 @@ channels per event. The actor is never told.
 - [x] AI-0 PR-01 dashboard `freshness` (sources, agents, last run, replay detection) and an honest overview (state pill,
   freshness strip, no decorative AI ticks or detection brackets); agent-health alert links to `/ai-operations`.
   Tests: `LpFreshnessIT`, `freshness.test.ts`.
-- [ ] AI-0 PR-02 pilot engine fixes
+- [x] AI-0 PR-02 pilot engine fixes: service_vision reads the day before's sales and cancellations (V-K3); V-F1 skips
+  station-linked counters; V-B1 counts only sales that drew a bar product when the bar's products are known; an
+  insights day without events of its own is computed, not failed. Zones judging only after `createdAt` is kept (by
+  design). Tests: `LpRestaurantEnginesTest`, `LpBarPourEngineTest`, `LpInsightsIT`.
 - [ ] AI-0 PR-03 Android line removals and drawer kick (`PosCartLineRemoval`, V810)
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)

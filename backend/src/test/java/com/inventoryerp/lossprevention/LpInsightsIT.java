@@ -314,4 +314,28 @@ class LpInsightsIT extends ApiTestSupport {
     void authorization() {
         assertThat(assertAuthorizationMatrix(LossPreventionInsightsController.class)).isEqualTo(10);
     }
+
+    @Test
+    @Order(99)
+    @DisplayName("AI-0: a day marked only by the next day's kitchen stage is computed (empty), not failed forever")
+    void dayWithoutEventsOfItsOwn() {
+        // Outside the range the other tests of this suite use (523–623 days ago), inside the 24-month retention.
+        LocalDate next = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(650 + (long) (Math.random() * 40));
+        LocalDate empty = next.minusDays(1);
+        Map<String, Object> e = event("kitchen.stage", "late-stage-" + next, "00:20:00", "ticket", "kds",
+                Map.of("ticketId", "tl-" + source), Map.of("stage", "dispatched", "station", "Hot"));
+        e.put("businessDate", next.toString());
+        e.put("occurredAt", next + "T00:20:00Z");
+        ingest(List.of(e));
+        jdbc.sql("UPDATE \"LpMetricDay\" SET \"dirtyAt\" = \"dirtyAt\" - INTERVAL '1 hour' WHERE \"organizationId\" = ?"
+                + " AND \"businessDate\" BETWEEN ? AND ?").params(demoOrg, java.sql.Date.valueOf(empty),
+                java.sql.Date.valueOf(next)).update();
+        TenantContext.run(TenantContext.TenantStore.organization(demoOrg), () -> insights.computeDue());
+        Map<String, Object> row = jdbc.sql("SELECT state, \"lastError\", \"maxSeq\" FROM \"LpMetricDay\" WHERE"
+                + " \"organizationId\" = ? AND \"branchId\" = ? AND \"businessDate\" = ?")
+                .params(demoOrg, branch(), java.sql.Date.valueOf(empty)).query().singleRow();
+        assertThat(row.get("state")).isEqualTo("computed");
+        assertThat(row.get("lastError")).isNull();
+        assertThat(row.get("maxSeq")).isNull();
+    }
 }

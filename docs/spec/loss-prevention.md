@@ -651,7 +651,10 @@ measurement device, settles with `visionSettleMinutes`, and records the branch's
 - The product of a reading is `payload.productId`, else the device's. Sold volume is Σ `lines[].ingredients[].quantity`
   of the product on the day's sales. B04 does not run on a day with a sale line without `ingredients`.
 - V-B1 and V-B2 read `vision.handling` with `action` `tilted` on a `bar_counter` zone. A drink sale has a line that drew
-  an ingredient; a sale without the recipe data counts as one.
+  one of the bar's products (the products of the branch's pour meters and of the day's `pour.measured` readings); when
+  the bar has no such product known, any line that drew an ingredient counts. A sale without the recipe data counts as
+  one. The finding's detail says `barProductsKnown`. (AI-0, ADR-S102: before, a coffee explained a pour, so in a cafe
+  V-B1 could only fire when nothing at all sold.)
 - V-B2 needs the zone linked to a `station` and a live meter with the same station (compared without case). It is
   skipped, never found, inside a `measurement.gap` of one of those meters or past the watermark of the agent that
   reads one; a meter posted by an outside system has no watermark.
@@ -685,7 +688,11 @@ Brief: [LP4](../phases/LP4-restaurant-cafe.md).
 - V-K1 compares with Σ `itemCount` of the tickets of the zone's station (all, when the zone has no station link)
   first `prepared` or `dispatched` in the period widened by `slackMinutes`. V-F1 compares with Σ line quantities of
   the sales at the zone's till (a zone linked to a `counter`, or not linked: all sales of the branch); its exposure
-  is the excess × the average price of the items sold in the period.
+  is the excess × the average price of the items sold in the period. V-F1 does not run on a `cafe_counter` linked to a
+  `station`: that zone is judged against what its station prepared (V-F2). (AI-0, ADR-S102: against all the branch's
+  sales it fired on normal dine-in trade, where guests get their coffee before they pay.)
+- `service_vision` reads `kitchen.ticket_created`, `sale.completed` and `order.cancelled` from the day before as well,
+  so an order opened and closed the day before does not keep its table open all day (V-K3; AI-0).
 - A period is skipped, never found, when a ticket in it has no `itemCount`, when the zone has a `vision.gap` in it,
   or when it ends after the camera's watermark; the run is then marked `observationGap`.
 - LP4b, the rest of the design's restaurant and cafe rules (the engine now also reads `order.cancelled` and `dining`
@@ -900,6 +907,12 @@ default to the last 30 days. `pageSize` defaults to 50, at most 200.
 trigger refuses any update. Deleting is left to retention: the ledger's (`retentionMonths`, V577) and evidence's. Evidence
 retention (LP1) deletes the stored clip, marks its row `deleted` and records the deletion in the access trail.
 `seq` is the ledger order, which is arrival order and not event-time order.
+
+## Known limits (by design)
+
+- A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it
+  did not watch. A replayed pilot must therefore backdate them (the demo's `backdate` step). Reviewed in AI-0
+  (ADR-S102) and kept: changing it would let a newly drawn zone judge the past.
 
 ## Deviations
 

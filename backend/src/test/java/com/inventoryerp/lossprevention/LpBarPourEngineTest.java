@@ -160,6 +160,32 @@ class LpBarPourEngineTest {
         assertThat(f.getFirst().detail()).containsEntry("pouredAt", at("02:00:00").toString());
     }
 
+    /** A coffee: a line that drew milk and beans, none of them a bar product. */
+    LedgerEvent coffeeSale(String time) {
+        seq++;
+        return new LedgerEvent("s" + seq, seq, "sale.completed", "cashier-1", "inv" + seq, null, null, null, null, DAY,
+                at(time), "order", "observed", Obj.of("lines", List.of(Obj.of("quantity", 1, "total", 4,
+                        "ingredients", List.of(Obj.of("productId", "prod-milk", "quantity", 200), Obj.of("productId",
+                                "prod-beans", "quantity", 18))))));
+    }
+
+    @Test
+    @DisplayName("V-B1 (AI-0): with the bar's products known, a coffee does not explain a pour; a vodka sale does;"
+            + " a bar without meters falls back to any recipe sale")
+    void coffeeDoesNotExplainPour() {
+        List<LedgerEvent> withCoffee = List.of(tilt("21:00:00", "zb", "0.9"), pour("21:00:01", "d1", "25", null),
+                coffeeSale("21:01:00"));
+        List<Finding> f = engine.evaluate(input(withCoffee, false, SEEN));
+        assertThat(codes(f)).containsExactly("V-B1");
+        assertThat(f.getFirst().detail()).containsEntry("barProductsKnown", true);
+        assertThat(engine.evaluate(input(List.of(tilt("21:00:00", "zb", "0.9"), pour("21:00:01", "d1", "25", null),
+                sale("21:01:00", "25")), false, SEEN))).isEmpty();
+        Map<String, Object> noMeters = new java.util.LinkedHashMap<>(SEEN);
+        noMeters.put("devices", List.of());
+        assertThat(codes(engine.evaluate(input(withCoffee, false, noMeters)))).as("no bar product known")
+                .doesNotContain("V-B1");
+    }
+
     @Test
     @DisplayName("V-B2: a pour seen with no reading from the station's spout is found; a reading explains it")
     void tiltWithoutReading() {

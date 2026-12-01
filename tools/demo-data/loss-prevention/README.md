@@ -52,12 +52,14 @@ run is all duplicates. The 14 days are fixed at the first run (`start` in the st
   the till with no sale (V-C3).
 - A 40-minute front-door camera gap on day 7.
 
-## Modelling choices forced by the engines (worth fixing in the module)
+## Modelling choices forced by the engines
 
-- Service vision loads the previous day's kitchen tickets but not that day's sales or cancellations, so a table used
+Fixed in AI-0 (ADR-S102); kept here because the planted data was shaped around them:
+
+- (Fixed: the engine now reads the day before's sales and cancellations too.) Service vision loaded the previous day's kitchen tickets but not that day's sales or cancellations, so a table used
   the day before looks occupied all day and V-K3 is silent for it. The demo keeps table 4 free on days 10 and 11.
-- V-F1 also runs on a `cafe_counter` linked to a station and compares it with all branch sales; dine-in guests get
+- (Fixed: V-F1 now skips station-linked counters.) V-F1 also ran on a `cafe_counter` linked to a station and compares it with all branch sales; dine-in guests get
   their coffee before they pay, so it fires on normal trade, while V-F2 on the same zone needs those hand-overs. The
   demo sends dine-in drinks from a separate "Table drinks" station that does not cross the pick-up line.
-- V-B1 counts any sale with recipe data as a drink sale (coffee included), so in a cafe it can only fire when nothing
+- (Fixed: with pour meters, only sales that drew a bar product count.) V-B1 counted any sale with recipe data as a drink sale (coffee included), so in a cafe it can only fire when nothing
   at all is being sold. The planted V-B1 pours are after closing.
