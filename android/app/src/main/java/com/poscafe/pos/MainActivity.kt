@@ -192,7 +192,11 @@ class MainActivity : ComponentActivity() {
      * Keyboard-wedge scanners: a fast burst of keys ending in Enter/Tab is a scan for the screen listening
      * ([com.poscafe.pos.scan.HidScanner]) even when no field has focus. While a text field takes input the IME
      * connection is active, and every key goes to it untouched.
+     *
+     * RestrictedApi: `Activity.dispatchKeyEvent` is public platform API; lint flags it only because androidx's
+     * ComponentActivity re-declares it with `@RestrictTo`. Overriding it from an app Activity is the documented way.
      */
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
         val typing = imm?.isAcceptingText == true

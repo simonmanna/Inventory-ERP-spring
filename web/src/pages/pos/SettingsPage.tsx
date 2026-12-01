@@ -174,7 +174,7 @@ export function PosSettingsPage() {
             ) : null}
           </CardContent>
         </Card>
-        <RetailSettingsCard value={retail} onChange={setRetail} defaultOpen={posMode === 'retail'} />
+        <RetailSettingsCard value={retail} onChange={setRetail} defaultOpen={resolveCapabilities({ posMode, capabilities: capOverrides }).priceOverride} />
         <Card>
           <CardHeader>
             <CardTitle className="text-base">{tx('Register & drawer')}</CardTitle>
