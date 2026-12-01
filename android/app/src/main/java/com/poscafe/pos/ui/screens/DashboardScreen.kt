@@ -146,6 +146,7 @@ internal fun dashboardApps(permissions: Set<String>, standalone: Boolean, isReta
     app("suppliers", "Suppliers", Icons.Outlined.Business, 0xFF0369A1, AppTarget.Route("suppliers"), "supplier:read", "supplier:manage"),
     app("customers", "Customers", Icons.Outlined.People, 0xFFEC4899, AppTarget.Route("customers"), "partner:read"),
     if (standalone) null else app("crm", "CRM", Icons.Outlined.Handshake, 0xFFDB2777, AppTarget.Route("crm"), *CRM_PERMISSIONS),
+    if (standalone) null else app("lp-inbox", "Loss cases", Icons.Outlined.Insights, 0xFFB91C1C, AppTarget.Route("lp-inbox"), "lp:investigate"),
     app("expenses", "Expenses", Icons.Outlined.Description, 0xFFDC2626, AppTarget.Route("expenses"), "expense:create", "expense:read"),
     app("shifts", "Shifts", Icons.AutoMirrored.Outlined.ReceiptLong, 0xFF64748B, AppTarget.Route("shift-history"), "cash_session:read", "pos:reports"),
     app("registers", "Registers", Icons.Outlined.PointOfSale, 0xFF475569, AppTarget.Route("registers"), "cash_register:update", "cash_register:create"),

@@ -21,6 +21,7 @@ import {
 import { MetersTab } from '@/pages/loss-prevention/MetersTab';
 import { ResearchTab } from '@/pages/loss-prevention/ResearchTab';
 import { RiskTab, RulePerformancePanel } from '@/pages/loss-prevention/RiskTab';
+import { useLpLiveUpdates } from '@/features/loss-prevention/api';
 import { AI_OPS_ALERTS_ENABLED, AI_OPS_LP_ENABLED } from './access';
 
 /**
@@ -36,6 +37,9 @@ export function AiOperationsPage() {
   const canConfigure = lp && can(PERMISSIONS.lossPrevention.configure);
   const canInvestigate = lp && can(PERMISSIONS.lossPrevention.investigate);
   const canEvidence = lp && can(PERMISSIONS.lossPrevention.evidence);
+  const canAssign = lp && can(PERMISSIONS.lossPrevention.assign);
+  const canClose = lp && can(PERMISSIONS.lossPrevention.close);
+  useLpLiveUpdates(lp);
   const licence = useLpLicence();
   const vision = lp && licence.vision;
   const insights = lp && licence.insights;
@@ -112,7 +116,8 @@ export function AiOperationsPage() {
           {alerts && <TabsContent value="alerts" className="mt-4 space-y-4"><AlertEventsTab /></TabsContent>}
           {lp && (
             <TabsContent value="cases" className="mt-4 space-y-4">
-              <CasesTab canInvestigate={canInvestigate} canConfigure={canConfigure} vision={vision} canEvidence={canEvidence} />
+              <CasesTab canInvestigate={canInvestigate} canConfigure={canConfigure} vision={vision} canEvidence={canEvidence}
+                canAssign={canAssign} canClose={canClose} />
             </TabsContent>
           )}
           <TabsContent value="reports" className="mt-4 space-y-6">

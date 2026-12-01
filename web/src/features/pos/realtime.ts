@@ -28,9 +28,9 @@ export interface PosSignal {
  * A ticket for one stream connect; null when the API predates tickets (404) or the user may not hold one (403, e.g. a
  * tables-only role) — then the legacy query token is used on the streams that still accept it.
  */
-export async function fetchStreamTicket(): Promise<string | null> {
+export async function fetchStreamTicket(ticketPath = '/pos/stream-ticket'): Promise<string | null> {
   try {
-    const res = await api.post<{ ticket: string }>('/pos/stream-ticket', {}, { silentForbidden: true } as any);
+    const res = await api.post<{ ticket: string }>(ticketPath, {}, { silentForbidden: true } as any);
     return res.data?.ticket ?? null;
   } catch (e: any) {
     const status = e?.response?.status;
@@ -73,6 +73,8 @@ export function openTicketStream(
   path: string,
   params: Record<string, string | undefined>,
   handlers: { onMessage: (msg: any) => void; onReconnect?: () => void; onState?: (connected: boolean) => void },
+  /** AI-2: another module's ticket route (e.g. `/loss-prevention/stream-ticket`). */
+  ticketPath?: string,
 ): StreamHandle {
   let es: EventSource | null = null;
   let closed = false;
@@ -89,7 +91,7 @@ export function openTicketStream(
     if (closed) return;
     let ticket: string | null;
     try {
-      ticket = await fetchStreamTicket();
+      ticket = await fetchStreamTicket(ticketPath);
     } catch {
       handlers.onState?.(false);
       schedule();

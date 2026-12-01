@@ -312,6 +312,10 @@ class LpReconIT extends ApiTestSupport {
     @DisplayName("every route needs its permission")
     void authorization() {
         assertThat(assertAuthorizationMatrix(LossPreventionRuleController.class, LossPreventionRunController.class,
-                LossPreventionCaseController.class, LossPreventionReportController.class)).isEqualTo(24);
+                LossPreventionCaseController.class, LossPreventionReportController.class)).as("+acknowledge, +loss (AI-2)")
+                .isEqualTo(26);
+        // AI-1 investigation priority and rule performance; AI-2 stream ticket and stream.
+        assertThat(assertAuthorizationMatrix(com.inventoryerp.lossprevention.web.LossPreventionIntelligenceController.class,
+                com.inventoryerp.lossprevention.web.LossPreventionStreamController.class)).isEqualTo(5);
     }
 }

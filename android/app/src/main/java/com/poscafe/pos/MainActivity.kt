@@ -167,6 +167,7 @@ class MainActivity : ComponentActivity() {
                         composable("registers") { com.poscafe.pos.ui.screens.manage.RegistersScreen(onBack = { nav.popBackStack() }) }
                         composable("shift-history") { com.poscafe.pos.ui.screens.manage.ShiftHistoryScreen(onBack = { nav.popBackStack() }) }
                         composable("crm") { com.poscafe.pos.ui.screens.crm.CrmScreen(onBack = { nav.popBackStack() }) }
+                        composable("lp-inbox") { com.poscafe.pos.ui.screens.lp.LpInboxScreen(onBack = { nav.popBackStack() }) }
                         composable("customers") { com.poscafe.pos.ui.screens.manage.CustomersScreen(onBack = { nav.popBackStack() }) }
                         composable("suppliers") { com.poscafe.pos.ui.screens.manage.SuppliersScreen(onBack = { nav.popBackStack() }) }
                         composable("stock") { com.poscafe.pos.ui.screens.manage.StockScreen(onBack = { nav.popBackStack() }) }

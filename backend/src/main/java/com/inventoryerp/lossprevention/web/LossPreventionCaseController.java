@@ -23,6 +23,7 @@ import com.inventoryerp.lossprevention.application.LpCommands.AssignInput;
 import com.inventoryerp.lossprevention.application.LpCommands.CaseQuery;
 import com.inventoryerp.lossprevention.application.LpCommands.CloseInput;
 import com.inventoryerp.lossprevention.application.LpCommands.EscalateInput;
+import com.inventoryerp.lossprevention.application.LpCommands.LossInput;
 import com.inventoryerp.lossprevention.application.LpCommands.NoteInput;
 
 /** {@code /loss-prevention/cases} (ADR-S077 §6): review of a variance, closed with a factual outcome. */
@@ -46,9 +47,10 @@ public class LossPreventionCaseController {
             @RequestParam(required = false) String subjectId, @RequestParam(required = false) String assigneeId,
             @RequestParam(required = false) String severity, @RequestParam(required = false) String from,
             @RequestParam(required = false) String to, @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer pageSize) {
+            @RequestParam(required = false) Integer pageSize, @RequestParam(required = false) Boolean acknowledged,
+            @RequestParam(required = false) Boolean overdue, @RequestParam(required = false) String q) {
         return cases.list(new CaseQuery(state, outcome, engine, ruleCode, branchId, subjectId, assigneeId, severity,
-                from, to, page, pageSize));
+                from, to, page, pageSize, acknowledged, overdue, q));
     }
 
     @GetMapping("/cases/{id}")
@@ -59,7 +61,7 @@ public class LossPreventionCaseController {
 
     @PostMapping("/cases/{id}/assign")
     @ResponseStatus(HttpStatus.CREATED)
-    @RequirePermissions(Permissions.LOSS_PREVENTION__INVESTIGATE)
+    @RequirePermissions(Permissions.LOSS_PREVENTION__ASSIGN)
     public Map<String, Object> assign(@PathVariable String id, @Valid @RequestBody AssignInput dto) {
         return cases.assign(id, dto.assigneeId());
     }
@@ -87,9 +89,25 @@ public class LossPreventionCaseController {
 
     @PostMapping("/cases/{id}/close")
     @ResponseStatus(HttpStatus.CREATED)
-    @RequirePermissions(Permissions.LOSS_PREVENTION__INVESTIGATE)
+    @RequirePermissions(Permissions.LOSS_PREVENTION__CLOSE)
     public Map<String, Object> close(@PathVariable String id, @Valid @RequestBody CloseInput dto) {
         return cases.close(id, dto);
+    }
+
+    /** AI-2: someone owns the case's next step; stops the SLA clock. */
+    @PostMapping("/cases/{id}/acknowledge")
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequirePermissions(Permissions.LOSS_PREVENTION__INVESTIGATE)
+    public Map<String, Object> acknowledge(@PathVariable String id) {
+        return cases.acknowledge(id);
+    }
+
+    /** AI-2: the confirmed loss and the amount recovered (also after closing). */
+    @PostMapping("/cases/{id}/loss")
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequirePermissions(Permissions.LOSS_PREVENTION__CLOSE)
+    public Map<String, Object> loss(@PathVariable String id, @Valid @RequestBody LossInput dto) {
+        return cases.recordLoss(id, dto);
     }
 
     @PostMapping("/cases/{id}/reopen")

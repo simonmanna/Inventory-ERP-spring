@@ -245,6 +245,12 @@ export const EVENTS = {
   FleetTelematicsAlertRaised: 'fleet.telematics.alert_raised',
   // Loss prevention (ADR-S077): a reconciliation run found a variance nobody has reviewed yet.
   LpCaseOpened: 'lp.case.opened',
+  /// AI-2 (ADR-S102): the case workflow, for notifications and the live stream.
+  LpCaseAssigned: 'lp.case.assigned',
+  LpCaseAcknowledged: 'lp.case.acknowledged',
+  LpCaseEscalated: 'lp.case.escalated',
+  LpCaseClosed: 'lp.case.closed',
+  LpCaseSlaBreached: 'lp.case.sla_breached',
   // Loss prevention vision (ADR-S077, LP1): an edge agent went online, degraded (lost stream, low disk, clock drift) or
   // offline (no heartbeat).
   LpAgentHealthChanged: 'lp.agent.health_changed',

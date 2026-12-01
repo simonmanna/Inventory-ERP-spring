@@ -1965,6 +1965,11 @@ channels per event. The actor is never told.
   (`LpRiskAssessment`, V811, nightly job, `/risk`, `/risk/compute`); rule performance (`/rules/performance`); web tab
   "Investigation priority" and "Rule performance". Tests: `LpCashierContextEngineTest`, `LpPosDepthIT`, `LpReconIT`,
   `risk.test.ts`.
+- [x] AI-2 case workflow: `lp:assign` / `lp:close` (V812 grants), acknowledgement + SLA by severity + 5-minute job,
+  confirmed loss / recovered, list filters, notifications on open (critical) / assign / escalate / SLA breach, LP SSE
+  (`/loss-prevention/stream-ticket`, `/loss-prevention/stream`), web SLA badge + deep link + acknowledge / assign to me
+  / loss, Android "Loss cases" inbox. Tests: `LpCaseWorkflowIT`, `LpReconIT` (matrix 26 + 5), `case-sla.test.ts`,
+  `LpInboxParsersTest`.
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 
