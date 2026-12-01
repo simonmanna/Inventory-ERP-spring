@@ -76,6 +76,11 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
   `PosCashDrawerService.record` as the actor, exactly like `POST /pos/cash-drawer/openings`; `sessionId` may be the
   client id of a `cash_session.open` in the same batch, and a failed open fails it with 424. The Android "No sale"
   action queues it with reason `no_sale`. Older devices are unaffected. Test `PosCashDrawerIT#syncPush`.
+- **AI-0 (ADR-S102), additive wire change:** push gains the `sale.line_removed` op (cart lines removed before they
+  reached the kitchen; payload and refusals in `docs/spec/pos.md` "Cart line removals"). It runs
+  `PosCartLineRemovalService.record` as the actor; rows are keyed by op id and line number, so a resent op records
+  nothing new. A branch server relays it to HQ like `cash_drawer.open`. The catalog now has 50 types (with the R-series `pos.line_void`). Older devices are
+  unaffected. Test `PosCartLineRemovalIT`.
 
 - **`stock.count` is one transaction (Phase I5, audit S-5).** Opening the spot count, entering the device's figures and
   submitting commit together; a refused count (e.g. "Choose a variant for …") leaves no draft count open. Test

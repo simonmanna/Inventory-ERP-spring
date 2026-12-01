@@ -135,6 +135,8 @@ public class SyncPushService {
     void setLineVoids(PosLineVoidService lineVoids) {
         this.lineVoids = lineVoids;
     }
+
+    private final com.inventoryerp.pos.application.PosCartLineRemovalService cartRemovals;
     private final AuditService audit;
     private final org.springframework.transaction.support.TransactionTemplate tx;
     /** ADR-S083 C1: the one transaction an {@link SyncOpCatalog.Boundary#OP_TRANSACTION} handler runs in. */
@@ -170,7 +172,9 @@ public class SyncPushService {
             CashSessionService cashSessions, CashRegisterService cashRegisters, ProductService products,
             DirectStockService directStock, InventoryCountService counts, ExpensesService expenses,
             org.springframework.transaction.PlatformTransactionManager txm, PosOverridesService overrides,
-            KitchenWaste kitchenWaste, AuditService audit, PosCashDrawerService cashDrawer, SyncStockService stockOps) {
+            KitchenWaste kitchenWaste, AuditService audit, PosCashDrawerService cashDrawer, SyncStockService stockOps,
+            com.inventoryerp.pos.application.PosCartLineRemovalService cartRemovals) {
+        this.cartRemovals = cartRemovals;
         this.stockOps = stockOps;
         this.cashDrawer = cashDrawer;
         this.overrides = overrides;
@@ -781,6 +785,35 @@ public class SyncPushService {
         return out;
     }
 
+    /**
+     * AI-0 (ADR-S102): lines taken off or reduced in the till's local cart before they were sent to the kitchen. One
+     * op may carry several lines (a cleared cart); the op id keys each line, so a resend records nothing new.
+     */
+    private Map<String, Object> cartLineRemoved(Device device, Op op, Map<String, Object> payload) {
+        if (!(payload.get("lines") instanceof List<?> raw) || raw.isEmpty()) {
+            throw http("sale.line_removed requires lines", 400);
+        }
+        List<com.inventoryerp.pos.application.PosCartLineRemovalService.Line> lines = new ArrayList<>();
+        for (Object o : raw) {
+            Map<String, Object> l = obj(o);
+            if (l == null) {
+                throw http("sale.line_removed lines must be objects", 400);
+            }
+            lines.add(new com.inventoryerp.pos.application.PosCartLineRemovalService.Line(str(l.get("productId")),
+                    str(l.get("menuItemId")), str(l.get("description")), str(l.get("action")),
+                    decimal(l.get("previousQuantity")), decimal(l.get("newQuantity")), decimal(l.get("unitPrice"))));
+        }
+        Map<String, Object> res = cartRemovals.record(new com.inventoryerp.pos.application.PosCartLineRemovalService
+                .RemovalInput(str(payload.get("sessionId")), str(payload.get("cashRegisterId")),
+                        str(payload.get("cartRef")), PosSql.truthy(payload.get("billPrinted")), lines, op.occurredAt(),
+                        device.id(), op.opId()));
+        List<?> ids = (List<?>) res.get("ids");
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", ids.isEmpty() ? null : ids.getFirst());
+        m.put("recorded", res.get("recorded"));
+        return m;
+    }
+
     private static String str(Object v) {
         return v == null ? null : v instanceof String s ? s : PosSql.jsString(v);
     }
@@ -870,6 +903,7 @@ public class SyncPushService {
                         occurredAt, str(payload.get("approvedById")), str(payload.get("managerPin"))));
                 m.put("id", opening.get("id"));
             }
+            case "sale.line_removed" -> m.putAll(cartLineRemoved(device, op, payload));
             case "sale.checkout" -> {
                 Map<String, Object> checkout = new LinkedHashMap<>(payload);
                 checkout.remove("clientId");

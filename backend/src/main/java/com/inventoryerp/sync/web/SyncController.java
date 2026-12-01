@@ -77,6 +77,7 @@ public class SyncController {
                 "productCategory.upsert", "productCategory.delete", "cashRegister.upsert", "cashRegister.delete",
                 "posTable.upsert", "posTable.delete", "staff.pinChange", "message.send", "message.markRead",
                 "stock.in", "stock.out", "stock.count", "expense.create", "kitchen.void", "cash_drawer.open",
+                "sale.line_removed",
                 "transfer.dispatch", "transfer.receive", "stock.adjust", "grn.receive", "salesOrder.create",
                 "quote.create", "payment.receive", "pos.line_void"}) String type,
             @NotNull(message = STR) String actorUserId,
@@ -108,11 +109,11 @@ public class SyncController {
             + " accompanimentGroup.upsert, accompanimentGroup.delete, tax.upsert, tax.delete, product.upsert,"
             + " product.delete, productCategory.upsert, productCategory.delete, cashRegister.upsert, cashRegister.delete,"
             + " posTable.upsert, posTable.delete, staff.pinChange, message.send, message.markRead, stock.in, stock.out,"
-            + " stock.count, expense.create, kitchen.void, cash_drawer.open, transfer.dispatch, transfer.receive,"
-            + " stock.adjust, grn.receive, salesOrder.create, quote.create, payment.receive, pos.line_void";
-    // kitchen.void: Phase I6, cash_drawer.open: LP2b, transfer.dispatch..grn.receive: ADR-S083 O4, the next three: O5,
-    // pos.line_void: R-series
-    // (all additive)
+            + " stock.count, expense.create, kitchen.void, cash_drawer.open, sale.line_removed, transfer.dispatch,"
+            + " transfer.receive, stock.adjust, grn.receive, salesOrder.create, quote.create, payment.receive,"
+            + " pos.line_void";
+    // kitchen.void: Phase I6, cash_drawer.open: LP2b, sale.line_removed: AI-0 (ADR-S102), transfer.dispatch..grn.receive:
+    // ADR-S083 O4, salesOrder.create..payment.receive: O5, pos.line_void: R-series (all additive)
 
     /** {@code SyncPushDto}. */
     public record SyncPushRequest(

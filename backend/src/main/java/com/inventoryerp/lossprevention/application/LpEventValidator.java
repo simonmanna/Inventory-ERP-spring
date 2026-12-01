@@ -95,6 +95,12 @@ public final class LpEventValidator {
                 return "payload.stage must be one of: " + String.join(", ", LpEventTypes.KITCHEN_STAGES);
             }
         }
+        if (LpEventTypes.SALE_LINE_REMOVED.equals(e.type())) {
+            String action = oneOf(payload, "action", LpEventTypes.LINE_REMOVAL_ACTIONS);
+            if (action != null) {
+                return action;
+            }
+        }
         if (LpEventTypes.CASH_DRAWER_OPENED.equals(e.type())) {
             String reason = oneOf(payload, "reason", LpEventTypes.DRAWER_REASONS);
             if (reason != null) {

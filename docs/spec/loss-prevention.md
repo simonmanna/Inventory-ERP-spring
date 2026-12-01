@@ -593,6 +593,13 @@ opened it, `sessionId` its shift, `payload.reason`, `payload.tillId` (the `CashR
 is not skipped; `pos.cash_drawer.opened` sweeps it at once. C11 counts the `no_sale` ones per cashier, and V-C1 takes
 any of them as the explanation of a drawer seen open at that till.
 
+AI-0 (ADR-S102): new POS type `sale.line_removed` (level `item`): a cart line removed or reduced before it was sent to
+the kitchen; `payload.action` (`removed`, `reduced`, `cleared`; enforced at ingest), `stage` (`before_send`),
+`billPrinted`, `cartRef`, `productId`, `menuItemId`, `description`, `previousQuantity`, `newQuantity`, `unitPrice`,
+`amount`, `tillId`. The projection reads `PosCartLineRemoval` (source `cart_removals`, 12 sources in all) by when the
+row was written; `pos.cart.line_removed` sweeps it at once. No rule reads it yet: a removal alone is often legitimate
+and opens no case. AI-1 rules judge it in context (for example a removal after the bill was printed).
+
 ## Bar intelligence (LP3)
 
 Brief: [LP3](../phases/LP3-bar-intelligence.md). Nothing here is measured on a real bar; meter readings and camera
