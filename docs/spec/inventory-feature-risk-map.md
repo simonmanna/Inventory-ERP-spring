@@ -101,7 +101,7 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | S10 | Count sessions | `count_sessions` | fixed | `docs/audits/iip-evidence/J3.md` |
 | S11 | Warehouse bins | `warehouse_bins` | open | |
 | S12 | Count sessions | `count_sessions` | fixed | `docs/audits/iip-evidence/J3.md` |
-| S13 | Any inventory use | `inventory_in_use` | open | |
+| S13 | Any inventory use | `inventory_in_use` | fixed | `docs/audits/k-evidence/K2.md` |
 | S14 | Reservations | `reservations` | fixed | `docs/audits/ipr-evidence/3-security-controls.md` |
 | GL-7 | AVCO with returns to supplier, claims or stage postings | `avco_products` + `rtv_claims_stage` | fixed | `docs/audits/ipr-evidence/1cd-serial-restock.md` |
 | GL-9 | Revaluations | `revaluations` | fixed | `docs/audits/iip-evidence/J4.md` |
@@ -110,9 +110,9 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | S-9 | Large catalogue | `large_catalogue` | fixed | `docs/audits/iip-evidence/J5.md` |
 | S-10 | Large catalogue | `large_catalogue` | open | |
 
-S13 applies to every organisation that keeps stock, so `integrity_feature_risk` is raised for every such organisation
-until S13 is fixed or the owner accepts it. This is intended: the finding is report-only. (S-6 and S-8 were in the
-same position until they were fixed in Phases 3 and 4.)
+S13 applied to every organisation that keeps stock, so `integrity_feature_risk` was raised for every such organisation
+until S13 was fixed (K2, 2026-12-01: per-reason adjustment accounts). The finding is report-only. (S-6 and S-8 were in
+the same position until they were fixed in Phases 3 and 4.)
 
 **Status.** `open`: promoted when its predicate holds. `fixed`: the fix and its evidence file are on the branch, so the
 P2 is never promoted again, for any organisation. The finding is closed in the register

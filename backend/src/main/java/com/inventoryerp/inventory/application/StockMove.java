@@ -49,6 +49,11 @@ public final class StockMove {
     public BigDecimal deltaQuantity;
     /** Adjust only (owner decision D5): an opening count — its value is opening stock against opening equity. */
     public boolean openingBalance;
+    /**
+     * Adjust only (K2, IPR S13): the {@code StockAdjustmentReason} value of the adjustment (count variances:
+     * {@code cycle_count}); its variance posts to that reason's account mapping when mapped. Null = no reason.
+     */
+    public String adjustmentReason;
     public BigDecimal unitCost;
     public String uomId;
     /**
