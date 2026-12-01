@@ -148,6 +148,9 @@ The box itself is configured with environment variables:
 | `LP_EDGE_LOG_LEVEL` / `LP_EDGE_LOG_FORMAT` | `INFO` / `text` | `json` for log shippers; secrets are masked |
 | `LP_EDGE_SERVER` / `LP_EDGE_ENROL_CODE` | — | defaults for `lp-edge enrol` |
 | `LP_MEASUREMENT_ADAPTERS` | — | JSON file of pour-meter adapters (see *Pour meters*) |
+| `LP_EDGE_CAMERA_SUBNETS` | RFC 1918 | private CIDRs cameras and NVRs may be in, comma-separated (see *AI-3*) |
+| `LP_EDGE_ALERTS_PORT` | `0` (off) | port of the authenticated local alert page |
+| `LP_EDGE_ALERTS_BIND` | `127.0.0.1` | address of the alert page: loopback or an address inside the camera subnets |
 
 A value out of range stops the agent with a message (exit 78) rather than being clamped.
 
@@ -217,6 +220,62 @@ gaps.
 No model ships yet. A candidate is chosen with the evaluation harness, `lp-edge-eval`, which measures accuracy on
 labelled footage against each profile's acceptance threshold, speed and memory on the edge box, and the candidate's
 status in the licence register: see [`evaluation/README.md`](evaluation/README.md).
+
+## AI-3 camera ingestion (ADR-S102)
+
+Camera-side tooling for evidence and on-site resilience. Everything here was tested **against simulated devices
+only** (fake UDP transport, fake HTTP session, canned XML); validation against real Hikvision/Dahua NVRs awaits the
+pilot site, which the owner has deferred.
+
+**Model version on every vision event.** When a detector model is loaded, each vision observation's payload carries
+`model: {"version": "<model version>", "detector": "<detector kind>"}` (gaps included, so a gap says which model was
+running). Without a loaded model the field is left out. `events.validate` accepts it as an optional object with
+string fields `version` (required) and `detector`.
+
+**Camera subnets (allow-list).** `LP_EDGE_CAMERA_SUBNETS` lists the private CIDRs cameras and NVRs live in; left
+empty, only the RFC 1918 ranges (10/8, 172.16/12, 192.168/16) are allowed. A public range is refused at start-up and a
+public address is never allowed. Host names are resolved (through a replaceable resolver) and every address they
+resolve to must be inside. Checked: stream addresses set with `lp-edge streams set` (a `file:` recording needs no
+check), every NVR host, the unicast discovery target, and every address a discovered device advertises.
+
+**ONVIF discovery.** `lp-edge discover [--timeout 3] [--target HOST]` sends a WS-Discovery `Probe` for
+`dn:NetworkVideoTransmitter` to 239.255.255.250:3702 (or one host) and lists each device once: name and hardware
+(from its `onvif://www.onvif.org/name/…` and `/hardware/…` scopes), service addresses and endpoint id. Answers from
+outside the camera subnets, and service addresses outside them, are dropped. Answers with a DOCTYPE or ENTITY
+declaration, a NUL byte or over 64 KiB are ignored (no XML external entities, no entity expansion). Discovery saves
+nothing; streams and NVRs are still added by hand.
+
+**NVR playback adapters.** The ERP names an NVR by a local alias only, never by address or URL.
+`hikvision` builds `rtsp://host:554/Streaming/tracks/<ch>01?starttime=YYYYMMDDTHHMMSSZ&endtime=…` and checks
+`GET /ISAPI/System/deviceInfo` (HTTP digest; model and serial from the XML). `dahua` builds
+`rtsp://host:554/cam/playback?channel=<n>&starttime=YYYY_MM_DD_HH_MM_SS&endtime=…` and checks
+`GET /cgi-bin/magicBox.cgi?action=getSystemInfo` (key=value lines). `generic` fills a template
+(`{host}`, `{channel}`, `{start}`, `{end}`, times formatted with `--time-format`). All times are UTC; an NVR whose
+clock runs on local time needs the pilot to confirm the offset. Playback addresses never contain the user name or
+password: the adapter hands them over separately. A check answers `ok` or a reason: `auth_failed` (401),
+`forbidden`, `timeout`, `unreachable`, `bad_response`, `http_<status>`, `check_not_supported` (generic).
+
+**Credentials at rest.** NVRs are kept in `<data>/nvr.yaml` (mode 0600). Passwords are sealed with AES-256-GCM
+(`crypto.Cipher`) under `<data>/keys/nvr.key` (0600, created on first use), with the alias as associated data, so the
+file holds `enc:v1:…` and never a password.
+
+```bash
+lp-edge nvr add front-nvr --kind hikvision --host 192.168.1.40 --user viewer   # password asked without echo
+printf '%s\n' "$PW" | lp-edge nvr add back --kind dahua --host 192.168.1.41 --user viewer --password-stdin
+lp-edge nvr add old --kind generic --host 192.168.1.42 --template 'rtsp://{host}:554/pb/ch{channel}?s={start}&e={end}'
+lp-edge nvr list                       # alias, kind, host, whether credentials are stored; never user or password
+lp-edge nvr check front-nvr            # front-nvr: ok (model DS-7608NI-K2, serial …) | front-nvr: auth_failed
+lp-edge nvr rotate-password front-nvr --password-stdin
+lp-edge nvr remove front-nvr
+```
+
+**Local alert page.** With `LP_EDGE_ALERTS_PORT` set, the agent serves its recent alerts (the last 200 gaps and
+clip-flagged observations, kept in memory) and its count of unsent observations, so staff can see trouble while the
+ERP is out of reach: `GET /` (HTML, every value escaped, no scripts allowed) and `GET /alerts.json`. It binds to
+127.0.0.1 by default or to an address inside the camera subnets; 0.0.0.0, `::` and public addresses are refused.
+Every request needs the token in `<data>/keys/alerts.token` (0600, made at enrolment or on first start), as
+`Authorization: Bearer <token>`, or once as `?token=<token>`, which redirects and sets an HttpOnly, SameSite=Strict
+session cookie (12 h) so the token leaves the address bar. Tokens are compared in constant time.
 
 ## Updates
 

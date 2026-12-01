@@ -316,6 +316,8 @@ class LpReconIT extends ApiTestSupport {
                 .isEqualTo(26);
         // AI-1 investigation priority and rule performance; AI-2 stream ticket and stream.
         assertThat(assertAuthorizationMatrix(com.inventoryerp.lossprevention.web.LossPreventionIntelligenceController.class,
-                com.inventoryerp.lossprevention.web.LossPreventionStreamController.class)).isEqualTo(5);
+                com.inventoryerp.lossprevention.web.LossPreventionStreamController.class,
+                com.inventoryerp.lossprevention.web.LossPreventionModelController.class)).as("+4 model registry (AI-3)")
+                .isEqualTo(9);
     }
 }
