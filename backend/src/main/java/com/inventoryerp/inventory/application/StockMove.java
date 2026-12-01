@@ -165,7 +165,9 @@ public final class StockMove {
      * IPR E-1a (F5): opt in to honour active sales-order reservations ({@code sales_order_line}) at the cell: an issue
      * or transfer that would eat into stock reserved for a sales order is refused, except the reservations of
      * {@link #reservationHolderIds}. A POS / offline sale drain is refused only where the existing availability rules
-     * would refuse it (stock policy {@code block}, a lot-tracked block, {@link #requireAvailable}).
+     * would refuse it (stock policy {@code block}, a lot-tracked block, {@link #requireAvailable}); otherwise it is
+     * accepted and, when it eats into a reservation, flagged as a report-only {@code reservation_overdrawn} exception
+     * (K1 / F5).
      */
     public boolean honourSalesReservations;
     /** IPR E-1a: the reservation source ids ({@code StockReservation.sourceId}) the caller holds itself. */

@@ -220,6 +220,7 @@ public class KitchenWaste {
                 mv.reference = "Kitchen waste " + orderNumber;
                 mv.notes = notes;
                 mv.approvedById = approvedById;
+                mv.honourSalesReservations = true; // K1 (F5): a sale drain, accepted and flagged
                 stock.issue(mv);
             }
         });
@@ -419,6 +420,7 @@ public class KitchenWaste {
                         mv.reference = reference;
                         mv.notes = notes;
                         mv.approvedById = approvedById;
+                        mv.honourSalesReservations = true; // K1 (F5): a sale drain, accepted and flagged
                         stock.issue(mv);
                     }
                 });

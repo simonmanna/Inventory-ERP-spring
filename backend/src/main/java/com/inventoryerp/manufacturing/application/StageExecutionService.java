@@ -1296,7 +1296,8 @@ public class StageExecutionService implements StageCheckpointResults {
                 .uom(str(m, "uomId")).moveType("production_consume")
                 .strategy(m.get("distStrategy") != null ? str(m, "distStrategy") : "FEFO")
                 .batch(batchNumber != null ? batchNumber : str(m, "batchNumber")).date(date).source(SOURCE, pid)
-                .notes(code).skipGl().requireAvailable(strict || production.materialsMustBeOnHand()); // ACR-19
+                .notes(code).skipGl().requireAvailable(strict || production.materialsMustBeOnHand()) // ACR-19
+                .honourReservations(null); // K1 (F5): stage materials leave sales-order reservations alone
         Issued res = stock.issue(move);
         stockPosting.postProductionConsume(str(m, "productId"), res.totalValue(), date, SOURCE, pid,
                 "Stage material · " + code);

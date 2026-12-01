@@ -523,7 +523,7 @@ public class FleetTyreService {
         String code = (String) v.get("code");
         StockMove move = StockMove.of(productId, location, BigDecimal.ONE).source("fleet_tyre", id)
                 .reference("Tyre " + serial + " fitted to " + code).moveType("internal_use").skipGl().date(at)
-                .notes("Fleet tyre fitment");
+                .notes("Fleet tyre fitment").honourReservations(null); // K1 (F5)
         if (Boolean.TRUE.equals(product.get("serialTracking"))) {
             move.serials(List.of(serial));
         }

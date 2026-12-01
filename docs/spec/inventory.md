@@ -850,6 +850,38 @@ Evidence: [J5.md](../audits/iip-evidence/J5.md). Branch `phase/IIP-j5`.
   for the lot / serial trace reads; `InventoryLedger_organizationId_referenceType_referenceId_idx` is dropped as an
   exact prefix of `InventoryLedger_reference_seq_idx` (V654). Schema-only: no row changes.
 
+### K1: every stock issuer honours sales-order reservations (F5, 2026-12-01, owner policy of 2026-12-01)
+
+Evidence: [K1.md](../audits/k-evidence/K1.md). Branch `phase/K1-reservations`. Nest has no such guard: any issuer could
+take stock that a sales order had reserved. The engine check is `StockMove.honourReservations` (IPR E-1a); its refusal
+message is unchanged: "Only X of P is free in L; Y is reserved for sales orders. Release or deliver those reservations
+first."
+
+- **Back office refuses.** Forward issues or transfers out of sellable stock opt in: repair part issue, rental checkout
+  (RENT-STOCK → RENT-OUT only), fleet fuel from a site tank, fleet tyre fitment, stage material backflush / issue,
+  process-costing material issue, quarry stockpile consumption, debit-note and supplier-claim returns to the supplier,
+  manual warehouse pick-order shipping, branch transfers (distribution costing). Already opted in before K1: stock-out
+  documents, direct stock-out, transfers (approve / dispatch), production, quarry explosives, fleet dispatch and work
+  orders, project issues, invoice issues, cash sales.
+- **Paid sale drains accept and flag.** Online POS sales, offline replays (`sale.checkout`, `tab.settle`, `stock.out`
+  through `OfflineReplay` / `acceptShortfall`) and kitchen waste of fired items are not refused for reservations;
+  one that eats into another sales order's reservation writes one open `InventoryException` of kind
+  `reservation_overdrawn` (quantity = reserved units taken; payload: ledger code, source, reserved, on hand, free) in the
+  same transaction. Report-only: the close gate and the close checklist skip it (as the device-time flags). As before
+  (IPR E-1a), a sale drain of a product whose own availability rule refuses shortfalls (stock policy `block`, a
+  lot-tracked block, `requireAvailable`) is still refused, as the engine refuses its physical shortfall.
+- **Exempt (do not opt in), and why:** receipts (nothing leaves stock: GRN, bill auto-receipt, quarry extraction,
+  production output); reversals and take-backs of earlier rows (`StockReversalService`, credit-note cancel, bill-cancel
+  issue-back, stage posting reversal: a correction restores a prior state); quarantine-owner flows (quality lots and
+  decisions, QC quarantine, stage QC scrap, PLM rework release, sales-return inspection: they move stock they hold in
+  quarantine, never sellable stock reserved for an order); count and survey adjustments (inventory counts, bottle
+  counts, fuel-tank dip reconciliation, crushing surveys: they record a measured physical state); credit notes and
+  sales returns (receipts); a sales order's own fulfilment (it is the holder); opening import; demo seeds. Stock-document
+  waste approval and stage intermediate moves between WIP stage locations are left as they are (not sellable-stock
+  issues in the owner list; see K1.md).
+- **Integrity:** report-only check `reservations_overdrawn` (table above). The gating `reservations` check leaves the
+  sales-order reservations beyond on hand + incoming to it, so an accepted, flagged sale keeps the gating report green.
+
 ### IIP enhancements (not in Nest)
 
 Stage J6 of the inventory integration program (2026-11-30). New features under new routes, no Nest counterpart; nothing
@@ -1009,7 +1041,7 @@ rows per check come back. Decimals in rows are exact decimal strings.
 | `valuation_vs_subledger` | per product: current valuation by costing method = Σ signed ledger `totalValue` | 0.01 per product |
 | `valuation_vs_gl` | the GL tie-out (organisation level; skipped under a location filter) | `inventory.glTieOut.tolerance` |
 | `transit` | per open transit transfer and product: dispatched − received − damaged − short − recalled = ledger balance at the transit location; Σ open per product = transit-location quantity (organisation level) | 0.000001 |
-| `reservations` | none negative; reserved ≤ on-hand + incoming per cell; none on a missing / closed / cancelled `invoice`, `sales_order_line`, `production_order` or `processing_job_input` | exact |
+| `reservations` | none negative; reserved ≤ on-hand + incoming per cell (K1: `sales_order_line` reservations beyond on-hand + incoming are left to the report-only `reservations_overdrawn`); none on a missing / closed / cancelled `invoice`, `sales_order_line`, `production_order` or `processing_job_input` | exact |
 | `offline_queue` | no open `offline_awaiting_dispatch` older than 24 h on an `in_transit` / `partially_received` transfer | — |
 
 The quantity checks share the reconciliation CTE (`InventoryQueryService.reconciliationCells`); the value checks call
@@ -1045,6 +1077,7 @@ Organisation-level checks are skipped under a location filter.
 | `quality_hold_unquarantined` | quality lot on hold still in a non-quarantine location |
 | `period_shifted` | informational: movements whose journal falls in another fiscal period than the movement (org time zone) |
 | `pos_invoice_unposted` | IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue row (organisation level; skipped under `manual` timing) |
+| `reservations_overdrawn` | K1 (F5): active `sales_order_line` reservations at a cell above its on hand (incoming supply not counted). The gating `reservations` check no longer counts the sales-order part beyond on hand + incoming (K1 deviation): an accepted sale drain over reservations is a report, not a red report |
 | `feature_risk` | P2 findings promoted by feature use (organisation level), see [feature-risk map](inventory-feature-risk-map.md) |
 
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in

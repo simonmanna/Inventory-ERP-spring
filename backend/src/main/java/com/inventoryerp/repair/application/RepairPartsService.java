@@ -124,6 +124,7 @@ public class RepairPartsService {
             move.sourceId = id;
             move.reference = "Repair " + ref;
             move.notes = dto.get("notes") == null ? null : dto.get("notes").toString();
+            move.honourReservations(null); // K1 (F5): stock reserved for sales orders is not a repair part
             Issued issued = stock.issue(move);
 
             BigDecimal totalCost = issued.totalValue().abs().setScale(6, java.math.RoundingMode.HALF_UP);

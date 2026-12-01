@@ -68,7 +68,7 @@ public class RentalPostingService {
             throw ApiException.badRequest("Line quantity must be positive");
         }
         move(productId, unitId, stockLoc, outLoc, quantity, "rental_checkout", agreementId,
-                "Rental checkout " + agreementId, null);
+                "Rental checkout " + agreementId, null, true);
     }
 
     /** Return transfer: RENT-OUT → destination by disposition (damaged / repair / otherwise cleaning). */
@@ -160,7 +160,19 @@ public class RentalPostingService {
      */
     private void move(String productId, String unitId, String from, String to, double quantity, String sourceType,
             String sourceId, String notes, String sourceLineId) {
+        move(productId, unitId, from, to, quantity, sourceType, sourceId, notes, sourceLineId, false);
+    }
+
+    /**
+     * {@link #move} that, with {@code honourReservations}, leaves stock reserved for sales orders at {@code from}
+     * alone (K1 / F5: a checkout out of rental stock; the moves between the rental custody locations do not).
+     */
+    private void move(String productId, String unitId, String from, String to, double quantity, String sourceType,
+            String sourceId, String notes, String sourceLineId, boolean honourReservations) {
         StockMove m = StockMove.transfer(productId, from, to, RentalRows.dec(quantity));
+        if (honourReservations) {
+            m.honourReservations(null);
+        }
         m.sourceType = sourceType;
         m.sourceId = sourceId;
         m.notes = notes;

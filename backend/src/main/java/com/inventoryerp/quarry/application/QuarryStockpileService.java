@@ -116,7 +116,8 @@ public class QuarryStockpileService {
         }
         StockMove m = StockMove.of(r.productId(), (String) k.get("locationId"), r.tonnes())
                 .source(r.sourceType(), r.sourceId()).reference(r.reference()).notes(r.notes())
-                .moveType("production_consume").date(r.date()).skipGl().requireAvailable(true);
+                .moveType("production_consume").date(r.date()).skipGl().requireAvailable(true)
+                .honourReservations(null); // K1 (F5)
         m.responsibleById = TenantContext.userId();
         return stock.issue(m);
     }

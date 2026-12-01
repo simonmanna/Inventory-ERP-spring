@@ -85,7 +85,7 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | X-10 | POS kitchen voids | `pos_kitchen_voids` | fixed | `docs/audits/iip-evidence/J1.md` |
 | X-11 | Repair parts | `repair` | open | |
 | F4 | Sales returns of variant products | `sales_returns` + `variants` | fixed | `docs/audits/iip-evidence/J2.md` |
-| F5 | Sales-order reservations | `sales_order_reservations` | open | |
+| F5 | Sales-order reservations | `sales_order_reservations` | fixed | `docs/audits/k-evidence/K1.md` |
 | F6 | Vendor bills with automatic receipt | `vendor_bill_auto_receive` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
 | F7 | Debit notes across warehouses | `debit_notes` + `multi_warehouse` | fixed | `docs/audits/iip-evidence/J4.md` |
 | F8 | Serial products received through procurement | `serial_products` + `procurement_receipts` | fixed | `docs/audits/iip-evidence/J6.md` |

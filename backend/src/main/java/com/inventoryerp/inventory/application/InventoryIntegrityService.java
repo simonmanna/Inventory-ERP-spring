@@ -84,12 +84,19 @@ public class InventoryIntegrityService {
      * row — its stock never left and nothing will post it (organisation level).
      */
     public static final String POS_INVOICE_UNPOSTED = "pos_invoice_unposted";
+    /**
+     * K1 (F5): active sales-order reservations ({@code sales_order_line}) at a cell above its on-hand quantity — an
+     * accepted sale drain (POS, offline replay, kitchen waste) or a shortfall left the orders short. Unlike
+     * {@link #RESERVATIONS} (every source, on hand + incoming supply, gating; it leaves this overdraw here) it ignores
+     * incoming supply.
+     */
+    public static final String RESERVATIONS_OVERDRAWN = "reservations_overdrawn";
 
     /** Every report-only check, in report order. */
     public static final List<String> REPORT_ONLY_CHECKS = List.of(NEGATIVE_QUANTS, ISSUED_SERIAL_LOCATED, OVER_RETURNED,
             UNLINKED_RESTOCKS, GL_TIEOUT_BY_ACCOUNT, STOCK_POSTING_JOBS, TRANSIT_AGE, INVOICE_UNDELIVERED,
             DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT,
-            POS_INVOICE_UNPOSTED);
+            POS_INVOICE_UNPOSTED, RESERVATIONS_OVERDRAWN);
 
     /**
      * Report-only checks that only inform: always ok (so the monitor never raises them), their rows show the scale of a
@@ -314,6 +321,7 @@ public class InventoryIntegrityService {
         checks.add(featureRisk(loc));
         checks.add(wipTieOut(loc));
         checks.add(posInvoiceUnposted(loc));
+        checks.add(reservationsOverdrawn(loc));
         return checks;
     }
 
@@ -792,14 +800,17 @@ public class InventoryIntegrityService {
         String locS = loc == null ? "" : " AND s.\"locationId\" = :loc";
         List<Map<String, Object>> over = SqlRows.list(jdbc.sql("""
                 WITH r AS (SELECT r."productId" AS pid, r."variantKey" AS vk, r."locationId" AS lid,
-                                  SUM(r.quantity) AS reserved
+                                  SUM(r.quantity) AS reserved,
+                                  COALESCE(SUM(r.quantity) FILTER (WHERE r."sourceType" = 'sales_order_line'), 0)
+                                      AS "salesReserved"
                              FROM "StockReservation" r WHERE r."organizationId" = :org AND r.status = 'active'%s
                             GROUP BY 1, 2, 3),
                      s AS (SELECT s."productId" AS pid, s."variantKey" AS vk, s."locationId" AS lid,
                                   SUM(s.quantity) AS qty
                              FROM "StockItem" s WHERE s."organizationId" = :org%s GROUP BY 1, 2, 3)
                 SELECT 'over_reserved' AS kind, r.pid AS "productId", r.vk AS "variantKey", r.lid AS "locationId",
-                       p.code, p.name, l.name AS "locationName", r.reserved, COALESCE(s.qty, 0) AS "onHand"
+                       p.code, p.name, l.name AS "locationName", r.reserved, r."salesReserved",
+                       COALESCE(s.qty, 0) AS "onHand"
                   FROM r LEFT JOIN s ON s.pid = r.pid AND s.vk = r.vk AND s.lid = r.lid
                   LEFT JOIN "Product" p ON p.id = r.pid LEFT JOIN "InventoryLocation" l ON l.id = r.lid
                  WHERE r.reserved > COALESCE(s.qty, 0)
@@ -816,7 +827,10 @@ public class InventoryIntegrityService {
                 supply = supply.add(in == null ? BigDecimal.ZERO : in);
             }
             BigDecimal available = SqlRows.dec(c, "onHand").add(supply);
-            if (SqlRows.dec(c, "reserved").compareTo(available) <= 0) {
+            // K1 (F5): sales-order reservations beyond what the cell can supply are an accepted sale drain's (POS,
+            // offline, kitchen waste) overdraw: report-only (RESERVATIONS_OVERDRAWN), not a gating finding here.
+            BigDecimal salesOverdrawn = SqlRows.dec(c, "salesReserved").subtract(available).max(BigDecimal.ZERO);
+            if (SqlRows.dec(c, "reserved").subtract(salesOverdrawn).compareTo(available) <= 0) {
                 continue;
             }
             overTotal++;
@@ -828,7 +842,8 @@ public class InventoryIntegrityService {
             }
         }
         return check(RESERVATIONS, "active reservations: none negative; reserved ≤ on-hand + incoming per (product,"
-                + " variant, location); none on a missing, closed or cancelled source", null,
+                + " variant, location), sales-order reservations beyond it aside (report-only check"
+                + " reservations_overdrawn); none on a missing, closed or cancelled source", null,
                 merge(negative, new Found(overTotal, overRows), closed),
                 "Sources judged: invoice, sales_order_line, production_order, processing_job_input");
     }
@@ -1135,6 +1150,31 @@ public class InventoryIntegrityService {
      * status) nor any sale issue row. A closed order always gets its job ({@code ensureSaleStockJob}), so such a sale
      * lost its posting. Skipped while the organisation deducts stock by hand ({@code manual} timing).
      */
+    /** K1 (F5): see {@link #RESERVATIONS_OVERDRAWN}. */
+    private IntegrityCheck reservationsOverdrawn(String loc) {
+        String locR = loc == null ? "" : " AND r.\"locationId\" = :loc";
+        String locS = loc == null ? "" : " AND s.\"locationId\" = :loc";
+        Found f = find("""
+                WITH r AS (SELECT r."productId" AS pid, r."variantKey" AS vk, r."locationId" AS lid,
+                                  SUM(r.quantity) AS reserved
+                             FROM "StockReservation" r WHERE r."organizationId" = :org AND r.status = 'active'
+                              AND r."sourceType" = 'sales_order_line'%s
+                            GROUP BY 1, 2, 3),
+                     s AS (SELECT s."productId" AS pid, s."variantKey" AS vk, s."locationId" AS lid,
+                                  SUM(s.quantity) AS qty
+                             FROM "StockItem" s WHERE s."organizationId" = :org%s GROUP BY 1, 2, 3)
+                SELECT r.pid AS "productId", r.vk AS "variantKey", r.lid AS "locationId", p.code, p.name,
+                       l.name AS "locationName", r.reserved, COALESCE(s.qty, 0) AS "onHand",
+                       r.reserved - COALESCE(s.qty, 0) AS overdrawn, count(*) OVER () AS failures_total
+                  FROM r LEFT JOIN s ON s.pid = r.pid AND s.vk = r.vk AND s.lid = r.lid
+                  LEFT JOIN "Product" p ON p.id = r.pid LEFT JOIN "InventoryLocation" l ON l.id = r.lid
+                 WHERE r.reserved > COALESCE(s.qty, 0) + :tol
+                 ORDER BY p.name, r.pid, r.lid, r.vk""".formatted(locR, locS), params(loc, QTY_TOLERANCE));
+        return check(RESERVATIONS_OVERDRAWN, "active sales-order reservations ≤ on hand per (product, variant,"
+                + " location)", QTY_TOLERANCE, f, "Report-only: a sale accepted over reserved stock (POS, offline,"
+                + " kitchen waste) shows here until the orders are re-planned or stock arrives");
+    }
+
     private IntegrityCheck posInvoiceUnposted(String loc) {
         String invariant = "a closed POS sale with stock lines has a stock-posting job or issue rows";
         if (loc != null) {

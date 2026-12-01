@@ -266,7 +266,7 @@ public class ProcessCostingService {
         }
         String source = (String) p.get("processCode") + ":" + periodId;
         StockMove.Issued issued = stock.issue(StockMove.of(productId, locationId, quantity).skipGl()
-                .moveType("production_consume").source("process_costing", source));
+                .moveType("production_consume").source("process_costing", source).honourReservations(null)); // K1
         BigDecimal value = issued.totalValue().setScale(6, RoundingMode.HALF_UP);
         Instant date = postingDate(p);
         stockPosting.postProductionConsume(productId, value, date, "process_costing", source,

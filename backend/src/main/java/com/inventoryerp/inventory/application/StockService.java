@@ -771,14 +771,19 @@ public class StockService {
                 }
             }
         }
+        Overdrawn overdrawn = null;
         if (dto.honourSalesReservations) {
-            // IPR E-1a: a sale drain is refused only where the availability rules above would refuse it.
+            // IPR E-1a: a sale drain is refused only where the availability rules above would refuse it. K1 (F5): a
+            // sale drain it does not refuse that eats into another sales order's reservation is accepted and flagged.
             boolean saleRefusable = dto.requireAvailable || "block".equals(str(product, "stockPolicy")) || lotBlock;
-            assertSalesReservationsLeft(org, dto, productName, variantKey, dto.locationId, qty,
+            overdrawn = assertSalesReservationsLeft(org, dto, productName, variantKey, dto.locationId, qty,
                     dec(stockItem, "quantity"), !(isSaleDrain(dto) || dto.acceptShortfall) || saleRefusable);
         }
 
         String ledgerCode = seq.next("stock_move", "STK/", 6);
+        if (overdrawn != null) {
+            flagReservationOverdrawn(org, dto, productName, moveType, ledgerCode, overdrawn);
+        }
         BigDecimal totalValue = Money.ZERO;
         BigDecimal unitCost;
         BigDecimal residueAt = null;
@@ -2437,13 +2442,53 @@ public class StockService {
      * the quant lock (L4/L5), which a reservation also takes first, so the measure holds until commit. With
      * {@code refusable} false (a POS / offline sale drain the availability rules let through) nothing is refused.
      */
-    private void assertSalesReservationsLeft(String org, StockMove dto, String productName, String variantKey,
+    private Overdrawn assertSalesReservationsLeft(String org, StockMove dto, String productName, String variantKey,
             String locationId, BigDecimal qty, BigDecimal onHand, boolean refusable) {
-        if (!refusable) {
-            return;
+        if (refusable) {
+            requireFreeOfSalesReservations(jdbc, org, dto.productId, productName, variantKey, locationId, qty, onHand,
+                    dto.reservationHolderIds);
+            return null;
         }
-        requireFreeOfSalesReservations(jdbc, org, dto.productId, productName, variantKey, locationId, qty, onHand,
-                dto.reservationHolderIds);
+        BigDecimal reserved = salesReserved(jdbc, org, dto.productId, variantKey, locationId, dto.reservationHolderIds);
+        if (reserved.signum() <= 0) {
+            return null;
+        }
+        BigDecimal free = onHand.subtract(reserved).max(BigDecimal.ZERO);
+        if (qty.compareTo(free) <= 0) {
+            return null;
+        }
+        return new Overdrawn(qty.subtract(free).min(reserved), reserved, onHand, free);
+    }
+
+    /** K1 (F5): how far an accepted sale drain ate into other sales orders' reservations at its cell. */
+    private record Overdrawn(BigDecimal quantity, BigDecimal reserved, BigDecimal onHand, BigDecimal free) {}
+
+    /** K1 (F5): kind of the report-only exception an accepted sale drain over sales-order reservations raises. */
+    public static final String RESERVATION_OVERDRAWN = "reservation_overdrawn";
+
+    /**
+     * K1 (F5, owner policy 2026-12-01): a paid sale drain (POS online, offline replay, kitchen waste of fired items)
+     * is never refused for stock reserved for sales orders; when it eats into one, an open {@code InventoryException}
+     * of kind {@link #RESERVATION_OVERDRAWN} names the cell, the move and the reserved quantity it took, for the
+     * Posting Monitor. Report-only: it does not hold a period close. Same transaction as the issue.
+     */
+    private void flagReservationOverdrawn(String org, StockMove dto, String productName, String moveType,
+            String ledgerCode, Overdrawn o) {
+        String location = jdbc.sql("SELECT name FROM \"InventoryLocation\" WHERE id = ?").param(dto.locationId)
+                .query(String.class).optional().orElse(dto.locationId);
+        jdbc.sql("INSERT INTO \"InventoryException\" (id, \"organizationId\", \"locationId\", \"productId\","
+                        + " description, quantity, kind, reason, payload, status, \"createdAt\")"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', " + NOW + ")")
+                .params(UUID.randomUUID().toString(), org, dto.locationId, dto.productId, productName, o.quantity(),
+                        RESERVATION_OVERDRAWN, "Sold " + JsNumbers.dec(o.quantity()) + " of " + productName + " in "
+                                + location + " that was reserved for sales orders (" + ledgerCode + "); "
+                                + JsNumbers.dec(o.reserved()) + " reserved, " + JsNumbers.dec(o.onHand())
+                                + " on hand. Restock or re-plan those orders.",
+                        com.inventoryerp.shared.web.EntityJson.toJson(Obj.of("ledgerCode", ledgerCode, "moveType",
+                                moveType, "sourceType", dto.sourceType, "sourceId", dto.sourceId, "reference",
+                                dto.reference, "variantId", dto.variantId, "reserved", o.reserved(), "onHand",
+                                o.onHand(), "free", o.free())))
+                .update();
     }
 
     /**
@@ -2454,16 +2499,7 @@ public class StockService {
      */
     static void requireFreeOfSalesReservations(JdbcClient jdbc, String org, String productId, String productName,
             String variantKey, String locationId, BigDecimal qty, BigDecimal onHand, List<String> holderIds) {
-        List<Object> params = new ArrayList<>(List.of(org, productId, variantKey, locationId));
-        String holders = "";
-        if (holderIds != null && !holderIds.isEmpty()) {
-            holders = " AND \"sourceId\" <> ALL(?::text[])";
-            params.add(holderIds.toArray(String[]::new));
-        }
-        BigDecimal reserved = jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockReservation\" WHERE"
-                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ? AND"
-                        + " status = 'active' AND \"sourceType\" = '" + SALES_ORDER_RESERVATION + "'" + holders)
-                .params(params).query(BigDecimal.class).single();
+        BigDecimal reserved = salesReserved(jdbc, org, productId, variantKey, locationId, holderIds);
         if (reserved.signum() <= 0) {
             return;
         }
@@ -2477,6 +2513,21 @@ public class StockService {
                     + "; " + JsNumbers.dec(reserved) + " is reserved for sales orders. Release or deliver those"
                     + " reservations first.");
         }
+    }
+
+    /** Active {@code sales_order_line} reservations at the cell, other than those of {@code holderIds}. */
+    private static BigDecimal salesReserved(JdbcClient jdbc, String org, String productId, String variantKey,
+            String locationId, List<String> holderIds) {
+        List<Object> params = new ArrayList<>(List.of(org, productId, variantKey, locationId));
+        String holders = "";
+        if (holderIds != null && !holderIds.isEmpty()) {
+            holders = " AND \"sourceId\" <> ALL(?::text[])";
+            params.add(holderIds.toArray(String[]::new));
+        }
+        return jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockReservation\" WHERE"
+                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ? AND"
+                        + " status = 'active' AND \"sourceType\" = '" + SALES_ORDER_RESERVATION + "'" + holders)
+                .params(params).query(BigDecimal.class).single();
     }
 
     /** Source type of sales-order line reservations (the sales module's ATP service). */
