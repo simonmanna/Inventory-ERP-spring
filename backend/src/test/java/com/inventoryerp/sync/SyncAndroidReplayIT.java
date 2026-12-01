@@ -152,6 +152,19 @@ class SyncAndroidReplayIT extends ApiTestSupport {
     void serviceChargeFromTill() {
         ok(200, "PATCH", "/pos/settings", Map.of("posMode", "restaurant", "serviceCharge", Map.of("enabled", true,
                 "percent", 10, "taxable", false)));
+        JsonNode policy = null;
+        for (JsonNode row : call("GET", "/sync/pull?scopes=settings", null, Map.of("X-Device-Token", token)).body()
+                .get("data").get("settings")) {
+            if ("pos.serviceCharge".equals(row.get("key").asString())) {
+                policy = row.get("value");
+            }
+        }
+        assertThat(policy).as("the till is told the service-charge policy").isNotNull();
+        assertThat(policy.get("active").asBoolean()).isTrue();
+        assertThat(policy.get("percent").asDouble()).isEqualTo(10.0);
+        assertThat(policy.get("appliesTo").asString()).isEqualTo("dine_in");
+        assertThat(policy.get("effectiveTaxId").isNull()).isTrue();
+        assertThat(policy.get("lineLabel").asString()).isEqualTo("Service charge 10%");
         JsonNode charged = pushOne(op("sale.checkout", sale(table(), 3, 330, Map.of("serviceChargeApplied", true)),
                 null));
         assertThat(charged.get("status").asString()).as(charged.toString()).isEqualTo("applied");
@@ -218,5 +231,21 @@ class SyncAndroidReplayIT extends ApiTestSupport {
         assertThat(correction.get("status").asString()).isEqualTo("failed");
         assertThat(correction.get("code").asString()).isEqualTo("SUPERSEDED_ALREADY_APPLIED");
         assertThat(correction.get("httpStatus").asInt()).isEqualTo(409);
+    }
+
+    @Test
+    @DisplayName("H8: only a revoked device gets code DEVICE_REVOKED; an unknown token does not")
+    void revocationIsExplicit() {
+        JsonNode d = ok(201, "POST", "/sync/devices/register", Map.of("name", "Revoked tablet", "platform", "android"));
+        String t = d.get("deviceToken").asString();
+        ok(201, "POST", "/sync/devices/" + d.get("id").asString() + "/revoke", null);
+        Res revoked = call("GET", "/sync/pull?scopes=taxes", null, Map.of("X-Device-Token", t));
+        assertThat(revoked.status()).isEqualTo(401);
+        assertThat(revoked.body().get("message").asString()).isEqualTo("A valid X-Device-Token is required");
+        assertThat(revoked.body().get("code").asString()).isEqualTo("DEVICE_REVOKED");
+        Res unknown = call("GET", "/sync/pull?scopes=taxes", null, Map.of("X-Device-Token", "not-a-token"));
+        assertThat(unknown.status()).isEqualTo(401);
+        assertThat(unknown.body().has("code") && "DEVICE_REVOKED".equals(unknown.body().get("code").asString()))
+                .isFalse();
     }
 }

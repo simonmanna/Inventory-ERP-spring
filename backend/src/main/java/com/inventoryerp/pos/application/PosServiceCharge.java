@@ -101,6 +101,21 @@ public class PosServiceCharge {
         return new Charge(policy, base.subtotal(), amount, builder.prepareLines(all), List.copyOf(all));
     }
 
+    /**
+     * Android review A1 (B2): what an offline till needs to price the charge exactly as {@link #compute} does — the
+     * policy, whether it is charged at all, the line label, the tax the line carries (the default sales tax when the
+     * policy names none) and the money scale the amount is rounded to. Shipped by the sync pull as the
+     * {@code pos.serviceCharge} setting.
+     */
+    public Map<String, Object> deviceView() {
+        ServiceChargePolicy policy = settings.serviceCharge();
+        Map<String, Object> view = new LinkedHashMap<>(policy.toMap());
+        view.put("lineLabel", policy.lineLabel());
+        view.put("effectiveTaxId", policy.taxable() ? policy.taxId() != null ? policy.taxId() : defaultSalesTax() : null);
+        view.put("moneyScale", builder.moneyScale());
+        return view;
+    }
+
     /** {@link #compute} without the income account (quotes, previews). */
     public Charge preview(List<LineInput> inputs, Totals base, Object orderType) {
         return compute(inputs, base, orderType, false);

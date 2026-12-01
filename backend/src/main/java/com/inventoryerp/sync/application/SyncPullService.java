@@ -94,6 +94,16 @@ public class SyncPullService {
         this.paymentMethods = paymentMethods;
     }
 
+    private com.inventoryerp.pos.application.PosServiceCharge serviceCharge;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setServiceCharge(com.inventoryerp.pos.application.PosServiceCharge serviceCharge) {
+        this.serviceCharge = serviceCharge;
+    }
+
+    /** Key of the synthetic settings row carrying the service-charge policy (Android review A1, B2). */
+    static final String SERVICE_CHARGE_KEY = "pos.serviceCharge";
+
     private static String org() {
         return TenantContext.organizationId();
     }
@@ -301,6 +311,25 @@ public class SyncPullService {
         return db.list(entity, where + " ORDER BY \"updatedAt\" ASC", params.toArray());
     }
 
+    /**
+     * The settings scope plus the service-charge policy, which lives in the POS module config rather than a Setting
+     * row. It is small and sent on every settings pull, so a policy change reaches tills without its own watermark.
+     */
+    private List<Map<String, Object>> withServiceCharge(List<Map<String, Object>> rows) {
+        if (serviceCharge == null) {
+            return rows;
+        }
+        List<Map<String, Object>> out = new ArrayList<>(rows);
+        out.removeIf(r -> SERVICE_CHARGE_KEY.equals(r.get("key")));
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", SERVICE_CHARGE_KEY);
+        row.put("key", SERVICE_CHARGE_KEY);
+        row.put("scopeType", "organization");
+        row.put("value", serviceCharge.deviceView());
+        out.add(row);
+        return out;
+    }
+
     private List<Map<String, Object>> children(Class<?> entity, String fk, Object id, String orderBy) {
         return db.list(entity, "\"" + fk + "\" = ? AND \"deletedAt\" IS NULL ORDER BY " + orderBy, id);
     }
@@ -336,8 +365,8 @@ public class SyncPullService {
             case "productPackagings" -> changed(ProductPackaging.class, since, null).stream()
                     .map(r -> pick(r, "id", "productId", "name", "quantity", "barcode", "isActive", "updatedAt", "deletedAt"))
                     .toList();
-            case "settings" -> changed(Setting.class, since, "\"scopeType\" = 'organization' AND (key LIKE 'pos.%'"
-                    + " OR key LIKE 'inventory.%')");
+            case "settings" -> withServiceCharge(changed(Setting.class, since, "\"scopeType\" = 'organization'"
+                    + " AND (key LIKE 'pos.%' OR key LIKE 'inventory.%')"));
             case "partners" -> changed(Partner.class, since, "\"isCustomer\" = true").stream()
                     .map(r -> pick(r, "id", "code", "name", "phone", "email", "notes", "customFields", "createdAt",
                             "updatedAt", "deletedAt")).toList();

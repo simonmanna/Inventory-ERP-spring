@@ -121,6 +121,28 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 - **Time flags never anchor the ledger row.** The `offline_clock_skew` / `offline_late_sync` row of an op is written
   outside the op's ledger anchoring, so a service op that then fails stays retryable.
 
+### Android till review A0–A2 (2026-12-01, awaiting owner approval)
+
+From the Android POS release review (findings B2, B3, H1–H4, H8). Protocol-2 additions; no Nest counterpart.
+
+- **Service charge on replayed sales (B2, decision D2).** The `settings` pull scope also returns a synthetic row
+  `pos.serviceCharge` (`id` = `key`) whose `value` is the resolved policy (`PosServiceCharge.deviceView`: `active`,
+  `percent`, `appliesTo`, `lineLabel`, `effectiveTaxId`, `moneyScale`). A `sale.checkout` payload with
+  `serviceChargeApplied: true` is re-priced **with** the charge; without the flag (older tills) it is kept without it,
+  as before.
+- **No second kitchen ticket (H1).** `sale.checkout` with `kitchenFired: true` (the till printed the KOT for every
+  line) is not fired to the kitchen again at sync.
+- **Table held on the web (H2).** A replayed dine-in sale whose table has an open web order is recorded without the
+  table and a note (`Offline sale for a table held by order …`), instead of a 409 dead letter. Online orders keep 409.
+- **`setting.set pos.mode` needs `setting:update` (H3)**, like `PATCH /pos/settings`; otherwise 403
+  `Changing the POS mode needs the setting:update permission`.
+- **Correction after recovery (H4).** An op whose `supersedesOpId` was already recovered by a supervisor (dead letter
+  `resolved` with `recoveredAt`, or `retried`) or applied is refused: 409 `SUPERSEDED_ALREADY_APPLIED`, not retryable,
+  nothing applied (declared in `contract-tests/sync-protocol/contract.json`).
+- **Revocation is explicit (H8).** A revoked device's 401 keeps the message `A valid X-Device-Token is required` and
+  adds `code: DEVICE_REVOKED`; the Android till wipes staff/enrollment only on that code.
+- Tests: `SyncAndroidReplayIT` (6), `SyncProtocolContractIT`.
+
 ## Extensions (ADR-S083 O0, owner-approved 2026-11-20)
 
 Spring-only, additive. Every Nest route and member is unchanged. Full rules are in

@@ -501,7 +501,11 @@ public class SyncController {
     private Map<?, ?> activeDevice(HttpServletRequest request, String version) {
         Map<?, ?> d = attached(request);
         if (d.get("revokedAt") != null) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "A valid X-Device-Token is required");
+            // Android review A2 (H8): same message (Nest parity) plus a machine code, so a till wipes its staff and
+            // enrollment only on a real revocation — never on a stray 401 such as a lost token rotation.
+            throw ApiException.withBody(HttpStatus.UNAUTHORIZED, com.inventoryerp.kernel.common.Obj.of("code",
+                    "DEVICE_REVOKED", "message", "A valid X-Device-Token is required", "statusCode", 401, "error",
+                    "Unauthorized"));
         }
         if (d.get("tokenExpiresAt") instanceof Instant exp && exp.isBefore(Instant.now())) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "This device's token expired — register the device again");
