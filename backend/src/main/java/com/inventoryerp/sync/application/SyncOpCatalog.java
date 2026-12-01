@@ -66,7 +66,8 @@ public final class SyncOpCatalog {
         svc(m, "payment.receive", true, "domain events via the outbox");
         // Thin writes and services that write in auto-commit: one op transaction.
         op(m, "stock.count", false);
-        op(m, "kitchen.void", false); // per-line waste commits stay REQUIRES_NEW, keyed per line (retry-safe)
+        op(m, "kitchen.void", false);
+        op(m, "pos.line_void", false); // R-series: removed cart lines (audit / cancelled order items) // per-line waste commits stay REQUIRES_NEW, keyed per line (retry-safe)
         op(m, "customer.upsert", false);
         op(m, "customer.delete", false);
         op(m, "setting.set", false);

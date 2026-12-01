@@ -150,11 +150,41 @@ public class PricingPolicy {
                 hasDiscount);
     }
 
+    /** Input key set when an offline replay kept a discount it could not authorise (value: why). */
+    public static final String OFFLINE_DISCOUNT_FLAG = "_offlineDiscountUnapproved";
+
     /** Enforce: reason + manager approval when above the threshold. Returns the max discount %. */
     public double assertAuthority(List<Map<String, Object>> lines, Map<String, Object> input) {
+        assertPriceOverrides(lines, input);
         Verdict v = evaluate(lines, input);
         if (v.maxDiscountPercent() == 0) {
             return 0;
+        }
+        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            // R-series (audit P0-1): an offline sale already happened and the customer paid. A discount the device took
+            // without a reason or a verifiable manager approval is kept and flagged for review, never dead-lettered.
+            String problem = v.requiresReason() ? "no reason" : null;
+            if (problem == null && v.requiresApproval()) {
+                String overrideById = PosSql.str(input, "overrideById");
+                if (overrideById == null || overrideById.isEmpty()) {
+                    problem = "no manager approval";
+                } else {
+                    try {
+                        overrides.verifyOperationApproval(overrideById, PosSql.str(input, "overridePin"), "discount");
+                    } catch (RuntimeException e) {
+                        problem = "manager approval not verified";
+                    }
+                }
+            }
+            if (problem != null && input != null) {
+                String note = "Offline discount without approval (" + problem + ")";
+                Object notes = input.get("notes");
+                if (notes == null || !notes.toString().contains("Offline discount without approval")) {
+                    input.put("notes", notes == null || notes.toString().isBlank() ? note : notes + " | " + note);
+                }
+                input.put(OFFLINE_DISCOUNT_FLAG, problem);
+            }
+            return v.maxDiscountPercent();
         }
         if (v.requiresReason()) {
             throw ApiException.badRequest("A discount reason is required");
@@ -164,7 +194,7 @@ public class PricingPolicy {
             if (overrideById == null || overrideById.isEmpty()) {
                 throw ApiException.forbidden("This discount requires manager approval and PIN");
             }
-            overrides.verifyOperationApproval(overrideById, PosSql.str(input, "overridePin"), "discount");
+            verifyKind(overrideById, PosSql.str(input, "overridePin"), "discount", "price_change");
         }
         return v.maxDiscountPercent();
     }
@@ -213,5 +243,74 @@ public class PricingPolicy {
                         + " JOIN \"Role\" r ON r.id = ur.\"A\", unnest(r.permissions) p"
                         + " WHERE u.id = ? AND u.\"isActive\" = true AND u.\"deletedAt\" IS NULL")
                 .param(userId).query(String.class).list();
+    }
+
+    /** Input key: the user who approved the bill's manual price changes (set by {@link #assertPriceOverrides}). */
+    public static final String PRICE_OVERRIDE_BY = "_priceOverrideBy";
+
+    /**
+     * R-series (docs/spec/pos-retail.md): lines whose price the cashier changed ({@code originalUnitPrice} set) need the
+     * {@code pos:price_override} right, else a manager approval for {@code price_change} ({@code overrideById} + PIN, or
+     * the transaction-bound approval). An offline replay is never refused: the change is noted and flagged
+     * ({@link #OFFLINE_DISCOUNT_FLAG}) for review.
+     */
+    void assertPriceOverrides(List<Map<String, Object>> lines, Map<String, Object> input) {
+        if (lines == null || lines.stream().noneMatch(l -> l != null && l.get("originalUnitPrice") != null)) {
+            return;
+        }
+        if (TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__PRICE_OVERRIDE)) {
+            if (input != null) {
+                input.put(PRICE_OVERRIDE_BY, TenantContext.userId());
+            }
+            return;
+        }
+        String overrideById = PosSql.str(input, "overrideById");
+        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            String problem = null;
+            if (overrideById == null || overrideById.isEmpty()) {
+                problem = "price change without manager approval";
+            } else {
+                try {
+                    verifyKind(overrideById, PosSql.str(input, "overridePin"), "price_change", "discount");
+                } catch (RuntimeException e) {
+                    problem = "price change approval not verified";
+                }
+            }
+            if (input != null) {
+                if (problem != null) {
+                    String note = "Offline " + problem;
+                    Object notes = input.get("notes");
+                    if (notes == null || !notes.toString().contains(note)) {
+                        input.put("notes", notes == null || notes.toString().isBlank() ? note : notes + " | " + note);
+                    }
+                    input.put(OFFLINE_DISCOUNT_FLAG, problem);
+                } else {
+                    input.put(PRICE_OVERRIDE_BY, overrideById);
+                }
+            }
+            return;
+        }
+        if (overrideById == null || overrideById.isEmpty()) {
+            throw ApiException.forbidden("This price change requires manager approval and PIN");
+        }
+        verifyKind(overrideById, PosSql.str(input, "overridePin"), "price_change", "discount");
+        if (input != null) {
+            input.put(PRICE_OVERRIDE_BY, overrideById);
+        }
+    }
+
+    /**
+     * Verifies a manager approval for {@code kind}. A sale's one transaction-bound approval may have been granted for
+     * the {@code sibling} kind (a bill with both a discount and a price change): the same manager then also needs the
+     * approver right of {@code kind}.
+     */
+    private void verifyKind(String managerId, String pin, String kind, String sibling) {
+        com.inventoryerp.kernel.idempotency.BusinessOutcome.Operation op =
+                com.inventoryerp.kernel.idempotency.BusinessOutcome.current();
+        if (op != null && managerId.equals(op.approvedById()) && sibling.equals(op.approvedKind())) {
+            overrides.assertCanOverride(managerId, kind);
+            return;
+        }
+        overrides.verifyOperationApproval(managerId, pin, kind);
     }
 }

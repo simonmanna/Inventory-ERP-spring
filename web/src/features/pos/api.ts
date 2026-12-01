@@ -1,5 +1,6 @@
 import { idempotentPost } from '@/lib/idempotent-request';
 import { offlineRead } from './offline-reads';
+import { fetchAllPages } from './paging';
 import { submitSaleOperation } from '@/features/pos/offline-queue';
 /**
  * POS API hooks + mutations.
@@ -34,25 +35,39 @@ export interface PosProductsParams {
   categoryId?: string | null;
 }
 
+/** The pulled `products` scope as the catalog (offline, registered device). */
+async function productsFromScopes(engine: import('@/lib/offline/engine').SyncEngine): Promise<PosProduct[] | undefined> {
+  const rows = await engine.store.getRows('products');
+  const live = rows.filter((r) => !r.deletedAt && r.isActive !== false);
+  return live.length ? (live as unknown as PosProduct[]) : undefined;
+}
+
+/**
+ * The POS catalog. Without a search term: the FULL active catalog (every page), kept as the read's last good answer
+ * and served from the pulled `products` scope when the server is unreachable, so scanning and the grid work offline;
+ * the category filter applies to that complete list. With a search term: the server's name/SKU search (one page),
+ * scoped to the category on the server.
+ */
 export function useProductsForPos(params: PosProductsParams = {}) {
-  // The terminal wants the *full* catalog, not paginated. Hit the same
-  // /products endpoint with a large page size; refine later with a dedicated
-  // /pos/catalog endpoint when the catalog grows past ~500 SKUs.
+  const search = params.search?.trim() || undefined;
   return useQuery({
-    queryKey: ['pos-products', params],
+    queryKey: search ? ['pos-products', 'search', search, params.categoryId ?? null] : ['pos-products', 'all'],
+    networkMode: search ? 'online' : 'always', // offlineRead serves the last good answer (ADR-S083 O2)
     queryFn: async () => {
-      const res = await api.get<{ data: PosProduct[] }>('/products', {
-        params: {
-          page: 1,
-          pageSize: 200,
-          search: params.search || undefined,
-        },
-      });
-      const items = res.data.data ?? [];
-      if (params.categoryId) return items.filter((p) => p.categoryId === params.categoryId);
-      return items;
+      if (search) {
+        const res = await api.get<{ data: PosProduct[] }>('/products', {
+          params: { page: 1, pageSize: 200, search, categoryId: params.categoryId || undefined },
+        });
+        return (res.data.data ?? []).filter((p) => p.isActive !== false);
+      }
+      const all = await offlineRead('pos-products-all', () => fetchAllPages<PosProduct>(async (page, pageSize) =>
+        (await api.get<{ data: PosProduct[]; meta?: { totalPages?: number } }>('/products', { params: { page, pageSize } })).data),
+      productsFromScopes);
+      return all.filter((p) => p.isActive !== false);
     },
-    staleTime: 30_000,
+    select: (items: PosProduct[]) => (params.categoryId && !search
+      ? items.filter((p) => p.categoryId === params.categoryId) : items),
+    staleTime: 60_000,
   });
 }
 
@@ -117,7 +132,7 @@ export function useCheckout() {
 export function useRefundSale() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; _idemKey: string }) =>
+    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['pos-reports'] }); qc.invalidateQueries({ queryKey: ['pos-store-credit'] }); },
   });
@@ -155,7 +170,7 @@ export interface OverrideVerifyBody {
   email?: string;
   pin?: string;
   password?: string;
-  overrideKind: 'discount' | 'void' | 'manual_refund';
+  overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change';
 }
 export interface OverrideVerifyResult {
   managerId: string;
@@ -217,6 +232,22 @@ export function useTopItems(fromDate: string, toDate: string, limit = 20) {
 
 // ---- POS Settings ----
 
+/** `GET /pos/settings` → `retail` (R-series contract). Every field optional: an older API answers none. */
+export interface RetailSettings {
+  cashRounding?: { increment?: number; mode?: 'nearest' | 'down' | 'up'; appliesTo?: 'cash' | 'all' };
+  serialCapture?: 'off' | 'prompt' | 'required';
+  lotCapture?: 'auto' | 'prompt';
+  expiredStock?: 'allow' | 'warn' | 'block';
+  scaleBarcode?: { enabled?: boolean; prefixes?: string[]; itemDigits?: number; valueDigits?: number; valueType?: 'weight' | 'price' | string; valueDecimals?: number };
+  returnWindowDays?: number | null;
+  refundToStoreCredit?: boolean;
+  noSaleRequiresApproval?: boolean;
+  autoPrintReceipt?: boolean;
+  taxExemptCustomers?: boolean;
+  /** Returns without a receipt: off | refunded to store credit only | cash or store credit. */
+  noReceiptReturns?: 'off' | 'store_credit' | 'any';
+}
+
 /** Sidebar visibility of optional Point of Sale pages. Absent = shown. */
 export interface PosNavVisibility {
   showDashboard?: boolean;
@@ -238,6 +269,10 @@ export function usePosSettings() {
       showClosingAmounts?: boolean;
       /** F-03: the ONE discount-approval threshold. Never hardcode it again. */
       discountApproval?: { tier1: number; tier1Amount?: number };
+      /** ADR-S098: the resolved capability profile (absent on an older API). */
+      capabilities?: Partial<import('./capabilities').PosCapabilities>;
+      /** R-series retail settings (docs/spec/pos-retail.md); absent on an older API. */
+      retail?: RetailSettings;
     } & PosNavVisibility>('/pos/settings')).data),
     staleTime: 60_000,
   });

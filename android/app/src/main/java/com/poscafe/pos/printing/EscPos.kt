@@ -12,13 +12,14 @@ class EscPos(private val cols: Int = 48) {
     private val buf = ByteArrayOutputStream()
 
     fun init(): EscPos = raw(0x1B, 0x40)
-    fun cut(): EscPos = feed(4).raw(0x1D, 0x56, 0x00)
+    fun cut(): EscPos = feed(4).raw(*CUT)
     fun feed(lines: Int = 1): EscPos = apply { repeat(lines) { text("\n") } }
     fun bold(on: Boolean): EscPos = raw(0x1B, 0x45, if (on) 1 else 0)
     fun doubleSize(on: Boolean): EscPos = raw(0x1D, 0x21, if (on) 0x11 else 0x00)
     fun alignCenter(): EscPos = raw(0x1B, 0x61, 1)
     fun alignLeft(): EscPos = raw(0x1B, 0x61, 0)
-    fun openDrawer(): EscPos = raw(0x1B, 0x70, 0x00, 0x19, 0xFA)
+    /** Cash drawer kick, `ESC p m t1 t2` = `1B 70 00 19 FA`: pin 2 (m=0), 25×2 ms on, 250×2 ms off. */
+    fun openDrawer(): EscPos = raw(*DRAWER_KICK)
 
     fun line(s: String = ""): EscPos = text(s.take(cols) + "\n")
     fun rule(ch: Char = '-'): EscPos = line(ch.toString().repeat(cols))
@@ -61,4 +62,12 @@ class EscPos(private val cols: Int = 48) {
     fun raw(vararg bytes: Int): EscPos = apply { bytes.forEach { buf.write(it) } }
 
     fun bytes(): ByteArray = buf.toByteArray()
+
+    companion object {
+        /** `ESC p 0 25 250`. */
+        val DRAWER_KICK = intArrayOf(0x1B, 0x70, 0x00, 0x19, 0xFA)
+
+        /** `GS V 0`: full cut. */
+        val CUT = intArrayOf(0x1D, 0x56, 0x00)
+    }
 }

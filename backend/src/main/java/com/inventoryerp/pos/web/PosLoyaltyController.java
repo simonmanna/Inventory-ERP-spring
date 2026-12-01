@@ -106,11 +106,16 @@ public class PosLoyaltyController {
         return svc.getEarnedLifetime(partnerId);
     }
 
+    /**
+     * R-series (audit P1-4, deviation from Nest's {@code pos:checkout}): a manual points award is a back-office
+     * adjustment ({@code partner:update}); a sale earns its points at settle. A document already awarded is not
+     * awarded twice.
+     */
     @PostMapping("/earn")
     @ResponseStatus(HttpStatus.CREATED)
-    @RequirePermissions(Permissions.POS__CHECKOUT)
+    @RequirePermissions(Permissions.PARTNER__UPDATE)
     public Map<String, Object> earn(@Valid @RequestBody EarnPointsRequest dto) {
-        return svc.earnPoints(dto.partnerId(), dto.documentId(), dto.amount(), dto.reason());
+        return svc.earnManual(dto.partnerId(), dto.documentId(), dto.amount(), dto.reason());
     }
 
     @PostMapping("/redeem")
@@ -133,9 +138,10 @@ public class PosLoyaltyController {
         return svc.issueCredit(dto.partnerId(), dto.amount(), dto.source(), dto.fundingAccountId(), dto.notes());
     }
 
+    /** R-series (audit P2-16): spending store credit outside a sale is a manager adjustment ({@code pos:override}). */
     @PostMapping("/credit/redeem")
     @ResponseStatus(HttpStatus.CREATED)
-    @RequirePermissions(Permissions.POS__CHECKOUT)
+    @RequirePermissions(Permissions.POS__OVERRIDE)
     public Map<String, Object> redeemCredit(@Valid @RequestBody RedeemCreditRequest dto) {
         return svc.redeemCredit(dto.partnerId(), dto.amount(), dto.documentId());
     }

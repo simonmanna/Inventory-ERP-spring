@@ -64,6 +64,8 @@ object CartEngine {
         val uomId: String? = null,
         /** Retail: the product variant's name, shown on the line and receipt. */
         val productVariantName: String? = null,
+        /** R-series (audit P0-1): why the line is discounted — the server refuses a discount without one. */
+        val discountReason: String? = null,
     )
 
     data class LineTotals(

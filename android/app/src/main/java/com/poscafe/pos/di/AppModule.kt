@@ -56,6 +56,7 @@ object AppModule {
     @Provides fun tabDao(db: PosDatabase): TabDao = db.tabDao()
     @Provides fun productPackagingDao(db: PosDatabase): ProductPackagingDao = db.productPackagingDao()
     @Provides fun productVariantDao(db: PosDatabase): ProductVariantDao = db.productVariantDao()
+    @Provides fun productUomDao(db: PosDatabase): ProductUomDao = db.productUomDao()
     @Provides fun reservationDao(db: PosDatabase): ReservationDao = db.reservationDao()
     @Provides fun conversationDao(db: PosDatabase): ConversationDao = db.conversationDao()
     @Provides fun messageDao(db: PosDatabase): MessageDao = db.messageDao()
@@ -153,6 +154,22 @@ object AppModule {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(SyncApi::class.java)
+    }
+
+    /** ADR-S083 C5 paged first sync (same client: host rewrite, HTTPS rule, device token, protocol header). */
+    @Provides
+    @Singleton
+    fun syncSnapshotApi(client: OkHttpClient, config: DeviceConfig): com.poscafe.pos.data.remote.SyncSnapshotApi {
+        val json = Json { ignoreUnknownKeys = true }
+        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
+            if (it.endsWith("/")) it else "$it/"
+        }
+        return Retrofit.Builder()
+            .baseUrl(base)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.poscafe.pos.data.remote.SyncSnapshotApi::class.java)
     }
 
     /** ADR-S096 relay routes (same client: host rewrite, HTTPS rule, device token). */

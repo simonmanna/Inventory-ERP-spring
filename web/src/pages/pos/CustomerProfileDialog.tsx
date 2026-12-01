@@ -64,8 +64,15 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
   const redeem = useMutation({
     mutationFn: async (body: { points: number }) => (await api.post('/pos/loyalty/redeem', { partnerId, ...body })).data,
     onSuccess: (r: any) => {
-      toast.success(tx('Redeemed {{redeemed}} points → {{v2}} off', { redeemed: r.redeemed, v2: fmt(r.ugxValue) }));
+      // R-series: redeemed points become store credit; the sale takes them as a Store credit tender.
+      if (r?.storeCreditBalance != null) {
+        toast.success(tx('Redeemed {{redeemed}} points into store credit. Balance {{v2}}: take it as a Store credit tender at payment.', { redeemed: r.redeemed, v2: fmt(r.storeCreditBalance) }));
+      } else {
+        toast.success(tx('Redeemed {{redeemed}} points.', { redeemed: r?.redeemed ?? '' }));
+      }
       qc.invalidateQueries({ queryKey: ['pos-loyalty-balance', partnerId] });
+      qc.invalidateQueries({ queryKey: ['pos-credit', partnerId] });
+      qc.invalidateQueries({ queryKey: ['pos-store-credit', partnerId] });
       setRedeemPoints('');
     },
     onError: (e: any) => toast.error(e?.response?.data?.message || tx('Redemption failed')),

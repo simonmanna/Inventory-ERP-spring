@@ -132,6 +132,7 @@ public class PosService {
         // ADR-S086 §6, owner decision 2026-11-25: the PLM pos rule applies to counter checkouts, online and replayed
         // from an offline till alike (an offline till is no way around product release).
         orders.requireSellableAtTill(quote.baseLines(), null);
+        billing.assertTillCapture(quote.baseLines(), cashSessionId);
         double effectiveDiscount = pricing.assertAuthority(PosOrdersService.pricingLines(quote.baseLines()), input);
         // Phase I6 (owner decision 1): an offline sale already happened; a total the device saw differently is kept
         // and flagged, never refused. Online checkout still refuses below.
@@ -143,7 +144,7 @@ public class PosService {
                     + ", catalog price " + PosSql.jsString(offlineVariance.get("serverTotal"));
             input.put("notes", PosSql.truthy(input.get("notes")) ? input.get("notes") + " | " + note : note);
         }
-        if (input.get("expectedTotal") != null && Math.abs(quote.total() - num(input.get("expectedTotal"))) > 0.000001) {
+        if (input.get("expectedTotal") != null && !quote.matches(num(input.get("expectedTotal")))) {
             throw ApiException.badRequest("The price changed. Refresh the quote before payment.");
         }
         billing.preflightPayment(quote.total(), input, (String) input.get("partnerId"));
@@ -159,6 +160,7 @@ public class PosService {
         createDto.put("lines", toOrderLines(lines));
         Map<String, Object> order = orders.createOrder(createDto);
         String orderId = (String) order.get("id");
+        billing.stampPriceOverride(orderId, input.get(PricingPolicy.PRICE_OVERRIDE_BY));
         Map<String, Object> genDto = invoiceDto(input);
         genDto.put("branchId", input.get("branchId"));
         if (!isCredit) {
@@ -184,9 +186,23 @@ public class PosService {
         Map<String, Object> pay = isCredit ? billing.settleCredit((String) invoice.get("id"), Obj.of("partnerId",
                 input.get("partnerId"))) : billing.receivePayment((String) invoice.get("id"), paymentDto(input));
         Map<String, Object> result = afterSettle(orgId, invoice, input, pay, isCredit);
+        replaceOrder(input.get("replacesOrderId"), orderId, invoice);
+        if (input.get(PricingPolicy.OFFLINE_DISCOUNT_FLAG) != null) {
+            try {
+                audit.record(AuditInput.of("Invoice", (String) invoice.get("id"), "update", null, Obj.of("kind",
+                        "offline_discount_unapproved", "problem", input.get(PricingPolicy.OFFLINE_DISCOUNT_FLAG),
+                        "discountPercent", PosSql.js(effectiveDiscount), "invoiceNumber", invoice.get("invoiceNumber"))));
+            } catch (RuntimeException e) {
+                log.warn("offline discount audit failed for {}: {}", invoice.get("invoiceNumber"), e.toString());
+            }
+        }
         Map<String, Object> out = Obj.of("invoiceId", invoice.get("id"), "invoiceNumber", invoice.get("invoiceNumber"),
                 "orderId", orderId, "orderNumber", order.get("orderNumber"));
         out.putAll(result);
+        Map<String, Object> fiscalView = billing.fiscalView((String) invoice.get("id"));
+        if (fiscalView != null) {
+            out.put("fiscal", fiscalView); // R-series: only when the organisation has a fiscal provider
+        }
         Map<String, Object> ordered = new LinkedHashMap<>();
         for (String k : List.of("invoiceId", "invoiceNumber", "orderId", "orderNumber", "paymentIds", "total", "change",
                 "settleMode", "amountDue")) {
@@ -197,6 +213,9 @@ public class PosService {
             ordered.put("tip", pay.get("tip"));
         }
         putReceipt(ordered, out);
+        if (out.get("fiscal") != null) {
+            ordered.put("fiscal", out.get("fiscal")); // R-series: only with a fiscal provider
+        }
         if (offlineVariance != null) {
             offlineVariance.put("invoiceId", invoice.get("id"));
             offlineVariance.put("invoiceNumber", invoice.get("invoiceNumber"));
@@ -209,6 +228,30 @@ public class PosService {
             ordered.put("priceVariance", offlineVariance);
         }
         return ordered;
+    }
+
+    /**
+     * R-series (audit P0-4): a retail cart lives on an open server order; when the network dropped at payment the till
+     * sold the same cart through the (offline-capable) checkout instead. That checkout names the order it replaces,
+     * which is cancelled here so it neither stays open (blocking the shift close) nor gets billed a second time. An
+     * order already billed or closed is left alone; a failure is logged and audited, never undoes the sale.
+     */
+    private void replaceOrder(Object replacesOrderId, String newOrderId, Map<String, Object> invoice) {
+        if (!(replacesOrderId instanceof String id) || id.isBlank() || id.equals(newOrderId)) {
+            return;
+        }
+        try {
+            orders.cancelOrder(id, "Sold as " + invoice.get("invoiceNumber"), null, null, null);
+        } catch (RuntimeException e) {
+            log.warn("replaced order {} not cancelled after sale {}: {}", id, invoice.get("invoiceNumber"), e.toString());
+            try {
+                audit.record(AuditInput.of("Order", id, "update", null, Obj.of("kind", "replaced_order_not_cancelled",
+                        "invoiceId", invoice.get("id"), "invoiceNumber", invoice.get("invoiceNumber"), "error",
+                        e.getMessage())));
+            } catch (RuntimeException ignored) {
+                // the sale stands; the open order shows on the shift-close check
+            }
+        }
     }
 
     private static void putReceipt(Map<String, Object> target, Map<String, Object> src) {
@@ -225,6 +268,8 @@ public class PosService {
 
     private static Map<String, Object> invoiceDto(Map<String, Object> input) {
         Map<String, Object> d = new LinkedHashMap<>();
+        // R-series: the invoice takes the cash-rounded total when this payment includes cash.
+        d.put("cashPayment", PosRounding.cashPayment(input));
         for (String k : List.of("cashSessionId", "transactionDiscountPercent", "transactionDiscountType",
                 "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "expectedTotal",
                 "expectedVersion", "occurredAt")) {
@@ -370,6 +415,12 @@ public class PosService {
                     "discountPercent", "discountType", "discountAmount", "discountReason", "note", "modifiers", "variantId",
                     "accompanimentOptionIds", "comboId", "taxInclusive", "course")) {
                 m.put(k, l.get(k));
+            }
+            // R-series (V766): what the till captured on the line
+            for (String k : List.of("serialNumbers", "lotId", "overridePrice", "priceOverrideReason")) {
+                if (l.get(k) != null) {
+                    m.put(k, l.get(k));
+                }
             }
             out.add(m);
         }

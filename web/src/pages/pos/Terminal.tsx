@@ -2429,6 +2429,7 @@ const TerminalPage: React.FC = () => {
           open={!!lineForDiscount}
           line={lineForDiscount}
           thresholdPercent={discountTier1}
+          thresholdAmount={discountTier1Amount}
           onClose={() => setLineForDiscount(null)}
           onApply={onLineDiscountApply}
         />

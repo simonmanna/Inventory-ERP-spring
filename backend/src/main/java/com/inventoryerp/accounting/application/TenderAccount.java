@@ -24,10 +24,12 @@ public final class TenderAccount {
             "cheque", List.of("bank"),
             "card", List.of("bank", "current_asset"),
             "mobile_money", List.of("mobile_money"),
-            "store_credit", List.of("current_liabilities", "other_current_liabilities"));
+            "store_credit", List.of("current_liabilities", "other_current_liabilities"),
+            "gift_card", List.of("current_liability", "current_liabilities"));
 
     private static final Map<String, String> MAPPING_BY_METHOD = Map.of("cash", "default_cash", "bank", "default_bank",
-            "cheque", "default_bank", "card", "card_clearing", "mobile_money", "mobile_money", "store_credit", "store_credit");
+            "cheque", "default_bank", "card", "card_clearing", "mobile_money", "mobile_money", "store_credit", "store_credit",
+            "gift_card", "gift_card");
 
     /** Resolved tender: account, journal and (for a register shift) the session id. */
     public record Resolved(String accountId, String journalCode, String cashSessionId) {}
@@ -44,7 +46,8 @@ public final class TenderAccount {
      */
     public static Resolved resolve(JdbcClient jdbc, AccountDeterminationService determination, String organizationId,
             String method, String accountId, String cashSessionId, String foreignCurrency) {
-        if (method == null || !List.of("cash", "bank", "cheque", "card", "mobile_money", "store_credit").contains(method)) {
+        if (method == null || !List.of("cash", "bank", "cheque", "card", "mobile_money", "store_credit", "gift_card")
+                .contains(method)) {
             throw ApiException.badRequest("Unsupported payment method");
         }
         String sessionId = null;
@@ -101,7 +104,7 @@ public final class TenderAccount {
                     .param(organizationId).query(String.class).optional().orElse(null), "org.currencyCode", organizationId);
             if (orgCurrency != null && !account.currencyId().equals(orgCurrency)) {
                 if (foreignCurrency == null || sessionId != null || "store_credit".equals(method)
-                        || "card".equals(method)) {
+                        || "gift_card".equals(method) || "card".equals(method)) {
                     throw ApiException.badRequest("POS tenders must use the organization currency; convert foreign"
                             + " currency through treasury first");
                 }
@@ -116,6 +119,11 @@ public final class TenderAccount {
             if (!account.id().equals(determination.mapped("store_credit"))) {
                 throw ApiException.badRequest("Store credit must use its configured liability account");
             }
+        } else if ("gift_card".equals(method)) {
+            // R-series: a gift card tender spends the Gift Cards Outstanding liability, nothing else
+            if (!account.id().equals(determination.mappedOptional("gift_card"))) {
+                throw ApiException.badRequest("Gift cards must use their configured liability account");
+            }
         } else if (!ALLOWED_CATEGORIES_BY_METHOD.get(method).contains(account.category())) {
             throw ApiException.badRequest("Account " + account.name() + " is not a " + method.replaceFirst("_", " ") + " account");
         }
@@ -123,7 +131,8 @@ public final class TenderAccount {
                 && !account.id().equals(determination.mapped("card_clearing"))) {
             throw ApiException.badRequest("Card clearing must use the configured card clearing account");
         }
-        String journal = "cash".equals(method) ? "CASH" : "store_credit".equals(method) ? "GEN" : "BANK";
+        String journal = "cash".equals(method) ? "CASH"
+                : "store_credit".equals(method) || "gift_card".equals(method) ? "GEN" : "BANK";
         return new Resolved(account.id(), journal, sessionId);
     }
 }

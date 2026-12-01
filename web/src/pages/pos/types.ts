@@ -429,7 +429,7 @@ export interface ItemSalesReport {
 }
 
 export { type CartLine };
-export type PaymentMethod = 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit';
+export type PaymentMethod = 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit' | 'gift_card';
 
 export interface PaymentTender {
   accountId?: string;

@@ -42,6 +42,10 @@ import { tx } from '@/lib/i18n/tx';
 interface Props {
   search: string;
   onSearch: (v: string) => void;
+  /** Retail: the search box element (scanner focus) and its key handler (Enter = scan the box text). */
+  searchRef?: React.Ref<HTMLInputElement>;
+  onSearchKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  searchPlaceholder?: string;
   onOpenShift: () => void;
   onCloseShift: () => void;
   onOpenTableSelector?: () => void;
@@ -74,6 +78,9 @@ const initials = (name?: string) => {
 export const Topbar: React.FC<Props> = ({
   search,
   onSearch,
+  searchRef,
+  onSearchKeyDown,
+  searchPlaceholder,
   onOpenShift,
   onCloseShift,
   onOpenTableSelector,
@@ -179,9 +186,12 @@ export const Topbar: React.FC<Props> = ({
         <Search className="pos-search-icon h-4 w-4" />
         <input
           type="text"
-          placeholder={tx('Search menu or scan barcode…')}
+          ref={searchRef}
+          placeholder={searchPlaceholder ?? tx('Search menu or scan barcode…')}
           value={search}
           onChange={(e) => onSearch(e.target.value)}
+          onKeyDown={onSearchKeyDown}
+          data-pos-search=""
           autoFocus
         />
         <span className="pos-search-kbd">/</span>

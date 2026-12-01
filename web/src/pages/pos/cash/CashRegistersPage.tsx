@@ -304,7 +304,12 @@ const Power: React.FC<{ className?: string }> = ({ className }) => (
    these per cashier. Kept through a lost response like every cash operation.
    ========================================================================== */
 
-const NoSaleButton: React.FC<{ sessionId: string }> = ({ sessionId }) => {
+export const NoSaleButton: React.FC<{
+  sessionId: string;
+  /** R-series `retail.noSaleRequiresApproval`: a manager approves the opening first (sent as overrideById + PIN). */
+  requestApproval?: () => Promise<{ managerId: string; pin?: string } | null>;
+  onDone?: () => void;
+}> = ({ sessionId, requestApproval, onDone }) => {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
   const record = useRecordDrawerOpening();
@@ -313,9 +318,19 @@ const NoSaleButton: React.FC<{ sessionId: string }> = ({ sessionId }) => {
 
   const handleSubmit = async () => {
     try {
-      await record.mutateAsync({ sessionId, reason: 'no_sale', note: note.trim() || undefined });
+      let approval: { managerId: string; pin?: string } | null = null;
+      if (requestApproval) {
+        approval = await requestApproval();
+        if (!approval) { toast.error(tx('Manager approval cancelled — the drawer stays closed')); return; }
+      }
+      const trimmed = note.trim().slice(0, 500);
+      await record.mutateAsync({
+        sessionId, reason: 'no_sale', note: trimmed || undefined,
+        ...(approval ? { overrideById: approval.managerId, overridePin: approval.pin } : {}),
+      });
       toast.success(tx('Drawer opening recorded'));
       close();
+      onDone?.();
     } catch (e: any) {
       toast.error(apiErrorMessage(e, tx('Failed to record the drawer opening')));
     }
@@ -359,7 +374,7 @@ const NoSaleButton: React.FC<{ sessionId: string }> = ({ sessionId }) => {
    the API enforces cash_session:cash_out or manager approval for pay-outs)
    ========================================================================== */
 
-const CashInOutButton: React.FC<{
+export const CashInOutButton: React.FC<{
   sessionId: string;
   onDone: () => void;
   direction: 'pay_in' | 'pay_out';

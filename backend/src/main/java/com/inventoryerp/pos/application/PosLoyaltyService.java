@@ -24,6 +24,7 @@ import com.inventoryerp.pos.domain.StoreCredit;
 import com.inventoryerp.pos.domain.StoreCreditLedger;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,13 @@ public class PosLoyaltyService {
     private final AccountDeterminationService determination;
     private final SettingResolverService settings;
     private final TransactionTemplate tx;
+    private com.inventoryerp.accounting.application.AccountResolverService accounts;
+
+    /** R-series: the loyalty-rewards expense account (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setAccounts(com.inventoryerp.accounting.application.AccountResolverService accounts) {
+        this.accounts = accounts;
+    }
 
     public PosLoyaltyService(PosDb db, AuditService audit, PostingService posting,
             AccountDeterminationService determination, SettingResolverService settings, PlatformTransactionManager txm) {
@@ -119,6 +127,51 @@ public class PosLoyaltyService {
         return Obj.of("points", PosSql.js(earned), "balance", PosSql.js(newBalance));
     }
 
+    /** R-series: a manual award; a document that already earned points is not awarded again. */
+    public Map<String, Object> earnManual(String partnerId, String documentId, double amount, String reason) {
+        if (documentId != null && !documentId.isBlank() && jdbc.sql("SELECT count(*) FROM \"LoyaltyLedger\" WHERE"
+                + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"documentId\" = ? AND delta > 0")
+                .params(org(), partnerId, documentId).query(Long.class).single() > 0) {
+            throw ApiException.conflict("Points were already awarded for this document");
+        }
+        return earnPoints(partnerId, documentId, amount, reason);
+    }
+
+    /**
+     * R-series (audit P1-5): a refund takes back the points its sale earned, in proportion ({@code fraction} of the
+     * invoice refunded; the last refund takes all that is left). The balance never goes below zero: points the customer
+     * already spent are not clawed back. Runs in the caller's transaction (a savepoint), never fails the refund.
+     */
+    public Map<String, Object> reverseForRefund(String partnerId, String invoiceId, BigDecimal fraction, boolean last) {
+        if (partnerId == null || invoiceId == null) {
+            return Obj.of("points", 0);
+        }
+        return pointsTx(() -> {
+            lockCustomer("points", partnerId);
+            BigDecimal earned = jdbc.sql("SELECT coalesce(sum(delta), 0) FROM \"LoyaltyLedger\" WHERE \"organizationId\" = ?"
+                    + " AND \"partnerId\" = ? AND \"documentId\" = ? AND delta > 0").params(org(), partnerId, invoiceId)
+                    .query(BigDecimal.class).single();
+            BigDecimal reversed = jdbc.sql("SELECT coalesce(-sum(delta), 0) FROM \"LoyaltyLedger\" WHERE"
+                    + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"documentId\" = ? AND reason = 'refund_reversal'")
+                    .params(org(), partnerId, invoiceId).query(BigDecimal.class).single();
+            BigDecimal left = earned.subtract(reversed);
+            if (left.signum() <= 0) {
+                return Obj.of("points", 0);
+            }
+            BigDecimal take = last ? left : earned.multiply(fraction).setScale(0, java.math.RoundingMode.FLOOR).min(left);
+            double balance = points(partnerId);
+            double pts = Math.min(take.doubleValue(), Math.max(balance, 0));
+            if (pts <= 0) {
+                return Obj.of("points", 0);
+            }
+            double newBalance = balance - pts;
+            db.insert(LoyaltyLedger.class, Obj.of("organizationId", org(), "partnerId", partnerId,
+                    "delta", PosSql.decOf(-pts), "balanceAfter", PosSql.decOf(newBalance), "reason", "refund_reversal",
+                    "documentId", invoiceId, "createdAt", nextLedgerTime(partnerId)));
+            return Obj.of("points", PosSql.js(pts), "balance", PosSql.js(newBalance));
+        });
+    }
+
     public Map<String, Object> redeemPoints(String partnerId, double pointsIn, String documentId) {
         Map<String, Object> program = ensureProgram();
         double pts = Math.floor(pointsIn);
@@ -126,9 +179,86 @@ public class PosLoyaltyService {
         if (pts < min) {
             throw ApiException.badRequest("Minimum redemption is " + min + " points");
         }
-        return pointsTx(() -> {
+        Map<String, Object> out = pointsTx(() -> {
             lockCustomer("points", partnerId);
             return redeemLocked(program, partnerId, pts, documentId);
+        });
+        // R-series (audit P1-6): the points' value becomes store credit the till takes as a store_credit tender; before,
+        // the points were deducted and the sale never got cheaper.
+        double value = num(out.get("ugxValue"));
+        if (value > 0) {
+            Map<String, Object> credited = creditFromLoyalty(partnerId, value, pts);
+            out = new java.util.LinkedHashMap<>(out);
+            out.put("storeCreditBalance", credited.get("balance"));
+        }
+        return out;
+    }
+
+    /** Loyalty Rewards expense ({@code LOYALTY-REWARDS}), created with its mapping on first use. */
+    private String loyaltyExpenseAccount() {
+        return accounts.ensureByCode("LOYALTY-REWARDS", "Loyalty Rewards", "operating_expense", "loyalty_rewards_expense");
+    }
+
+    /** Store credit funded by the loyalty-rewards expense (Dr Loyalty Rewards, Cr store-credit liability). */
+    private Map<String, Object> creditFromLoyalty(String partnerId, double amount, double pts) {
+        return creditFunded(partnerId, BigDecimal.valueOf(amount), loyaltyExpenseAccount(), null,
+                "Loyalty points redeemed · " + JsFormat.str(pts) + " points", "loyalty_redemption", null);
+    }
+
+    /**
+     * R-series (exchange flow): a refund paid as store credit instead of cash. Dr the sale's receivable (the customer),
+     * Cr the store-credit liability; the customer then spends it with a {@code store_credit} tender.
+     */
+    public Map<String, Object> creditFromRefund(String partnerId, BigDecimal amount, String receivableAccountId,
+            String refundId, String invoiceNumber) {
+        return creditFunded(partnerId, amount, receivableAccountId, partnerId, "Refund " + invoiceNumber
+                + " to store credit", "refund", refundId);
+    }
+
+    /**
+     * R-series: a no-receipt return refunded as store credit; the debit empties the POS Returns Clearing liability the
+     * return's journal credited.
+     */
+    public Map<String, Object> creditFromNoReceiptReturn(String partnerId, BigDecimal amount, String clearingAccountId,
+            String returnId, String number) {
+        return creditFunded(partnerId, amount, clearingAccountId, null, "No-receipt return " + number
+                + " to store credit", "refund", returnId);
+    }
+
+    private Map<String, Object> creditFunded(String partnerId, BigDecimal amount, String debitAccountId,
+            String debitPartnerId, String description, String source, String documentId) {
+        String orgId = org();
+        return tx.execute(st -> {
+            lockCustomer("credit", partnerId);
+            jdbc.sql("SELECT id FROM \"StoreCredit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
+                    .params(orgId, partnerId).query().listOfRows();
+            Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?",
+                    orgId, partnerId);
+            boolean reactivate = row != null && !Boolean.TRUE.equals(row.get("isActive"));
+            if (row == null) {
+                row = db.insert(StoreCredit.class, Obj.of("organizationId", orgId, "partnerId", partnerId,
+                        "source", source));
+            }
+            String liability = TenderAccount.resolve(jdbc, determination, orgId, "store_credit", null, null).accountId();
+            String amt = amount.stripTrailingZeros().toPlainString();
+            posting.post(new PostingRequest("GEN", Instant.now(), description, null, null, "store_credit_issue",
+                    (String) row.get("id"), "primary", null, null, null, null, List.of(
+                            new PostingRequest.Line(debitAccountId, amt, null, debitPartnerId, description, null, null,
+                                    null),
+                            new PostingRequest.Line(liability, null, amt, null, "Store credit issued", null, null, null))));
+            BigDecimal newBalance = SqlRows.dec(row, "balance").add(amount);
+            Map<String, Object> data = Obj.of("balance", newBalance);
+            if (reactivate) {
+                data.put("isActive", true);
+                data.put("expiresAt", null);
+            }
+            db.update(StoreCredit.class, data, "id = ?", row.get("id"));
+            db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId, "storeCreditId", row.get("id"),
+                    "delta", amount, "balanceAfter", newBalance, "reason", source, "documentId", documentId));
+            audit.recordInTx(AuditInput.of("StoreCredit", (String) row.get("id"), "issue", null, Obj.of("partnerId",
+                    partnerId, "amount", PosSql.js(amount), "source", source, "documentId", documentId,
+                    "balanceAfter", PosSql.js(newBalance))));
+            return Obj.of("balance", PosSql.js(newBalance));
         });
     }
 

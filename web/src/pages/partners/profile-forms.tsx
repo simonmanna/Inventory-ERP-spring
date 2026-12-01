@@ -85,6 +85,8 @@ export interface GeneralValues {
   gender: string;
   status: string;
   notes: string;
+  /** Customers only (R-series): the POS sells to them without VAT. Undefined = not sent. */
+  taxExempt?: boolean;
 }
 
 export const EMPTY_GENERAL: GeneralValues = {
@@ -174,6 +176,15 @@ export function GeneralFields({ value, onChange, isCustomer }: {
             </select>
           </FieldRow>
         )}
+        {isCustomer && (
+          <FieldRow label={tx('Tax')} htmlFor="p-tax-exempt">
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input id="p-tax-exempt" type="checkbox" className="rounded" checked={value.taxExempt === true}
+                onChange={(e) => onChange({ taxExempt: e.target.checked })} />
+              {tx('Tax exempt (POS sells without VAT)')}
+            </label>
+          </FieldRow>
+        )}
         <FieldRow label={tx('Status')} htmlFor="p-status">
           <select id="p-status" className={selectCls} value={value.status} onChange={(e) => onChange({ status: e.target.value })}>
             <option value="active">{tx('Active')}</option>
@@ -205,6 +216,7 @@ export function generalPayload(v: GeneralValues) {
     gender: v.isCompany ? null : n(v.gender),
     status: v.status || 'active',
     notes: n(v.notes),
+    ...(typeof v.taxExempt === 'boolean' ? { taxExempt: v.taxExempt } : {}),
   };
 }
 

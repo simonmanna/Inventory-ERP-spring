@@ -109,6 +109,14 @@ public class PosReceiptsService {
         this.serviceCharge = serviceCharge;
     }
 
+    private PosRounding rounding;
+
+    /** R-series: the bill's rounding line (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRounding(PosRounding rounding) {
+        this.rounding = rounding;
+    }
+
     public PosPrintLifecycleService lifecycle() {
         return printLifecycle;
     }
@@ -228,15 +236,25 @@ public class PosReceiptsService {
         out.put("lines", lines);
         out.put("orderType", order.get("orderType"));
         // ADR-S099: the pre-bill of an open order shows the service charge the settle will take.
-        PosServiceCharge.Charge charge = serviceCharge == null ? null
-                : serviceCharge.savedOrder(order, items, Map.of()).charge();
+        PosServiceCharge.Priced priced = serviceCharge == null ? null : serviceCharge.savedOrder(order, items, Map.of());
+        PosServiceCharge.Charge charge = priced == null ? null : priced.charge();
+        // R-series: the pre-bill shows the bill in whole currency units, as the settle will invoice it.
+        PosRounding.Rounded rounded = priced == null || rounding == null ? null
+                : rounding.apply(priced.chargedInputs(), priced.withCharge(), false, false);
+        if (charge != null || rounded != null && rounded.hasLine()) {
+            com.inventoryerp.invoicing.application.DocumentBuilderService.Totals t = rounded != null ? rounded.totals()
+                    : charge.totals();
+            out.put("subtotal", t.subtotal());
+            out.put("taxAmount", t.taxAmount());
+            out.put("totalAmount", t.total());
+            out.put("amountResidual", PosSql.js(t.total()));
+        }
         if (charge != null) {
-            out.put("subtotal", charge.totals().subtotal());
-            out.put("taxAmount", charge.totals().taxAmount());
-            out.put("totalAmount", charge.totals().total());
-            out.put("amountResidual", PosSql.js(charge.totals().total()));
             out.put("serviceCharge", Obj.of("label", charge.line().description(), "amount",
                     PosSql.js(charge.line().subtotal())));
+        }
+        if (rounded != null && rounded.hasLine()) {
+            out.put("rounding", PosSql.js(rounded.amount()));
         }
         out.put("tableName", table == null ? null : table.get("name"));
         return out;
@@ -280,8 +298,30 @@ public class PosReceiptsService {
     }
 
     /** {@code receipt.header} / {@code receipt.footer} setting values. */
+    /**
+     * The receipt header setting, with R-series fallbacks from the organisation (name, company address / phone / TIN)
+     * for any field it leaves empty. Nest fell back to one cafe's name, address and phone number.
+     */
     private Map<String, Object> header() {
-        return PosSql.map(settingValue("receipt.header"));
+        Map<String, Object> saved = PosSql.map(settingValue("receipt.header"));
+        Map<String, Object> h = saved == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(saved);
+        Map<String, Object> o = SqlRows.one(jdbc.sql("SELECT name, settings->>'address' AS address,"
+                + " settings->>'phone' AS phone, COALESCE(NULLIF(settings->>'taxNumber', ''), settings->>'tin') AS tin"
+                + " FROM \"Organization\" WHERE id = ?").param(org()));
+        if (o != null) {
+            fill(h, "businessName", o.get("name"));
+            fill(h, "addressLine1", o.get("address"));
+            fill(h, "phone", o.get("phone"));
+            fill(h, "taxId", o.get("tin"));
+        }
+        return h;
+    }
+
+    private static void fill(Map<String, Object> h, String key, Object value) {
+        Object cur = h.get(key);
+        if ((cur == null || cur.toString().isBlank()) && value != null && !value.toString().isBlank()) {
+            h.put(key, value.toString());
+        }
     }
 
     private Map<String, Object> footer() {
@@ -322,6 +362,76 @@ public class PosReceiptsService {
         return (List<Map<String, Object>>) inv.get("lines");
     }
 
+    /**
+     * R-series: output tax per tax (e.g. "VAT 18%"), from the invoice's lines; a single "Tax" line when the bill is not
+     * an invoice yet (pre-bill) or its lines carry no tax id.
+     */
+    private Map<String, Object> taxLines(Map<String, Object> inv) {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        Object id = inv.get("id");
+        if (id != null) {
+            try {
+                for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT t.name, t.rate, sum(ii.\"taxAmount\") AS amount"
+                        + " FROM \"InvoiceItem\" ii JOIN \"Tax\" t ON t.id = ii.\"taxId\" WHERE ii.\"invoiceId\" = ?"
+                        + " AND ii.\"organizationId\" = ? GROUP BY t.name, t.rate HAVING sum(ii.\"taxAmount\") <> 0"
+                        + " ORDER BY t.name").params(id, org()))) {
+                    String rate = r.get("rate") == null ? "" : " " + new java.math.BigDecimal(r.get("rate").toString())
+                            .stripTrailingZeros().toPlainString() + "%";
+                    String name = r.get("name") == null ? "Tax" : r.get("name").toString();
+                    out.put(name.contains("%") ? name : name + rate, r.get("amount"));
+                }
+            } catch (RuntimeException e) {
+                out.clear();
+            }
+        }
+        java.math.BigDecimal listed = out.values().stream().map(v -> new java.math.BigDecimal(v.toString()))
+                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+        if (out.isEmpty() || listed.subtract(PosSql.dec(inv.get("taxAmount"))).abs()
+                .compareTo(new java.math.BigDecimal("0.01")) > 0) {
+            out.clear();
+            out.put("Tax", inv.get("taxAmount"));
+        }
+        return out;
+    }
+
+    /**
+     * R-series (EFRIS): the fiscal lines of a signed invoice — FDN, verification code and the QR link — none while it is
+     * not signed (no fiscal provider, or still pending).
+     */
+    private List<String> fiscalLines(Map<String, Object> inv) {
+        if (inv.get("fiscalCode") == null) {
+            return List.of();
+        }
+        List<String> out = new java.util.ArrayList<>();
+        out.add("FDN: " + inv.get("fiscalCode"));
+        try {
+            jdbc.sql("SELECT \"responsePayload\"->>'verificationCode' FROM \"FiscalDocument\" WHERE \"invoiceId\" = ?"
+                    + " AND \"organizationId\" = ? AND \"ownerKind\" = 'pos' AND operation = 'issue' AND status = 'succeeded'"
+                    + " ORDER BY \"createdAt\" DESC LIMIT 1").params(inv.get("id"), org()).query(String.class).optional()
+                    .ifPresent(code -> out.add("Verification code: " + code));
+        } catch (RuntimeException e) {
+            // the FDN alone still identifies the fiscal document
+        }
+        if (inv.get("fiscalQr") != null) {
+            out.add("Verify: " + inv.get("fiscalQr"));
+        }
+        return out;
+    }
+
+    /** A user's display name (R-series: the receipt printed the approver's raw id). */
+    private String userName(Object userId) {
+        if (userId == null) {
+            return "-";
+        }
+        try {
+            return jdbc.sql("SELECT coalesce(nullif(trim(coalesce(\"firstName\", '') || ' ' || coalesce(\"lastName\", '')),"
+                    + " ''), email) FROM \"User\" WHERE id = ?").param(userId.toString()).query(String.class).optional()
+                    .orElse(userId.toString());
+        } catch (RuntimeException e) {
+            return userId.toString();
+        }
+    }
+
     private static String customerName(Map<String, Object> inv) {
         Map<String, Object> p = PosSql.map(inv.get("partner"));
         return p == null ? null : (String) p.get("name");
@@ -348,11 +458,13 @@ public class PosReceiptsService {
         int r = 48;
         String rule = "=".repeat(r);
         lines.add(rule);
-        lines.add(h(header, "businessName", "Abiliz Cafe and Patisserie").toUpperCase());
+        lines.add(h(header, "businessName", "").toUpperCase());
         lines.add("");
-        lines.add(h(header, "addressLine1", "AFEE COMPLEX, KASANGA"));
-        lines.add(h(header, "addressLine2", "Kampala, Uganda"));
-        lines.add("Telephone: " + h(header, "phone", "+256757920771"));
+        lines.add(h(header, "addressLine1", ""));
+        lines.add(h(header, "addressLine2", ""));
+        if (!h(header, "phone", "").isBlank()) {
+            lines.add("Telephone: " + h(header, "phone", ""));
+        }
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             lines.add("TIN/VAT: " + header.get("taxId"));
         }
@@ -402,7 +514,9 @@ public class PosReceiptsService {
             lines.add(padEnd(serviceChargeLabel(inv), r - 10) + padStart(ugx(serviceChargeAmount(inv)), 10));
         }
         if (num(inv.get("taxAmount")) > 0) {
-            lines.add(padEnd("Tax:", r - 10) + padStart(ugx(inv.get("taxAmount")), 10));
+            for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
+                lines.add(padEnd(t.getKey() + ":", r - 10) + padStart(ugx(t.getValue()), 10));
+            }
         }
         lines.add(padEnd("TOTAL:", r - 10) + padStart(ugx(inv.get("totalAmount")), 10));
         lines.add(padEnd("Paid:", r - 10) + padStart(ugx(inv.get("amountPaid")), 10));
@@ -418,9 +532,12 @@ public class PosReceiptsService {
             lines.add("Why: " + inv.get("discountReason"));
         }
         if (PosSql.truthy(inv.get("discountApprovedBy"))) {
-            lines.add("Approved: " + inv.get("discountApprovedBy"));
+            lines.add("Approved: " + userName(inv.get("discountApprovedBy")));
         }
         lines.add("-".repeat(r));
+        for (String f : fiscalLines(inv)) {
+            lines.add(f);
+        }
         lines.add("");
         lines.add("");
         if (isMerchant) {
@@ -456,10 +573,10 @@ public class PosReceiptsService {
             lines.add("*** " + copyLabel + " ***");
         }
         int w = 46;
-        String addr1 = h(header, "addressLine1", "AFEE COMPLEX, KASANGA");
-        String addr2 = h(header, "addressLine2", "Kampala, Uganda");
-        String phone = h(header, "phone", "+256757920771");
-        String bizName = h(header, "businessName", "Abiliz Cafe and Patisserie").toUpperCase();
+        String addr1 = h(header, "addressLine1", "");
+        String addr2 = h(header, "addressLine2", "");
+        String phone = h(header, "phone", "");
+        String bizName = h(header, "businessName", "").toUpperCase();
         lines.add("=".repeat(w));
         lines.add(center(bizName, w));
         lines.add(center(addr1, w));
@@ -515,14 +632,16 @@ public class PosReceiptsService {
                 lines.add("  Why: " + inv.get("discountReason"));
             }
             if (PosSql.truthy(inv.get("discountApprovedBy"))) {
-                lines.add("  Approved: " + inv.get("discountApprovedBy"));
+                lines.add("  Approved: " + userName(inv.get("discountApprovedBy")));
             }
         }
         if (serviceChargeAmount(inv) > 0) {
             lines.add(two(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv)), w));
         }
         if (num(inv.get("taxAmount")) > 0) {
-            lines.add(two("Tax:", ugx(inv.get("taxAmount")), w));
+            for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
+                lines.add(two(t.getKey() + ":", ugx(t.getValue()), w));
+            }
         }
         lines.add(two("TOTAL:", ugx(inv.get("totalAmount")), w));
         lines.add(two("Paid:", ugx(inv.get("amountPaid")), w));
@@ -535,6 +654,9 @@ public class PosReceiptsService {
             lines.add(two("Change:", ugx(change), w));
         }
         lines.add("-".repeat(w));
+        for (String f : fiscalLines(inv)) {
+            lines.add(f);
+        }
         if (isMerchant) {
             lines.add(center("CASHIER COPY — keep for records", w));
             lines.add("");
@@ -613,11 +735,13 @@ public class PosReceiptsService {
                 doc.add(new Paragraph("*** REPRINT COPY ***", bold10));
             }
             doc.add(new Paragraph("*** " + copyLabel + " ***", bold10));
-            doc.add(new Paragraph(h(header, "businessName", "Abiliz Cafe and Patisserie").toUpperCase(), bold20));
+            doc.add(new Paragraph(h(header, "businessName", "").toUpperCase(), bold20));
             doc.add(new Paragraph("=".repeat(42), courierBold8));
-            doc.add(new Paragraph(h(header, "addressLine1", "AFEE COMPLEX, KASANGA"), helv9));
-            doc.add(new Paragraph(h(header, "addressLine2", "Kampala, Uganda"), helv9));
-            doc.add(new Paragraph("Telephone: " + h(header, "phone", "+256757920771"), helv9));
+            doc.add(new Paragraph(h(header, "addressLine1", ""), helv9));
+            doc.add(new Paragraph(h(header, "addressLine2", ""), helv9));
+            if (!h(header, "phone", "").isBlank()) {
+                doc.add(new Paragraph("Telephone: " + h(header, "phone", ""), helv9));
+            }
             if (header != null && PosSql.truthy(header.get("taxId"))) {
                 doc.add(new Paragraph("TIN/VAT: " + header.get("taxId"), helv9));
             }
@@ -649,7 +773,9 @@ public class PosReceiptsService {
                         courier8));
             }
             if (num(inv.get("taxAmount")) > 0) {
-                doc.add(new Paragraph(padEnd("Tax:", 33) + padStart(ugx(inv.get("taxAmount")), 9), courier8));
+                for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
+                    doc.add(new Paragraph(padEnd(t.getKey() + ":", 33) + padStart(ugx(t.getValue()), 9), courier8));
+                }
             }
             doc.add(new Paragraph(padEnd("Total:", 33) + padStart(ugx(inv.get("totalAmount")), 9), courier8));
             doc.add(new Paragraph(padEnd("Paid:", 33) + padStart(ugx(inv.get("amountPaid")), 9), courier8));
@@ -658,6 +784,9 @@ public class PosReceiptsService {
             doc.add(new Paragraph(padEnd("Change:", 33) + padStart(ugx(change), 9), courier8));
             doc.add(new Paragraph(padEnd("Mode:", 33) + padStart(mode(inv), 9), courier8));
             doc.add(new Paragraph("-".repeat(42), courier8));
+            for (String f : fiscalLines(inv)) {
+                doc.add(new Paragraph(f, courier8));
+            }
             doc.add(new Paragraph(h(footer, "message", "Thank you!"), helv9));
         }
         doc.close();
@@ -690,9 +819,9 @@ public class PosReceiptsService {
 
     private static List<String> ticketHeader(Map<String, Object> header) {
         List<String> out = new ArrayList<>(List.of("=".repeat(TICKET_W),
-                h(header, "businessName", "Abiliz Cafe and Patisserie").toUpperCase(), "",
-                h(header, "addressLine1", "AFEE COMPLEX, KASANGA"), h(header, "addressLine2", "Kampala, Uganda"),
-                "Telephone: " + h(header, "phone", "+256757920771")));
+                h(header, "businessName", "").toUpperCase(), "",
+                h(header, "addressLine1", ""), h(header, "addressLine2", ""),
+                "Telephone: " + h(header, "phone", "")));
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             out.add("TIN/VAT: " + header.get("taxId"));
         }
@@ -773,7 +902,9 @@ public class PosReceiptsService {
             lines.add(ticketTotal(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv))));
         }
         if (num(inv.get("taxAmount")) > 0) {
-            lines.add(ticketTotal("Tax:", ugx(inv.get("taxAmount"))));
+            for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
+                lines.add(ticketTotal(t.getKey() + ":", ugx(t.getValue())));
+            }
         }
         lines.add(ticketTotal("TOTAL DUE:", ugx(inv.get("totalAmount"))));
         lines.add("-".repeat(TICKET_W));

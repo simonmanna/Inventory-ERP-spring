@@ -17,7 +17,7 @@ export interface OverrideResult {
 interface Props {
   open: boolean;
   /** What is being overridden. Recorded in audit + event. */
-  kind: 'discount' | 'void' | 'manual_refund';
+  kind: 'discount' | 'void' | 'manual_refund' | 'price_change';
   /** Optional title override. */
   title?: string;
   onClose: () => void;
@@ -29,6 +29,7 @@ const KIND_LABEL: Record<Props['kind'], string> = {
   discount: tx('discount this sale'),
   void: tx('void this sale'),
   manual_refund: tx('issue a manual refund'),
+  price_change: tx('change this item\'s price'),
 };
 
 export const OverrideDialog: React.FC<Props> = ({ open, kind, title, onClose, onVerified }) => {

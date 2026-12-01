@@ -42,6 +42,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         ProductCategoryEntity::class,
         ProductPackagingEntity::class,
         ProductVariantEntity::class,
+        ProductUomEntity::class,
         LocalHoldEntity::class,
         LocalTabEntity::class,
         ReservationEntity::class,
@@ -55,7 +56,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         StockLocationEntity::class,
         StockLevelEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class PosDatabase : RoomDatabase() {
@@ -78,6 +79,7 @@ abstract class PosDatabase : RoomDatabase() {
     abstract fun productCategoryDao(): ProductCategoryDao
     abstract fun productPackagingDao(): ProductPackagingDao
     abstract fun productVariantDao(): ProductVariantDao
+    abstract fun productUomDao(): ProductUomDao
     abstract fun holdDao(): HoldDao
     abstract fun tabDao(): TabDao
     abstract fun reservationDao(): ReservationDao
@@ -355,17 +357,43 @@ abstract class PosDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v15 → v16 (retail scale): indexes on the product codes a till looks up on every scan, the product's base
+         * unit, and the per-product unit factors (`uomConversions`) that turn a case barcode into sales units.
+         * Additive; the base unit fills in on the full catalog re-pull that `CATALOG_UNITS_VERSION` 3 forces.
+         */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_15_16_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        /** The statements of [MIGRATION_15_16], in order (kept as data so a JVM test can check them). */
+        val MIGRATION_15_16_SQL = listOf(
+            "ALTER TABLE `products` ADD COLUMN `uomId` TEXT",
+            "CREATE INDEX IF NOT EXISTS `index_products_barcode` ON `products` (`barcode`)",
+            "CREATE INDEX IF NOT EXISTS `index_products_sku` ON `products` (`sku`)",
+            "CREATE TABLE IF NOT EXISTS `product_uoms` (`id` TEXT NOT NULL, `productId` TEXT NOT NULL, " +
+                "`uomId` TEXT NOT NULL, `uomCode` TEXT, `uomName` TEXT, `factor` TEXT NOT NULL, " +
+                "`isSales` INTEGER NOT NULL, `isPurchase` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+            "CREATE INDEX IF NOT EXISTS `index_product_uoms_productId_uomId` ON `product_uoms` (`productId`, `uomId`)",
+        )
+
+        /** Every migration, oldest first. */
+        val ALL_MIGRATIONS: Array<Migration>
+            get() = arrayOf(
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+                MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
+            )
+
         /** SQLCipher-encrypted. Passphrase stored in EncryptedSharedPreferences
          *  (Android Keystore-backed) — stolen device yields ciphertext only. */
         fun build(context: Context, passphrase: ByteArray): PosDatabase {
             System.loadLibrary("sqlcipher")
             return Room.databaseBuilder(context, PosDatabase::class.java, "pos-cafe.db")
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(
-                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-                    MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
-                )
+                .addMigrations(*ALL_MIGRATIONS)
                 .build()
         }
     }

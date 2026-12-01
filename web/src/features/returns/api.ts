@@ -134,6 +134,8 @@ export interface CreateReturnBody {
   overridePin?: string;
   cashSessionId?: string;
   lines: Array<{ lineId: string; quantity: number }>;
+  /** R-series: refund over the original payment methods (default) or into the customer's store credit. */
+  refundTo?: 'original' | 'store_credit';
 }
 
 export interface CreateReturnResult {

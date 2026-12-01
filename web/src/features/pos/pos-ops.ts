@@ -41,6 +41,8 @@ export function opFor(endpoint: string, body: Record<string, unknown>): PosOp | 
   if (endpoint === '/cash-sessions/close') return { type: 'cash_session.close', payload, isSale: false };
   if (endpoint === '/cash-sessions/movement') return { type: 'cash_session.movement', payload, isSale: false };
   if (endpoint === '/pos/cash-drawer/openings') return { type: 'cash_drawer.open', payload, isSale: false };
+  // R-series: lines taken off a cart before billing (audit / loss prevention), recorded offline too.
+  if (endpoint === '/pos/line-voids') return { type: 'pos.line_void', payload, isSale: false };
   if (endpoint === '/partners' && body.isCustomer === true) {
     const { name, phone, email } = body as { name?: string; phone?: string; email?: string };
     return { type: 'customer.upsert', payload: { name, phone: phone ?? null, email: email ?? null }, isSale: false };

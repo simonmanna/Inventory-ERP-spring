@@ -138,7 +138,11 @@ public final class FiscalAdapters {
             if ("reject".equals(outcome)) {
                 return Result.rejected("Simulated rejection of " + request.operation());
             }
-            Result ok = Result.ok("MOCK-" + ref, "FDN-" + (++counter));
+            int n = ++counter;
+            // R-series: a POS receipt prints the verification code and QR the authority returns
+            Result ok = ref.startsWith("pos:") ? new Result(true, "MOCK-" + ref, "FDN-" + n, null, Map.of(
+                    "verificationCode", "VC" + String.format("%08d", n), "qrCode", "https://efris.example/verify/FDN-" + n))
+                    : Result.ok("MOCK-" + ref, "FDN-" + n);
             documents.merge(ref, 1, Integer::sum);
             accepted.put(ref, ok);
             if ("timeout_accepted".equals(outcome)) {

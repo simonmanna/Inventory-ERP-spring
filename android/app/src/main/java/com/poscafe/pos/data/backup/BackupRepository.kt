@@ -155,6 +155,14 @@ class BackupRepository @Inject constructor(
         config.businessTin?.let { put("businessTin", it) }
         put("receiptFooter", config.receiptFooter)
         config.printerHost?.let { put("printerHost", it) }
+        put("printerTransport", config.printerTransport)
+        config.printerBtAddress?.let { put("printerBtAddress", it) }
+        config.printerBtName?.let { put("printerBtName", it) }
+        if (config.printerUsbVendorId != 0 || config.printerUsbProductId != 0) {
+            put("printerUsbVendorId", config.printerUsbVendorId.toString())
+            put("printerUsbProductId", config.printerUsbProductId.toString())
+            config.printerUsbName?.let { put("printerUsbName", it) }
+        }
         config.serverUrl?.let { put("serverUrl", it) }
     }
 
@@ -237,6 +245,12 @@ class BackupRepository @Inject constructor(
         config.businessTin = v["businessTin"]
         v["receiptFooter"]?.let { config.receiptFooter = it }
         v["printerHost"]?.let { config.printerHost = it }
+        v["printerTransport"]?.let { config.printerTransport = it }
+        v["printerBtAddress"]?.let { config.printerBtAddress = it }
+        v["printerBtName"]?.let { config.printerBtName = it }
+        v["printerUsbVendorId"]?.toIntOrNull()?.let { config.printerUsbVendorId = it }
+        v["printerUsbProductId"]?.toIntOrNull()?.let { config.printerUsbProductId = it }
+        v["printerUsbName"]?.let { config.printerUsbName = it }
         // Never reissue a receipt number the restored sales already used.
         if (meta.prefix == config.prefix || meta.standalone) config.saleCounter = maxOf(config.saleCounter, meta.saleCounter)
         if (meta.standalone) {

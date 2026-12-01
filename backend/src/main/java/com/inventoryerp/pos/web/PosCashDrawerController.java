@@ -38,7 +38,10 @@ public class PosCashDrawerController {
             @Size(max = 500, message = "must be shorter than or equal to 500 characters") String note,
             @OneOf({"invoice", "refund", "cash_movement"}) String referenceType,
             String referenceId,
-            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt) {}
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
+            // R-series: the manager approval of a no-sale opening (retail.noSaleRequiresApproval)
+            String overrideById,
+            String overridePin) {}
 
     private final PosCashDrawerService drawer;
 
@@ -51,6 +54,7 @@ public class PosCashDrawerController {
     @RequirePermissions(Permissions.CASH_SESSION__OPEN)
     public Map<String, Object> recordOpening(@Valid @RequestBody RecordDrawerOpeningRequest dto) {
         return drawer.record(new PosCashDrawerService.OpeningInput(dto.sessionId(), dto.cashRegisterId(), dto.reason(),
-                dto.note(), dto.referenceType(), dto.referenceId(), dto.occurredAt()));
+                dto.note(), dto.referenceType(), dto.referenceId(), dto.occurredAt(), dto.overrideById(),
+                dto.overridePin()));
     }
 }

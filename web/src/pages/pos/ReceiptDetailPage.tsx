@@ -18,6 +18,7 @@ import { money, date, useOrgCurrency } from '@/lib/format';
 import { useReceipt } from '@/pages/pos/api';
 import { ViewFootageButton } from '@/pages/loss-prevention/FootageDialog';
 import { tx } from '@/lib/i18n/tx';
+import { FiscalStatusPanel } from './FiscalStatusPanel';
 
 function Field({ label, value }: { label: string; value: string }) {
   return (
@@ -122,6 +123,9 @@ export function ReceiptDetailPage() {
               </Table>
             </div>
           )}
+
+          <FiscalStatusPanel invoiceId={receipt.id} canOverride={has(PERMISSIONS.pos.override)}
+            className="rounded-md border p-3 text-sm print:hidden" />
 
           {Number(receipt.amountResidual) > 0 && (
             <p className="text-sm text-muted-foreground">

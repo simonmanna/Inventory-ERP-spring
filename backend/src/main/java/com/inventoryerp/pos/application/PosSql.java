@@ -155,6 +155,16 @@ public final class PosSql {
         if (v instanceof Collection<?> c) {
             return new ArrayList<>(c);
         }
+        if (v instanceof Object[] a) {
+            return new ArrayList<>(java.util.Arrays.asList(a));
+        }
+        if (v instanceof java.sql.Array a) {
+            try {
+                return new ArrayList<>(java.util.Arrays.asList((Object[]) a.getArray()));
+            } catch (java.sql.SQLException e) {
+                return new ArrayList<>();
+            }
+        }
         return new ArrayList<>();
     }
 

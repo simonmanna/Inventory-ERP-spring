@@ -363,7 +363,8 @@ internal fun CartPanel(vm: TerminalViewModel, table: PosTableEntity?, onCharge: 
         DiscountDialog(
             title = "Order discount",
             current = vm.orderDiscountPercent,
-            onApply = { vm.setOrderDiscount(it); orderDiscountDialog = false },
+            currentReason = vm.orderDiscountReason,
+            onApply = { pct, reason -> vm.setOrderDiscount(pct, reason); orderDiscountDialog = false },
             onDismiss = { orderDiscountDialog = false },
         )
     }
@@ -371,7 +372,8 @@ internal fun CartPanel(vm: TerminalViewModel, table: PosTableEntity?, onCharge: 
         DiscountDialog(
             title = "Discount — ${l.name}",
             current = l.discountPercent,
-            onApply = { vm.setLineDiscount(l.lineId, it); lineDiscountFor = null },
+            currentReason = l.discountReason,
+            onApply = { pct, reason -> vm.setLineDiscount(l.lineId, pct, reason); lineDiscountFor = null },
             onDismiss = { lineDiscountFor = null },
         )
     }

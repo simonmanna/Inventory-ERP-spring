@@ -67,6 +67,9 @@ class SetupViewModel @Inject constructor(
     var busy by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
 
+    /** First-sync catalog download progress (paged snapshot); null when none is running. */
+    val pullProgress = sync.pullProgress
+
     val accountForm = AccountFormState(account.lastOrganizationCode.orEmpty(), account.lastEmail.orEmpty())
 
     /** Step 1 of enrol-by-sign-in: server address + the admin's account. */
@@ -404,6 +407,8 @@ private fun AccountSetupForm(vm: SetupViewModel, onEnrolled: () -> Unit) {
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
                 )
             }
+            val progress by vm.pullProgress.collectAsState()
+            progress?.let { PullProgressBar(it) }
             AccountFields(
                 form = vm.accountForm,
                 busy = vm.busy,
@@ -455,6 +460,8 @@ private fun ServerForm(vm: SetupViewModel, onEnrolled: () -> Unit) {
                 shape = MaterialTheme.shapes.medium, modifier = Modifier.width(180.dp),
             )
             vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            val progress by vm.pullProgress.collectAsState()
+            progress?.let { PullProgressBar(it) }
             PrimaryButton(
                 text = if (vm.busy) "Enrolling…" else "Enroll & first sync",
                 enabled = !vm.busy && serverUrl.isNotBlank() && deviceId.isNotBlank() && token.isNotBlank(),
