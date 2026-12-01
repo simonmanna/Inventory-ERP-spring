@@ -16,7 +16,7 @@ closes the P2s that the strict feature-risk policy (R6) still promotes, and cove
 | K0 | Mark stale map rows fixed (X-10, F8, S-9) | — |
 | K1 | F5: every remaining issuer honours sales-order reservations. Back office refuses; POS, offline and kitchen waste accept and flag. **Done** ([K1.md](k-evidence/K1.md)) | yes |
 | K2 | S13: per-reason adjustment GL accounts, falling back to today's account | yes |
-| K3 | X-9: partial output for multi-stage, QC and STANDARD simple orders | yes |
+| K3 | X-9: partial output for multi-stage, QC and STANDARD simple orders — **done** (`k-evidence/K3.md`; branch `phase/K3-partial-output`, not merged) | yes |
 | K4 | X-11 repair reserve holds stock; S11 bin drift check and orphan pick orders | no |
 | K5 | S-10 opt-in report paging, merge the reorder engines, goods-in-transit reclassification | no |
 | K6 | Manual browser pass, owner decisions (2 DEMO negative quants), reviewer sign-off, deploy on the owner's word | — |

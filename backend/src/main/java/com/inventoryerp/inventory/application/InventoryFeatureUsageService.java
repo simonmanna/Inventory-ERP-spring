@@ -101,6 +101,8 @@ public class InventoryFeatureUsageService {
 
     /** Evidence of K1 (F5: every stock issuer honours sales-order reservations). */
     static final String EVIDENCE_K1 = "docs/audits/k-evidence/K1.md";
+    /** Evidence of K3 (X-9: partial output for multi-stage, QC and STANDARD orders). */
+    static final String EVIDENCE_K3 = "docs/audits/k-evidence/K3.md";
 
     private record Def(String key, String label, String sql) {}
 
@@ -214,7 +216,7 @@ public class InventoryFeatureUsageService {
                     List.of("pos_refunds")).fixed(EVIDENCE_IIP_J1),
             p2("X-7", "Rental serial units", List.of("rental_serial_units")).fixed(EVIDENCE_IIP_J4),
             p2("X-8", "POS order stock paths", List.of("pos_orders")).fixed(EVIDENCE_W3),
-            p2("X-9", "Manufacturing simple orders", List.of("manufacturing_orders")),
+            p2("X-9", "Manufacturing simple orders", List.of("manufacturing_orders")).fixed(EVIDENCE_K3),
             p2("X-10", "POS kitchen voids", List.of("pos_kitchen_voids")).fixed(EVIDENCE_IIP_J1),
             p2("X-11", "Repair parts", List.of("repair")),
             p2("F4", "Sales returns of variant products", List.of("sales_returns", "variants")).fixed(EVIDENCE_IIP_J2),
