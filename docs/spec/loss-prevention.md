@@ -915,6 +915,55 @@ trigger refuses any update. Deleting is left to retention: the ledger's (`retent
 retention (LP1) deletes the stored clip, marks its row `deleted` and records the deletion in the access trail.
 `seq` is the ledger order, which is arrival order and not event-time order.
 
+## POS depth, cashier rules in context and investigation priority (AI-1, ADR-S102)
+
+**Projection.** Sales now carry `orderType`, `serviceCharge` (Σ `service_charge` lines, ADR-S099), `payments`
+(`[{ method, amount }]` from the invoice's payment allocations) and per line `lineKind`. Refunds carry `methods` (from
+`PosRefund.payments`). New types, all level `order` unless said, read from new sources (15 in all):
+
+| Type | Source | From | Payload |
+|---|---|---|---|
+| `discount.applied` | `sales` | a sale with a discount | `discountTotal`, `reason`, `source`, `appliedById`, `approvedById`, `lines[]` (`originalAmount`, `discountAmount`, `finalAmount`, `discountPercent`, `reason`, `source`, `appliedById`, `approvedById`) |
+| `bill.printed`, `receipt.printed`, `receipt.reprinted` | `prints` | `DocumentPrintLog` of POS invoices (BILL, RECEIPT; REPRINT) | `document`, `copies`, `reason`, `total`, `paid` |
+| `bill.split` | `pos_audit` | audit `SplitBill` create, merge, delete, cancel | `action`, `tableId`, `bills`, `detail` |
+| `order.transferred` | `pos_audit` | audit `Order` / `PosTable` transfer | `kind`, `fromTableId`, `toTableId`, `detail` |
+| `staff.session` (existing type) | `pos_audit` | audit `User` login with `posLogin` (PIN sign-in), level `session` | `kind` login, `via` pin |
+| `tip.recorded`, `tip.paid_out` | `tips` | `PosTip` (ADR-S100), level `session` | `amount`, `method`, `staffUserId`, `reason` |
+
+Payment-method change and comps are **excluded**: the POS has no such features, so no events are invented for them.
+Discount changes on a saved order are not recorded by the POS as separate facts; `discount.applied` reflects what the
+sale finally carried.
+
+**Engine `cashier_context`** (version 1, no camera; V811 adds it to `LpWindow`). An action a manager approved
+(`approvedById`) is never a finding. Rules:
+
+| Code | Finding | Defaults |
+|---|---|---|
+| C12 | Refund by the cashier who took the payment, same shift, within the window | `windowMinutes` 60 |
+| C13 | Cart line removed with `billPrinted`, or order line voided after a `bill.printed` of that order | — |
+| C14 | `receipt.reprinted`, then a refund or void of the same sale or order within the window | `windowMinutes` 30 |
+| C15 | Refund paid back in cash for a sale paid without any cash | — |
+| C16 | Voids and removals in a shift's last minutes before it closed | `windowMinutes` 30, `minCount` 4 |
+| C17 | A shift's tip pay-outs above its tips taken (final day) | `tolerance` 0 |
+| C18 | Discount line at or above the limit with no approver | `maxPercent` 20 |
+| C19 | Dine-in sale without a service charge (**off by default**: ADR-S099 makes the charge optional) | `minTotal` 0 |
+
+**Investigation priority** (`LpRiskAssessment`, V811, append-only, RLS). `POST /loss-prevention/risk/compute`
+(`lp:investigate`, 201; body `{ from?, to?, branchId?, minOpportunities? }`, default the last 30 days, minimum 30
+sales) and a nightly job (`app.lossprevention.risk-cron`, 03:30) assess every person with sales in the period. Per
+metric (voids, removals ×0.5, refunds, no-sale openings, discounted sales, reprints ×0.5), unapproved only, the rate
+per sale handled is compared with peers of the same branch and role (the whole branch when fewer than 3 such peers)
+by a robust z-score (1.4826 × MAD; 0 at or below the median; capped at 6). Score = 100 × Σ weight × z ÷ 6, at most 100;
+level high ≥ 50, medium ≥ 25, else low. Fewer sales than the minimum: `insufficient_data`, no score. Every
+contribution lists up to 50 ledger event ids. `GET /loss-prevention/risk?from&to&branchId` (`lp:investigate`; 403
+otherwise) returns the latest assessment per person for exactly that period, never the caller's own, with the note
+that it is an investigation priority and not proof of wrongdoing. Web: tab "Investigation priority".
+
+**Rule performance.** `GET /loss-prevention/rules/performance?from&to&branchId` (`lp:view`): per rule, cases by
+outcome, open, unreviewed (open, review not started), adjudicated = confirmed + false alarm, precision = confirmed ÷
+adjudicated (null without any). A rule with at least 10 adjudicated cases and precision below 30 % is marked `noisy`
+with advice; thresholds are never changed automatically. Web: "Rule performance" under Rules & settings.
+
 ## Known limits (by design)
 
 - A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it

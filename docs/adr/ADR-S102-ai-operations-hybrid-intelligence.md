@@ -61,8 +61,8 @@ POS↔camera correlation layer.
 
 | Phase | Content | Status |
 |---|---|---|
-| AI-0 | Freshness and honest overview; 5 pilot engine fixes; Android line removals and drawer kick; pilot runbook | approved |
-| AI-1 | Projection of reprints, splits, transfers, tips, staff sessions, discounts; new cashier rules; risk profile; rule performance | planned |
+| AI-0 | Freshness and honest overview; 5 pilot engine fixes; Android line removals and drawer kick; pilot runbook | built |
+| AI-1 | Projection of reprints, splits, transfers, tips, staff sessions, discounts; new cashier rules; risk profile; rule performance | built |
 | AI-2 | Acknowledge, SLA, loss/recovery, `lp:assign`/`lp:close`, notifications through alerts, LP SSE, workflow UI, Android inbox | planned |
 | AI-3 | Model registry, HTTP Range evidence (LPE2), ONVIF/NVR adapters, validated activities | needs a pilot site |
 | AI-4 | Correlation model and service (shadow first), POS-to-Service Compliance | planned |

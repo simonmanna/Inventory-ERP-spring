@@ -1960,6 +1960,11 @@ channels per event. The actor is never told.
   pulses the drawer after a no-sale and with a cash receipt. Tests: `PosCartLineRemovalIT`, `SyncOpCatalogTest`,
   `PosCashDrawerIT`, Android `CartRemovalTest`.
 - [x] AI-0 pilot runbook: `docs/runbooks/lp-pilot-single-site.md`.
+- [x] AI-1 POS depth: projection of discounts, bill prints and reprints, split bills, transfers, PIN sign-ins, tips,
+  payment methods and service charge (15 sources); engine `cashier_context` C12–C19; investigation priority
+  (`LpRiskAssessment`, V811, nightly job, `/risk`, `/risk/compute`); rule performance (`/rules/performance`); web tab
+  "Investigation priority" and "Rule performance". Tests: `LpCashierContextEngineTest`, `LpPosDepthIT`, `LpReconIT`,
+  `risk.test.ts`.
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 

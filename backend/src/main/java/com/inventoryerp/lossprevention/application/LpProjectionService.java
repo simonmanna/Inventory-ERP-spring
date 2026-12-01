@@ -53,8 +53,15 @@ public class LpProjectionService {
     public static final String DRAWER_OPENINGS = "drawer_openings";
     /** Cart lines removed before they reached the kitchen ({@code PosCartLineRemoval}, AI-0 / ADR-S102). */
     public static final String CART_REMOVALS = "cart_removals";
+    /** Bill prints and reprints of POS invoices ({@code DocumentPrintLog}, AI-1). */
+    public static final String PRINTS = "prints";
+    /** Split bills, table and order transfers, and PIN sign-ins, from the audit log (AI-1). */
+    public static final String POS_AUDIT = "pos_audit";
+    /** Tips taken and paid out ({@code PosTip}, AI-1). */
+    public static final String TIPS = "tips";
     public static final List<String> SOURCES = List.of(SALES, VOIDS, CANCELLATIONS, REFUNDS, OVERRIDES,
-            CASH_SESSIONS, KITCHEN, STOCK_COUNTS, CASH_MOVEMENTS, STOCK_MOVEMENTS, DRAWER_OPENINGS, CART_REMOVALS);
+            CASH_SESSIONS, KITCHEN, STOCK_COUNTS, CASH_MOVEMENTS, STOCK_MOVEMENTS, DRAWER_OPENINGS, CART_REMOVALS, PRINTS,
+            POS_AUDIT, TIPS);
     /** The till of a cash session is its {@code CashRegister}; it is sent as {@code payload.tillId} (LP2). */
     private static final String TILL_JOIN = " LEFT JOIN \"CashSession\" cs ON cs.id = %s.\"cashSessionId\"";
 
@@ -156,7 +163,9 @@ public class LpProjectionService {
                     + " i.\"cashSessionId\", i.\"businessDate\", i.subtotal, i.\"discountTotal\", i.\"taxAmount\","
                     + " i.\"totalAmount\", coalesce(i.\"postedBy\", i.\"createdBy\") AS actor, i.\"postedAt\" AS ts,"
                     + " cs.\"cashRegisterId\" AS \"tillId\", (SELECT o.\"tableId\" FROM \"Order\" o WHERE o.id ="
-                    + " i.\"orderId\") AS \"tableId\" FROM \"Invoice\" i" + TILL_JOIN.formatted("i")
+                    + " i.\"orderId\") AS \"tableId\", (SELECT o.\"orderType\"::text FROM \"Order\" o WHERE o.id ="
+                    + " i.\"orderId\") AS \"orderType\", i.\"discountReason\", i.\"discountSource\","
+                    + " i.\"discountAppliedBy\", i.\"discountApprovedBy\" FROM \"Invoice\" i" + TILL_JOIN.formatted("i")
                     + " WHERE i.\"organizationId\" = ? AND i.\"cashSessionId\" IS NOT NULL AND"
                     + " i.\"postedAt\" IS NOT NULL AND i.\"postedAt\" >= ? ORDER BY i.\"postedAt\", i.id";
             case VOIDS -> "SELECT oi.id, oi.\"orderId\", oi.description, oi.quantity, oi.\"unitPrice\", oi.cancelled,"
@@ -171,7 +180,7 @@ public class LpProjectionService {
                     + TILL_JOIN.formatted("o") + " WHERE o.\"organizationId\" = ? AND"
                     + " o.status::text = 'cancelled' AND o.\"cancelledAt\" IS NOT NULL AND o.\"cancelledAt\" >= ?"
                     + " ORDER BY o.\"cancelledAt\", o.id";
-            case REFUNDS -> "SELECT r.id, r.\"invoiceId\", r.\"cashSessionId\", r.amount, r.reason,"
+            case REFUNDS -> "SELECT r.id, r.\"invoiceId\", r.\"cashSessionId\", r.amount, r.reason, r.payments::text AS payments,"
                     + " r.\"stockDisposition\", r.\"approvedById\", r.\"createdBy\", r.\"createdAt\" AS ts,"
                     + " i.\"branchId\", i.\"orderId\", i.\"deviceId\", coalesce(i.\"postedBy\", i.\"createdBy\") AS"
                     + " \"originalActor\", cs.\"cashRegisterId\" AS \"tillId\" FROM \"PosRefund\" r LEFT JOIN \"Invoice\" i"
@@ -221,6 +230,24 @@ public class LpProjectionService {
                     + " coalesce(cs.\"deviceId\", c.\"deviceId\") AS \"deviceId\", cs.\"businessDate\" FROM"
                     + " \"PosCartLineRemoval\" c" + TILL_JOIN.formatted("c") + " WHERE c.\"organizationId\" = ? AND"
                     + " c.\"createdAt\" >= ? ORDER BY c.\"createdAt\", c.id";
+            case PRINTS -> "SELECT p.id, p.\"invoiceId\", p.type, p.action, p.copies, p.\"printedById\", p.reason,"
+                    + " p.\"createdAt\" AS ts, i.\"branchId\", i.\"orderId\", i.\"deviceId\", i.\"cashSessionId\","
+                    + " i.\"totalAmount\", i.\"postedAt\", cs.\"cashRegisterId\" AS \"tillId\", cs.\"businessDate\" FROM"
+                    + " \"DocumentPrintLog\" p JOIN \"Invoice\" i ON i.id = p.\"invoiceId\"" + TILL_JOIN.formatted("i")
+                    + " WHERE p.\"organizationId\" = ? AND p.type IN ('BILL', 'RECEIPT') AND p.\"createdAt\" >= ?"
+                    + " ORDER BY p.\"createdAt\", p.id";
+            case POS_AUDIT -> "SELECT a.id, a.entity, a.\"entityId\", a.action::text AS action, a.\"newValues\"::text"
+                    + " AS \"newValues\", a.\"actorId\", a.\"createdAt\" AS ts, u.\"defaultBranchId\" AS \"branchId\""
+                    + " FROM \"AuditLog\" a LEFT JOIN \"User\" u ON u.id = a.\"actorId\" WHERE a.\"organizationId\" = ?"
+                    + " AND ((a.entity = 'SplitBill' AND a.action::text IN ('create', 'merge', 'delete', 'cancel'))"
+                    + " OR (a.entity IN ('PosTable', 'Order') AND a.action::text = 'transfer')"
+                    + " OR (a.entity = 'User' AND a.action::text IN ('login', 'logout') AND a.\"newValues\" ->>"
+                    + " 'posLogin' = 'true')) AND a.\"createdAt\" >= ? ORDER BY a.\"createdAt\", a.id";
+            case TIPS -> "SELECT t.id, t.kind, t.\"invoiceId\", t.\"paymentMethod\", t.amount, t.\"staffUserId\","
+                    + " t.reason, t.\"createdBy\", t.\"cashSessionId\", t.\"createdAt\" AS ts, coalesce(t.\"branchId\","
+                    + " cs.\"branchId\") AS \"branchId\", cs.\"deviceId\", cs.\"businessDate\", cs.\"cashRegisterId\""
+                    + " AS \"tillId\" FROM \"PosTip\" t" + TILL_JOIN.formatted("t") + " WHERE t.\"organizationId\" = ?"
+                    + " AND t.\"createdAt\" >= ? ORDER BY t.\"createdAt\", t.id";
             default -> throw new IllegalArgumentException("Unknown projection source " + source);
         };
         return SqlRows.list(jdbc.sql(sql + " LIMIT " + PAGE).params(org, SqlRows.ts(start)));
@@ -242,6 +269,9 @@ public class LpProjectionService {
             case STOCK_MOVEMENTS -> map(rows, this::stockMovement);
             case DRAWER_OPENINGS -> map(rows, this::drawerOpening);
             case CART_REMOVALS -> map(rows, this::cartRemoval);
+            case PRINTS -> map(rows, this::print);
+            case POS_AUDIT -> map(rows, this::posAudit);
+            case TIPS -> map(rows, this::tip);
             default -> stockCounts(org, rows);
         };
     }
@@ -300,14 +330,42 @@ public class LpProjectionService {
                     g.get("totalValue")));
         }
         Map<String, List<Map<String, Object>>> lines = new LinkedHashMap<>();
+        // AI-1: the discount's reason, source and approver; the service-charge line kind (ADR-S099).
+        Map<String, List<Map<String, Object>>> discounted = new LinkedHashMap<>();
+        Map<String, BigDecimal> serviceCharge = new LinkedHashMap<>();
         for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT id, \"invoiceId\", \"productId\", description,"
-                + " quantity, \"unitPrice\", \"discountAmount\", total FROM \"InvoiceItem\" WHERE \"organizationId\" = ?"
-                + " AND \"invoiceId\" = ANY(?::text[]) ORDER BY \"lineNumber\", id").params(org, ids(rows)))) {
-            lines.computeIfAbsent((String) l.get("invoiceId"), k -> new ArrayList<>()).add(Obj.of("lineId",
+                + " quantity, \"unitPrice\", \"discountAmount\", \"discountPercent\", \"discountReason\","
+                + " \"discountSource\", \"discountAppliedBy\", \"discountApprovedBy\", \"lineKind\", total FROM"
+                + " \"InvoiceItem\" WHERE \"organizationId\" = ? AND \"invoiceId\" = ANY(?::text[]) ORDER BY"
+                + " \"lineNumber\", id").params(org, ids(rows)))) {
+            String invoice = (String) l.get("invoiceId");
+            if ("service_charge".equals(l.get("lineKind"))) {
+                serviceCharge.merge(invoice, n(l, "total"), BigDecimal::add);
+            }
+            lines.computeIfAbsent(invoice, k -> new ArrayList<>()).add(Obj.of("lineId",
                     l.get("id"), "productId", l.get("productId"), "description", l.get("description"), "quantity",
                     l.get("quantity"), "unitPrice", l.get("unitPrice"), "discountAmount", l.get("discountAmount"),
-                    "total", l.get("total"), "ingredients", ingredients.getOrDefault((String) l.get("id"),
-                            List.of())));
+                    "total", l.get("total"), "lineKind", l.get("lineKind"), "ingredients",
+                    ingredients.getOrDefault((String) l.get("id"), List.of())));
+            if (n(l, "discountAmount").signum() > 0) {
+                BigDecimal original = LpNumbers.round(n(l, "quantity").multiply(n(l, "unitPrice")));
+                discounted.computeIfAbsent(invoice, k -> new ArrayList<>()).add(Obj.of("lineId", l.get("id"),
+                        "description", l.get("description"), "originalAmount", original, "discountAmount",
+                        n(l, "discountAmount"), "finalAmount", original.subtract(n(l, "discountAmount")),
+                        "discountPercent", l.get("discountPercent"), "reason", l.get("discountReason"), "source",
+                        l.get("discountSource"), "appliedById", l.get("discountAppliedBy"), "approvedById",
+                        l.get("discountApprovedBy")));
+            }
+        }
+        // AI-1: how each sale was paid (C15 compares a cash refund with a card sale).
+        Map<String, List<Map<String, Object>>> payments = new LinkedHashMap<>();
+        for (Map<String, Object> p : SqlRows.list(jdbc.sql("SELECT a.\"invoiceId\", p.\"paymentMethod\" AS method,"
+                + " sum(a.amount) AS amount FROM \"PaymentAllocation\" a JOIN \"Payment\" p ON p.id = a.\"paymentId\""
+                + " WHERE a.\"organizationId\" = ? AND a.\"invoiceId\" = ANY(?::text[]) AND p.\"voidedAt\" IS NULL"
+                + " GROUP BY a.\"invoiceId\", p.\"paymentMethod\" ORDER BY a.\"invoiceId\", p.\"paymentMethod\"")
+                .params(org, ids(rows)))) {
+            payments.computeIfAbsent((String) p.get("invoiceId"), k -> new ArrayList<>()).add(Obj.of("method",
+                    p.get("method"), "amount", n(p, "amount")));
         }
         List<EventInput> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
@@ -319,7 +377,21 @@ public class LpProjectionService {
                     Obj.of("invoiceNumber", r.get("invoiceNumber"), "subtotal", n(r, "subtotal"), "discountTotal",
                             n(r, "discountTotal"), "taxAmount", n(r, "taxAmount"), "total", n(r, "totalAmount"),
                             "lines", lines.getOrDefault(id, List.of()), "tillId", s(r, "tillId"), "tableId",
-                            s(r, "tableId"))));
+                            s(r, "tableId"), "orderType", s(r, "orderType"), "serviceCharge",
+                            serviceCharge.getOrDefault(id, BigDecimal.ZERO), "payments",
+                            payments.getOrDefault(id, List.of()))));
+            // AI-1: one discount.applied per sale with a discount, with what it cost and who approved it.
+            List<Map<String, Object>> dl = discounted.getOrDefault(id, List.of());
+            if (!dl.isEmpty() || n(r, "discountTotal").signum() > 0) {
+                out.add(event(LpEventTypes.DISCOUNT_APPLIED, "invoice-discount:" + id, Obj.of("branchId",
+                        s(r, "branchId"), "deviceId", s(r, "deviceId"), "actorId", s(r, "actor"), "transactionId", id,
+                        "orderId", s(r, "orderId"), "sessionId", s(r, "cashSessionId")), (Instant) r.get("ts"),
+                        (LocalDate) r.get("businessDate"), "order", "pos", "observed", Obj.of("discountTotal",
+                                n(r, "discountTotal"), "subtotal", n(r, "subtotal"), "total", n(r, "totalAmount"),
+                                "reason", r.get("discountReason"), "source", r.get("discountSource"), "appliedById",
+                                r.get("discountAppliedBy"), "approvedById", r.get("discountApprovedBy"), "lines", dl,
+                                "tillId", s(r, "tillId"))));
+            }
         }
         return out;
     }
@@ -368,7 +440,95 @@ public class LpProjectionService {
                 "orderId", s(r, "orderId"), "sessionId", s(r, "cashSessionId")), (Instant) r.get("ts"), null,
                 "order", "pos", "observed", Obj.of("amount", n(r, "amount"), "reason", r.get("reason"),
                         "stockDisposition", r.get("stockDisposition"), "approvedById", r.get("approvedById"),
-                        "originalActorId", r.get("originalActor"), "tillId", s(r, "tillId")));
+                        "originalActorId", r.get("originalActor"), "tillId", s(r, "tillId"), "methods",
+                        refundMethods(r.get("payments"))));
+    }
+
+    /** AI-1: the methods a refund paid back with, from its {@code payments} JSON. */
+    private List<String> refundMethods(Object json) {
+        List<String> out = new ArrayList<>();
+        if (json == null) {
+            return out;
+        }
+        try {
+            tools.jackson.databind.JsonNode node = mapper.readTree(String.valueOf(json));
+            if (node.isArray()) {
+                for (tools.jackson.databind.JsonNode p : node) {
+                    String m = p.path("method").asString(null);
+                    if (m != null && !out.contains(m)) {
+                        out.add(m);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // A malformed payments column projects without methods; C15 then skips the refund.
+        }
+        return out;
+    }
+
+    /** AI-1: a bill printed, or a bill or receipt printed again. */
+    private EventInput print(Map<String, Object> r) {
+        boolean reprint = "REPRINT".equals(r.get("action"));
+        String type = reprint ? LpEventTypes.RECEIPT_REPRINTED : "BILL".equals(r.get("type"))
+                ? LpEventTypes.BILL_PRINTED : LpEventTypes.RECEIPT_PRINTED;
+        return event(type, "print-log:" + s(r, "id"), Obj.of("branchId", s(r, "branchId"), "deviceId",
+                s(r, "deviceId"), "actorId", s(r, "printedById"), "transactionId", s(r, "invoiceId"), "orderId",
+                s(r, "orderId"), "sessionId", s(r, "cashSessionId")), (Instant) r.get("ts"),
+                (LocalDate) r.get("businessDate"), "order", "pos", "observed", Obj.of("document",
+                        String.valueOf(r.get("type")).toLowerCase(java.util.Locale.ROOT), "copies", r.get("copies"),
+                        "reason", r.get("reason"), "total", n(r, "totalAmount"), "paid", r.get("postedAt") != null,
+                        "tillId", s(r, "tillId")));
+    }
+
+    /** AI-1: a split bill, a table or order transfer, or a PIN sign-in, from the audit log. */
+    private EventInput posAudit(Map<String, Object> r) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        if (r.get("newValues") != null) {
+            try {
+                tools.jackson.databind.JsonNode node = mapper.readTree(String.valueOf(r.get("newValues")));
+                if (node.isObject()) {
+                    node.properties().forEach(e -> values.put(e.getKey(), mapper.treeToValue(e.getValue(),
+                            Object.class)));
+                }
+            } catch (RuntimeException e) {
+                // Values that do not parse are left out; the event still carries what happened and who did it.
+            }
+        }
+        String entity = s(r, "entity");
+        String action = s(r, "action");
+        Map<String, Object> ids = Obj.of("branchId", s(r, "branchId"), "actorId", s(r, "actorId"));
+        Instant at = (Instant) r.get("ts");
+        String sourceId = "audit:" + s(r, "id");
+        if ("User".equals(entity)) {
+            return event(LpEventTypes.STAFF_SESSION, sourceId, ids, at, null, "session", "pos", "observed",
+                    Obj.of("kind", "login".equals(action) ? "login" : "logoff", "via", "pin"));
+        }
+        if ("SplitBill".equals(entity)) {
+            Map<String, Object> withOrder = new LinkedHashMap<>(ids);
+            withOrder.put("orderId", s(r, "entityId"));
+            return event(LpEventTypes.BILL_SPLIT, sourceId, withOrder, at, null, "order", "pos", "observed",
+                    Obj.of("action", action, "tableId", values.get("tableId"), "bills", values.get("added"),
+                            "detail", values));
+        }
+        Map<String, Object> withOrder = new LinkedHashMap<>(ids);
+        if ("Order".equals(entity)) {
+            withOrder.put("orderId", s(r, "entityId"));
+        }
+        return event(LpEventTypes.ORDER_TRANSFERRED, sourceId, withOrder, at, null, "order", "pos", "observed",
+                Obj.of("kind", values.getOrDefault("kind", "Order".equals(entity) ? "order" : "table"),
+                        "fromTableId", "PosTable".equals(entity) ? s(r, "entityId") : values.get("from"),
+                        "toTableId", values.getOrDefault("targetId", values.get("to")), "detail", values));
+    }
+
+    /** AI-1: a tip taken with a sale, or tips paid out to staff. */
+    private EventInput tip(Map<String, Object> r) {
+        boolean payout = "payout".equals(r.get("kind"));
+        return event(payout ? LpEventTypes.TIP_PAID_OUT : LpEventTypes.TIP_RECORDED, "pos-tip:" + s(r, "id"),
+                Obj.of("branchId", s(r, "branchId"), "deviceId", s(r, "deviceId"), "actorId", s(r, "createdBy"),
+                        "transactionId", s(r, "invoiceId"), "sessionId", s(r, "cashSessionId")),
+                (Instant) r.get("ts"), (LocalDate) r.get("businessDate"), "session", "pos", "observed",
+                Obj.of("amount", n(r, "amount"), "method", r.get("paymentMethod"), "staffUserId",
+                        r.get("staffUserId"), "reason", r.get("reason"), "tillId", s(r, "tillId")));
     }
 
     private EventInput override(Map<String, Object> r) {
