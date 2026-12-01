@@ -20,6 +20,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import { useProductOptions } from '@/features/manufacturing/options';
+import { locationOption, useStockLocations } from '@/features/inventory/locations';
 
 const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
 
@@ -162,7 +165,10 @@ function OrderTabs({ order, exec, running }: { order: any; exec: (l: string, fn:
   const [diagForm, setDiagForm] = useState({ symptoms: '', rootCause: '', faults: '', estimatedCost: '', estimatedTimeHours: '', riskNotes: '' });
   const [quotationLines, setQuotationLines] = useState<any[]>([{ kind: 'labour', description: '', quantity: 1, unitPrice: '' }]);
   const [jobForm, setJobForm] = useState({ technicianId: '', priority: 'medium', deadline: '', estimatedHours: '', instructions: '' });
-  const [partForm, setPartForm] = useState({ productId: '', quantity: 1, unitCost: '' });
+  const [partForm, setPartForm] = useState({ productId: '', locationId: '', quantity: 1, unitCost: '' });
+  const products = useProductOptions();
+  const { locations, footer: locationsFooter } = useStockLocations();
+  const locationName = (id?: string | null) => (id ? locations?.find((l) => l.id === id)?.name ?? id.slice(0, 8) : null);
   const [attachForm, setAttachForm] = useState({ kind: 'before', caption: '', fileId: '' });
 
   const items = order.items ?? [];
@@ -223,7 +229,13 @@ function OrderTabs({ order, exec, running }: { order: any; exec: (l: string, fn:
     exec(tx('Part reserved'), () =>
       reservePart.mutateAsync({
         id: order.id,
-        dto: { ...partForm, quantity: Number(partForm.quantity) || 1, unitCost: partForm.unitCost ? Number(partForm.unitCost) : undefined },
+        dto: {
+          productId: partForm.productId,
+          // K4 (X-11): with a location the reservation holds the stock until the part is issued or removed.
+          locationId: partForm.locationId || undefined,
+          quantity: Number(partForm.quantity) || 1,
+          unitCost: partForm.unitCost ? Number(partForm.unitCost) : undefined,
+        },
       }));
   const submitAttach = () => exec(tx('Attachment added'), () => addAttachment.mutateAsync({ id: order.id, dto: attachForm }));
 
@@ -543,11 +555,16 @@ function OrderTabs({ order, exec, running }: { order: any; exec: (l: string, fn:
                 <div key={p.id} className="flex items-center justify-between px-4 py-3">
                   <div>
                     <p className="text-sm font-medium">{p.product?.name ?? p.productId.slice(0, 8)}</p>
-                    <p className="text-xs text-muted-foreground">{tx('Qty')} {p.quantity} · {fmt(p.totalCost)}</p>
+                    <p className="text-xs text-muted-foreground">{tx('Qty')} {p.quantity} · {fmt(p.totalCost)}{p.locationId ? ` · ${locationName(p.locationId)}` : ''}</p>
                   </div>
                   <div className="flex items-center gap-2">
                     {p.status === 'reserved' && (
-                      <Button size="sm" variant="outline" onClick={() => exec(tx('Part issued'), () => issuePart.mutateAsync({ id: p.id }))}>
+                      <Button size="sm" variant="outline" disabled={!!running || (!p.locationId && !partForm.locationId)}
+                        title={!p.locationId && !partForm.locationId ? tx('Choose a location below to issue from') : undefined}
+                        onClick={() => exec(tx('Part issued'), () => issuePart.mutateAsync({
+                          id: p.id,
+                          dto: p.locationId ? undefined : { locationId: partForm.locationId },
+                        }))}>
                         <Package className="h-4 w-4" /> {tx('Issue')}
                       </Button>
                     )}
@@ -564,11 +581,16 @@ function OrderTabs({ order, exec, running }: { order: any; exec: (l: string, fn:
         <Card>
           <CardHeader className="bg-muted/30 border-b rounded-t-lg"><CardTitle className="text-sm">{tx('Reserve part')}</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-4">
-            <Input className="sm:col-span-2" placeholder={tx('Product ID')} value={partForm.productId} onChange={(e) => setPart('productId', e.target.value)} />
+            <SearchableSelect className="sm:col-span-2" value={partForm.productId} onValueChange={(v) => setPart('productId', v)}
+              placeholder={tx('Choose a product')} searchPlaceholder={tx('Search products…')} loading={products.isLoading}
+              options={(products.data ?? []).map((o) => ({ value: o.id, label: o.name, code: o.code }))} />
+            <SearchableSelect className="sm:col-span-2" value={partForm.locationId} onValueChange={(v) => setPart('locationId', v)}
+              placeholder={tx('Reserve from location')} searchPlaceholder={tx('Search locations…')}
+              options={(locations ?? []).map(locationOption)} footer={locationsFooter} />
             <Input type="number" placeholder={tx('Qty')} value={partForm.quantity} onChange={(e) => setPart('quantity', e.target.value)} />
             <Input type="number" placeholder={tx('Unit cost (blank = product cost)')} value={partForm.unitCost} onChange={(e) => setPart('unitCost', e.target.value)} />
             <div className="sm:col-span-4">
-              <Button size="sm" onClick={submitPart} disabled={!!running || !partForm.productId}>
+              <Button size="sm" onClick={submitPart} disabled={!!running || !partForm.productId || !partForm.locationId}>
                 <Package className="h-4 w-4" /> {tx('Reserve part')}
               </Button>
             </div>
