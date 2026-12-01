@@ -111,7 +111,7 @@ final class StatementPdf {
             addLine(who, "", partner.get("email"));
             addLine(who, "TIN: ", partner.get("taxNumber"));
             mid.addCell(who);
-            PdfPTable sum = new PdfPTable(new float[] {1.5f, 1f});
+            PdfPTable sum = new PdfPTable(new float[] {1.1f, 1.2f});
             sum.setWidthPercentage(100);
             BigDecimal debits = dec(st.get("totalDebit"));
             BigDecimal credits = dec(st.get("totalCredit"));
