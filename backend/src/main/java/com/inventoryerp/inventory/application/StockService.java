@@ -1223,7 +1223,8 @@ public class StockService {
                         : trace(dto, product, counted, dto.countedQuantity), eff.at());
         // ADR-S088 closed-period traceability: the journal memo names the ledger code.
         stockPosting.postAdjustmentAt(dto.productId, dto.locationId, delta, unitCost, date, sourceType, sourceId,
-                "Stock adjustment · " + str(product, "name") + " · " + ledgerCode, dto.openingBalance);
+                "Stock adjustment · " + str(product, "name") + " · " + ledgerCode, dto.openingBalance,
+                dto.adjustmentReason);
         postCostCorrection(org, dto.productId, variantId, dto.locationId, counted, str(product, "name"), shortCorrection,
                 date, sourceType, sourceId, ledgerCode);
         sweepAvcoResidue(org, product, dto.productId, variantId, dto.locationId, counted, sourceType, sourceId,
@@ -1315,7 +1316,7 @@ public class StockService {
         if (totalValue.signum() > 0) {
             stockPosting.postAdjustmentAt(dto.productId, dto.locationId, delta, Money.div(totalValue, absQty), date,
                     sourceType, dto.sourceId != null ? dto.sourceId : ledgerCode, "Stock adjustment · "
-                            + str(product, "name") + " · " + ledgerCode, dto.openingBalance);
+                            + str(product, "name") + " · " + ledgerCode, dto.openingBalance, dto.adjustmentReason);
         }
         audit.recordInTx(AuditInput.of("StockItem", stockItem != null ? str(stockItem, "id") : "new", "adjust", null,
                 Obj.of("productId", dto.productId, "locationId", dto.locationId, "countedQuantity",
@@ -1908,12 +1909,14 @@ public class StockService {
             k.skipLateCountCheck = true;
             k.lotId = str(r, "batchId");
             k.openingBalance = "opening".equals(line.get("countType"));
+            // K2 (IPR S13): a late count correction posts to the count variance accounts, as the count did.
+            k.adjustmentReason = "cycle_count";
             // IPR E1: a refusal thrown out of a proxied @Transactional bean (the posting) marks this whole
             // transaction rollback-only, which the savepoint below cannot undo — the late movement itself would then
             // fail at commit. The posting is checked first, without throwing; a correction that cannot post is left
             // listed on the count. The savepoint still catches the engine's own refusals (thrown in this class).
             String problem = stockPosting.adjustmentPostingProblem(str(r, "productId"), change.negate(),
-                    k.openingBalance);
+                    k.openingBalance, k.adjustmentReason);
             if (problem != null) {
                 flagLateCorrection(org, r, line, change, problem);
                 continue;

@@ -626,6 +626,23 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
       documents' 1 000).
     - **N3:** see "Negative stock policy" (offline stock-out).
 
+74. **Per-reason adjustment accounts (K2, IPR S13; owner default 2026-12-01, pending review).** Not in Nest, where
+    every adjustment and count variance posts to `stock_adjustment_income` / `stock_adjustment_expense`. Six optional
+    account mappings (registry, `required: false`, set on Accounting > Account mappings through the existing
+    `PUT /account-mappings/{key}`, `account_mapping:update`) take the gain / loss side of a variance by the
+    adjustment's `StockAdjustmentReason`: `cycle_count` and `initial_count` → `stock_count_loss_expense` (loss) /
+    `stock_count_gain_income` (gain); `theft` → `stock_theft_expense`; `damaged` → `stock_damage_expense`; `expired` →
+    `stock_expiry_expense` (the waste/expiry key of deviation 68); `found` → `stock_found_income`. A loss debits the
+    account and a gain credits it, so a gain under a loss reason credits that expense back. `other`, no reason
+    (direct quantity adjustments, reversal cost differences, transit losses) and every unmapped reason post as before:
+    the `ADJUSTMENT_GAIN` / `ADJUSTMENT_LOSS` posting rule, else the stock adjustment mappings. With a mapping, the
+    rule's gain / loss-side lines move to the reason account (the stock side keeps its account); an opening count still
+    posts to opening equity (D5). Count sessions, bottle counts' embedded adjustments and late count corrections post
+    as `cycle_count`. A reversal mirrors the original journal lines, so it hits the account the adjustment posted to
+    even after the mapping changed. No migration; the demo seed has no place for optional inventory mappings (the
+    chart-of-accounts template is generated from the Nest reference), so DEMO stays unmapped until set on the screen.
+    Evidence: `docs/audits/k-evidence/K2.md`, `K2AdjustmentAccountsIT`.
+
 ### Negative stock policy (as built; R5a evidence for gate G3)
 
 - `inventory.allowNegativeStock` (`SettingRegistry`) defaults to **on**: every issue may take a quant below zero

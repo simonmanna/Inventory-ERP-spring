@@ -78,6 +78,9 @@ public class InventoryFeatureUsageService {
     /** Evidence of the IPR residuals (decimal bill receipt cost). */
     static final String EVIDENCE_RESIDUALS = "docs/audits/ipr-evidence/12-residuals.md";
 
+    /** Evidence of K2 (S13: per-reason stock adjustment accounts). */
+    static final String EVIDENCE_K2 = "docs/audits/k-evidence/K2.md";
+
     /** Evidence of IIP J1 (POS stock: split-bill freeze, partial voids, restock refunds). */
     static final String EVIDENCE_IIP_J1 = "docs/audits/iip-evidence/J1.md";
 
@@ -231,7 +234,7 @@ public class InventoryFeatureUsageService {
             p2("S10", "Count sessions", List.of("count_sessions")).fixed(EVIDENCE_IIP_J3),
             p2("S11", "Warehouse bins", List.of("warehouse_bins")),
             p2("S12", "Count sessions", List.of("count_sessions")).fixed(EVIDENCE_IIP_J3),
-            p2("S13", "Any inventory use", List.of("inventory_in_use")),
+            p2("S13", "Any inventory use", List.of("inventory_in_use")).fixed(EVIDENCE_K2),
             p2("S14", "Reservations", List.of("reservations")).fixed(EVIDENCE_PHASE3),
             p2("GL-7", "AVCO with returns to supplier, claims or stage postings", List.of("avco_products",
                     "rtv_claims_stage")).fixed(EVIDENCE_1CD),

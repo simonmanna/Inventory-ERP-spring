@@ -749,6 +749,9 @@ public class StockDocService {
             m.effectiveAt = offlineAt;
             // IIP C-4: an embedded adjustment is a bottle count's variance (a physical count, D1).
             m.countPosting = embedded;
+            // K2 (IPR S13): the variance posts to the reason's account mapping when mapped.
+            m.adjustmentReason = doc.get("reason") instanceof com.inventoryerp.shared.persistence.DbEnum e ? e.value()
+                    : str(doc, "reason");
             stock.adjust(m);
         }
         jdbc.sql("UPDATE \"StockAdjustment\" SET status = 'completed', \"approvedById\" = ?, \"approvedAt\" = " + NOW
@@ -851,6 +854,7 @@ public class StockDocService {
             m.effectiveAt = l.countedAt();
             m.countSessionId = countSessionId;
             m.skipLateCountCheck = true;
+            m.adjustmentReason = "cycle_count";
             stock.adjust(m);
         }
         jdbc.sql("UPDATE \"StockAdjustment\" SET status = 'completed', \"approvedById\" = ?, \"approvedAt\" = " + NOW

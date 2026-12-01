@@ -350,6 +350,58 @@ export const ACCOUNT_MAPPING_REGISTRY: readonly AccountMappingDef[] = [
     expectedCategories: ['operating_expense', 'other_expense', 'cost_of_goods_sold'],
     // IPR S13: optional; expiry write-offs fall back to Stock Adjustment Expense when unmapped.
     required: false,
+    description:
+      'Expiry write-offs and adjustments with reason expired. Unmapped: Stock Adjustment Expense / Income.',
+  },
+  {
+    key: 'stock_count_loss_expense',
+    label: 'Count Loss Expense',
+    group: 'inventory',
+    expectedCategories: ['operating_expense', 'other_expense', 'cost_of_goods_sold'],
+    // K2 (IPR S13): optional per-reason adjustment account; unmapped falls back to the stock adjustment account.
+    required: false,
+    description:
+      'Stock count and cycle-count shortages (reasons cycle_count, initial_count). Unmapped: Stock Adjustment Expense.',
+  },
+  {
+    key: 'stock_count_gain_income',
+    label: 'Count Gain Income',
+    group: 'inventory',
+    expectedCategories: ['other_income', 'revenue'],
+    // K2 (IPR S13): optional per-reason adjustment account; unmapped falls back to the stock adjustment account.
+    required: false,
+    description:
+      'Stock count and cycle-count surpluses (reasons cycle_count, initial_count). Unmapped: Stock Adjustment Income.',
+  },
+  {
+    key: 'stock_theft_expense',
+    label: 'Stock Theft Expense',
+    group: 'inventory',
+    expectedCategories: ['operating_expense', 'other_expense', 'cost_of_goods_sold'],
+    // K2 (IPR S13): optional per-reason adjustment account; unmapped falls back to the stock adjustment account.
+    required: false,
+    description:
+      'Adjustments with reason theft (a gain under this reason credits it back). Unmapped: Stock Adjustment Expense / Income.',
+  },
+  {
+    key: 'stock_damage_expense',
+    label: 'Stock Damage Expense',
+    group: 'inventory',
+    expectedCategories: ['operating_expense', 'other_expense', 'cost_of_goods_sold'],
+    // K2 (IPR S13): optional per-reason adjustment account; unmapped falls back to the stock adjustment account.
+    required: false,
+    description:
+      'Adjustments with reason damaged (a gain under this reason credits it back). Unmapped: Stock Adjustment Expense / Income.',
+  },
+  {
+    key: 'stock_found_income',
+    label: 'Stock Found Income',
+    group: 'inventory',
+    expectedCategories: ['other_income', 'revenue'],
+    // K2 (IPR S13): optional per-reason adjustment account; unmapped falls back to the stock adjustment account.
+    required: false,
+    description:
+      'Adjustments with reason found (a loss under this reason debits it back). Unmapped: Stock Adjustment Income / Expense.',
   },
   {
     key: 'purchase_price_variance',
