@@ -86,10 +86,10 @@ public class InventoryIntegrityService {
     public static final String POS_INVOICE_UNPOSTED = "pos_invoice_unposted";
     /**
      * K1 (F5): active sales-order reservations ({@code sales_order_line}) at a cell above its on-hand quantity — an
-     * accepted sale drain. K-review (R2): repair-part and processing-job reservations count too (the reservations that
-     * are only ever made from stock on hand; production-order, POS-bill and manual reservations may run ahead of
-     * stock by design and stay with {@link #RESERVATIONS}) — an
-     * accepted sale drain (POS, offline replay, kitchen waste) or a shortfall left the orders short. Unlike
+     * accepted sale drain (POS, offline replay, kitchen waste) or a shortfall left the orders short. K-review (R2):
+     * repair-part and processing-job reservations count too (they are only ever made from stock on hand;
+     * production-order, POS-bill and manual reservations may run ahead of stock by design and stay with
+     * {@link #RESERVATIONS}). Unlike
      * {@link #RESERVATIONS} (every source, on hand + incoming supply, gating; it leaves this overdraw here) it ignores
      * incoming supply.
      */
@@ -1226,8 +1226,8 @@ public class InventoryIntegrityService {
                   LEFT JOIN "Product" p ON p.id = r.pid LEFT JOIN "InventoryLocation" l ON l.id = r.lid
                  WHERE r.reserved > COALESCE(s.qty, 0) + :tol
                  ORDER BY p.name, r.pid, r.lid, r.vk""".formatted(locR, locS), params(loc, QTY_TOLERANCE));
-        return check(RESERVATIONS_OVERDRAWN, "active sales-order, repair-part and processing-job reservations ≤ on hand per (product, variant,"
-                + " location)", QTY_TOLERANCE, f, "Report-only: a sale accepted over reserved stock (POS, offline,"
+        return check(RESERVATIONS_OVERDRAWN, "active sales-order, repair-part and processing-job reservations ≤ on"
+                + " hand per (product, variant, location)", QTY_TOLERANCE, f, "Report-only: a sale accepted over reserved stock (POS, offline,"
                 + " kitchen waste) shows here until the documents are re-planned or stock arrives");
     }
 
