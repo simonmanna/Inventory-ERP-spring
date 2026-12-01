@@ -777,7 +777,8 @@ public class StockService {
             // sale drain it does not refuse that eats into another sales order's reservation is accepted and flagged.
             boolean saleRefusable = dto.requireAvailable || "block".equals(str(product, "stockPolicy")) || lotBlock;
             overdrawn = assertSalesReservationsLeft(org, dto, productName, variantKey, dto.locationId, qty,
-                    dec(stockItem, "quantity"), !(isSaleDrain(dto) || dto.acceptShortfall) || saleRefusable);
+                    dec(stockItem, "quantity"), !dto.flagReservationsOnly
+                            && (!(isSaleDrain(dto) || dto.acceptShortfall) || saleRefusable));
         }
 
         String ledgerCode = seq.next("stock_move", "STK/", 6);
@@ -2480,7 +2481,8 @@ public class StockService {
                         + " description, quantity, kind, reason, payload, status, \"createdAt\")"
                         + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', " + NOW + ")")
                 .params(UUID.randomUUID().toString(), org, dto.locationId, dto.productId, productName, o.quantity(),
-                        RESERVATION_OVERDRAWN, "Sold " + JsNumbers.dec(o.quantity()) + " of " + productName + " in "
+                        RESERVATION_OVERDRAWN, (dto.flagReservationsOnly ? "Wrote off " : "Sold ")
+                                + JsNumbers.dec(o.quantity()) + " of " + productName + " in "
                                 + location + " that was reserved for sales orders (" + ledgerCode + "); "
                                 + JsNumbers.dec(o.reserved()) + " reserved, " + JsNumbers.dec(o.onHand())
                                 + " on hand. Restock or re-plan those orders.",

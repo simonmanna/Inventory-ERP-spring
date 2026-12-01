@@ -98,7 +98,7 @@ class K1SalesReservationsIT extends InventoryAuditSupport {
     }
 
     List<Map<String, Object>> flags(String product) {
-        return asOrg(() -> jdbc.sql("SELECT quantity, status::text AS status, payload::text AS payload FROM"
+        return asOrg(() -> jdbc.sql("SELECT quantity, status::text AS status, reason, payload::text AS payload FROM"
                 + " \"InventoryException\" WHERE \"organizationId\" = ? AND kind = ? AND \"productId\" = ?")
                 .params(org, FLAG, product).query().listOfRows());
     }
@@ -164,6 +164,26 @@ class K1SalesReservationsIT extends InventoryAuditSupport {
         settle(issuedOrder(p, 1), 100);
         assertThat(flags(p)).hasSize(1);
         assertThat(overdrawnRows(integrityReport(), p)).isEmpty();
+        assertIntegrityGreen();
+        assertGlTieOut();
+    }
+
+    @Test
+    @DisplayName("K1: a back-office waste write-off over a cell reserved for a sales order is approved (a physical"
+            + " loss is never refused) and raises exactly one reservation_overdrawn")
+    void wasteOverReservedCellIsFlagged() {
+        String p = product("K1-WST", Map.of("salesPrice", 100, "costPrice", 5));
+        receive(p, main, 10, 5, null);
+        salesOrder(p, 8);
+        JsonNode waste = okA(200, "POST", "/inventory/waste", Map.of("locationId", main, "responsibleById",
+                auditUserId, "approvedById", auditUserId, "items", List.of(Map.of("productId", p, "qty", 4))));
+        okA(200, "POST", "/inventory/waste/" + waste.get("id").asString() + "/approve", null);
+        assertThat(onHand(p, main)).as("the write-off is never refused").isEqualByComparingTo("6");
+        List<Map<String, Object>> flags = flags(p);
+        assertThat(flags).as("exactly one reservation_overdrawn").hasSize(1);
+        assertThat((BigDecimal) flags.get(0).get("quantity")).as("2 of the 4 written off were reserved")
+                .isEqualByComparingTo("2");
+        assertThat((String) flags.get(0).get("reason")).startsWith("Wrote off 2");
         assertIntegrityGreen();
         assertGlTieOut();
     }

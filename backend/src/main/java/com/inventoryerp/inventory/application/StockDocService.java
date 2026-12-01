@@ -390,7 +390,8 @@ public class StockDocService {
                     .strategy(batch != null ? "MANUAL" : "FEFO").batch(batch).source("waste", str(doc, "wasteCode"))
                     .notes(str(doc, "notes"))
                     .people(str(doc, "responsibleById"), user != null ? user : str(doc, "approvedById"))
-                    .manual(); // IPR X-3 (a physical loss: sales-order reservations do not refuse it)
+                    .manual() // IPR X-3
+                    .flagReservations(); // K1 (F5): a physical loss is never refused, only flagged
             Issued res = stock.issue(m);
             total = total.add(res.totalValue());
             jdbc.sql("UPDATE \"WasteItem\" SET \"unitCost\" = ?, \"totalCost\" = ? WHERE id = ?")

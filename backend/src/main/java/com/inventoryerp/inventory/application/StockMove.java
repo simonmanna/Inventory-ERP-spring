@@ -170,6 +170,12 @@ public final class StockMove {
      * (K1 / F5).
      */
     public boolean honourSalesReservations;
+    /**
+     * K1 (F5): with {@link #honourSalesReservations}, never refuse for sales-order reservations; only flag the move as
+     * {@code reservation_overdrawn} when it eats into one. For a physical loss that already happened (back-office
+     * waste and expiry write-offs): refusing it would only hide the loss.
+     */
+    public boolean flagReservationsOnly;
     /** IPR E-1a: the reservation source ids ({@code StockReservation.sourceId}) the caller holds itself. */
     public List<String> reservationHolderIds;
 
@@ -203,6 +209,13 @@ public final class StockMove {
     public StockMove honourReservations(List<String> holderIds) {
         this.honourSalesReservations = true;
         this.reservationHolderIds = holderIds;
+        return this;
+    }
+
+    /** K1 (F5): honour sales-order reservations by flagging only (see {@link #flagReservationsOnly}). */
+    public StockMove flagReservations() {
+        this.honourSalesReservations = true;
+        this.flagReservationsOnly = true;
         return this;
     }
 
