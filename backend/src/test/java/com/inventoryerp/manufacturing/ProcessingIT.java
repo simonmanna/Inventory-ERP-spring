@@ -412,6 +412,47 @@ class ProcessingIT extends MfgTestSupport {
     }
 
     @Test
+    @DisplayName("K-review: a cell shared by a sales order, a repair part and a draft job — a back-office issue gets only"
+            + " what all three leave; the sales order delivers its reservation and the repair part issues its own")
+    void salesOrderDeliversBesideRepairAndProcessing() {
+        String raw = item("Raw", true, "raw", 10);
+        String done = item("Done", true, "finished", 10);
+        String lot = "KR-" + suffix();
+        grn(raw, 20, 5, lot);
+        String draft = keyed(BASE + "/jobs", job(simple(100, raw, done), lot, 5)).get("id").asString();
+        String repair = ok(201, "POST", "/repair/orders", Map.of("itemType", "Crusher", "brand", "Acme",
+                "serialNumber", "SN-" + suffix())).get("id").asString();
+        String part = ok(201, "POST", "/repair/orders/" + repair + "/parts", Map.of("productId", raw, "quantity", 5,
+                "locationId", warehouse)).get("id").asString();
+        String customer = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isSupplier\", \"isCustomer\","
+                + " \"updatedAt\") VALUES (?, ?, ?, ?, false, true, now())").params(customer, demoOrg, "KRC-" + suffix(),
+                        "KR customer " + suffix()).update();
+        String so = ok(201, "POST", "/sales/orders", Map.of("partnerId", customer, "locationId", warehouse, "lines",
+                List.of(Map.of("productId", raw, "quantity", 6, "unitPrice", 20)))).get("id").asString();
+        ok(200, "POST", "/sales/orders/" + so + "/confirm", null);
+
+        // free for anyone else: 20 − 5 (job) − 5 (repair) − 6 (sales order) = 4
+        Res taken = call("POST", "/inventory/direct-stock/out", Map.of("locationId", warehouse, "responsibleById",
+                adminId, "approvedById", adminId, "items", List.of(Map.of("productId", raw, "quantity", 5))), bearer());
+        assertThat(taken.status()).as(taken.raw().body()).isEqualTo(400);
+        assertThat(taken.raw().body()).contains("Only 4 of").contains("6 is reserved for sales orders");
+        assertThat(lotQty(raw, lot)).isEqualByComparingTo("20");
+
+        String delivery = keyed("/sales/orders/" + so + "/deliveries", Map.of("vehiclePlate", "UKR " + suffix()))
+                .get("id").asString();
+        keyed("/sales/deliveries/" + delivery + "/issue", null);
+        assertThat(lotQty(raw, lot)).as("the sales order delivers its 6").isEqualByComparingTo("14");
+        JsonNode issued = ok(201, "POST", "/repair/parts/" + part + "/issue", Map.of());
+        assertThat(issued.get("status").asString()).isEqualTo("issued");
+        assertThat(lotQty(raw, lot)).as("the repair part issues its 5").isEqualByComparingTo("9");
+        assertThat(jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockReservation\" WHERE \"productId\" = ? AND"
+                + " status = 'active'").param(raw).query(BigDecimal.class).single()).as("only the job's 5 left")
+                .isEqualByComparingTo("5");
+        ok(201, "POST", BASE + "/jobs/" + draft + "/cancel", Map.of("reason", "K-review done"));
+    }
+
+    @Test
     @DisplayName("two jobs racing for the same stock: one wins, nothing is left half-posted")
     void raceForStock() throws Exception {
         String raw = item("Raw", true, "raw", 0);

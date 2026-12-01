@@ -25,8 +25,12 @@ class StockReservationOverviewIT extends ApiTestSupport {
                 .params(product, demoOrg, "RV-" + sfx, "Crushed stone " + sfx).update();
         location = ok(201, "POST", "/inventory/locations", Map.of("code", "RL-" + sfx, "name", "Yard " + sfx, "type",
                 "warehouse")).get("id").asString();
-        ok(201, "POST", "/inventory/reservations", Map.of("productId", product, "locationId", location, "quantity", 5,
-                "sourceType", "manual", "sourceId", "A-" + sfx, "reason", "Site order"));
+        // K-review 2 (K-1): the manual route refuses beyond free stock; this read test seeds an over-reservation of an
+        // empty location directly (on hand 0 is asserted below).
+        jdbc.sql("INSERT INTO \"StockReservation\" (id, \"organizationId\", \"productId\", \"variantKey\","
+                + " \"locationId\", quantity, \"sourceType\", \"sourceId\", reason, status, \"createdAt\","
+                + " \"updatedAt\") VALUES (?, ?, ?, '', ?, 5, 'manual', ?, 'Site order', 'active', now(), now())")
+                .params(java.util.UUID.randomUUID().toString(), demoOrg, product, location, "A-" + sfx).update();
         // IPR C-5: the manual route reserves only manual sources; a document's reservation (released) is seeded.
         jdbc.sql("INSERT INTO \"StockReservation\" (id, \"organizationId\", \"productId\", \"variantKey\","
                 + " \"locationId\", quantity, \"sourceType\", \"sourceId\", status, \"releasedAt\", \"createdAt\","

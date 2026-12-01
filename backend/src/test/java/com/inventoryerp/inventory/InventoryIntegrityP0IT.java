@@ -74,7 +74,7 @@ class InventoryIntegrityP0IT extends InventoryAuditSupport {
         return keys;
     }
 
-    /** Report-only failing keys other than feature_risk (which every org that keeps stock fails). */
+    /** Report-only failing keys other than feature_risk (raised while a feature with an open P2 is in use). */
     static List<String> reportOnlyFailing(JsonNode report) {
         return failingKeys(report, "reportOnlyChecks").stream().filter(k -> !"feature_risk".equals(k)).toList();
     }
@@ -182,9 +182,9 @@ class InventoryIntegrityP0IT extends InventoryAuditSupport {
         r.get("reportOnlyChecks").forEach(c -> ro.add(c.get("key").asString()));
         assertThat(ro).containsExactlyElementsOf(InventoryIntegrityService.REPORT_ONLY_CHECKS);
         assertThat(r.get("ok").asBoolean()).isTrue();
-        assertThat(failingKeys(r, "reportOnlyChecks")).as(r.get("reportOnlyChecks").toString())
-                .containsExactly("feature_risk");
-        assertThat(r.get("reportOnlyOk").asBoolean()).isFalse();
+        // K2: with S13 fixed, plain stock, lots and a stock-out promote no open P2, so feature_risk passes too.
+        assertThat(failingKeys(r, "reportOnlyChecks")).as(r.get("reportOnlyChecks").toString()).isEmpty();
+        assertThat(r.get("reportOnlyOk").asBoolean()).isTrue();
         assertThat(integrityCheck(r, "unlinked_restocks").get("rows")).isEmpty();
         assertThat(integrityCheck(r, "gl_tieout_by_account").get("skipped").asBoolean()).isFalse();
         assertIntegrityGreen();
@@ -541,10 +541,11 @@ class InventoryIntegrityP0IT extends InventoryAuditSupport {
         TenantStore store = TenantStore.organization(org);
         InventoryIntegrityMonitor.Result first = TenantContext.run(store, monitor::check);
         assertThat(first.raised()).isEmpty();
-        assertThat(first.reportOnlyRaised()).containsExactly("integrity_negative_quants", "integrity_feature_risk");
+        // K2: S13 fixed, so plain stock use no longer promotes a P2 (no integrity_feature_risk).
+        assertThat(first.reportOnlyRaised()).containsExactly("integrity_negative_quants");
         assertThat(TenantContext.run(store, monitor::check).reportOnlyRaised()).isEmpty();
         assertThat(count("SELECT count(*) FROM \"InventoryException\" WHERE \"organizationId\" = ? AND status = 'open'",
-                org)).isEqualTo(2);
+                org)).isEqualTo(1);
 
         // Every report-only kind open in an old period: the checklist and the close ignore them.
         String period = UUID.randomUUID().toString();

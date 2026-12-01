@@ -535,4 +535,53 @@ class ManufacturingResidualsIT extends InventoryAuditSupport {
         assertThat(onHand(flour, bakery)).isEqualByComparingTo("40");
         green("after the legacy reversal with partials");
     }
+
+    // ------------------------------------------------------------------ K1 (F5)
+
+    @Autowired
+    com.inventoryerp.inventory.application.StockReservationService reservations;
+
+    @Test
+    @DisplayName("K1 (F5): a stage backflush leaves stock reserved for sales orders alone (refused, nothing moves);"
+            + " released, the same stage output consumes")
+    void stageBackflushHonoursSalesReservations() {
+        fresh();
+        String rock = prod("K1ROCK");
+        String crushed = prod("K1CRUSHED");
+        String block = prod("K1BLOCK");
+        String stageLoc = location("production");
+        stockIn(bakery, rock, 150, 5);
+        String routingId = okA(201, "POST", "/manufacturing/routings", Map.of("name", "Line " + sfx(), "operations",
+                List.of(Map.of("sequence", 10, "name", "Crush"), Map.of("sequence", 20, "name", "Mould")))).get("id")
+                .asString();
+        List<String> ops = new ArrayList<>();
+        okA(200, "GET", "/manufacturing/routings/" + routingId, null).get("operations").forEach(o -> ops.add(o.get("id")
+                .asString()));
+        okA(200, "PUT", "/manufacturing/routings/" + routingId + "/stage-setup", Map.of("stages", List.of(
+                Map.of("operationId", ops.get(0), "issueMode", "backflush", "outputProductId", crushed, "outputPerUnit",
+                        1, "stageLocationId", stageLoc, "materialProductIds", List.of(rock)),
+                Map.of("operationId", ops.get(1), "issueMode", "manual"))));
+        String bomId = okA(201, "POST", "/manufacturing/boms", Map.of("name", "Staged " + sfx(), "outputProductId",
+                block, "outputQuantity", 100, "lines", List.of(Map.of("componentProductId", rock, "quantity", 100)),
+                "routingId", routingId)).get("id").asString();
+        okA(201, "POST", "/manufacturing/boms/" + bomId + "/activate", null);
+        JsonNode order = okA(201, "POST", "/manufacturing/multistage-orders", Map.of("order", Map.of("bomId", bomId,
+                "plannedQty", 100, "locationId", bakery, "outputLocationId", warehouse)));
+        String id = order.get("id").asString();
+        String s1 = order.get("stages").get(0).get("id").asString();
+        okA(201, "POST", PO + id + "/confirm", null);
+        // 120 of the 150 are reserved for a sales order: the stage may take 30, not 50.
+        String held = com.inventoryerp.SalesReservationFixture.reserve(reservations, txm, org, auditUserId, rock,
+                bakery, 120);
+
+        Res refused = keyed("POST", "/manufacturing/production-stages/" + s1 + "/output", Map.of("qtyGood", 50));
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.raw().body()).contains("is reserved for sales orders");
+        assertThat(onHand(rock, bakery)).isEqualByComparingTo("150");
+
+        com.inventoryerp.SalesReservationFixture.release(jdbc, txm, org, auditUserId, held);
+        keyedOk("/manufacturing/production-stages/" + s1 + "/output", Map.of("qtyGood", 50));
+        assertThat(onHand(rock, bakery)).isEqualByComparingTo("100");
+        green("K1 stage backflush after release");
+    }
 }

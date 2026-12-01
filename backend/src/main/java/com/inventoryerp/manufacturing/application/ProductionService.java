@@ -126,6 +126,17 @@ public class ProductionService {
         this.virtualLocations = virtualLocations;
     }
 
+    private ObjectProvider<StageExecutionService> stageExecution;
+
+    /**
+     * K3 (X-9): the stage engine records a multi-stage order's partial output from its final stage. A provider, as
+     * {@link StageExecutionService} depends on this service.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setStageExecution(ObjectProvider<StageExecutionService> stageExecution) {
+        this.stageExecution = stageExecution;
+    }
+
     /** Optional (setter) so the many existing constructions stay as they are. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setSettings(com.inventoryerp.kernel.settings.SettingResolverService settings) {
@@ -489,7 +500,7 @@ public class ProductionService {
                     .requireAvailable(materialsMustBeOnHand())
                     // IPR 1d (SW-4, E-1a): the material line on its ledger row; stock reserved for sales orders is
                     // not consumed.
-                    .sourceLine(str(line, "id")).honourReservations(null);
+                    .sourceLine(str(line, "id")).honourReservations(List.of(id)); // K-review: its own reservation
             if ("rework".equals(order.get("orderKind"))) {
                 // IPR wave 3 (new defect, X-3 × rework): a rework order consumes the held units from QC quarantine;
                 // that is the quality flow taking them back, not a consumption the hold must refuse.
@@ -658,8 +669,11 @@ public class ProductionService {
         }
         // IPR X-9: the main output's partial receipts took their value out of WIP already; the last receipt takes
         // the rest (and, at standard, the variances settle the whole order).
+        // K3 (X-9): partials of a standard-governed output took their standard value out of WIP, which may exceed the
+        // actual cost (a favourable variance, settled below); only by-products and cost-valued partials are capped.
+        BigDecimal standardUnit = standards.governingStandard(str(order, "outputProductId")).orElse(null);
         pool = pool.subtract(partials.wipCredit());
-        if (pool.signum() < 0) {
+        if ((standardUnit == null ? pool : pool.add(partials.wipCredit())).signum() < 0) {
             // Integrity fix 2026-11-24: orders created before the 100 % cap. IPR review (wave 3): checked after the
             // partial receipts too, so by-products and partials together never take more than the order's cost.
             throw ApiException.badRequest("By-products of " + code + " take more than the order's cost ("
@@ -692,7 +706,6 @@ public class ProductionService {
         }
         // ADR-S008: a standard-governed output is received at its standard; the rest of WIP becomes variances. R3: a
         // STANDARD output without an active standard is governed by its cost price.
-        BigDecimal standardUnit = standards.governingStandard(str(order, "outputProductId")).orElse(null);
         BigDecimal outputUnitCost = standardUnit != null ? standardUnit : Money.div(pool, qtyProducedBase);
         BigDecimal outputValue = standardUnit != null
                 ? standardUnit.multiply(qtyProducedBase).setScale(6, java.math.RoundingMode.HALF_UP) : pool;
@@ -740,8 +753,11 @@ public class ProductionService {
         reservations.release(SOURCE, id);
         costing.recordVariances(id);
         if (standardUnit != null) {
+            // K-review (R4): the register rows cover the whole order — the partial receipts (their quantity and the
+            // standard value they took out of WIP) with the last one; the journal (the residual) is unchanged.
             String varianceJe = standards.postProductionVariances(id, code, str(order, "outputProductId"),
-                    pool.subtract(outputValue), qtyProducedBase, outputValue, stockPosting.wipAccount(), date);
+                    pool.subtract(outputValue), qtyProducedBase.add(partials.quantityBase()),
+                    outputValue.add(partials.wipCredit()), stockPosting.wipAccount(), date);
             if (varianceJe != null) {
                 db.jdbc().sql("UPDATE \"ProductionOrder\" SET \"varianceJournalEntryId\" = ? WHERE id = ?")
                         .params(varianceJe, id).update();
@@ -800,8 +816,11 @@ public class ProductionService {
      * the order's overhead into WIP ({@code overhead × qty / expected}) and credits WIP with its share of the main
      * output's pool ({@code (materials + overhead) × (1 − by-product %) × qty / expected}). The order stays in
      * progress; Complete records the last quantity, takes the rest of the pool and absorbs the rest of the overhead.
-     * Minimum safe version: refused for QC-required orders, abnormal rework orders, multi-stage orders and outputs costed
-     * at STANDARD (their variances settle once, at completion), and when the
+     * K3: a QC-required order's partial goes to QC quarantine, as its completion does (the order's QC decision after
+     * Complete releases every unit); a standard-governed output is received at its standard and credits WIP with that
+     * standard value only, so the order's variances still settle once, in Complete's variance entry, on the same
+     * accounts; a multi-stage order's partial is a non-completing output posting of its final stage
+     * ({@link StageExecutionService#output}). Refused for abnormal rework orders and when the
      * partials would reach the expected quantity; by-products come at completion; an order with partials cannot be
      * cancelled (complete, then reverse — the reversal takes the partial receipts back too). Lock levels: L1 order row
      * ({@link #lock}), then the engine's receipt locks (L3–L6), then the journals (L7).
@@ -809,7 +828,11 @@ public class ProductionService {
     @Transactional
     public Map<String, Object> recordPartialOutput(String id, MfgCommands.PartialOutput dto) {
         Map<String, Object> pre = getOrThrow(id, false, true);
-        refuseIfMultiStage(pre, false);
+        if (stageExecution != null && stageExecution.getObject().isMultiStage(id)) {
+            return partialOutputFinalStage(id, dto);
+        }
+        // Resolved before the lock, as Complete does: the location is created (and committed) in its own transaction.
+        String quarantineId = Boolean.TRUE.equals(pre.get("qcRequired")) ? resolveQuarantineLocation() : null;
         lock(id);
         Map<String, Object> order = getOrNull(id, false, true);
         if (order == null) {
@@ -819,10 +842,6 @@ public class ProductionService {
         if (!"in_progress".equals(order.get("status")) || order.get("postedAt") != null) {
             throw ApiException.badRequest("Order " + code + " is not in progress (status " + order.get("status")
                     + "); a partial output can only be recorded while it is in progress.");
-        }
-        if (Boolean.TRUE.equals(order.get("qcRequired"))) {
-            throw ApiException.badRequest("Order " + code + " needs quality control on its output; record the whole"
-                    + " output with Complete.");
         }
         if ("rework".equals(order.get("orderKind")) && "abnormal".equals(order.get("reworkTreatment"))) {
             throw ApiException.badRequest("An abnormal rework order records its output with Complete.");
@@ -860,16 +879,16 @@ public class ProductionService {
         BigDecimal mainShare = BigDecimal.ONE.subtract(Money.div(byproductPct, HUNDRED)).max(BigDecimal.ZERO);
         BigDecimal poolShare = materialCost.add(overhead).multiply(mainShare).multiply(share)
                 .setScale(6, java.math.RoundingMode.HALF_UP);
-        if (standardCosted(str(order, "outputProductId"))) {
-            // Minimum safe version: the standard-cost variances of an order are settled once, at completion.
-            throw ApiException.badRequest("The output of " + code + " is costed at standard; record the whole output"
-                    + " with Complete.");
-        }
-        BigDecimal stockValue = poolShare;
-        BigDecimal unitCost = Money.div(poolShare, qtyBase);
+        // K3 (X-9): a standard-governed output (as Complete decides it) is received at its standard and takes only that
+        // value out of WIP; the rest stays in WIP and Complete's single variance entry settles the whole order.
+        BigDecimal standardUnit = standards.governingStandard(str(order, "outputProductId")).orElse(null);
+        BigDecimal stockValue = standardUnit != null
+                ? standardUnit.multiply(qtyBase).setScale(6, java.math.RoundingMode.HALF_UP) : poolShare;
+        BigDecimal unitCost = standardUnit != null ? standardUnit : Money.div(poolShare, qtyBase);
         Instant date = dto.date() != null ? EntityPatch.toInstant(dto.date()) : Instant.now();
-        String locationId = order.get("outputLocationId") != null ? str(order, "outputLocationId")
-                : str(order, "locationId");
+        // K3 (X-9): a QC-required order's output lands in QC quarantine, as Complete's does.
+        String locationId = quarantineId != null ? quarantineId : order.get("outputLocationId") != null
+                ? str(order, "outputLocationId") : str(order, "locationId");
         String batch = dto.batchNumber() != null ? dto.batchNumber() : str(order, "batchNumber");
 
         if (dto.date() != null) {
@@ -924,6 +943,46 @@ public class ProductionService {
         Map<String, Object> out = withLines(getOrThrow(id, true, true), true, true);
         out.put("partialOutputs", partialRows(id));
         return out;
+    }
+
+    /**
+     * K3 (X-9): a multi-stage order's partial output is a non-completing output posting of its final stage — the stage
+     * engine backflushes / relieves the stage WIP in proportion (StageYieldCalculator), receives the output (into QC
+     * quarantine behind a gated final stage, at standard with a stage variance for a governed product) exactly as the
+     * completing posting does. The partial-output guards apply first: in progress, the back-date limit, and the
+     * partials (good units of the final stage) must stay below its planned output. Locks: L1 order here, then the
+     * stage engine's own L1 order (re-entrant) → stage row → receipt (L3–L6) → journals (L7).
+     */
+    private Map<String, Object> partialOutputFinalStage(String id, MfgCommands.PartialOutput dto) {
+        lock(id);
+        Map<String, Object> order = getOrNull(id, false, false);
+        if (order == null) {
+            throw ApiException.notFound("Order not found");
+        }
+        String code = str(order, "orderCode");
+        if (!"in_progress".equals(order.get("status")) || order.get("postedAt") != null) {
+            throw ApiException.badRequest("Order " + code + " is not in progress (status " + order.get("status")
+                    + "); a partial output can only be recorded while it is in progress.");
+        }
+        Map<String, Object> last = SqlRows.one(db.jdbc().sql("SELECT id, \"plannedOutputQty\", \"qtyGood\" FROM"
+                + " \"ProductionOrderStage\" WHERE \"organizationId\" = ? AND \"orderId\" = ? ORDER BY sequence DESC"
+                + " LIMIT 1").params(MfgDb.org(), id));
+        Map<String, Object> outProduct = getProduct(str(order, "outputProductId"));
+        BigDecimal qtyBase = uom.toBase(dto.quantity(), str(order, "uomId"), str(outProduct, "id"),
+                str(outProduct, "uomId"), true);
+        if (qtyBase.signum() <= 0) {
+            throw ApiException.badRequest("Produced quantity resolves to 0 in base units.");
+        }
+        BigDecimal planned = dec(last, "plannedOutputQty");
+        if (planned.signum() <= 0 || dec(last, "qtyGood").add(qtyBase).compareTo(planned) >= 0) {
+            throw ApiException.badRequest("Partial outputs of " + code + " would reach its expected quantity ("
+                    + JsNumbers.dec(planned) + "); record the last quantity with Complete.");
+        }
+        if (dto.date() != null) {
+            stock.assertWithinBackdateLimit(EntityPatch.toInstant(dto.date()), "Partial output");
+        }
+        return stageExecution.getObject().output(str(last, "id"), new StageCommands.StageOutput(qtyBase, null, null,
+                false, null, dto.batchNumber(), dto.expiryDate(), dto.date(), dto.notes()));
     }
 
     // ================================================================== QC
@@ -1171,7 +1230,10 @@ public class ProductionService {
                 "production_reversal", code, "Production reversal · " + code);
         // 1a) IPR X-9: each partial receipt out again, its WIP credit back into WIP.
         for (Map<String, Object> pr : partialRows) {
-            String partialLoc = held ? fgLocationId : str(pr, "locationId");
+            // K3 (X-9): a QC order's partials were received into quarantine with the rest of its output and left it with
+            // the order's QC decision, so they are taken back from where the order's finished goods are.
+            String partialLoc = held || Boolean.TRUE.equals(pre.get("qcRequired")) ? fgLocationId
+                    : str(pr, "locationId");
             BigDecimal issued = stock.issue(StockMove.of(str(pr, "productId"), partialLoc, dec(pr, "quantityBase"))
                     .variant(str(pr, "variantId")).skipGl().source("production_reversal", code)
                     .prefer(producedLots(code, str(pr, "productId"), str(pr, "variantId"), partialLoc), null)

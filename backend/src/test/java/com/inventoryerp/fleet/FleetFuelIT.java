@@ -871,4 +871,35 @@ class FleetFuelIT extends ApiTestSupport {
         assertThat(call("GET", "/fleet/fuel-logs", null, clerkToken).status()).isEqualTo(200);
         assertThat(call("POST", "/fleet/fuel-tanks", Map.of(), clerkToken).status()).isEqualTo(403);
     }
+
+    // ------------------------------------------------------------------ K1 (F5)
+
+    @Autowired
+    com.inventoryerp.inventory.application.StockReservationService reservations;
+
+    @Test
+    @DisplayName("K1 (F5): fuelling from a site tank leaves fuel reserved for sales orders alone; released, the same"
+            + " log posts; the fuel's stock GL follows its ledger")
+    void tankIssueHonoursSalesReservations() {
+        String loc = location();
+        String tankId = tank(loc, 5000).get("id").asString();
+        grn(loc, 300, 4000);
+        String admin = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
+        BigDecimal drift = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, admin, fuel);
+        String held = com.inventoryerp.SalesReservationFixture.reserve(reservations, txm, demoOrg, admin, fuel, loc,
+                250);
+        String v = vehicle(tipper, Map.of());
+        String id = money("/fleet/fuel-logs", Map.of("vehicleId", v, "source", "tank", "tankId", tankId, "litres", 100,
+                "odometer", 9000)).get("id").asString();
+        Res refused = keyed("/fleet/fuel-logs/" + id + "/post", null);
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(msg(refused)).contains("Only 50 of").contains("is reserved for sales orders");
+        assertThat(stockAt(loc)).isEqualByComparingTo("300");
+
+        com.inventoryerp.SalesReservationFixture.release(jdbc, txm, demoOrg, admin, held);
+        assertThat(money("/fleet/fuel-logs/" + id + "/post", null).get("status").asString()).isEqualTo("posted");
+        assertThat(stockAt(loc)).isEqualByComparingTo("200");
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, admin, fuel)).as("GL follows the ledger")
+                .isEqualByComparingTo(drift);
+    }
 }

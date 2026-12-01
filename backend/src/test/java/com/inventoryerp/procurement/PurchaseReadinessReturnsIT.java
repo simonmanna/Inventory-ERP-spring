@@ -414,4 +414,36 @@ class PurchaseReadinessReturnsIT extends ApiTestSupport {
         assertThat(replay.status()).isEqualTo(200);
         assertThat(onHand(product)).isEqualByComparingTo("3");
     }
+
+    // ------------------------------------------------------------------ K1 (F5)
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.inventoryerp.inventory.application.StockReservationService reservations;
+
+    @Test
+    @DisplayName("K1 (F5): a return to the supplier (debit note) leaves stock reserved for sales orders alone; released,"
+            + " it posts; the product's stock GL follows its ledger")
+    void returnToSupplierHonoursSalesReservations() {
+        String supplier = partner("K1 RTV");
+        String product = stockProduct();
+        orderAndReceive(supplier, product, 10);
+        String bill = postedBill(supplier, product, 10);
+        String admin = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
+        BigDecimal drift = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, admin, product);
+        String held = com.inventoryerp.SalesReservationFixture.reserve(reservations, txm, demoOrg, admin, product,
+                warehouse, 8);
+
+        String note = draftReturn(supplier, bill, product, 5);
+        Res refused = postReturn(note);
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.raw().body()).contains("Only 2 of").contains("is reserved for sales orders");
+        assertThat(onHand(product)).isEqualByComparingTo("10");
+
+        com.inventoryerp.SalesReservationFixture.release(jdbc, txm, demoOrg, admin, held);
+        Res posted = postReturn(note);
+        assertThat(posted.status()).as(posted.raw().body()).isEqualTo(200);
+        assertThat(onHand(product)).isEqualByComparingTo("5");
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, admin, product)).as("GL follows the ledger")
+                .isEqualByComparingTo(drift);
+    }
 }

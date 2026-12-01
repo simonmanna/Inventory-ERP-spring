@@ -2721,6 +2721,7 @@ public class PosInvoiceService {
                 mv.sourceId = it.get("id") + ":" + c.get("id");
                 mv.sourceLineId = (String) it.get("id"); // R4: the order line it was issued for
                 mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+                mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
                 dated(mv, ctx);
                 StockMove.Issued r = stock.issue(mv);
                 if (invoiceItemId != null) {
@@ -2752,6 +2753,7 @@ public class PosInvoiceService {
                 mv.sourceId = ctx.invoiceId() != null ? ctx.invoiceId() : ctx.orderId();
                 mv.sourceLineId = (String) it.get("id"); // R4: the order line it was issued for
                 mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+                mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
                 // R-series (V766): the units scanned and the lot picked at the till. The serials are the units sold
                 // (checked before payment); the lot is drawn first, then FEFO covers any rest.
                 List<String> serials = PosSql.strings(it.get("serialNumbers"));
@@ -2770,6 +2772,14 @@ public class PosInvoiceService {
                 }
             }
         }
+    }
+
+    /**
+     * K-review (R2): the holder ids of a sale drain, the bill's own {@code invoice} reservation (consumed once the
+     * posting job is done), so the drain never flags its own reservation as overdrawn.
+     */
+    private static List<String> holders(Ctx ctx) {
+        return ctx.invoiceId() == null ? null : List.of(ctx.invoiceId());
     }
 
     /** The snapshot's frozen factor of a unit-bearing component (null for its unit, or for older snapshots). */
@@ -2842,6 +2852,7 @@ public class PosInvoiceService {
             mv.sourceLineId = orderItemId; // R4: the order line it was issued for
             mv.notes = name + " → " + ref;
             mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+            mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
             dated(mv, ctx);
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {
@@ -2949,6 +2960,7 @@ public class PosInvoiceService {
             mv.sourceId = componentKey;
             mv.sourceLineId = (String) item.get("id"); // R4: the order line it was issued for
             mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+            mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
             dated(mv, ctx);
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {

@@ -49,6 +49,11 @@ public final class StockMove {
     public BigDecimal deltaQuantity;
     /** Adjust only (owner decision D5): an opening count — its value is opening stock against opening equity. */
     public boolean openingBalance;
+    /**
+     * Adjust only (K2, IPR S13): the {@code StockAdjustmentReason} value of the adjustment (count variances:
+     * {@code cycle_count}); its variance posts to that reason's account mapping when mapped. Null = no reason.
+     */
+    public String adjustmentReason;
     public BigDecimal unitCost;
     public String uomId;
     /**
@@ -165,9 +170,17 @@ public final class StockMove {
      * IPR E-1a (F5): opt in to honour active sales-order reservations ({@code sales_order_line}) at the cell: an issue
      * or transfer that would eat into stock reserved for a sales order is refused, except the reservations of
      * {@link #reservationHolderIds}. A POS / offline sale drain is refused only where the existing availability rules
-     * would refuse it (stock policy {@code block}, a lot-tracked block, {@link #requireAvailable}).
+     * would refuse it (stock policy {@code block}, a lot-tracked block, {@link #requireAvailable}); otherwise it is
+     * accepted and, when it eats into a reservation, flagged as a report-only {@code reservation_overdrawn} exception
+     * (K1 / F5).
      */
     public boolean honourSalesReservations;
+    /**
+     * K1 (F5): with {@link #honourSalesReservations}, never refuse for sales-order reservations; only flag the move as
+     * {@code reservation_overdrawn} when it eats into one. For a physical loss that already happened (back-office
+     * waste and expiry write-offs): refusing it would only hide the loss.
+     */
+    public boolean flagReservationsOnly;
     /** IPR E-1a: the reservation source ids ({@code StockReservation.sourceId}) the caller holds itself. */
     public List<String> reservationHolderIds;
 
@@ -201,6 +214,13 @@ public final class StockMove {
     public StockMove honourReservations(List<String> holderIds) {
         this.honourSalesReservations = true;
         this.reservationHolderIds = holderIds;
+        return this;
+    }
+
+    /** K1 (F5): honour sales-order reservations by flagging only (see {@link #flagReservationsOnly}). */
+    public StockMove flagReservations() {
+        this.honourSalesReservations = true;
+        this.flagReservationsOnly = true;
         return this;
     }
 
