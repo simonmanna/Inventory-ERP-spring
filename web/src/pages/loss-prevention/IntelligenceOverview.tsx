@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  AlertTriangle, ArrowRight, BarChart3, Bell, BrainCircuit, Calendar, Camera, CheckCircle2, Clock, Cpu,
+  AlertTriangle, ArrowRight, BarChart3, Bell, BrainCircuit, Calendar, Camera, CheckCircle2, Clock,
   Eye, FileText, Film, Info, Maximize2, Minimize2, MapPin, Play, ShieldCheck, User, Video, Wallet,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -9,6 +9,8 @@ import { useLpCases, useLpDashboard, type LpCase, type Severity } from '@/featur
 import { useInsightsSummary } from '@/features/loss-prevention/insights-api';
 import { fetchLpEvidenceContent, blobErrorMessage, useLpEvidenceList, type Evidence } from '@/features/loss-prevention/vision-api';
 import { FootageDialog } from './FootageDialog';
+import { FreshnessStrip } from './FreshnessStrip';
+import { pillState, type PillState } from './freshness';
 import { LiveViewDialog } from './vision-shared';
 import { useObjectUrl } from './vision-ui';
 import { num, pct } from './lp-format';
@@ -43,6 +45,21 @@ const PILL_LABEL: Record<Severity, string> = { critical: tx('High'), warning: tx
 const RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
 const STATE_LABELS: Record<string, string> = {
   open: tx('Not started'), reviewing: tx('In review'), escalated: tx('Escalated'), closed: tx('Closed'),
+};
+
+const PILL: Record<PillState, { label: string; pill: string; dot: string }> = {
+  live: { label: tx('Live'), dot: 'bg-emerald-500',
+    pill: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300' },
+  stale: { label: tx('No recent data'), dot: 'bg-amber-500',
+    pill: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200' },
+  replay_only: { label: tx('Demo / replay data'), dot: 'bg-amber-500',
+    pill: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200' },
+  no_data: { label: tx('No data yet'), dot: 'bg-slate-400',
+    pill: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300' },
+  offline: { label: tx('Offline'), dot: 'bg-red-500',
+    pill: 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300' },
+  unknown: { label: tx('Checking…'), dot: 'bg-slate-400',
+    pill: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300' },
 };
 
 const clock = (d: Date) => d.toLocaleString(undefined, {
@@ -107,7 +124,8 @@ export function IntelligenceOverview({ vision, canEvidence, insights, engineLabe
     rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   const branches = Object.fromEntries((dash.data?.byBranch ?? []).map((b) => [b.branchId, b.branchName]));
-  const live = !dash.isError && !cases.isError;
+  const pill = pillState(dash.data?.freshness, dash.isError || cases.isError);
+  const ps = PILL[pill];
 
   useEffect(() => {
     const onChange = () => setFull(document.fullscreenElement === rootRef.current);
@@ -132,19 +150,18 @@ export function IntelligenceOverview({ vision, canEvidence, insights, engineLabe
             </div>
             <div>
               <h2 className="text-xl font-bold tracking-tight">{tx('AI Operations Intelligence')}</h2>
-              <p className="text-sm text-muted-foreground">{tx('Real-time monitoring & alerts')}</p>
+              <p className="text-sm text-muted-foreground">{tx('Monitoring & alerts, refreshed every 30 seconds')}</p>
             </div>
           </div>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <span className={cn('inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-semibold',
-            live ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
-              : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300')}>
+          <span title={dash.data?.freshness?.message}
+            className={cn('inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-semibold', ps.pill)}>
             <span className="relative flex h-2.5 w-2.5">
-              {live && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />}
-              <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', live ? 'bg-emerald-500' : 'bg-red-500')} />
+              {pill === 'live' && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />}
+              <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', ps.dot)} />
             </span>
-            {live ? tx('Live') : tx('Offline')}
+            {ps.label}
           </span>
           <span className="hidden rounded-full border bg-muted/50 px-3 py-1.5 text-sm tabular-nums text-muted-foreground sm:inline">
             {clock(new Date(now))}
@@ -155,6 +172,8 @@ export function IntelligenceOverview({ vision, canEvidence, insights, engineLabe
           </button>
         </div>
       </div>
+
+      {dash.data?.freshness && <FreshnessStrip freshness={dash.data.freshness} now={now} />}
 
       {/* The alert up front */}
       {cases.isLoading || critical.isLoading ? (
@@ -435,7 +454,6 @@ function EvidenceMedia({ evidence, loading, c, tone, engineLabel }: {
       <div className="absolute inset-0 opacity-30"
         style={{ backgroundImage: 'linear-gradient(rgba(148,163,184,.15) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,.15) 1px, transparent 1px)', backgroundSize: '32px 32px' }} />
       <div className="absolute inset-0 bg-gradient-to-br from-blue-900/30 via-transparent to-slate-900/60" />
-      <Brackets frame={tone.frame} />
       <div className="relative flex h-full flex-col items-center justify-center gap-5 p-6 pt-14">
         <HudCard c={c} engineLabel={engineLabel} />
         {loading && <p className="text-sm text-slate-300">{tx('Looking for video…')}</p>}
@@ -459,20 +477,10 @@ function EvidenceMedia({ evidence, loading, c, tone, engineLabel }: {
   );
 }
 
-/** Corner brackets, like a detection frame over the camera view. */
-function Brackets({ frame }: { frame: string }) {
-  const corner = 'pointer-events-none absolute h-10 w-10 border-[3px]';
-  return (
-    <>
-      <span className={cn(corner, frame, 'left-[12%] top-[18%] rounded-tl-lg border-b-0 border-r-0')} />
-      <span className={cn(corner, frame, 'right-[12%] top-[18%] rounded-tr-lg border-b-0 border-l-0')} />
-      <span className={cn(corner, frame, 'bottom-[10%] left-[12%] rounded-bl-lg border-r-0 border-t-0')} />
-      <span className={cn(corner, frame, 'bottom-[10%] right-[12%] rounded-br-lg border-l-0 border-t-0')} />
-    </>
-  );
-}
-
-/** The "POS AI insight" card: the case's facts at a glance. */
+/**
+ * The case's facts at a glance, as recorded: rule, area, state, number and time. No tick marks: nothing here was
+ * verified by anyone, and the card does not claim a detection (AI-0, ADR-S102).
+ */
 function HudCard({ c, engineLabel }: { c: LpCase; engineLabel: string }) {
   const rows: [string, string][] = [
     [tx('Rule'), `${c.ruleCode}`],
@@ -483,19 +491,19 @@ function HudCard({ c, engineLabel }: { c: LpCase; engineLabel: string }) {
   return (
     <div className="w-full max-w-xs overflow-hidden rounded-xl border border-white/10 bg-slate-900/85 shadow-2xl backdrop-blur">
       <div className="flex items-center gap-2 bg-gradient-to-r from-blue-700 to-blue-600 px-4 py-2.5 text-white">
-        <Cpu className="h-5 w-5" />
-        <span className="font-bold">{tx('POS AI Insight')}</span>
+        <FileText className="h-5 w-5" />
+        <span className="font-bold">{tx('Case facts')}</span>
       </div>
       <ul className="space-y-2 px-4 py-3 text-sm text-white">
         {rows.map(([k, v]) => (
           <li key={k} className="flex items-center gap-2">
-            <CheckCircle2 className="h-5 w-5 shrink-0 fill-emerald-500 text-slate-900" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400" aria-hidden />
             <span className="text-slate-300">{k}:</span>
             <span className="truncate font-semibold">{v}</span>
           </li>
         ))}
         <li className="flex items-center gap-2">
-          <Clock className="h-5 w-5 shrink-0 text-sky-400" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400" aria-hidden />
           <span className="text-slate-300">{tx('Opened')}:</span>
           <span className="font-semibold">{timeOf(c.openedAt)}</span>
         </li>
