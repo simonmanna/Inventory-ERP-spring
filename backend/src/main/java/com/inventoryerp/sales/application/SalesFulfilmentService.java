@@ -193,6 +193,15 @@ public class SalesFulfilmentService {
     }
 
     /**
+     * IIP LK-4: re-plan an order's reservations now, inside the caller's transaction. Only for a caller that runs
+     * several orders in one transaction and holds no dispatch locks (the demo seeds): the after-commit re-plan of
+     * {@link #rebuild} would come too late for its next order.
+     */
+    public void followNow(String orderId) {
+        atp.followOrder(orderId);
+    }
+
+    /**
      * IIP R1 (P3-7): re-plan the reservations of every order of the current organisation whose follow-up after a
      * fulfilment rebuild failed, one transaction per order; the flag clears with a successful re-plan. Returns how many
      * were re-planned.

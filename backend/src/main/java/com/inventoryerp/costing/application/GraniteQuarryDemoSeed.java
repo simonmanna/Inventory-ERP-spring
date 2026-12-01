@@ -531,6 +531,7 @@ public class GraniteQuarryDemoSeed implements DemoOrganization {
                 c.date(day), "locationId", c.yard)), "id");
         dispatch.dispatchAt(load, null, c.at(day, 9));
         fulfilment.rebuild(order);
+        fulfilment.followNow(order); // IIP LK-4: one seed transaction, so re-plan before the next sale
         List<Map<String, Object>> pod = new ArrayList<>();
         for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT id, \"dispatchedQty\" FROM \"FleetLoadLine\" WHERE"
                 + " \"organizationId\" = ? AND \"loadId\" = ?").params(c.org, load))) {
