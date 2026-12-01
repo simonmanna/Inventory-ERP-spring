@@ -6,6 +6,8 @@ import com.inventoryerp.core.domain.Product;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockMove.Issued;
 import com.inventoryerp.inventory.application.StockReversalService;
+import com.inventoryerp.inventory.application.StockReservationService;
+import com.inventoryerp.inventory.application.StockReservationService.Reserve;
 import com.inventoryerp.inventory.application.StockReversalService.LedgerSource;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.common.Obj;
@@ -24,6 +26,11 @@ import org.springframework.stereotype.Service;
  * Spare-part reservation and issue against a repair order (port of {@code repair-parts.service.ts}). Issuing relieves
  * stock through the inventory {@link StockService#issue} engine (COGS + inventory at issue time); the repair invoice
  * line for the part carries {@code repairOrderLineId} so the POS invoice path never issues it again.
+ *
+ * <p>K4 (X-11): a reserved part with a product and a location holds its stock through an inventory
+ * {@code StockReservation} (source {@code repair_part}, id = the part): other issuers see less free stock and the
+ * engine keeps them off it. The issue consumes the reservation; deleting the part, or cancelling or closing its repair
+ * order, releases it.
  */
 @Service
 @ConditionalOnProperty(name = "app.modules.repair", havingValue = "true")
@@ -38,11 +45,14 @@ public class RepairPartsService {
     private final RepairDb db;
     private final StockService stock;
     private final StockReversalService reversals;
+    private final StockReservationService reservations;
 
-    public RepairPartsService(RepairDb db, StockService stock, StockReversalService reversals) {
+    public RepairPartsService(RepairDb db, StockService stock, StockReversalService reversals,
+            StockReservationService reservations) {
         this.db = db;
         this.stock = stock;
         this.reversals = reversals;
+        this.reservations = reservations;
     }
 
     public List<Map<String, Object>> listParts(Map<String, String> query) {
@@ -55,11 +65,24 @@ public class RepairPartsService {
                         RepairDb.skip(query.get("skip")));
     }
 
-    /** Reserve a part (no inventory movement yet); unit cost defaults to the product cost. */
+    /**
+     * Reserve a part (no inventory movement yet); unit cost defaults to the product cost. K4 (X-11): with a product and
+     * a location the part holds its stock ({@link StockReservationService#reserveFromStock}: refused beyond what the
+     * location has free), in the same transaction as the part row; the repair order is locked first, so a reserve
+     * cannot slip past a concurrent cancel or close, and a closed or cancelled order takes no new part.
+     */
     public Map<String, Object> reservePart(String repairOrderId, Map<String, Object> dtoIn) {
         Map<String, Object> dto = RepairDb.body(dtoIn);
-        if (db.byId(RepairOrder.class, repairOrderId) == null) {
+        return db.inTx(() -> reserveInTx(repairOrderId, dto));
+    }
+
+    private Map<String, Object> reserveInTx(String repairOrderId, Map<String, Object> dto) {
+        Map<String, Object> order = db.lockById(RepairOrder.class, repairOrderId);
+        if (order == null) {
             throw ApiException.notFound("Repair order not found");
+        }
+        if ("cancelled".equals(order.get("status")) || "closed".equals(order.get("status"))) {
+            throw ApiException.badRequest("Repair order is closed/cancelled — parts cannot be reserved");
         }
         // Prisma drops an undefined `id` from the where, so a missing productId matches any product of the org.
         Map<String, Object> product = !dto.containsKey("productId") ? db.where(Product.class).first()
@@ -72,11 +95,32 @@ public class RepairPartsService {
             throw ApiException.badRequest("Quantity must be positive");
         }
         BigDecimal unitCost = RepairDb.jsNumOrZero(nz(nz(dto.get("unitCost"), product.get("costPrice")), 0));
-        return db.insert(RepairPart.class, Obj.of("organizationId", RepairDb.org(), "repairOrderId", repairOrderId,
-                "jobId", dto.get("jobId"), "productId", dto.get("productId"), "locationId", dto.get("locationId"),
-                "variantId", dto.get("variantId"), "quantity", quantity, "unitCost", unitCost,
-                "totalCost", RepairDb.round2(quantity.multiply(unitCost)), "status", "reserved",
+        Map<String, Object> part = db.insert(RepairPart.class, Obj.of("organizationId", RepairDb.org(),
+                "repairOrderId", repairOrderId, "jobId", dto.get("jobId"), "productId", dto.get("productId"),
+                "locationId", dto.get("locationId"), "variantId", dto.get("variantId"), "quantity", quantity,
+                "unitCost", unitCost, "totalCost", RepairDb.round2(quantity.multiply(unitCost)), "status", "reserved",
                 "notes", dto.get("notes")));
+        if (PosSql.truthy(part.get("productId")) && PosSql.truthy(part.get("locationId"))) {
+            Object ref = order.get("repairNumber") != null ? order.get("repairNumber") : repairOrderId;
+            Object variantId = part.get("variantId");
+            reservations.reserveFromStock(new Reserve(part.get("productId").toString(),
+                    PosSql.truthy(variantId) ? variantId.toString() : null, part.get("locationId").toString(),
+                    quantity, StockReservationService.REPAIR_PART, part.get("id").toString(), "Repair " + ref));
+        }
+        return part;
+    }
+
+    /**
+     * K4 (X-11): release what the parts of a repair order still hold (the order was cancelled or closed). Runs in the
+     * caller's transaction, after it locked the order.
+     */
+    void releaseOrderParts(String repairOrderId) {
+        List<String> ids = db.jdbc().sql("SELECT id FROM \"RepairPart\" WHERE \"organizationId\" = ?"
+                + " AND \"repairOrderId\" = ? ORDER BY id").params(RepairDb.org(), repairOrderId).query(String.class)
+                .list();
+        for (String id : ids) {
+            reservations.release(StockReservationService.REPAIR_PART, id);
+        }
     }
 
     /**
@@ -117,6 +161,9 @@ public class RepairPartsService {
 
             BigDecimal quantity = RepairDb.jsNumOrZero(part.get("quantity"));
             Object variantId = nz(dto.get("variantId"), part.get("variantId"));
+            // K4 (X-11): the part's own reservation turns into this issue (consumed first, like a processing job's
+            // input), so the engine's reservation guard does not count it against the part itself.
+            reservations.consume(StockReservationService.REPAIR_PART, id);
             StockMove move = StockMove.of((String) part.get("productId"), locationId.toString(), quantity)
                     .variant(PosSql.truthy(variantId) ? variantId.toString() : null).sourceLine(id);
             move.moveType = "issue";
@@ -179,14 +226,18 @@ public class RepairPartsService {
     /** What an issue transaction hands back for the notification. */
     private record Issue(Map<String, Object> part, Object ref, Map<String, Object> updated) {}
 
+    /** Delete a part that is not issued; K4 (X-11): its reservation is released in the same transaction. */
     public Map<String, Object> deletePart(String id) {
-        Map<String, Object> part = db.byId(RepairPart.class, id);
-        if (part == null) {
-            throw ApiException.notFound("Repair part not found");
-        }
-        if ("issued".equals(part.get("status"))) {
-            throw ApiException.badRequest("Issued parts cannot be deleted — reverse via stock adjustment");
-        }
-        return db.where(RepairPart.class).eq("id", id).deleteMany();
+        return db.inTx(() -> {
+            Map<String, Object> part = db.lockById(RepairPart.class, id);
+            if (part == null) {
+                throw ApiException.notFound("Repair part not found");
+            }
+            if ("issued".equals(part.get("status"))) {
+                throw ApiException.badRequest("Issued parts cannot be deleted — reverse via stock adjustment");
+            }
+            reservations.release(StockReservationService.REPAIR_PART, id);
+            return db.where(RepairPart.class).eq("id", id).deleteMany();
+        });
     }
 }

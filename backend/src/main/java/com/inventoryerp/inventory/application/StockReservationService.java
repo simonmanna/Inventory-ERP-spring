@@ -124,6 +124,38 @@ public class StockReservationService {
     public static final String SALES_ORDER_LINE = "sales_order_line";
 
     /**
+     * K4 (X-11): source type of a repair part's reservation ({@code sourceId} = the {@code RepairPart} id). The stock
+     * engine keeps it from other issues like a processing job's ({@code StockService} processing guard).
+     */
+    public static final String REPAIR_PART = "repair_part";
+
+    /**
+     * K4 (X-11): {@link #reserve} for a document that may only hold stock the cell has: after the reservation (under
+     * the cell lock it takes), every active reservation at the cell together must stay within its on-hand quantity,
+     * else the reservation is refused with the processing-job wording. The location must exist (404
+     * {@code Location not found}).
+     */
+    @Transactional
+    public Map<String, Object> reserveFromStock(Reserve dto) {
+        lookups.requireLocation(dto.locationId());
+        Map<String, Object> row = reserve(dto);
+        BigDecimal onHand = jdbc.sql("SELECT COALESCE(sum(quantity), 0) FROM \"StockItem\" WHERE \"organizationId\" = ?"
+                        + " AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ?")
+                .params(TenantContext.organizationId(), dto.productId(), dto.variantId() == null ? "" : dto.variantId(),
+                        dto.locationId())
+                .query(BigDecimal.class).single();
+        BigDecimal reserved = reservedQty(dto.productId(), dto.locationId(), dto.variantId());
+        if (reserved.compareTo(onHand) > 0) {
+            Map<String, Object> product = lookups.product(dto.productId());
+            Object name = product == null ? dto.productId() : product.get("name");
+            throw ApiException.badRequest("Insufficient unreserved stock for " + name + ": on hand "
+                    + JsNumbers.dec(onHand) + ", already reserved " + JsNumbers.dec(reserved.subtract(dto.quantity()))
+                    + ", requested " + JsNumbers.dec(dto.quantity()) + ".");
+        }
+        return row;
+    }
+
+    /**
      * IPR F5: an issue of {@code baseQuantity} (base units) from one stock cell by a document that is not the sales
      * order holding the stock (an invoice, a cash sale, a delivery order that does not come from a sales order) must
      * leave what active sales-order reservations hold there. The cell is locked first, in the engine's order (L3 → L4 →

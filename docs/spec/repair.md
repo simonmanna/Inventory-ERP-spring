@@ -143,6 +143,20 @@ in Nest).
      returns were recorded per part; return its stock with a stock adjustment` (rows of a pre-R5a issue cannot be told
      apart from the order's other parts). A returned part cannot be issued again (`Part was returned to stock; reserve
      it again to issue it`) and can be deleted.
+7. **Parts hold stock (K4 / X-11, 2026-12-01, awaiting owner approval).** Nest's reserve only wrote the part row.
+   - A part reserved with a `productId` and a `locationId` creates an inventory `StockReservation` (`sourceType`
+     `repair_part`, `sourceId` = part id, reason `Repair <number>`) in the same transaction. ATP, sales-order
+     reservation and the stock engine see it (other back-office issues are refused from the held units; reversals and
+     POS are exempt, as for processing jobs). A part without a location holds nothing (as before); the web form sends
+     no location yet.
+   - A reserve beyond the free stock of the cell is refused (400 `Insufficient unreserved stock for <product>: on hand
+     <n>, already reserved <r>, requested <q>.`) and writes nothing; an unknown location answers 404 `Location not
+     found` (Nest: 500 from the foreign key).
+   - The reserve locks the repair order; a **closed or cancelled order takes no new part** (400 `Repair order is
+     closed/cancelled — parts cannot be reserved`; Nest accepted it).
+   - Issue consumes the part's reservation (before relieving stock, in the issue's transaction). Delete releases it
+     (the delete now runs in a transaction with the part row locked). A transition to `cancelled` or `closed` releases
+     every reservation of the order's parts, in the transition's transaction. Part rows keep their status.
 
 ## Same as Nest, kept on purpose (owner may want these fixed after parity)
 

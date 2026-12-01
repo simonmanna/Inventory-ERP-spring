@@ -5,7 +5,9 @@ import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -434,6 +436,148 @@ public class WarehouseStore {
                 .param("org", org()).param("loc", order.get("locationId")).param("self", order.get("id"))
                 .param("st", order.get("sourceType")).param("ref", order.get("sourceRef"))
                 .param("sid", order.get("sourceId")));
+    }
+
+    // ---------------------------------------------------------------- integrity (K4, S11)
+
+    /**
+     * K4 (S11): cells of locations with bins where the bin sub-ledger holds more than the location: binned + staged
+     * (picked, not shipped) − (ledger quantity + {@link #issuedAwaitingShip}) above {@code tolerance}, per location,
+     * product and variant ({@code locationId} null = every location). The same measure as the overview's
+     * {@code mismatch} / {@code excessBinnedQty}. Read-only.
+     */
+    List<Map<String, Object>> binDrift(String locationId, BigDecimal tolerance) {
+        String locB = locationId == null ? "" : " AND b.\"locationId\" = :loc";
+        String locO = locationId == null ? "" : " AND o.\"locationId\" = :loc";
+        var spec = jdbc.sql("""
+                WITH b AS (SELECT b."locationId" AS lid, b."productId" AS pid, b."variantKey" AS vk,
+                                  SUM(b.quantity) AS binned
+                             FROM "WarehouseBinStock" b WHERE b."organizationId" = :org%s GROUP BY 1, 2, 3),
+                     st AS (SELECT o."locationId" AS lid, l."productId" AS pid, l."variantKey" AS vk,
+                                   SUM(l."pickedQty" - l."shippedQty") AS staged
+                              FROM "WarehousePickLine" l JOIN "WarehousePickOrder" o ON o.id = l."pickOrderId"
+                             WHERE o."organizationId" = :org AND o.status IN %s%s GROUP BY 1, 2, 3),
+                     k AS (SELECT lid, pid, vk FROM b UNION SELECT lid, pid, vk FROM st)
+                SELECT k.lid AS "locationId", lo.name AS "locationName", k.pid AS "productId", k.vk AS "variantKey",
+                       p.code, p.name,
+                       COALESCE((SELECT SUM(s.quantity) FROM "StockItem" s WHERE s."organizationId" = :org
+                                    AND s."locationId" = k.lid AND s."productId" = k.pid AND s."variantKey" = k.vk), 0)
+                           AS "locationQty",
+                       COALESCE(b.binned, 0) AS "binnedQty", COALESCE(st.staged, 0) AS "stagedQty"
+                  FROM k LEFT JOIN b ON b.lid = k.lid AND b.pid = k.pid AND b.vk = k.vk
+                  LEFT JOIN st ON st.lid = k.lid AND st.pid = k.pid AND st.vk = k.vk
+                  LEFT JOIN "Product" p ON p.id = k.pid LEFT JOIN "InventoryLocation" lo ON lo.id = k.lid
+                 ORDER BY lo.name, k.lid, p.name, k.pid, k.vk""".formatted(locB, IN_PROGRESS, locO))
+                .param("org", org());
+        if (locationId != null) {
+            spec = spec.param("loc", locationId);
+        }
+        Map<String, Map<String, BigDecimal>> awaiting = new HashMap<>();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(spec)) {
+            BigDecimal held = SqlRows.dec(r, "binnedQty").add(SqlRows.dec(r, "stagedQty"));
+            BigDecimal ledger = SqlRows.dec(r, "locationQty");
+            if (held.subtract(ledger).compareTo(tolerance) <= 0) {
+                continue;
+            }
+            String lid = SqlRows.str(r, "locationId");
+            BigDecimal waiting = awaiting.computeIfAbsent(lid, l -> issuedAwaitingShip(l, null, null))
+                    .getOrDefault(r.get("productId") + "|" + r.get("variantKey"), BigDecimal.ZERO);
+            BigDecimal excess = held.subtract(ledger).subtract(waiting);
+            if (excess.compareTo(tolerance) <= 0) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>(r);
+            row.put("awaitingShipQty", waiting);
+            row.put("excessQty", excess);
+            out.add(row);
+        }
+        return out;
+    }
+
+    /** Source document statuses that end a pick order's purpose: the document was called off. */
+    private static final String CALLED_OFF = "('cancelled', 'rejected', 'reversed')";
+
+    /** Source document statuses of a document that has delivered all it will. */
+    private static final String FULFILLED = "('done', 'delivered', 'closed', 'completed')";
+
+    /**
+     * K4 (S11): open sourced pick orders (draft to packed) that can no longer do their job: the source document is gone
+     * ({@code source_missing}: no row, or a deleted sales order), called off ({@code source_cancelled}: cancelled,
+     * rejected or reversed), or fulfilled with none of its issue at the location left for this order to ship
+     * ({@code source_fulfilled}: what it issued, less what its other shipped pick orders used, is zero for every line).
+     * Each row says what the order still holds: open pick-task quantity (still in the bins) and staged quantity.
+     * Read-only; the cancel route releases both.
+     */
+    List<Map<String, Object>> orphanPickOrders(String locationId) {
+        String locO = locationId == null ? "" : " AND o.\"locationId\" = :loc";
+        var spec = jdbc.sql("""
+                WITH o AS (SELECT o.* FROM "WarehousePickOrder" o WHERE o."organizationId" = :org AND o.status IN %s
+                              AND o."sourceType" <> 'manual'%s),
+                     d AS (SELECT o.id,
+                                  CASE o."sourceType"
+                                    WHEN 'sales_order' THEN (SELECT CASE WHEN x."deletedAt" IS NOT NULL THEN NULL
+                                            ELSE x.status END FROM "SalesOrder" x WHERE x."organizationId" = :org
+                                            AND (x.id = o."sourceId" OR (o."sourceId" IS NULL AND x.number = o."sourceRef"))
+                                            ORDER BY (x.id = o."sourceId") DESC LIMIT 1)
+                                    WHEN 'delivery_order' THEN (SELECT x.status FROM "FleetDeliveryOrder" x
+                                            WHERE x."organizationId" = :org AND (x.id = o."sourceId"
+                                            OR (o."sourceId" IS NULL AND x.code = o."sourceRef"))
+                                            ORDER BY (x.id = o."sourceId") DESC LIMIT 1)
+                                    WHEN 'stock_out' THEN (SELECT x.status::text FROM "StockOut" x
+                                            WHERE x."organizationId" = :org AND (x.id = o."sourceId"
+                                            OR (o."sourceId" IS NULL AND x."outCode" = o."sourceRef"))
+                                            ORDER BY (x.id = o."sourceId") DESC LIMIT 1)
+                                    WHEN 'transfer' THEN (SELECT x.status::text FROM "StockTransfer" x
+                                            WHERE x."organizationId" = :org AND (x.id = o."sourceId"
+                                            OR (o."sourceId" IS NULL AND x."transferCode" = o."sourceRef"))
+                                            ORDER BY (x.id = o."sourceId") DESC LIMIT 1)
+                                  END AS "sourceStatus"
+                             FROM o)
+                SELECT o.id AS "pickOrderId", o.code, o.status, o."locationId", lo.name AS "locationName",
+                       o."sourceType", o."sourceId", o."sourceRef", d."sourceStatus",
+                       COALESCE((SELECT SUM(t.quantity) FROM "WarehouseTask" t WHERE t."pickOrderId" = o.id
+                                    AND t.type = 'pick' AND t.status = 'open'), 0) AS "openPickQty",
+                       COALESCE((SELECT SUM(l."pickedQty" - l."shippedQty") FROM "WarehousePickLine" l
+                                    WHERE l."pickOrderId" = o.id), 0) AS "stagedQty"
+                  FROM o JOIN d ON d.id = o.id LEFT JOIN "InventoryLocation" lo ON lo.id = o."locationId"
+                 WHERE d."sourceStatus" IS NULL OR d."sourceStatus" IN %s OR d."sourceStatus" IN %s
+                 ORDER BY o.code""".formatted(OPEN, locO, CALLED_OFF, FULFILLED)).param("org", org());
+        if (locationId != null) {
+            spec = spec.param("loc", locationId);
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(spec)) {
+            String status = SqlRows.str(r, "sourceStatus");
+            String kind = status == null ? "source_missing" : CALLED_OFF.contains("'" + status + "'")
+                    ? "source_cancelled" : "source_fulfilled";
+            if ("source_fulfilled".equals(kind) && documentRemaining(r).signum() > 0) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("kind", kind);
+            row.putAll(r);
+            out.add(row);
+        }
+        return out;
+    }
+
+    /**
+     * What the source document of pick order {@code order} issued at its location that the order may still ship: per
+     * line, the document's net issue less what its other shipped pick orders used, capped at the line quantity.
+     */
+    private BigDecimal documentRemaining(Map<String, Object> order) {
+        return jdbc.sql("WITH lines AS ("
+                        + " SELECT l.\"productId\" AS pid, l.\"variantKey\" AS vk, SUM(l.quantity) AS q"
+                        + " FROM \"WarehousePickLine\" l WHERE l.\"pickOrderId\" = :self GROUP BY 1, 2),"
+                        + " docs AS (SELECT CAST(:st AS text) AS st, CAST(:ref AS text) AS ref, CAST(:sid AS text) AS sid),"
+                        + DOC_ISSUES + "," + USED
+                        + " SELECT COALESCE(SUM(LEAST(GREATEST(COALESCE(i.qty, 0) - COALESCE(u.qty, 0), 0), ln.q)), 0)"
+                        + " FROM lines ln LEFT JOIN issued i ON i.pid = ln.pid AND i.vk = ln.vk"
+                        + " LEFT JOIN used u ON u.pid = ln.pid AND u.vk = ln.vk")
+                .param("org", org()).param("loc", order.get("locationId")).param("self", order.get("pickOrderId"))
+                .param("st", order.get("sourceType")).param("ref", order.get("sourceRef"))
+                .param("sid", order.get("sourceId")).query(BigDecimal.class).single();
     }
 
     /** Quantity in open putaway tasks, optionally ignoring one task. */

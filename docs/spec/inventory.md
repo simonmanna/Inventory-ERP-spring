@@ -893,11 +893,30 @@ first."
   decisions, QC quarantine, stage QC scrap, PLM rework release, sales-return inspection: they move stock they hold in
   quarantine, never sellable stock reserved for an order); count and survey adjustments (inventory counts, bottle
   counts, fuel-tank dip reconciliation, crushing surveys: they record a measured physical state); credit notes and
-  sales returns (receipts); a sales order's own fulfilment (it is the holder); opening import; demo seeds. Stock-document
-  waste approval and stage intermediate moves between WIP stage locations are left as they are (not sellable-stock
-  issues in the owner list; see K1.md).
+  sales returns (receipts); a sales order's own fulfilment (it is the holder); opening import; demo seeds. Stage
+  intermediate moves between WIP stage locations are left as they are (not sellable-stock issues).
+- **Back-office waste and expiry write-offs accept and flag** (`StockMove.flagReservations()`): a physical loss that
+  already happened is never refused for reservations; it raises `reservation_overdrawn` ("Wrote off …").
 - **Integrity:** report-only check `reservations_overdrawn` (table above). The gating `reservations` check leaves the
   sales-order reservations beyond on hand + incoming to it, so an accepted, flagged sale keeps the gating report green.
+
+### K4: repair reservations and warehouse checks (2026-12-01, not in Nest; awaiting owner approval)
+
+Evidence: [K4](../audits/k-evidence/K4.md).
+
+- **X-11: a repair part's reservation is a stock reservation.** `StockReservationService.REPAIR_PART`
+  (`repair_part`, source id = the part) is written by `POST /repair/orders/{id}/parts` when the part names a product and
+  a location. New `StockReservationService.reserveFromStock`: refuses when all active reservations at the cell together
+  would exceed its on-hand quantity (400 `Insufficient unreserved stock for <product>: on hand <n>, already reserved
+  <r>, requested <q>.`, the processing-job wording) and 404 `Location not found` for an unknown location.
+- **The engine keeps other issues off repair reservations** like processing-job reservations (same exemptions:
+  reversals and POS): 400 `Insufficient unreserved stock for <product>: on hand <n>, reserved for repair orders <r>,
+  requested <q>.` (`, reserved for processing jobs <p>` is added when both hold the cell). The processing-only refusal
+  keeps its text. Transfers and receipts are not checked (as for processing).
+- The `reservations` gating check now judges `repair_part` sources: active while the part is `reserved` and its repair
+  order is not closed / cancelled.
+- **S11:** report-only checks `bin_drift` and `pick_orders_orphaned` (table above). Neither changes anything; the
+  existing reconcile and pick-order cancel routes are the remedies, run by a user.
 
 ### IIP enhancements (not in Nest)
 
@@ -1095,6 +1114,8 @@ Organisation-level checks are skipped under a location filter.
 | `period_shifted` | informational: movements whose journal falls in another fiscal period than the movement (org time zone) |
 | `pos_invoice_unposted` | IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue row (organisation level; skipped under `manual` timing) |
 | `reservations_overdrawn` | K1 (F5): active `sales_order_line` reservations at a cell above its on hand (incoming supply not counted). The gating `reservations` check no longer counts the sales-order part beyond on hand + incoming (K1 deviation): an accepted sale drain over reservations is a report, not a red report |
+| `bin_drift` | K4 (S11): per (location, product, variant) with bins, binned + staged > ledger quantity + issued awaiting ship (the warehouse overview's `mismatch`; `excessQty` = what `POST /warehouse/locations/{id}/reconcile` would trim). Report-only: an issue outside the pick orders (POS, stock-out without a pick) causes it by design |
+| `pick_orders_orphaned` | K4 (S11): open sourced pick order whose document is gone (`source_missing`), cancelled / rejected / reversed (`source_cancelled`), or done / delivered / closed / completed with nothing of its issue at the location left for this order (`source_fulfilled`); rows show `openPickQty` (still in bins) and `stagedQty`. Cleared by `POST /warehouse/pick-orders/{id}/cancel` |
 | `feature_risk` | P2 findings promoted by feature use (organisation level), see [feature-risk map](inventory-feature-risk-map.md) |
 
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in

@@ -1028,9 +1028,10 @@ public class StockService {
     }
 
     /**
-     * Stock reserved for a draft processing job (ADR-S060) cannot be taken by another movement. Only processing
-     * reservations count, so an organisation not using processing sees no change; reversals are never blocked and POS
-     * is out of scope. Runs under the StockItem row lock.
+     * Stock reserved for a draft processing job (ADR-S060) or, since K4 (X-11), for a repair part cannot be taken by
+     * another movement. Only those reservations count, so an organisation using neither sees no change; reversals are
+     * never blocked and POS is out of scope. A repair part's own issue consumes its reservation first. Runs under the
+     * StockItem row lock.
      */
     private void assertNotReservedForProcessing(StockMove dto, String org, String variantKey, BigDecimal qty,
             BigDecimal onHand, String productName) {
@@ -1038,13 +1039,24 @@ public class StockService {
         if (source.contains("reversal") || source.startsWith("pos")) {
             return;
         }
-        BigDecimal reserved = jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockReservation\" WHERE \"organizationId\" = ?"
-                        + " AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ? AND status = 'active' AND"
-                        + " \"sourceType\" = 'processing_job_input'")
-                .params(org, dto.productId, variantKey, dto.locationId).query(BigDecimal.class).single();
+        Map<String, Object> held = jdbc.sql("SELECT COALESCE(SUM(quantity) FILTER (WHERE \"sourceType\" ="
+                        + " 'processing_job_input'), 0) AS processing, COALESCE(SUM(quantity) FILTER (WHERE \"sourceType\" = '"
+                        + StockReservationService.REPAIR_PART + "'), 0) AS repair FROM \"StockReservation\""
+                        + " WHERE \"organizationId\" = ? AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ?"
+                        + " AND status = 'active' AND \"sourceType\" IN ('processing_job_input', '"
+                        + StockReservationService.REPAIR_PART + "')")
+                .params(org, dto.productId, variantKey, dto.locationId).query().singleRow();
+        BigDecimal reserved = dec(held, "processing");
         if (reserved.signum() > 0 && qty.compareTo(onHand.subtract(reserved)) > 0) {
             throw ApiException.badRequest("Insufficient unreserved stock for " + productName + ": on hand "
                     + JsNumbers.dec(onHand) + ", reserved for processing jobs " + JsNumbers.dec(reserved)
+                    + ", requested " + JsNumbers.dec(qty) + ".");
+        }
+        BigDecimal repair = dec(held, "repair");
+        if (repair.signum() > 0 && qty.compareTo(onHand.subtract(reserved).subtract(repair)) > 0) {
+            throw ApiException.badRequest("Insufficient unreserved stock for " + productName + ": on hand "
+                    + JsNumbers.dec(onHand) + ", reserved for repair orders " + JsNumbers.dec(repair)
+                    + (reserved.signum() > 0 ? ", reserved for processing jobs " + JsNumbers.dec(reserved) : "")
                     + ", requested " + JsNumbers.dec(qty) + ".");
         }
     }

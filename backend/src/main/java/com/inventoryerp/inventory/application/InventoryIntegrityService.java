@@ -91,12 +91,26 @@ public class InventoryIntegrityService {
      * incoming supply.
      */
     public static final String RESERVATIONS_OVERDRAWN = "reservations_overdrawn";
+    /**
+     * K4 (S11): per (location, product, variant) of a location that uses bins, binned + staged (picked, not shipped)
+     * ≤ the location's ledger quantity + what posted documents issued that still waits for its pick order (the bin
+     * sub-ledger's own invariant, {@code GET /warehouse/locations/{id}/overview} {@code mismatch}). Report-only: an
+     * issue that bypasses the pick orders (a POS sale, a stock-out without a pick) leaves the bins holding more by
+     * design until {@code POST /warehouse/locations/{id}/reconcile} trims them.
+     */
+    public static final String BIN_DRIFT = "bin_drift";
+    /**
+     * K4 (S11): an open pick order (draft to packed) whose source document is gone, cancelled / rejected / reversed,
+     * or fulfilled with nothing of its issue left for this order to ship. Report-only; cancel it with
+     * {@code POST /warehouse/pick-orders/{id}/cancel}, which cancels its pick tasks and puts picked stock back.
+     */
+    public static final String PICK_ORDERS_ORPHANED = "pick_orders_orphaned";
 
     /** Every report-only check, in report order. */
     public static final List<String> REPORT_ONLY_CHECKS = List.of(NEGATIVE_QUANTS, ISSUED_SERIAL_LOCATED, OVER_RETURNED,
             UNLINKED_RESTOCKS, GL_TIEOUT_BY_ACCOUNT, STOCK_POSTING_JOBS, TRANSIT_AGE, INVOICE_UNDELIVERED,
             DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT,
-            POS_INVOICE_UNPOSTED, RESERVATIONS_OVERDRAWN);
+            POS_INVOICE_UNPOSTED, RESERVATIONS_OVERDRAWN, BIN_DRIFT, PICK_ORDERS_ORPHANED);
 
     /**
      * Report-only checks that only inform: always ok (so the monitor never raises them), their rows show the scale of a
@@ -180,10 +194,11 @@ public class InventoryIntegrityService {
     private final List<IncomingSupplyProvider> incoming;
     private final StockPostingService stockPosting;
     private final InventoryFeatureUsageService featureUsage;
+    private final WarehouseStore warehouse;
 
     public InventoryIntegrityService(JdbcClient jdbc, InventoryValuationService valuation,
             SettingResolverService settings, LocationScope scope, List<IncomingSupplyProvider> incoming,
-            StockPostingService stockPosting, InventoryFeatureUsageService featureUsage) {
+            StockPostingService stockPosting, InventoryFeatureUsageService featureUsage, WarehouseStore warehouse) {
         this.jdbc = jdbc;
         this.valuation = valuation;
         this.settings = settings;
@@ -191,6 +206,7 @@ public class InventoryIntegrityService {
         this.incoming = incoming;
         this.stockPosting = stockPosting;
         this.featureUsage = featureUsage;
+        this.warehouse = warehouse;
     }
 
     private static String org() {
@@ -322,6 +338,8 @@ public class InventoryIntegrityService {
         checks.add(wipTieOut(loc));
         checks.add(posInvoiceUnposted(loc));
         checks.add(reservationsOverdrawn(loc));
+        checks.add(binDrift(loc));
+        checks.add(pickOrdersOrphaned(loc));
         return checks;
     }
 
@@ -765,7 +783,8 @@ public class InventoryIntegrityService {
      * open purchase orders and requests, production, transfers into the location); none whose source is missing,
      * closed or cancelled for the source types that can be resolved — {@code invoice} (cancelled / refunded),
      * {@code sales_order_line} (order done / cancelled / deleted), {@code production_order} (completed / cancelled),
-     * {@code processing_job_input} (job cancelled / deleted). Other source types (manual, free text) are not judged.
+     * {@code processing_job_input} (job cancelled / deleted), {@code repair_part} (K4 / X-11: part gone or no longer
+     * reserved, or its repair order closed / cancelled). Other source types (manual, free text) are not judged.
      */
     private IntegrityCheck reservations(String loc) {
         String locR = loc == null ? "" : " AND r.\"locationId\" = :loc";
@@ -795,7 +814,11 @@ public class InventoryIntegrityService {
                     OR (r."sourceType" = 'processing_job_input' AND NOT EXISTS (SELECT 1 FROM "ProcessingJobInput" pi
                             JOIN "ProcessingJob" pj ON pj.id = pi."jobId"
                             WHERE pi.id = r."sourceId" AND pj."organizationId" = :org
-                              AND pj."cancelledAt" IS NULL AND pj."deletedAt" IS NULL)))
+                              AND pj."cancelledAt" IS NULL AND pj."deletedAt" IS NULL))
+                    OR (r."sourceType" = 'repair_part' AND NOT EXISTS (SELECT 1 FROM "RepairPart" rp
+                            JOIN "RepairOrder" ro ON ro.id = rp."repairOrderId"
+                            WHERE rp.id = r."sourceId" AND rp."organizationId" = :org AND rp.status::text = 'reserved'
+                              AND ro.status::text NOT IN ('closed', 'cancelled'))))
                  ORDER BY p.name, r.id""".formatted(locR), p);
         String locS = loc == null ? "" : " AND s.\"locationId\" = :loc";
         List<Map<String, Object>> over = SqlRows.list(jdbc.sql("""
@@ -845,7 +868,7 @@ public class InventoryIntegrityService {
                 + " variant, location), sales-order reservations beyond it aside (report-only check"
                 + " reservations_overdrawn); none on a missing, closed or cancelled source", null,
                 merge(negative, new Found(overTotal, overRows), closed),
-                "Sources judged: invoice, sales_order_line, production_order, processing_job_input");
+                "Sources judged: invoice, sales_order_line, production_order, processing_job_input, repair_part");
     }
 
     private IntegrityCheck offlineQueue(String loc) {
@@ -866,6 +889,32 @@ public class InventoryIntegrityService {
     }
 
     // ------------------------------------------------------------------ report-only checks (IPR Phase 0)
+
+    /** K4 (S11): see {@link #BIN_DRIFT}. */
+    private IntegrityCheck binDrift(String loc) {
+        List<Map<String, Object>> rows = warehouse.binDrift(loc, QTY_TOLERANCE);
+        return check(BIN_DRIFT, "binned + staged ≤ ledger quantity + issued awaiting ship per (location, product,"
+                + " variant) of a location with bins", QTY_TOLERANCE, rendered(rows), "Report-only: an issue outside"
+                + " the pick orders leaves the bins holding more; POST /warehouse/locations/{id}/reconcile trims them");
+    }
+
+    /** K4 (S11): see {@link #PICK_ORDERS_ORPHANED}. */
+    private IntegrityCheck pickOrdersOrphaned(String loc) {
+        return check(PICK_ORDERS_ORPHANED, "an open sourced pick order has a live source document with stock left"
+                + " for it to ship", null, rendered(warehouse.orphanPickOrders(loc)), "Report-only: cancel the"
+                + " order (POST /warehouse/pick-orders/{id}/cancel) to release its pick tasks and staged stock");
+    }
+
+    /** Rows computed outside {@link #find}, rendered and capped like its rows. */
+    private static Found rendered(List<Map<String, Object>> all) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> r : all) {
+            if (rows.size() < ROW_LIMIT) {
+                rows.add(render(r));
+            }
+        }
+        return new Found(all.size(), rows);
+    }
 
     /** Organisation-level report-only check under a location filter: ok, skipped, with the reason. */
     private static IntegrityCheck orgLevelSkipped(String key, String invariant, BigDecimal tolerance) {
