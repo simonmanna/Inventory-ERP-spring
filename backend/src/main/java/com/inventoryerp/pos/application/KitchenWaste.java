@@ -183,9 +183,11 @@ public class KitchenWaste {
      */
     private void wasteLine(String organizationId, String orderNumber, String location, Line line, String reason,
             String approvedById) {
-        Map<String, Object> item = SqlRows.one(jdbc.sql("SELECT id, description, \"menuItemId\", \"productId\","
-                + " \"variantId\", \"comboId\", \"accompanimentOptionIds\" FROM \"OrderItem\" WHERE id = ?"
-                + " AND \"organizationId\" = ?")
+        // K-review 2 (K-3): with the order's bill, whose reservation is the waste's own (as the sale drain's holder).
+        Map<String, Object> item = SqlRows.one(jdbc.sql("SELECT i.id, i.description, i.\"menuItemId\", i.\"productId\","
+                + " i.\"variantId\", i.\"comboId\", i.\"accompanimentOptionIds\", o.\"invoiceId\" FROM \"OrderItem\" i"
+                + " LEFT JOIN \"Order\" o ON o.id = i.\"orderId\" AND o.\"organizationId\" = i.\"organizationId\""
+                + " WHERE i.id = ? AND i.\"organizationId\" = ?")
                 .params(line.orderItemId(), organizationId));
         if (item == null) {
             return;
@@ -205,6 +207,7 @@ public class KitchenWaste {
         if (moves.isEmpty()) {
             return;
         }
+        String bill = (String) item.get("invoiceId");
         String notes = item.get("description") + " ×" + JsFormat.str(line.quantity().doubleValue())
                 + " cancelled after kitchen: " + reason;
         // Post-parity (ADR-S072): one line's components post together (a recipe is all or nothing).
@@ -221,6 +224,7 @@ public class KitchenWaste {
                 mv.notes = notes;
                 mv.approvedById = approvedById;
                 mv.honourSalesReservations = true; // K1 (F5): a sale drain, accepted and flagged
+                mv.reservationHolderIds = bill == null ? null : List.of(bill); // K-3: the bill's own reservation
                 stock.issue(mv);
             }
         });

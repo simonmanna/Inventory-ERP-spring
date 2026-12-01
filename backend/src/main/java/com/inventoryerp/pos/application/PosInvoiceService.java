@@ -2435,7 +2435,6 @@ public class PosInvoiceService {
         }
     }
 
-    /** The snapshot's frozen factor of a unit-bearing component (null for its unit, or for older snapshots). */
     /**
      * K-review (R2): the holder ids of a sale drain, the bill's own {@code invoice} reservation (consumed once the
      * posting job is done), so the drain never flags its own reservation as overdrawn.
@@ -2444,6 +2443,7 @@ public class PosInvoiceService {
         return ctx.invoiceId() == null ? null : List.of(ctx.invoiceId());
     }
 
+    /** The snapshot's frozen factor of a unit-bearing component (null for its unit, or for older snapshots). */
     private static BigDecimal factorOf(Map<String, Object> component) {
         return component.get("uomId") == null || component.get("uomFactor") == null ? null
                 : Money.dec(component.get("uomFactor"));
@@ -2513,7 +2513,7 @@ public class PosInvoiceService {
             mv.sourceLineId = orderItemId; // R4: the order line it was issued for
             mv.notes = name + " → " + ref;
             mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
-                mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
+            mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
             dated(mv, ctx);
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {
@@ -2621,7 +2621,7 @@ public class PosInvoiceService {
             mv.sourceId = componentKey;
             mv.sourceLineId = (String) item.get("id"); // R4: the order line it was issued for
             mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
-                mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
+            mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
             dated(mv, ctx);
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {

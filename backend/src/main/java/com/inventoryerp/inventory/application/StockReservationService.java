@@ -131,25 +131,59 @@ public class StockReservationService {
 
     /**
      * K4 (X-11): {@link #reserve} for a document that may only hold stock the cell has: after the reservation (under
-     * the cell lock it takes), every active reservation at the cell together must stay within its on-hand quantity,
-     * else the reservation is refused with the processing-job wording. The location must exist (404
-     * {@code Location not found}) and be in the caller's branch scope (K-review R3: 403
-     * {@code This location is outside your data access}).
+     * the cell lock it takes), every checked reservation at the cell together must stay within its on-hand quantity,
+     * else the reservation is refused with the processing-job wording. K-review 2 (K-1): checked = sales orders,
+     * processing jobs, repair parts and manual reservations ({@link StockService#HARD_RESERVATION_TYPES}); unchecked
+     * ones (production orders, POS bills) do not count, as they never refuse a move either. The location must exist
+     * (404 {@code Location not found}) and be in the caller's branch scope (K-review R3: 403
+     * {@code This location is outside your data access}); a variant must be the product's (K-review 2 N-3: 404
+     * {@code Variant not found}), and a product with variants needs one unless the location holds stock without one
+     * ({@code Choose a variant for <product>}, the stock engine's rule).
      */
     @Transactional
     public Map<String, Object> reserveFromStock(Reserve dto) {
         lookups.requireLocation(dto.locationId());
         scope.assertAllowed(dto.locationId()); // K-review (R3): the caller's branch scope, as reserveForUser
-        // reserve() takes the cell locks (L4 advisory, L5 StockItem) before its row (L6); the measure below runs under
-        // them in this transaction, so a concurrent reserve or issue of the cell waits until commit.
+        return reserveWithinFree(dto);
+    }
+
+    /** The variant rule of the stock engine for existing stock, checked at reserve time (K-review 2, N-3). */
+    private void requireVariant(Reserve dto) {
+        String org = TenantContext.organizationId();
+        if (dto.variantId() != null) {
+            boolean known = jdbc.sql("SELECT count(*) FROM \"ProductVariant\" WHERE id = ? AND \"productId\" = ? AND"
+                    + " \"organizationId\" = ?").params(dto.variantId(), dto.productId(), org).query(Long.class)
+                    .single() > 0;
+            if (!known) {
+                throw ApiException.notFound("Variant not found");
+            }
+            return;
+        }
+        Map<String, Object> product = lookups.product(dto.productId());
+        if (product == null || !Boolean.TRUE.equals(product.get("hasVariants"))) {
+            return;
+        }
+        if (lookups.stockItem(dto.productId(), null, dto.locationId()) == null) {
+            throw ApiException.badRequest("Choose a variant for " + product.get("name"));
+        }
+    }
+
+    /**
+     * {@link #reserve}, then refused when the checked reservations at the cell exceed its on-hand quantity (measured
+     * under the cell locks reserve() took: L4 advisory, L5 StockItem, then the L6 row), so a concurrent reserve or
+     * issue of the cell waits until commit.
+     */
+    private Map<String, Object> reserveWithinFree(Reserve dto) {
+        requireVariant(dto);
         Map<String, Object> row = reserve(dto);
+        String org = TenantContext.organizationId();
+        String variantKey = dto.variantId() == null ? "" : dto.variantId();
         BigDecimal onHand = jdbc.sql("SELECT COALESCE(sum(quantity), 0) FROM \"StockItem\" WHERE \"organizationId\" = ?"
                         + " AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ?")
-                .params(TenantContext.organizationId(), dto.productId(), dto.variantId() == null ? "" : dto.variantId(),
-                        dto.locationId())
+                .params(org, dto.productId(), variantKey, dto.locationId())
                 .query(BigDecimal.class).single();
-        BigDecimal reserved = reservedQty(dto.productId(), dto.locationId(), dto.variantId());
-        if (reserved.compareTo(onHand) > 0) {
+        BigDecimal reserved = StockService.held(jdbc, org, dto.productId(), variantKey, dto.locationId(), null).hard();
+        if (StockService.HARD_RESERVATION_TYPES.contains(dto.sourceType()) && reserved.compareTo(onHand) > 0) {
             Map<String, Object> product = lookups.product(dto.productId());
             Object name = product == null ? dto.productId() : product.get("name");
             throw ApiException.badRequest("Insufficient unreserved stock for " + name + ": on hand "
@@ -190,7 +224,9 @@ public class StockReservationService {
     /**
      * {@code POST /inventory/reservations}: {@link #reserve} after checking that the product and location exist and
      * that the location is in the caller's scope. A source line's row is keyed by its cell, so the only row a re-reserve
-     * can overwrite is one at a location the caller may use.
+     * can overwrite is one at a location the caller may use. K-review 2 (K-1, not in Nest): a manual reservation refuses
+     * other documents' moves, so it is measured like a repair part's ({@link #reserveFromStock}): refused beyond the
+     * cell's free stock ({@code Insufficient unreserved stock for ...}).
      */
     @Transactional
     public Map<String, Object> reserveForUser(Reserve dto) {
@@ -200,7 +236,7 @@ public class StockReservationService {
         }
         lookups.requireLocation(dto.locationId());
         scope.assertAllowed(dto.locationId());
-        return reserve(dto);
+        return reserveWithinFree(dto);
     }
 
     /**

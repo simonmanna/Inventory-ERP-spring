@@ -236,8 +236,8 @@ class NegativeStockPolicyIT extends InventoryAuditSupport {
     }
 
     @Test
-    @DisplayName("(c) a transfer dispatch ignores sales reservations (on-hand is its limit, not ATP); the integrity"
-            + " report flags the over-reservation")
+    @DisplayName("(c) a transfer dispatch leaves checked reservations alone (K-review: a manual one refuses it); on-hand"
+            + " stays its hard limit")
     void dispatchOverReservations() {
         String p = product("RES");
         receive(p, 5, 4);
@@ -245,20 +245,19 @@ class NegativeStockPolicyIT extends InventoryAuditSupport {
         okA(201, "POST", "/inventory/reservations", Map.of("productId", p, "locationId", main, "quantity", 4,
                 "sourceType", "manual", "sourceId", so));
         String id = transitTransfer(p, 3);
+        // K-review (R1) / second review (K-1): a manual reservation is checked against stock when made, so it refuses a
+        // dispatch that would eat into it (before, the dispatch went through and left the cell over-reserved).
+        Res over = api("POST", "/inventory/transfers/" + id + "/dispatch", null);
+        assertThat(over.status()).as(over.raw().body()).isEqualTo(400);
+        assertThat(over.body().get("message").asString()).isEqualTo("Insufficient unreserved stock for RES: on hand 5,"
+                + " reserved for other documents 4, requested 3.");
+        assertThat(onHand(p, main)).isEqualByComparingTo("5");
+        assertThat(reserved(p)).isEqualByComparingTo("4");
+        assertIntegrityGreen("refused dispatch");
+        okA(201, "POST", "/inventory/reservations/release", Map.of("sourceType", "manual", "sourceId", so));
         JsonNode dispatched = okA(200, "POST", "/inventory/transfers/" + id + "/dispatch", null);
         assertThat(dispatched.get("status").asString()).isEqualTo("in_transit");
         assertThat(onHand(p, main)).isEqualByComparingTo("2");
-        assertThat(reserved(p)).isEqualByComparingTo("4"); // over-reserved by 2: visible, not prevented
-        JsonNode r = assertIntegrityFailing("after an over-reserved dispatch", "reservations");
-        JsonNode row = null;
-        for (JsonNode c : r.get("checks")) {
-            if ("reservations".equals(c.get("key").asString())) {
-                row = c.get("rows").get(0);
-            }
-        }
-        assertThat(row.get("kind").asString()).isEqualTo("over_reserved");
-        assertThat(row.get("productId").asString()).isEqualTo(p);
-        assertThat(num(row.get("excess"))).isEqualByComparingTo("2");
 
         // on-hand is still a hard limit: a dispatch beyond it is refused even when negative stock is allowed
         String beyond = transitTransfer(p, 3);
@@ -266,8 +265,7 @@ class NegativeStockPolicyIT extends InventoryAuditSupport {
         assertThat(refused.status()).isEqualTo(400);
         assertThat(refused.body().get("message").asString()).startsWith("Insufficient stock at source");
         assertThat(onHand(p, main)).isEqualByComparingTo("2");
-        okA(201, "POST", "/inventory/reservations/release", Map.of("sourceType", "manual", "sourceId", so));
-        assertIntegrityGreen("reservation released");
+        assertIntegrityGreen("after the dispatch");
     }
 
     @Test

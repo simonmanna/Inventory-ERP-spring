@@ -320,6 +320,16 @@ public class StageExecutionService implements StageCheckpointResults {
     /** Manual issue into a stage: stage materials and / or the previous stage's intermediate (never below zero). */
     @Transactional
     public Map<String, Object> issue(String stageId, StageIssue dto) {
+        return issue(stageId, dto, List.of());
+    }
+
+    /**
+     * {@link #issue(String, StageIssue)} for a caller that holds reservations of its own at the stage's cells
+     * ({@code holderIds}, matched on the reservation's {@code sourceId}), beside the order's: a processing job's input
+     * reservations (K-review 2, K-5), consumed by the job after the issue, so the cell locks come first.
+     */
+    @Transactional
+    public Map<String, Object> issue(String stageId, StageIssue dto, List<String> holderIds) {
         Ctx c = open(stageId);
         Instant date = date(dto.date());
         Map<String, Object> post = newPosting(c, "issue", date, dto.notes());
@@ -330,7 +340,7 @@ public class StageExecutionService implements StageCheckpointResults {
                 Map<String, Object> m = materials.stream().filter(x -> l.materialId().equals(x.get("id"))).findFirst()
                         .orElseThrow(() -> ApiException.badRequest("Material line " + l.materialId()
                                 + " does not belong to stage " + c.stage.get("sequence") + "."));
-                issueMaterial(c, pid, m, l.quantity(), l.batchNumber(), date, true);
+                issueMaterial(c, pid, m, l.quantity(), l.batchNumber(), date, true, holderIds);
             } else if (l.productId() != null && c.prev != null && l.productId().equals(c.prev.get("outputProductId"))) {
                 issueIntermediate(c, pid, l.quantity(), date);
             } else {
@@ -417,7 +427,7 @@ public class StageExecutionService implements StageCheckpointResults {
                 BigDecimal remaining = dec(m, "qtyPlanned").subtract(dec(m, "qtyConsumed"));
                 BigDecimal qty = completes ? remaining : scale(dec(m, "qtyPlanned").multiply(ratio)).min(remaining);
                 if (qty.signum() > 0) {
-                    direct = direct.add(issueMaterial(c, pid, m, qty, null, date, false));
+                    direct = direct.add(issueMaterial(c, pid, m, qty, null, date, false, List.of()));
                 }
             }
             if (c.prev != null && c.prev.get("outputProductId") != null) {
@@ -1290,16 +1300,18 @@ public class StageExecutionService implements StageCheckpointResults {
     }
 
     private BigDecimal issueMaterial(Ctx c, String pid, Map<String, Object> m, BigDecimal qty, String batchNumber,
-            Instant date, boolean strict) {
+            Instant date, boolean strict, List<String> extraHolders) {
         String code = str(c.order, "orderCode");
+        List<String> holders = new ArrayList<>(extraHolders);
+        holders.add(str(c.order, "id"));
         StockMove move = StockMove.of(str(m, "productId"), str(c.order, "locationId"), qty).variant(str(m, "variantId"))
                 .uom(str(m, "uomId")).moveType("production_consume")
                 .strategy(m.get("distStrategy") != null ? str(m, "distStrategy") : "FEFO")
                 .batch(batchNumber != null ? batchNumber : str(m, "batchNumber")).date(date).source(SOURCE, pid)
                 .notes(code).skipGl().requireAvailable(strict || production.materialsMustBeOnHand()) // ACR-19
                 // K1 (F5) / K-review (R1): stage materials leave other documents' reservations alone; the order's own
-                // (production_order, sourceId = the order) is its holder.
-                .honourReservations(List.of(str(c.order, "id")));
+                // (production_order, sourceId = the order) is its holder, with the caller's (a processing job's inputs).
+                .honourReservations(holders);
         Issued res = stock.issue(move);
         stockPosting.postProductionConsume(str(m, "productId"), res.totalValue(), date, SOURCE, pid,
                 "Stage material · " + code);

@@ -22,7 +22,7 @@ import { tx } from '@/lib/i18n/tx';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
 import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchable-select';
 import { useProductSearch } from '@/features/products/product-search';
-import { VariantSelect } from '@/features/products/variant-select';
+import { NO_VARIANT, VariantSelect } from '@/features/products/variant-select';
 import { useProductVariantOptions } from '@/features/products/variants-api';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
 
@@ -236,7 +236,8 @@ function OrderTabs({ order, exec, running }: { order: any; exec: (l: string, fn:
         id: order.id,
         dto: {
           productId: partForm.productId,
-          variantId: partForm.variantId || undefined,
+          // K-review 2 (N-3): "No variant" reserves the stock held without one (the server checks it exists).
+          variantId: partForm.variantId && partForm.variantId !== NO_VARIANT ? partForm.variantId : undefined,
           // K4 (X-11): with a location the reservation holds the stock until the part is issued or removed.
           locationId: partForm.locationId || undefined,
           quantity: Number(partForm.quantity) || 1,
@@ -595,7 +596,7 @@ function OrderTabs({ order, exec, running }: { order: any; exec: (l: string, fn:
                 footer={products.footer} selectedLabel={products.labelOf(partForm.productId)}
                 contentClassName={PRODUCT_PICKER_PANEL} />
               <VariantSelect productId={partForm.productId || null} value={partForm.variantId || null}
-                onChange={(v) => setPart('variantId', v ?? '')} />
+                onChange={(v) => setPart('variantId', v ?? '')} allowNoVariant />
             </div>
             <SearchableSelect className="sm:col-span-2" value={partForm.locationId} onValueChange={(v) => setPart('locationId', v)}
               placeholder={tx('Reserve from location')} searchPlaceholder={tx('Search locations…')}

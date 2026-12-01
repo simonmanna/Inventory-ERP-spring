@@ -87,11 +87,12 @@ public class InventoryIntegrityService {
     /**
      * K1 (F5): active sales-order reservations ({@code sales_order_line}) at a cell above its on-hand quantity — an
      * accepted sale drain (POS, offline replay, kitchen waste) or a shortfall left the orders short. K-review (R2):
-     * repair-part and processing-job reservations count too (they are only ever made from stock on hand;
-     * production-order, POS-bill and manual reservations may run ahead of stock by design and stay with
-     * {@link #RESERVATIONS}). Unlike
-     * {@link #RESERVATIONS} (every source, on hand + incoming supply, gating; it leaves this overdraw here) it ignores
-     * incoming supply.
+     * repair-part and processing-job reservations count too; K-review 2 (N-1): manual ones too — every checked type
+     * ({@code StockService.HARD_RESERVATION_TYPES}), as they are only ever made from free stock. Production-order and
+     * POS-bill reservations are never checked against stock and may run ahead of it by design (a confirmed production
+     * order waiting for its materials, a bill waiting for its drain): not judged here nor in {@link #RESERVATIONS};
+     * a move that eats into them raises a {@code reservation_overdrawn} exception. Unlike {@link #RESERVATIONS}
+     * (on hand + incoming supply, gating; it leaves this overdraw here) it ignores incoming supply.
      */
     public static final String RESERVATIONS_OVERDRAWN = "reservations_overdrawn";
     /**
@@ -830,12 +831,19 @@ public class InventoryIntegrityService {
                                   SUM(r.quantity) AS reserved,
                                   COALESCE(SUM(r.quantity) FILTER (WHERE r."sourceType" = 'sales_order_line'), 0)
                                       AS "salesReserved"
-                             FROM "StockReservation" r WHERE r."organizationId" = :org AND r.status = 'active'%s
+                             FROM "StockReservation" r WHERE r."organizationId" = :org AND r.status = 'active'
+                              AND r."sourceType" IN (:hard)%s
                             GROUP BY 1, 2, 3),
                      f AS (SELECT e."productId" AS pid, COALESCE(e.payload->>'variantId', '') AS vk,
                                   e."locationId" AS lid, SUM(e.quantity) AS qty
                              FROM "InventoryException" e WHERE e."organizationId" = :org AND e.status = 'open'
                               AND e.kind = 'reservation_overdrawn'%s
+                              AND EXISTS (SELECT 1 FROM "StockReservation" x
+                                           WHERE x."organizationId" = :org AND x.status = 'active'
+                                             AND x."sourceType" IN (:hard)
+                                             AND x.id IN (SELECT jsonb_array_elements_text(
+                                                 CASE WHEN jsonb_typeof(e.payload->'reservationIds') = 'array'
+                                                      THEN e.payload->'reservationIds' ELSE '[]'::jsonb END)))
                             GROUP BY 1, 2, 3),
                      s AS (SELECT s."productId" AS pid, s."variantKey" AS vk, s."locationId" AS lid,
                                   SUM(s.quantity) AS qty
@@ -847,7 +855,7 @@ public class InventoryIntegrityService {
                   LEFT JOIN f ON f.pid = r.pid AND f.vk = r.vk AND f.lid = r.lid
                   LEFT JOIN "Product" p ON p.id = r.pid LEFT JOIN "InventoryLocation" l ON l.id = r.lid
                  WHERE r.reserved > COALESCE(s.qty, 0)
-                 ORDER BY p.name, r.pid, r.lid, r.vk""".formatted(locR, locE, locS)).params(p));
+                 ORDER BY p.name, r.pid, r.lid, r.vk""".formatted(locR, locE, locS)).params(hardParams(p)));
         long overTotal = 0;
         List<Map<String, Object>> overRows = new ArrayList<>();
         for (Map<String, Object> c : over) {
@@ -863,7 +871,8 @@ public class InventoryIntegrityService {
             // K1 (F5): sales-order reservations beyond what the cell can supply are an accepted sale drain's (POS,
             // offline, kitchen waste) overdraw: report-only (RESERVATIONS_OVERDRAWN), not a gating finding here.
             // K-review (R2): so is any other reservation an accepted drain ate into, as far as its open
-            // reservation_overdrawn exceptions at the cell say (the engine flags every reservation type).
+            // reservation_overdrawn exceptions at the cell say (the engine flags every reservation type). K-review 2
+            // (K-2): only exceptions whose eaten-into checked reservations are still active count.
             BigDecimal salesOverdrawn = SqlRows.dec(c, "salesReserved").subtract(available).max(BigDecimal.ZERO);
             BigDecimal accepted = salesOverdrawn.max(SqlRows.dec(c, "flaggedOverdrawn"));
             if (SqlRows.dec(c, "reserved").subtract(accepted).compareTo(available) <= 0) {
@@ -877,11 +886,18 @@ public class InventoryIntegrityService {
                 overRows.add(render(row));
             }
         }
-        return check(RESERVATIONS, "active reservations: none negative; reserved ≤ on-hand + incoming per (product,"
-                + " variant, location), sales-order reservations beyond it and flagged accepted overdraws aside"
+        return check(RESERVATIONS, "active reservations: none negative; checked (sales-order, processing-job,"
+                + " repair-part, manual) reserved ≤ on-hand + incoming per (product, variant, location), sales-order"
+                + " reservations beyond it and flagged accepted overdraws of still-active reservations aside"
                 + " (report-only check reservations_overdrawn); none on a missing, closed or cancelled source", null,
                 merge(negative, new Found(overTotal, overRows), closed),
                 "Sources judged: invoice, sales_order_line, production_order, processing_job_input, repair_part");
+    }
+
+    /** K-review 2 (K-1): the checked reservation types as the {@code :hard} list parameter. */
+    private static Map<String, Object> hardParams(Map<String, Object> p) {
+        p.put("hard", StockService.HARD_RESERVATION_TYPES);
+        return p;
     }
 
     private IntegrityCheck offlineQueue(String loc) {
@@ -1214,7 +1230,7 @@ public class InventoryIntegrityService {
                 WITH r AS (SELECT r."productId" AS pid, r."variantKey" AS vk, r."locationId" AS lid,
                                   SUM(r.quantity) AS reserved
                              FROM "StockReservation" r WHERE r."organizationId" = :org AND r.status = 'active'
-                              AND r."sourceType" IN ('sales_order_line', 'repair_part', 'processing_job_input')%s
+                              AND r."sourceType" IN (:hard)%s
                             GROUP BY 1, 2, 3),
                      s AS (SELECT s."productId" AS pid, s."variantKey" AS vk, s."locationId" AS lid,
                                   SUM(s.quantity) AS qty
@@ -1225,9 +1241,9 @@ public class InventoryIntegrityService {
                   FROM r LEFT JOIN s ON s.pid = r.pid AND s.vk = r.vk AND s.lid = r.lid
                   LEFT JOIN "Product" p ON p.id = r.pid LEFT JOIN "InventoryLocation" l ON l.id = r.lid
                  WHERE r.reserved > COALESCE(s.qty, 0) + :tol
-                 ORDER BY p.name, r.pid, r.lid, r.vk""".formatted(locR, locS), params(loc, QTY_TOLERANCE));
-        return check(RESERVATIONS_OVERDRAWN, "active sales-order, repair-part and processing-job reservations ≤ on"
-                + " hand per (product, variant, location)", QTY_TOLERANCE, f, "Report-only: a sale accepted over reserved stock (POS, offline,"
+                 ORDER BY p.name, r.pid, r.lid, r.vk""".formatted(locR, locS), hardParams(params(loc, QTY_TOLERANCE)));
+        return check(RESERVATIONS_OVERDRAWN, "active sales-order, repair-part, processing-job and manual reservations"
+                + " ≤ on hand per (product, variant, location)", QTY_TOLERANCE, f, "Report-only: a sale accepted over reserved stock (POS, offline,"
                 + " kitchen waste) shows here until the documents are re-planned or stock arrives");
     }
 
