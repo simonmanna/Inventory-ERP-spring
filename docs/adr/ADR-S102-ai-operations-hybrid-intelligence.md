@@ -65,7 +65,7 @@ POS↔camera correlation layer.
 | AI-1 | Projection of reprints, splits, transfers, tips, staff sessions, discounts; new cashier rules; risk profile; rule performance | built |
 | AI-2 | Acknowledge, SLA, loss/recovery, `lp:assign`/`lp:close`, notifications through alerts, LP SSE, workflow UI, Android inbox | built |
 | AI-3 | Model registry, HTTP Range evidence (LPE2), ONVIF/NVR adapters, validated activities | built against simulated devices; pilot site + validated activities deferred |
-| AI-4 | Correlation model and service (shadow first), POS-to-Service Compliance | planned |
+| AI-4 | Correlation model and service (shadow first), POS-to-Service Compliance | built (shadow mode; engine switch-over awaits owner approval) |
 | AI-5 | Service times, queues, staffing, briefing | planned |
 | AI-6 | Read-only assistant | deferred |
 

@@ -1975,6 +1975,10 @@ channels per event. The actor is never told.
   events, LPE2 chunked evidence encryption + HTTP Range (206/416), edge allow-list, ONVIF discovery, NVR adapters,
   encrypted NVR credentials + CLI, local alert page. Tests: `LpEvidenceCipherTest`, `LpEvidenceStillsIT`,
   `LpVisionModelIT`, `LpVisionIT`, `LpVisionOpsIT`, edge pytest (214).
+- [x] AI-4 correlation (shadow mode): `correlationId` / `causationId` on the envelope, `LpCorrelation` /
+  `LpCorrelationItem` (V814), correlator over the cashier-vision input, run / list / compare / compliance routes,
+  nightly job, POS-to-Service compliance with coverage (withheld below 0.80), web card. Engines unchanged. Tests:
+  `LpVisionEngineTest.correlationShadow`, `LpCorrelationIT`, `LpReconIT`, `LpLedgerIT`, `LpEventValidatorTest`.
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 
