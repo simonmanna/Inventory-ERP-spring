@@ -63,10 +63,10 @@ public class AlertRuleService {
     private static Rule effective(Definition def, Map<String, Object> row) {
         if (row == null) {
             return new Rule(true, def.defaultThreshold(), def.defaultRepeat(), def.defaultChannels(),
-                    AlertTypes.DEFAULT_RECIPIENT_PERMISSION, List.of());
+                    AlertTypes.defaultRecipientPermission(def.type()), List.of());
         }
         BigDecimal threshold = row.get("threshold") == null ? def.defaultThreshold() : SqlRows.dec(row, "threshold");
-        String permission = row.get("recipientPermission") == null ? AlertTypes.DEFAULT_RECIPIENT_PERMISSION
+        String permission = row.get("recipientPermission") == null ? AlertTypes.defaultRecipientPermission(def.type())
                 : (String) row.get("recipientPermission");
         return new Rule(Boolean.TRUE.equals(row.get("enabled")), threshold, (String) row.get("repeatEvery"),
                 texts(row.get("channels")), permission, texts(row.get("recipientUserIds")));

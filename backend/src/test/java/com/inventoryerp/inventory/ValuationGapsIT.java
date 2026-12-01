@@ -336,4 +336,88 @@ class ValuationGapsIT extends ApiTestSupport {
         // 3 × 0.333333 = 0.999999: two decimals would book 1.00 while the quant moved 0.999999.
         assertThat(new BigDecimal(posted.get("totalAmount").asString())).isEqualByComparingTo("0.999999");
     }
+
+    @Test
+    @DisplayName("IIP GL-9: a revaluation is not future-dated, not beyond the back-date limit, and not dated before a"
+            + " movement of its pool")
+    void revaluationDateLimits() {
+        String p = product("Dated", "AVCO");
+        receive(p, 10, 10);
+        for (String date : List.of(LocalDate.now(ZoneOffset.UTC).plusDays(2).toString(),
+                LocalDate.now(ZoneOffset.UTC).minusDays(30).toString())) {
+            Res r = call("POST", "/inventory/revaluations", Map.of("kind", "revaluation", "date", date, "lines",
+                    List.of(line(p, "unitCostAfter", 12))), token);
+            assertThat(r.status()).as(date + " → " + r.raw().body()).isEqualTo(400);
+        }
+        Res future = call("POST", "/inventory/revaluations", Map.of("kind", "revaluation", "date",
+                LocalDate.now(ZoneOffset.UTC).plusDays(2).toString(), "lines", List.of(line(p, "unitCostAfter", 12))),
+                token);
+        assertThat(future.body().get("message").asString()).isEqualTo("Revaluation date cannot be in the future");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kind", "revaluation");
+        body.put("date", LocalDate.now(ZoneOffset.UTC).minusDays(2).toString());
+        body.put("lines", List.of(line(p, "unitCostAfter", 12)));
+        String id = ok(201, "POST", "/inventory/revaluations", body).get("id").asString();
+        Res moved = keyed("POST", "/inventory/revaluations/" + id + "/post", null, token);
+        assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
+        assertThat(moved.body().get("message").asString()).startsWith("Stock of Dated moved after the revaluation"
+                + " date");
+        assertThat(avg(p)).isEqualByComparingTo("10");
+    }
+
+    @Test
+    @DisplayName("IIP R1 P3-8: 'moved after the revaluation date' cuts the day in the business time zone, not UTC")
+    void revaluationDateUsesBusinessDay() {
+        String p = product("ZoneDated", "AVCO");
+        LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(2);
+        // the first receipt the day before; the second at 12:00 UTC on the revaluation day = the next day at UTC+14
+        for (Object[] r : List.of(new Object[] {10, day.minusDays(1)}, new Object[] {5, day})) {
+            ok(200, "POST", "/procurement/goods-receipts/adhoc", Map.of("partnerId", TestSuppliers.supplier(jdbc, org),
+                    "warehouseId", location, "receivedAt", ((LocalDate) r[1]).atTime(12, 0).toInstant(ZoneOffset.UTC)
+                            .toString(), "lines", List.of(Map.of("productId", p, "description", "Goods", "quantity",
+                                    r[0], "unitCost", 10))));
+        }
+        assertThat(jdbc.sql("SELECT max(\"effectiveAt\") FROM \"InventoryLedger\" WHERE \"productId\" = ?").param(p)
+                .query(java.sql.Timestamp.class).single().toInstant()).isEqualTo(day.atTime(12, 0)
+                        .toInstant(ZoneOffset.UTC));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kind", "revaluation");
+        body.put("date", day.toString());
+        body.put("lines", List.of(line(p, "unitCostAfter", 12)));
+        String id = ok(201, "POST", "/inventory/revaluations", body).get("id").asString();
+        new com.inventoryerp.kernel.common.BusinessZone("Pacific/Kiritimati");
+        try {
+            Res moved = keyed("POST", "/inventory/revaluations/" + id + "/post", null, token);
+            assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
+            assertThat(moved.body().get("message").asString()).startsWith("Stock of ZoneDated moved after the"
+                    + " revaluation date");
+        } finally {
+            new com.inventoryerp.kernel.common.BusinessZone("UTC");
+        }
+        assertThat(avg(p)).isEqualByComparingTo("10");
+    }
+
+    @Test
+    @DisplayName("IIP C-6: reversing a FIFO revaluation restores each lot's own unit cost (not the flattened average)")
+    void fifoRevaluationReverseRestoresLots() {
+        String p = product("Layers", "FIFO");
+        jdbc.sql("UPDATE \"Product\" SET \"batchTracking\" = true WHERE id = ?").param(p).update();
+        for (Object[] r : List.of(new Object[] {"LA", 10}, new Object[] {"LB", new BigDecimal("20.123457")})) {
+            ok(200, "POST", "/procurement/goods-receipts/adhoc", Map.of("partnerId", TestSuppliers.supplier(jdbc, org),
+                    "warehouseId", location, "receivedAt", Instant.now().toString(), "lines", List.of(Map.of(
+                            "productId", p, "description", "Goods", "quantity", 10, "unitCost", r[1], "batchNumber",
+                            r[0]))));
+        }
+        String id = revaluation("revaluation", List.of(line(p, "unitCostAfter", 15)));
+        keyedOk("POST", "/inventory/revaluations/" + id + "/post", null);
+        assertThat(layerCosts(p)).containsExactly("15", "15");
+        keyedOk("POST", "/inventory/revaluations/" + id + "/reverse", null);
+        assertThat(layerCosts(p)).containsExactly("10", "20.123457");
+    }
+
+    List<String> layerCosts(String productId) {
+        return jdbc.sql("SELECT \"unitCost\" FROM \"InventoryBatch\" WHERE \"productId\" = ? AND \"locationId\" = ? AND"
+                + " \"isActive\" = true AND quantity > 0 ORDER BY \"unitCost\"").params(productId, location)
+                .query(BigDecimal.class).list().stream().map(c -> c.stripTrailingZeros().toPlainString()).toList();
+    }
 }

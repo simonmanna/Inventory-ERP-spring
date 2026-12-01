@@ -314,14 +314,16 @@ public class InventoryController {
 
     @GetMapping("/stats")
     @RequirePermissions(Permissions.INVENTORY__READ)
-    public Map<String, Object> stats() {
-        return queries.getStockStats();
+    public Map<String, Object> stats(@RequestParam(required = false) String stockOnly) {
+        // IIP D6 (post-parity, opt-in): ?stockOnly=true counts the Stock Levels universe.
+        return queries.getStockStats("true".equals(stockOnly));
     }
 
     @GetMapping("/product-stock-levels")
     @RequirePermissions(Permissions.INVENTORY__READ)
     public PageResult<Map<String, Object>> productStockLevels(@RequestParam Map<String, String> query) {
-        QueryParams.page(query, "locationId", "lowStock", "outOfStock");
+        // IIP D6 (post-parity, opt-in): stockOnly=true lists stock-tracked goods only.
+        QueryParams.page(query, "locationId", "lowStock", "outOfStock", "stockOnly");
         return queries.listProductStockLevels(query);
     }
 
@@ -454,6 +456,14 @@ public class InventoryController {
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> approveStockOut(@PathVariable String id) {
         return stockDocs.approveStockOut(id);
+    }
+
+    /** IIP S8 (not in Nest): discard a pending stock-out, as the waste and adjustment cancel routes do. */
+    @PostMapping("/stock-outs/{id}/cancel")
+    @Idempotent
+    @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
+    public Map<String, Object> cancelStockOut(@PathVariable String id) {
+        return stockDocs.cancelStockOut(id);
     }
 
     // ---- Waste

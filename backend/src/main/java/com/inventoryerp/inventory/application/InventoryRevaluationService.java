@@ -99,6 +99,14 @@ public class InventoryRevaluationService {
         this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
+    private StockService stock;
+
+    /** IIP GL-9: the back-date limit of stock documents (setter: keeps the constructor as it is). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setStock(StockService stock) {
+        this.stock = stock;
+    }
+
     private static String org() {
         return TenantContext.organizationId();
     }
@@ -145,6 +153,7 @@ public class InventoryRevaluationService {
             throw ApiException.badRequest("kind must be one of the following values: revaluation, nrv");
         }
         LocalDate date = day(in.date());
+        assertDate(date);
         if (in.lines() == null || in.lines().isEmpty()) {
             throw ApiException.badRequest("Add at least one line");
         }
@@ -216,7 +225,9 @@ public class InventoryRevaluationService {
         }
         boolean nrv = "nrv".equals(d.get("kind"));
         String sourceType = nrv ? "inventory_nrv" : "inventory_revaluation";
-        Instant date = ((LocalDate) toDate(d.get("revaluationDate"))).atStartOfDay(ZoneOffset.UTC).toInstant();
+        LocalDate day = (LocalDate) toDate(d.get("revaluationDate"));
+        assertDate(day);
+        Instant date = day.atStartOfDay(ZoneOffset.UTC).toInstant();
         List<Map<String, Object>> docLines = inPoolOrder(SqlRows.list(jdbc.sql("SELECT * FROM"
                 + " \"InventoryRevaluationLine\" WHERE \"revaluationId\" = ?").param(id)));
         // h-02 F3: a draft saved before one-line-per-pool was enforced is refused here too.
@@ -255,10 +266,14 @@ public class InventoryRevaluationService {
                 assertRevaluable(product, (String) product.get("method"));
             }
             lockQuant(productId, variantId, locationId);
+            // IIP GL-9 (document choice): the document values the quantity on hand at posting, and its journal is
+            // dated on the revaluation date; the two agree only while the pool has not moved after that day.
+            assertNotMovedSince(product, productId, variantId, locationId, day);
             Carrying carrying = carrying(product, productId, variantId, locationId);
             BigDecimal qty = carrying.qty();
             BigDecimal before = carrying.unit();
             BigDecimal amount;
+            String costsBefore = null;
             BigDecimal allowanceBefore = BigDecimal.ZERO;
             String text = (nrv ? "NRV review " : "Inventory revaluation ") + d.get("number") + " · " + product.get("name");
             if (nrv) {
@@ -273,11 +288,14 @@ public class InventoryRevaluationService {
                 amount = qty.signum() > 0 ? qty.multiply(after).subtract(carrying.value()).setScale(6,
                         RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(6);
                 if (qty.signum() > 0) {
+                    // IIP C-6: what each lot and the quant carried before, for a reversal to restore exactly.
+                    costsBefore = costsBefore(productId, variantId, locationId);
                     setUnitCost(product, productId, variantId, locationId, after);
                 }
             }
             jdbc.sql("UPDATE \"InventoryRevaluationLine\" SET quantity = ?, \"unitCostBefore\" = ?, \"allowanceBefore\" ="
-                    + " ?, amount = ? WHERE id = ?").params(qty, before, allowanceBefore, amount, l.get("id")).update();
+                    + " ?, amount = ?, \"costsBefore\" = ?::jsonb WHERE id = ?").params(qty, before, allowanceBefore, amount,
+                            costsBefore, l.get("id")).update();
             if (amount.signum() == 0) {
                 continue;
             }
@@ -402,8 +420,14 @@ public class InventoryRevaluationService {
             Map<String, Object> l = docLines.get(i);
             String productId = (String) l.get("productId");
             if (!nrv && SqlRows.dec(l, "quantity").signum() > 0) {
-                setUnitCost(products.get(i), productId, (String) l.get("variantId"), (String) l.get("locationId"),
-                        SqlRows.dec(l, "unitCostBefore"));
+                if (l.get("costsBefore") != null) {
+                    restoreCosts(productId, (String) l.get("variantId"), (String) l.get("locationId"),
+                            l.get("costsBefore"));
+                } else {
+                    // A line posted before IIP C-6 kept only the pool's carrying unit cost.
+                    setUnitCost(products.get(i), productId, (String) l.get("variantId"), (String) l.get("locationId"),
+                            SqlRows.dec(l, "unitCostBefore"));
+                }
             }
             lineage.recordValueOnly(productId, (String) l.get("variantId"), (String) l.get("locationId"), null,
                     SqlRows.dec(l, "amount").negate(), "reversal", (String) d.get("journalEntryId"),
@@ -546,6 +570,66 @@ public class InventoryRevaluationService {
                     + " AND \"productId\" = ? AND coalesce(\"variantId\", '') = ? AND \"locationId\" = ? AND \"isActive\" ="
                     + " true AND quantity > 0").params(unit, org(), productId, variantKey, locationId).update();
         }
+    }
+
+    /**
+     * IIP GL-9: a revaluation is dated today or earlier, and not further back than the stock documents' back-date limit
+     * ({@code inventory.maxBackdateDays}).
+     */
+    private void assertDate(LocalDate date) {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate local = LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get());
+        if (date.isAfter(local.isAfter(today) ? local : today)) {
+            throw ApiException.badRequest("Revaluation date cannot be in the future");
+        }
+        if (stock != null) {
+            stock.assertWithinBackdateLimit(date.atStartOfDay(ZoneOffset.UTC).toInstant(), "Revaluation");
+        }
+    }
+
+    /**
+     * IIP GL-9: refused when the pool's quantity moved after the revaluation date — the posted value (quantity at
+     * posting × the cost change) would then not be the value held on the journal's date.
+     */
+    private void assertNotMovedSince(Map<String, Object> product, String productId, String variantId, String locationId,
+            LocalDate day) {
+        // IIP R1 (P3-8): the revaluation day ends at midnight of the business time zone, not UTC
+        Instant after = day.plusDays(1).atStartOfDay(com.inventoryerp.kernel.common.BusinessZone.get()).toInstant();
+        long moved = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND \"productId\" = ?"
+                        + " AND coalesce(\"variantId\", '') = ? AND \"locationId\" = ? AND \"quantityChange\" <> 0 AND"
+                        + " coalesce(\"effectiveAt\", \"createdAt\") >= ?")
+                .params(org(), productId, variantId == null ? "" : variantId, locationId,
+                        java.sql.Timestamp.from(after)).query(Long.class).single();
+        if (moved > 0) {
+            throw ApiException.badRequest("Stock of " + product.get("name") + " moved after the revaluation date " + day
+                    + "; date the revaluation today");
+        }
+    }
+
+    /** IIP C-6: the quant's running average and each open lot's unit cost, as JSON. */
+    private String costsBefore(String productId, String variantId, String locationId) {
+        String variantKey = variantId == null ? "" : variantId;
+        return jdbc.sql("SELECT json_build_object('average', (SELECT max(\"runningAverageCost\") FROM \"StockItem\" WHERE"
+                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ?),"
+                        + " 'lots', coalesce((SELECT json_agg(json_build_object('id', id, 'unitCost', \"unitCost\") ORDER BY id)"
+                        + " FROM \"InventoryBatch\" WHERE \"organizationId\" = ? AND \"productId\" = ? AND"
+                        + " coalesce(\"variantId\", '') = ? AND \"locationId\" = ? AND \"isActive\" = true AND quantity > 0),"
+                        + " '[]'::json))::text")
+                .params(org(), productId, variantKey, locationId, org(), productId, variantKey, locationId)
+                .query(String.class).single();
+    }
+
+    /** IIP C-6: put back the running average and every lot's unit cost a revaluation line recorded. */
+    private void restoreCosts(String productId, String variantId, String locationId, Object costsBefore) {
+        String json = costsBefore.toString();
+        String variantKey = variantId == null ? "" : variantId;
+        jdbc.sql("UPDATE \"StockItem\" SET \"runningAverageCost\" = coalesce((?::jsonb ->> 'average')::numeric,"
+                        + " \"runningAverageCost\"), \"updatedAt\" = now() WHERE \"organizationId\" = ? AND \"productId\" = ? AND"
+                        + " \"variantKey\" = ? AND \"locationId\" = ?")
+                .params(json, org(), productId, variantKey, locationId).update();
+        jdbc.sql("UPDATE \"InventoryBatch\" b SET \"unitCost\" = (x ->> 'unitCost')::numeric, \"updatedAt\" = now() FROM"
+                        + " jsonb_array_elements(?::jsonb -> 'lots') x WHERE b.id = x ->> 'id' AND b.\"organizationId\" = ?")
+                .params(json, org()).update();
     }
 
     /** Open NRV allowance of a pool (≤ 0). */

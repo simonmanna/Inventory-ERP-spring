@@ -5,9 +5,9 @@
  * the server applies the S4 rules when it syncs (held postings, negative-stock flags, receipts waiting for their
  * dispatch). Everything shown comes from the synced scopes, so the screen works offline.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Camera, Loader2, ScanLine, Trash2 } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { tx } from '@/lib/i18n/tx';
+import { ScanBox } from '@/components/scan/scan-box';
 import { useAuthStore } from '@/stores/auth.store';
 import { syncEngineFor } from '@/lib/offline/web';
 import { offlineWindow } from '@/lib/offline/session';
@@ -69,72 +70,6 @@ function useWarehouseData(org: string | undefined) {
   }, [org, load]);
 
   return { device, scopes, locations, transfers, orders, ops, lastSyncAt, reload: load };
-}
-
-/** Scan box: a hardware scanner types the code and Enter; the camera button uses BarcodeDetector where available. */
-function ScanBox({ onCode }: { onCode: (code: string) => void }) {
-  const [value, setValue] = useState('');
-  const [camera, setCamera] = useState(false);
-  const video = useRef<HTMLVideoElement>(null);
-  const supported = typeof window !== 'undefined' && 'BarcodeDetector' in window;
-
-  useEffect(() => {
-    if (!camera || !video.current) return;
-    let stop = false;
-    let stream: MediaStream | null = null;
-    void (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        if (!video.current) return;
-        video.current.srcObject = stream;
-        await video.current.play();
-        const Detector = (window as unknown as { BarcodeDetector: new () => { detect(v: HTMLVideoElement):
-          Promise<Array<{ rawValue: string }>> } }).BarcodeDetector;
-        const detector = new Detector();
-        while (!stop) {
-          const found = await detector.detect(video.current).catch(() => []);
-          if (found[0]?.rawValue) {
-            onCode(found[0].rawValue);
-            await new Promise((r) => setTimeout(r, 1200)); // one item per glance
-          } else {
-            await new Promise((r) => setTimeout(r, 250));
-          }
-        }
-      } catch {
-        toast.error(tx('The camera is not available'));
-        setCamera(false);
-      }
-    })();
-    return () => {
-      stop = true;
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [camera, onCode]);
-
-  return (
-    <div className="space-y-2">
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <ScanLine className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input autoFocus className="pl-9 h-12 text-lg" placeholder={tx('Scan or type a barcode, SKU, lot or serial')}
-            value={value} onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && value.trim()) {
-                e.preventDefault();
-                onCode(value);
-                setValue('');
-              }
-            }} />
-        </div>
-        {supported && (
-          <Button type="button" variant={camera ? 'default' : 'outline'} className="h-12" onClick={() => setCamera((c) => !c)}>
-            <Camera className="h-5 w-5" />
-          </Button>
-        )}
-      </div>
-      {camera && <video ref={video} className="w-full max-h-64 rounded-md bg-black object-cover" muted playsInline />}
-    </div>
-  );
 }
 
 function LocationPicker({ label, value, onChange, locations }: { label: string; value: string; onChange: (v: string) => void;

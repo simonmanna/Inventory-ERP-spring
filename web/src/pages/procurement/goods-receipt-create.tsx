@@ -19,6 +19,7 @@ import { UnitSelect } from '@/components/unit-select';
 import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchable-select';
 import { defaultUnitId, type UnitAwareProduct } from '@/features/products/units';
 import { VariantSelect } from '@/features/products/variant-select';
+import { parseSerials, repeatedSerial } from '@/features/procurement/grn-serials';
 import { useProductSearch } from '@/features/products/product-search';
 import { useSupplierPicker } from '@/features/procurement/supplier-picker';
 import { useAuthStore } from '@/stores/auth.store';
@@ -44,6 +45,8 @@ interface Line {
   unitCost?: number;
   batchNumber?: string;
   expiryDate?: string;
+  /** IIP E7: serial numbers as typed / scanned (one per unit). */
+  serialsText?: string;
   /** Unit of quantity/cost (ADR-S003). PO-backed lines always use the PO line's unit. */
   uomId?: string;
   /** ADR-S058: product variant (required for a product with variants). PO-backed lines keep the PO line's. */
@@ -166,6 +169,7 @@ export function GoodsReceiptCreatePage() {
           variantId: l.variantId || undefined,
           batchNumber: l.batchNumber || undefined,
           expiryDate: l.expiryDate || undefined,
+          serialNumbers: parseSerials(l.serialsText).length ? parseSerials(l.serialsText) : undefined,
         })),
       });
       // Immediately post it (commits the stock-in). The draft already exists, so a failed post is reported with it.
@@ -387,6 +391,26 @@ export function GoodsReceiptCreatePage() {
                           value={ln.batchNumber ?? ''}
                           onChange={(e) => updateLine(ln.uid, { batchNumber: e.target.value })}
                         />
+                        {ln.productId && (
+                          <textarea
+                            rows={1}
+                            placeholder={tx('Serial numbers')}
+                            title={tx('One serial number per unit received: new line, comma or semicolon between them')}
+                            className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1 text-xs"
+                            value={ln.serialsText ?? ''}
+                            onChange={(e) => updateLine(ln.uid, { serialsText: e.target.value })}
+                          />
+                        )}
+                        {ln.serialsText && repeatedSerial(parseSerials(ln.serialsText)) && (
+                          <span className="block text-xs text-destructive">
+                            {tx('Listed twice:')} {repeatedSerial(parseSerials(ln.serialsText))}
+                          </span>
+                        )}
+                        {ln.serialsText && parseSerials(ln.serialsText).length > 0 && (
+                          <span className="block text-xs text-muted-foreground">
+                            {parseSerials(ln.serialsText).length} {tx('serial(s)')}
+                          </span>
+                        )}
                       </td>
                       <td className="py-1.5 pr-2">
                         <Input

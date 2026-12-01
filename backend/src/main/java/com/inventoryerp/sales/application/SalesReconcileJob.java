@@ -61,6 +61,21 @@ public class SalesReconcileJob {
         }
         resyncDeferrals();
         refreshOutcomes();
+        refollowReservations();
+    }
+
+    /** IIP R1 (P3-7): re-plan the reservations a fulfilment rebuild could not re-plan after it committed. */
+    public void refollowReservations() {
+        List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"SalesOrder\" WHERE"
+                + " \"reservationFollowPending\"").query(String.class).list();
+        for (String orgId : orgs) {
+            try {
+                int n = TenantContext.run(TenantContext.TenantStore.organization(orgId), fulfilment::refollowPending);
+                log.info("Sales reservations re-planned for {}: {} order(s)", orgId, n);
+            } catch (RuntimeException e) {
+                log.warn("Sales reservation re-plan failed for {}: {}", orgId, e.toString());
+            }
+        }
     }
 
     /**

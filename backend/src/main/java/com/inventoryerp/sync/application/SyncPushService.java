@@ -881,7 +881,9 @@ public class SyncPushService {
                 Object provisional = settle.remove("provisionalNumber");
                 Object tableId = settle.remove("tableId");
                 settle.put("occurredAt", occurredAt);
-                Map<String, Object> res = pos.settleTab(str(tableId), settle);
+                // IIP P2-4: the tab was paid offline — keep it, as sale.checkout (OfflineReplay, decision 1 / S4).
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(
+                        () -> pos.settleTab(str(tableId), settle));
                 stampSale(res, device.id(), str(provisional));
                 m.put("id", res.get("invoiceId"));
                 m.put("mapping", mapOf("invoiceId", res.get("invoiceId")));
@@ -1667,6 +1669,19 @@ public class SyncPushService {
         stamp("Invoice", (String) res.get("invoiceId"), deviceId, provisionalNumber);
         stamp("Order", (String) res.get("orderId"), deviceId, provisionalNumber);
         stamp("Receipt", (String) res.get("receiptId"), deviceId, provisionalNumber);
+        // IIP R1 (P3-1): the sale's strict-ATP shortfall flags (written while the sale replayed, before this stamp)
+        // carry the device and branch the discrepancy report filters on.
+        String orderId = (String) res.get("orderId");
+        if (orderId != null && !orderId.isEmpty()) {
+            try {
+                jdbc.sql("UPDATE \"InventoryException\" e SET payload = COALESCE(e.payload, '{}'::jsonb)"
+                        + " || jsonb_build_object('deviceId', ?::text, 'branchId', o.\"branchId\") FROM \"Order\" o"
+                        + " WHERE o.id = ? AND e.\"organizationId\" = o.\"organizationId\" AND e.kind ="
+                        + " 'offline_atp_shortfall' AND e.payload->>'orderId' = o.id").params(deviceId, orderId).update();
+            } catch (RuntimeException e) {
+                log.warn("stamp shortfall flags of {} failed: {}", orderId, e.toString());
+            }
+        }
     }
 
     private void stamp(String table, String id, String deviceId, String provisionalNumber) {

@@ -24,6 +24,7 @@ const KINDS: Record<string, string> = {
   offline_negative_stock: 'Below zero',
   offline_held_posting: 'Held for a supervisor',
   offline_awaiting_dispatch: 'Waiting for dispatch',
+  offline_atp_shortfall: 'Sold offline beyond available stock',
 };
 
 export function OfflineDiscrepanciesPage() {

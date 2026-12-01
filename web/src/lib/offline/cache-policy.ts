@@ -51,6 +51,8 @@ export const RULES: readonly Rule[] = [
     'quote-email',
     // IPR R5 opening-stock import: run and batch status change while batches post; never shown stale
     'opening-stock-runs', 'opening-stock-run', 'opening-stock-reconciliation',
+    // IIP E3 product import runs: history of a write action, read fresh
+    'product-import-runs',
   ]],
   ['cache-strict', [
     /report/, /^balance-sheet/, 'pnl', 'trial-balance', 'general-ledger', /^cash-flow(?!-operation-types)/, 'ap-aging', 'ar-aging',

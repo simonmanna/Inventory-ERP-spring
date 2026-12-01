@@ -119,18 +119,24 @@ public class InvoiceGoodsService {
 
     /**
      * A lot-tracked sale ships from a warehouse that holds it (ADR-S060): the default warehouse when it has enough,
-     * otherwise the one with the oldest lot that covers the line. No such warehouse keeps the default, so the issue
-     * reports the shortage.
+     * otherwise the one with the oldest lot of the line's product and variant that covers the line. IIP N8: only a
+     * warehouse of the default warehouse's branch (the invoice's branch when it has one) — never another branch's. No
+     * such warehouse keeps the default, so the issue reports the shortage, as a line without lots does.
      */
     private String lotWarehouse(String org, String productId, Map<String, Object> line, String fallback) {
+        if (fallback == null) {
+            return null;
+        }
         BigDecimal factor = line.get("uomFactor") == null ? BigDecimal.ONE : d(line.get("uomFactor"));
         return jdbc.sql("SELECT b.\"locationId\" FROM \"InventoryBatch\" b JOIN \"InventoryLocation\" l ON l.id ="
-                        + " b.\"locationId\" WHERE b.\"organizationId\" = ? AND b.\"productId\" = ? AND b.quantity > 0 AND"
+                        + " b.\"locationId\" WHERE b.\"organizationId\" = ? AND b.\"productId\" = ?"
+                        + " AND b.\"variantId\" IS NOT DISTINCT FROM ? AND b.quantity > 0 AND"
                         + " b.\"isActive\" = true AND l.type = 'warehouse' AND l.\"isActive\" = true AND l.\"deletedAt\" IS"
-                        + " NULL GROUP BY b.\"locationId\" HAVING SUM(b.quantity) >= ? ORDER BY (b.\"locationId\" = ?) DESC,"
-                        + " MIN(b.\"receivedAt\") LIMIT 1")
-                .params(org, productId, d(line.get("quantity")).multiply(factor), fallback).query(String.class)
-                .optional().orElse(fallback);
+                        + " NULL AND l.\"branchId\" IS NOT DISTINCT FROM (SELECT f.\"branchId\" FROM \"InventoryLocation\" f"
+                        + " WHERE f.id = ? AND f.\"organizationId\" = ?) GROUP BY b.\"locationId\" HAVING SUM(b.quantity) >= ?"
+                        + " ORDER BY (b.\"locationId\" = ?) DESC, MIN(b.\"receivedAt\") LIMIT 1")
+                .params(org, productId, line.get("variantId"), fallback, org, d(line.get("quantity")).multiply(factor),
+                        fallback).query(String.class).optional().orElse(fallback);
     }
 
     /**

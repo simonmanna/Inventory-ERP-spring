@@ -79,11 +79,17 @@ public class InventoryIntegrityService {
      * docs/spec/manufacturing-wip-reconciliation.md. Report-only until the owner promotes it to a value check.
      */
     public static final String WIP_TIEOUT = "wip_tieout";
+    /**
+     * IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue
+     * row — its stock never left and nothing will post it (organisation level).
+     */
+    public static final String POS_INVOICE_UNPOSTED = "pos_invoice_unposted";
 
     /** Every report-only check, in report order. */
     public static final List<String> REPORT_ONLY_CHECKS = List.of(NEGATIVE_QUANTS, ISSUED_SERIAL_LOCATED, OVER_RETURNED,
             UNLINKED_RESTOCKS, GL_TIEOUT_BY_ACCOUNT, STOCK_POSTING_JOBS, TRANSIT_AGE, INVOICE_UNDELIVERED,
-            DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT);
+            DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT,
+            POS_INVOICE_UNPOSTED);
 
     /**
      * Report-only checks that only inform: always ok (so the monitor never raises them), their rows show the scale of a
@@ -110,7 +116,13 @@ public class InventoryIntegrityService {
             Map.entry("production_order_cancel", 1), Map.entry("sales_invoice_cancel", 1), Map.entry("credit_note", 1),
             Map.entry("debit_note_reversal", 1), Map.entry("pos_order_cancel", 1),
             Map.entry("pos_order_void", 1), Map.entry("repair_part_return", 1), Map.entry("vendor_bill_cancel", -1),
-            Map.entry("credit_note_cancel", -1));
+            Map.entry("credit_note_cancel", -1),
+            // IIP OI-4: the posted-document reversals (StockReversalService.reverseLedgerSource links every row; a
+            // transfer reversal's transfer moves back are not restocks and are left out below).
+            Map.entry("goods_receipt_reversal", -1), Map.entry("stock_out_reversal", 1), Map.entry("waste_reversal", 1),
+            Map.entry("stock_adjustment_reversal", 0), Map.entry("stock_transfer_reversal", 0),
+            Map.entry("quarry_extraction_reversal", -1), Map.entry("crushing_survey_reversal", 0),
+            Map.entry("production_stage_reversal", 0), Map.entry("fleet_fuel_issue_reversal", 1));
 
     /** The checks on stock value (the ones that hold a period close when the monitor raises them). */
     public static final List<String> VALUE_CHECKS = List.of(VALUATION_VS_SUBLEDGER, VALUATION_VS_GL,
@@ -301,6 +313,7 @@ public class InventoryIntegrityService {
         checks.add(periodShifted(loc));
         checks.add(featureRisk(loc));
         checks.add(wipTieOut(loc));
+        checks.add(posInvoiceUnposted(loc));
         return checks;
     }
 
@@ -939,7 +952,13 @@ public class InventoryIntegrityService {
      * included). IPR 1d: a source type is linked once it has written a linked row; from then on an unlinked row of that
      * type written after its first linked one ({@code afterLinked}) is a regression and fails the check. Rows written
      * before (history, never repaired) and source types still unlinked (deferred: vendor-bill cancel, production
-     * reversal) are listed only. Self-calibrating: no cut-off date to configure.
+     * reversal) are listed only. Self-calibrating: no cut-off date to configure. IIP R1 (P2-2): "linked since" is per
+     * (source type, ledger type) once that ledger type has a linked row, so a ledger type newly linked under an older
+     * source type (a fleet work order's {@code reversal_in} next to its long-linked {@code return_in}) keeps its own
+     * history listed only; a ledger type never linked yet falls back to its source type's first linked row. IIP J2 (S2):
+     * transfers are never
+     * restocks (a sales return's quarantine move after inspection is a transfer of goods already back), so their rows
+     * are left out.
      */
     private IntegrityCheck unlinkedRestocks(String loc) {
         String locL = loc == null ? "" : " AND l.\"locationId\" = :loc";
@@ -947,21 +966,28 @@ public class InventoryIntegrityService {
         String out = types(-1);
         String both = types(0);
         Found f = find("""
-                WITH firsts AS (SELECT x."referenceType" AS rt, MIN(x."createdAt") AS at FROM "InventoryLedger" x
+                WITH firsts AS (SELECT x."referenceType" AS rt, x.type AS ty, MIN(x."createdAt") AS at
+                                  FROM "InventoryLedger" x
                                  WHERE x."organizationId" = :org AND x."reversesLedgerId" IS NOT NULL
                                    AND x."referenceType" IN (%s, %s, %s, 'fleet_work_order')
-                                 GROUP BY 1)
+                                 GROUP BY 1, 2),
+                     byref AS (SELECT rt, MIN(at) AS at FROM firsts GROUP BY 1)
                 SELECT l."referenceType", CASE WHEN l."quantityChange" > 0 THEN 'inflow' ELSE 'outflow' END AS direction,
                        count(*) AS rows, SUM(abs(l."quantityChange")) AS quantity, MIN(l."createdAt") AS "firstAt",
-                       MAX(l."createdAt") AS "lastAt", MIN(fi.at) AS "linkedSince",
-                       count(*) FILTER (WHERE fi.at IS NOT NULL AND l."createdAt" > fi.at) AS "afterLinked",
+                       MAX(l."createdAt") AS "lastAt", MIN(COALESCE(fi.at, fr.at)) AS "linkedSince",
+                       count(*) FILTER (WHERE COALESCE(fi.at, fr.at) IS NOT NULL
+                                          AND l."createdAt" > COALESCE(fi.at, fr.at)) AS "afterLinked",
                        count(*) OVER () AS failures_total
-                  FROM "InventoryLedger" l LEFT JOIN firsts fi ON fi.rt = l."referenceType"
+                  FROM "InventoryLedger" l LEFT JOIN firsts fi ON fi.rt = l."referenceType" AND fi.ty = l.type
+                  LEFT JOIN byref fr ON fr.rt = l."referenceType"
                  WHERE l."organizationId" = :org AND l."reversesLedgerId" IS NULL AND l."quantityChange" <> 0
+                   AND l.type::text NOT IN ('transfer_in', 'transfer_out')
                    AND ((l."referenceType" IN (%s) AND l."quantityChange" > 0)
                      OR (l."referenceType" IN (%s) AND l."quantityChange" < 0)
                      OR l."referenceType" IN (%s)
-                     OR (l."referenceType" = 'fleet_work_order' AND l.type::text = 'return_in'))%s
+                     OR (l."referenceType" = 'fleet_work_order' AND l.type::text IN ('return_in', 'reversal_in')))
+                   AND NOT (l."referenceType" = 'stock_transfer_reversal'
+                            AND l.type::text IN ('transfer_in', 'transfer_out'))%s
                  GROUP BY 1, 2
                  ORDER BY count(*) DESC, 1, 2""".formatted(in, out, both, in, out, both, locL), params(loc, null));
         long rows = f.rows().stream().mapToLong(r -> ((Number) r.get("rows")).longValue()).sum();
@@ -1103,6 +1129,49 @@ public class InventoryIntegrityService {
         return check(STOCK_POSTING_JOBS, invariant, null, f, null);
     }
 
+    /**
+     * IIP P2-5: closed POS sales (invoice not draft or cancelled) with at least one stock-moving line (tracked product,
+     * tracked menu item or combo; rental, repair and fee lines excluded) that have neither a stock-posting job (any
+     * status) nor any sale issue row. A closed order always gets its job ({@code ensureSaleStockJob}), so such a sale
+     * lost its posting. Skipped while the organisation deducts stock by hand ({@code manual} timing).
+     */
+    private IntegrityCheck posInvoiceUnposted(String loc) {
+        String invariant = "a closed POS sale with stock lines has a stock-posting job or issue rows";
+        if (loc != null) {
+            return orgLevelSkipped(POS_INVOICE_UNPOSTED, invariant, null);
+        }
+        Found f = find("""
+                SELECT i.id AS "invoiceId", i."invoiceNumber", o.id AS "orderId", o."orderNumber",
+                       i.status::text AS "invoiceStatus", i."createdAt", count(*) OVER () AS failures_total
+                  FROM "Invoice" i JOIN "Order" o ON o.id = i."orderId" AND o."organizationId" = :org
+                 WHERE i."organizationId" = :org AND o.status::text = 'closed'
+                   AND i.status::text NOT IN ('draft', 'cancelled')
+                   AND NOT EXISTS (SELECT 1 FROM "Setting" s WHERE s."organizationId" = :org
+                                      AND s.key = 'inventory.stockPostingTiming' AND s."scopeType" = 'organization'
+                                      AND s.value::text = '"manual"')
+                   AND EXISTS (SELECT 1 FROM "OrderItem" oi
+                                 LEFT JOIN "Product" p ON p.id = oi."productId"
+                                 LEFT JOIN "MenuItem" m ON m.id = oi."menuItemId"
+                                WHERE oi."orderId" = o.id AND oi."organizationId" = :org AND NOT oi.cancelled
+                                  AND oi.quantity > 0 AND oi."rentalAgreementLineId" IS NULL
+                                  AND oi."repairOrderLineId" IS NULL AND oi."rentalFeeType" IS NULL
+                                  AND (oi."comboId" IS NOT NULL
+                                       OR (oi."menuItemId" IS NOT NULL AND m."isInventoryTracked" = true)
+                                       OR (oi."menuItemId" IS NULL AND p."trackInventory" = true
+                                           AND p."productType"::text IN ('stockable', 'consumable'))))
+                   AND NOT EXISTS (SELECT 1 FROM "StockPostingJob" j WHERE j."organizationId" = :org
+                                      AND (j."invoiceId" = i.id OR j."orderId" = o.id))
+                   AND NOT EXISTS (SELECT 1 FROM "InventoryLedger" g WHERE g."organizationId" = :org
+                                      AND g."quantityChange" < 0
+                                      AND g."referenceType" IN ('pos_invoice', 'pos_order', 'menu_recipe',
+                                                                'pos_invoice_combo', 'pos_invoice_extra')
+                                      AND (g."referenceId" IN (i.id, o.id)
+                                           OR g."sourceLineId" IN (SELECT x.id FROM "OrderItem" x
+                                                                    WHERE x."orderId" = o.id)))
+                 ORDER BY i."createdAt", i.id""", params(null, null));
+        return check(POS_INVOICE_UNPOSTED, invariant, null, f, null);
+    }
+
     /** Open transit transfers dispatched more than {@link #TRANSIT_MAX_AGE} ago. */
     private IntegrityCheck transitAge(String loc) {
         String locT = loc == null ? "" : " AND (t.\"fromLocId\" = :loc OR t.\"toLocId\" = :loc)";
@@ -1134,7 +1203,9 @@ public class InventoryIntegrityService {
      * any {@code sales_invoice} issue of its own). The delivery orders of an invoice are found as
      * {@code CreditNoteService.invoiceIssueSource} finds them: from the invoice, allocated to it, or of its sales order
      * (shared by every invoice of the order, so an order invoiced in parts is judged per invoice against the whole
-     * order's deliveries).
+     * order's deliveries). IIP J2 (S4): invoices of a sales order are left out: the order's own revenue deferral and
+     * financial reconciliation judge them per order line (its credit-undelivered credit names no product, so a per-product
+     * comparison here would read it as undelivered).
      */
     private IntegrityCheck invoiceUndelivered(String loc) {
         String invariant = "a posted invoice whose delivery orders are cancelled or closed has its invoiced quantity"
@@ -1146,6 +1217,7 @@ public class InventoryIntegrityService {
                                FROM "Document" d
                               WHERE d."organizationId" = :org AND d."documentType" = 'sales_invoice'
                                 AND d.status::text NOT IN ('draft', 'cancelled')
+                                AND d."sourceType" IS DISTINCT FROM 'sales_order'
                                 AND (d.data->>'stockIssuedBy' IS NOT NULL
                                      OR d.data->>'stockAwaitingDelivery' IS NOT NULL)),
                      dos AS (SELECT inv.id AS iid, o.id AS oid, o.status FROM inv JOIN "FleetDeliveryOrder" o

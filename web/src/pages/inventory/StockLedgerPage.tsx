@@ -20,6 +20,8 @@ import { referenceLabel } from '@/lib/ledger-links';
 import { useAuthStore } from '@/stores/auth.store';
 import { DirectStockActions } from './DirectStockActions';
 import { tx } from '@/lib/i18n/tx';
+import { ExportCsvButton } from '@/features/inventory/stock-export-button';
+import { exportLedger } from '@/features/inventory/stock-export';
 
 interface LedgerEntry {
   id: string;
@@ -105,6 +107,7 @@ export function StockLedgerPage() {
         <h1 className="text-2xl font-semibold">{tx('Stock Ledger')}</h1>
         <div className="flex items-center gap-2">
           <DirectStockActions />
+          <ExportCsvButton onExport={() => exportLedger(params)} />
           <Button variant="outline" size="sm" onClick={() => ledger.refetch()}>
             <RefreshCw className="mr-2 h-3 w-3" />{tx('Refresh')}
           </Button>

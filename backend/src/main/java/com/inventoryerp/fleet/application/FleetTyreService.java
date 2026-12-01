@@ -28,7 +28,6 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -529,8 +528,9 @@ public class FleetTyreService {
             move.serials(List.of(serial));
         }
         StockMove.Issued issued = stock.issue(move);
-        BigDecimal value = issued.totalValue() == null ? BigDecimal.ZERO
-                : issued.totalValue().setScale(2, RoundingMode.HALF_UP);
+        // IIP OI-1: the journal takes the exact value the ledger issued (6 dp), so the product's stock account follows
+        // its ledger; the tyre record keeps it at its column's 2 dp.
+        BigDecimal value = issued.totalValue() == null ? BigDecimal.ZERO : issued.totalValue();
         String journalId = null;
         if (value.signum() > 0) {
             String expense = accounts.ensureByCode("6430", "Fleet tyres", "operating_expense", "fleet_tyre_expense");

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Package, Search, AlertTriangle, TrendingDown,
@@ -18,8 +18,12 @@ import { formatMoney } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { DirectStockActions } from './DirectStockActions';
 import { tx } from '@/lib/i18n/tx';
+import { ExportCsvButton } from '@/features/inventory/stock-export-button';
+import { exportStockLevels } from '@/features/inventory/stock-export';
 import { apiErrorMessage } from '@/lib/api-error';
 import { useSeesCost } from '@/features/inventory/cost-visibility';
+import { fmtQty, stockLevelsQuery } from '@/features/inventory/stock-levels';
+import { DataTablePagination } from '@/components/list/data-table-pagination';
 
 interface ProductStockLevel {
   id: string;
@@ -55,11 +59,18 @@ export function InventoryItemsPage() {
   const [locationId, setLocationId] = useState('all');
   const [view, setView] = useState<'all' | 'low' | 'out'>('all');
   const debouncedSearch = useDebouncedValue(search, 350);
+  // IIP D1: the list is paged on the server (was the first 25 products only); a filter change returns to page 1.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  useEffect(() => { setPage(1); }, [debouncedSearch, locationId, view, pageSize]);
 
+  // IIP D9 / S-9: one SQL aggregate; refreshed every 2 minutes and on window focus (was polled every 30 s).
+  // IIP D6: stockOnly counts the same universe the list shows (stock-tracked goods).
   const stats = useQuery<Stats>({
-    queryKey: ['inventory-stats'],
-    queryFn: async () => (await api.get<Stats>('/inventory/stats')).data,
-    refetchInterval: 30_000,
+    queryKey: ['inventory-stats', 'stock-only'],
+    queryFn: async () => (await api.get<Stats>('/inventory/stats', { params: { stockOnly: 'true' } })).data,
+    refetchInterval: 120_000,
+    refetchOnWindowFocus: true,
   });
 
   const locations = useQuery<Location[]>({
@@ -70,17 +81,14 @@ export function InventoryItemsPage() {
     },
   });
 
-  const params = new URLSearchParams();
-  if (debouncedSearch) params.set('search', debouncedSearch);
-  if (locationId && locationId !== 'all') params.set('locationId', locationId);
-  if (view === 'low') params.set('lowStock', 'true');
-  if (view === 'out') params.set('outOfStock', 'true');
+  // IIP D6: services, fees and other non-stock products are left out (a product still holding stock stays listed).
+  const query = stockLevelsQuery({ search: debouncedSearch, locationId, view, page, pageSize });
 
   const seesCost = useSeesCost();
 
   const items = useQuery<{ data: ProductStockLevel[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }>({
-    queryKey: ['inventory-product-stock-levels', debouncedSearch, locationId, view],
-    queryFn: async () => (await api.get(`/inventory/product-stock-levels?${params.toString()}`)).data,
+    queryKey: ['inventory-product-stock-levels', debouncedSearch, locationId, view, page, pageSize],
+    queryFn: async () => (await api.get(`/inventory/product-stock-levels?${query}`)).data,
   });
 
   return (
@@ -90,6 +98,7 @@ export function InventoryItemsPage() {
           <h1 className="text-2xl font-semibold">{tx('Stock Levels')}</h1>
           <div className="flex items-center gap-2">
             <DirectStockActions />
+            <ExportCsvButton onExport={() => exportStockLevels(new URLSearchParams(query))} />
             <Button variant="outline" size="sm" onClick={() => items.refetch()}>
               <RefreshCw className="mr-2 h-3 w-3" />{tx('Refresh')}
             </Button>
@@ -173,7 +182,7 @@ export function InventoryItemsPage() {
 
       {items.data && (
         <>
-          <div className="rounded-md border">
+          <div className="overflow-x-auto rounded-md border">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-muted/50">
@@ -181,6 +190,7 @@ export function InventoryItemsPage() {
                   <th className="px-3 py-2 text-left font-medium">{tx('Code')}</th>
                   <th className="px-3 py-2 text-left font-medium">{tx('Type')}</th>
                   <th className="px-3 py-2 text-right font-medium">{tx('On Hand')}</th>
+                  <th className="px-3 py-2 text-left font-medium">{tx('Unit')}</th>
                   <th className="px-3 py-2 text-right font-medium">{tx('Min Qty')}</th>
                   {seesCost && <th className="px-3 py-2 text-right font-medium">{tx('Avg Cost')}</th>}
                   {seesCost && <th className="px-3 py-2 text-right font-medium">{tx('Total Value')}</th>}
@@ -189,7 +199,7 @@ export function InventoryItemsPage() {
               </thead>
               <tbody>
                 {items.data.data.length === 0 && (
-                  <tr><td colSpan={seesCost ? 8 : 6} className="px-3 py-8 text-center text-muted-foreground">{tx('No products found')}</td></tr>
+                  <tr><td colSpan={seesCost ? 9 : 7} className="px-3 py-8 text-center text-muted-foreground">{tx('No products found')}</td></tr>
                 )}
                 {items.data.data.map((item) => {
                   // The server values stock by its costing method; the average-cost product is only a fallback.
@@ -202,10 +212,11 @@ export function InventoryItemsPage() {
                         <Badge variant="outline" className="text-xs">{PRODUCT_TYPE_LABELS[item.productType] ?? item.productType}</Badge>
                       </td>
                       <td className={`px-3 py-2 text-right font-mono tabular-nums ${item.isOut ? 'text-destructive' : item.isLow ? 'text-amber-600' : ''}`}>
-                        {item.totalQuantity}
+                        {fmtQty(Number(item.totalQuantity))}
                       </td>
+                      <td className="px-3 py-2 text-muted-foreground">{item.uom ?? '—'}</td>
                       <td className="px-3 py-2 text-right text-muted-foreground">
-                        {item.minQuantity ?? '—'}
+                        {item.minQuantity != null ? fmtQty(Number(item.minQuantity)) : '—'}
                       </td>
                       {seesCost && (
                         <td className="px-3 py-2 text-right font-mono tabular-nums">
@@ -232,10 +243,16 @@ export function InventoryItemsPage() {
               </tbody>
             </table>
           </div>
-          <div className="flex items-center justify-between text-sm text-muted-foreground">
-            <span>{items.data.meta.total} {tx('product(s)')}</span>
-            <span>{tx('Page')} {items.data.meta.page} {tx('of')} {items.data.meta.totalPages}</span>
-          </div>
+          <DataTablePagination
+            page={items.data.meta.page}
+            pageSize={items.data.meta.pageSize}
+            total={items.data.meta.total}
+            totalPages={items.data.meta.totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            pageSizeOptions={[25, 50, 100, 200]}
+            noun="product"
+          />
         </>
       )}
     </div>

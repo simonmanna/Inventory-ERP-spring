@@ -60,6 +60,17 @@ public class SalesDeliverySource implements DeliverySourcePort {
         }
     }
 
+    /**
+     * IIP J2 (S3): the sales order, then its lines in id order, before the trip's stock moves (sales order → order lines
+     * → stock, as a return's receive and the sales delivery routes).
+     */
+    @Override
+    public void lockForStock(String sourceId) {
+        db.rows("SELECT id FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE", sourceId, org());
+        db.rows("SELECT id FROM \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"organizationId\" = ? ORDER BY id FOR UPDATE",
+                sourceId, org());
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setReservations(com.inventoryerp.inventory.application.StockReservationService reservations) {
         this.reservations = reservations;

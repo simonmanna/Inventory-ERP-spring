@@ -64,6 +64,17 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+### Credit notes on sales-order invoices cannot restock (IIP J2, 2026-11-30)
+
+Spring-only documents (sales-order invoices, ADR-S094); Nest invoices are unaffected. `POST /credit-notes/:id/post`
+with disposition `restock` (the default) is refused for a credit note against an invoice whose `sourceType` is
+`sales_order` when a line names a stock-tracked product: 400 "Goods sold on a sales order come back on a sales return:
+record the return on the sale, or post this credit note with disposition scrap if no goods come back". Such a restock
+wrote no `SalesInvoiceLink` and no return, so stock came back behind the order (returned and credited quantities,
+returnable quantity, revenue deferral). With `?disposition=scrap` it posts as a value credit (ADR-S094 §7.3: no stock
+move, `qtyCredited` unchanged). The sales module's own credits (return close, credit-undelivered, credit flow) post
+with disposition `none` and are unaffected. Test: `SalesReturnStockIT`.
+
 ### Receipt details on Register Payment (owner request, 2026-11-29)
 
 Improvement beyond Nest parity, web plus one DMS record type; no route, posting or payment rule changes.
@@ -301,6 +312,13 @@ SG-0 stabilization (2026-11-06), owner-approved 2026-11-27:
   The response is still a plain array.
 - **`POST /sales/rebates/accruals/{id}/settle` requires an `Idempotency-Key`** (X-1b, owner-approved 2026-11-27): it
   issues a credit note, like the other money routes of R2.
+
+- **IIP N8: a lot-tracked invoice line ships from its branch** (branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)). The
+  warehouse holding the lot is chosen among the warehouses of the default warehouse's branch only (the invoice's branch
+  when it has one), for the line's variant; when none of them covers the line the default warehouse is kept and the
+  issue reports the shortage, as a line without lots does. It searched every warehouse of the organisation and ignored
+  the variant.
+
 
 ## Extensions beyond Nest (ADR-S005)
 

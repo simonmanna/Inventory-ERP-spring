@@ -207,6 +207,9 @@ const CostCenterAccountingPage = lazy(() => import('@/pages/costing/CostCenterAc
 const SupplierPerformancePage = lazy(() => import('@/pages/procurement/supplier-performance').then((m) => ({ default: m.SupplierPerformancePage })));
 const InventoryItemsPage = lazy(() => import('@/pages/inventory/InventoryItemsPage').then((m) => ({ default: m.InventoryItemsPage })));
 const InventoryDetailPage = lazy(() => import('@/pages/inventory/InventoryDetailPage'));
+const SerialLookupPage = lazy(() => import('@/pages/inventory/SerialLookupPage'));
+const ProductImportPage = lazy(() => import('@/pages/products/ProductImportPage'));
+const CountSheetPrintPage = lazy(() => import('@/pages/inventory/CountSheetPrintPage'));
 const StockAdjustmentsPage = lazy(() => import('@/pages/inventory/StockAdjustmentsPage').then((m) => ({ default: m.StockAdjustmentsPage })));
 const WastePage = lazy(() => import('@/pages/inventory/WastePage').then((m) => ({ default: m.WastePage })));
 const StockTransfersPage = lazy(() => import('@/pages/inventory/StockTransfersPage').then((m) => ({ default: m.StockTransfersPage })));
@@ -341,6 +344,8 @@ export function App() {
           {/* Customer portal (PORTAL-1) — customers never see the staff shell. */}
           {portalRoutes}
           {procurementPrintRoutes}
+          {/* IIP E5 — printable count sheet, chrome-less. */}
+          <Route path="/inventory/count/:id/sheet" element={<RequirePermission permission={PERMISSIONS.inventoryCount.read}><CountSheetPrintPage /></RequirePermission>} />
           <Route element={<AppShell />}>
             <Route path="/" element={<DashboardPage />} />
             {/* POS terminal — full-screen cashier UI. Renders outside the app shell. */}
@@ -376,6 +381,7 @@ export function App() {
             <Route path="/suppliers/:partnerId/ledger" element={<SupplierLedgerPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/products/new" element={<ProductEditPage />} />
+            <Route path="/products/import" element={<RequirePermission permission={PERMISSIONS.product.create}><ProductImportPage /></RequirePermission>} />
             <Route path="/products/specifications" element={<ProductSpecsPage />} />
             <Route path="/products/:id/edit" element={<ProductEditPage />} />
             <Route path="/uom" element={<UomPage />} />
@@ -573,6 +579,7 @@ export function App() {
             <Route path="/inventory" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryItemsPage /></RequirePermission>} />
             <Route path="/inventory/items" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryItemsPage /></RequirePermission>} />
             <Route path="/inventory/items/:productId" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryDetailPage /></RequirePermission>} />
+            <Route path="/inventory/serial-lookup" element={<RequirePermission permission={PERMISSIONS.inventory.read}><SerialLookupPage /></RequirePermission>} />
             <Route path="/inventory/adjustments" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockAdjustmentsPage /></RequirePermission>} />
             <Route path="/inventory/waste" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><WastePage /></RequirePermission>} />
             <Route path="/inventory/transfers" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockTransfersPage /></RequirePermission>} />

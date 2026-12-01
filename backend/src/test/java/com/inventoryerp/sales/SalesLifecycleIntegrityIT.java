@@ -204,7 +204,8 @@ class SalesLifecycleIntegrityIT extends ApiTestSupport {
             String cn = ok(200, "POST", "/credit-notes", Map.of("partnerId", c, "issueDate", today, "reversedDocumentId",
                     i2, "lines", List.of(Map.of("productId", stone, "quantity", 10, "unitPrice", 50)))).get("id")
                     .asString();
-            money("/credit-notes/" + cn + "/post", null);
+            // IIP J2: goods of a sales order come back on a sales return; from the invoicing routes only as a value credit
+            money("/credit-notes/" + cn + "/post?disposition=scrap", null);
             // a credit note without a sales return is a value credit: AR drops, the order's quantity buckets do not
             // (only a closed return moves "credited", SalesReturnService.close)
             assertThat(qty(so).get("credited").asDouble()).isZero();

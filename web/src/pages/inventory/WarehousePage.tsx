@@ -31,6 +31,15 @@ import {
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 const q = (v: string | number | null | undefined) => (v === null || v === undefined ? '—' : fmtQty(Number(v)));
 
+/** IIP D4: a failed read shows its error (was a skeleton for ever, or an empty-list message). */
+function LoadError({ error, fallback }: { error: unknown; fallback: string }) {
+  return (
+    <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+      {apiMessage(error, fallback)}
+    </div>
+  );
+}
+
 function useRun() {
   const action = useWarehouseAction();
   return {
@@ -50,7 +59,7 @@ function useRun() {
 
 /** Warehouse management: bins, putaway, floor tasks, pick / pack / ship, waves and ABC cycle counts (roadmap 2.1). */
 export default function WarehousePage() {
-  const { data: locations } = useQuery({
+  const { data: locations, isLoading: locationsLoading, isError: locationsFailed, error: locationsError } = useQuery({
     queryKey: ['inventory-locations-lookup'],
     queryFn: async () =>
       (await api.get<{ data: { id: string; code: string; name: string }[] }>('/inventory/locations')).data.data ?? [],
@@ -78,7 +87,11 @@ export default function WarehousePage() {
           </select>
         </div>
       </div>
-      {!loc ? (
+      {locationsFailed ? (
+        <LoadError error={locationsError} fallback={tx('Could not load locations')} />
+      ) : locationsLoading ? (
+        <Skeleton className="h-32 w-full" />
+      ) : !loc ? (
         <p className="text-sm text-muted-foreground">{tx('No locations yet.')}</p>
       ) : (
         <Tabs defaultValue="overview">
@@ -104,9 +117,10 @@ export default function WarehousePage() {
 
 function OverviewTab({ loc }: { loc: string }) {
   const can = useAuthStore((s) => s.hasPermission);
-  const { data, isLoading } = useWarehouseOverview(loc);
+  const { data, isLoading, isError, error } = useWarehouseOverview(loc);
   const { run, pending } = useRun();
   const [steps, setSteps] = useState<string>('');
+  if (isError) return <LoadError error={error} fallback={tx('Could not load the warehouse overview')} />;
   if (isLoading || !data) return <Skeleton className="h-32 w-full" />;
   return (
     <div className="space-y-4">
@@ -187,7 +201,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function BinsTab({ loc }: { loc: string }) {
   const canManage = useAuthStore((s) => s.hasPermission)(PERMISSIONS.warehouse.manage);
-  const { data, isLoading } = useWarehouseBins(loc);
+  const { data, isLoading, isError, error } = useWarehouseBins(loc);
   const { run, pending } = useRun();
   const [code, setCode] = useState('');
   const [kind, setKind] = useState('bin');
@@ -234,7 +248,7 @@ function BinsTab({ loc }: { loc: string }) {
           <Button type="submit" disabled={!code || pending}>{tx('Add')}</Button>
         </form>
       )}
-      {isLoading ? <Skeleton className="h-24 w-full" /> : !data?.length ? (
+      {isError ? <LoadError error={error} fallback={tx('Could not load bins')} /> : isLoading ? <Skeleton className="h-24 w-full" /> : !data?.length ? (
         <p className="text-sm text-muted-foreground">{tx('No bins yet.')}</p>
       ) : (
         <Table>
@@ -287,7 +301,7 @@ function ProductPicker({ value, onChange }: { value: string; onChange: (v: strin
 
 function RulesTab({ loc }: { loc: string }) {
   const canManage = useAuthStore((s) => s.hasPermission)(PERMISSIONS.warehouse.manage);
-  const { data: rules } = usePutawayRules(loc);
+  const { data: rules, isError: rulesFailed, error: rulesError } = usePutawayRules(loc);
   const { data: bins } = useWarehouseBins(loc);
   const { run, pending } = useRun();
   const [productId, setProductId] = useState('');
@@ -323,6 +337,7 @@ function RulesTab({ loc }: { loc: string }) {
           </Button>
         </div>
       )}
+      {rulesFailed && <LoadError error={rulesError} fallback={tx('Could not load putaway rules')} />}
       <Table>
         <TableHeader>
           <TableRow>
@@ -356,7 +371,7 @@ function RulesTab({ loc }: { loc: string }) {
 function TasksTab({ loc }: { loc: string }) {
   const canOperate = useAuthStore((s) => s.hasPermission)(PERMISSIONS.warehouse.operate);
   const [status, setStatus] = useState('open');
-  const { data, isLoading } = useWarehouseTasks(loc, status);
+  const { data, isLoading, isError, error } = useWarehouseTasks(loc, status);
   const { run, pending } = useRun();
   return (
     <div className="space-y-3">
@@ -365,7 +380,7 @@ function TasksTab({ loc }: { loc: string }) {
         <option value="done">{tx('Done')}</option>
         <option value="cancelled">{tx('Cancelled')}</option>
       </select>
-      {isLoading ? <Skeleton className="h-24 w-full" /> : !data?.length ? (
+      {isError ? <LoadError error={error} fallback={tx('Could not load tasks')} /> : isLoading ? <Skeleton className="h-24 w-full" /> : !data?.length ? (
         <p className="text-sm text-muted-foreground">{tx('No tasks.')}</p>
       ) : (
         <Table>
@@ -412,7 +427,7 @@ function TasksTab({ loc }: { loc: string }) {
 
 function PicksTab({ loc }: { loc: string }) {
   const canOperate = useAuthStore((s) => s.hasPermission)(PERMISSIONS.warehouse.operate);
-  const { data } = usePickOrders(loc);
+  const { data, isError: picksFailed, error: picksError } = usePickOrders(loc);
   const { data: waves } = useWaves(loc);
   const { run, pending } = useRun();
   const [productId, setProductId] = useState('');
@@ -491,6 +506,7 @@ function PicksTab({ loc }: { loc: string }) {
           )}
         </div>
       )}
+      {picksFailed && <LoadError error={picksError} fallback={tx('Could not load pick orders')} />}
       <Table>
         <TableHeader>
           <TableRow>
@@ -575,7 +591,8 @@ function PicksTab({ loc }: { loc: string }) {
 }
 
 function PickOrderDetail({ id }: { id: string }) {
-  const { data } = usePickOrder(id);
+  const { data, isError, error } = usePickOrder(id);
+  if (isError) return <LoadError error={error} fallback={tx('Could not load the pick order')} />;
   if (!data) return <Skeleton className="h-20 w-full" />;
   return (
     <Card>
@@ -616,7 +633,7 @@ function PickOrderDetail({ id }: { id: string }) {
 
 function AbcTab({ loc }: { loc: string }) {
   const can = useAuthStore((s) => s.hasPermission);
-  const { data, isLoading } = useAbc(loc);
+  const { data, isLoading, isError, error } = useAbc(loc);
   const { run, pending } = useRun();
   return (
     <div className="space-y-3">
@@ -632,7 +649,7 @@ function AbcTab({ loc }: { loc: string }) {
           </Button>
         )}
       </div>
-      {isLoading ? <Skeleton className="h-24 w-full" /> : !data?.rows.length ? (
+      {isError ? <LoadError error={error} fallback={tx('Could not load the ABC classes')} /> : isLoading ? <Skeleton className="h-24 w-full" /> : !data?.rows.length ? (
         <p className="text-sm text-muted-foreground">{tx('Not classified yet.')}</p>
       ) : (
         <Table>

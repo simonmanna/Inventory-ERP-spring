@@ -732,4 +732,68 @@ class QuarryIT extends ApiTestSupport {
         Res std = as("POST", "/quarry/materials", Map.of("name", "Bad", "productId", UUID.randomUUID().toString()));
         assertThat(std.status()).isEqualTo(400);
     }
+
+    @Autowired
+    com.inventoryerp.inventory.application.StockService stockEngine;
+
+    String adminUser() {
+        return jdbc.sql("SELECT id FROM \"User\" WHERE \"organizationId\" = ? AND email = 'admin@demo.test'")
+                .param(demoOrg).query(String.class).single();
+    }
+
+    @Test
+    @DisplayName("IIP OI-1: explosives at an odd cost post the exact issued value (per-product GL follows the ledger)")
+    void oddCostExplosiveIssueTieOut() {
+        Site s = site();
+        JsonNode g = ok(201, "POST", "/quarry/magazines", Map.of("siteId", s.id(), "name", "Odd magazine " + sfx + sites,
+                "licenceNumber", "MAG-LIC-2", "licenceExpiresOn", LocalDate.now().plusYears(1).toString(),
+                "capacityKg", 2000, "keeperEmployeeId", employee));
+        String loc = g.get("locationId").asString();
+        ok(200, "POST", "/procurement/goods-receipts/adhoc", Map.of("partnerId", supplier, "warehouseId", loc,
+                "receivedAt", Instant.now().toString(), "lines", List.of(Map.of("productId", explosiveProduct,
+                        "description", "Emulsion", "quantity", 1000, "unitCost", new BigDecimal("1.234567")))));
+        String explosiveId = jdbc.sql("SELECT id FROM \"QuarryExplosive\" WHERE \"organizationId\" = ? AND"
+                + " \"productId\" = ? AND \"deletedAt\" IS NULL").params(demoOrg, explosiveProduct).query(String.class)
+                .optional().orElse(null);
+        if (explosiveId == null) {
+            explosiveId = ok(201, "POST", "/quarry/explosives", Map.of("productId", explosiveProduct, "kind",
+                    "high_explosive", "hazardClass", "1.1D", "unNumber", "UN0241", "netExplosiveKg", 1))
+                    .get("id").asString();
+        }
+        Magazine m = new Magazine(g.get("id").asString(), loc, explosiveId);
+        String blastId = blast(s);
+        String admin = adminUser();
+        BigDecimal before = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, admin, explosiveProduct);
+        for (int kg : List.of(7, 11, 13)) {
+            JsonNode req = request(blastId, m, kg, requesterToken);
+            approve(req);
+            Res issued = keyed("POST", "/quarry/explosive-issues/" + req.get("id").asString() + "/issue", null,
+                    keeperToken);
+            assertThat(issued.status()).as(issued.raw().body()).isEqualTo(200);
+        }
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, admin, explosiveProduct).subtract(before))
+                .as("per-product ledger − GL moved by the explosive issues").isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("IIP OI-3 / M-10: an extraction reverse takes back only the stone still in the stockpile")
+    void extractionReverseIsStrictOnHand() {
+        Site s = site();
+        String wt = ticket("internal_haulage", "completed", 30000);
+        JsonNode p = money("/quarry/extraction-logs", log(s, List.of(Map.of("method", "weighbridge",
+                "weighbridgeTicketId", wt)), List.of(Map.of("kind", "labour", "employeeId", employee, "hours", 4)),
+                List.of(), Map.of("post", true)));
+        assertThat(stockAt(s.locationId(), romProduct)).isEqualByComparingTo("30");
+        String admin = adminUser();
+        TenantContext.run(TenantStore.user(demoOrg, admin), () -> new TransactionTemplate(txm).executeWithoutResult(
+                st -> stockEngine.issue(com.inventoryerp.inventory.application.StockMove.of(romProduct, s.locationId(),
+                        new BigDecimal("10")).source("iip_oi3_test", p.get("id").asString()))));
+        Res r = keyed("POST", "/quarry/extraction-logs/" + p.get("id").asString() + "/reverse", Map.of("reason",
+                "Wrong shift"), adminToken);
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(400);
+        assertThat(msg(r)).startsWith("Extraction " + p.get("code").asString() + " cannot be reversed: only 20 of 30");
+        assertThat(stockAt(s.locationId(), romProduct)).isEqualByComparingTo("20");
+        assertThat(ok(200, "GET", "/quarry/extraction-logs/" + p.get("id").asString(), null).get("status").asString())
+                .isEqualTo("posted");
+    }
 }

@@ -240,4 +240,36 @@ class ProjectCostScenarioIT extends ApiTestSupport {
         assertThat(bad.status()).as(bad.raw().body()).isEqualTo(400);
         assertThat(bad.body().get("message").asString()).isEqualTo("Project not found");
     }
+
+    @Test
+    @DisplayName("IIP OI-1: material issues at an odd AVCO cost post the exact issued value; reversal restores it")
+    void oddCostIssuesTieOut() {
+        String pid = ok(201, "POST", "/projects", Map.of("code", "PRO-" + sfx, "name", "Odd cost " + sfx)).get("id")
+                .asString();
+        String wbs = ok(201, "POST", "/projects/" + pid + "/wbs", Map.of("code", "1", "name", "Works")).get("id")
+                .asString();
+        ok(200, "POST", "/projects/" + pid + "/status", Map.of("status", "active"));
+        String id = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"trackInventory\","
+                        + " \"costingMethod\", \"costPrice\", \"salesPrice\", \"updatedAt\") VALUES (?, ?, ?, ?,"
+                        + " 'stockable', true, 'AVCO'::\"CostingMethod\", 0, 0, now())")
+                .params(id, demoOrg, "PJO-" + UUID.randomUUID().toString().substring(0, 8), "Odd cement " + sfx).update();
+        ok(200, "POST", "/inventory/direct-stock/in", Map.of("locationId", store, "responsibleById", adminId,
+                "approvedById", adminId, "items", List.of(Map.of("productId", id, "quantity", 8, "unitCost",
+                        new BigDecimal("1234.567891")))));
+        BigDecimal before = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, id);
+        String first = null;
+        for (int i = 0; i < 6; i++) {
+            Res r = post("/projects/" + pid + "/costs/issue", Map.of("wbsId", wbs, "productId", id, "locationId",
+                    store, "quantity", 1));
+            assertThat(r.status()).as(r.raw().body()).isIn(200, 201);
+            first = first == null ? r.body().get("id").asString() : first;
+        }
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, id).subtract(before))
+                .as("per-product ledger − GL moved by six issues").isEqualByComparingTo("0");
+        Res rev = post("/projects/costs/" + first + "/reverse", null);
+        assertThat(rev.status()).as(rev.raw().body()).isIn(200, 201);
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, id).subtract(before))
+                .as("after a reversal").isEqualByComparingTo("0");
+    }
 }

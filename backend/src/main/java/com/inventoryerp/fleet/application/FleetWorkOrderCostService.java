@@ -218,6 +218,69 @@ public class FleetWorkOrderCostService {
         return saved(w, db.insert(FleetWorkOrderLine.class, data));
     }
 
+    /**
+     * IIP OI-2 follow-up: reversing a part return takes the units back against the {@code return_in} rows that brought
+     * them (newest first, net of earlier take-backs; their lot and serial unit; {@code reversesLedgerId}), so the issue
+     * row counts them as out again and the part line's own reversal can return its full quantity. Any rest (a legacy
+     * return posted before SW-3, without linked rows) is issued unlinked as before. Quantity only: the return's
+     * journal is reversed by the caller.
+     */
+    private void takeBackReturn(Map<String, Object> part, Map<String, Object> l, String code) {
+        String org = FleetDb.org();
+        String productId = (String) l.get("productId");
+        String variantId = (String) l.get("variantId");
+        String issueCode = (String) part.get("stockLedgerCode");
+        List<Object> params = new ArrayList<>(List.of(org, productId));
+        params.add(variantId);
+        String issue;
+        if (issueCode != null) {
+            issue = "i.\"ledgerCode\" = ?";
+            params.add(issueCode);
+        } else {
+            issue = "i.\"referenceType\" = ? AND i.\"referenceId\" = ?";
+            params.add(SOURCE);
+            params.add(code);
+        }
+        List<Map<String, Object>> rows = SqlRows.list(db.jdbc().sql("SELECT r.id, r.\"batchId\", r.\"serialId\","
+                        + " r.\"locationId\", r.\"quantityChange\" AS q FROM \"InventoryLedger\" r"
+                        + " JOIN \"InventoryLedger\" i ON i.id = r.\"reversesLedgerId\""
+                        + " WHERE r.\"organizationId\" = ? AND r.type::text = 'return_in' AND r.\"quantityChange\" > 0"
+                        + " AND r.\"productId\" = ? AND r.\"variantId\" IS NOT DISTINCT FROM ? AND " + issue
+                        + " ORDER BY r.\"createdAt\" DESC, r.seq DESC FOR UPDATE OF r")
+                .params(params.toArray()));
+        BigDecimal need = SqlRows.dec(l, "quantity");
+        for (Map<String, Object> r : rows) {
+            if (need.signum() <= 0) {
+                break;
+            }
+            BigDecimal taken = db.jdbc().sql("SELECT COALESCE(SUM(-\"quantityChange\"), 0) FROM \"InventoryLedger\""
+                            + " WHERE \"organizationId\" = ? AND \"reversesLedgerId\" = ? AND \"quantityChange\" < 0")
+                    .params(org, r.get("id")).query(BigDecimal.class).single();
+            BigDecimal left = SqlRows.dec(r, "q").subtract(taken);
+            if (left.signum() <= 0) {
+                continue;
+            }
+            BigDecimal qty = left.min(need);
+            StockMove m = StockMove.of(productId, (String) r.get("locationId"), qty).variant(variantId).skipGl()
+                    .requireAvailable(true).moveType("internal_use").source(SOURCE, code).reference(code)
+                    .notes("Reversal of a part return on work order " + code).reverses((String) r.get("id"));
+            if (r.get("batchId") != null) {
+                m.pinnedBatchIds = List.of((String) r.get("batchId"));
+            }
+            if (r.get("serialId") != null) {
+                m.serials(db.jdbc().sql("SELECT \"serialNumber\" FROM \"InventorySerial\" WHERE id = ? AND"
+                        + " \"organizationId\" = ?").params(r.get("serialId"), FleetDb.org()).query(String.class).list());
+            }
+            stock.issue(m);
+            need = need.subtract(qty);
+        }
+        if (need.signum() > 0) {
+            stock.issue(StockMove.of(productId, (String) l.get("locationId"), need).variant(variantId).skipGl()
+                    .requireAvailable(true).moveType("internal_use").source(SOURCE, code).reference(code)
+                    .notes("Reversal of a part return on work order " + code));
+        }
+    }
+
     // ------------------------------------------------------------------ labour
 
     /** Book labour: hours × rate (default the employee's hourly rate); posted only with labour absorption on. */
@@ -327,20 +390,28 @@ public class FleetWorkOrderCostService {
                 if (SqlRows.dec(l, "returnedQuantity").signum() > 0) {
                     throw ApiException.badRequest("Part of this line was returned; reverse the returns first");
                 }
-                stock.receive(StockMove.of((String) l.get("productId"), (String) l.get("locationId"),
-                        SqlRows.dec(l, "quantity")).variant((String) l.get("variantId"))
-                        .unitCost(SqlRows.dec(l, "unitCost")).moveType("reversal_in").source(SOURCE, code)
-                        .reference(code).notes("Reversal of a part issued to work order " + code));
+                // IIP OI-2: the part comes back against its issue row (its lots, serial units and cost;
+                // reversesLedgerId), with no restock journal: the issue journal is reversed below.
+                String issueCode = (String) l.get("stockLedgerCode");
+                stockReturns.returnFromSource(
+                        new com.inventoryerp.inventory.application.StockReversalService.ReturnFromSource(
+                                issueCode != null
+                                        ? com.inventoryerp.inventory.application.StockReversalService.IssueSource
+                                                .ledgerCodes(List.of(issueCode))
+                                        : com.inventoryerp.inventory.application.StockReversalService.IssueSource
+                                                .of(SOURCE, code),
+                                List.of(com.inventoryerp.inventory.application.StockReversalService.ReturnLine.of(
+                                        (String) l.get("productId"), (String) l.get("variantId"),
+                                        SqlRows.dec(l, "quantity"))),
+                                SOURCE, code, code, "Reversal of a part issued to work order " + code, null,
+                                (String) l.get("locationId"), false, "reversal_in"));
             }
             case "part_return" -> {
                 Map<String, Object> part = line(workOrderId, (String) l.get("returnOfLineId"), true);
                 if (!"posted".equals(part.get("status"))) {
                     throw ApiException.badRequest("The returned part line is no longer posted");
                 }
-                stock.issue(StockMove.of((String) l.get("productId"), (String) l.get("locationId"),
-                        SqlRows.dec(l, "quantity")).variant((String) l.get("variantId")).skipGl()
-                        .requireAvailable(true).moveType("internal_use").source(SOURCE, code).reference(code)
-                        .notes("Reversal of a part return on work order " + code));
+                takeBackReturn(part, l, code);
                 db.update(FleetWorkOrderLine.class, (String) part.get("id"), Obj.of("returnedQuantity",
                         SqlRows.dec(part, "returnedQuantity").subtract(SqlRows.dec(l, "quantity"))));
             }

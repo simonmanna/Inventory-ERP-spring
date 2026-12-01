@@ -159,7 +159,7 @@ public abstract class ApiTestSupport {
     private static final java.util.regex.Pattern KEY_REQUIRED = java.util.regex.Pattern.compile(
             "^/(inventory/(direct-stock/(in|out)|opening-stock/(import|runs/[^/]+/batches/[^/]+/retry)|counts/[^/]+/submit|transfers/[^/]+/(receive|approve|dispatch)"
                     + "|(waste|adjustments)/[^/]+/approve)|warehouse/pick-orders/[^/]+/ship"
-                    + "|procurement/goods-receipts/adhoc|(sales|crm)/quotations/[^/]+/convert"
+                    + "|procurement/goods-receipts/adhoc|(sales|crm)/quotations/[^/]+/convert|products/import/apply"
                     // sales readiness R2: invoice, credit-note, deposit, sales money, cash-sale, delivery, return routes
                     + "|invoices(/[^/]+/(post|cancel|issue-undelivered))?|credit-notes(/[^/]+/(post|allocate|reverse))?"
                     + "|customer-deposits(/[^/]+/(classify|apply|refund|void|applications/[^/]+/reverse))?"

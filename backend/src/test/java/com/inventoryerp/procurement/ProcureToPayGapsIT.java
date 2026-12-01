@@ -354,6 +354,58 @@ class ProcureToPayGapsIT extends ApiTestSupport {
         assertThat(onHandAt(product, yard)).isEqualByComparingTo("3");
     }
 
+    @Test
+    @DisplayName("IIP F7 / M-20: a return over two receipts ships from each receipt's warehouse, in the receipt's lot;"
+            + " a virtual / transit location is refused")
+    void returnSplitsPerReceiptWarehouseAndLot() {
+        String supplier = partner("F7 Split");
+        String other = partner("F7 Other");
+        String product = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"trackInventory\","
+                        + " \"batchTracking\", \"costingMethod\", \"costPrice\", \"salesPrice\", \"updatedAt\") VALUES"
+                        + " (?, ?, ?, ?, 'stockable', true, true, 'AVCO'::\"CostingMethod\", 0, 0, now())")
+                .params(product, demoOrg, "PG-" + suffix(), "Lot item " + suffix()).update();
+        String yard1 = ok(201, "POST", "/inventory/locations", Map.of("code", "F7A-" + suffix(), "name", "Yard A "
+                + suffix(), "type", "warehouse")).get("id").asString();
+        String yard2 = ok(201, "POST", "/inventory/locations", Map.of("code", "F7B-" + suffix(), "name", "Yard B "
+                + suffix(), "type", "warehouse")).get("id").asString();
+        String old = "OLD-" + suffix();
+        String l1 = "L1-" + suffix();
+        String l2 = "L2-" + suffix();
+        lotReceipt(other, yard1, product, 2, 10, old);
+        lotReceipt(supplier, yard1, product, 3, 10, l1);
+        lotReceipt(supplier, yard2, product, 4, 10, l2);
+        String note = returnNote(supplier, null, product, 5, 10).get("id").asString();
+        money("PATCH", "/procurement/debit-notes/" + note + "/post", null);
+        assertThat(onHandAt(product, yard1)).as("3 from the first receipt's warehouse").isEqualByComparingTo("2");
+        assertThat(onHandAt(product, yard2)).as("2 from the second").isEqualByComparingTo("2");
+        assertThat(lot(product, yard1, old)).as("another supplier's older lot stays").isEqualByComparingTo("2");
+        assertThat(lot(product, yard1, l1)).isEqualByComparingTo("0");
+        assertThat(lot(product, yard2, l2)).isEqualByComparingTo("2");
+
+        String transit = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"InventoryLocation\" (id, \"organizationId\", code, name, type, \"updatedAt\") VALUES"
+                + " (?, ?, ?, ?, 'transit', now())").params(transit, demoOrg, "F7T-" + suffix(), "Transit " + suffix())
+                .update();
+        String bad = returnNote(supplier, transit, product, 1, 10).get("id").asString();
+        Res refused = keyed("PATCH", "/procurement/debit-notes/" + bad + "/post", null);
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.body().get("message").asString()).startsWith("Goods are returned to a supplier from a stock"
+                + " location");
+    }
+
+    void lotReceipt(String supplier, String locationId, String productId, int qty, int unitCost, String batch) {
+        ok(200, "POST", "/procurement/goods-receipts/adhoc", Map.of("partnerId", supplier, "warehouseId", locationId,
+                "receivedAt", Instant.now().toString(), "lines", List.of(Map.of("productId", productId, "description",
+                        "Lot item", "quantity", qty, "unitCost", unitCost, "batchNumber", batch))));
+    }
+
+    BigDecimal lot(String productId, String locationId, String batch) {
+        return jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"InventoryBatch\" WHERE \"productId\" = ? AND"
+                + " \"locationId\" = ? AND \"batchNumber\" = ?").params(productId, locationId, batch)
+                .query(BigDecimal.class).single();
+    }
+
     // ------------------------------------------------------------------ F5
 
     @Test

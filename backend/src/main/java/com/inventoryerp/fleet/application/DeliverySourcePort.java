@@ -59,6 +59,13 @@ public interface DeliverySourcePort {
      */
     default void deliveryChanged(String sourceId, String loadId, Instant at) {}
 
+    /**
+     * IIP J2 (S3): lock the source document and its lines ({@code FOR UPDATE}) before a trip moves stock (dispatch,
+     * proof of delivery, load return), so the lock order is source → source lines → stock, the order a sales return's
+     * receive uses. Called inside that transaction after the delivery order and the trip are locked. Default: nothing.
+     */
+    default void lockForStock(String sourceId) {}
+
     record Source(String number, String partnerId, String branchId, String locationId, String siteId,
             LocalDate requestedDate, List<SourceLine> lines) {}
 

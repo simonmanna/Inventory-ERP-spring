@@ -171,6 +171,18 @@ public final class SettingRegistry {
                         + " till or device (offline sync ops, POS sales and payments, cash sessions, cash drawer) are"
                         + " exempt: an older one is accepted and flagged lateSync for review, never refused.",
                 7, null, false, ORG_ONLY);
+        // IIP E2: lead days of the expiring-lot alert (the alert rule's own threshold, when set, wins).
+        def("inventory.expiryAlertDays", "inventory", "number", "Expiry Alert Lead Days",
+                "Lots with stock that expire within this many days (or have expired) raise the daily Expiring lots"
+                        + " alert. An Expiring lots alert rule with its own threshold overrides this.",
+                30, null, false, ORG_ONLY);
+        // IIP E8: opt-in ABC automation (both off by default).
+        def("inventory.abcAutoRefresh", "inventory", "bool", "Refresh ABC Classes Nightly",
+                "Every night, recompute the ABC classes of each location that already has them (same as Classify on"
+                        + " the warehouse ABC screen).", false, null, false, ORG_ONLY);
+        def("inventory.cycleCountDueAlerts", "inventory", "bool", "Cycle Count Due Alerts",
+                "Raise the daily Cycle counts due alert for locations whose ABC-classified products are due for a"
+                        + " count and not yet in an open cycle count.", false, null, false, ORG_ONLY);
         def("inventory.defaultBatchTracking", "inventory", "bool", "Default Batch Tracking (new products)", null,
                 false, null, false, ORG_ONLY);
         def("inventory.defaultExpiryTracking", "inventory", "bool", "Default Expiry Tracking (new products)", null,

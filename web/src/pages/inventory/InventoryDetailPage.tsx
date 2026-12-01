@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { formatCurrency } from '@/lib/utils';
 import { apiErrorMessage } from '@/lib/api-error';
 import { costText } from '@/features/inventory/cost-visibility';
+import { fmtQty } from '@/features/inventory/stock-levels';
 
 /** IPR S-2: a cost the server hides (null) without inventory_valuation:read shows as a dash, never as zero. */
 const costCurrency = (v: number | string | null | undefined) => costText(v, true, formatCurrency);
@@ -22,6 +23,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useInventoryItemDetail, type InventoryItemDetail } from '@/features/inventory/api';
 import { ProductUnitEquivalents } from '@/features/products/unit-profile-card';
 import { tx } from '@/lib/i18n/tx';
+import { LotsSerialsTab } from '@/features/inventory/lots-serials-tab';
 
 function getTotalQuantity(data: InventoryItemDetail): number {
   return data.items.reduce((s, i) => s + Number(i.quantity), 0);
@@ -134,20 +136,20 @@ function TabOverview({ data }: { data: InventoryItemDetail }) {
               <div className="p-3 bg-muted/30 rounded-lg border">
                 <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('On Hand')}</p>
                 <p className={`text-2xl font-bold mt-0.5 ${isOutOfStock(data) ? 'text-destructive' : isLowStock(data) ? 'text-amber-600' : ''}`}>
-                  {getTotalQuantity(data).toLocaleString()}
+                  {fmtQty(getTotalQuantity(data))}
                 </p>
                 <ProductUnitEquivalents productId={product.id} quantity={getTotalQuantity(data)} />
               </div>
               <div className="p-3 bg-muted/30 rounded-lg border">
                 <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Min. Level')}</p>
-                <p className="text-2xl font-bold mt-0.5">{Number(product.minQuantity ?? 0).toLocaleString()}</p>
+                <p className="text-2xl font-bold mt-0.5">{fmtQty(Number(product.minQuantity ?? 0))}</p>
               </div>
             </div>
             <dl className="divide-y">
               <InfoRow label={tx('Unit Cost')} value={costCurrency(product.costPrice)} />
               <InfoRow label={tx('Sales Price')} value={formatCurrency(product.salesPrice)} />
               <InfoRow label={tx('Stock Value')} value={<span className="font-bold text-emerald-600">{costCurrency(data.totalValue)}</span>} />
-              <InfoRow label={tx('Reorder Qty')} value={Number(product.reorderQty ?? 0) > 0 ? Number(product.reorderQty).toLocaleString() : null} />
+              <InfoRow label={tx('Reorder Qty')} value={Number(product.reorderQty ?? 0) > 0 ? fmtQty(Number(product.reorderQty)) : null} />
             </dl>
           </CardContent>
         </Card>
@@ -222,11 +224,11 @@ function TabStockMoves({ data }: { data: InventoryItemDetail }) {
               <TableCell className="text-sm">{log.location?.name ?? '—'}</TableCell>
               <TableCell className="text-right">
                 <span className={`font-bold text-sm ${log.quantityChange >= 0 ? 'text-emerald-600' : 'text-destructive'}`}>
-                  {log.quantityChange >= 0 ? '+' : ''}{log.quantityChange.toLocaleString()}
+                  {log.quantityChange >= 0 ? '+' : ''}{fmtQty(Number(log.quantityChange))}
                 </span>
               </TableCell>
-              <TableCell className="text-right text-sm text-muted-foreground">{log.qtyBefore.toLocaleString()}</TableCell>
-              <TableCell className="text-right text-sm font-semibold">{log.balanceAfter.toLocaleString()}</TableCell>
+              <TableCell className="text-right text-sm text-muted-foreground">{fmtQty(Number(log.qtyBefore))}</TableCell>
+              <TableCell className="text-right text-sm font-semibold">{fmtQty(Number(log.balanceAfter))}</TableCell>
               <TableCell className="text-xs text-muted-foreground font-mono">{log.batch?.batchNumber ?? '—'}</TableCell>
               <TableCell className="text-xs text-muted-foreground">{log.referenceType ?? log.notes ?? '—'}</TableCell>
             </TableRow>
@@ -254,7 +256,7 @@ function TabLocations({ data }: { data: InventoryItemDetail }) {
       <div className="flex items-center gap-4 p-4 bg-white rounded-lg border shadow-sm">
         <div>
           <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Total Across All Locations')}</p>
-          <p className="text-2xl font-bold">{totalQty.toLocaleString()}</p>
+          <p className="text-2xl font-bold">{fmtQty(totalQty)}</p>
         </div>
         <Separator orientation="vertical" className="h-10" />
         <div>
@@ -290,11 +292,11 @@ function TabLocations({ data }: { data: InventoryItemDetail }) {
                 <div className="grid grid-cols-2 gap-3 mb-3">
                   <div className="p-2 bg-muted/30 rounded border">
                     <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('On Hand')}</p>
-                    <p className={`text-lg font-bold ${isLow ? 'text-amber-600' : ''}`}>{ls.quantity.toLocaleString()}</p>
+                    <p className={`text-lg font-bold ${isLow ? 'text-amber-600' : ''}`}>{fmtQty(Number(ls.quantity))}</p>
                   </div>
                   <div className="p-2 bg-muted/30 rounded border">
                     <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Minimum')}</p>
-                    <p className="text-lg font-bold">{minQty.toLocaleString()}</p>
+                    <p className="text-lg font-bold">{fmtQty(minQty)}</p>
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -348,7 +350,7 @@ function TabTransactions({ data }: { data: InventoryItemDetail }) {
               <TableCell><TxnTypePill type={t.type} /></TableCell>
               <TableCell className="text-right">
                 <span className={`font-bold text-sm ${t.quantityChange >= 0 ? 'text-emerald-600' : 'text-destructive'}`}>
-                  {t.quantityChange >= 0 ? '+' : ''}{t.quantityChange.toLocaleString()}
+                  {t.quantityChange >= 0 ? '+' : ''}{fmtQty(Number(t.quantityChange))}
                 </span>
               </TableCell>
               <TableCell className="text-right text-sm">{t.unitCost ? formatCurrency(t.unitCost) : '—'}</TableCell>
@@ -392,7 +394,7 @@ function TabMenuUsage({ data }: { data: InventoryItemDetail }) {
             <TableRow key={mp.id} className="hover:bg-muted/20">
               <TableCell className="font-semibold text-sm">{mp.menuItem.name}</TableCell>
               <TableCell>{mp.menuItem.code && <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono text-primary font-semibold">{mp.menuItem.code}</code>}</TableCell>
-              <TableCell className="text-right font-bold text-sm">{Number(mp.quantity).toLocaleString()}</TableCell>
+              <TableCell className="text-right font-bold text-sm">{fmtQty(Number(mp.quantity))}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -438,8 +440,8 @@ function TabPurchaseOrders({ data }: { data: InventoryItemDetail }) {
               <TableCell className="text-sm">{poi.order.partner.name}</TableCell>
               <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{date(poi.order.createdAt)}</TableCell>
               <TableCell><PoStatusBadge status={poi.order.status} /></TableCell>
-              <TableCell className="text-right font-bold text-sm">{Number(poi.quantity).toLocaleString()}</TableCell>
-              <TableCell className="text-right text-sm"><span className={Number(poi.receivedQuantity) < Number(poi.quantity) ? 'text-amber-600 font-bold' : 'text-emerald-600 font-bold'}>{Number(poi.receivedQuantity).toLocaleString()}</span></TableCell>
+              <TableCell className="text-right font-bold text-sm">{fmtQty(Number(poi.quantity))}</TableCell>
+              <TableCell className="text-right text-sm"><span className={Number(poi.receivedQuantity) < Number(poi.quantity) ? 'text-amber-600 font-bold' : 'text-emerald-600 font-bold'}>{fmtQty(Number(poi.receivedQuantity))}</span></TableCell>
               <TableCell className="text-right text-sm">{costCurrency(poi.unitPrice)}</TableCell>
               <TableCell className="text-right font-bold text-sm">{costCurrency(poi.subtotal)}</TableCell>
             </TableRow>
@@ -562,6 +564,7 @@ export default function InventoryDetailPage() {
     { id: 'stock-moves', label: tx('Stock Moves'), icon: ArrowRightLeft, count: data?.recentLedger.length },
     { id: 'locations', label: tx('Locations & Qty'), icon: MapPin, count: data?.items.length },
     { id: 'transactions', label: tx('Transactions'), icon: Activity, count: data?.recentLedger.length },
+    { id: 'lots-serials', label: tx('Lots & Serials'), icon: PackageSearch, count: data?.batches.length },
     { id: 'menu-usage', label: tx('Menu Usage'), icon: UtensilsCrossed, count: data?.menuProducts.length },
     { id: 'purchases', label: tx('Purchases'), icon: ShoppingCart, count: data?.purchaseOrderLines.length },
     { id: 'accounting', label: tx('Accounting'), icon: BookOpen, count: null },
@@ -652,7 +655,7 @@ export default function InventoryDetailPage() {
             <div className="flex items-center gap-1.5">
               <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Qty On Hand:')}</span>
               <span className={`font-bold text-sm ${isOutOfStock(data) ? 'text-destructive' : isLowStock(data) ? 'text-amber-600' : 'text-emerald-600'}`}>
-                {getTotalQuantity(data).toLocaleString()}
+                {fmtQty(getTotalQuantity(data))}
               </span>
             </div>
             <Separator orientation="vertical" className="h-4" />
@@ -697,6 +700,7 @@ export default function InventoryDetailPage() {
               <TabsContent value="stock-moves" className="mt-0 outline-none"><TabStockMoves data={data} /></TabsContent>
               <TabsContent value="locations" className="mt-0 outline-none"><TabLocations data={data} /></TabsContent>
               <TabsContent value="transactions" className="mt-0 outline-none"><TabTransactions data={data} /></TabsContent>
+              <TabsContent value="lots-serials" className="mt-0 outline-none"><LotsSerialsTab productId={data.product.id} batches={data.batches} /></TabsContent>
               <TabsContent value="menu-usage" className="mt-0 outline-none"><TabMenuUsage data={data} /></TabsContent>
               <TabsContent value="purchases" className="mt-0 outline-none"><TabPurchaseOrders data={data} /></TabsContent>
               <TabsContent value="accounting" className="mt-0 outline-none"><TabAccounting data={data} /></TabsContent>

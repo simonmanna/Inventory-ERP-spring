@@ -26,6 +26,28 @@ export async function fetchAllStockLevels(locationId: string): Promise<StockLeve
   return out;
 }
 
+/** Filters of the Stock Levels screen. */
+export interface StockLevelsFilter {
+  search: string;
+  locationId: string;
+  view: 'all' | 'low' | 'out';
+  page: number;
+  pageSize: number;
+}
+
+/**
+ * Query string of the Stock Levels screen (IIP D1 / D6): always paged, stock-tracked goods only (`stockOnly`), and the
+ * blank / "all" filters left out.
+ */
+export function stockLevelsQuery(f: StockLevelsFilter): string {
+  const params = new URLSearchParams({ stockOnly: 'true', page: String(f.page), pageSize: String(f.pageSize) });
+  if (f.search) params.set('search', f.search);
+  if (f.locationId && f.locationId !== 'all') params.set('locationId', f.locationId);
+  if (f.view === 'low') params.set('lowStock', 'true');
+  if (f.view === 'out') params.set('outOfStock', 'true');
+  return params.toString();
+}
+
 export const fmtQty = (n: number) =>
   Number(n.toFixed(4)).toLocaleString(undefined, { maximumFractionDigits: 4 });
 

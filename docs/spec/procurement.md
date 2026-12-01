@@ -68,6 +68,12 @@ same points as Nest. No subscribers in this module.
 
 ## Deviations
 
+- **IIP N15 / M-17 (2026-11-30, pending owner review).** A goods-receipt draft created without `receivedAt` is stored
+  with `receivedAt` = `createdAt` (one timestamp) and is dated when it is posted (`receivedAt` set to the post time,
+  stock, GRNI, FX rate and the backdate limit use it). Nest kept the creation time, so a draft keyed in more than
+  `inventory.maxBackdateDays` before posting was refused. A receipt date given explicitly (screen, offline
+  `grn.receive`) is kept as before. Test: `IipCountsEngineIT.undatedDraftReceiptDatedAtPost`.
+
 - **IPR Phase 1a, LK-1 (2026-11-27).** The PO receive route and goods-receipt post take the supplier lock
   (`BillReceiptMatcherService.lockSupplier`) before they update any purchase-order row. A bill post takes the same
   order (supplier → receipt lines → PO lines → PO), so a receipt and a bill on the same order no longer deadlock
@@ -160,6 +166,7 @@ Post-parity fixes (ADR-PROCUREMENT-001 wave 1, `fix(procurement)!`, 2026-10-30; 
 | P1-7 | vendor bill priced above a vouchered receipt | difference silently dropped (AP at receipt value) | Dr PPV / Cr AP for the difference; bill residual carries it; receipt lines locked `FOR UPDATE` while matching |
 | I5 S-3 | landed cost / voucher post and reversal on lots, serials and averages | re-costs lots and serials without the stock engine's quant lock (a concurrent issue could read the old cost) | takes the engine's quant locks first and writes layer costs through the inventory API `LayerCostWriter` (module boundary); no route change |
 | P1-12 | receiving a service / non-tracked product | put into stock and vouchered — and the bill expensed it again (AP twice) | not stocked, not vouchered; billed as an expense |
+| IIP E7 | serial numbers on purchase receipts | `ReceiveLineDto` has no serials: a product under `inventory.serialPolicy=required` could not be received by PO or goods receipt | optional `serialNumbers` (array of non-blank strings, ≤ 10,000, no repeats) on `POST /purchase-orders/:id/receive` lines and on goods-receipt lines (draft, ad-hoc); stored on `GoodsReceiptLine."serialNumbers"` (jsonb, V754) and handed to the stock engine at post, which enforces the policy and one serial per base unit; goods-receipt lines carry the extra `serialNumbers` field in responses. Omitted = Nest behaviour |
 
 Same as Nest, kept on purpose:
 
@@ -171,6 +178,19 @@ Same as Nest, kept on purpose:
 - `PATCH /purchase-orders/:id` sets `expectedDeliveryDate` to `null` when the field is omitted (Nest passes
   `null` explicitly) but leaves `description` / `notes` / `terms` untouched when omitted.
 - Business timestamps Nest sets with `new Date()` use the database clock (`clock_timestamp()`), as in every module.
+
+IIP J4 (branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)):
+
+- **F7: a return-to-vendor ships from each receipt's warehouse, in the receipt's lot.** A note line that takes open
+  quantity from several receipts issues per (warehouse, lot) of the receipt lines it consumed (the named location when
+  the note names one), not the whole line from the first receipt's warehouse; a lot-tracked line pins the receipt
+  line's batch (MANUAL), so another supplier's older lot is not returned.
+- **M-20: the location a note names is checked.** It must still exist (400 "The return location no longer exists"),
+  be in the user's data scope (403 "This location is outside your data access") and hold stock (virtual / transit:
+  400 "Goods are returned to a supplier from a stock location, not from <name> (<type>)").
+- **LK-2: a goods-receipt reversal takes the supplier lock** (the bill matcher's advisory lock) right after the
+  receipt row and before the receipt lines and the order — the order a receipt post and a bill post take.
+
 
 ## Status
 

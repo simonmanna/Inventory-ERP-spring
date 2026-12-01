@@ -222,16 +222,17 @@ public class GoodsReceiptsService {
             params.add(partnerId);
             params.add(stringOrNull(input.get("branchId")));
             params.add(String.valueOf(warehouseId));
-            if (hasReceivedAt) {
-                params.add(SqlRows.ts(EntityPatch.toInstant(String.valueOf(receivedAt))));
-            }
+            // IIP N15 / M-17: a draft without a receipt date is stamped with its creation time in both columns
+            // (receivedAt = createdAt marks it undated); posting dates it at the post (see post).
+            java.sql.Timestamp stamp = SqlRows.ts(Instant.now().truncatedTo(ChronoUnit.MILLIS));
+            params.add(hasReceivedAt ? SqlRows.ts(EntityPatch.toInstant(String.valueOf(receivedAt))) : stamp);
             params.add(stringOrNull(input.get("notes")));
             params.add(user());
+            params.add(hasReceivedAt ? SqlRows.ts(Instant.now().truncatedTo(ChronoUnit.MILLIS)) : stamp);
             Map<String, Object> row = SqlRows.one(GoodsReceiptNote.class, jdbc.sql("INSERT INTO \"GoodsReceiptNote\""
                             + " (id, \"organizationId\", \"receiptNumber\", \"purchaseOrderId\", \"partnerId\", \"branchId\","
                             + " \"warehouseId\", \"receivedAt\", status, notes, \"createdBy\", \"createdAt\", \"updatedAt\")"
-                            + " VALUES (?, ?, ?, ?, ?, ?, ?, " + (hasReceivedAt ? "?" : NOW) + ", 'draft', ?, ?, " + NOW
-                            + ", " + NOW + ") RETURNING *")
+                            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, " + NOW + ") RETURNING *")
                     .params(params));
             List<Map<String, Object>> created = new ArrayList<>();
             int idx = 0;
@@ -286,6 +287,8 @@ public class GoodsReceiptsService {
                                         : null,
                                 stringOrNull(ln.get("notes")), ++idx, unit.uomId(), unit.factor(),
                                 variant == null ? null : variant.id())));
+                GrnSerials.store(jdbc, (String) created.getLast().get("id"), orgId,
+                        GrnSerials.fromInput(ln.get("serialNumbers"), ln.get("description")));
             }
             row.put("lines", created);
             if (qcGate != null) {
@@ -384,6 +387,9 @@ public class GoodsReceiptsService {
             throw ApiException.badRequest("Receipt line \"" + description + "\": quantity must be a number greater"
                     + " than zero");
         }
+        // IIP E7: optional serial numbers per line (well-formed and distinct; the engine checks them against the
+        // quantity and the serial policy when the receipt posts).
+        GrnSerials.fromInput(ln.get("serialNumbers"), description);
         if (ln.get("unitCost") != null) {
             BigDecimal unitCost = number(ln.get("unitCost"));
             if (unitCost == null || unitCost.signum() < 0) {
@@ -479,7 +485,11 @@ public class GoodsReceiptsService {
                 qcGate.assertComplete("goods_receipt", id, List.of());
             }
             // Atomic draft→posted claim: only one concurrent post can match.
+            // IIP N15 / M-17: an undated draft (receivedAt = createdAt) is received when it is posted, so an old
+            // draft is not refused by the backdate limit; a receipt date given explicitly is kept.
             int claim = jdbc.sql("UPDATE \"GoodsReceiptNote\" SET status = 'posted', \"postedAt\" = " + NOW + ","
+                            + " \"receivedAt\" = CASE WHEN \"receivedAt\" = \"createdAt\" THEN " + NOW
+                            + " ELSE \"receivedAt\" END,"
                             + " \"postedById\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\" = ?"
                             + " AND status = 'draft' AND \"deletedAt\" IS NULL")
                     .params(user(), id, orgId).update();
@@ -543,7 +553,7 @@ public class GoodsReceiptsService {
                 }
             }
 
-            Instant date = grn.get("receivedAt") != null ? (Instant) grn.get("receivedAt")
+            Instant date = updated.get("receivedAt") != null ? (Instant) updated.get("receivedAt")
                     : Instant.now().truncatedTo(ChronoUnit.MILLIS);
             // ADR-S088 limit 2 (IPR 1b): a back-office receipt is not backdated past inventory.maxBackdateDays
             // (offline device receipts are exempt); the closed-period rule stays the engine's period check.
@@ -591,6 +601,10 @@ public class GoodsReceiptsService {
                         .expiry(ln.get("expiryDate") == null ? null : ln.get("expiryDate").toString())
                         .reference("GRN " + grn.get("receiptNumber")).effectiveAt(effectiveAt)
                         .sourceLine((String) ln.get("id")); // IPR 1d: the receipt line on its ledger row
+                List<String> serials = GrnSerials.of(jdbc, (String) ln.get("id"), orgId); // IIP E7
+                if (!serials.isEmpty()) {
+                    move.serials(serials);
+                }
                 Received received = stock.receiveForDocument(move, GlReceiptContext.grni("goods_receipt", id, date));
                 BigDecimal lineNet = Money.dec(received.actualValue());
                 receiptNet = receiptNet.add(lineNet);
@@ -686,6 +700,15 @@ public class GoodsReceiptsService {
             // post cannot slip in between the check and the reversal.
             jdbc.sql("SELECT id FROM \"GoodsReceiptNote\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                     .params(id, orgId).query().listOfRows();
+            // IIP LK-2: the supplier lock before the receipt lines and the order, the order post and a bill post take
+            // (supplier → PO line → PO), so a reversal and a bill on the same order cannot deadlock.
+            if (billMatcher != null) {
+                String supplierFirst = grn.get("partnerId") != null ? (String) grn.get("partnerId")
+                        : poId == null ? null : jdbc.sql("SELECT \"partnerId\" FROM \"PurchaseOrder\" WHERE id = ? AND"
+                                + " \"organizationId\" = ?").params(poId, orgId).query(String.class).optional()
+                                .orElse(null);
+                billMatcher.lockSupplier(orgId, supplierFirst);
+            }
             long landedNow = jdbc.sql("SELECT count(*) FROM \"LandedCost\" WHERE \"organizationId\" = ? AND status IN"
                     + " ('posted', 'approved') AND (\"goodsReceiptId\" = ? OR id IN (SELECT \"landedCostId\" FROM"
                     + " \"LandedCostReceipt\" WHERE \"organizationId\" = ? AND \"goodsReceiptId\" = ?))")

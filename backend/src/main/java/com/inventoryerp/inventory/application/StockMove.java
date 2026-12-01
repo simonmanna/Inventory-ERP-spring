@@ -94,6 +94,18 @@ public final class StockMove {
     /** Issue only: refuse when pickable on-hand is short, regardless of the negative-stock setting. */
     public boolean requireAvailable;
     /**
+     * IIP N3 (ADR-S083 S4, owner decision 2026-11-30): an issue an offline device already made ({@code stock.out}
+     * replay). It is never refused by {@code inventory.allowNegativeStock = false} (the caller flags the location that
+     * went below zero instead); the item stock policy {@code block} and a lot-tracked block still apply, as for a sale
+     * drain.
+     */
+    public boolean acceptShortfall;
+    /**
+     * IIP C-4: an adjustment that posts a physical count (a bottle count's embedded adjustment). Like a count session's
+     * own variance ({@link #countSessionId}) it sets the counted quantity and is not refused by strict negative stock.
+     */
+    public boolean countPosting;
+    /**
      * Issue / transfer from a transit location: only these lots ({@code InventoryBatch} ids) may be drawn (the lots a
      * transit transfer line dispatched). Null = any lot of the quant.
      */

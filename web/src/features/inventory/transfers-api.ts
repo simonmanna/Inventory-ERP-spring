@@ -37,11 +37,13 @@ export interface StockTransfer {
   receipts?: StockTransferReceipt[];
 }
 
-export function useTransfers(status?: string) {
+export function useTransfers(status?: string, dateFrom?: string, dateTo?: string) {
   return useQuery<StockTransfer[]>({
-    queryKey: ['inventory-transfers', status],
+    queryKey: ['inventory-transfers', status, dateFrom ?? '', dateTo ?? ''],
     queryFn: async () => {
-      const params = status ? { status } : {};
+      const params: Record<string, string> = status ? { status } : {};
+      if (dateFrom) params.dateFrom = dateFrom;
+      if (dateTo) params.dateTo = dateTo;
       const res = await api.get<StockTransfer[]>('/inventory/transfers', { params });
       return res.data;
     },

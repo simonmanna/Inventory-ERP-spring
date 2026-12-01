@@ -19,7 +19,8 @@ import { DataTablePagination } from '@/components/list/data-table-pagination';
 import { useStaffOptions } from '@/features/inventory/staff-options';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
 import { useProductSearch } from '@/features/products/product-search';
-import { describeApiError } from '@/lib/api-error';
+import { apiErrorMessage, describeApiError } from '@/lib/api-error';
+import { DocDateRange, DocListCapNotice } from '@/features/inventory/doc-list';
 import { dateTime } from '@/lib/format';
 import { subtractQty } from '@/lib/quantity';
 import { useClientPage } from '@/lib/use-client-page';
@@ -30,6 +31,7 @@ import {
 } from '@/features/inventory/transfers-api';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { VariantSelect } from '@/features/products/variant-select';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
 
@@ -85,11 +87,13 @@ export function StockTransfersPage() {
   const [approvedId, setApprovedId] = useState('');
   const [lines, setLines] = useState<TransferLine[]>(() => [newLine()]);
   const [statusFilter, setStatusFilter] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [confirming, setConfirming] = useState<{ action: 'approve' | 'cancel'; transfer: StockTransfer } | null>(null);
   const [gatePassFor, setGatePassFor] = useState<string | null>(null);
 
-  const { data: transfers, isLoading } = useTransfers(statusFilter || undefined);
-  const paged = useClientPage(transfers, 25, statusFilter);
+  const { data: transfers, isLoading, isError, error } = useTransfers(statusFilter || undefined, dateFrom, dateTo);
+  const paged = useClientPage(transfers, 25, `${statusFilter}|${dateFrom}|${dateTo}`);
   const createTransfer = useCreateTransfer();
   const approveTransfer = useApproveTransfer();
   const reverseTransfer = useReverseTransfer();
@@ -152,6 +156,15 @@ export function StockTransfersPage() {
     updateLine(uid, { productId, variantId: null, productName: p.name });
   };
 
+  /** IIP E4: a scanned product fills the first empty line, or a new one. */
+  const addScanned = (hit: ScannedProduct) => {
+    const patch = { productId: hit.productId, variantId: hit.variantId ?? null,
+      productName: hit.product?.name ?? hit.productId };
+    const open = lines.find((l) => !l.productId);
+    if (open) updateLine(open.uid, patch);
+    else setLines((cur) => [...cur, { ...newLine(), ...patch }]);
+  };
+
   const confirmTransfer = () => {
     if (!confirming) return;
     const done = { onSuccess: () => setConfirming(null) };
@@ -211,6 +224,7 @@ export function StockTransfersPage() {
             {STATUS_FILTERS.map((s) => <SelectItem key={s} value={s}>{STATUS_LABEL[s] ?? s}</SelectItem>)}
           </SelectContent>
         </Select>
+        <DocDateRange from={dateFrom} to={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
         {paged.totalPages > 1 && (
           <p className="text-xs text-muted-foreground">
             {tx('All {{count}} transfers are loaded at once. Filter by status to narrow the list.', { count: paged.total.toLocaleString() })}
@@ -219,9 +233,15 @@ export function StockTransfersPage() {
       </div>
 
       {isLoading && <Skeleton className="h-48 w-full" />}
+      {isError && (
+        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          {apiErrorMessage(error, tx('Could not load transfers'))}
+        </div>
+      )}
+      <DocListCapNotice count={transfers?.length} />
       {transfers && transfers.length === 0 && (
         <Card><CardContent className="p-8 text-center text-muted-foreground">
-          {statusFilter ? tx('No transfers with this status.') : tx('No transfers yet. Click "New Transfer" to create one.')}
+          {statusFilter || dateFrom || dateTo ? tx('No transfers for these filters.') : tx('No transfers yet. Click "New Transfer" to create one.')}
         </CardContent></Card>
       )}
       {transfers && transfers.length > 0 && (
@@ -398,6 +418,7 @@ export function StockTransfersPage() {
                   <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
                 </Button>
               </div>
+              <ScanToAdd onProduct={addScanned} />
               <div className="rounded-md border overflow-x-auto">
                 <table className="w-full min-w-[420px] text-sm">
                   <thead>

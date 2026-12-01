@@ -603,6 +603,29 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
     the PPV difference); it is refused when the goods are no longer on hand (`Bill <n> cannot be cancelled: …`), where
     before it issued whatever FIFO / average picked. GRN, PO receive and bill auto-receive rows carry `sourceLineId`.
 
+73. **IIP stage J3 (2026-11-30, pending owner review).**
+    - **C-4:** `StockService.adjust` refuses, when `inventory.allowNegativeStock` is off, an adjustment that would take
+      a quant below zero (`Insufficient stock for <name>: on hand <q>, requested <|delta|>.`). Not refused: a count's
+      own posting (inventory count session, bottle count's embedded adjustment — D1: a count records what is there),
+      a late count correction, a POS sale drain and work replayed from an offline device. A back-office adjustment
+      approved from the screen counts to `qtyActual` ≥ 0 against the on-hand under the lock, so it reaches the check
+      only through delta callers (fuel-tank dip reconciliation, a stale delta).
+    - **S6:** an adjustment line naming a lot of a lot-tracked product is counted against that lot's quantity
+      (`qtySystem`, the drift check and the posted delta) and moves only that lot; the offline `stock.adjust` op uses
+      the same basis. Before, the lot line was measured against the whole quant. IIP R1 (P3-4): lines record their
+      basis (`StockAdjustmentItem.lotBasis`, V755); a lot line drafted before S6 is refused at approval, forced or
+      not: `Adjustment <code> was drafted before lot lines were counted per lot; cancel it and draft it again`.
+    - **S10:** reversing a stock adjustment is refused while a submitted inventory or bottle count references it
+      (`Adjustment <code> was posted by count <count>, which is submitted; it cannot be reversed. Count the stock again
+      to correct it`).
+    - **S8:** new route `POST /inventory/stock-outs/{id}/cancel` (not in Nest; `inventory_doc:approve`, idempotent,
+      200, same shape as the approve) discards a pending stock-out, as the waste and adjustment cancel do.
+    - **S12:** count requests have size limits: `lines` and `scopeProductIds` ≤ 10 000, `scopeCategoryIds` ≤ 1 000,
+      `missingSerials` / `foundSerials` ≤ 10 000 per line, `notes` ≤ 2 000, `reason` / `forceReason` ≤ 1 000, `name`
+      ≤ 200 characters (a count sheet saves every line of a location at once, so its line limit is above the stock
+      documents' 1 000).
+    - **N3:** see "Negative stock policy" (offline stock-out).
+
 ### Negative stock policy (as built; R5a evidence for gate G3)
 
 - `inventory.allowNegativeStock` (`SettingRegistry`) defaults to **on**: every issue may take a quant below zero
@@ -616,10 +639,11 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
   be deducted and need review: Insufficient stock …`, an alert is raised, it retries with back-off and becomes
   `failed` after `maxAttempts`; it is handled in the Posting Monitor (`/pos/posting-monitor`). Stock never goes below
   zero then.
-- **Offline issues** (`stock.out` pushed through `/sync/push`) reuse direct stock-out. Allowed: the issue posts and an
-  `offline_negative_stock` exception records the shortfall (`/sync/stock-discrepancies`). Strict: the op **fails**
-  (`status: failed`, `httpStatus 400`, `code BUSINESS_RULE`, not retryable, dead-lettered) and nothing moves — unlike
-  offline transfer dispatches, which are kept and held (`offline_held_posting`).
+- **Offline issues** (`stock.out` pushed through `/sync/push`) reuse direct stock-out. The issue posts and an
+  `offline_negative_stock` exception records the shortfall (`/sync/stock-discrepancies`), **strict or not** (IIP N3,
+  ADR-S083 S4, owner decision 2026-11-30: accept and flag, never refuse — before, strict failed the op with 400 and
+  dead-lettered it). The item stock policy `block` and a lot-tracked block still apply, as for a sale drain. An online
+  direct stock-out stays strict.
 - **Transfers** never take their source below zero, whatever the setting (`Insufficient stock at source`), but they
   ignore sales reservations: a dispatch may leave a location over-reserved (only `processing_job_input`
   reservations block an issue); the integrity `reservations` check reports it as `over_reserved`.
@@ -787,6 +811,100 @@ IPR review 3, stream R3 (branch `fix/ipr-review3`, **pending owner sign-off**; e
   squared by a negative-stock cost correction (value-only ledger row, Dr cost of sales / Cr stock).
 - **Count freeze (#7) and late corrections (#6):** see the count spec §6 and §4.4a.
 
+IIP J4 (cross-module GL and engine integration, branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)):
+
+- **OI-1: issues post their exact value.** Fleet tyre fitment, project material issue, quarry explosive issue and
+  return, quality downgrade and branch transfer (distribution costing) post the journal at the value the ledger issued
+  (6 dp), not rounded to cents, so `valuation_vs_gl_by_product` stays exact (it drifted 0.002–0.005 per issue at an odd
+  AVCO cost and held the period close). The document fields stay at their column's 2 dp; a project's `wipTieOut` can
+  show a sub-cent difference per issue line (its cost lines keep 2 dp).
+- **OI-4: `unlinked_restocks` also lists the posted-document reversals** (`goods_receipt_reversal` −,
+  `stock_out_reversal` +, `waste_reversal` +, `stock_adjustment_reversal` ±, `stock_transfer_reversal` ± without its
+  transfer moves, `quarry_extraction_reversal` −, `crushing_survey_reversal` ±, `production_stage_reversal` ±,
+  `fleet_fuel_issue_reversal` +) and a fleet work-order `reversal_in` row.
+- **GL-9: revaluation / NRV dates.** A document dated after today is refused (400 "Revaluation date cannot be in the
+  future"); one older than `inventory.maxBackdateDays` is refused (400 "Revaluation date is more than N days in the
+  past"), at create and at post. Document choice: the posted amount is the quantity on hand at posting × the change,
+  and the journal is dated on the revaluation date, so a post is refused when the pool's quantity moved after that day
+  (400 "Stock of X moved after the revaluation date D; date the revaluation today"). IIP R1 (P3-8): "after that day"
+  is after midnight ending D in the business time zone (`APP_TIMEZONE`), not UTC.
+- **C-6: a revaluation reversal restores each lot.** Posting records the quant's running average and every open lot's
+  unit cost (`InventoryRevaluationLine.costsBefore`, V752); the reversal puts those back instead of flattening every lot
+  to the pool's average. Lines posted before V752 keep the old behaviour.
+
+
+### IIP J5: web and ops (2026-11-30, post-parity; awaiting owner approval)
+
+Evidence: [J5.md](../audits/iip-evidence/J5.md). Branch `phase/IIP-j5`.
+
+- **Stock Levels universe (D6), opt-in.** Nest lists every product on `GET /inventory/product-stock-levels` and counts
+  every product in `GET /inventory/stats`; the default of both routes is unchanged. A new optional query parameter
+  `stockOnly=true` (both routes) keeps stock-tracked goods only (`trackInventory` on a `stockable` or `consumable`
+  product) plus any product that still holds non-zero stock, so legacy stock never disappears from the list. The Stock
+  Levels screen always sends it, so services, fees and subscriptions no longer show as "Out of stock".
+- **`/inventory/stats` as one SQL aggregate (D9 / S-9).** Same JSON and the same counts as Nest's per-product count
+  (unrestricted: in stock = any quant above zero; branch-restricted: the in-scope sum above zero), computed in one
+  `count(*) FILTER` query instead of loading every product into Java. The screen refreshes it every 2 minutes and on
+  window focus (was every 30 s).
+- **Ledger indexes (D8, V750).** Partial indexes on `InventoryLedger ("organizationId", "batchId")` and `("serialId")`
+  for the lot / serial trace reads; `InventoryLedger_organizationId_referenceType_referenceId_idx` is dropped as an
+  exact prefix of `InventoryLedger_reference_seq_idx` (V654). Schema-only: no row changes.
+
+### IIP enhancements (not in Nest)
+
+Stage J6 of the inventory integration program (2026-11-30). New features under new routes, no Nest counterpart; nothing
+existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
+
+- **E1 — Lots & Serials.** `GET /inventory/items/{productId}/serials?status=&locationId=` and
+  `GET /inventory/serials/lookup?serial=` (`inventory:read`; location scope applied; `unitCost` null without
+  `inventory_valuation:read`; another organization gets 404 / an empty list). The lookup matches the serial number
+  case-insensitively and returns status, location, lot and the last 10 ledger rows of that unit. Web: a
+  "Lots & Serials" tab on the item page and `/inventory/serial-lookup`. Inventory route matrix 153 → 155.
+- **E2 — expiring-lot alert.** New alert type `expiring_lot` (daily, weekly repeat, bell + e-mail) fed by
+  `ExpiringLotAlertSource`: active lots with stock whose expiry falls within the lead days, or has passed (critical).
+  Lead days = the alert rule's threshold when the organization sets one, else the new organization setting
+  `inventory.expiryAlertDays` (default 30). One alert per lot and state (expiring / expired) per period (the alert
+  engine's dedupe). Recipients default to holders of `inventory_doc:approve` (new per-type default in `AlertTypes`;
+  every other type keeps `alerts:read`); the rule can name another permission. No new route. Alert catalog 11 → 12.
+- **E3 — product-master import** (core module, `ProductImportService`, migration V753 `ProductImportRun`). Routes under
+  `/products/import`: `POST preview`, `POST read-xlsx` (multipart `file`, first sheet → table of strings) and
+  `POST apply` (`product:create`; `apply` needs an Idempotency-Key, `approve: true` and the `previewToken`, answers
+  200), `GET runs` (`product:read`). Built like the opening-stock import: the preview token hashes the resolved rows and
+  each existing product's `updatedAt`; a changed input is 409 "Preview is stale — preview and import again"; the same
+  rows again are 409 "This file was already imported (run PIM-…)". A new code creates a product through
+  `ProductService.create`; an existing code updates master data only (name, SKU, barcode, description, category, sales
+  price, min / reorder quantity, active, can be sold) through `ProductService.update` and needs `product:update` too
+  (403 otherwise). Type, unit, costing method, cost price and tracking flags cannot change by import (row error). The
+  whole file applies in one transaction under a per-organization advisory lock (all or nothing); at most 5,000 rows.
+  Web: `/products/import` (button "Import" on the products list), CSV or .xlsx.
+- **E4 — barcode scan on stock forms** (web only, no new route). `components/scan/scan-box.tsx`: the warehouse
+  tablet's scan box (keyboard wedge + camera via `BarcodeDetector` where it exists), now shared, plus `ScanToAdd`, which
+  resolves a code with the existing `GET /products/resolve-barcode` (`product:read`). On the adjustment, waste and
+  transfer forms a scan fills the first empty line (or adds one); on a count a scan adds 1 (or the pack quantity) to
+  the matching line, and narrows the sheet when the product is counted per lot.
+- **E5 — count sheet and CSV exports** (web only, no new route). `/inventory/count/{id}/sheet`: a printable count sheet
+  (product, code, lot / serial, unit, blank "counted" column; no system quantity is printed so the count stays blind).
+  CSV export on Stock Levels, Stock Ledger and a count (`features/inventory/stock-export.ts`, button
+  `ExportCsvButton`); each export reads the existing list route with the current filters, so location scope and cost
+  hiding apply exactly as on screen.
+- **E6 — lot and prep labels.** `POST /labels/render` and `GET /labels/sources/{type}` accept two new types:
+  `lot` (an `InventoryBatch`: product name, "Lot X", "EXP yyyy-MM-dd" in the business time zone, Code 128 of the lot
+  number) and `prep` (a product: "Prep <date>" and "USE BY <date>"; `prepDate` defaults to today, `useBy` or
+  `useByDays` 0–3650 is required — 400 "useBy or useByDays is required for prep labels", 400 "useBy must not be
+  before prepDate"). PDF and ZPL. Same permission (`label:print`), same tenancy (another organization's lot is 404).
+- **E7 — serial capture on purchase receipts** (procurement; deviation recorded in `procurement.md` → Deviations,
+  migration V754). PO receive and goods-receipt lines accept `serialNumbers`; the engine's existing receive rules apply
+  ("Serial policy is \"required\": … needs exactly N serial number(s) (base units), got M"), so
+  `inventory.serialPolicy=required` now works end to end on purchases. Web: a "Serial numbers" box per product line on
+  the goods-receipt screen (new line, comma or semicolon between serials).
+- **E8 — scheduled ABC refresh and cycle-count-due alert** (opt-in, both off by default). Organization settings
+  `inventory.abcAutoRefresh` and `inventory.cycleCountDueAlerts` (bool, default false). `AbcRefreshJob` (02:45 UTC,
+  ShedLock `inventory-abc-refresh`, `app.jobs.enabled`) runs `WarehouseAbcService.classify` for each location of an
+  organization that has ABC classes, when that organization switched the refresh on; a location that refuses (for
+  example warehouse management off) is skipped. New alert type `cycle_count_due` (daily, weekly repeat, bell + e-mail,
+  recipients default to `inventory_count:submit` holders): one alert per location with products due and not in an
+  open cycle count, only while `inventory.cycleCountDueAlerts` is on. No new route. Alert catalog 12 → 13.
+
 ## Status
 
 P3a: 69/69 routes. Tests: `InventoryIT` (locations, items, ledger, document flows incl. approve + reverse, transit,
@@ -926,6 +1044,7 @@ Organisation-level checks are skipped under a location filter.
 | `delivery_return_overlap` | F3: fleet put-back + linked returns > quantity the trips issued, per delivery group and product |
 | `quality_hold_unquarantined` | quality lot on hold still in a non-quarantine location |
 | `period_shifted` | informational: movements whose journal falls in another fiscal period than the movement (org time zone) |
+| `pos_invoice_unposted` | IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue row (organisation level; skipped under `manual` timing) |
 | `feature_risk` | P2 findings promoted by feature use (organisation level), see [feature-risk map](inventory-feature-risk-map.md) |
 
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in

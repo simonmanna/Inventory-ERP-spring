@@ -385,6 +385,81 @@ class IprSerialRestockIT extends InventoryAuditSupport {
         }
     }
 
+    @Test
+    @DisplayName("IIP OI-4: unlinked_restocks also watches the posted-document reversals (goods_receipt_reversal)")
+    void unlinkedDocumentReversalFails() {
+        AuditOrg o = newOrg();
+        String saved = org;
+        String savedToken = auditToken;
+        String savedUser = auditUserId;
+        String savedMain = main;
+        org = o.id();
+        auditToken = o.token();
+        auditUserId = o.userId();
+        main = o.main();
+        try {
+            String p = product(o, "UNL-GRN", Map.of("costPrice", 2));
+            asOrg(() -> stock.receive(StockMove.of(p, main, BigDecimal.valueOf(5)).unitCost(BigDecimal.TWO)
+                    .source("goods_receipt", "grn-1")));
+            asOrgRun(() -> reversals.reverseLedgerSource(new StockReversalService.LedgerSource("goods_receipt",
+                    "grn-1", "goods_receipt_reversal", "grn-1", List.of("goods_receipt"), "test reversal", null)));
+            JsonNode c = integrityCheck(integrityReport(), "unlinked_restocks");
+            assertThat(c.get("ok").asBoolean()).as(c.toString()).isTrue();
+            receive(p, main, 2, 2, null);
+            asOrg(() -> stock.issue(StockMove.of(p, main, BigDecimal.ONE).source("goods_receipt_reversal", "grn-2")));
+            c = integrityCheck(integrityReport(), "unlinked_restocks");
+            assertThat(c.get("ok").asBoolean()).as(c.toString()).isFalse();
+            assertThat(c.get("failures").asLong()).isEqualTo(1);
+        } finally {
+            org = saved;
+            auditToken = savedToken;
+            auditUserId = savedUser;
+            main = savedMain;
+        }
+    }
+
+    @Test
+    @DisplayName("IIP R1 P2-2: unlinked_restocks dates 'linked since' per ledger type: an old unlinked fleet"
+            + " reversal_in before the first linked one stays listed only; a new one after it fails")
+    void unlinkedRestockLinkedSincePerLedgerType() {
+        AuditOrg o = newOrg();
+        String saved = org;
+        String savedToken = auditToken;
+        String savedUser = auditUserId;
+        String savedMain = main;
+        org = o.id();
+        auditToken = o.token();
+        auditUserId = o.userId();
+        main = o.main();
+        try {
+            String p = product(o, "UNL-FWO", Map.of("costPrice", 2));
+            receive(p, main, 10, 2, null);
+            StockMove.Issued out = issue(p, main, 4, m -> m.source("fleet_work_order", "wo1"));
+            // the return_in of a work order has been linked for long
+            asOrgRun(() -> reversals.returnFromSource(new ReturnFromSource(IssueSource.ledgerCodes(List.of(
+                    out.ledgerCode())), List.of(ReturnLine.of(p, null, BigDecimal.ONE)), "fleet_work_order",
+                    "wo1", null, null, null, null, false, "return_in")));
+            // history: an unlinked reversal_in written before reversal_in rows were linked
+            asOrg(() -> stock.receive(StockMove.of(p, main, BigDecimal.ONE).unitCost(BigDecimal.TWO)
+                    .moveType("reversal_in").source("fleet_work_order", "wo1")));
+            asOrgRun(() -> reversals.returnFromSource(new ReturnFromSource(IssueSource.ledgerCodes(List.of(
+                    out.ledgerCode())), List.of(ReturnLine.of(p, null, BigDecimal.ONE)), "fleet_work_order",
+                    "wo1", null, null, null, null, false, "reversal_in")));
+            JsonNode c = integrityCheck(integrityReport(), "unlinked_restocks");
+            assertThat(c.get("ok").asBoolean()).as(c.toString()).isTrue();
+            asOrg(() -> stock.receive(StockMove.of(p, main, BigDecimal.ONE).unitCost(BigDecimal.TWO)
+                    .moveType("reversal_in").source("fleet_work_order", "wo2")));
+            c = integrityCheck(integrityReport(), "unlinked_restocks");
+            assertThat(c.get("ok").asBoolean()).as(c.toString()).isFalse();
+            assertThat(c.get("failures").asLong()).isEqualTo(1);
+        } finally {
+            org = saved;
+            auditToken = savedToken;
+            auditUserId = savedUser;
+            main = savedMain;
+        }
+    }
+
     // ------------------------------------------------------------------ GL-7 (stream F request)
 
     BigDecimal signedValue(String p, String loc) {
