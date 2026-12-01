@@ -8,8 +8,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Claude through the Messages API ({@code POST /v1/messages}), raw HTTPS: the stack admits no new SDK without an
  * ADR. Default model {@value #DEFAULT_MODEL}; thinking stays at the model's default (adaptive) with effort
- * {@code medium}; server-side refusal fallback on ({@code fallbacks: "default"}). A {@code refusal} stop reason
- * is reported as refused.
+ * {@code medium}. A {@code refusal} stop reason is reported as refused and is final: no fallback to another model
+ * after a safety refusal (owner review 2026-12-01). Failures say whether they are transient, so the service retries
+ * only timeouts, overload and server errors.
  */
 public class AnthropicAiProvider implements AiProvider {
 
@@ -34,11 +35,11 @@ public class AnthropicAiProvider implements AiProvider {
         String model = call.model() == null || call.model().isBlank() ? DEFAULT_MODEL : call.model();
         Map<String, Object> body = Map.of("model", model, "max_tokens", 16000, "system", system,
                 "messages", List.of(Map.of("role", "user", "content", user)),
-                "output_config", Map.of("effort", "medium"), "fallbacks", "default");
-        AiHttp.Response r = http.postJson(URL, Map.of("x-api-key", call.apiKey(), "anthropic-version", "2026-10-21",
-                "anthropic-beta", "server-side-fallback-2026-07-01"), mapper.writeValueAsString(body));
+                "output_config", Map.of("effort", "medium"));
+        AiHttp.Response r = http.postJson(URL, Map.of("x-api-key", call.apiKey(), "anthropic-version", "2026-10-21"),
+                mapper.writeValueAsString(body));
         if (r.status() < 200 || r.status() >= 300) {
-            throw new IllegalStateException("provider answered HTTP " + r.status());
+            throw AiProviderException.http(r.status());
         }
         JsonNode j = mapper.readTree(r.body());
         String served = j.path("model").asString(model);

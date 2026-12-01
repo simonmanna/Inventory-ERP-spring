@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.lossprevention.application.assistant.AiHttp;
 import com.inventoryerp.lossprevention.application.assistant.AiProvider;
+import com.inventoryerp.lossprevention.application.assistant.AiProviderException;
 import com.inventoryerp.lossprevention.application.assistant.AnthropicAiProvider;
 import com.inventoryerp.lossprevention.application.assistant.OpenAiCompatibleProvider;
 import java.util.HashMap;
@@ -34,7 +35,7 @@ class LpAssistantProvidersTest {
     }
 
     @Test
-    @DisplayName("Claude: Messages API, version header, default model, effort, refusal fallback; text and refusal")
+    @DisplayName("Claude: Messages API, version header, default model, effort, no refusal fallback; text and refusal")
     void anthropic() throws Exception {
         Fake http = new Fake();
         http.answer = new AiHttp.Response(200, "{\"model\":\"claude-opus-5-5\",\"stop_reason\":\"end_turn\","
@@ -44,12 +45,12 @@ class LpAssistantProvidersTest {
         AiProvider.Completion c = p.complete(new AiProvider.Call(null, null, "k"), "sys", "user");
         assertThat(http.url).isEqualTo("https://api.anthropic.com/v1/messages");
         assertThat(http.headers).containsEntry("x-api-key", "k").containsEntry("anthropic-version", "2026-10-21")
-                .containsEntry("anthropic-beta", "server-side-fallback-2026-07-01");
+                .doesNotContainKey("anthropic-beta");
         JsonNode sent = mapper.readTree(http.body);
         assertThat(sent.get("model").asString()).isEqualTo("claude-opus-5-5");
         assertThat(sent.get("system").asString()).isEqualTo("sys");
         assertThat(sent.get("output_config").get("effort").asString()).isEqualTo("medium");
-        assertThat(sent.get("fallbacks").asString()).isEqualTo("default");
+        assertThat(sent.has("fallbacks")).as("a refusal is final: no fallback model").isFalse();
         assertThat(sent.has("thinking")).isFalse();
         assertThat(c.text()).isEqualTo("A variance [ref:c1].");
         assertThat(c.inputTokens()).isEqualTo(120);
@@ -61,8 +62,15 @@ class LpAssistantProvidersTest {
         try {
             p.complete(new AiProvider.Call(null, null, "bad"), "s", "u");
             throw new AssertionError("expected a failure");
-        } catch (IllegalStateException expected) {
+        } catch (AiProviderException expected) {
             assertThat(expected.getMessage()).isEqualTo("provider answered HTTP 401");
+            assertThat(expected.transientFailure()).as("a bad key is not tried again").isFalse();
+        }
+        for (int status : new int[] {408, 429, 500, 502, 503, 504, 529}) {
+            assertThat(AiProviderException.http(status).transientFailure()).as("HTTP " + status).isTrue();
+        }
+        for (int status : new int[] {400, 401, 403, 404, 413, 422}) {
+            assertThat(AiProviderException.http(status).transientFailure()).as("HTTP " + status).isFalse();
         }
     }
 

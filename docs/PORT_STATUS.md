@@ -1986,7 +1986,9 @@ channels per event. The actor is never told.
 - [x] AI-6 read-only assistant (off by default): `LpAssistantSetting` / `LpAssistantLog` (V815), Claude and
   OpenAI-compatible adapters, case narrative + daily summary with citation and no-guilt checks, pseudonymised
   context, settings / log routes, web settings + draft buttons. Tests: `LpAssistantProvidersTest`, `LpAssistantIT`,
-  `LpReconIT`, `ModularityTests`, `ArchitectureTests`.
+  `LpReconIT`, `ModularityTests`, `ArchitectureTests`. Owner review 2026-12-01: no fallback after a refusal, transient
+  retries only, claims checked against the records cited (`LpClaimCheck`), key bound to its organization, rotation,
+  daily limit, errors answered and logged — `LpClaimCheckTest`, `LpAssistantIT.{retries,keys,dailyLimit}`.
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 

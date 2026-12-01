@@ -440,7 +440,7 @@ export interface AssistantSettings {
   keyConfigured: boolean; defaultModel: string; note: string;
 }
 export interface AssistantDraft {
-  kind: string; status: 'ok' | 'rejected' | 'refused'; text: string | null; citedIds: string[];
+  kind: string; status: 'ok' | 'rejected' | 'refused' | 'error'; text: string | null; citedIds: string[];
   message: string | null; disclaimer: string;
 }
 

@@ -32,7 +32,7 @@ public class OpenAiCompatibleProvider implements AiProvider {
         AiHttp.Response r = http.postJson(url, Map.of("authorization", "Bearer " + call.apiKey()),
                 mapper.writeValueAsString(body));
         if (r.status() < 200 || r.status() >= 300) {
-            throw new IllegalStateException("provider answered HTTP " + r.status());
+            throw AiProviderException.http(r.status());
         }
         JsonNode j = mapper.readTree(r.body());
         JsonNode choice = j.path("choices").path(0);
