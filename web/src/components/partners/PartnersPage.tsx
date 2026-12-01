@@ -419,7 +419,7 @@ export function PartnersList({ partnerType }: { partnerType?: PartnerTypeFilter 
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => navigate(p.isCustomer ? `/customers/${p.id}` : `/suppliers/${p.id}`)}
+            onClick={() => navigate((partnerType ? partnerType === 'customer' : p.isCustomer) ? `/customers/${p.id}` : `/suppliers/${p.id}`)}
             aria-label={tx('View {{name}}', { name: p.name })}
             title={tx('View')}
             className="h-8 w-8 p-0 hover:bg-gray-50 hover:text-gray-600"

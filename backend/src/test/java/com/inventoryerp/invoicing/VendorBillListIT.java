@@ -103,4 +103,44 @@ class VendorBillListIT extends ApiTestSupport {
         assertThat(new BigDecimal(row.get("buckets").get("b31_60").asString())).isEqualByComparingTo("75");
         assertThat(new BigDecimal(row.get("buckets").get("current").asString())).isEqualByComparingTo("0");
     }
+
+    @Test
+    @DisplayName("SUPP-1: supplier balances and list stats use the AP aging measure; other org sees nothing")
+    void supplierBalancesAndStats() {
+        String own = supplier();
+        String late = bill(own, 75).get("id").asString();
+        ok(200, "POST", "/vendor-bills/" + late + "/post", Map.of());
+        jdbc.sql("UPDATE \"Document\" SET \"dueDate\" = now() - interval '40 days' WHERE id = ?").param(late).update();
+        String fresh = bill(own, 25).get("id").asString();
+        ok(200, "POST", "/vendor-bills/" + fresh + "/post", Map.of());
+        jdbc.sql("UPDATE \"Document\" SET \"dueDate\" = now() + interval '3 days' WHERE id = ?").param(fresh).update();
+        bill(own, 10); // draft: owes nothing yet
+        jdbc.sql("DELETE FROM \"ReportApAgingSnapshot\" WHERE \"organizationId\" = ?").param(demoOrg).update();
+
+        JsonNode rows = ok(200, "GET", "/procurement/suppliers/balances?ids=" + own + "," + UUID.randomUUID(), null);
+        assertThat(rows).hasSize(1);
+        JsonNode b = rows.get(0);
+        assertThat(b.get("partnerId").asString()).isEqualTo(own);
+        assertThat(new BigDecimal(b.get("payable").asString())).isEqualByComparingTo("100");
+        assertThat(new BigDecimal(b.get("overdue").asString())).isEqualByComparingTo("75");
+        assertThat(new BigDecimal(b.get("dueSoon").asString())).isEqualByComparingTo("25");
+        assertThat(b.get("lastBillDate").isNull()).isFalse();
+        assertThat(b.get("openOrders").asInt()).isZero();
+
+        JsonNode aging = ok(200, "GET", "/reports/ap/aging", null);
+        BigDecimal agingOverdue = BigDecimal.ZERO;
+        for (String k : List.of("b1_30", "b31_60", "b61_90", "b90p")) {
+            agingOverdue = agingOverdue.add(new BigDecimal(aging.get("buckets").get(k).get("amount").asString()));
+        }
+        JsonNode stats = ok(200, "GET", "/procurement/suppliers/stats", null);
+        assertThat(new BigDecimal(stats.get("payable").asString()))
+                .isEqualByComparingTo(new BigDecimal(aging.get("total").asString()));
+        assertThat(new BigDecimal(stats.get("overdue").asString())).isEqualByComparingTo(agingOverdue);
+        assertThat(stats.get("total").asInt()).isGreaterThanOrEqualTo(2);
+        assertThat(stats.get("withOverdue").asInt()).isGreaterThanOrEqualTo(1);
+
+        assertThat(call("GET", "/procurement/suppliers/balances?ids=" + own, null, otherToken).body()).isEmpty();
+        String many = String.join(",", java.util.stream.IntStream.range(0, 201).mapToObj(i -> "id" + i).toList());
+        assertThat(as("GET", "/procurement/suppliers/balances?ids=" + many, null).status()).isEqualTo(400);
+    }
 }

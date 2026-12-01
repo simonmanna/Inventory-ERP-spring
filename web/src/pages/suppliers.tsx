@@ -1,9 +1,9 @@
-import { PartnersList } from '@/components/partners/PartnersPage';
+import { SuppliersList } from '@/pages/partners/SuppliersList';
 import { PartnerDetailPage } from '@/pages/partners/PartnerDetailPage';
 import { PartnerCreatePage } from '@/pages/partners/PartnerCreatePage';
 
 export function SuppliersPage() {
-  return <PartnersList partnerType="supplier" />;
+  return <SuppliersList />;
 }
 
 export function SupplierDetailPage() {

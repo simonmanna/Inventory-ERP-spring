@@ -222,5 +222,24 @@ class PartnerProfileIT extends ApiTestSupport {
         assertThat(r.raw().body()).contains("has transactions");
         assertThat(ok(200, "GET", "/partners/" + used, null).get("deletedAt").isNull()).isTrue();
         assertThat(as("DELETE", "/partners/" + partner(), null).status()).isEqualTo(204);
+
+        // SUPP-1: a supplier's bills and expenses count as transactions too
+        String billed = supplier();
+        ok(200, "POST", "/vendor-bills", Map.of("partnerId", billed, "issueDate", java.time.LocalDate.now().toString(),
+                "lines", List.of(Map.of("description", "Cement", "quantity", 1, "unitPrice", 5))));
+        assertThat(as("DELETE", "/partners/" + billed, null).status()).isEqualTo(409);
+        String expensed = supplier();
+        jdbc.sql("INSERT INTO \"Expense\" (id, \"organizationId\", \"expenseCode\", title, amount, \"expenseDate\","
+                + " \"updatedAt\", \"supplierId\") VALUES (?, ?, ?, 'Haulage', 10, now(), now(), ?)")
+                .params(UUID.randomUUID().toString(), demoOrg, "EXP-" + UUID.randomUUID().toString().substring(0, 8),
+                        expensed)
+                .update();
+        assertThat(as("DELETE", "/partners/" + expensed, null).status()).isEqualTo(409);
+        assertThat(as("DELETE", "/partners/" + supplier(), null).status()).isEqualTo(204);
+    }
+
+    String supplier() {
+        return ok(201, "POST", "/partners", Map.of("name", "Supplier " + UUID.randomUUID(), "isSupplier", true))
+                .get("id").asString();
     }
 }
