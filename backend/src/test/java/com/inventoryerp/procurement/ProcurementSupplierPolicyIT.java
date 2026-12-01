@@ -410,7 +410,7 @@ class ProcurementSupplierPolicyIT extends ApiTestSupport {
         assertThat(call("GET", "/procurement/suppliers", null, otherToken).body().get("data").findValuesAsString("id"))
                 .doesNotContain(partner);
         assertThat(assertAuthorizationMatrix(SupplierController.class, ProcurementPolicyController.class))
-                .isEqualTo(26);
+                .isEqualTo(28);
     }
 
     private void consume(String requestId, String ref) {
