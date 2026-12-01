@@ -93,6 +93,7 @@ export function SuppliersList() {
   const canDelete = hasPermission(PERMISSIONS.partners.delete);
   const canFinance = hasPermission(PERMISSIONS.supplier.read);
   const canAging = hasPermission(PERMISSIONS.report.ar);
+  const canStatement = canAging;
   const canPos = hasPermission(PERMISSIONS.procurement.purchaseOrder.read);
   const currency = useOrgCurrency();
 
@@ -268,6 +269,7 @@ export function SuppliersList() {
                 <DropdownMenuItem onClick={() => navigate(`/suppliers/${p.id}`)}><Eye className="mr-2 h-4 w-4" />{tx('Open')}</DropdownMenuItem>
                 {canEdit && <DropdownMenuItem onClick={() => navigate(`/suppliers/${p.id}?edit=1`)}><Pencil className="mr-2 h-4 w-4" />{tx('Edit')}</DropdownMenuItem>}
                 <DropdownMenuItem onClick={() => navigate(`/suppliers/${p.id}?tab=expenses-purchases`)}><FileText className="mr-2 h-4 w-4" />{tx('Bills and expenses')}</DropdownMenuItem>
+                {canStatement && <DropdownMenuItem onClick={() => navigate(`/suppliers/${p.id}?tab=statement`)}><Wallet className="mr-2 h-4 w-4" />{tx('Statement')}</DropdownMenuItem>}
                 <DropdownMenuItem onClick={() => navigate(`/suppliers/${p.id}?tab=ledger`)}><BookOpen className="mr-2 h-4 w-4" />{tx('Ledger')}</DropdownMenuItem>
                 {canDelete && (
                   <>
@@ -284,7 +286,7 @@ export function SuppliersList() {
       },
     );
     return cols;
-  }, [byId, balances.isLoading, canFinance, canEdit, canDelete, navigate]);
+  }, [byId, balances.isLoading, canFinance, canEdit, canDelete, canStatement, navigate]);
 
   if (!canView) {
     return (

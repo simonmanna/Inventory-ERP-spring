@@ -330,6 +330,32 @@ These are additive routes the owner asked for. Nest has no counterpart.
   net amount payable, and a GL cross-check.
 - `GET /reports/ar/customers/:id/statement[.pdf]`, `POST …/statement/email` and
   `GET /reports/ap/suppliers/:id/statement[.pdf]` (`report:ar`) build a GL-based statement with aging.
+- Statements STMT-1 (2026-12-01):
+  - `POST /reports/ap/suppliers/:id/statement/email` (`report:ar`) e-mails a supplier its statement. The default
+    recipient is the supplier's e-mail; with neither that nor `to` it answers 400.
+  - The JSON adds `partner.address` (the primary address, billing first for a customer), `currency` (the
+    organization's base currency) and `statementDate`.
+  - The supplier aging now uses the single AP measure (`ApOpenItemsSql`): open bills at their carrying rate, plus
+    receipts not billed yet (`"PO-… (received, not billed)"`), less unapplied payments (`aging.unapplied`). Its
+    `totalOpen` therefore equals the supplier's row in `/reports/ap/aging` and `payable` in
+    `/procurement/suppliers/balances`. It used to count vendor bills only, in document currency.
+  - The PDF is rebuilt (`StatementPdf`). It has:
+    - a letterhead with logo, company contact lines and TIN;
+    - a partner block (account, address, phone, e-mail, TIN);
+    - a summary box with the amount due (a customer's net of deposits) and amounts formatted `#,##0.00`;
+    - transactions with type and due date, plus period totals;
+    - deposits, open items with days overdue, and the aging (with unapplied payments for suppliers);
+    - a closing note and a page footer.
+    The customer and supplier e-mails word the request to the recipient differently.
+  - Web: a shared `StatementPanel` with these parts:
+    - period presets (this month … all time) and a custom range;
+    - Print, Download PDF, and Email (recipient and message);
+    - summary tiles, transactions with balance brought forward, deposits, open items, and aging bars.
+    It is used by the customer page's Statement tab (credit-exposure strip kept), a new Statement tab on the supplier
+    page (`report:ar`), "Statement" row actions on both lists, and `/statements`. That page now loads partners by type
+    and can e-mail suppliers too.
+  - Tests: `VendorBillListIT.supplierStatement`, `StatementPdfTest`, `SalesBillingIT` (formatted PDF amounts) and
+    the `InvoicingIT` route count (83).
 - `GET /invoices/:id/pdf` (`invoice:read`) and `POST /invoices/:id/email` (`invoice:send`, posted invoices
   only). Sending stamps `Document.data.lastEmailedAt` and `Document.data.lastEmailedTo`.
 

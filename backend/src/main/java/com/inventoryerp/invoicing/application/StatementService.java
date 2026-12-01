@@ -1,34 +1,23 @@
 package com.inventoryerp.invoicing.application;
 
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.accounting.application.ApOpenItemsSql;
 import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.kernel.files.FilesService;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.notifications.NotificationsService.Attachment;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
-import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.openpdf.text.Document;
-import org.openpdf.text.Element;
-import org.openpdf.text.Font;
-import org.openpdf.text.FontFactory;
-import org.openpdf.text.PageSize;
-import org.openpdf.text.Paragraph;
-import org.openpdf.text.Phrase;
-import org.openpdf.text.pdf.PdfPCell;
-import org.openpdf.text.pdf.PdfPTable;
-import org.openpdf.text.pdf.PdfWriter;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,14 +30,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class StatementService {
 
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
+    private static final java.util.regex.Pattern FILE_ID = java.util.regex.Pattern.compile("/files/([0-9a-fA-F-]{36})/");
+    private static final long MAX_LOGO_BYTES = 5L * 1024 * 1024;
 
     private final JdbcClient jdbc;
     private final NotificationsService notifications;
+    private final FilesService files;
 
-    public StatementService(JdbcClient jdbc, NotificationsService notifications) {
+    public StatementService(JdbcClient jdbc, NotificationsService notifications, FilesService files) {
         this.jdbc = jdbc;
         this.notifications = notifications;
+        this.files = files;
     }
 
     private static String org() {
@@ -130,8 +122,9 @@ public class StatementService {
                 + " \"Organization\" WHERE id = ?").param(org()));
         Map<String, Object> out = Obj.of("side", side, "partner", Obj.of("id", partner.get("id"), "code",
                         partner.get("code"), "name", partner.get("name"), "email", partner.get("email"), "phone",
-                        partner.get("phone"), "taxNumber", partner.get("taxNumber")),
-                "organization", org, "from", fromRaw, "to", toRaw, "openingBalance", plain(opening),
+                        partner.get("phone"), "taxNumber", partner.get("taxNumber"), "address", address(partnerId, ar)),
+                "organization", org, "currency", org == null ? null : org.get("currencyCode"), "statementDate",
+                Instant.now(), "from", fromRaw, "to", toRaw, "openingBalance", plain(opening),
                 "totalDebit", plain(totalDebit), "totalCredit", plain(totalCredit), "closingBalance", plain(running),
                 "lines", lines, "aging", aging);
         if (ar) {
@@ -263,13 +256,32 @@ public class StatementService {
         return s;
     }
 
-    /** Open documents bucketed by days past due ({@code current}, 1-30, 31-60, 61-90, 90+). */
+    /**
+     * Open documents bucketed by days past due ({@code current}, 1-30, 31-60, 61-90, 90+). A supplier's open items use
+     * the one AP measure ({@link ApOpenItemsSql}, STMT-1): open bills at their carrying rate plus receipts not billed
+     * yet, less unapplied payments ({@code unapplied}), so {@code totalOpen} equals the supplier's AP aging row.
+     */
     private Map<String, Object> aging(boolean ar, String partnerId, Instant asOf) {
-        List<Map<String, Object>> open = new ArrayList<>(SqlRows.list(jdbc.sql("SELECT \"documentNumber\","
-                + " \"issueDate\", \"dueDate\", \"totalAmount\", \"amountResidual\" FROM \"Document\" WHERE"
-                + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"documentType\"::text = ? AND status::text IN"
-                + " ('posted', 'paid') AND \"amountResidual\" > 0 ORDER BY \"dueDate\" NULLS LAST")
-                .params(org(), partnerId, ar ? "sales_invoice" : "vendor_bill")));
+        List<Map<String, Object>> open = new ArrayList<>();
+        BigDecimal unapplied = BigDecimal.ZERO;
+        if (ar) {
+            open.addAll(SqlRows.list(jdbc.sql("SELECT \"documentNumber\", \"issueDate\", \"dueDate\","
+                    + " \"totalAmount\", \"amountResidual\" FROM \"Document\" WHERE \"organizationId\" = ? AND"
+                    + " \"partnerId\" = ? AND \"documentType\"::text = 'sales_invoice' AND status::text IN ('posted',"
+                    + " 'paid') AND \"amountResidual\" > 0 ORDER BY \"dueDate\" NULLS LAST").params(org(), partnerId)));
+        } else {
+            open.addAll(SqlRows.list(jdbc.sql("SELECT d.\"documentNumber\", b.\"issueDate\", b.\"dueDate\","
+                    + " round(d.\"totalAmount\" * b.rate, 2) AS \"totalAmount\", b.base AS \"amountResidual\" FROM ("
+                    + ApOpenItemsSql.OPEN_BILLS + ") b JOIN \"Document\" d ON d.id = b.id WHERE b.\"partnerId\" = ?"
+                    + " ORDER BY b.\"dueDate\" NULLS LAST").params(org(), partnerId)));
+            open.addAll(SqlRows.list(jdbc.sql("SELECT v.\"orderNumber\" || ' (received, not billed)' AS"
+                    + " \"documentNumber\", v.\"issueDate\", v.\"dueDate\", round(v.\"amountResidual\" * v.rate, 2) AS"
+                    + " \"totalAmount\", round(v.\"amountResidual\" * v.rate, 2) AS \"amountResidual\" FROM ("
+                    + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v WHERE v.\"partnerId\" = ?")
+                    .params(org(), org(), partnerId)));
+            unapplied = jdbc.sql("SELECT COALESCE(sum(u.base), 0) FROM (" + ApOpenItemsSql.UNAPPLIED_SUPPLIER_PAYMENTS
+                    + ") u WHERE u.\"partnerId\" = ?").params(org(), partnerId).query(BigDecimal.class).single();
+        }
         if (ar) {
             open.addAll(SqlRows.list(jdbc.sql("SELECT \"invoiceNumber\" AS \"documentNumber\", \"issueDate\","
                     + " \"dueDate\", \"totalAmount\", \"amountResidual\" FROM \"Invoice\" WHERE \"organizationId\" = ? AND"
@@ -296,7 +308,12 @@ public class StatementService {
         }
         Map<String, Object> b = new LinkedHashMap<>();
         buckets.forEach((k, v) -> b.put(k, plain(v)));
-        return Obj.of("asOf", asOf, "buckets", b, "totalOpen", plain(total), "documents", docs);
+        Map<String, Object> out = Obj.of("asOf", asOf, "buckets", b, "totalOpen", plain(total.subtract(unapplied)),
+                "documents", docs);
+        if (!ar) {
+            out.put("unapplied", plain(unapplied));
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ PDF + e-mail
@@ -307,7 +324,10 @@ public class StatementService {
         return render(statement(side, partnerId, from, to));
     }
 
-    /** E-mail the statement PDF to {@code to} (default: the partner's e-mail). */
+    /**
+     * E-mail the statement PDF to {@code to} (default: the partner's e-mail). A customer is asked to settle the amount
+     * due; a supplier is asked to send whatever our books do not show.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> email(String side, String partnerId, String from, String to, String recipient,
             String message) {
@@ -319,12 +339,20 @@ public class StatementService {
             throw ApiException.badRequest("Partner has no email on file. Add one in Partners or pass \"to\".");
         }
         String company = companyName(st);
+        String currency = st.get("currency") == null ? "" : st.get("currency") + " ";
         String subject = "Statement of account — " + company;
+        String intro = "ar".equals(side)
+                ? "Please find attached your statement of account. Amount due: " + currency
+                        + StatementPdf.money(st.containsKey("netBalance") ? st.get("netBalance") : st.get("closingBalance"))
+                        + "."
+                : "Please find attached the statement of your account with us. Balance per our records: " + currency
+                        + StatementPdf.money(st.get("closingBalance"))
+                        + ". Please send us any invoice or credit note that is not shown.";
         String body = (message != null && !message.isBlank() ? message.trim() + "\n\n" : "")
-                + "Dear " + partner.get("name") + ",\n\nPlease find attached your statement of account. Closing balance: "
-                + st.get("closingBalance") + ".\n\n" + company;
+                + "Dear " + partner.get("name") + ",\n\n" + intro + "\n\n" + company;
+        String file = "statement-" + String.valueOf(partner.get("name")).replaceAll("[^A-Za-z0-9._-]+", "-") + ".pdf";
         boolean sent = notifications.sendExternalEmail(address, subject, body,
-                new Attachment("statement-" + partner.get("name") + ".pdf", "application/pdf", render(st)));
+                new Attachment(file, "application/pdf", render(st)));
         return Obj.of("ok", true, "sentTo", address, "delivered", sent, "message",
                 sent ? "Statement emailed to " + address : "Email transport not configured; message logged");
     }
@@ -343,117 +371,66 @@ public class StatementService {
         return String.valueOf(org.get("name"));
     }
 
-    @SuppressWarnings("unchecked")
-    static byte[] render(Map<String, Object> st) {
-        boolean ar = "ar".equals(st.get("side"));
-        Map<String, Object> partner = (Map<String, Object>) st.get("partner");
-        Font title = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 16);
-        Font bold = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9);
-        Font small = FontFactory.getFont(FontFactory.HELVETICA, 9);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Document pdf = new Document(PageSize.A4, 36, 36, 36, 36);
-        PdfWriter.getInstance(pdf, out);
-        pdf.open();
-        pdf.add(new Paragraph(companyName(st), title));
-        Paragraph heading = new Paragraph((ar ? "CUSTOMER" : "SUPPLIER") + " STATEMENT", bold);
-        heading.setAlignment(Element.ALIGN_RIGHT);
-        pdf.add(heading);
-        pdf.add(new Paragraph(String.valueOf(partner.get("name")), bold));
-        if (partner.get("email") != null) {
-            pdf.add(new Paragraph(String.valueOf(partner.get("email")), small));
+    /** Render through {@link StatementPdf} with the organization's letterhead and logo. */
+    private byte[] render(Map<String, Object> st) {
+        Map<String, Object> o = SqlRows.one(jdbc.sql("SELECT settings->>'logoUrl' AS \"logoUrl\","
+                + " COALESCE(NULLIF(settings->>'address', ''), \"receiptHeader\"->>'addressLine1') AS a1,"
+                + " \"receiptHeader\"->>'addressLine2' AS a2,"
+                + " COALESCE(NULLIF(settings->>'phone', ''), \"receiptHeader\"->>'phone') AS phone,"
+                + " settings->>'email' AS email, COALESCE(NULLIF(settings->>'taxNumber', ''),"
+                + " NULLIF(settings->>'tin', ''), \"receiptHeader\"->>'taxId') AS \"taxId\" FROM \"Organization\""
+                + " WHERE id = ?").param(org()));
+        List<String> contact = new ArrayList<>();
+        byte[] logo = null;
+        if (o != null) {
+            addLine(contact, "", o.get("a1"));
+            addLine(contact, "", o.get("a2"));
+            addLine(contact, "Tel: ", o.get("phone"));
+            addLine(contact, "", o.get("email"));
+            addLine(contact, "TIN: ", o.get("taxId"));
+            logo = logo((String) o.get("logoUrl"));
         }
-        pdf.add(new Paragraph("Period: " + (st.get("from") == null ? "beginning" : st.get("from")) + " to "
-                + (st.get("to") == null ? "today" : st.get("to")), small));
-        pdf.add(new Paragraph(" "));
-        PdfPTable t = new PdfPTable(new float[] {1.3f, 1.4f, 3.2f, 1.3f, 1.3f, 1.4f});
-        t.setWidthPercentage(100);
-        for (String h : List.of("Date", "Reference", "Description", "Debit", "Credit", "Balance")) {
-            t.addCell(cell(h, bold, Element.ALIGN_LEFT));
+        return StatementPdf.render(st, companyName(st), contact, logo, AccountingDay.zone(jdbc));
+    }
+
+    private static void addLine(List<String> lines, String prefix, Object value) {
+        if (value != null && !String.valueOf(value).isBlank()) {
+            lines.add(prefix + String.valueOf(value).trim());
         }
-        t.addCell(cell("", small, Element.ALIGN_LEFT));
-        t.addCell(cell("", small, Element.ALIGN_LEFT));
-        t.addCell(cell("Balance brought forward", bold, Element.ALIGN_LEFT));
-        t.addCell(cell("", small, Element.ALIGN_RIGHT));
-        t.addCell(cell("", small, Element.ALIGN_RIGHT));
-        t.addCell(cell(String.valueOf(st.get("openingBalance")), bold, Element.ALIGN_RIGHT));
-        for (Map<String, Object> l : (List<Map<String, Object>>) st.get("lines")) {
-            t.addCell(cell(l.get("date") instanceof Instant i ? DAY.format(i) : "", small, Element.ALIGN_LEFT));
-            t.addCell(cell(String.valueOf(l.get("reference")), small, Element.ALIGN_LEFT));
-            t.addCell(cell(l.get("description") == null ? "" : String.valueOf(l.get("description")), small,
-                    Element.ALIGN_LEFT));
-            t.addCell(cell(zeroBlank(l.get("debit")), small, Element.ALIGN_RIGHT));
-            t.addCell(cell(zeroBlank(l.get("credit")), small, Element.ALIGN_RIGHT));
-            t.addCell(cell(String.valueOf(l.get("balance")), small, Element.ALIGN_RIGHT));
+    }
+
+    /** Bytes of the organization logo (a file of this org referenced by its signed URL), or {@code null}. */
+    private byte[] logo(String logoUrl) {
+        java.util.regex.Matcher m = FILE_ID.matcher(logoUrl == null ? "" : logoUrl);
+        if (!m.find()) {
+            return null;
         }
-        pdf.add(t);
-        Paragraph closing = new Paragraph("Closing balance: " + st.get("closingBalance"),
-                FontFactory.getFont(FontFactory.HELVETICA_BOLD, 12));
-        closing.setAlignment(Element.ALIGN_RIGHT);
-        pdf.add(closing);
-        Map<String, Object> deposits = (Map<String, Object>) st.get("deposits");
-        if (deposits != null && (!((List<?>) deposits.get("lines")).isEmpty()
-                || !isZero(deposits.get("openingBalance")) || !isZero(deposits.get("closingBalance")))) {
-            pdf.add(new Paragraph(" "));
-            pdf.add(new Paragraph("Advances / deposits held on account", bold));
-            PdfPTable dt = new PdfPTable(new float[] {1.3f, 1.4f, 3.2f, 1.3f, 1.3f, 1.4f});
-            dt.setWidthPercentage(100);
-            for (String h : List.of("Date", "Deposit", "Description", "Received", "Used", "Held")) {
-                dt.addCell(cell(h, bold, Element.ALIGN_LEFT));
+        try {
+            FilesService.FileMeta meta = files.meta(m.group(1));
+            if (meta == null || meta.byteSize() > MAX_LOGO_BYTES) {
+                return null;
             }
-            dt.addCell(cell("", small, Element.ALIGN_LEFT));
-            dt.addCell(cell("", small, Element.ALIGN_LEFT));
-            dt.addCell(cell("Held at start of period", bold, Element.ALIGN_LEFT));
-            dt.addCell(cell("", small, Element.ALIGN_RIGHT));
-            dt.addCell(cell("", small, Element.ALIGN_RIGHT));
-            dt.addCell(cell(String.valueOf(deposits.get("openingBalance")), bold, Element.ALIGN_RIGHT));
-            for (Map<String, Object> l : (List<Map<String, Object>>) deposits.get("lines")) {
-                dt.addCell(cell(l.get("date") instanceof Instant i ? DAY.format(i) : "", small, Element.ALIGN_LEFT));
-                dt.addCell(cell(String.valueOf(l.get("reference")), small, Element.ALIGN_LEFT));
-                dt.addCell(cell(String.valueOf(l.get("description")), small, Element.ALIGN_LEFT));
-                dt.addCell(cell(zeroBlank(l.get("received")), small, Element.ALIGN_RIGHT));
-                dt.addCell(cell(zeroBlank(l.get("used")), small, Element.ALIGN_RIGHT));
-                dt.addCell(cell(String.valueOf(l.get("balance")), small, Element.ALIGN_RIGHT));
+            try (java.io.InputStream in = files.open(meta)) {
+                return in.readNBytes((int) MAX_LOGO_BYTES);
             }
-            pdf.add(dt);
-            Paragraph held = new Paragraph("Deposits held: " + deposits.get("closingBalance"), bold);
-            held.setAlignment(Element.ALIGN_RIGHT);
-            pdf.add(held);
-            Paragraph net = new Paragraph("Net amount due after deposits: " + st.get("netBalance"),
-                    FontFactory.getFont(FontFactory.HELVETICA_BOLD, 12));
-            net.setAlignment(Element.ALIGN_RIGHT);
-            pdf.add(net);
+        } catch (java.io.IOException | RuntimeException e) {
+            return null; // the statement still renders without a logo
         }
-        Map<String, Object> aging = (Map<String, Object>) st.get("aging");
-        Map<String, Object> buckets = (Map<String, Object>) aging.get("buckets");
-        pdf.add(new Paragraph(" "));
-        pdf.add(new Paragraph("Aging of open items", bold));
-        PdfPTable a = new PdfPTable(6);
-        a.setWidthPercentage(100);
-        for (String h : List.of("Current", "1-30", "31-60", "61-90", "90+", "Total open")) {
-            a.addCell(cell(h, bold, Element.ALIGN_RIGHT));
-        }
-        for (String k : List.of("current", "d1_30", "d31_60", "d61_90", "d90_plus")) {
-            a.addCell(cell(String.valueOf(buckets.get(k)), small, Element.ALIGN_RIGHT));
-        }
-        a.addCell(cell(String.valueOf(aging.get("totalOpen")), bold, Element.ALIGN_RIGHT));
-        pdf.add(a);
-        pdf.close();
-        return out.toByteArray();
     }
 
-    private static boolean isZero(Object v) {
-        return v == null || new BigDecimal(String.valueOf(v)).signum() == 0;
-    }
-
-    private static String zeroBlank(Object v) {
-        String s = String.valueOf(v);
-        return "0".equals(s) || "0.00".equals(s) ? "" : s;
-    }
-
-    private static PdfPCell cell(String text, Font font, int align) {
-        PdfPCell c = new PdfPCell(new Phrase(text, font));
-        c.setHorizontalAlignment(align);
-        c.setPadding(4);
-        return c;
+    /** The partner's address for the statement: primary (billing first for a customer) as one line, or null. */
+    private String address(String partnerId, boolean ar) {
+        Map<String, Object> a = SqlRows.one(jdbc.sql("SELECT line1, line2, city, state, \"postalCode\", country FROM"
+                + " \"Address\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND \"deletedAt\" IS NULL ORDER BY"
+                + " \"isPrimary\" DESC, (type::text = ?) DESC, \"createdAt\" LIMIT 1").params(org(), partnerId,
+                        ar ? "billing" : "office"));
+        if (a == null) {
+            return null;
+        }
+        List<String> parts = new ArrayList<>();
+        for (String k : List.of("line1", "line2", "city", "state", "postalCode", "country")) {
+            addLine(parts, "", a.get(k));
+        }
+        return parts.isEmpty() ? null : String.join(", ", parts);
     }
 }

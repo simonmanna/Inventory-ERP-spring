@@ -143,4 +143,43 @@ class VendorBillListIT extends ApiTestSupport {
         String many = String.join(",", java.util.stream.IntStream.range(0, 201).mapToObj(i -> "id" + i).toList());
         assertThat(as("GET", "/procurement/suppliers/balances?ids=" + many, null).status()).isEqualTo(400);
     }
+
+    @Test
+    @DisplayName("STMT-1: supplier statement ties to the AP measure; PDF letterhead, partner block, open bills; e-mail")
+    void supplierStatement() throws Exception {
+        String own = supplier();
+        ok(201, "POST", "/partners/" + own + "/addresses", Map.of("type", "office", "line1", "Plot 9 Quarry Road",
+                "city", "Mukono", "isPrimary", true));
+        String late = bill(own, 75).get("id").asString();
+        ok(200, "POST", "/vendor-bills/" + late + "/post", Map.of());
+        jdbc.sql("UPDATE \"Document\" SET \"dueDate\" = now() - interval '40 days' WHERE id = ?").param(late).update();
+        String fresh = bill(own, 25).get("id").asString();
+        ok(200, "POST", "/vendor-bills/" + fresh + "/post", Map.of());
+
+        JsonNode st = ok(200, "GET", "/reports/ap/suppliers/" + own + "/statement", null);
+        assertThat(new BigDecimal(st.get("closingBalance").asString())).isEqualByComparingTo("100");
+        assertThat(new BigDecimal(st.get("aging").get("totalOpen").asString())).isEqualByComparingTo("100");
+        assertThat(new BigDecimal(st.get("aging").get("buckets").get("d31_60").asString())).isEqualByComparingTo("75");
+        assertThat(st.get("aging").get("documents")).hasSize(2);
+        assertThat(st.get("partner").get("address").asString()).contains("Plot 9 Quarry Road", "Mukono");
+        assertThat(st.get("statementDate").isNull()).isFalse();
+        JsonNode payable = ok(200, "GET", "/procurement/suppliers/balances?ids=" + own, null).get(0);
+        assertThat(new BigDecimal(payable.get("payable").asString()))
+                .isEqualByComparingTo(new BigDecimal(st.get("aging").get("totalOpen").asString()));
+
+        var pdf = downloadBytes("/reports/ap/suppliers/" + own + "/statement.pdf");
+        assertThat(pdf.statusCode()).isEqualTo(200);
+        String text = new org.openpdf.text.pdf.parser.PdfTextExtractor(new org.openpdf.text.pdf.PdfReader(pdf.body()))
+                .getTextFromPage(1);
+        assertThat(text).contains("STATEMENT OF ACCOUNT", "Supplier statement", "Balance we owe", "100.00",
+                "Plot 9 Quarry Road", "Open bills and unbilled receipts", "Aging of open items", "Page 1");
+
+        Res noEmail = as("POST", "/reports/ap/suppliers/" + own + "/statement/email", Map.of());
+        assertThat(noEmail.status()).isEqualTo(400);
+        JsonNode mailed = ok(200, "POST", "/reports/ap/suppliers/" + own + "/statement/email?from=" + today,
+                Map.of("to", "accounts@supplier.test", "message", "Please confirm."));
+        assertThat(mailed.get("sentTo").asString()).isEqualTo("accounts@supplier.test");
+        assertThat(call("GET", "/reports/ap/suppliers/" + own + "/statement", null, otherToken).status())
+                .isEqualTo(404);
+    }
 }
