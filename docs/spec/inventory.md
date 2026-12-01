@@ -648,6 +648,14 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
     explicit reason mapping wins over the organisation's own `ADJUSTMENT_GAIN` / `ADJUSTMENT_LOSS` posting rule (the
     rule's gain / loss-side lines move to the mapped account; the stock side keeps the rule's account). An unmapped
     reason keeps the rule.
+75. **Manual reservations are measured against free stock (K-review 2, K-1; owner principle 2026-12-01, pending
+    review).** Nest's `POST /inventory/reservations` reserves any quantity. Here a manual reservation refuses other
+    documents' moves, so it is refused when the checked reservations at the cell (sales orders, processing jobs, repair
+    parts, manual) would exceed on hand: 400 `Insufficient unreserved stock for <p>: on hand <n>, already reserved <r>,
+    requested <q>.`; a variant of another product is 404 `Variant not found`, and a product with variants needs one
+    unless the location holds stock without one (`Choose a variant for <p>`). Production-order and POS-bill
+    reservations stay unchecked: they never refuse a move, which is accepted and flagged `reservation_overdrawn`. See
+    "K-review, second review".
 
 ### Negative stock policy (as built; R5a evidence for gate G3)
 
@@ -667,9 +675,10 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
   ADR-S083 S4, owner decision 2026-11-30: accept and flag, never refuse — before, strict failed the op with 400 and
   dead-lettered it). The item stock policy `block` and a lot-tracked block still apply, as for a sale drain. An online
   direct stock-out stays strict.
-- **Transfers** never take their source below zero, whatever the setting (`Insufficient stock at source`), but they
-  ignore sales reservations: a dispatch may leave a location over-reserved (only `processing_job_input`
-  reservations block an issue); the integrity `reservations` check reports it as `over_reserved`.
+- **Transfers** never take their source below zero, whatever the setting (`Insufficient stock at source`). A dispatch
+  honours checked reservations (K-review R1 / second review K-1: sales orders, processing jobs, repair parts, manual)
+  and is flagged, not refused, over unchecked ones (production orders, POS bills); an over-reserved cell left some
+  other way is reported by the integrity `reservations` check as `over_reserved`.
 - Tests: `NegativeStockPolicyIT` (two terminals permissive / strict-warn / strict-block, offline after online sale
   permissive / strict, dispatch over reservations, partial receipts + damage + short + recall with the integrity
   report green after each step), `SyncInventoryIT`, `StockConcurrencyIT`.
@@ -937,11 +946,11 @@ Evidence: [K-review](../audits/k-evidence/K-review.md).
   beside names the message (the processing / repair / sales-order texts verbatim; new: `Insufficient unreserved stock
   for <p>: on hand <n>, reserved for other documents <r>, requested <q>.`). The sales-order message's "free" is on hand
   less every reservation. Issuers that do not honour reservations (counts, quarantine flows, adjustments: K1
-  exemptions) keep the processing / repair guard only.
+  exemptions) keep the processing / repair guard only. *Second review (K-1): only checked types count; see below.*
 - **Holders.** A repair part's issue holds its part id and consumes the reservation after the stock move (R6: cell
   locks before the reservation row); a production order's material consumption and a stage material issue hold the
-  order id (their `production_order` reservation); POS sale drains hold the bill's invoice id; a sales order's delivery
-  holds its line (as before). A processing job still consumes its inputs' reservations before the stage issue.
+  order id (their `production_order` reservation); POS sale drains and kitchen waste hold the bill's invoice id; a
+  sales order's delivery holds its line (as before); a processing job's input issue holds the input id (K-5).
 - **R2: flags.** An accepted sale drain (POS, offline replay, kitchen waste) that eats into any reservation type raises
   `reservation_overdrawn` (the reason names the types; payload adds `salesReserved`, `repairReserved`,
   `processingReserved`, `otherReserved`). A POS drain refused by its own availability rule is still refused for
@@ -949,11 +958,45 @@ Evidence: [K-review](../audits/k-evidence/K-review.md).
   processing-job reservations (production-order, POS-bill and manual reservations may run ahead of stock by design).
   The gating `reservations` check sets aside the larger of the sales-order overdraw (K1) and the open
   `reservation_overdrawn` quantity at the cell, so a flagged drain over any type keeps it green; once the flag is
-  resolved while the cell is still over-reserved, the gating check reports it.
+  resolved while the cell is still over-reserved, the gating check reports it. *Second review (K-1, K-2, N-1): manual
+  is checked and reported; a flag sets aside only its still-active reservations; see below.*
 - **R3:** reserving or issuing a repair part checks the location against the caller's branch scope (403
   `This location is outside your data access`).
 - **R4:** after partial outputs of a STANDARD order, the variance register rows carry the whole order's quantity and
   standard / actual totals; the journal is unchanged.
+
+#### K-review, second review (2026-12-01, owner principle: refuse only on reservations checked when made)
+
+- **K-1: checked and unchecked reservations.** Only reservations measured against free stock when they are made
+  refuse another document's move: `sales_order_line` (sales ATP), `processing_job_input`, `repair_part` and `manual`
+  (`StockService.HARD_RESERVATION_TYPES`). Every other source type — `production_order` (confirm reserves without
+  checking stock) and `invoice` (a POS bill) — is unchecked: a back-office move that eats into it is accepted and raises
+  `reservation_overdrawn` (reason `Issued <q> of <p> … reserved for other documents …`), as a sale drain does; it is
+  still refused for checked reservations. A holder's own reservation is excluded through its holder ids, whatever its
+  type. The refusal messages are unchanged; the `reserved for other documents <r>` layer now counts manual
+  reservations only. `assertNotReservedForSalesOrders` never refuses on unchecked reservations and raises no flag
+  (the engine issue after it flags when it honours reservations). A transfer that honours reservations flags too.
+- **K-1: manual reservations are refused beyond free stock (new, not in Nest; deviation).** `POST
+  /inventory/reservations` reserves under the cell locks (L4 → L5 → L6) and is refused when the checked reservations
+  at the cell would exceed its on-hand quantity: 400 `Insufficient unreserved stock for <p>: on hand <n>, already
+  reserved <r>, requested <q>.` (the repair-part wording). `reserveFromStock` (repair parts) measures the same checked
+  types only; unchecked reservations no longer count against a new repair part.
+- **K-2: a flag sets aside only live reservations.** The flag's payload names the reservations it ate into
+  (`reservationIds`; also `manualReserved`, `uncheckedReserved`; `otherReserved` = both). The gating `reservations`
+  check sets aside an open `reservation_overdrawn` only while one of those reservations is still active and checked;
+  a flag without `reservationIds` sets nothing aside.
+- **Gating and report-only checks judge checked reservations only (K-1 / N-1).** The gating `reservations`
+  over-reserved measure and the report-only `reservations_overdrawn` check (now including `manual`) count the checked
+  types. Production-order and POS-bill reservations may run ahead of stock by design; they are judged only for a
+  closed or missing source (`closed_source`, unchanged) and through the flags of the moves that eat into them.
+- **K-3:** kitchen waste holds its order's bill (`invoiceId`) as reservation holder, as the sale drain does. A device
+  void (`/sync/push`) has no server bill and holds nothing.
+- **K-5:** a processing job's start issues each input first (the input id as holder, L4 / L5) and consumes its
+  reservation after (L6), as a repair part does (R6).
+- **N-3:** reserving a repair part (and a manual reservation) checks the variant at reserve time: 404 `Variant not
+  found` for a variant of another product or organisation; a product with variants without one is 400 `Choose a
+  variant for <p>` unless the location holds stock without a variant (the stock engine's rule). The repair screen
+  offers "No variant (existing stock)" for that stock.
 
 ### IIP enhancements (not in Nest)
 
