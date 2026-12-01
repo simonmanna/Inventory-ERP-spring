@@ -45,11 +45,11 @@ final class StatementPdf {
 
     private static final Font H1 = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 15, ACCENT);
     private static final Font TITLE = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 13, ACCENT);
-    private static final Font BOLD = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8.5f);
-    private static final Font BODY = FontFactory.getFont(FontFactory.HELVETICA, 8.5f);
+    private static final Font BOLD = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 7.8f);
+    private static final Font BODY = FontFactory.getFont(FontFactory.HELVETICA, 7.8f);
     private static final Font SMALL = FontFactory.getFont(FontFactory.HELVETICA, 7.5f, MUTED);
     private static final Font HEAD = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8, Color.WHITE);
-    private static final Font LATE_FONT = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8.5f, LATE);
+    private static final Font LATE_FONT = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 7.8f, LATE);
 
     private StatementPdf() {}
 
@@ -135,10 +135,10 @@ final class StatementPdf {
             pdf.add(spacer(8));
 
             // transactions
-            PdfPTable lines = table(new float[] {1.05f, 0.9f, 1.25f, 2.6f, 1f, 1.15f, 1.15f, 1.25f});
-            header(lines, 5, "Date", "Type", "Reference", "Description", "Due", "Debit", "Credit", "Balance");
+            PdfPTable lines = table(new float[] {1.05f, 0.85f, 1.4f, 2.55f, 1.3f, 1.3f, 1.4f});
+            header(lines, 4, "Date", "Type", "Reference", "Description", "Debit", "Credit", "Balance");
             PdfPCell bf = cell("Balance brought forward", BOLD, Element.ALIGN_LEFT, SHADE);
-            bf.setColspan(7);
+            bf.setColspan(6);
             lines.addCell(bf);
             lines.addCell(cell(money(st.get("openingBalance")), BOLD, Element.ALIGN_RIGHT, SHADE));
             List<Map<String, Object>> rows = (List<Map<String, Object>>) st.get("lines");
@@ -147,18 +147,17 @@ final class StatementPdf {
                 lines.addCell(cell(label(l.get("type")), BODY, Element.ALIGN_LEFT, null));
                 lines.addCell(cell(str(l.get("reference")), BODY, Element.ALIGN_LEFT, null));
                 lines.addCell(cell(str(l.get("description")), BODY, Element.ALIGN_LEFT, null));
-                lines.addCell(cell(day(l.get("dueDate"), zone), BODY, Element.ALIGN_LEFT, null));
                 lines.addCell(cell(blankZero(l.get("debit")), BODY, Element.ALIGN_RIGHT, null));
                 lines.addCell(cell(blankZero(l.get("credit")), BODY, Element.ALIGN_RIGHT, null));
                 lines.addCell(cell(money(l.get("balance")), BODY, Element.ALIGN_RIGHT, null));
             }
             if (rows.isEmpty()) {
                 PdfPCell none = cell("No transactions in this period.", SMALL, Element.ALIGN_LEFT, null);
-                none.setColspan(8);
+                none.setColspan(7);
                 lines.addCell(none);
             }
             PdfPCell tot = cell("Totals for the period", BOLD, Element.ALIGN_LEFT, SHADE);
-            tot.setColspan(5);
+            tot.setColspan(4);
             lines.addCell(tot);
             lines.addCell(cell(money(debits), BOLD, Element.ALIGN_RIGHT, SHADE));
             lines.addCell(cell(money(credits), BOLD, Element.ALIGN_RIGHT, SHADE));
