@@ -413,6 +413,13 @@ public class SyncPushService {
             afterApplied(device, op); // a dead letter left by a crash after commit is closed by the replay
             return success(op, true, entry.httpStatus() == null ? 201 : entry.httpStatus(), body);
         }
+        // A1 (H4): a correction for an op a supervisor already recovered (or that finally applied) would post it twice.
+        if (PosSql.truthy(op.supersedesOpId()) && supersededAlreadyApplied(device, op.supersedesOpId())) {
+            String why = "Operation " + op.supersedesOpId() + " was already recovered on the server; this correction"
+                    + " was not applied";
+            markFailed.run();
+            return failed(op, 409, why, "SUPERSEDED_ALREADY_APPLIED", false);
+        }
         // ADR-S083 O6: a protocol-2 client mints one opId per deviceSeq and never re-keys a rejected op (a correction
         // is a new op with a new sequence and supersedesOpId). The same sequence under another opId is a re-keyed or
         // duplicated op: refused, never applied. Protocol-1 clients (older Android builds) still re-key, so not them.
@@ -631,6 +638,18 @@ public class SyncPushService {
         } catch (RuntimeException e) {
             log.warn("dead-letter follow-up for {} failed: {}", op.opId(), e.toString());
         }
+    }
+
+    /** The superseded op was recovered by a supervisor or applied on a retry, so a correction must not run. */
+    private boolean supersededAlreadyApplied(Device device, String supersededOpId) {
+        Integer n = jdbc.sql("SELECT count(*)::int FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ? AND \"opId\" = ?"
+                + " AND (status = 'retried' OR (status = 'resolved' AND \"recoveredAt\" IS NOT NULL))")
+                .params(device.organizationId(), supersededOpId).query(Integer.class).single();
+        if (n != null && n > 0) {
+            return true;
+        }
+        SyncLedger.Entry entry = ledger.find(device.organizationId(), supersededOpId);
+        return entry != null && entry.applied();
     }
 
     private void auditAs(Device device, String actor, String entity, String id, Map<String, Object> data) {
@@ -876,7 +895,14 @@ public class SyncPushService {
                 Object provisional = checkout.remove("provisionalNumber");
                 checkout.put("occurredAt", occurredAt);
                 // Decision 1 (ADR-S072): the sale happened offline — keep it; an unconvertible unit holds its posting.
-                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(() -> pos.checkout(checkout));
+                java.util.Set<String> hints = new java.util.HashSet<>();
+                for (String h : List.of(com.inventoryerp.kernel.common.OfflineReplay.SERVICE_CHARGE_APPLIED,
+                        com.inventoryerp.kernel.common.OfflineReplay.KITCHEN_FIRED)) {
+                    if (Boolean.TRUE.equals(checkout.remove(h))) {
+                        hints.add(h);
+                    }
+                }
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, () -> pos.checkout(checkout));
                 stampSale(res, device.id(), str(provisional));
                 m.put("id", res.get("invoiceId"));
                 m.put("mapping", mapOf("invoiceId", res.get("invoiceId"), "orderId", res.get("orderId"),
@@ -980,6 +1006,11 @@ public class SyncPushService {
                 Object value = payload.get("value");
                 if (!"pos.mode".equals(key)) {
                     throw http("Device may not set setting '" + key + "'", 400);
+                }
+                // A0 (H3): pos.mode is company-wide; the till needs the same right as PATCH /pos/settings.
+                if (!com.inventoryerp.kernel.tenancy.TenantContext.has(
+                        com.inventoryerp.kernel.security.Permissions.SETTING__UPDATE)) {
+                    throw http("Changing the POS mode needs the setting:update permission", 403);
                 }
                 if (!"cafe".equals(value) && !"retail".equals(value)) {
                     throw http("Invalid pos.mode value: " + (value == null ? "undefined" : PosSql.jsString(value)), 400);

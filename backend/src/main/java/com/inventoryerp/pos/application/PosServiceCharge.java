@@ -78,7 +78,9 @@ public class PosServiceCharge {
      * none applies. {@code forPosting} resolves (and creates if missing) the income account for the line.
      */
     public Charge compute(List<LineInput> inputs, Totals base, Object orderType, boolean forPosting) {
-        if (OfflineReplay.active() || base == null) {
+        // A1 (owner decision D2): a replayed sale carries the charge only when its device priced and collected it, so
+        // the server total matches what the customer paid; older devices that never charged it are left as they were.
+        if ((OfflineReplay.active() && !OfflineReplay.hint(OfflineReplay.SERVICE_CHARGE_APPLIED)) || base == null) {
             return null;
         }
         ServiceChargePolicy policy = settings.serviceCharge();
