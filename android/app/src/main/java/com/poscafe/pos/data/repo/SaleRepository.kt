@@ -62,6 +62,8 @@ class SaleRepository @Inject constructor(
         orderType: String = "takeaway",
         transactionDiscountPercent: Double = 0.0,
         partnerId: String? = null,
+        /** R-series (audit P0-1): the order discount's reason; a line discount carries its own. */
+        discountReason: String? = null,
     ): CompletedSale {
         require(lines.isNotEmpty()) { "Cart is empty" }
         CartEngine.taxScale = config.taxScale
@@ -102,6 +104,8 @@ class SaleRepository @Inject constructor(
             // the sale is still kept (owner decision 1) and the difference is flagged on the invoice.
             put("expectedTotal", totals.total)
             if (transactionDiscountPercent > 0) put("transactionDiscountPercent", transactionDiscountPercent)
+            // R-series (audit P0-1): without a reason the server dead-lettered a discounted offline sale.
+            saleDiscountReason(lines, transactionDiscountPercent, discountReason)?.let { put("discountReason", it) }
             // clientId of the locally-opened session — the server resolves it
             // to the real session id created earlier in the same push batch.
             cashSessionLocalId?.let { put("cashSessionId", it) }
@@ -178,6 +182,20 @@ class SaleRepository @Inject constructor(
     private fun minorUnit(): Double = config.taxScale.let { s -> if (s < 0) 0.000001 else Math.pow(10.0, -s.toDouble()) }
 
     companion object {
+        /**
+         * The sale-level `discountReason`: the order discount's own reason, else the first discounted line's (the
+         * server refuses a discounted sale without one). Null when nothing is discounted or no reason was given.
+         */
+        fun saleDiscountReason(
+            lines: List<CartEngine.CartLine>,
+            transactionDiscountPercent: Double,
+            orderReason: String?,
+        ): String? {
+            if (transactionDiscountPercent <= 0 && lines.none { it.discountPercent > 0 }) return null
+            return orderReason?.takeIf { it.isNotBlank() }
+                ?: lines.firstOrNull { it.discountPercent > 0 && !it.discountReason.isNullOrBlank() }?.discountReason
+        }
+
     /**
      * Legs that pay exactly [total]: a cash overpay is change and comes off the
      * cash legs (last first); a rounding difference under [minor] goes on the
@@ -211,46 +229,51 @@ class SaleRepository @Inject constructor(
         }
         return kept
     }
-    }
 
-    private fun linesToJson(lines: List<CartEngine.CartLine>): JsonArray = buildJsonArray {
-        lines.forEach { l ->
-            add(buildJsonObject {
-                l.menuItemId?.let { put("menuItemId", it) }
-                l.productId?.let { put("productId", it) }
-                put("description", l.name)
-                put("quantity", l.quantity)
-                // The server re-resolves modifier/accompaniment prices from its
-                // own DB (anti-tamper), so we send the UN-baked base price and
-                // the selections — never the folded unit price.
-                put("unitPrice", l.baseUnitPrice)
-                if (l.discountPercent > 0) put("discountPercent", l.discountPercent)
-                // A menu line's variant is a MenuItemVariant; a product line's a ProductVariant (ADR-S058).
-                l.variantId?.let { put("variantId", it) }
-                l.productVariantName?.let { put("variantName", it) }
-                // The server prices from its catalog and sells in the product's sales unit; the device states
-                // what it rang up so the op keeps a record of it (owner decision 1).
-                l.uomId?.let { put("uomId", it) }
-                l.taxId?.let { put("taxId", it) }
-                if (l.accompaniments.isNotEmpty()) {
-                    put("accompanimentOptionIds", buildJsonArray {
-                        l.accompaniments.forEach { add(JsonPrimitive(it.optionId)) }
-                    })
-                }
-                if (l.modifiers.isNotEmpty()) {
-                    put("modifiers", buildJsonArray {
-                        l.modifiers.forEach { m ->
-                            add(buildJsonObject {
-                                put("modifierId", m.modifierId)
-                                put("name", m.name)
-                                put("priceDelta", m.priceDelta)
-                            })
-                        }
-                    })
-                }
-                l.note?.let { put("note", it) }
-                if (l.taxInclusive) put("taxInclusive", true)
-            })
+        /**
+         * The `lines` of a `sale.checkout` payload (the online CheckoutDto lines). Pure, so the wire shape is unit-tested:
+         * a discounted line carries its own `discountReason`.
+         */
+        fun linesToJson(lines: List<CartEngine.CartLine>): JsonArray = buildJsonArray {
+            lines.forEach { l ->
+                add(buildJsonObject {
+                    l.menuItemId?.let { put("menuItemId", it) }
+                    l.productId?.let { put("productId", it) }
+                    put("description", l.name)
+                    put("quantity", l.quantity)
+                    // The server re-resolves modifier/accompaniment prices from its
+                    // own DB (anti-tamper), so we send the UN-baked base price and
+                    // the selections — never the folded unit price.
+                    put("unitPrice", l.baseUnitPrice)
+                    if (l.discountPercent > 0) put("discountPercent", l.discountPercent)
+                    if (l.discountPercent > 0) l.discountReason?.takeIf { it.isNotBlank() }?.let { put("discountReason", it) }
+                    // A menu line's variant is a MenuItemVariant; a product line's a ProductVariant (ADR-S058).
+                    l.variantId?.let { put("variantId", it) }
+                    l.productVariantName?.let { put("variantName", it) }
+                    // The server prices from its catalog and sells in the product's sales unit; the device states
+                    // what it rang up so the op keeps a record of it (owner decision 1).
+                    l.uomId?.let { put("uomId", it) }
+                    l.taxId?.let { put("taxId", it) }
+                    if (l.accompaniments.isNotEmpty()) {
+                        put("accompanimentOptionIds", buildJsonArray {
+                            l.accompaniments.forEach { add(JsonPrimitive(it.optionId)) }
+                        })
+                    }
+                    if (l.modifiers.isNotEmpty()) {
+                        put("modifiers", buildJsonArray {
+                            l.modifiers.forEach { m ->
+                                add(buildJsonObject {
+                                    put("modifierId", m.modifierId)
+                                    put("name", m.name)
+                                    put("priceDelta", m.priceDelta)
+                                })
+                            }
+                        })
+                    }
+                    l.note?.let { put("note", it) }
+                    if (l.taxInclusive) put("taxInclusive", true)
+                })
+            }
         }
     }
 }

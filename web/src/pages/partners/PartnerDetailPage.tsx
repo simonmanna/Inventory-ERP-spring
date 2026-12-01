@@ -61,6 +61,7 @@ function toGeneral(p: Partner): GeneralValues {
     gender: p.gender ?? '',
     status: p.status ?? 'active',
     notes: p.notes ?? '',
+    ...(p.isCustomer ? { taxExempt: p.taxExempt === true } : {}),
   };
 }
 
@@ -89,6 +90,7 @@ function TabOverview({ partner, editing, value, onChange }: {
             <FieldRow label={tx('Category')}><ReadValue>{partner.category?.name}</ReadValue></FieldRow>
             {partner.isCustomer && <FieldRow label={tx('Membership')}><ReadValue>{partner.membershipLevel ? <span className="capitalize">{partner.membershipLevel}</span> : null}</ReadValue></FieldRow>}
             {!partner.isCompany && <FieldRow label={tx('Gender')}><ReadValue>{partner.gender ? <span className="capitalize">{partner.gender.replace(/_/g, ' ')}</span> : null}</ReadValue></FieldRow>}
+            {partner.isCustomer && partner.taxExempt ? <FieldRow label={tx('Tax')}><ReadValue>{tx('Tax exempt (POS sells without VAT)')}</ReadValue></FieldRow> : null}
             <FieldRow label={tx('Status')}><ReadValue><PartnerStatusBadge status={partner.status} /></ReadValue></FieldRow>
           </FormSection>
         </div>

@@ -83,6 +83,14 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+R-series — retail till (2026-12-01, audit `docs/audits/2026-12-01-pos-retail-readiness.md`, contract and the full
+deviation list in `docs/spec/pos-retail.md`; **approved by the owner 2026-12-01**): whole-currency bills and refunds with a
+`rounding` line, optional cash rounding, offline discounts / price changes flagged instead of dead-lettered, loyalty
+earn restricted to `partner:update` and reversed on refund, refund cash only from the caller's drawer (or
+`cash_session:cash_out`), price override / pricelists / tax-exempt customers, serial / lot / expiry capture at the till,
+no-sale approval, return window, refund to store credit, POS invoices on the fiscal outbox (EFRIS adapter, default
+`none`), receipt header from the organisation, invoice-number year in the org timezone, hardened `/pos/lookup`.
+
 IIP stage J1 — POS ↔ stock (branch `phase/IIP-j1`, audit `docs/audits/2026-11-30-inventory-integration-audit.md`;
 P1-B and the offline ATP rule **approved by the owner 2026-11-30**):
 

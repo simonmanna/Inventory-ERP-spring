@@ -88,7 +88,7 @@ public class PosInvoiceService {
 
     private static final Logger log = LoggerFactory.getLogger(PosInvoiceService.class);
     private static final Map<String, String> MODE_FROM_METHOD = Map.of("cash", "cash", "bank", "card", "card", "card",
-            "mobile_money", "mobile_money", "store_credit", "mixed");
+            "mobile_money", "mobile_money", "store_credit", "mixed", "gift_card", "mixed");
 
     /** Context threaded through stock posting. */
     /**
@@ -167,6 +167,28 @@ public class PosInvoiceService {
         this.serviceCharge = serviceCharge;
     }
 
+    private PosRounding rounding;
+    private PosLoyaltyService loyalty;
+    private PosSettingsService posSettings;
+
+    /** R-series: retail settings (return window, refund to store credit). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setPosSettings(PosSettingsService posSettings) {
+        this.posSettings = posSettings;
+    }
+
+    /** R-series: points reversal on refund (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setLoyalty(PosLoyaltyService loyalty) {
+        this.loyalty = loyalty;
+    }
+
+    /** R-series: the bill's rounding line (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRounding(PosRounding rounding) {
+        this.rounding = rounding;
+    }
+
     private PosTipsService tips;
 
     /** ADR-S100 (setter, as above). */
@@ -203,6 +225,14 @@ public class PosInvoiceService {
                 TenderAccount.resolve(jdbc, determination, org(), (String) t.get("method"), (String) t.get("accountId"),
                         (String) input.get("cashSessionId"));
             }
+            Map<String, BigDecimal> perCard = new LinkedHashMap<>();
+            for (Map<String, Object> t : tenders) {
+                if (PosGiftCardService.METHOD.equals(t.get("method"))) {
+                    perCard.merge(t.get("reference").toString().trim().toUpperCase(), dec(t.get("amount")),
+                            BigDecimal::add);
+                }
+            }
+            perCard.forEach(giftCards::assertSpendable);
             BigDecimal creditTotal = BigDecimal.ZERO;
             for (Map<String, Object> t : tenders) {
                 if ("store_credit".equals(t.get("method"))) {
@@ -230,7 +260,12 @@ public class PosInvoiceService {
                 : db.list(OrderItem.class, "\"orderId\" = ? AND cancelled = false", order.get("id"));
         Totals totals = serviceCharge.savedOrder(order, items, input).withCharge();
         String partnerId = input.get("partnerId") != null ? (String) input.get("partnerId") : (String) order.get("partnerId");
-        preflightPayment(totals.total().doubleValue(), input, partnerId);
+        // R-series: the payment covers the rounded bill (currency, and the cash increment when cash is tendered).
+        preflightPayment(rounding.target(totals.total(), PosRounding.cashPayment(input)).doubleValue(), input, partnerId);
+        List<PosLines.Resolved> captured = new ArrayList<>();
+        items.forEach(i -> captured.add(PosLines.itemToResolved(i)));
+        assertTillCapture(captured, input.get("cashSessionId") != null ? (String) input.get("cashSessionId")
+                : (String) order.get("cashSessionId"));
     }
 
     /** {@code inventory.stockPostingTiming}. */
@@ -437,6 +472,9 @@ public class PosInvoiceService {
             l.put("discountReason", it.get("discountReason"));
             l.put("discountSource", "manual");
             l.put("taxInclusive", it.get("taxInclusive"));
+            if (it.get("originalUnitPrice") != null && it.get("priceOverrideBy") == null) {
+                l.put("originalUnitPrice", it.get("originalUnitPrice")); // R-series: an unapproved price change
+            }
             fullLineInputs.add(l);
         }
         Map<String, Object> discountInput = new LinkedHashMap<>(dto);
@@ -445,8 +483,11 @@ public class PosInvoiceService {
         discountInput.put("transactionDiscountPercent", "percentage".equals(txDiscType) ? txDiscValue : 0);
         discountInput.put("discountReason", discountReason);
         pricing.assertAuthority(fullLineInputs, discountInput);
+        stampPriceOverride(orderId, discountInput.get(PricingPolicy.PRICE_OVERRIDE_BY));
         List<Map<String, Object>> lineInputs = PricingPolicy.discountedLines(fullLineInputs, discountInput);
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        // R-series (audit P2-21): the number's year is the organisation's local year (Kampala: 1 Jan 00:00–03:00 was
+        // numbered with the previous year in UTC).
+        int year = localYear(orgId);
         Instant occurredAt = OccurredAt.resolveRecorded((String) dto.get("occurredAt"), "pos.invoice");
 
         Map<String, Object> invoice = tx.execute(st -> {
@@ -489,10 +530,22 @@ public class PosInvoiceService {
             // ADR-S099: the service charge is one more line of the same invoice (own revenue account, own tax).
             PosServiceCharge.Charge charge = posSale && serviceCharge != null
                     ? serviceCharge.compute(inputs, itemTotals, order.get("orderType"), true) : null;
-            Totals totals = charge == null ? itemTotals : charge.totals();
-            if (dto.get("expectedTotal") != null
-                    && totals.total().subtract(dec(dto.get("expectedTotal"))).abs().compareTo(new BigDecimal("0.000001")) > 0) {
-                throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
+            Totals charged = charge == null ? itemTotals : charge.totals();
+            // R-series: a rounding line takes the bill to whole currency units (and to the cash increment when the
+            // payment has cash; split bills are already whole and keep their own shares).
+            boolean cashPay = posSale && rounding != null && Boolean.TRUE.equals(dto.get("cashPayment"));
+            PosRounding.Rounded rounded = posSale && rounding != null
+                    ? rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged, cashPay, true)
+                    : new PosRounding.Rounded(charged, BigDecimal.ZERO);
+            Totals totals = rounded.totals();
+            if (dto.get("expectedTotal") != null) {
+                BigDecimal expected = dec(dto.get("expectedTotal"));
+                BigDecimal eps = new BigDecimal("0.000001");
+                BigDecimal plain = rounding == null || !posSale ? totals.total() : rounding.target(charged.total(), false);
+                if (totals.total().subtract(expected).abs().compareTo(eps) > 0
+                        && plain.subtract(expected).abs().compareTo(eps) > 0) {
+                    throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
+                }
             }
             String invoiceNumber = sequence.next("invoice:" + year, "INV-" + year + "-", 6);
             Instant issueDate = occurredAt != null ? occurredAt : Instant.now();
@@ -519,7 +572,9 @@ public class PosInvoiceService {
             String invId = (String) inv.get("id");
             for (int i = 0; i < totals.prepared().size(); i++) {
                 PreparedLine p = totals.prepared().get(i);
-                Map<String, Object> src = i < items.size() ? items.get(i) : Map.of("lineKind", PosServiceCharge.LINE_KIND);
+                boolean roundingLine = rounded.hasLine() && i == totals.prepared().size() - 1;
+                Map<String, Object> src = i < items.size() ? items.get(i)
+                        : Map.of("lineKind", roundingLine ? PosRounding.LINE_KIND : PosServiceCharge.LINE_KIND);
                 Grouped accounts = builder.groupForPosting((String) order.get("partnerId"), List.of(p.asRow()), "sales", null);
                 Map<String, Object> data = new LinkedHashMap<>();
                 data.put("organizationId", orgId);
@@ -549,12 +604,13 @@ public class PosInvoiceService {
                 data.put("lineNumber", p.lineNumber());
                 data.put("uomId", p.uomId());
                 data.put("uomFactor", p.uomFactor());
-                boolean serviceLine = PosServiceCharge.LINE_KIND.equals(src.get("lineKind"));
+                boolean serviceLine = PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))
+                        || PosRounding.LINE_KIND.equals(src.get("lineKind"));
                 data.put("punchedById", serviceLine ? null
                         : src.get("punchedById") != null ? src.get("punchedById") : order.get("waiterId"));
                 data.put("punchedByName", src.get("punchedByName"));
                 if (serviceLine) {
-                    data.put("lineKind", PosServiceCharge.LINE_KIND);
+                    data.put("lineKind", src.get("lineKind"));
                 }
                 Map<String, Object> item = db.insert(InvoiceItem.class, data);
                 for (Object o : PosSql.list(src.get("modifiers"))) {
@@ -733,8 +789,11 @@ public class PosInvoiceService {
         List<PostingRequest.Line> lines = new ArrayList<>();
         lines.add(new PostingRequest.Line(counter, JsNumbers.dec(SqlRows.dec(invoice, "totalAmount")), null, partnerId,
                 "Invoice " + invoice.get("invoiceNumber"), null, null, null));
-        g.itemByAccount().forEach((acc, amount) -> lines.add(new PostingRequest.Line(acc, null, JsNumbers.dec(amount),
-                partnerId, "Revenue", null, null, null)));
+        // R-series: a rounding line that takes the bill down is a debit (posting lines are never negative).
+        g.itemByAccount().forEach((acc, amount) -> lines.add(amount.signum() < 0
+                ? new PostingRequest.Line(acc, JsNumbers.dec(amount.negate()), null, partnerId, "Rounding", null, null,
+                        null)
+                : new PostingRequest.Line(acc, null, JsNumbers.dec(amount), partnerId, "Revenue", null, null, null)));
         // per tax account of each line's tax (a group's children each to their own account), the same split refunds
         // reverse (review 2026-11-15, P-6: stored items carry no breakdown, so a group posted wholly to one account)
         Map<String, BigDecimal> taxByAccount = new LinkedHashMap<>();
@@ -834,7 +893,20 @@ public class PosInvoiceService {
                 }
             }
             List<Map<String, Object>> out = new ArrayList<>();
-            tenders.forEach(o -> out.add((Map<String, Object>) o));
+            for (Object o : tenders) {
+                Map<String, Object> t = new LinkedHashMap<>((Map<String, Object>) o);
+                if (PosGiftCardService.METHOD.equals(t.get("method"))) {
+                    // R-series: a gift card tender names its card (reference = code) and pays from its liability
+                    if (t.get("reference") == null || t.get("reference").toString().isBlank()) {
+                        throw ApiException.badRequest("Enter the gift card code");
+                    }
+                    if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+                        throw ApiException.badRequest("Gift cards cannot be taken offline");
+                    }
+                    t.put("accountId", giftCards.account());
+                }
+                out.add(t);
+            }
             BigDecimal sum = tenderSum(out);
             BigDecimal residual = PosSql.decOf(residualIn);
             if (sum.compareTo(residual.add(TENDER_EPSILON)) > 0) {
@@ -924,6 +996,9 @@ public class PosInvoiceService {
                 if (payment != null && payment.get("id") != null) {
                     lastPaymentId = (String) payment.get("id");
                     paymentIds.add(lastPaymentId);
+                    if (PosGiftCardService.METHOD.equals(t.get("method"))) {
+                        giftCards.redeem(t.get("reference").toString(), amount, lastPaymentId);
+                    }
                 }
             }
             Map<String, Object> fresh = db.first(Invoice.class, "id = ?", invoiceId);
@@ -1131,6 +1206,15 @@ public class PosInvoiceService {
     /** Refund / void a settled invoice (full or per line); GL reversal, payout over original tenders, disposition. */
     public Map<String, Object> refund(String invoiceId, String reason, String overrideById, String overridePin,
             String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn) {
+        return refund(invoiceId, reason, overrideById, overridePin, stockDisposition, cashSessionId, linesIn, null);
+    }
+
+    /**
+     * {@link #refund} with R-series {@code refundTo}: {@code original} (default: back over the sale's tenders) or
+     * {@code store_credit} (the customer's store credit, e.g. for an exchange).
+     */
+    public Map<String, Object> refund(String invoiceId, String reason, String overrideById, String overridePin,
+            String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn, String refundTo) {
         if (!List.of("restock", "waste", "no_return").contains(stockDisposition == null ? "" : stockDisposition)) {
             if (reason == null || reason.trim().isEmpty()) {
                 throw ApiException.badRequest("A refund reason is required");
@@ -1166,7 +1250,8 @@ public class PosInvoiceService {
                 }
             });
         }
-        return refundAs(invoiceId, reason, overrideById, overridePin, stockDisposition, cashSessionId, linesIn);
+        return refundAs(invoiceId, reason, overrideById, overridePin, stockDisposition, cashSessionId, linesIn,
+                refundTo);
     }
 
     /**
@@ -1177,7 +1262,7 @@ public class PosInvoiceService {
      */
     public Map<String, Object> refundWithHeldStock(String invoiceId, String reason, String overrideById,
             String overridePin, String cashSessionId, List<Map<String, Object>> linesIn) {
-        return refundAs(invoiceId, reason, overrideById, overridePin, "hold", cashSessionId, linesIn);
+        return refundAs(invoiceId, reason, overrideById, overridePin, "hold", cashSessionId, linesIn, null);
     }
 
     /**
@@ -1195,9 +1280,17 @@ public class PosInvoiceService {
     }
 
     private Map<String, Object> refundAs(String invoiceId, String reason, String overrideById, String overridePin,
-            String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn) {
+            String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn, String refundTo) {
         if (reason == null || reason.trim().isEmpty()) {
             throw ApiException.badRequest("A refund reason is required");
+        }
+        boolean toStoreCredit = "store_credit".equals(refundTo);
+        if (refundTo != null && !toStoreCredit && !"original".equals(refundTo)) {
+            throw ApiException.badRequest("refundTo must be original or store_credit");
+        }
+        RetailSettings retail = posSettings == null ? RetailSettings.of(null) : posSettings.retail();
+        if (toStoreCredit && !retail.refundToStoreCredit()) {
+            throw ApiException.badRequest("Refunds to store credit are turned off");
         }
         if (overrideById == null || overrideById.isEmpty()) {
             throw ApiException.badRequest("Manager approval is required for a refund");
@@ -1222,6 +1315,19 @@ public class PosInvoiceService {
             }
             if (inv.get("receivableAccountId") == null) {
                 throw ApiException.badRequest("Reconcile this legacy invoice’s original posting before refunding it");
+            }
+            // R-series: the organisation's return window (an offline refund already happened at the till).
+            if (retail.returnWindowDays() != null && !com.inventoryerp.kernel.common.OfflineReplay.active()
+                    && inv.get("issueDate") instanceof Instant issued
+                    && issued.isBefore(Instant.now().minus(java.time.Duration.ofDays(retail.returnWindowDays())))) {
+                throw ApiException.badRequest("This sale is outside the " + retail.returnWindowDays()
+                        + "-day return window");
+            }
+            String creditPartner = (String) inv.get("partnerId");
+            if (toStoreCredit && (creditPartner == null || "WALKIN".equals(jdbc.sql("SELECT code FROM \"Partner\" WHERE"
+                    + " id = ? AND \"organizationId\" = ?").params(creditPartner, orgId).query(String.class).optional()
+                    .orElse(null)))) {
+                throw ApiException.badRequest("A refund to store credit needs a named customer on the sale");
             }
             Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
             invItems.forEach(it -> byId.put((String) it.get("id"), it));
@@ -1258,7 +1364,8 @@ public class PosInvoiceService {
                     throw ApiException.badRequest("Refund quantity exceeds the remaining quantity");
                 }
                 if ("restock".equals(stockDisposition) && src.get("productId") == null && src.get("menuItemId") == null
-                        && !PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))) {
+                        && !PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))
+                        && !PosRounding.LINE_KIND.equals(src.get("lineKind"))) {
                     throw ApiException.badRequest("Cannot restock this line type");
                 }
                 selections.add(new Object[] {src, quantity});
@@ -1276,6 +1383,7 @@ public class PosInvoiceService {
                     .params(invoiceId, orgId).query((rs, n) -> refundedValue.put(rs.getString("line"),
                             new BigDecimal[] {rs.getBigDecimal("sub"), rs.getBigDecimal("tax")}))
                     .list();
+            BigDecimal[] refundTax = {BigDecimal.ZERO}; // R-series: the credit note's tax
             for (Object[] s : selections) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> src = (Map<String, Object>) s[0];
@@ -1298,12 +1406,16 @@ public class PosInvoiceService {
                     tax = tax.setScale(scale, RoundingMode.HALF_UP);
                 }
                 total = total.add(subtotal).add(tax);
+                refundTax[0] = refundTax[0].add(tax);
                 if (src.get("accountId") == null) {
                     throw ApiException.badRequest(
                             "Original line revenue account is missing; reconcile the invoice before refunding");
                 }
-                journal.add(new PostingRequest.Line((String) src.get("accountId"), JsNumbers.dec(subtotal), null, partnerId,
-                        null, null, null, null));
+                journal.add(subtotal.signum() < 0
+                        ? new PostingRequest.Line((String) src.get("accountId"), null, JsNumbers.dec(subtotal.negate()),
+                                partnerId, null, null, null, null)
+                        : new PostingRequest.Line((String) src.get("accountId"), JsNumbers.dec(subtotal), null, partnerId,
+                                null, null, null, null));
                 if (tax.signum() > 0) {
                     if (src.get("taxAccountId") == null && src.get("taxId") == null) {
                         throw ApiException.badRequest("Original tax posting account is missing");
@@ -1315,6 +1427,24 @@ public class PosInvoiceService {
                 }
                 refundItems.add(Obj.of("lineId", src.get("id"), "quantity", JsNumbers.dec(quantity),
                         "subtotal", JsNumbers.dec(subtotal), "taxAmount", JsNumbers.dec(tax)));
+            }
+            // R-series: a refund pays whole currency units (UGX 0 decimals). The difference to the line shares goes to
+            // the rounding account; the last refund of an invoice takes exactly what is left of it.
+            BigDecimal leftOnInvoice = SqlRows.dec(inv, "totalAmount").subtract(SqlRows.dec(inv, "amountRefunded"));
+            BigDecimal roundedTotal = total.setScale(builder.moneyScale(), RoundingMode.HALF_UP);
+            if (roundedTotal.compareTo(leftOnInvoice) > 0 && total.subtract(leftOnInvoice).abs()
+                    .compareTo(BigDecimal.ONE.movePointLeft(builder.moneyScale())) < 0) {
+                roundedTotal = leftOnInvoice;
+            }
+            BigDecimal roundingDiff = roundedTotal.subtract(total);
+            if (roundingDiff.signum() != 0 && rounding != null) {
+                String roundingAccount = rounding.account();
+                journal.add(roundingDiff.signum() > 0
+                        ? new PostingRequest.Line(roundingAccount, JsNumbers.dec(roundingDiff), null, partnerId,
+                                "Rounding", null, null, null)
+                        : new PostingRequest.Line(roundingAccount, null, JsNumbers.dec(roundingDiff.negate()), partnerId,
+                                "Rounding", null, null, null));
+                total = roundedTotal;
             }
             if (total.signum() <= 0 || SqlRows.dec(inv, "amountRefunded").add(total)
                     .compareTo(SqlRows.dec(inv, "totalAmount").add(new BigDecimal("0.000001"))) > 0) {
@@ -1358,12 +1488,25 @@ public class PosInvoiceService {
             }
             List<Map<String, Object>> paymentLinks = new ArrayList<>();
             BigDecimal payoutTotal = payout;
+            if (toStoreCredit && payout.signum() > 0) {
+                // R-series (exchange flow): the money stays with the business as the customer's store credit.
+                Map<String, Object> credited = loyalty.creditFromRefund(partnerId, payout,
+                        (String) inv.get("receivableAccountId"), refundId, (String) inv.get("invoiceNumber"));
+                paymentLinks.add(Obj.of("method", "store_credit", "amount", JsNumbers.dec(payout),
+                        "storeCreditBalance", credited.get("balance")));
+                payout = BigDecimal.ZERO;
+            }
+            // R-series (audit P1-12): cash goes back from the caller's own shift unless the drawer is shared or the
+            // caller may take cash out of any drawer (a manager); an offline refund already happened at that till.
+            boolean otherDrawerOk = com.inventoryerp.kernel.common.OfflineReplay.active()
+                    || (posSettings != null && posSettings.sharedDrawer())
+                    || com.inventoryerp.kernel.tenancy.TenantContext.has(Permissions.CASH_SESSION__CASH_OUT);
             for (int i = 0; i < available.size() && payout.signum() > 0; i++) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> a = (Map<String, Object>) available.get(i)[0];
                 BigDecimal amount = (BigDecimal) available.get(i)[1];
                 BigDecimal share = i == available.size() - 1 ? payout
-                        : Money.div(payoutTotal.multiply(amount), collected).setScale(6, RoundingMode.HALF_UP);
+                        : Money.div(payoutTotal.multiply(amount), collected).setScale(builder.moneyScale(), RoundingMode.HALF_UP);
                 if (share.signum() <= 0) {
                     continue;
                 }
@@ -1375,7 +1518,10 @@ public class PosInvoiceService {
                         JsonConfig.toJsIso(Instant.now()), share, method,
                         "cash".equals(method) ? null : (String) a.get("accountId"),
                         "Refund " + refundId + " of " + a.get("paymentNumber"), null, null, cashSessionId, null, null,
-                        (String) a.get("paymentId")), true, true);
+                        (String) a.get("paymentId")), true, otherDrawerOk);
+                if (PosGiftCardService.METHOD.equals(method)) {
+                    giftCards.refund((String) a.get("paymentId"), share, (String) returned.get("id"));
+                }
                 jdbc.sql("UPDATE \"Payment\" SET \"refundedAmount\" = \"refundedAmount\" + ?, \"updatedAt\" = " + NOW
                         + " WHERE id = ?").params(share, a.get("paymentId")).update();
                 jdbc.sql("UPDATE \"PaymentAllocation\" SET \"refundedAmount\" = \"refundedAmount\" + ? WHERE id = ?")
@@ -1396,8 +1542,9 @@ public class PosInvoiceService {
                 for (Object[] s : selections) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> src = (Map<String, Object>) s[0];
-                    if (PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))) {
-                        continue; // ADR-S099: a service charge has no goods to return
+                    if (PosServiceCharge.LINE_KIND.equals(src.get("lineKind"))
+                            || PosRounding.LINE_KIND.equals(src.get("lineKind"))) {
+                        continue; // ADR-S099 / R-series: a service charge or rounding line has no goods to return
                     }
                     restockLine(inv, invItems, src, (BigDecimal) s[1], refundId);
                 }
@@ -1417,11 +1564,16 @@ public class PosInvoiceService {
                 data.put("settlementStatus", "settled");
             }
             db.update(Invoice.class, data, "id = ?", invoiceId);
+            if (loyalty != null && partnerId != null && SqlRows.dec(inv, "totalAmount").signum() > 0) {
+                // R-series (audit P1-5): the refund takes back the points its sale earned, in proportion.
+                loyalty.reverseForRefund(partnerId, invoiceId, Money.div(total, SqlRows.dec(inv, "totalAmount")), fully);
+            }
             db.update(PosRefund.class, Obj.of("payments", PosDb.json(paymentLinks), "journalEntryId", entry.get("id")),
                     "id = ?", refundId);
             audit.recordInTx(AuditInput.of("Invoice", invoiceId, "update", null, Obj.of("refundId", refundId,
                     "amount", JsNumbers.dec(total), "reason", reason, "stockDisposition", stockDisposition,
                     "payments", paymentLinks, "approvedById", overrideById)));
+            fiscalCreditNote(invoiceId, refundId, total, refundTax[0], reason);
             Map<String, Object> closed = fully ? closeOrderForInvoice(invoiceId) : null;
             Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "refundId", refundId,
                     "status", fully ? "refunded" : "partially_refunded", "amount", JsNumbers.dec(total),
@@ -1956,21 +2108,198 @@ public class PosInvoiceService {
                 .params(productId, org()).query(String.class).optional().orElse(null);
     }
 
+    private org.springframework.beans.factory.ObjectProvider<PosFiscalPort> fiscal;
+
+    private PosGiftCardService giftCards;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setGiftCards(PosGiftCardService giftCards) {
+        this.giftCards = giftCards;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setFiscal(org.springframework.beans.factory.ObjectProvider<PosFiscalPort>
+            fiscal) {
+        this.fiscal = fiscal;
+    }
+
+    /**
+     * R-series (docs/spec/pos-retail.md "EFRIS", audit P0-7): a POS invoice is queued on the fiscal outbox for the
+     * organisation's fiscal provider ({@code SalesSettings.fiscalProvider}; {@code none} = nothing). The fiscal job sends
+     * it (EFRIS T109); the FDN, verification code and QR land on the invoice and its receipt. A queueing failure never
+     * fails the paid sale: it is logged and audited for follow-up.
+     */
     private void fiscalizeInvoice(Map<String, Object> invoice) {
-        String provider = System.getenv().getOrDefault("FISCAL_PROVIDER", "none").toLowerCase();
-        if ("none".equals(provider)) {
+        PosFiscalPort f = fiscal == null ? null : fiscal.getIfAvailable();
+        if (f == null) {
             return;
         }
         try {
-            jdbc.sql("UPDATE \"Invoice\" SET \"fiscalStatus\" = 'pending', \"updatedAt\" = " + NOW + " WHERE id = ?")
-                    .param(invoice.get("id")).update();
-        } catch (RuntimeException ignored) {
-            // best-effort
+            f.requestForPosInvoice((String) invoice.get("id"), "issue", fiscalPayload(invoice), null);
+        } catch (RuntimeException e) {
+            log.warn("[fiscal] invoice {} not queued: {}", invoice.get("invoiceNumber"), e.toString());
+            audit.record(AuditInput.of("Invoice", (String) invoice.get("id"), "update", null, Obj.of("kind",
+                    "fiscalization_not_queued", "error", e.getMessage(), "invoiceNumber", invoice.get("invoiceNumber"))));
         }
-        audit.record(AuditInput.of("Invoice", (String) invoice.get("id"), "update", null, Obj.of("kind",
-                "fiscalization_pending", "provider", provider, "invoiceNumber", invoice.get("invoiceNumber"))));
-        log.warn("[fiscal] provider '{}' set but no adapter wired — invoice {} not fiscally signed", provider,
-                invoice.get("invoiceNumber"));
+    }
+
+    /** R-series: the invoice's fiscal registration ({@code status, fdn, verificationCode, qrCode}), or null. */
+    public Map<String, Object> fiscalView(String invoiceId) {
+        PosFiscalPort f = fiscal == null ? null : fiscal.getIfAvailable();
+        try {
+            return f == null || invoiceId == null ? null : f.posFiscal(invoiceId);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** R-series: a POS refund of a fiscally issued invoice queues a credit note (EFRIS T110). */
+    private void fiscalCreditNote(String invoiceId, String refundId, BigDecimal amount, BigDecimal taxAmount,
+            String reason) {
+        PosFiscalPort f = fiscal == null ? null : fiscal.getIfAvailable();
+        if (f == null) {
+            return;
+        }
+        try {
+            Map<String, Object> issued = f.posFiscal(invoiceId);
+            if (issued == null) {
+                return; // never sent to the authority: nothing to credit
+            }
+            f.requestForPosInvoice(invoiceId, "credit_note", Obj.of("originalInvoiceId", invoiceId, "refundId",
+                    refundId, "amount", PosSql.js(amount), "taxAmount", PosSql.js(taxAmount), "reason", reason,
+                    "issuedAt", Instant.now().toString()), reason);
+        } catch (RuntimeException e) {
+            log.warn("[fiscal] credit note for {} not queued: {}", invoiceId, e.toString());
+            audit.record(AuditInput.of("Invoice", invoiceId, "update", null, Obj.of("kind",
+                    "fiscal_credit_note_not_queued", "refundId", refundId, "error", e.getMessage())));
+        }
+    }
+
+    /** The provider-neutral fiscal payload of a POS invoice: header, buyer, lines with their tax rate. */
+    private Map<String, Object> fiscalPayload(Map<String, Object> invoice) {
+        String orgId = org();
+        List<Map<String, Object>> lines = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT ii.description, ii.quantity, ii.total, ii.\"taxAmount\","
+                + " coalesce(t.rate, 0) AS \"taxRate\", coalesce(p.code, p.sku) AS code FROM \"InvoiceItem\" ii"
+                + " LEFT JOIN \"Tax\" t ON t.id = ii.\"taxId\" LEFT JOIN \"Product\" p ON p.id = ii.\"productId\""
+                + " WHERE ii.\"invoiceId\" = ? AND ii.\"organizationId\" = ? AND ii.total <> 0 ORDER BY ii.\"lineNumber\"")
+                .params(invoice.get("id"), orgId))) {
+            lines.add(Obj.of("description", r.get("description"), "code", r.get("code"), "quantity",
+                    PosSql.js(r.get("quantity")), "total", PosSql.js(r.get("total")), "taxAmount",
+                    PosSql.js(r.get("taxAmount")), "taxRate", PosSql.js(r.get("taxRate"))));
+        }
+        Map<String, Object> buyer = invoice.get("partnerId") == null ? null : SqlRows.one(jdbc.sql("SELECT name,"
+                + " \"taxNumber\" AS tin, phone FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? AND"
+                + " code <> 'WALKIN'").params(invoice.get("partnerId"), orgId));
+        String operator = com.inventoryerp.kernel.tenancy.TenantContext.userId() == null ? null : jdbc.sql("SELECT coalesce(nullif(trim(coalesce("
+                + "\"firstName\", '') || ' ' || coalesce(\"lastName\", '')), ''), email) FROM \"User\" WHERE id = ?")
+                .param(com.inventoryerp.kernel.tenancy.TenantContext.userId()).query(String.class).optional().orElse(null);
+        Object issuedAt = invoice.get("createdAt") instanceof Instant i ? i.toString() : Instant.now().toString();
+        return Obj.of("invoiceNumber", invoice.get("invoiceNumber"), "issuedAt", issuedAt, "currency",
+                invoice.get("currency"), "totalAmount", PosSql.js(invoice.get("totalAmount")), "taxAmount",
+                PosSql.js(invoice.get("taxAmount")), "operator", operator, "buyer", buyer == null ? Map.of() : buyer,
+                "lines", lines);
+    }
+
+    /**
+     * R-series (docs/spec/pos-retail.md, audit P0-8): before payment, the serials and lots the till captured are checked
+     * where the sale issues (the till's location). {@code retail.serialCapture = required}: a serial-tracked line needs
+     * one scanned serial per unit; scanned serials must be in stock there. {@code retail.expiredStock = block}: an
+     * expiry-tracked line is refused when the unexpired stock there does not cover it, or its picked lot has expired.
+     * Never applied to an offline replay (the sale already happened; the stock job falls back to any unit / lot).
+     */
+    public void assertTillCapture(List<PosLines.Resolved> lines, String cashSessionId) {
+        if (com.inventoryerp.kernel.common.OfflineReplay.active() || lines == null || lines.isEmpty()) {
+            return;
+        }
+        RetailSettings rs = posSettings == null ? RetailSettings.of(null) : posSettings.retail();
+        String orgId = org();
+        String location = null;
+        boolean located = false;
+        for (PosLines.Resolved l : lines) {
+            if (l.productId() == null || l.menuItemId() != null || l.comboId() != null) {
+                continue;
+            }
+            Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT name, \"serialTracking\", \"batchTracking\","
+                    + " \"expiryTracking\", \"trackInventory\" FROM \"Product\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(l.productId(), orgId));
+            if (p == null || !Boolean.TRUE.equals(p.get("trackInventory"))) {
+                continue;
+            }
+            if (!located) {
+                location = locations.resolve(orgId, sessionLocation(cashSessionId));
+                located = true;
+            }
+            String name = String.valueOf(p.get("name"));
+            BigDecimal qty = BigDecimal.valueOf(l.quantity());
+            List<String> serials = l.extras().serialNumbers() == null ? List.of() : l.extras().serialNumbers();
+            if (Boolean.TRUE.equals(p.get("serialTracking")) && !"off".equals(rs.serialCapture())) {
+                if ("required".equals(rs.serialCapture()) && qty.compareTo(BigDecimal.valueOf(serials.size())) != 0) {
+                    throw ApiException.badRequest("Scan the serial number of each unit of " + name + " ("
+                            + PosSql.jsString(PosSql.js(qty)) + " needed, " + serials.size() + " scanned)");
+                }
+                if (BigDecimal.valueOf(serials.size()).compareTo(qty) > 0) {
+                    throw ApiException.badRequest("More serial numbers than units of " + name);
+                }
+                if (!serials.isEmpty() && location != null) {
+                    List<String> found = jdbc.sql("SELECT \"serialNumber\" FROM \"InventorySerial\" WHERE"
+                            + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ?"
+                            + " AND \"locationId\" = ? AND status = 'in_stock' AND \"serialNumber\" = ANY(?::text[])")
+                            .params(orgId, l.productId(), l.variantId(), location, serials.toArray(String[]::new))
+                            .query(String.class).list();
+                    List<String> missing = serials.stream().filter(sn -> !found.contains(sn)).toList();
+                    if (!missing.isEmpty()) {
+                        throw ApiException.badRequest("Serial number(s) not in stock at this till: "
+                                + String.join(", ", missing));
+                    }
+                }
+            }
+            boolean lots = Boolean.TRUE.equals(p.get("batchTracking")) || Boolean.TRUE.equals(p.get("expiryTracking"));
+            if (lots && l.extras().lotId() != null) {
+                Map<String, Object> lot = SqlRows.one(jdbc.sql("SELECT \"expiryDate\" < CURRENT_DATE AS expired FROM"
+                        + " \"InventoryBatch\" WHERE id = ? AND \"organizationId\" = ? AND \"productId\" = ?")
+                        .params(l.extras().lotId(), orgId, l.productId()));
+                if (lot == null) {
+                    throw ApiException.badRequest("The picked lot does not belong to " + name);
+                }
+                if ("block".equals(rs.expiredStock()) && Boolean.TRUE.equals(lot.get("expired"))) {
+                    throw ApiException.badRequest("The picked lot of " + name + " has expired and cannot be sold");
+                }
+            }
+            if (lots && "block".equals(rs.expiredStock()) && location != null) {
+                BigDecimal sellable = jdbc.sql("SELECT coalesce(sum(quantity), 0) FROM \"InventoryBatch\" WHERE"
+                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"locationId\" = ? AND \"isActive\" = true"
+                        + " AND quantity > 0 AND (\"expiryDate\" IS NULL OR \"expiryDate\" >= CURRENT_DATE)")
+                        .params(orgId, l.productId(), location).query(BigDecimal.class).single();
+                BigDecimal expired = jdbc.sql("SELECT coalesce(sum(quantity), 0) FROM \"InventoryBatch\" WHERE"
+                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"locationId\" = ? AND \"isActive\" = true"
+                        + " AND quantity > 0 AND \"expiryDate\" < CURRENT_DATE")
+                        .params(orgId, l.productId(), location).query(BigDecimal.class).single();
+                // only refused when expired stock is what would be sold (no lots at all = not lot-managed here)
+                if (expired.signum() > 0 && sellable.compareTo(qty) < 0) {
+                    throw ApiException.badRequest("Only " + PosSql.jsString(PosSql.js(sellable)) + " unexpired unit(s) of "
+                            + name + " in stock; expired stock cannot be sold");
+                }
+            }
+        }
+    }
+
+    /** R-series: who approved the order's manual price changes (V766 {@code OrderItem.priceOverrideBy}). */
+    void stampPriceOverride(String orderId, Object approverId) {
+        if (orderId == null || approverId == null) {
+            return;
+        }
+        jdbc.sql("UPDATE \"OrderItem\" SET \"priceOverrideBy\" = ? WHERE \"orderId\" = ? AND \"organizationId\" = ?"
+                + " AND \"originalUnitPrice\" IS NOT NULL AND \"priceOverrideBy\" IS NULL")
+                .params(approverId.toString(), orderId, org()).update();
+    }
+
+    private int localYear(String orgId) {
+        try {
+            return Instant.now().atZone(OrgDates.orgTimezone(jdbc, orgId)).getYear();
+        } catch (RuntimeException e) {
+            return Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        }
     }
 
     // ─── stock posting jobs ───
@@ -2392,6 +2721,7 @@ public class PosInvoiceService {
                 mv.sourceId = it.get("id") + ":" + c.get("id");
                 mv.sourceLineId = (String) it.get("id"); // R4: the order line it was issued for
                 mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+                mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
                 dated(mv, ctx);
                 StockMove.Issued r = stock.issue(mv);
                 if (invoiceItemId != null) {
@@ -2423,6 +2753,17 @@ public class PosInvoiceService {
                 mv.sourceId = ctx.invoiceId() != null ? ctx.invoiceId() : ctx.orderId();
                 mv.sourceLineId = (String) it.get("id"); // R4: the order line it was issued for
                 mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+                mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
+                // R-series (V766): the units scanned and the lot picked at the till. The serials are the units sold
+                // (checked before payment); the lot is drawn first, then FEFO covers any rest.
+                List<String> serials = PosSql.strings(it.get("serialNumbers"));
+                if (!serials.isEmpty() && Boolean.TRUE.equals(product.get("serialTracking"))) {
+                    mv.serialNumbers = serials;
+                }
+                if (it.get("lotId") != null) {
+                    mv.pinnedBatchIds = List.of((String) it.get("lotId"));
+                    mv.pinFallback = true;
+                }
                 dated(mv, ctx);
                 StockMove.Issued r = stock.issue(mv);
                 if (invoiceItemId != null) {
@@ -2431,6 +2772,14 @@ public class PosInvoiceService {
                 }
             }
         }
+    }
+
+    /**
+     * K-review (R2): the holder ids of a sale drain, the bill's own {@code invoice} reservation (consumed once the
+     * posting job is done), so the drain never flags its own reservation as overdrawn.
+     */
+    private static List<String> holders(Ctx ctx) {
+        return ctx.invoiceId() == null ? null : List.of(ctx.invoiceId());
     }
 
     /** The snapshot's frozen factor of a unit-bearing component (null for its unit, or for older snapshots). */
@@ -2503,6 +2852,7 @@ public class PosInvoiceService {
             mv.sourceLineId = orderItemId; // R4: the order line it was issued for
             mv.notes = name + " → " + ref;
             mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+            mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
             dated(mv, ctx);
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {
@@ -2610,6 +2960,7 @@ public class PosInvoiceService {
             mv.sourceId = componentKey;
             mv.sourceLineId = (String) item.get("id"); // R4: the order line it was issued for
             mv.honourSalesReservations = true; // IPR E-1a: refused only as a block-policy sale
+            mv.reservationHolderIds = holders(ctx); // K-review (R2): the bill's own reservation
             dated(mv, ctx);
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {

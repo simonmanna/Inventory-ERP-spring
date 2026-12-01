@@ -131,3 +131,63 @@ data class PushResponse(
     val lastPushSeq: Long,
     val serverTime: String,
 )
+
+/**
+ * ADR-S083 C5: the paged first sync (`POST /sync/snapshot`, `GET /sync/snapshot/{id}/page`,
+ * `POST /sync/snapshot/{id}/complete`). A separate interface so a server without it (404) leaves the plain pull
+ * working, and so fakes of [SyncApi] keep compiling.
+ */
+interface SyncSnapshotApi {
+
+    @POST("sync/snapshot")
+    suspend fun open(@Body body: SnapshotOpenRequest): SnapshotOpenResponse
+
+    /** The raw body: the page checksum is over the exact bytes of `rows`, which re-serialising would not reproduce. */
+    @GET("sync/snapshot/{id}/page")
+    suspend fun page(
+        @retrofit2.http.Path("id") id: String,
+        @Query("scope") scope: String,
+        @Query("after") after: String?,
+    ): okhttp3.ResponseBody
+
+    @POST("sync/snapshot/{id}/complete")
+    suspend fun complete(
+        @retrofit2.http.Path("id") id: String,
+        @Body body: SnapshotCompleteRequest,
+    ): SnapshotCompleteResponse
+}
+
+@Serializable
+data class SnapshotOpenRequest(val scopes: String? = null)
+
+@Serializable
+data class SnapshotOpenResponse(
+    val snapshotId: String,
+    val snapshotAt: String,
+    val expiresAt: String? = null,
+    val scopes: List<String>,
+    val pageSize: Int = 500,
+    /** scope → number of pages the server expects to serve (for progress). */
+    val pages: Map<String, Int> = emptyMap(),
+    val pageCount: Int = 0,
+)
+
+@Serializable
+data class SnapshotPage(
+    val snapshotId: String,
+    val scope: String,
+    val after: String = "",
+    val rows: List<JsonObject>,
+    val nextAfter: String? = null,
+    val hasMore: Boolean = false,
+    val pageChecksum: String,
+)
+
+@Serializable
+data class SnapshotScopeClaim(val rowCount: Long, val checksum: String)
+
+@Serializable
+data class SnapshotCompleteRequest(val scopes: Map<String, SnapshotScopeClaim>)
+
+@Serializable
+data class SnapshotCompleteResponse(val snapshotId: String, val status: String, val snapshotAt: String, val cursor: String)

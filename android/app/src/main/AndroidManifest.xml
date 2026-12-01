@@ -7,6 +7,13 @@
     <!-- Barcode scanning (CameraX + ML Kit). Without this the runtime request is auto-denied. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Receipt printer over Bluetooth Classic (SPP): CONNECT on API 31+, the legacy pair before. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <!-- Receipt printer over USB (host mode, printer class / bulk OUT). -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <application
         android:name=".PosApp"

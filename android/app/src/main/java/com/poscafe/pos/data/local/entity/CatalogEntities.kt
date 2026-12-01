@@ -164,8 +164,11 @@ data class SettingEntity(
     val valueJson: String,
 )
 
-/** Retail product entity synced from server products scope. */
-@Entity(tableName = "products")
+/**
+ * Retail product entity synced from server products scope. Indexed on the scanned codes (v16): a till with tens of
+ * thousands of products looks a barcode up on every scan.
+ */
+@Entity(tableName = "products", indices = [Index("barcode"), Index("sku")])
 data class ProductEntity(
     @PrimaryKey val id: String,
     val code: String?,
@@ -189,6 +192,25 @@ data class ProductEntity(
     val salesUomId: String? = null,
     /** Server `hasVariants`: a sale names one of its [ProductVariantEntity] rows. */
     val hasVariants: Boolean = false,
+    /** The product's base (stock) unit, `Product.uomId` (v16); pack quantities count it. */
+    val uomId: String? = null,
+)
+
+/**
+ * A unit a product is bought or sold in with its own factor to the product's base unit (server `ProductUom`, v16),
+ * from the `uomConversions` pull scope (a full set on every pull). [factor] = base units per 1 of [uomId], kept as
+ * the server's decimal text so conversions stay exact.
+ */
+@Entity(tableName = "product_uoms", indices = [Index(value = ["productId", "uomId"])])
+data class ProductUomEntity(
+    @PrimaryKey val id: String,
+    val productId: String,
+    val uomId: String,
+    val uomCode: String?,
+    val uomName: String?,
+    val factor: String,
+    val isSales: Boolean,
+    val isPurchase: Boolean,
 )
 
 /**

@@ -353,7 +353,8 @@ public class DistributionCostingService {
         String id = UUID.randomUUID().toString();
         String number = seq.next("branch_transfer", "BTR/", 5);
         StockMove move = StockMove.transfer(in.productId(), in.fromLocationId(), in.toLocationId(), in.quantity())
-                .source(TRANSFER_SOURCE, id).notes(in.notes() == null ? number : in.notes()).skipGl();
+                .source(TRANSFER_SOURCE, id).notes(in.notes() == null ? number : in.notes()).skipGl()
+                .honourReservations(null); // K1 (F5)
         stock.transfer(move);
         Map<String, Object> out = SqlRows.one(jdbc.sql("SELECT id, \"totalValue\" FROM \"InventoryLedger\" WHERE"
                 + " \"organizationId\" = ? AND \"referenceType\" = ? AND \"referenceId\" = ? AND type::text ="

@@ -41,6 +41,8 @@ export const RULES: readonly Rule[] = [
     'pos-sale-quote', 'pos-kds', 'pos-kds-live', 'pos-kds-tickets', 'pos-print-health', 'pos-print-jobs', 'approvals', 'handover', 'posting-monitor',
     'budget-check', 'pos-store-credit', 'pos-loyalty-balance', 'pos-credit', 'credit', 'sync-stock-discrepancies',
     'sync-sales-reviews', 'sync-payment-reconciliation', 'gate-pass',
+    // R-series POS fiscal outbox: send status changes every minute
+    'pos-fiscal', 'pos-fiscal-queue',
     // previews and pickers (transient, query-specific)
     /-preview$/, 'search-picker', 'product-picker', 'report-filter', 'mrp-run', 'process-period',
     // files are fetched through signed URLs that expire

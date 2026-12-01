@@ -18,19 +18,22 @@ public final class PosCapabilities {
     /**
      * tables · courses · KDS · auto-fire on save · hold/recall · split by seat · blind close · service charge (ADR-S099:
      * the charge is taken only where this is on <em>and</em> the organisation's {@code serviceCharge} setting is enabled)
-     * · tips (ADR-S100: a tip may be taken with a payment and paid out from the drawer).
+     * · tips (ADR-S100: a tip may be taken with a payment and paid out from the drawer) · price override (R-series:
+     * a cashier may re-price a line with a reason, manager-approved without {@code pos:price_override}) · pricelists
+     * (R-series: the customer's sales pricelist prices POS lines).
      */
     public static final List<String> KEYS = List.of("tables", "courses", "kds", "autoFireOnSave", "holdRecall",
-            "splitBySeat", "blindClose", "serviceCharge", "tips");
+            "splitBySeat", "blindClose", "serviceCharge", "tips", "priceOverride", "pricelists");
 
     private static final Map<String, boolean[]> PROFILES = Map.of(
-            // tables courses kds autoFire hold seat blind service tips
-            "cafe", new boolean[] {true, false, true, true, true, false, false, false, false},
-            "restaurant", new boolean[] {true, true, true, false, true, true, false, true, true},
-            "takeaway", new boolean[] {false, false, true, true, true, false, false, false, false},
-            "bar", new boolean[] {true, false, true, true, true, false, false, false, false},
-            "retail", new boolean[] {false, false, false, true, true, false, false, false, false},
-            "rental", new boolean[] {false, false, false, true, false, false, false, false, false});
+            // tables courses kds autoFire hold seat blind service tips priceOverride pricelists
+            "cafe", new boolean[] {true, false, true, true, true, false, false, false, false, false, false},
+            "restaurant", new boolean[] {true, true, true, false, true, true, false, true, true, false, false},
+            "takeaway", new boolean[] {false, false, true, true, true, false, false, false, false, false, false},
+            "bar", new boolean[] {true, false, true, true, true, false, false, false, false, false, false},
+            // R-series (2026-12-01): a counter shop closes blind and may re-price lines / use customer pricelists.
+            "retail", new boolean[] {false, false, false, true, true, false, true, false, false, true, true},
+            "rental", new boolean[] {false, false, false, true, false, false, false, false, false, false, false});
 
     private PosCapabilities() {}
 

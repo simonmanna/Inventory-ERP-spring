@@ -13,7 +13,8 @@ export function tenderLeg(input: {
   const { entered, remaining, method } = input;
   if (!Number.isFinite(entered) || entered <= 0 || remaining <= 0) return null;
   let amount = Math.min(entered, remaining);
-  if (method === 'store_credit') amount = Math.min(amount, Math.max(0, input.availableCredit ?? 0));
+  // Store credit is capped by the customer's balance, a gift card by the card's balance.
+  if (method === 'store_credit' || method === 'gift_card') amount = Math.min(amount, Math.max(0, input.availableCredit ?? 0));
   if (amount <= 0) return null;
   return { amount, raw: method === 'cash' ? entered : amount };
 }

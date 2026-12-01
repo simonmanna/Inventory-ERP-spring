@@ -49,6 +49,7 @@ class MoreViewModel @Inject constructor(
     private val sync: SyncRepository,
     @ApplicationContext private val context: Context,
     val config: DeviceConfig,
+    private val printer: com.poscafe.pos.printing.ReceiptPrinter,
 ) : ViewModel() {
     companion object {
         const val DEVICE_PERMISSION = "organization:update"
@@ -119,7 +120,15 @@ class MoreViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { sessions.recordNoSale(user.userId, note) }
                 .onFailure { dialogError = it.message }
-                .onSuccess { dialogError = null; onDone() }
+                .onSuccess {
+                    dialogError = null
+                    // The opening is recorded first, then the drawer opens. A printer that does not answer never
+                    // undoes the record.
+                    config.printerTarget()?.let { target ->
+                        runCatching { printer.kickDrawer(target) }.onFailure { error = "Drawer did not open: ${it.message}" }
+                    }
+                    onDone()
+                }
         }
     }
 
@@ -179,8 +188,66 @@ class MoreViewModel @Inject constructor(
         serverError = null
     }
 
+    /** Network printer: `host` or `host:port`. Saving it makes TCP the transport. */
     fun savePrinter(host: String?) {
-        config.printerHost = host?.trim()?.takeIf { it.isNotBlank() }
+        val text = host?.trim()?.takeIf { it.isNotBlank() }
+        if (text != null && com.poscafe.pos.printing.PrinterTarget.parseTcp(text) == null) {
+            printerMessage = "Enter an IP or host name, optionally :port"
+            return
+        }
+        config.printerHost = text
+        config.printerTransport = com.poscafe.pos.printing.PrinterTarget.TRANSPORT_TCP
+        printerTransport = config.printerTransport
+        printerMessage = if (text == null) "Printer removed" else "Saved"
+    }
+
+    /** The chosen receipt printer transport (`tcp`, `bluetooth`, `usb`), mirrored for the settings screen. */
+    var printerTransport by mutableStateOf(config.printerTransport); private set
+    var printerMessage by mutableStateOf<String?>(null); private set
+    var printerBusy by mutableStateOf(false); private set
+
+    fun selectPrinterTransport(transport: String) {
+        config.printerTransport = transport
+        printerTransport = transport
+        printerMessage = null
+    }
+
+    fun choosePrinter(found: com.poscafe.pos.printing.PrinterDevices.Found) {
+        when (val t = found.target) {
+            is com.poscafe.pos.printing.PrinterTarget.Bluetooth -> {
+                config.printerBtAddress = t.address
+                config.printerBtName = t.name
+                selectPrinterTransport(com.poscafe.pos.printing.PrinterTarget.TRANSPORT_BLUETOOTH)
+            }
+            is com.poscafe.pos.printing.PrinterTarget.Usb -> {
+                config.printerUsbVendorId = t.vendorId
+                config.printerUsbProductId = t.productId
+                config.printerUsbName = t.name
+                selectPrinterTransport(com.poscafe.pos.printing.PrinterTarget.TRANSPORT_USB)
+                if (!com.poscafe.pos.printing.PrinterDevices.usbHasPermission(context, t)) {
+                    com.poscafe.pos.printing.PrinterDevices.requestUsbPermission(context, t)
+                }
+            }
+            is com.poscafe.pos.printing.PrinterTarget.Tcp -> savePrinter(t.label)
+        }
+        printerMessage = "Using ${found.target.label}"
+    }
+
+    /** Test page (or, with [drawer], a drawer pulse) on the configured printer. */
+    fun testPrinter(drawer: Boolean = false) {
+        val target = config.printerTarget() ?: run { printerMessage = "No printer chosen for this connection"; return }
+        viewModelScope.launch {
+            printerBusy = true
+            printerMessage = null
+            runCatching { if (drawer) printer.kickDrawer(target) else printer.printTest(target, config.receiptHeader()) }
+                .onSuccess { printerMessage = if (drawer) "Drawer pulse sent" else "Test page sent" }
+                .onFailure { printerMessage = "Print failed: ${it.message}" }
+            printerBusy = false
+        }
+    }
+
+    fun onUsbPermission(granted: Boolean) {
+        printerMessage = if (granted) "USB printer allowed" else "USB printer access was refused"
     }
 
     var pinError by mutableStateOf<String?>(null); private set
@@ -311,17 +378,7 @@ fun MoreScreen(
                     Icon(Icons.Outlined.Print, null, tint = MaterialTheme.colorScheme.primary)
                     Text("Receipt printer", style = MaterialTheme.typography.titleMedium)
                 }
-                var printer by remember { mutableStateOf(vm.config.printerHost ?: "") }
-                OutlinedTextField(
-                    value = printer,
-                    onValueChange = { printer = it },
-                    label = { Text("Printer IP (ESC/POS, port 9100)") },
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = {
-                        TextButton(onClick = { vm.savePrinter(printer) }) { Text("Save") }
-                    },
-                )
+                PrinterSettings(vm)
                 // ADR-S096: print this branch's kitchen tickets for a cloud API (printers set to "relay").
                 var relay by remember { mutableStateOf(vm.config.printRelayEnabled) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -544,4 +601,135 @@ private fun ChangePinDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/**
+ * Receipt printer connection: network (TCP 9100, the default), a paired Bluetooth printer (SPP) or a USB printer.
+ * The cash drawer is wired to the receipt printer, so it follows the same choice.
+ */
+@Composable
+private fun PrinterSettings(vm: MoreViewModel) {
+    val context = LocalContext.current
+    val transport = vm.printerTransport
+    var picker by remember { mutableStateOf<List<com.poscafe.pos.printing.PrinterDevices.Found>?>(null) }
+    var pickerTitle by remember { mutableStateOf("") }
+
+    val btPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            pickerTitle = "Paired Bluetooth printers"
+            picker = com.poscafe.pos.printing.PrinterDevices.pairedBluetooth(context)
+        } else {
+            vm.selectPrinterTransport(com.poscafe.pos.printing.PrinterTarget.TRANSPORT_BLUETOOTH)
+        }
+    }
+
+    // The system answers a USB access request with a broadcast to this app.
+    DisposableEffect(Unit) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: android.content.Intent) {
+                if (intent.action == com.poscafe.pos.printing.PrinterDevices.ACTION_USB_PERMISSION) {
+                    vm.onUsbPermission(intent.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                }
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            context, receiver, android.content.IntentFilter(com.poscafe.pos.printing.PrinterDevices.ACTION_USB_PERMISSION),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    val options = listOf(
+        com.poscafe.pos.printing.PrinterTarget.TRANSPORT_TCP to "Network",
+        com.poscafe.pos.printing.PrinterTarget.TRANSPORT_BLUETOOTH to "Bluetooth",
+        com.poscafe.pos.printing.PrinterTarget.TRANSPORT_USB to "USB",
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (key, label) ->
+            FilterChip(selected = transport == key, onClick = { vm.selectPrinterTransport(key) }, label = { Text(label) })
+        }
+    }
+    when (transport) {
+        com.poscafe.pos.printing.PrinterTarget.TRANSPORT_BLUETOOTH -> {
+            KVRow("Printer", vm.config.printerBtAddress?.let { a -> vm.config.printerBtName?.let { "$it ($a)" } ?: a } ?: "None chosen")
+            SecondaryButton(
+                "Choose paired printer…",
+                {
+                    if (com.poscafe.pos.printing.PrinterDevices.hasBluetoothPermission(context)) {
+                        pickerTitle = "Paired Bluetooth printers"
+                        picker = com.poscafe.pos.printing.PrinterDevices.pairedBluetooth(context)
+                    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        btPermission.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                height = 44.dp,
+            )
+        }
+        com.poscafe.pos.printing.PrinterTarget.TRANSPORT_USB -> {
+            val usbName = if (vm.config.printerUsbVendorId == 0 && vm.config.printerUsbProductId == 0) null
+            else com.poscafe.pos.printing.PrinterTarget.Usb(vm.config.printerUsbVendorId, vm.config.printerUsbProductId, vm.config.printerUsbName).label
+            KVRow("Printer", usbName ?: "None chosen")
+            SecondaryButton(
+                "Choose USB printer…",
+                {
+                    pickerTitle = "Connected USB printers"
+                    picker = com.poscafe.pos.printing.PrinterDevices.attachedUsb(context)
+                },
+                Modifier.fillMaxWidth(),
+                height = 44.dp,
+            )
+        }
+        else -> {
+            var printer by remember { mutableStateOf(vm.config.printerHost ?: "") }
+            OutlinedTextField(
+                value = printer,
+                onValueChange = { printer = it },
+                label = { Text("Printer IP (ESC/POS, port 9100)") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    TextButton(onClick = { vm.savePrinter(printer) }) { Text("Save") }
+                },
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { vm.testPrinter() }, enabled = !vm.printerBusy, shape = MaterialTheme.shapes.medium) {
+            Text("Test print")
+        }
+        OutlinedButton(onClick = { vm.testPrinter(drawer = true) }, enabled = !vm.printerBusy, shape = MaterialTheme.shapes.medium) {
+            Text("Open drawer")
+        }
+    }
+    vm.printerMessage?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    picker?.let { found ->
+        AlertDialog(
+            onDismissRequest = { picker = null },
+            title = { Text(pickerTitle) },
+            text = {
+                if (found.isEmpty()) {
+                    Text(
+                        if (pickerTitle.startsWith("Paired")) "No paired devices. Pair the printer in Android Bluetooth settings first."
+                        else "No USB printer is connected.",
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        found.forEach { f ->
+                            TextButton(onClick = { vm.choosePrinter(f); picker = null }, modifier = Modifier.fillMaxWidth()) {
+                                Text(f.target.label, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { picker = null }) { Text("Close") } },
+        )
+    }
 }

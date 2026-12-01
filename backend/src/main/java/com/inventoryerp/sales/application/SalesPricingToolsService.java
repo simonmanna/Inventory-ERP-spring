@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class SalesPricingToolsService {
 
-    private static final Set<String> KINDS = Set.of("percent", "fixed_price", "amount_off");
+    private static final Set<String> KINDS = Set.of("percent", "fixed_price", "amount_off", "buy_x_get_y");
 
     private final SalesDb db;
     private final AuditService audit;
@@ -50,11 +50,24 @@ public class SalesPricingToolsService {
         }
         String kind = str(in.get("kind"));
         if (kind == null || !KINDS.contains(kind)) {
-            throw ApiException.badRequest("kind must be one of: amount_off, fixed_price, percent");
+            throw ApiException.badRequest("kind must be one of: amount_off, buy_x_get_y, fixed_price, percent");
         }
         BigDecimal value = dec(in.get("value"));
         if (value.signum() < 0 || "percent".equals(kind) && value.compareTo(BigDecimal.valueOf(100)) > 0) {
             throw ApiException.badRequest("value is out of range");
+        }
+        BigDecimal buyQuantity = null;
+        BigDecimal freeQuantity = null;
+        if ("buy_x_get_y".equals(kind)) {
+            buyQuantity = in.get("buyQuantity") == null ? null : dec(in.get("buyQuantity"));
+            freeQuantity = in.get("freeQuantity") == null ? null : dec(in.get("freeQuantity"));
+            if (buyQuantity == null || freeQuantity == null || buyQuantity.signum() <= 0 || freeQuantity.signum() <= 0) {
+                throw ApiException.badRequest("A buy X get Y promotion needs a buy quantity and a free quantity above zero");
+            }
+            if (in.get("productId") == null || blank(str(in.get("productId")))) {
+                throw ApiException.badRequest("A buy X get Y promotion must name its product");
+            }
+            value = BigDecimal.ZERO;
         }
         LocalDate start = SalesDb.date(str(in.get("startDate")));
         LocalDate end = SalesDb.date(str(in.get("endDate")));
@@ -64,6 +77,8 @@ public class SalesPricingToolsService {
         Map<String, Object> d = Obj.of("name", name, "kind", kind, "value", value, "startDate", start, "endDate", end,
                 "minQuantity", dec(in.get("minQuantity")), "priority", in.get("priority") instanceof Number n ? n.intValue() : 0,
                 "isActive", !Boolean.FALSE.equals(in.get("isActive")));
+        d.put("buyQuantity", buyQuantity);
+        d.put("freeQuantity", freeQuantity);
         for (String k : List.of("productId", "productCategoryId", "partnerCategoryId", "branchId")) {
             d.put(k, blank(str(in.get(k))) ? null : str(in.get(k)));
         }

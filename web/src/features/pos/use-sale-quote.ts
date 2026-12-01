@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useCartStore } from './cart.store';
 import { cartLinePayload } from './cart-payload';
 import { quoteOrderType, type ServiceChargeQuote } from './service-charge';
+import type { QuoteRounding } from './retail-money';
 
 export function useSaleQuote() {
   const cart = useCartStore();
@@ -16,7 +17,7 @@ export function useSaleQuote() {
   };
   return useQuery({
     queryKey: ['pos-sale-quote', organizationId, body],
-    queryFn: async () => (await api.post<{ total: number; subtotal: number; taxAmount: number; discountTotal: number; pricingVersion: number; serviceCharge?: ServiceChargeQuote }>('/pos/orders/quote', body)).data,
+    queryFn: async () => (await api.post<{ total: number; subtotal: number; taxAmount: number; discountTotal: number; pricingVersion: number; serviceCharge?: ServiceChargeQuote; rounding?: QuoteRounding }>('/pos/orders/quote', body)).data,
     enabled: cart.lines.length > 0 && !!organizationId,
     staleTime: 15_000, retry: false,
   });

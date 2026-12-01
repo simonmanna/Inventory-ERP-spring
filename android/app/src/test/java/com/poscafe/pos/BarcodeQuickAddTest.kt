@@ -46,7 +46,7 @@ class BarcodeQuickAddTest {
         val config = DeviceConfig(context, context.getSharedPreferences("barcode-test", Context.MODE_PRIVATE))
         config.standalone = true // no op queue needed for these checks
         val auth = AuthRepository(db.staffDao(), db.opQueueDao(), config)
-        lookup = BarcodeLookup(db.productDao(), db.productVariantDao(), db.productPackagingDao())
+        lookup = BarcodeLookup(db.productDao(), db.productVariantDao(), db.productPackagingDao(), db.productUomDao())
         products = ProductRepository(db.productDao(), db.productCategoryDao(), MasterDataSync(db.opQueueDao(), config, auth))
         db.productDao().upsertAll(listOf(product("p1", "111"), product("p2", "222"), product("old", "999", active = false)))
         db.productVariantDao().upsertAll(

@@ -164,6 +164,7 @@ const BankImportPage = lazy(() => import('@/pages/money/BankImportPage').then((m
 const LabelPrintPage = lazy(() => import('@/pages/labels/LabelPrintPage').then((m) => ({ default: m.LabelPrintPage })));
 const PaymentDetailPage = lazy(() => import('@/pages/invoicing/payment-detail').then((m) => ({ default: m.PaymentDetailPage })));
 const ReceiptsPage = lazy(() => import('@/pages/pos/ReceiptsPage').then((m) => ({ default: m.ReceiptsPage })));
+const FiscalQueuePage = lazy(() => import('@/pages/pos/FiscalQueuePage').then((m) => ({ default: m.FiscalQueuePage })));
 const ReceiptDetailPage = lazy(() => import('@/pages/pos/ReceiptDetailPage').then((m) => ({ default: m.ReceiptDetailPage })));
 const ReturnsPage = lazy(() => import('@/pages/returns/ReturnsPage').then((m) => ({ default: m.ReturnsPage })));
 const NewReturnPage = lazy(() => import('@/pages/returns/NewReturnPage').then((m) => ({ default: m.NewReturnPage })));
@@ -411,6 +412,7 @@ export function App() {
             <Route path="/payments/:id" element={<RequirePermission permission={PERMISSIONS.payment.read}><PaymentDetailPage /></RequirePermission>} />
             <Route path="/pos/receipts" element={<ReceiptsPage />} />
             <Route path="/pos/receipts/:invoiceId" element={<ReceiptDetailPage />} />
+            <Route path="/pos/fiscal-queue" element={<RequirePermission permission={PERMISSIONS.pos.read}><FiscalQueuePage /></RequirePermission>} />
             {/* Sales returns (retail + café/restaurant), recorded through the POS refund engine. */}
             <Route path="/returns" element={<ReturnsPage />} />
             <Route path="/returns/new" element={<NewReturnPage />} />

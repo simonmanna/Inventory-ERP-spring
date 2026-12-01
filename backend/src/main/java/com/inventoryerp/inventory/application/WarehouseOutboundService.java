@@ -601,7 +601,7 @@ public class WarehouseOutboundService {
             StockMove m = StockMove.of(SqlRows.str(p, "productId"), locationId, SqlRows.dec(p, "qty"))
                     .variant(variantKey == null || variantKey.isEmpty() ? null : variantKey).moveType("issue")
                     .source("WarehousePickOrder", code).notes("Pick order " + code + " shipped")
-                    .people(responsible, user()).requireAvailable(true);
+                    .people(responsible, user()).requireAvailable(true).honourReservations(null); // K1 (F5)
             if (batchKey != null && !batchKey.isEmpty()) {
                 m.pin(List.of(batchKey), null, null);
             }

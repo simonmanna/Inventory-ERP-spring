@@ -207,9 +207,46 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
         get() = prefs.getString("prefix", "D?") ?: "D?"
         set(v) = prefs.edit().putString("prefix", v).apply()
 
+    /** Network receipt printer: `host` or `host:port` (port 9100 when omitted). */
     var printerHost: String?
         get() = prefs.getString("printerHost", null)
         set(v) = prefs.edit().putString("printerHost", v).apply()
+
+    /** Receipt printer transport: `tcp` (default, [printerHost]), `bluetooth` or `usb`. */
+    var printerTransport: String
+        get() = prefs.getString("printerTransport", null) ?: com.poscafe.pos.printing.PrinterTarget.TRANSPORT_TCP
+        set(v) = prefs.edit().putString("printerTransport", v).apply()
+
+    /** Paired Bluetooth printer (SPP): MAC address and display name. */
+    var printerBtAddress: String?
+        get() = prefs.getString("printerBtAddress", null)
+        set(v) = prefs.edit().putString("printerBtAddress", v).apply()
+    var printerBtName: String?
+        get() = prefs.getString("printerBtName", null)
+        set(v) = prefs.edit().putString("printerBtName", v).apply()
+
+    /** USB printer: vendor/product id (0 = none) and display name. */
+    var printerUsbVendorId: Int
+        get() = prefs.getInt("printerUsbVendorId", 0)
+        set(v) = prefs.edit().putInt("printerUsbVendorId", v).apply()
+    var printerUsbProductId: Int
+        get() = prefs.getInt("printerUsbProductId", 0)
+        set(v) = prefs.edit().putInt("printerUsbProductId", v).apply()
+    var printerUsbName: String?
+        get() = prefs.getString("printerUsbName", null)
+        set(v) = prefs.edit().putString("printerUsbName", v).apply()
+
+    /** The configured receipt printer, or null when none is set for the chosen transport. */
+    fun printerTarget(): com.poscafe.pos.printing.PrinterTarget? {
+        val t = com.poscafe.pos.printing.PrinterTarget
+        return when (printerTransport) {
+            t.TRANSPORT_BLUETOOTH -> printerBtAddress?.takeIf { it.isNotBlank() }
+                ?.let { com.poscafe.pos.printing.PrinterTarget.Bluetooth(it, printerBtName) }
+            t.TRANSPORT_USB -> if (printerUsbVendorId == 0 && printerUsbProductId == 0) null
+                else com.poscafe.pos.printing.PrinterTarget.Usb(printerUsbVendorId, printerUsbProductId, printerUsbName)
+            else -> t.parseTcp(printerHost)
+        }
+    }
 
     /** Standalone mode: the app is the whole system — no server, no sync. */
     var standalone: Boolean

@@ -73,6 +73,8 @@ interface CartState {
   setDiscount: (lineId: string, amount: number, type?: DiscountType, reason?: string) => void;
   /** Odoo-numpad "Price" mode — override a line's unit price directly. */
   setUnitPrice: (lineId: string, price: number) => void;
+  /** Merge fields into one line (serials, price override, …). */
+  patchLine: (lineId: string, patch: Partial<Omit<CartLine, 'lineId'>>) => void;
   /** P5 — assign a course to a line for fire/hold (undefined = uncoursed). */
   setCourse: (lineId: string, course: number | undefined) => void;
   setNote: (lineId: string, note: string) => void;
@@ -240,6 +242,10 @@ export const useCartStore = create<CartState>()(
           lines: state.lines.map((l) =>
             l.lineId === lineId ? { ...l, unitPrice: Math.max(0, price) } : l,
           ),
+        })),
+      patchLine: (lineId, patch) =>
+        set((state) => ({
+          lines: state.lines.map((l) => (l.lineId === lineId ? { ...l, ...patch } : l)),
         })),
       setCourse: (lineId, course) =>
         set((state) => ({

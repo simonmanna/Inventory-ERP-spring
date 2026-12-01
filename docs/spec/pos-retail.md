@@ -1,0 +1,198 @@
+# POS retail readiness (R-series) — contract
+
+Source: `docs/audits/2026-12-01-pos-retail-readiness.md`. Owner decision 2026-12-01: fix every finding; make EFRIS,
+cash rounding, serial/lot capture and the missing retail features configurable; where something is not configurable,
+use the recommended option. All settings live in the `pos` module config (`GET/PATCH /pos/settings`), under `retail`,
+except where noted. Partial `retail` patches merge into the stored object (like `serviceCharge`).
+
+## Settings (`GET /pos/settings` → `retail`, defaults shown)
+
+```jsonc
+"retail": {
+  "cashRounding": { "increment": 0, "mode": "nearest", "appliesTo": "cash" }, // increment 0 = off; mode nearest|down|up; appliesTo cash|all
+  "serialCapture": "prompt",         // off | prompt | required  (serial-tracked products)
+  "lotCapture": "auto",              // auto (FEFO by the stock engine) | prompt (till picks the lot)
+  "expiredStock": "warn",            // allow | warn | block  (at the till, batch-tracked products)
+  "scaleBarcode": { "enabled": false, "prefixes": ["20","21","22","23","24","25","26","27","28","29"],
+                    "itemDigits": 5, "valueDigits": 5, "valueType": "weight", "valueDecimals": 3 },
+  "returnWindowDays": null,          // null = no limit
+  "refundToStoreCredit": true,       // the refund dialog may refund to store credit (exchange flow)
+  "noSaleRequiresApproval": false,   // a "no sale" drawer opening needs a manager PIN
+  "autoPrintReceipt": false,         // print the receipt as soon as a sale settles
+  "taxExemptCustomers": true,        // a customer flagged taxExempt buys without output tax
+  "noReceiptReturns": "store_credit" // off | store_credit (refund as store credit only) | any (cash or store credit)
+}
+```
+New capability keys (ADR-S098 profile, org-overridable): `priceOverride` (retail on), `pricelists` (retail on).
+Retail profile: `blindClose` now on by default (recommended for a counter shop).
+
+Currency rounding is NOT configurable: every POS bill total and every refund is rounded to the currency's decimals
+(UGX 0). The difference goes on a `rounding` bill line (`InvoiceItem.lineKind = 'rounding'`, the shared account
+"Rounding Differences" `ROUNDING` / mapping `rounding`, created on first use). Cash rounding (when `increment > 0`) uses the same line.
+
+## Quote / checkout / settle
+
+- `POST /pos/orders/quote` and the checkout quote answer adds
+  `rounding: { amount, increment, appliesTo, total, cashTotal, cashAdjustment }`. The quote takes `partnerId`.
+  `total` already includes currency rounding; `cashTotal` = total after cash rounding (= total when off).
+  A settle/checkout whose tenders include cash (or `paymentMethod` cash) is invoiced at `cashTotal`;
+  `expectedTotal` is compared against the total that applies.
+- Line fields (checkout lines and order lines): `serialNumbers: string[]`, `lotId: string`,
+  `overridePrice: number` + `priceOverrideReason: string` (needs `priceOverride` capability; manager approval with the
+  bill's `overrideById`/`overridePin`, kind `price_change`, unless the caller holds `pos:price_override`).
+  Errors: 403 "Price changes are turned off for this till", 400 "A reason is required to change the price",
+  400 "The new price must be zero or more", 403 "This price change requires manager approval and PIN". A bill's one
+  transaction-bound approval granted for `discount` also covers `price_change` (and back) when the same manager holds
+  that right. The order line keeps `originalUnitPrice`, `priceOverrideReason`, `priceOverrideBy` (V766).
+  `POST /pos/override/verify` accepts `overrideKind: price_change`.
+- Serial / lot capture (checked before payment, never on an offline replay; V766 stores them on the order line, the
+  stock issue takes exactly the scanned serials and draws the picked lot first):
+  `serialCapture = required` → 400 "Scan the serial number of each unit of {name} ({n} needed, {m} scanned)";
+  scanned serials must be `in_stock` at the till's location → 400 "Serial number(s) not in stock at this till: …";
+  400 "More serial numbers than units of {name}"; `lotId` must be a lot of the product → 400 "The picked lot does not
+  belong to {name}". `expiredStock = block` → 400 "The picked lot of {name} has expired and cannot be sold" /
+  "Only {n} unexpired unit(s) of {name} in stock; expired stock cannot be sold" (only when expired stock is on hand there).
+- Checkout: `replacesOrderId` — the open, unbilled server order this sale replaces (an order-backed retail cart that
+  had to be sold through the offline checkout). The order is cancelled in the same transaction ("Sold as <invoice>").
+- Offline replay never refuses a discount for a missing reason/approval: the sale is kept, the note gets
+  "Offline discount without approval" and an audit row `offline_discount_unapproved` is written.
+
+## Lookup — `GET /pos/lookup?sku=<code>`
+Array (≤5), exact matches first. Each row: product/menu fields as before plus
+`match` (`sku|barcode|code|variant|packaging|scale`), and when relevant `variantId`, `variant {id,name,sku,barcode,price}`,
+`packaging {id,name,quantity}` (quantity in the product's base unit), `scale {quantity?|price?}`,
+`expiry {nearest, expiredOnHand, sellableOnHand}` for batch-tracked products, `serialTracking`.
+`%` / `_` are literals. Variant and packaging barcodes are searched.
+
+## Line voids — `POST /pos/line-voids` (pos:checkout, `Idempotency-Key`, 200 like every keyed POS route)
+Body `{ orderId?, cashSessionId?, reason, lines: [{productId?, variantId?, menuItemId?, description, quantity, unitPrice}],
+approvedById?, occurredAt? }` → `{ recorded: n }`. Audit + loss-prevention record of lines removed from a cart before
+they were billed. Sync op `pos.line_void` (same payload) for offline tills.
+
+## Loyalty / store credit
+- `POST /pos/loyalty/earn` needs `partner:update` (back-office adjustment); points are earned by the server at settle.
+- A refund reverses the earned points pro rata.
+- `POST /pos/loyalty/redeem` converts the points into store credit (answer adds `storeCreditBalance`); the sale then
+  takes a `store_credit` tender.
+- `POST /pos/invoices/:id/refund` accepts `refundTo: original|store_credit`.
+
+## No sale
+With `retail.noSaleRequiresApproval`, `POST /pos/cash-drawer/openings` with `reason: no_sale` needs the caller's
+`pos:override`, or `overrideById` + `overridePin` (approval kind `no_sale`, approver right `pos:override`):
+403 "Opening the drawer without a sale requires manager approval and PIN". The approver is stored in
+`CashDrawerOpening.approvedById` (V766). The sync op `cash_drawer.open` takes `approvedById` + `managerPin`; an offline
+replay is never refused (note "Offline no-sale without approval").
+
+## Returns
+- `retail.returnWindowDays`: a refund of a sale older than N days answers 400
+  "This sale is outside the {n}-day return window".
+- Refund cash from another cashier's session needs `sharedDrawer`, or the caller holding `cash_session:cash_out`.
+
+### No-receipt returns — `POST /pos/returns/no-receipt` (pos:refund, `Idempotency-Key`, 200)
+Body `{cashSessionId, reason, lines: [{productId, variantId?, quantity > 0, unitPrice?}], refundTo: cash|store_credit
+(default store_credit), partnerId?, stockDisposition: restock|no_return (default restock), overrideById, overridePin}`.
+Always a manager approval (kind `manual_refund`). Each line is priced at the lower of today's catalog price and the
+given `unitPrice`, with the product's tax (inclusive or exclusive), rounded to the currency. Journal: Dr revenue (the
+product's / category's income account) + Dr output tax / Cr "POS Returns Clearing" (code 2196, mapping
+`pos_return_clearing`, created on first use); the refund empties the clearing account: `cash` = a drawer pay-out
+(movement on the shift: expected cash and the "drawer does not contain enough cash" cap apply; another cashier's
+drawer needs `sharedDrawer` or `cash_session:cash_out`), `store_credit` = the named customer's store credit.
+`restock` receives the goods at the till's location at the current cost (Dr stock / Cr COGS). Row `PosNoReceiptReturn`
+(number `NRR-000001`). Answer `{id, number, subtotal, taxAmount, amount, refundTo, partnerId, stockDisposition,
+approvedById, lines, storeCreditBalance?}`. Errors: 403 "No-receipt returns are turned off", 400 "No-receipt returns
+are refunded to store credit only", 400 "A refund to store credit needs a named customer", 400 "Nothing to refund: the
+returned items are priced at zero". Online only.
+
+## Gift cards
+- `POST /pos/gift-cards` (pos:checkout, `Idempotency-Key`, 200): `{code? (4–40 [A-Za-z0-9-], generated
+  `GC-XXXX-XXXX-XXXX` when absent; unique per organisation, case-insensitive), amount > 0, cashSessionId, method:
+  cash|card|mobile_money, accountId?, partnerId?, expiresAt? (future date), note?}` → `{id, code, initialAmount,
+  balance, status, expiresAt, partnerId, createdAt}`. Not revenue: cash is a drawer pay-in against "Gift Cards
+  Outstanding" (code 2195, mapping `gift_card`, current liability); card / mobile money post Dr tender / Cr 2195.
+  409 "Gift card code … is already in use".
+- `GET /pos/gift-cards/{code}` (pos:checkout) → the card; 404 "Gift card not found".
+- Tender `{method: "gift_card", amount, reference: <code>}` on checkout / settle / receive-payment: a payment through the
+  2195 liability (Dr 2195 / Cr receivable), the card's balance drops under a row lock. Errors: "Enter the gift card
+  code", "Gift card not found", "Gift card is void or expired", "Gift card <code> has only <n> left", "Gift cards
+  cannot be taken offline" (an offline replay with a gift card tender is refused). A refund of a bill paid by gift card
+  puts that share back on the same card (ledger `issue` / `redeem` / `refund` in `PosGiftCardLedger`).
+
+## Receipts / numbering
+- No foreign default header: the receipt falls back to the organisation's name, address and phone.
+- Tax lines per rate; approver printed by name.
+- Invoice number year uses the organisation timezone.
+
+## Fiscal (EFRIS)
+`SalesSettings.fiscalProvider` (`none` default | `mock` | `efris`) now also covers POS invoices (replacing the
+`FISCAL_PROVIDER` env-var stub that only marked them pending). Each POS invoice is queued in the fiscal outbox
+(`FiscalDocument`, `ownerKind = pos`, no Sale, reference `pos:<invoiceId>:<op>:<n>`, V767) and sent by the fiscal job
+(every minute) with the existing claim → call → record protocol; a refund of a registered invoice queues a
+`credit_note`. `Invoice.fiscalStatus`: `pending` → `signed` (FDN in `fiscalCode`, QR in `fiscalQr`) or `failed`.
+Checkout answers `fiscal: {status, fdn, verificationCode, qrCode}` only when a provider is set; text/PDF receipts print
+"FDN", "Verification code" and "Verify: <qr>" once signed.
+
+`efris` (`EfrisFiscalAdapter`) talks to the URA EFRIS offline-mode enabler: T109 (receipt `invoiceKind 2`, invoice `1`
+for a buyer with a TIN), T110 (credit note application), T106 (lookup by the outbox reference). Configuration
+(`application` properties / env): `fiscal.efris.url`, `tin`, `device-no`, `legal-name`, `commodity-code` (default
+UNSPSC goods category), `unit-code` (default `PP`), `timeout-seconds` (20). Without url/tin/device-no every submission
+fails with "EFRIS is not configured…", nothing is sent. **Not certified yet**: the payload follows the published T109
+interface but has not been run against the URA sandbox; keep `none` until it has. POS reaches the outbox through
+`PosFiscalPort` (POS names the port, the sales fiscal service implements it — sales already depends on POS).
+
+Recovery routes (`PosFiscalController`):
+- `GET /pos/invoices/{id}/fiscal` (pos:read): the invoice's fiscal operations (raw `FiscalDocument` rows, oldest first).
+- `POST /pos/invoices/{id}/fiscal/retry` (pos:override, `Idempotency-Key`): sends open operations again (unknown
+  outcomes are looked up by reference first) and queues a `failed` issue / credit note once more under a new reference;
+  answers the operations.
+- `POST /pos/invoices/{id}/fiscal/{fiscalId}/resolve` (pos:override): `{resolution: issued|not_received, fiscalNumber
+  (required for issued), externalRef?, note}` — only for status `review` / `unknown` ("Only an operation whose outcome
+  is unknown can be reconciled by hand"); `issued` signs the invoice with that FDN, `not_received` sends it again.
+- `GET /pos/fiscal/queue?status=open|failed|all` (pos:read): `{data: [...]}` latest 200 POS operations.
+Web: fiscal status panel on the receipt preview / receipt detail, "Fiscal queue" page (`/pos/fiscal-queue`).
+`EfrisFiscalAdapterTest` drives the adapter against a stub enabler (T109 / T110 / T106 envelopes, rejection, HTTP 5xx
+and unreachable = unknown outcome, unconfigured). Certification on the URA sandbox is still required (runbook §5).
+
+## Customers
+`Partner.taxExempt` (boolean, default false, V766; `POST/PATCH /partners` accept it) — with
+`retail.taxExemptCustomers` on, the POS prices the customer's taxed lines with the organisation's "Exempt" VAT (code
+`EXEMPT`, rate 0, category exempt, created on first use; a null tax would fall back to the product's), and a
+tax-inclusive price drops its tax share. `pricelists` capability: for a named customer (not WALKIN) the Sales pricing
+engine (`PriceListService.resolve`: agreements, customer / category / branch / default pricelists, named price lists)
+prices product lines without modifiers; menu items keep the menu price. Walk-in bills (no customer, or WALKIN) are
+priced by the tiers that do not depend on a customer: active **promotions** (product / category / all, branch, dates,
+minimum quantity) and the branch / organisation default lists. A tier's discount is applied on top of its unit price
+(a percent promotion comes back as the list price + discount). Promotions apply at the till only
+(`PriceListService.resolveWithPromotions`); sales documents keep their prices as before.
+
+## Promotions (`/sales/promotions`)
+New kind `buy_x_get_y` with `buyQuantity` and `freeQuantity` (> 0, product required, `value` 0; V768): for a line of
+`q` units, `floor(q / (buy + free)) × free` units are free, applied as a line discount percent (so tax, refunds and
+receipts treat it like any discount). "Buy 2 get 1": 3 → pay 2, 7 → pay 5. Errors: "A buy X get Y promotion needs a
+buy quantity and a free quantity above zero", "A buy X get Y promotion must name its product".
+
+## Migrations
+- V766 `pos_retail_line_capture`: `OrderItem.serialNumbers/lotId/originalUnitPrice/priceOverrideReason/priceOverrideBy`,
+  `Partner.taxExempt`, `CashDrawerOpening.approvedById`. Additive.
+- V767 `pos_fiscal_outbox`: `FiscalDocument` owner rule admits `ownerKind = pos`; one live operation per POS invoice.
+- V768 `pos_retail_promotions_gift_cards_returns`: `SalesPromotion.buyQuantity/freeQuantity` + kind `buy_x_get_y`;
+  tables `PosGiftCard`, `PosGiftCardLedger`, `PosNoReceiptReturn` (RLS tenant policy). Additive.
+
+## Not built (left for later, owner to prioritise)
+Mix & match / happy-hour promotions, PLU keyboard, gift card void / reload, offline gift cards. EFRIS sandbox
+certification (needs URA credentials). Android hardware (Bluetooth / USB printers, HID scanners, drawer kick) is built
+and unit-tested but not yet tried on devices (runbook §1, §6).
+
+## Deviations (from the NestJS reference; R-series, owner request 2026-12-01) — **approved by the owner 2026-12-01**
+1. Bill totals and refunds rounded to currency decimals with a `rounding` line (Nest kept 6 dp).
+2. Optional cash rounding (`retail.cashRounding`).
+3. Offline replay keeps discounts / price changes without approval and flags them (Nest refused → dead letter).
+4. `POST /pos/loyalty/earn` needs `partner:update` (was any cashier); points reversed on refund; redeem → store credit.
+5. Refund cash from another cashier's open drawer needs `sharedDrawer` or `cash_session:cash_out`.
+6. New: line voids route + sync op, `replacesOrderId`, price override, pricelists, tax-exempt customers, serial / lot /
+   expiry capture, no-sale approval, return window, refund to store credit, POS fiscal outbox.
+7. Receipt: no "Abiliz Cafe" default header; per-rate tax lines; approver by name; fiscal lines.
+8. Invoice number year in the organisation timezone (was UTC).
+9. `/pos/lookup`: exact match, products before menu items, variant / packaging / scale barcodes, `%`/`_` literal.
+10. Gift cards (`/pos/gift-cards`, `gift_card` tender, 2195 liability), no-receipt returns (`/pos/returns/no-receipt`,
+    2196 clearing), POS fiscal recovery routes, buy-X-get-Y promotions and promotions / default lists on walk-in POS
+    bills (Nest priced POS bills from the catalog only).

@@ -306,8 +306,10 @@ class StockConcurrencyIT extends ApiTestSupport {
     @DisplayName("reservations: parallel reserves of one line keep one active row; ATP needs a product; variants checked")
     void reservationsAndGuards() throws Exception {
         String loc = location("warehouse");
-        // no stock row yet: nothing to row-lock, the partial unique index keeps the line single
+        // the partial unique index keeps the line single (K-review 2: a manual reservation needs free stock, so the cell
+        // has some; the parallel re-reserves also serialise on its row lock)
         String p = product("AVCO", false);
+        ok(200, "POST", "/inventory/direct-stock/in", direct(loc, List.of(line(p, 10, 1, null))));
         String src = "SO-" + suffix();
         List<Callable<Integer>> tasks = new ArrayList<>();
         for (int i = 1; i <= 4; i++) {

@@ -142,10 +142,20 @@ class OrdersViewModel @Inject constructor(
                         .map { (i, q) -> RefundRepository.RefundLine(i, q) }
                     refunds.refund(cashier.userId, prompt.sale.id, reason, override.userId, pin, lines, disposition)
                 }
-            }.onSuccess {
+            }.onSuccess { refund ->
                 loadRefundable(prompt.sale.id)
                 pinPrompt = null
                 printMessage = if (prompt.kind == "void") "Sale voided — queued for sync" else "Refund queued for sync"
+                // Cash goes back through the drawer: open it once the refund is recorded. A printer that does not
+                // answer never undoes the record.
+                val paidCash = detail?.takeIf { it.first.id == prompt.sale.id }?.second?.tenders
+                    ?.any { it.method == "cash" && it.amount > 0 } == true
+                if (ReceiptPrinter.refundPaysCash(paidCash, refund.amount)) {
+                    config.printerTarget()?.let { target ->
+                        runCatching { printer.kickDrawer(target) }
+                            .onFailure { printMessage = "$printMessage — drawer did not open: ${it.message}" }
+                    }
+                }
             }.onFailure { actionMessage = it.message ?: "Failed" }
         }
     }
@@ -189,7 +199,7 @@ class OrdersViewModel @Inject constructor(
 
     fun reprint() {
         val (sale, parsed) = detail ?: return
-        val host = config.printerHost ?: run { printMessage = "No printer configured (More → Receipt printer)"; return }
+        val target = config.printerTarget() ?: run { printMessage = "No printer configured (More → Receipt printer)"; return }
         viewModelScope.launch {
             printMessage = null
             val completed = SaleRepository.CompletedSale(
@@ -200,7 +210,7 @@ class OrdersViewModel @Inject constructor(
             )
             runCatching {
                 printer.printReceipt(
-                    host = host,
+                    target = target,
                     header = config.receiptHeader(),
                     sale = completed,
                     lines = parsed.lines,

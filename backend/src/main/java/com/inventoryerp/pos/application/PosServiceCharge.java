@@ -57,7 +57,8 @@ public class PosServiceCharge {
      * A priced service charge: {@code totals} are the bill's totals <em>with</em> the charge, whose line is the last of
      * {@code totals.prepared()}.
      */
-    public record Charge(ServiceChargePolicy policy, BigDecimal base, BigDecimal amount, Totals totals) {
+    public record Charge(ServiceChargePolicy policy, BigDecimal base, BigDecimal amount, Totals totals,
+            List<LineInput> inputs) {
 
         public PreparedLine line() {
             return totals.prepared().getLast();
@@ -95,7 +96,7 @@ public class PosServiceCharge {
         List<LineInput> all = new ArrayList<>(inputs);
         all.add(new LineInput(null, null, null, null, account, policy.lineLabel(), BigDecimal.ONE, amount,
                 BigDecimal.ZERO, "percentage", null, null, "manual", taxId, "product", Boolean.FALSE));
-        return new Charge(policy, base.subtotal(), amount, builder.prepareLines(all));
+        return new Charge(policy, base.subtotal(), amount, builder.prepareLines(all), List.copyOf(all));
     }
 
     /** {@link #compute} without the income account (quotes, previews). */
@@ -107,11 +108,25 @@ public class PosServiceCharge {
      * Totals of a saved order's live lines with the order's (or {@code input}'s) bill discount, and the service charge
      * when it applies ({@code charge} null otherwise).
      */
-    public record Priced(Totals totals, Charge charge) {
+    public record Priced(Totals totals, Charge charge, List<LineInput> inputs) {
+
+        public Priced(Totals totals, Charge charge) {
+            this(totals, charge, List.of());
+        }
 
         public Totals withCharge() {
             return charge == null ? totals : charge.totals();
         }
+
+        /** The bill's line inputs including the service-charge line (what {@link #withCharge} was priced from). */
+        public List<LineInput> chargedInputs() {
+            return charge == null ? inputs : charge.inputs();
+        }
+    }
+
+    /** {@code inputs} plus the service-charge line when {@code charge} applies. */
+    public static List<LineInput> chargedInputs(List<LineInput> inputs, Charge charge) {
+        return charge == null ? inputs : charge.inputs();
     }
 
     public Priced savedOrder(Map<String, Object> order, List<Map<String, Object>> items, Map<String, Object> input) {
@@ -138,7 +153,7 @@ public class PosServiceCharge {
         }
         List<LineInput> inputs = PosLines.lineInputs(PricingPolicy.discountedLines(lines, discountInput));
         Totals totals = builder.prepareLines(inputs);
-        return new Priced(totals, preview(inputs, totals, order.get("orderType")));
+        return new Priced(totals, preview(inputs, totals, order.get("orderType")), inputs);
     }
 
     private static Object first(Object a, Object b, Object dflt) {

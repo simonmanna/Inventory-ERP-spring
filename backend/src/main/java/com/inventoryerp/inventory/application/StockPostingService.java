@@ -546,17 +546,49 @@ public class StockPostingService {
      */
     public void postAdjustmentAt(String productId, String locationId, BigDecimal delta, BigDecimal unitCost,
             Instant date, String sourceType, String sourceId, String description, boolean opening) {
+        postAdjustmentAt(productId, locationId, delta, unitCost, date, sourceType, sourceId, description, opening,
+                null);
+    }
+
+    /**
+     * As {@link #postAdjustmentAt(String, String, BigDecimal, BigDecimal, Instant, String, String, String, boolean)}
+     * for an adjustment of {@code reason} ({@code StockAdjustmentReason} value, null = none): K2 (IPR S13) posts the
+     * gain / loss side to the reason's account mapping when the organisation mapped it ({@link #reasonAccountKey}).
+     */
+    public void postAdjustmentAt(String productId, String locationId, BigDecimal delta, BigDecimal unitCost,
+            Instant date, String sourceType, String sourceId, String description, boolean opening, String reason) {
         BigDecimal totalValue = unitCost.multiply(delta.abs());
         if (delta.signum() == 0 || totalValue.signum() <= 0) {
             return;
         }
-        List<Line> lines = stamp(adjustmentLines(productId, delta.signum() > 0, totalValue, opening), productId,
-                locationId);
+        List<Line> lines = stamp(adjustmentLines(productId, delta.signum() > 0, totalValue, opening, reason),
+                productId, locationId);
         post("ADJ", date, description != null ? description : "Stock adjustment", sourceType, sourceId, null, lines);
     }
 
-    /** The journal lines of a count / adjustment variance (rule, else mappings; opening: equity side). */
-    private List<Line> adjustmentLines(String productId, boolean gain, BigDecimal totalValue, boolean opening) {
+    /**
+     * K2 (IPR S13): the optional account mapping that takes the gain / loss side of an adjustment of {@code reason}
+     * ({@code StockAdjustmentReason} value). Null = no own account (other, none): the posting rule / stock adjustment
+     * income or expense, as before. A loss debits the account and a gain credits it, so a gain under a loss reason
+     * (a theft or damage recount) reverses that expense and a loss under {@code found} reverses that income.
+     */
+    static String reasonAccountKey(String reason, boolean gain) {
+        if (reason == null) {
+            return null;
+        }
+        return switch (reason) {
+            case "cycle_count", "initial_count" -> gain ? "stock_count_gain_income" : "stock_count_loss_expense";
+            case "damaged" -> "stock_damage_expense";
+            case "theft" -> "stock_theft_expense";
+            case "expired" -> "stock_expiry_expense";
+            case "found" -> "stock_found_income";
+            default -> null;
+        };
+    }
+
+    /** The journal lines of a count / adjustment variance (rule, else mappings; reason account; opening: equity). */
+    private List<Line> adjustmentLines(String productId, boolean gain, BigDecimal totalValue, boolean opening,
+            String reason) {
         List<Line> lines = resolveLines(gain ? "ADJUSTMENT_GAIN" : "ADJUSTMENT_LOSS", productId, totalValue);
         if (lines == null) {
             String sv = determination.mapped("stock_valuation");
@@ -574,6 +606,17 @@ public class StockPostingService {
                     ? new Line(equity, l.debit(), l.credit(), l.partnerId(), "Opening stock", l.branchId(),
                             l.costCenterId(), l.dimensions())
                     : l).toList();
+        } else {
+            // K2 (IPR S13): the gain (credit) / loss (debit) side moves to the reason's own account when it is mapped;
+            // unmapped, the rule / default account stays (an existing organisation posts exactly as before).
+            String key = reasonAccountKey(reason, gain);
+            String own = key == null ? null : determination.mappedOptional(key);
+            if (own != null) {
+                lines = lines.stream().map(l -> (gain ? l.credit() != null : l.debit() != null)
+                        ? new Line(own, l.debit(), l.credit(), l.partnerId(), l.description(), l.branchId(),
+                                l.costCenterId(), l.dimensions())
+                        : l).toList();
+            }
         }
         return lines;
     }
@@ -593,11 +636,16 @@ public class StockPostingService {
      * organisation that accept postings. Null = postable. The checks run on non-transactional collaborators only.
      */
     public String adjustmentPostingProblem(String productId, BigDecimal delta, boolean opening) {
+        return adjustmentPostingProblem(productId, delta, opening, null);
+    }
+
+    /** As {@link #adjustmentPostingProblem(String, BigDecimal, boolean)} for an adjustment of {@code reason} (K2). */
+    public String adjustmentPostingProblem(String productId, BigDecimal delta, boolean opening, String reason) {
         if (delta == null || delta.signum() == 0) {
             return null;
         }
         try {
-            List<Line> lines = adjustmentLines(productId, delta.signum() > 0, BigDecimal.ONE, opening);
+            List<Line> lines = adjustmentLines(productId, delta.signum() > 0, BigDecimal.ONE, opening, reason);
             if (accounts != null) {
                 java.util.Set<String> ids = new java.util.LinkedHashSet<>();
                 lines.forEach(l -> ids.add(l.accountId()));

@@ -10,7 +10,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { useVoidSale } from '@/features/pos/api';
+import { usePosSettings, useVoidSale } from '@/features/pos/api';
 import { OverrideDialog } from './OverrideDialog';
 import { tx } from '@/lib/i18n/tx';
 
@@ -20,11 +20,16 @@ interface Props {
   invoiceNumber: string | null;
   onClose: () => void;
   onDone: () => void;
+  /** The sale has a customer, so it can be refunded to store credit (R-series, `retail.refundToStoreCredit`). */
+  hasCustomer?: boolean;
 }
 
 export const CancelOrderDialog: React.FC<Props> = ({
-  open, invoiceId, invoiceNumber, onClose, onDone,
+  open, invoiceId, invoiceNumber, onClose, onDone, hasCustomer = false,
 }) => {
+  const { data: posSettings } = usePosSettings();
+  const storeCreditOffered = posSettings?.retail?.refundToStoreCredit === true && hasCustomer;
+  const [refundTo, setRefundTo] = useState<'original' | 'store_credit'>('original');
   const [reason, setReason] = useState('');
   const [stockDisposition, setStockDisposition] = useState<'restock' | 'waste' | 'no_return'>('no_return');
   const voidSale = useVoidSale();
@@ -36,7 +41,7 @@ export const CancelOrderDialog: React.FC<Props> = ({
   const idemKeyRef = React.useRef<string>(crypto.randomUUID());
 
   React.useEffect(() => {
-    if (!open) { setReason(''); setShowOverride(false); }
+    if (!open) { setReason(''); setShowOverride(false); setRefundTo('original'); }
     else { idemKeyRef.current = crypto.randomUUID(); }
   }, [open]);
 
@@ -48,6 +53,7 @@ export const CancelOrderDialog: React.FC<Props> = ({
         invoiceId,
         reason: reason.trim(),
         overrideById, overridePin, stockDisposition,
+        ...(storeCreditOffered ? { refundTo } : {}),
         _idemKey: idemKeyRef.current,
       });
       toast.success(tx('Refund recorded for {{invoiceNumber}}', { invoiceNumber }));
@@ -94,6 +100,14 @@ export const CancelOrderDialog: React.FC<Props> = ({
                 <option value="restock">{tx('Restock saleable retail goods')}</option>
               </select>
             </label>
+            {storeCreditOffered ? (
+              <label className="block text-sm">{tx('Refund to')}
+                <select className="w-full border rounded p-2" value={refundTo} onChange={(e) => setRefundTo(e.target.value as typeof refundTo)}>
+                  <option value="original">{tx('Original payment')}</option>
+                  <option value="store_credit">{tx('Store credit')}</option>
+                </select>
+              </label>
+            ) : null}
             <textarea
               autoFocus
               value={reason}

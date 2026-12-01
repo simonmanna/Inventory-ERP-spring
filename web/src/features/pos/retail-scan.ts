@@ -1,0 +1,228 @@
+/**
+ * Retail till scanning (R-series, audit 2026-12-01 P0-2/P1). Pure helpers — no React, no axios — so they are
+ * unit-tested in isolation; the terminal wires them to the DOM and the API.
+ *
+ * - `WedgeBuffer`: a keyboard-wedge scanner "types" a code fast (a few ms per key) and ends it with Enter (or Tab).
+ *   Keys that arrive slower than `maxGapMs` are a person typing and start a new buffer.
+ * - `createScanQueue`: scans are processed one at a time, in arrival order; a scan that arrives during a lookup waits
+ *   its turn instead of being lost or concatenated with the next one.
+ * - `pickLookupRow` / `lookupRowToHit` / `resolveBarcodeToHit` / `matchOffline`: turn a code into one cart line.
+ */
+
+/** Keyboard-wedge capture outside the search box. */
+export class WedgeBuffer {
+  private buf = '';
+  private last = 0;
+
+  constructor(private readonly maxGapMs = 50, private readonly minLength = 3) {}
+
+  /**
+   * Feed one keydown. Returns the completed code when a terminator ends a fast burst, else null. A printable key
+   * after a pause longer than `maxGapMs` restarts the buffer (a person typing, not a scanner).
+   */
+  key(key: string, at: number): string | null {
+    if (key === 'Enter' || key === 'Tab') {
+      const code = this.buf;
+      const fresh = at - this.last <= this.maxGapMs * 4; // the terminator follows the last digit closely
+      this.reset();
+      return code.length >= this.minLength && fresh ? code : null;
+    }
+    if (key.length !== 1) {
+      if (key !== 'Shift') this.reset();
+      return null;
+    }
+    if (this.buf && at - this.last > this.maxGapMs) this.buf = '';
+    this.buf += key;
+    this.last = at;
+    return null;
+  }
+
+  /** True while a fast burst is being collected (the caller may swallow the key). */
+  get collecting(): boolean {
+    return this.buf.length > 0;
+  }
+
+  reset(): void {
+    this.buf = '';
+    this.last = 0;
+  }
+}
+
+/** A FIFO that runs `process` for one code at a time. A failing scan never blocks the next one. */
+export function createScanQueue(process: (code: string) => Promise<void>) {
+  let chain: Promise<void> = Promise.resolve();
+  let pending = 0;
+  return {
+    push(code: string): Promise<void> {
+      pending += 1;
+      chain = chain
+        .then(() => process(code))
+        .catch(() => undefined)
+        .finally(() => { pending -= 1; });
+      return chain;
+    },
+    get size(): number {
+      return pending;
+    },
+  };
+}
+
+/** One resolved scan, ready to become a cart line. */
+export interface ScanHit {
+  productId?: string;
+  menuItemId?: string;
+  name: string;
+  sku?: string;
+  unitPrice: number;
+  quantity: number;
+  variantId?: string;
+  variantName?: string;
+  /** The product has variants and none was identified: the cashier picks one. */
+  needsVariant?: boolean;
+  serialTracking?: boolean;
+  expiry?: { nearest?: string | null; expiredOnHand?: number; sellableOnHand?: number } | null;
+  taxInclusive?: boolean;
+  match?: string;
+}
+
+const MATCH_ORDER = ['sku', 'barcode', 'variant', 'packaging', 'scale', 'code'];
+
+const eqi = (a: unknown, b: string) => a != null && String(a).toLowerCase() === b.toLowerCase();
+
+/**
+ * The lookup row a scan stands for. A server that tags rows with `match` answers exact matches only: the best tag
+ * wins (sku → barcode → variant → packaging → scale → code). An older server answers untagged rows: only a row whose
+ * sku, barcode or code equals the scanned code is taken — never "the first row".
+ */
+export function pickLookupRow<T extends Record<string, any>>(rows: T[] | null | undefined, code: string): T | null {
+  const valid = (rows ?? []).filter((r) => r && r.id);
+  const tagged = valid.filter((r) => typeof r.match === 'string' && r.match);
+  if (tagged.length) {
+    const rank = (m: string) => { const i = MATCH_ORDER.indexOf(m); return i < 0 ? MATCH_ORDER.length : i; };
+    return [...tagged].sort((a, b) => rank(a.match) - rank(b.match))[0];
+  }
+  return valid.find((r) => eqi(r.sku, code) || eqi(r.barcode, code) || eqi(r.code, code)) ?? null;
+}
+
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/** A `/pos/lookup` row as a cart line: pack quantity, scale weight / price, variant price. */
+export function lookupRowToHit(row: Record<string, any>): ScanHit {
+  const variant = row.variant ?? null;
+  const basePrice = Number(row.salesPrice ?? row.basePrice ?? 0);
+  const unitPrice = variant?.price != null ? Number(variant.price) : basePrice;
+  let quantity = 1;
+  // A pack line is sold in the product's SALES unit: `salesQuantity` (fall back to the base-unit `quantity`).
+  const packQty = Number(row.packaging?.salesQuantity ?? row.packaging?.quantity);
+  if (row.packaging && packQty > 0) quantity = packQty;
+  if (row.scale) {
+    if (row.scale.quantity != null && Number(row.scale.quantity) > 0) quantity = Number(row.scale.quantity);
+    else if (row.scale.price != null && unitPrice > 0) quantity = round3(Number(row.scale.price) / unitPrice);
+  }
+  const isMenu = row.kind === 'menu_item';
+  const variantId = row.variantId ?? variant?.id ?? undefined;
+  return {
+    productId: isMenu ? undefined : row.id,
+    menuItemId: isMenu ? (row.menuItemId ?? row.id) : undefined,
+    name: variant?.name ? `${row.name} (${variant.name})` : row.name,
+    sku: variant?.sku ?? row.sku ?? undefined,
+    unitPrice,
+    quantity,
+    variantId,
+    variantName: variant?.name ?? undefined,
+    needsVariant: !variantId && !!row.hasVariants,
+    serialTracking: !!row.serialTracking,
+    expiry: row.expiry ?? null,
+    taxInclusive: row.taxInclusive ?? undefined,
+    match: row.match,
+  };
+}
+
+/** `GET /products/resolve-barcode` answer as a cart line (product, variant or pack barcode), or null. */
+export function resolveBarcodeToHit(hit: Record<string, any> | null | undefined): ScanHit | null {
+  if (!hit?.productId) return null;
+  const product = hit.product ?? {};
+  const variant = hit.variant ?? null;
+  const qty = Number(hit.packaging?.quantity ?? hit.quantity ?? 1);
+  return {
+    productId: hit.productId,
+    name: variant ? (variant.displayName || `${product.name ?? ''} (${variant.name})`) : (product.name ?? ''),
+    sku: product.sku ?? undefined,
+    unitPrice: Number(variant ? variant.salesPrice ?? 0 : product.salesPrice ?? 0),
+    quantity: qty > 0 ? qty : 1,
+    variantId: hit.variantId ?? undefined,
+    variantName: variant?.name ?? undefined,
+    needsVariant: !hit.variantId && !!product.hasVariants,
+    serialTracking: !!product.serialTracking,
+  };
+}
+
+export interface OfflineCatalog {
+  products: Array<Record<string, any>>;
+  variants?: Array<Record<string, any>>;
+  packagings?: Array<Record<string, any>>;
+}
+
+/** Match a code against the cached catalog (sku, barcode, code, variant barcode/sku, pack barcode). */
+export function matchOffline(code: string, cat: OfflineCatalog): ScanHit | null {
+  const live = (r: Record<string, any>) => r && !r.deletedAt && r.isActive !== false;
+  const byId = new Map(cat.products.filter(live).map((p) => [p.id, p]));
+  const asHit = (p: Record<string, any>, quantity = 1): ScanHit => ({
+    productId: p.id, name: p.name, sku: p.sku ?? undefined, unitPrice: Number(p.salesPrice ?? 0), quantity,
+    needsVariant: !!p.hasVariants, serialTracking: !!p.serialTracking, taxInclusive: p.taxInclusive ?? undefined,
+  });
+  const product = [...byId.values()].find((p) => p.barcode === code || eqi(p.sku, code) || eqi(p.code, code));
+  if (product) return asHit(product);
+  const variant = (cat.variants ?? []).filter(live).find((v) => v.barcode === code || eqi(v.sku, code));
+  const parent = variant ? byId.get(variant.productId) : undefined;
+  if (variant && parent) {
+    return {
+      ...asHit(parent), name: `${parent.name} (${variant.name})`, sku: variant.sku ?? parent.sku ?? undefined,
+      unitPrice: Number(variant.price ?? parent.salesPrice ?? 0), variantId: variant.id, variantName: variant.name,
+      needsVariant: false,
+    };
+  }
+  const pack = (cat.packagings ?? []).filter(live).find((p) => p.barcode === code);
+  const packProduct = pack ? byId.get(pack.productId) : undefined;
+  if (pack && packProduct) return asHit(packProduct, Number(pack.quantity) > 0 ? Number(pack.quantity) : 1);
+  return null;
+}
+
+/** What the till does with a batch-tracked lookup row under `retail.expiredStock`. */
+export function expiryVerdict(expiry: ScanHit['expiry'], qty: number, mode: string | undefined, today = new Date()):
+    'ok' | 'warn' | 'block' {
+  if (!expiry || !mode || mode === 'allow') return 'ok';
+  const expiredOnHand = Number(expiry.expiredOnHand ?? 0);
+  const nearestPassed = !!expiry.nearest && new Date(expiry.nearest).getTime() < today.getTime();
+  if (mode === 'block' && expiry.sellableOnHand != null && Number(expiry.sellableOnHand) < qty) return 'block';
+  if (expiredOnHand > 0 || nearestPassed) return 'warn';
+  return 'ok';
+}
+
+/** Is this element one the global scanner must leave alone (a field other than the search box, or a dialog)? */
+export function scanTargetBlocked(el: Element | null, searchBox: Element | null): boolean {
+  if (!el || el === searchBox) return false;
+  if (el.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return true;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return (el as HTMLElement).isContentEditable === true;
+}
+
+/** A short error tone for an unknown code. Silent when the browser has no audio. */
+export function errorBeep(): void {
+  try {
+    const Ctx = (globalThis as any).AudioContext ?? (globalThis as any).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = 440;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.18);
+    osc.onended = () => { try { ctx.close(); } catch { /* noop */ } };
+  } catch { /* no audio */ }
+}

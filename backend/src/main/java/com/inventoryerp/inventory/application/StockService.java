@@ -771,14 +771,20 @@ public class StockService {
                 }
             }
         }
+        Overdrawn overdrawn = null;
         if (dto.honourSalesReservations) {
-            // IPR E-1a: a sale drain is refused only where the availability rules above would refuse it.
+            // IPR E-1a: a sale drain is refused only where the availability rules above would refuse it. K1 (F5): a
+            // sale drain it does not refuse that eats into another sales order's reservation is accepted and flagged.
             boolean saleRefusable = dto.requireAvailable || "block".equals(str(product, "stockPolicy")) || lotBlock;
-            assertSalesReservationsLeft(org, dto, productName, variantKey, dto.locationId, qty,
-                    dec(stockItem, "quantity"), !(isSaleDrain(dto) || dto.acceptShortfall) || saleRefusable);
+            overdrawn = assertSalesReservationsLeft(org, dto, productName, variantKey, dto.locationId, qty,
+                    dec(stockItem, "quantity"), !dto.flagReservationsOnly
+                            && (!(isSaleDrain(dto) || dto.acceptShortfall) || saleRefusable));
         }
 
         String ledgerCode = seq.next("stock_move", "STK/", 6);
+        if (overdrawn != null) {
+            flagReservationOverdrawn(org, dto, dto.locationId, productName, moveType, ledgerCode, overdrawn);
+        }
         BigDecimal totalValue = Money.ZERO;
         BigDecimal unitCost;
         BigDecimal residueAt = null;
@@ -1022,23 +1028,40 @@ public class StockService {
     }
 
     /**
-     * Stock reserved for a draft processing job (ADR-S060) cannot be taken by another movement. Only processing
-     * reservations count, so an organisation not using processing sees no change; reversals are never blocked and POS
-     * is out of scope. Runs under the StockItem row lock.
+     * Stock reserved for a draft processing job (ADR-S060) or, since K4 (X-11), for a repair part cannot be taken by
+     * another movement. Only those reservations count, so an organisation using neither sees no change; reversals are
+     * never blocked and POS is out of scope. K-review (R6): a document's own reservations (its
+     * {@link StockMove#reservationHolderIds}, any type) are not counted against it; a repair part's issue passes its
+     * part id and consumes its reservation after the issue. Runs under the StockItem row lock.
      */
     private void assertNotReservedForProcessing(StockMove dto, String org, String variantKey, BigDecimal qty,
             BigDecimal onHand, String productName) {
-        String source = dto.sourceType == null ? "" : dto.sourceType;
-        if (source.contains("reversal") || source.startsWith("pos")) {
+        if (exemptFromHeldGuard(dto)) {
             return;
         }
-        BigDecimal reserved = jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockReservation\" WHERE \"organizationId\" = ?"
-                        + " AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ? AND status = 'active' AND"
-                        + " \"sourceType\" = 'processing_job_input'")
-                .params(org, dto.productId, variantKey, dto.locationId).query(BigDecimal.class).single();
+        requireFreeOfHeld(productName, onHand, qty, held(jdbc, org, dto.productId, variantKey, dto.locationId,
+                dto.reservationHolderIds));
+    }
+
+    /** Reversals and POS (a sale that already happened) are not refused for processing / repair reservations. */
+    private static boolean exemptFromHeldGuard(StockMove dto) {
+        String source = dto.sourceType == null ? "" : dto.sourceType;
+        return source.contains("reversal") || source.startsWith("pos");
+    }
+
+    /** The processing-job and repair-part refusals (verbatim since ADR-S060 / K4). */
+    private static void requireFreeOfHeld(String productName, BigDecimal onHand, BigDecimal qty, Held h) {
+        BigDecimal reserved = h.processing();
         if (reserved.signum() > 0 && qty.compareTo(onHand.subtract(reserved)) > 0) {
             throw ApiException.badRequest("Insufficient unreserved stock for " + productName + ": on hand "
                     + JsNumbers.dec(onHand) + ", reserved for processing jobs " + JsNumbers.dec(reserved)
+                    + ", requested " + JsNumbers.dec(qty) + ".");
+        }
+        BigDecimal repair = h.repair();
+        if (repair.signum() > 0 && qty.compareTo(onHand.subtract(reserved).subtract(repair)) > 0) {
+            throw ApiException.badRequest("Insufficient unreserved stock for " + productName + ": on hand "
+                    + JsNumbers.dec(onHand) + ", reserved for repair orders " + JsNumbers.dec(repair)
+                    + (reserved.signum() > 0 ? ", reserved for processing jobs " + JsNumbers.dec(reserved) : "")
                     + ", requested " + JsNumbers.dec(qty) + ".");
         }
     }
@@ -1223,7 +1246,8 @@ public class StockService {
                         : trace(dto, product, counted, dto.countedQuantity), eff.at());
         // ADR-S088 closed-period traceability: the journal memo names the ledger code.
         stockPosting.postAdjustmentAt(dto.productId, dto.locationId, delta, unitCost, date, sourceType, sourceId,
-                "Stock adjustment · " + str(product, "name") + " · " + ledgerCode, dto.openingBalance);
+                "Stock adjustment · " + str(product, "name") + " · " + ledgerCode, dto.openingBalance,
+                dto.adjustmentReason);
         postCostCorrection(org, dto.productId, variantId, dto.locationId, counted, str(product, "name"), shortCorrection,
                 date, sourceType, sourceId, ledgerCode);
         sweepAvcoResidue(org, product, dto.productId, variantId, dto.locationId, counted, sourceType, sourceId,
@@ -1315,7 +1339,7 @@ public class StockService {
         if (totalValue.signum() > 0) {
             stockPosting.postAdjustmentAt(dto.productId, dto.locationId, delta, Money.div(totalValue, absQty), date,
                     sourceType, dto.sourceId != null ? dto.sourceId : ledgerCode, "Stock adjustment · "
-                            + str(product, "name") + " · " + ledgerCode, dto.openingBalance);
+                            + str(product, "name") + " · " + ledgerCode, dto.openingBalance, dto.adjustmentReason);
         }
         audit.recordInTx(AuditInput.of("StockItem", stockItem != null ? str(stockItem, "id") : "new", "adjust", null,
                 Obj.of("productId", dto.productId, "locationId", dto.locationId, "countedQuantity",
@@ -1388,8 +1412,13 @@ public class StockService {
                     + ", requested " + JsNumbers.dec(qty));
         }
         if (dto.honourSalesReservations) {
-            assertSalesReservationsLeft(org, dto, str(product, "name"), variantId == null ? "" : variantId,
-                    dto.fromLocationId, qty, fromBefore, true);
+            // K-review 2 (K-1): refused only for checked reservations; over unchecked ones it is flagged.
+            Overdrawn overdrawn = assertSalesReservationsLeft(org, dto, str(product, "name"),
+                    variantId == null ? "" : variantId, dto.fromLocationId, qty, fromBefore, true);
+            if (overdrawn != null) {
+                flagReservationOverdrawn(org, dto, dto.fromLocationId, str(product, "name"), "transfer", ledgerCode,
+                        overdrawn);
+            }
         }
         BigDecimal newFromQty = decrementStockItem(from.id(), qty);
         String costing = str(product, "costingMethod");
@@ -1908,12 +1937,14 @@ public class StockService {
             k.skipLateCountCheck = true;
             k.lotId = str(r, "batchId");
             k.openingBalance = "opening".equals(line.get("countType"));
+            // K2 (IPR S13): a late count correction posts to the count variance accounts, as the count did.
+            k.adjustmentReason = "cycle_count";
             // IPR E1: a refusal thrown out of a proxied @Transactional bean (the posting) marks this whole
             // transaction rollback-only, which the savepoint below cannot undo — the late movement itself would then
             // fail at commit. The posting is checked first, without throwing; a correction that cannot post is left
             // listed on the count. The savepoint still catches the engine's own refusals (thrown in this class).
             String problem = stockPosting.adjustmentPostingProblem(str(r, "productId"), change.negate(),
-                    k.openingBalance);
+                    k.openingBalance, k.adjustmentReason);
             if (problem != null) {
                 flagLateCorrection(org, r, line, change, problem);
                 continue;
@@ -2432,52 +2463,233 @@ public class StockService {
     }
 
     /**
-     * IPR E-1a (F5): refuse a move that would eat into stock reserved for sales orders at the cell (active
-     * {@code sales_order_line} reservations other than the caller's {@link StockMove#reservationHolderIds}). Runs under
-     * the quant lock (L4/L5), which a reservation also takes first, so the measure holds until commit. With
-     * {@code refusable} false (a POS / offline sale drain the availability rules let through) nothing is refused.
+     * IPR E-1a (F5): refuse a move that would eat into stock reserved at the cell, other than the caller's
+     * {@link StockMove#reservationHolderIds}. Runs under the quant lock (L4/L5), which a reservation also takes first,
+     * so the measure holds until commit. K-review (R1): the free quantity is on hand less every checked reservation at
+     * the cell (sales orders, processing jobs, repair parts, manual), never one type at a time, so two documents
+     * cannot both be promised the same units. K-review 2 (K-1): reservations never checked against stock when made
+     * (production orders, POS bills, any other source: {@link Held#soft}) never refuse; a move eating into them is
+     * accepted and its overdraw returned for the flag. With {@code refusable} false (a POS / offline sale drain the
+     * availability rules let through, a write-off) nothing is refused and an overdraw of any type is returned for the
+     * flag (R2). A POS drain the availability rules do refuse is still refused only for sales orders (it stays out of
+     * the processing / repair / manual guard) and flagged for the other types.
      */
-    private void assertSalesReservationsLeft(String org, StockMove dto, String productName, String variantKey,
+    private Overdrawn assertSalesReservationsLeft(String org, StockMove dto, String productName, String variantKey,
             String locationId, BigDecimal qty, BigDecimal onHand, boolean refusable) {
-        if (!refusable) {
-            return;
+        Held h = held(jdbc, org, dto.productId, variantKey, locationId, dto.reservationHolderIds);
+        boolean guardsOthers = !exemptFromHeldGuard(dto);
+        if (refusable) {
+            requireFree(jdbc, org, dto.productId, productName, locationId, qty, onHand, h, guardsOthers);
         }
-        requireFreeOfSalesReservations(jdbc, org, dto.productId, productName, variantKey, locationId, qty, onHand,
-                dto.reservationHolderIds);
+        BigDecimal reserved = h.total();
+        if (reserved.signum() <= 0) {
+            return null;
+        }
+        BigDecimal free = onHand.subtract(reserved).max(BigDecimal.ZERO);
+        if (qty.compareTo(free) <= 0) {
+            return null;
+        }
+        // K-review 2 (K-2): the reservations it ate into, so the gating check sets the flag aside only while they last.
+        List<String> ids = !refusable ? h.allIds() : guardsOthers ? h.softIds() : h.nonSalesIds();
+        return new Overdrawn(qty.subtract(free).min(reserved), reserved, onHand, free, h, ids);
+    }
+
+    /**
+     * K1 (F5): how far an accepted move ate into reservations at its cell ({@code held}: by type; {@code reservationIds}:
+     * the reservations it ate into).
+     */
+    private record Overdrawn(BigDecimal quantity, BigDecimal reserved, BigDecimal onHand, BigDecimal free, Held held,
+            List<String> reservationIds) {}
+
+    /**
+     * K-review (R1): active reservations at a cell other than those of the caller's holder ids (matched on
+     * {@code sourceId}, whatever the type). K-review 2 (K-1): the checked ("hard") types, measured against free stock
+     * when they are made, are sales orders, processing jobs, repair parts and manual reservations ({@code other});
+     * every other source type (production orders, POS bills) is {@code soft}: never refused for, only flagged.
+     */
+    record Held(BigDecimal sales, BigDecimal processing, BigDecimal repair, BigDecimal other, BigDecimal soft,
+            List<String> salesIds, List<String> hardIds, List<String> softIds) {
+        /** Checked reservations (the ones that refuse). */
+        BigDecimal hard() {
+            return sales.add(processing).add(repair).add(other);
+        }
+
+        BigDecimal total() {
+            return hard().add(soft);
+        }
+
+        List<String> allIds() {
+            List<String> out = new ArrayList<>(salesIds);
+            out.addAll(hardIds);
+            out.addAll(softIds);
+            return out;
+        }
+
+        /** Every reservation but the sales orders' (what a POS drain refused only for sales orders can eat into). */
+        List<String> nonSalesIds() {
+            List<String> out = new ArrayList<>(hardIds);
+            out.addAll(softIds);
+            return out;
+        }
+
+        /** What the reservations are for, for a flag's text. */
+        String purposes() {
+            List<String> out = new ArrayList<>();
+            if (sales.signum() > 0) {
+                out.add("sales orders");
+            }
+            if (repair.signum() > 0) {
+                out.add("repair orders");
+            }
+            if (processing.signum() > 0) {
+                out.add("processing jobs");
+            }
+            if (other.add(soft).signum() > 0) {
+                out.add("other documents");
+            }
+            return out.isEmpty() ? "sales orders" : String.join(" and ", out);
+        }
+    }
+
+    /** K1 (F5): kind of the report-only exception an accepted sale drain over reserved stock raises. */
+    public static final String RESERVATION_OVERDRAWN = "reservation_overdrawn";
+
+    /**
+     * K1 (F5, owner policy 2026-12-01): a paid sale drain (POS online, offline replay, kitchen waste of fired items)
+     * is never refused for stock reserved for sales orders; when it eats into one, an open {@code InventoryException}
+     * of kind {@link #RESERVATION_OVERDRAWN} names the cell, the move and the reserved quantity it took, for the
+     * Posting Monitor. K-review (R2): reservations of repair parts and processing jobs count too. K-review 2 (K-1): a
+     * back-office move over unchecked reservations (production orders, POS bills) is flagged too; the payload names the
+     * reservations it ate into ({@code reservationIds}, K-2). Report-only: it does not hold a period close. Same
+     * transaction as the issue.
+     */
+    private void flagReservationOverdrawn(String org, StockMove dto, String locationId, String productName,
+            String moveType, String ledgerCode, Overdrawn o) {
+        String location = locationName(jdbc, org, locationId);
+        // K-review 2 (K-1): a back-office move over reservations never checked against stock is accepted and flagged.
+        String verb = dto.flagReservationsOnly ? "Wrote off " : isSaleDrain(dto) || dto.acceptShortfall ? "Sold "
+                : "Issued ";
+        boolean salesOnly = o.held().total().compareTo(o.held().sales()) == 0;
+        jdbc.sql("INSERT INTO \"InventoryException\" (id, \"organizationId\", \"locationId\", \"productId\","
+                        + " description, quantity, kind, reason, payload, status, \"createdAt\")"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', " + NOW + ")")
+                .params(UUID.randomUUID().toString(), org, locationId, dto.productId, productName, o.quantity(),
+                        RESERVATION_OVERDRAWN, verb + JsNumbers.dec(o.quantity()) + " of " + productName + " in "
+                                + location + " that was reserved for " + o.held().purposes() + " (" + ledgerCode
+                                + "); " + JsNumbers.dec(o.reserved()) + " reserved, " + JsNumbers.dec(o.onHand())
+                                + " on hand. Restock or re-plan those " + (salesOnly ? "orders." : "reservations."),
+                        com.inventoryerp.shared.web.EntityJson.toJson(Obj.of("ledgerCode", ledgerCode, "moveType",
+                                moveType, "sourceType", dto.sourceType, "sourceId", dto.sourceId, "reference",
+                                dto.reference, "variantId", dto.variantId, "reserved", o.reserved(), "onHand",
+                                o.onHand(), "free", o.free(), "salesReserved", o.held().sales(), "repairReserved",
+                                o.held().repair(), "processingReserved", o.held().processing(), "otherReserved",
+                                o.held().other().add(o.held().soft()), "manualReserved", o.held().other(),
+                                "uncheckedReserved", o.held().soft(), "reservationIds", o.reservationIds())))
+                .update();
     }
 
     /**
      * IPR E-1a / F5, the one implementation (engine issues and transfers, and
      * {@link StockReservationService#assertNotReservedForSalesOrders}): refuse taking {@code qty} base units from a cell
-     * holding {@code onHand} when it would eat into active {@code sales_order_line} reservations other than those of
-     * {@code holderIds}. The caller holds the cell lock (L4/L5). {@code productName} null = read on refusal.
+     * holding {@code onHand} when it would eat into active reservations other than those of {@code holderIds}. K-review
+     * (R1): every checked type counts against the free quantity (see {@link #requireFree}); K-review 2 (K-1): unchecked
+     * reservations (production orders, POS bills) never refuse here, and this pre-check raises no flag. The caller holds
+     * the cell lock (L4/L5). {@code productName} null = read on refusal.
      */
     static void requireFreeOfSalesReservations(JdbcClient jdbc, String org, String productId, String productName,
             String variantKey, String locationId, BigDecimal qty, BigDecimal onHand, List<String> holderIds) {
+        requireFree(jdbc, org, productId, productName, locationId, qty, onHand,
+                held(jdbc, org, productId, variantKey, locationId, holderIds), true);
+    }
+
+    /**
+     * K-review (R1): one measure for every checked reservation at the cell (sales orders, processing jobs, repair parts,
+     * manual), the caller's own excepted. K-review 2 (K-1): unchecked reservations (production orders, POS bills) are
+     * no layer here and never produce a refusal; the caller flags a move that eats into them. The layers, in order; the
+     * first the move does not fit beside names the refusal: processing jobs, then repair parts (their K4 / ADR-S060
+     * messages, verbatim), then manual reservations ({@code ... reserved for other documents ...}), then sales orders
+     * (the IPR F5 message, verbatim; its "free" is on hand less every checked reservation, its reserved quantity the
+     * sales orders'). Without {@code guardOthers} (POS) only sales-order reservations refuse.
+     */
+    private static void requireFree(JdbcClient jdbc, String org, String productId, String productName,
+            String locationId, BigDecimal qty, BigDecimal onHand, Held h, boolean guardOthers) {
+        if (h.hard().signum() <= 0) {
+            return;
+        }
+        String name = productName != null ? productName : jdbc.sql("SELECT name FROM \"Product\" WHERE id = ? AND"
+                + " \"organizationId\" = ?").params(productId, org).query(String.class).optional().orElse(productId);
+        BigDecimal others = BigDecimal.ZERO;
+        if (guardOthers) {
+            requireFreeOfHeld(name, onHand, qty, h);
+            BigDecimal before = h.processing().add(h.repair());
+            if (h.other().signum() > 0 && qty.compareTo(onHand.subtract(before).subtract(h.other())) > 0) {
+                throw ApiException.badRequest("Insufficient unreserved stock for " + name + ": on hand "
+                        + JsNumbers.dec(onHand) + ", reserved for other documents " + JsNumbers.dec(h.other())
+                        + ", requested " + JsNumbers.dec(qty) + ".");
+            }
+            others = before.add(h.other());
+        }
+        BigDecimal reserved = h.sales();
+        if (reserved.signum() <= 0) {
+            return;
+        }
+        BigDecimal free = onHand.subtract(reserved).subtract(others).max(BigDecimal.ZERO);
+        if (qty.compareTo(free) > 0) {
+            throw ApiException.badRequest("Only " + JsNumbers.dec(free) + " of " + name + " is free in "
+                    + locationName(jdbc, org, locationId) + "; " + JsNumbers.dec(reserved) + " is reserved for sales"
+                    + " orders. Release or deliver those reservations first.");
+        }
+    }
+
+    private static String locationName(JdbcClient jdbc, String org, String locationId) {
+        return jdbc.sql("SELECT name FROM \"InventoryLocation\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(locationId, org).query(String.class).optional().orElse(locationId);
+    }
+
+    /**
+     * Active reservations at the cell by type (sales orders, processing jobs, repair parts, manual, and every other
+     * source type as unchecked), other than those of {@code holderIds}, with their ids. The caller holds the cell lock
+     * (L4 advisory, L5 {@code StockItem}), the lock a reservation also takes first, so the measure stays true until
+     * commit.
+     */
+    static Held held(JdbcClient jdbc, String org, String productId, String variantKey, String locationId,
+            List<String> holderIds) {
         List<Object> params = new ArrayList<>(List.of(org, productId, variantKey, locationId));
         String holders = "";
         if (holderIds != null && !holderIds.isEmpty()) {
             holders = " AND \"sourceId\" <> ALL(?::text[])";
             params.add(holderIds.toArray(String[]::new));
         }
-        BigDecimal reserved = jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockReservation\" WHERE"
-                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantKey\" = ? AND \"locationId\" = ? AND"
-                        + " status = 'active' AND \"sourceType\" = '" + SALES_ORDER_RESERVATION + "'" + holders)
-                .params(params).query(BigDecimal.class).single();
-        if (reserved.signum() <= 0) {
-            return;
-        }
-        BigDecimal free = onHand.subtract(reserved).max(BigDecimal.ZERO);
-        if (qty.compareTo(free) > 0) {
-            String name = productName != null ? productName : jdbc.sql("SELECT name FROM \"Product\" WHERE id = ?")
-                    .param(productId).query(String.class).optional().orElse(productId);
-            String location = jdbc.sql("SELECT name FROM \"InventoryLocation\" WHERE id = ?").param(locationId)
-                    .query(String.class).optional().orElse(locationId);
-            throw ApiException.badRequest("Only " + JsNumbers.dec(free) + " of " + name + " is free in " + location
-                    + "; " + JsNumbers.dec(reserved) + " is reserved for sales orders. Release or deliver those"
-                    + " reservations first.");
-        }
+        String hard = "'" + String.join("', '", HARD_RESERVATION_TYPES) + "'";
+        Map<String, Object> r = jdbc.sql("SELECT COALESCE(SUM(quantity) FILTER (WHERE \"sourceType\" = '"
+                        + SALES_ORDER_RESERVATION + "'), 0) AS sales, COALESCE(SUM(quantity) FILTER (WHERE"
+                        + " \"sourceType\" = 'processing_job_input'), 0) AS processing, COALESCE(SUM(quantity) FILTER"
+                        + " (WHERE \"sourceType\" = '" + StockReservationService.REPAIR_PART + "'), 0) AS repair,"
+                        + " COALESCE(SUM(quantity) FILTER (WHERE \"sourceType\" = '"
+                        + StockReservationService.MANUAL_SOURCE + "'), 0) AS other, COALESCE(SUM(quantity) FILTER"
+                        + " (WHERE \"sourceType\" NOT IN (" + hard + ")), 0) AS soft,"
+                        + " string_agg(id, ',') FILTER (WHERE \"sourceType\" = '" + SALES_ORDER_RESERVATION
+                        + "') AS \"salesIds\", string_agg(id, ',') FILTER (WHERE \"sourceType\" IN (" + hard
+                        + ") AND \"sourceType\" <> '" + SALES_ORDER_RESERVATION + "') AS \"hardIds\","
+                        + " string_agg(id, ',') FILTER (WHERE \"sourceType\" NOT IN (" + hard + ")) AS \"softIds\""
+                        + " FROM \"StockReservation\" WHERE \"organizationId\" = ? AND \"productId\" = ? AND"
+                        + " \"variantKey\" = ? AND \"locationId\" = ? AND status = 'active'" + holders)
+                .params(params).query().singleRow();
+        return new Held(dec(r, "sales"), dec(r, "processing"), dec(r, "repair"), dec(r, "other"), dec(r, "soft"),
+                ids(r.get("salesIds")), ids(r.get("hardIds")), ids(r.get("softIds")));
     }
+
+    private static List<String> ids(Object csv) {
+        return csv == null ? List.of() : List.of(csv.toString().split(","));
+    }
+
+    /**
+     * K-review 2 (K-1): the reservation source types measured against free stock when they are made (sales ATP,
+     * processing-job inputs, repair parts, manual reservations): only these refuse another document's move. Every other
+     * type (production orders, POS bills) is accepted over and flagged.
+     */
+    public static final List<String> HARD_RESERVATION_TYPES = List.of("sales_order_line", "processing_job_input",
+            "repair_part", "manual");
 
     /** Source type of sales-order line reservations (the sales module's ATP service). */
     static final String SALES_ORDER_RESERVATION = "sales_order_line";

@@ -167,6 +167,20 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                 r.pricelistName(), breakdown(r));
     }
 
+    /** R-series: a retail till line, promotions included (the named tier still sees the query's unit and site). */
+    @Override
+    @Transactional(readOnly = true)
+    public Quote quoteWithPromotions(PriceQuery q) {
+        PROMOTIONS.set(Boolean.TRUE);
+        try {
+            return quote(q);
+        } finally {
+            PROMOTIONS.remove();
+        }
+    }
+
+    private static final ThreadLocal<Boolean> PROMOTIONS = new ThreadLocal<>();
+
     /** {@code POST /sales/pricing/resolve}: price {@code lines [{productId, quantity, uomId}]}, with the breakdown. */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
@@ -260,7 +274,8 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                 case "agreement" -> agreement(line, taxId, incl, name, floor);
                 case "site_pricelist" -> blank(c.siteId()) ? null : siteList(line, c.siteId(), taxId, incl, name, floor);
                 // Sales documents only: POS, invoice and delivery quotes come through quote() and keep their prices.
-                case "promotion" -> named != null ? null : promotion(line, taxId, incl, name, floor);
+                case "promotion" -> named != null && !Boolean.TRUE.equals(PROMOTIONS.get()) ? null
+                        : promotion(line, taxId, incl, name, floor);
                 case "customer_rule" -> c.partnerId() == null ? null
                         : pricelist(line, bestItem(line, null, true), taxId, incl, name, floor);
                 case "crm_rule" -> crm(line, taxId, incl, name, floor);
@@ -321,7 +336,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     private Priced promotion(Line l, String taxId, boolean incl, String name, Floor floor) {
         Context c = l.c();
         Map<String, Object> p = db.row("""
-                SELECT s.id, s.name, s.kind, s.value FROM "SalesPromotion" s
+                SELECT s.id, s.name, s.kind, s.value, s."buyQuantity", s."freeQuantity" FROM "SalesPromotion" s
                  WHERE s."organizationId" = ? AND s."isActive" AND s."startDate" <= ? AND s."endDate" >= ? AND s."minQuantity" <= ?
                    AND (s."productId" = ? OR s."productCategoryId" = ? OR (s."productId" IS NULL AND s."productCategoryId" IS NULL))
                    AND (s."variantId" IS NULL OR s."variantId" = ?)
@@ -338,6 +353,21 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         switch (str(p.get("kind"))) {
             case "percent" -> disc = v;
             case "fixed_price" -> unit = v.multiply(l.factor()).setScale(6, RoundingMode.HALF_UP);
+            case "buy_x_get_y" -> {
+                // R-series: buy X get Y of the same item, as a line discount (free units / quantity), so tax, refunds
+                // and receipts treat it like any other discount. "Buy 2 get 1": 3 → 1 free, 7 → 2 free.
+                BigDecimal buy = dec(p.get("buyQuantity"));
+                BigDecimal free = dec(p.get("freeQuantity"));
+                BigDecimal qty = c.quantity();
+                if (buy.signum() <= 0 || free.signum() <= 0 || qty == null || qty.signum() <= 0) {
+                    return null;
+                }
+                BigDecimal sets = qty.divide(buy.add(free), 0, RoundingMode.DOWN);
+                if (sets.signum() == 0) {
+                    return null;
+                }
+                disc = sets.multiply(free).multiply(BigDecimal.valueOf(100)).divide(qty, 6, RoundingMode.HALF_UP);
+            }
             default -> unit = l.list().subtract(v.multiply(l.factor())).max(BigDecimal.ZERO).setScale(6, RoundingMode.HALF_UP);
         }
         return new Priced(new Result(c.productId(), c.quantity(), l.list(), unit, disc, "promotion", null, str(p.get("name")),

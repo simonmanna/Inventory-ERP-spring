@@ -933,7 +933,8 @@ public class SupplierClaimService {
                                 factor)
                         .moveType("return_to_supplier").skipGl().requireAvailable(true)
                         .source("supplier_claim", claimId).sourceLine(lineId)
-                        .reference(reference + " · GRN " + l.get("receiptNumber"));
+                        .reference(reference + " · GRN " + l.get("receiptNumber"))
+                        .honourReservations(null); // K1 (F5): a return to the supplier leaves reserved stock
                 if (l.get("batchNumber") != null) {
                     move.batch((String) l.get("batchNumber")).strategy("MANUAL");
                 }

@@ -93,6 +93,11 @@ import kotlin.math.ceil
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
+    // A keyboard-wedge scanner adds to the cart even when the search field has no focus.
+    DisposableEffect(vm) {
+        val unregister = com.poscafe.pos.scan.HidScanner.register { code -> vm.onScanned(code) }
+        onDispose { unregister() }
+    }
     val categories by vm.categories.collectAsStateWithLifecycle()
     val menuItems by vm.items.collectAsStateWithLifecycle()
     val selectedCat by vm.selectedCategory.collectAsStateWithLifecycle()

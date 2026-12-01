@@ -13,6 +13,8 @@ import com.inventoryerp.shared.validation.OneOf;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
@@ -45,7 +47,45 @@ public class PosController {
             // ADR-S098: per-organisation capability overrides ({} = mode defaults).
             Map<String, Object> capabilities,
             // ADR-S099: restaurant service charge (partial patches merge into the stored setting).
-            @Valid ServiceChargeSettings serviceCharge) {}
+            @Valid ServiceChargeSettings serviceCharge,
+            // R-series: retail till settings (partial patches merge into the stored setting).
+            @Valid RetailSettingsRequest retail) {}
+
+    /** R-series {@code retail} setting (docs/spec/pos-retail.md); every field optional. */
+    public record RetailSettingsRequest(
+            @Valid CashRoundingSettings cashRounding,
+            @OneOf({"off", "prompt", "required"}) String serialCapture,
+            @OneOf({"auto", "prompt"}) String lotCapture,
+            @OneOf({"allow", "warn", "block"}) String expiredStock,
+            @Valid ScaleBarcodeSettings scaleBarcode,
+            @Min(value = 1, message = "retail.returnWindowDays must not be less than 1")
+            @Max(value = 3650, message = "retail.returnWindowDays must not be greater than 3650") Integer returnWindowDays,
+            Boolean refundToStoreCredit,
+            Boolean noSaleRequiresApproval,
+            Boolean autoPrintReceipt,
+            Boolean taxExemptCustomers,
+            @OneOf({"off", "store_credit", "any"}) String noReceiptReturns) {}
+
+    /** {@code retail.cashRounding}: increment 0 = off. */
+    public record CashRoundingSettings(
+            @DecimalMin(value = "0", message = "retail.cashRounding.increment must not be less than 0")
+            @DecimalMax(value = "100000", message = "retail.cashRounding.increment must not be greater than 100000")
+            BigDecimal increment,
+            @OneOf({"nearest", "down", "up"}) String mode,
+            @OneOf({"cash", "all"}) String appliesTo) {}
+
+    /** {@code retail.scaleBarcode}: in-store EAN-13 scale labels. */
+    public record ScaleBarcodeSettings(
+            Boolean enabled,
+            List<@jakarta.validation.constraints.Pattern(regexp = "\\d{1,3}",
+                    message = "retail.scaleBarcode.prefixes must be 1-3 digits") String> prefixes,
+            @Min(value = 1, message = "retail.scaleBarcode.itemDigits must not be less than 1")
+            @Max(value = 8, message = "retail.scaleBarcode.itemDigits must not be greater than 8") Integer itemDigits,
+            @Min(value = 1, message = "retail.scaleBarcode.valueDigits must not be less than 1")
+            @Max(value = 8, message = "retail.scaleBarcode.valueDigits must not be greater than 8") Integer valueDigits,
+            @OneOf({"weight", "price"}) String valueType,
+            @Min(value = 0, message = "retail.scaleBarcode.valueDecimals must not be less than 0")
+            @Max(value = 4, message = "retail.scaleBarcode.valueDecimals must not be greater than 4") Integer valueDecimals) {}
 
     /** ADR-S099 {@code serviceCharge} setting; every field optional. {@code taxId} "" = the default sales tax. */
     public record ServiceChargeSettings(

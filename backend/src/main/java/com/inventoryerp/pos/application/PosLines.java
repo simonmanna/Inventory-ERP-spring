@@ -38,7 +38,27 @@ public final class PosLines {
             double unitPrice, String taxId, double discountPercent, String discountType, Double discountAmount,
             String discountReason, String note, Boolean taxInclusive, List<Mod> modifiers, String variantId,
             String variantName, List<String> accompanimentNames, List<String> accompanimentOptionIds, Double course,
-            boolean combo, boolean resolvedMods) {
+            boolean combo, boolean resolvedMods, Extras extras) {
+
+        public Resolved(String productId, String menuItemId, String comboId, String description, double quantity,
+                double unitPrice, String taxId, double discountPercent, String discountType, Double discountAmount,
+                String discountReason, String note, Boolean taxInclusive, List<Mod> modifiers, String variantId,
+                String variantName, List<String> accompanimentNames, List<String> accompanimentOptionIds, Double course,
+                boolean combo, boolean resolvedMods) {
+            this(productId, menuItemId, comboId, description, quantity, unitPrice, taxId, discountPercent, discountType,
+                    discountAmount, discountReason, note, taxInclusive, modifiers, variantId, variantName,
+                    accompanimentNames, accompanimentOptionIds, course, combo, resolvedMods, Extras.NONE);
+        }
+
+        public Resolved {
+            extras = extras == null ? Extras.NONE : extras;
+        }
+
+        public Resolved withExtras(Extras e) {
+            return new Resolved(productId, menuItemId, comboId, description, quantity, unitPrice, taxId, discountPercent,
+                    discountType, discountAmount, discountReason, note, taxInclusive, modifiers, variantId, variantName,
+                    accompanimentNames, accompanimentOptionIds, course, combo, resolvedMods, e);
+        }
 
         /** JSON as Nest serializes the object ({@code undefined} keys dropped). */
         public Map<String, Object> toMap() {
@@ -90,6 +110,9 @@ public final class PosLines {
             m.put("discountType", discountType);
             m.put("discountAmount", discountAmount);
             m.put("discountReason", discountReason);
+            if (extras.originalUnitPrice() != null) {
+                m.put("originalUnitPrice", extras.originalUnitPrice()); // R-series: a manual price change
+            }
             return m;
         }
 
@@ -116,7 +139,28 @@ public final class PosLines {
         public Resolved withQuantity(double q) {
             return new Resolved(productId, menuItemId, comboId, description, q, unitPrice, taxId, discountPercent,
                     discountType, discountAmount, discountReason, note, taxInclusive, modifiers, variantId, variantName,
-                    accompanimentNames, accompanimentOptionIds, course, combo, resolvedMods);
+                    accompanimentNames, accompanimentOptionIds, course, combo, resolvedMods, extras);
+        }
+    }
+
+    /**
+     * R-series (V766): what the till captured on a line — serials sold, the lot picked, and a manual price override
+     * ({@code originalUnitPrice} = the price before it, {@code priceOverrideBy} = who approved it).
+     */
+    public record Extras(List<String> serialNumbers, String lotId, Double originalUnitPrice, String priceOverrideReason,
+            String priceOverrideBy) {
+
+        public static final Extras NONE = new Extras(null, null, null, null, null);
+
+        /** The OrderItem columns. */
+        public Map<String, Object> columns() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("serialNumbers", serialNumbers == null || serialNumbers.isEmpty() ? null : serialNumbers);
+            m.put("lotId", lotId);
+            m.put("originalUnitPrice", originalUnitPrice == null ? null : PosSql.decOf(originalUnitPrice));
+            m.put("priceOverrideReason", priceOverrideReason);
+            m.put("priceOverrideBy", priceOverrideBy);
+            return m;
         }
     }
 
@@ -193,7 +237,11 @@ public final class PosLines {
                 (String) it.get("discountReason"), (String) it.get("note"), (Boolean) it.get("taxInclusive"), mods,
                 (String) it.get("variantId"), (String) it.get("variantName"),
                 PosSql.strings(it.get("accompanimentNames")), PosSql.strings(it.get("accompanimentOptionIds")),
-                course == null ? null : PosSql.num(course), false, false);
+                course == null ? null : PosSql.num(course), false, false,
+                new Extras(it.get("serialNumbers") == null ? null : PosSql.strings(it.get("serialNumbers")),
+                        (String) it.get("lotId"), it.get("originalUnitPrice") == null ? null
+                                : PosSql.num(it.get("originalUnitPrice")), (String) it.get("priceOverrideReason"),
+                        (String) it.get("priceOverrideBy")));
     }
 
     static boolean same(Object a, Object b) {

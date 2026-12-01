@@ -9,6 +9,8 @@ import { serviceChargeForm, type ServiceChargeSettings } from '@/features/pos/se
 import { useTaxes } from '@/features/accounting/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { RetailSettingsCard } from './RetailSettingsCard';
+import { retailSettingsError, retailSettingsForm, retailSettingsPatch, type RetailSettingsForm } from '@/features/pos/retail-extras';
 
 
 export function PosSettingsPage() {
@@ -22,6 +24,8 @@ export function PosSettingsPage() {
   /** ADR-S099: restaurant service charge (own bill line, own revenue account, tax per setting). */
   const [serviceCharge, setServiceCharge] = useState<ServiceChargeSettings>(serviceChargeForm(undefined));
   const { data: taxes } = useTaxes({ pageSize: 200 });
+  /** R-series retail settings (docs/spec/pos-retail.md). */
+  const [retail, setRetail] = useState<RetailSettingsForm>(retailSettingsForm(undefined));
   const [nav, setNav] = useState<Required<PosNavVisibility>>({
     showDashboard: true,
     showKitchenDisplay: true,
@@ -34,6 +38,7 @@ export function PosSettingsPage() {
     setShowClosingAmounts(settings?.showClosingAmounts !== false);
     setCapOverrides(((settings as any)?.capabilityOverrides ?? {}) as Partial<PosCapabilities>);
     setServiceCharge(serviceChargeForm((settings as any)?.serviceCharge));
+    setRetail(retailSettingsForm(settings?.retail));
     setNav({
       showDashboard: settings?.showDashboard !== false,
       showKitchenDisplay: settings?.showKitchenDisplay !== false,
@@ -42,10 +47,13 @@ export function PosSettingsPage() {
   }, [settings]);
 
   const handleSave = async () => {
+    const retailError = retailSettingsError(retail);
+    if (retailError) { notify.error(retailError); return; }
     try {
       await update.mutateAsync({ posMode, sharedDrawer, showClosingAmounts, ...nav, capabilities: capOverrides,
         serviceCharge: { enabled: serviceCharge.enabled, percent: serviceCharge.percent, taxable: serviceCharge.taxable,
-          label: serviceCharge.label, appliesTo: serviceCharge.appliesTo, taxId: serviceCharge.taxId ?? '' } } as any);
+          label: serviceCharge.label, appliesTo: serviceCharge.appliesTo, taxId: serviceCharge.taxId ?? '' },
+        retail: retailSettingsPatch(retail) } as any);
       notify.success(tx('POS settings saved'));
     } catch {
       notify.error(tx('Failed to save POS settings'));
@@ -166,6 +174,7 @@ export function PosSettingsPage() {
             ) : null}
           </CardContent>
         </Card>
+        <RetailSettingsCard value={retail} onChange={setRetail} defaultOpen={resolveCapabilities({ posMode, capabilities: capOverrides }).priceOverride} />
         <Card>
           <CardHeader>
             <CardTitle className="text-base">{tx('Register & drawer')}</CardTitle>

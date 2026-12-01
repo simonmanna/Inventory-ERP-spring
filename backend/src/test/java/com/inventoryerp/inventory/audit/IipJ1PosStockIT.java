@@ -495,15 +495,20 @@ class IipJ1PosStockIT extends InventoryAuditSupport {
         String p = product("J1-P25", Map.of("salesPrice", 100, "costPrice", 5));
         receive(p, main, 10, 5, null);
         String orderId = order(p, 1);
-        String invoiceId = settle(orderId, 100);
-        String jobSql = "SELECT * FROM \"StockPostingJob\" WHERE \"organizationId\" = ? AND \"invoiceId\" = ?";
-        Map<String, Object> job = asOrg(() -> jdbc.sql(jobSql).params(org, invoiceId).query().singleRow());
-        asOrgRun(() -> jdbc.sql("DELETE FROM \"StockPostingJob\" WHERE id = ?").param(job.get("id")).update());
+        // K-review 2: the sale is billed under a timing that enqueues no job at settle. Settling under at_invoice and
+        // deleting the job raced the scheduled StockPostingWorker (every 30 s), which could post it first and leave
+        // issue rows (the check then passed: the flake seen in combined runs).
+        orgSetting("inventory.stockPostingTiming", "\"at_fulfillment_complete\"");
+        String invoiceId;
         try {
+            invoiceId = settle(orderId, 100);
+            assertThat(asOrg(() -> jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE \"organizationId\" = ? AND"
+                    + " \"orderId\" = ?").params(org, orderId).query(Long.class).single())).as("no job").isZero();
             JsonNode check = integrityCheck(integrityReport(), "pos_invoice_unposted");
             assertThat(check.get("ok").asBoolean()).as(check.toString()).isFalse();
             assertThat(check.get("rows").toString()).contains(invoiceId);
         } finally {
+            orgSetting("inventory.stockPostingTiming", "\"at_invoice\"");
             asOrgRun(() -> billing.ensureSaleStockJob(orderId));
         }
         postJobs();

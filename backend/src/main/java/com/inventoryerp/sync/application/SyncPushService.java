@@ -27,6 +27,7 @@ import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import com.inventoryerp.kernel.web.JsonConfig;
 import com.inventoryerp.pos.application.KitchenWaste;
 import com.inventoryerp.pos.application.PosCashDrawerService;
+import com.inventoryerp.pos.application.PosLineVoidService;
 import com.inventoryerp.pos.application.PosDb;
 import com.inventoryerp.pos.application.PosInvoiceService;
 import com.inventoryerp.pos.application.PosOverridesService;
@@ -127,6 +128,13 @@ public class SyncPushService {
     private final PosOverridesService overrides;
     private final KitchenWaste kitchenWaste;
     private final PosCashDrawerService cashDrawer;
+    private PosLineVoidService lineVoids;
+
+    /** R-series: {@code pos.line_void} (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setLineVoids(PosLineVoidService lineVoids) {
+        this.lineVoids = lineVoids;
+    }
     private final AuditService audit;
     private final org.springframework.transaction.support.TransactionTemplate tx;
     /** ADR-S083 C1: the one transaction an {@link SyncOpCatalog.Boundary#OP_TRANSACTION} handler runs in. */
@@ -859,7 +867,7 @@ public class SyncPushService {
                 Map<String, Object> opening = cashDrawer.record(new PosCashDrawerService.OpeningInput(
                         str(payload.get("sessionId")), str(payload.get("cashRegisterId")), str(payload.get("reason")),
                         str(payload.get("note")), str(payload.get("referenceType")), str(payload.get("referenceId")),
-                        occurredAt));
+                        occurredAt, str(payload.get("approvedById")), str(payload.get("managerPin"))));
                 m.put("id", opening.get("id"));
             }
             case "sale.checkout" -> {
@@ -1166,6 +1174,19 @@ public class SyncPushService {
             case "quote.create" -> m.putAll(salesOps.quote(stockCtx(device, op), payload));
             case "payment.receive" -> m.putAll(salesOps.payment(stockCtx(device, op), payload));
             case "kitchen.void" -> m.putAll(kitchenVoid(device, op, payload));
+            case "pos.line_void" -> {
+                // R-series: lines a cashier removed from a cart before billing it (an offline retail till).
+                List<PosLineVoidService.Line> lines = new java.util.ArrayList<>();
+                for (Object o : payload.get("lines") instanceof List<?> l ? l : List.of()) {
+                    Map<String, Object> l = obj(o);
+                    lines.add(new PosLineVoidService.Line(str(l.get("productId")), str(l.get("variantId")),
+                            str(l.get("menuItemId")), str(l.get("description")), decimal(l.get("quantity")),
+                            decimal(l.get("unitPrice"))));
+                }
+                m.putAll(lineVoids.record(new PosLineVoidService.Input(str(payload.get("orderId")),
+                        str(payload.get("cashSessionId")), str(payload.get("reason")), lines,
+                        str(payload.get("approvedById")), occurredAt)));
+            }
             case "expense.create" -> {
                 Map<String, Object> e = expenses.create(new ExpensesService.CreateInput(str(payload.get("title")),
                         str(payload.get("description")), decimal(payload.get("amount")), str(payload.get("categoryId")),

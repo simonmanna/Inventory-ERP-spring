@@ -836,6 +836,7 @@ The authorization matrix covers all 158 procurement routes (`ProcurementIT`). Ro
 - [x] PATCH /api/v1/pos/kitchen-stations/:id — KitchenStationController.update
 - [x] PATCH /api/v1/pos/kitchen-stations/reorder — KitchenStationController.reorder
 - [x] POST /api/v1/pos/kitchen-stations/seed-defaults — KitchenStationController.seedDefaults
+- [x] POST /api/v1/pos/line-voids — PosSalesController.recordLineVoids (R-series, new; not in Nest)
 - [x] GET /api/v1/pos/lookup — PosController.lookup
 - [x] GET /api/v1/pos/loyalty/balance/:partnerId — PosLoyaltyController.balance
 - [x] GET /api/v1/pos/loyalty/credit/:partnerId — PosLoyaltyController.credit
@@ -2211,3 +2212,30 @@ Not verified yet: the tours driven by hand in a browser.
 - [x] INV-9, INV-10, INV-11 (number at post, gap-free, V681), INV-12 (per-currency dunning, V679), INV-13, INV-14, INV-17
 - [x] DEL-8 reservations at issue, DEL-9 delivery losses + quarantine (V680), DEL-10, DEL-11, DEL-12
 - [x] X-6 org predicate sweep, X-7 list performance (V682), R5 concurrency ITs. Tests: `SalesReadinessR6IT`.
+
+
+## POS retail readiness R-series (2026-12-01)
+
+Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-retail.md`; runbook
+`docs/runbooks/pos-retail-pilot.md`. V766–V768. Deviations approved by the owner 2026-12-01. Not merged, not deployed.
+- [x] P0-1 offline discounts kept + flagged (server) and Android discount reason; P0-2/3/4/5 web scanner, focus,
+  offline mid-sale (`replacesOrderId`), line voids (`POST /pos/line-voids`, sync `pos.line_void`)
+- [x] P0-6 currency rounding + optional cash rounding (`rounding` line, `ROUNDING` account)
+- [x] P0-7 POS invoices on the fiscal outbox, EFRIS adapter (T109/T110/T106; not URA-certified, default `none`)
+- [x] P0-8 serial / lot / expiry capture at the till (`retail.serialCapture`, `lotCapture`, `expiredStock`)
+- [x] P1/P2: lookup hardening, loyalty earn / reversal / redeem, refund drawer ownership, receipt header + per-rate tax,
+  invoice year in org timezone, price override, pricelists, tax-exempt customers, return window, refund to store
+  credit, no-sale approval, scale barcodes
+- [x] POS fiscal recovery: GET /api/v1/pos/invoices/:id/fiscal, POST /api/v1/pos/invoices/:id/fiscal/retry,
+  POST /api/v1/pos/invoices/:id/fiscal/:fiscalId/resolve, GET /api/v1/pos/fiscal/queue — PosFiscalController (new)
+- [x] Gift cards: POST /api/v1/pos/gift-cards, GET /api/v1/pos/gift-cards/:code — PosRetailController (new);
+  `gift_card` tender
+- [x] No-receipt returns: POST /api/v1/pos/returns/no-receipt — PosRetailController (new)
+- [x] Promotions: `buy_x_get_y` kind; promotions + default lists on walk-in POS bills; pricelist discount fix
+- [x] Android: pack-barcode sales-unit quantities, ESC/POS drawer kick, Bluetooth / USB printing, global HID scanner,
+  paged first sync (snapshot routes), Room v16 indexes (device trial pending)
+- [ ] EFRIS URA sandbox certification (needs credentials); mix & match / happy hour; gift card void / reload
+- Tests: `PosRetailIT` (10), `PosRetailExtrasIT` (5), `PosRetailRoundingIT` (3), `EfrisFiscalAdapterTest` (9);
+  regression POS/sync/fiscal ITs, `ModularityTests`, `ArchitectureTests`; web POS vitest (86) incl.
+  `retail-extras.test.ts`; Android JVM unit tests (PackUnits, HidScanBuffer, EscPos, SalePayload, SnapshotPull,
+  RoomMigration16).
