@@ -82,13 +82,13 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | X-7 | Rental serial units | `rental_serial_units` | fixed | `docs/audits/iip-evidence/J4.md` |
 | X-8 | POS order stock paths | `pos_orders` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
 | X-9 | Manufacturing simple orders | `manufacturing_orders` | open | |
-| X-10 | POS kitchen voids | `pos_kitchen_voids` | open | |
+| X-10 | POS kitchen voids | `pos_kitchen_voids` | fixed | `docs/audits/iip-evidence/J1.md` |
 | X-11 | Repair parts | `repair` | open | |
 | F4 | Sales returns of variant products | `sales_returns` + `variants` | fixed | `docs/audits/iip-evidence/J2.md` |
 | F5 | Sales-order reservations | `sales_order_reservations` | open | |
 | F6 | Vendor bills with automatic receipt | `vendor_bill_auto_receive` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
 | F7 | Debit notes across warehouses | `debit_notes` + `multi_warehouse` | fixed | `docs/audits/iip-evidence/J4.md` |
-| F8 | Serial products received through procurement | `serial_products` + `procurement_receipts` | open | |
+| F8 | Serial products received through procurement | `serial_products` + `procurement_receipts` | fixed | `docs/audits/iip-evidence/J6.md` |
 | F9 | Branches with two or more warehouses | `multi_warehouse_branches` | fixed | `docs/audits/iip-evidence/J4.md` |
 | F10 | Branch-restricted users and sales returns | `branch_restricted_users` + `sales_returns` | fixed | `docs/audits/iip-evidence/J2.md` |
 | F11 | Vendor bills | `vendor_bills` | fixed | `docs/audits/ipr-evidence/12-residuals.md` |
@@ -107,7 +107,7 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | GL-9 | Revaluations | `revaluations` | fixed | `docs/audits/iip-evidence/J4.md` |
 | S-6 | Any inventory use | `inventory_in_use` | fixed | `docs/audits/ipr-evidence/4-golive-p2.md` |
 | S-8 | CSV exports | `csv_exports` | fixed | `docs/audits/ipr-evidence/3-security-controls.md` |
-| S-9 | Large catalogue | `large_catalogue` | open | |
+| S-9 | Large catalogue | `large_catalogue` | fixed | `docs/audits/iip-evidence/J5.md` |
 | S-10 | Large catalogue | `large_catalogue` | open | |
 
 S13 applies to every organisation that keeps stock, so `integrity_feature_risk` is raised for every such organisation

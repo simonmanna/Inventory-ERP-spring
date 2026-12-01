@@ -90,6 +90,12 @@ public class InventoryFeatureUsageService {
     /** Evidence of IIP J4 (valuation, reversals, cross-module lock order). */
     static final String EVIDENCE_IIP_J4 = "docs/audits/iip-evidence/J4.md";
 
+    /** Evidence of IIP J5 (web and ops: paging, stats aggregate, ledger indexes). */
+    static final String EVIDENCE_IIP_J5 = "docs/audits/iip-evidence/J5.md";
+
+    /** Evidence of IIP J6 (enhancements, incl. E7 serial capture on PO / GRN receipt). */
+    static final String EVIDENCE_IIP_J6 = "docs/audits/iip-evidence/J6.md";
+
     private record Def(String key, String label, String sql) {}
 
     /** Ledger rows of the organisation with one of the given reference types (index on org, referenceType). */
@@ -203,14 +209,14 @@ public class InventoryFeatureUsageService {
             p2("X-7", "Rental serial units", List.of("rental_serial_units")).fixed(EVIDENCE_IIP_J4),
             p2("X-8", "POS order stock paths", List.of("pos_orders")).fixed(EVIDENCE_W3),
             p2("X-9", "Manufacturing simple orders", List.of("manufacturing_orders")),
-            p2("X-10", "POS kitchen voids", List.of("pos_kitchen_voids")),
+            p2("X-10", "POS kitchen voids", List.of("pos_kitchen_voids")).fixed(EVIDENCE_IIP_J1),
             p2("X-11", "Repair parts", List.of("repair")),
             p2("F4", "Sales returns of variant products", List.of("sales_returns", "variants")).fixed(EVIDENCE_IIP_J2),
             p2("F5", "Sales-order reservations", List.of("sales_order_reservations")),
             p2("F6", "Vendor bills with automatic receipt", List.of("vendor_bill_auto_receive")).fixed(EVIDENCE_W3),
             p2("F7", "Debit notes across warehouses", List.of("debit_notes", "multi_warehouse")).fixed(EVIDENCE_IIP_J4),
             p2("F8", "Serial products received through procurement", List.of("serial_products",
-                    "procurement_receipts")),
+                    "procurement_receipts")).fixed(EVIDENCE_IIP_J6),
             p2("F9", "Branches with two or more warehouses", List.of("multi_warehouse_branches")).fixed(EVIDENCE_IIP_J4),
             p2("F10", "Branch-restricted users and sales returns", List.of("branch_restricted_users",
                     "sales_returns")).fixed(EVIDENCE_IIP_J2),
@@ -232,7 +238,7 @@ public class InventoryFeatureUsageService {
             p2("GL-9", "Revaluations", List.of("revaluations")).fixed(EVIDENCE_IIP_J4),
             p2("S-6", "Any inventory use", List.of("inventory_in_use")).fixed(EVIDENCE_PHASE4),
             p2("S-8", "CSV exports", List.of("csv_exports")).fixed(EVIDENCE_PHASE3),
-            p2("S-9", "Large catalogue (more than 10,000 products)", List.of("large_catalogue")),
+            p2("S-9", "Large catalogue (more than 10,000 products)", List.of("large_catalogue")).fixed(EVIDENCE_IIP_J5),
             p2("S-10", "Large catalogue (more than 10,000 products)", List.of("large_catalogue")));
 
     @SafeVarargs
