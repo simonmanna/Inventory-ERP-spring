@@ -96,6 +96,9 @@ public class InventoryFeatureUsageService {
     /** Evidence of IIP J6 (enhancements, incl. E7 serial capture on PO / GRN receipt). */
     static final String EVIDENCE_IIP_J6 = "docs/audits/iip-evidence/J6.md";
 
+    /** Evidence of K3 (X-9: partial output for multi-stage, QC and STANDARD orders). */
+    static final String EVIDENCE_K3 = "docs/audits/k-evidence/K3.md";
+
     private record Def(String key, String label, String sql) {}
 
     /** Ledger rows of the organisation with one of the given reference types (index on org, referenceType). */
@@ -208,7 +211,7 @@ public class InventoryFeatureUsageService {
                     List.of("pos_refunds")).fixed(EVIDENCE_IIP_J1),
             p2("X-7", "Rental serial units", List.of("rental_serial_units")).fixed(EVIDENCE_IIP_J4),
             p2("X-8", "POS order stock paths", List.of("pos_orders")).fixed(EVIDENCE_W3),
-            p2("X-9", "Manufacturing simple orders", List.of("manufacturing_orders")),
+            p2("X-9", "Manufacturing simple orders", List.of("manufacturing_orders")).fixed(EVIDENCE_K3),
             p2("X-10", "POS kitchen voids", List.of("pos_kitchen_voids")).fixed(EVIDENCE_IIP_J1),
             p2("X-11", "Repair parts", List.of("repair")),
             p2("F4", "Sales returns of variant products", List.of("sales_returns", "variants")).fixed(EVIDENCE_IIP_J2),

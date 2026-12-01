@@ -164,6 +164,18 @@ IPR Phase 2, stream C (branch `fix/ipr-2`, **pending owner sign-off**; evidence
   partials exist; `producedQty` includes the partials. Cancel is refused when partials exist ("Order <code> has
   partial outputs in stock and cannot be cancelled; complete it, then reverse it if it must be undone."); the
   reversal takes every partial receipt back.
+  **K3 (2026-12-01) lifts three of those limits** (evidence `docs/audits/k-evidence/K3.md`): (1) a **multi-stage** order's
+  partial output is a non-completing output posting of its final stage (`StageExecutionService.output`, same
+  proportional WIP relief, gated final stage → QC lot in quarantine, governed product → stage variance); the
+  partial-output guards (in progress, back-date limit, below the final stage's planned output) apply first, and the
+  final stage's completing output records the rest. (2) A **QC-required** order's partial goes to the QC quarantine
+  location, as Complete's output does; the order stays in progress, Complete moves it to `qc_hold`, and the order's
+  one QC decision (`POST …/qc`) releases every unit (partials included); the reversal takes the partials back from
+  where the finished goods are. (3) A **standard-governed** output (`governingStandard`, as Complete) is received at
+  its standard and credits WIP with that standard value only; the difference to actual stays in WIP and Complete's
+  single production variance entry settles the whole order on the same accounts, so partials + complete equal one
+  complete (stock, value and GL). Complete no longer refuses a standard order whose partials took more than its
+  actual cost out of WIP (a favourable variance). Abnormal rework orders still record their output with Complete.
 - **WIP-3: late cost of cancelled and reversed orders.** The cost adjustment run also takes the open WIP shares of
   orders in status `cancelled`, and sends them to the materials the cancel or reversal received back (on hand →
   adjunct, sold → cost of sales; none → cost of sales). They stayed in WIP for ever before. The returned materials

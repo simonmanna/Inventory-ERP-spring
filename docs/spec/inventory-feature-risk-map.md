@@ -81,7 +81,7 @@ above zero, except `multi_warehouse` (2 or more) and `large_catalogue` (more tha
 | X-6 | Online POS refund with restock while the sale's stock job is pending or abandoned | `pos_refunds` | fixed | `docs/audits/iip-evidence/J1.md` |
 | X-7 | Rental serial units | `rental_serial_units` | fixed | `docs/audits/iip-evidence/J4.md` |
 | X-8 | POS order stock paths | `pos_orders` | fixed | `docs/audits/ipr-evidence/w3-engine-closeout.md` |
-| X-9 | Manufacturing simple orders | `manufacturing_orders` | open | |
+| X-9 | Manufacturing simple orders | `manufacturing_orders` | fixed | `docs/audits/k-evidence/K3.md` |
 | X-10 | POS kitchen voids | `pos_kitchen_voids` | fixed | `docs/audits/iip-evidence/J1.md` |
 | X-11 | Repair parts | `repair` | open | |
 | F4 | Sales returns of variant products | `sales_returns` + `variants` | fixed | `docs/audits/iip-evidence/J2.md` |
