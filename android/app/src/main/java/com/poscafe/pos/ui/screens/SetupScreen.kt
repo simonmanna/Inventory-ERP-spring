@@ -259,8 +259,14 @@ fun SetupScreen(onDone: (signedIn: Boolean) -> Unit, vm: SetupViewModel = hiltVi
                     "This terminal was revoked in the back office and has been signed out. " +
                         "Any unsynced sales are kept and will upload once a manager re-enrolls it."
                 vm.config.keystoreReset ->
-                    "This device's secure key store was reset, so local data could not be recovered. " +
-                        "Set the terminal up again."
+                    if (vm.config.quarantinedDb != null) {
+                        "This device's secure key store was reset, so local data could not be opened. It was kept " +
+                            "on the device (${vm.config.quarantinedDb}) — tell your support contact before wiping " +
+                            "the device if sales were not synced. Set the terminal up again."
+                    } else {
+                        "This device's secure key store was reset, so local data could not be recovered. " +
+                            "Set the terminal up again."
+                    }
                 else -> null
             }
             if (notice != null) {

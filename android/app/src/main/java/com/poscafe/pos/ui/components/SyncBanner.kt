@@ -38,7 +38,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.poscafe.pos.sync.SyncSnapshot
 import com.poscafe.pos.sync.SyncStatus
-import com.poscafe.pos.ui.theme.PosColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -85,11 +84,14 @@ fun SyncBanner(onOpenSync: () -> Unit, vm: SyncBannerViewModel = hiltViewModel()
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
             label = "syncBanner",
         ) { k ->
+            // Theme-aware (review M6): the banners used fixed light colours, which glared on the dark theme.
+            val accents = com.poscafe.pos.ui.theme.LocalPosAccents.current
+            val scheme = MaterialTheme.colorScheme
             when (k) {
                 BannerKind.Rejected -> BannerRow(
                     icon = Icons.Outlined.ErrorOutline,
-                    fg = PosColors.Error,
-                    bg = PosColors.ErrorSoft,
+                    fg = scheme.onErrorContainer,
+                    bg = scheme.errorContainer,
                     title = if (s.failed == 1) "1 record rejected by the server" else "${s.failed} records rejected by the server",
                     subtitle = "Kept on this device — review and retry.",
                     action = "Review",
@@ -97,8 +99,8 @@ fun SyncBanner(onOpenSync: () -> Unit, vm: SyncBannerViewModel = hiltViewModel()
                 )
                 BannerKind.Offline -> BannerRow(
                     icon = Icons.Outlined.CloudOff,
-                    fg = Color(0xFF92400E),
-                    bg = PosColors.WarningSoft,
+                    fg = accents.onWarningContainer,
+                    bg = accents.warningContainer,
                     title = "Offline — keep selling",
                     subtitle = if (s.queued > 0) {
                         "${s.queued} waiting · uploads automatically when back online"
@@ -110,8 +112,8 @@ fun SyncBanner(onOpenSync: () -> Unit, vm: SyncBannerViewModel = hiltViewModel()
                 )
                 BannerKind.Unreachable -> BannerRow(
                     icon = Icons.Outlined.CloudOff,
-                    fg = Color(0xFF92400E),
-                    bg = PosColors.WarningSoft,
+                    fg = accents.onWarningContainer,
+                    bg = accents.warningContainer,
                     title = "Can't reach the server — keep selling",
                     subtitle = "${s.queued} waiting · retrying automatically",
                     action = "Details",
@@ -119,8 +121,8 @@ fun SyncBanner(onOpenSync: () -> Unit, vm: SyncBannerViewModel = hiltViewModel()
                 )
                 BannerKind.Syncing -> BannerRow(
                     icon = Icons.Outlined.CloudSync,
-                    fg = Color(0xFF1E40AF),
-                    bg = PosColors.InfoSoft,
+                    fg = scheme.onPrimaryContainer,
+                    bg = scheme.primaryContainer,
                     title = "Syncing ${s.queued}…",
                     subtitle = null,
                     action = null,

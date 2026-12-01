@@ -92,11 +92,12 @@ class SyncRepositoryTest {
     }
 
     @Test
-    fun `401 after a successful sync wipes staff and forgets enrollment but keeps unsynced sales`() = runBlocking {
+    fun `a revocation after a successful sync wipes staff and forgets enrollment but keeps unsynced sales`() = runBlocking {
         seedStaff()
         markSyncedBefore()
         queueOp("sale-1", 1)
         api.status = 401
+        api.errorBody = "{\"code\":\"DEVICE_REVOKED\",\"message\":\"A valid X-Device-Token is required\"}"
 
         try {
             repo().pushAll()
@@ -112,10 +113,11 @@ class SyncRepositoryTest {
     }
 
     @Test
-    fun `401 with nothing left to sync clears the whole database`() = runBlocking {
+    fun `a revocation with nothing left to sync clears the whole database`() = runBlocking {
         seedStaff()
         markSyncedBefore()
         api.status = 401
+        api.errorBody = "{\"code\":\"DEVICE_REVOKED\",\"message\":\"A valid X-Device-Token is required\"}"
 
         try {
             repo().pull()
@@ -125,6 +127,29 @@ class SyncRepositoryTest {
 
         assertNull(db.syncStateDao().get())
         assertTrue(config.revoked.value)
+    }
+
+    @Test
+    fun `a 401 that is not a revocation keeps the till enrolled and selling`() = runBlocking {
+        // Android review A2 (H8): a lost token rotation or a restored server answers 401 without DEVICE_REVOKED.
+        seedStaff()
+        markSyncedBefore()
+        queueOp("sale-1", 1)
+        api.status = 401
+        api.errorBody = "{\"message\":\"A valid X-Device-Token is required\"}"
+
+        try {
+            repo().pushAll()
+            fail("expected HttpException")
+        } catch (e: HttpException) {
+            assertEquals(401, e.code())
+        }
+
+        assertEquals(1, db.staffDao().all().size)
+        assertEquals(1, db.opQueueDao().queuedNow())
+        assertEquals("token", config.deviceToken)
+        assertFalse(config.revoked.value)
+        assertEquals(SyncRepository.PROBLEM_TOKEN_REJECTED, config.syncProblem.value)
     }
 
     @Test

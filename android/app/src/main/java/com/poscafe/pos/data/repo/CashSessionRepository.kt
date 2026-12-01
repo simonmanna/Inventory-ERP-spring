@@ -128,6 +128,17 @@ class CashSessionRepository @Inject constructor(
         notes: String? = null,
     ): LocalCashSessionEntity {
         check(dao.open() == null) { "A session is already open on this device" }
+        // Android review A2 (B3): the till used to treat a shift as closed the moment it queued the close. When the
+        // server then refused that close, a new shift was refused too and every later sale failed. A rejected close
+        // must be resolved first (Sync screen: fix and resend it); a close still waiting to upload is fine — the
+        // server applies the close before this open.
+        opQueue.failedOfType("cash_session.close").firstOrNull()?.let { rejected ->
+            error(
+                "The server did not accept the last shift close" +
+                    (rejected.lastError?.let { ": $it" } ?: "") +
+                    ". Resolve it on the Sync screen (fix and resend the close) before opening a new shift.",
+            )
+        }
         require(openingFloat >= 0) { "The opening float cannot be negative" }
         val ctx = context(cashRegisterId)
         val ledger = ctx.drawer?.balance

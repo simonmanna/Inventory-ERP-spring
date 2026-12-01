@@ -469,7 +469,61 @@ class TerminalViewModel @Inject constructor(
         }
     }
 
-    val totals: CartEngine.CartTotals get() = CartEngine.totals(cart, orderDiscountPercent)
+    // Android review A4 (M3): locking the till or the idle timeout used to drop a half-built counter order (the till
+    // screen is rebuilt after the PIN). Table orders already persist as tabs; the counter cart persists as a draft.
+    private val draftJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val draftSerializer = kotlinx.serialization.builtins.ListSerializer(CartEngine.CartLine.serializer())
+
+    init {
+        viewModelScope.launch {
+            runCatching {
+                val saved = settingsDao.byKey(CART_DRAFT_KEY)?.valueJson
+                if (cart.isEmpty() && selectedTable.value == null && !saved.isNullOrBlank() && saved != "null") {
+                    runCatching { draftJson.decodeFromString(draftSerializer, saved) }.getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { cart = it }
+                }
+                snapshotFlow { cart to selectedTable.value }.collect { (lines, table) ->
+                    if (table != null) return@collect
+                    settingsDao.upsert(
+                        com.poscafe.pos.data.local.entity.SettingEntity(
+                            key = CART_DRAFT_KEY, valueJson = draftJson.encodeToString(draftSerializer, lines),
+                        ),
+                    )
+                }
+            }.onFailure { error = "init(cart-draft): ${it.message ?: it.javaClass.simpleName}" }
+        }
+    }
+
+    // Android review A1 (B2, owner decision D2): the service charge the server ships as `pos.serviceCharge`, priced on
+    // the till exactly like the server so the bill, the tender and the synced sale agree.
+    private var serviceChargePolicy by mutableStateOf<com.poscafe.pos.data.repo.ServiceChargeEngine.Policy?>(null)
+    private var serviceChargeTaxRate by mutableStateOf(0.0)
+
+    init {
+        viewModelScope.launch {
+            settingsDao.byKeyFlow(com.poscafe.pos.data.repo.ServiceChargeEngine.SETTING_KEY).collect { row ->
+                val policy = com.poscafe.pos.data.repo.ServiceChargeEngine.parse(row?.valueJson)
+                serviceChargeTaxRate = policy?.taxId?.let { runCatching { menuDao.tax(it)?.rate }.getOrNull() } ?: 0.0
+                serviceChargePolicy = policy
+            }
+        }
+    }
+
+    /** `dine_in` on a table, else `takeaway` — the order type the sale is sent with. */
+    private val currentOrderType: String
+        get() = if (!isRetailMode.value && selectedTable.value != null) "dine_in" else "takeaway"
+
+    /** The service charge on [lines] (null when none applies), for the bill panel and receipts. */
+    fun serviceChargeOf(lines: List<CartEngine.CartLine> = cart): com.poscafe.pos.data.repo.ServiceChargeEngine.Charge? =
+        com.poscafe.pos.data.repo.ServiceChargeEngine.charge(
+            serviceChargePolicy, currentOrderType, CartEngine.totals(lines, orderDiscountPercent), serviceChargeTaxRate,
+        )
+
+    val totals: CartEngine.CartTotals
+        get() = com.poscafe.pos.data.repo.ServiceChargeEngine.withCharge(
+            CartEngine.totals(cart, orderDiscountPercent), serviceChargeOf(cart),
+        )
     val cashier get() = auth.current
 
     // ---- item configuration (variants / add-ons / accompaniments) ----
@@ -856,6 +910,8 @@ class TerminalViewModel @Inject constructor(
                     partnerId = selectedCustomer?.id,
                     transactionDiscountPercent = orderDiscountPercent,
                     discountReason = orderDiscountReason,
+                    // Android review A1 (H1): every billed line is on a printed kitchen ticket already.
+                    kitchenFired = table != null && billLines.all { it.lineId in firedLineIds },
                 )
                 printSale(sale, billLines, tenders, user.displayName)
                 val remaining = cart.filterNot { it.lineId in lineIds }
@@ -911,11 +967,17 @@ class TerminalViewModel @Inject constructor(
     fun clearError() { error = null }
 
     /** Totals of a split-bill subset, with the whole-order discount the sale will carry. */
-    fun totalsOf(lineIds: Set<String>): CartEngine.CartTotals =
-        CartEngine.totals(cart.filter { it.lineId in lineIds }, orderDiscountPercent)
+    fun totalsOf(lineIds: Set<String>): CartEngine.CartTotals {
+        val lines = cart.filter { it.lineId in lineIds }
+        return com.poscafe.pos.data.repo.ServiceChargeEngine.withCharge(
+            CartEngine.totals(lines, orderDiscountPercent), serviceChargeOf(lines),
+        )
+    }
 
     companion object {
         const val SELECT_TABLE = "Select a table first, or choose Takeaway."
+        /** Local-only settings row holding the counter cart between PIN locks (never sent to the server). */
+        const val CART_DRAFT_KEY = "local.cartDraft"
     }
 
     // ---- cash session ----

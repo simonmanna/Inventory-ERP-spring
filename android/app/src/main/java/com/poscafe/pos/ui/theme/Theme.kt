@@ -20,13 +20,13 @@ val PosShapes = Shapes(
 )
 
 private val LightScheme = lightColorScheme(
-    primary = PosColors.Green,
+    primary = PosColors.Brand,
     onPrimary = Color.White,
-    primaryContainer = PosColors.GreenLight,
-    onPrimaryContainer = PosColors.GreenDark,
+    primaryContainer = PosColors.BrandContainer,
+    onPrimaryContainer = PosColors.OnBrandContainer,
     secondary = PosColors.TextSecondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEDF1F5),
+    secondaryContainer = Color(0xFFE8EEF5),
     onSecondaryContainer = PosColors.TextPrimary,
     tertiary = PosColors.Purple,
     onTertiary = Color.White,
@@ -36,29 +36,29 @@ private val LightScheme = lightColorScheme(
     onBackground = PosColors.TextPrimary,
     surface = PosColors.Card,
     onSurface = PosColors.TextPrimary,
-    surfaceVariant = Color(0xFFF1F4F7),
+    surfaceVariant = Color(0xFFEEF3F8),
     onSurfaceVariant = PosColors.TextSecondary,
-    surfaceContainerHighest = Color(0xFFEDF1F5),
-    surfaceContainerHigh = Color(0xFFF1F4F7),
-    surfaceContainer = Color(0xFFF6F8FA),
-    surfaceContainerLow = Color(0xFFFAFBFC),
+    surfaceContainerHighest = Color(0xFFE8EEF5),
+    surfaceContainerHigh = Color(0xFFEEF3F8),
+    surfaceContainer = Color(0xFFF4F8FC),
+    surfaceContainerLow = Color(0xFFF8FBFE),
     surfaceContainerLowest = Color.White,
     outline = PosColors.Border,
-    outlineVariant = Color(0xFFEDF0F3),
+    outlineVariant = Color(0xFFEDF2F7),
     error = PosColors.Error,
     onError = Color.White,
     errorContainer = PosColors.ErrorSoft,
     onErrorContainer = Color(0xFF991B1B),
     inverseSurface = PosColors.DarkCard,
     inverseOnSurface = Color.White,
-    scrim = Color(0x66111827),
+    scrim = Color(0x660F172A),
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = PosColors.Green,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF064E3B),
-    onPrimaryContainer = Color(0xFFA7F3D0),
+    primary = PosColors.SkyLight,
+    onPrimary = PosColors.Navy,
+    primaryContainer = Color(0xFF0C3A5C),
+    onPrimaryContainer = PosColors.SkyPale,
     secondary = PosColors.DarkTextSecondary,
     onSecondary = PosColors.DarkBackground,
     secondaryContainer = PosColors.DarkCardRaised,
@@ -73,13 +73,13 @@ private val DarkScheme = darkColorScheme(
     onSurface = PosColors.DarkTextPrimary,
     surfaceVariant = PosColors.DarkCardRaised,
     onSurfaceVariant = PosColors.DarkTextSecondary,
-    surfaceContainerHighest = Color(0xFF273245),
+    surfaceContainerHighest = Color(0xFF243350),
     surfaceContainerHigh = PosColors.DarkCardRaised,
-    surfaceContainer = Color(0xFF161F30),
-    surfaceContainerLow = Color(0xFF101827),
+    surfaceContainer = Color(0xFF14203A),
+    surfaceContainerLow = Color(0xFF0F192E),
     surfaceContainerLowest = PosColors.DarkBackground,
     outline = PosColors.DarkBorder,
-    outlineVariant = Color(0xFF1E293B),
+    outlineVariant = Color(0xFF1C2A44),
     error = Color(0xFFF87171),
     onError = Color(0xFF450A0A),
     errorContainer = Color(0xFF7F1D1D),
@@ -92,6 +92,8 @@ private val DarkScheme = darkColorScheme(
 /** Semantic accents that don't map onto the M3 scheme. */
 data class PosAccents(
     val warning: Color,
+    /** Text on [warningContainer] (banners, "Pending sync" pills). */
+    val onWarningContainer: Color,
     val warningContainer: Color,
     val info: Color,
     val infoContainer: Color,
@@ -102,10 +104,11 @@ data class PosAccents(
 val LocalPosAccents = staticCompositionLocalOf {
     PosAccents(
         warning = PosColors.Warning,
+        onWarningContainer = PosColors.WarningText,
         warningContainer = PosColors.WarningSoft,
         info = PosColors.Info,
         infoContainer = PosColors.InfoSoft,
-        success = PosColors.Green,
+        success = PosColors.GreenDark,
         successContainer = PosColors.GreenSoft,
     )
 }
@@ -114,13 +117,13 @@ val LocalPosAccents = staticCompositionLocalOf {
 fun PosTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val accents = if (darkTheme) {
         PosAccents(
-            warning = Color(0xFFFBBF24), warningContainer = Color(0xFF78350F),
-            info = Color(0xFF60A5FA), infoContainer = Color(0xFF1E3A8A),
+            warning = Color(0xFFFBBF24), onWarningContainer = Color(0xFFFDE68A), warningContainer = Color(0xFF4A2A06),
+            info = PosColors.SkyLight, infoContainer = Color(0xFF0C3A5C),
             success = Color(0xFF34D399), successContainer = Color(0xFF064E3B),
         )
     } else {
         PosAccents(
-            warning = PosColors.Warning, warningContainer = PosColors.WarningSoft,
+            warning = PosColors.Warning, onWarningContainer = PosColors.WarningText, warningContainer = PosColors.WarningSoft,
             info = PosColors.Info, infoContainer = PosColors.InfoSoft,
             success = PosColors.GreenDark, successContainer = PosColors.GreenSoft,
         )

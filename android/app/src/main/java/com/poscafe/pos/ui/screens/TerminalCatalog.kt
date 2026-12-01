@@ -424,6 +424,7 @@ internal fun CartPanel(vm: TerminalViewModel, table: PosTableEntity?, onCharge: 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             KVRow("Subtotal", Money.format(totals.subtotal))
             if (totals.discountTotal > 0) KVRow("Discount", "− ${Money.format(totals.discountTotal)}")
+            vm.serviceChargeOf()?.let { KVRow(it.label, Money.format(it.amount)) }
             if (totals.taxTotal > 0) KVRow("Tax", Money.format(totals.taxTotal))
             KVRow("Total", Money.format(totals.total), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
             if (vm.cart.isNotEmpty()) {

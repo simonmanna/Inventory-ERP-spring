@@ -101,6 +101,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.semantics.role
 
 // ---------------------------------------------------------------------------
 // Model — the apps on the home screen, filtered by what the signed-in person may open.
@@ -125,6 +132,14 @@ data class DashboardApp(
     val need: Set<String>? = null,
 )
 
+// Six app families instead of 25 one-off colours (review L2/M6): a calm, related set around the sky-blue brand.
+private const val SELL = 0xFF0284C7 // sky
+private const val CATALOG = 0xFF0891B2 // cyan
+private const val STOCK = 0xFF0D9488 // teal
+private const val PEOPLE = 0xFF4F46E5 // indigo
+private const val MONEY = 0xFF7C3AED // violet
+private const val SETUP = 0xFF475569 // slate
+
 private fun app(id: String, label: String, icon: ImageVector, color: Long, target: AppTarget, vararg need: String) =
     DashboardApp(id, label, icon, Color(color), target, need.toSet().ifEmpty { null })
 
@@ -134,31 +149,31 @@ private fun app(id: String, label: String, icon: ImageVector, color: Long, targe
  * rules as the POS side drawer ([allowed]).
  */
 internal fun dashboardApps(permissions: Set<String>, standalone: Boolean, isRetail: Boolean): List<DashboardApp> = listOfNotNull(
-    app("pos", "Point of Sale", Icons.Outlined.Storefront, 0xFF0E9F6E, AppTarget.Pos(HomeTab.Sell)),
-    if (isRetail) null else app("tables", "Tables", Icons.Outlined.TableRestaurant, 0xFF14B8A6, AppTarget.Pos(HomeTab.Tables)),
-    app("orders", "Orders", Icons.Outlined.Receipt, 0xFF3B82F6, AppTarget.Pos(HomeTab.Orders)),
-    app("barcode", "Barcode", Icons.Outlined.QrCodeScanner, 0xFF111827, AppTarget.Route("barcode"), "product:read", "product:update", "product:create", "inventory:read", "pos:checkout"),
-    app("products", "Products", Icons.Outlined.Inventory2, 0xFF8B5CF6, AppTarget.Route("products"), "product:read", "product:update"),
-    if (isRetail) null else app("menu", "Menu", Icons.Outlined.LocalCafe, 0xFFB45309, AppTarget.Route("menu-manager"), "product:update", "product:create"),
-    app("stock", "Inventory", Icons.Outlined.Inventory2, 0xFFF97316, AppTarget.Route("stock"), "inventory:read"),
-    app("count", "Stock Count", Icons.Outlined.Checklist, 0xFFEA580C, AppTarget.Route("inventory-count"), "inventory_count:count"),
-    app("purchases", "Purchases", Icons.Outlined.ShoppingCart, 0xFF0EA5E9, AppTarget.Route("purchases"), "purchase_order:receive", "inventory_doc:create"),
-    app("suppliers", "Suppliers", Icons.Outlined.Business, 0xFF0369A1, AppTarget.Route("suppliers"), "supplier:read", "supplier:manage"),
-    app("customers", "Customers", Icons.Outlined.People, 0xFFEC4899, AppTarget.Route("customers"), "partner:read"),
-    if (standalone) null else app("crm", "CRM", Icons.Outlined.Handshake, 0xFFDB2777, AppTarget.Route("crm"), *CRM_PERMISSIONS),
-    app("expenses", "Expenses", Icons.Outlined.Description, 0xFFDC2626, AppTarget.Route("expenses"), "expense:create", "expense:read"),
-    app("shifts", "Shifts", Icons.AutoMirrored.Outlined.ReceiptLong, 0xFF64748B, AppTarget.Route("shift-history"), "cash_session:read", "pos:reports"),
-    app("registers", "Registers", Icons.Outlined.PointOfSale, 0xFF475569, AppTarget.Route("registers"), "cash_register:update", "cash_register:create"),
-    app("reports", "Reports", Icons.Outlined.Insights, 0xFF6366F1, AppTarget.Route("reports"), "pos:reports"),
-    app("pos-report", "POS Report", Icons.Outlined.Insights, 0xFF4F46E5, AppTarget.Route("pos-report"), "pos:reports"),
-    if (standalone) null else app("inbox", "Inbox", Icons.Outlined.Forum, 0xFF0891B2, AppTarget.Route("messaging")),
-    app("staff", "Staff", Icons.Outlined.ManageAccounts, 0xFF7C3AED, AppTarget.Route("staff"), "user:update", "user:create"),
-    app("taxes", "Taxes", Icons.Outlined.Percent, 0xFFCA8A04, AppTarget.Route("taxes"), "tax:update", "tax:create"),
-    if (isRetail) null else app("floor", "Floor Setup", Icons.Outlined.GridView, 0xFF0D9488, AppTarget.Route("tables-manager"), "tables:edit", "tables:create"),
-    app("modifiers", "Modifiers", Icons.Outlined.LocalOffer, 0xFF9333EA, AppTarget.Route("modifier-groups"), "product:update"),
-    app("settings", "Settings", Icons.Outlined.AccountBalance, 0xFF334155, AppTarget.Route("business"), "organization:update"),
-    app("backup", "Backup", Icons.Outlined.Backup, 0xFF1E293B, AppTarget.Route("backup"), "organization:update"),
-    if (standalone) null else app("sync", "Sync", Icons.Outlined.CloudSync, 0xFF0284C7, AppTarget.Route("sync")),
+    app("pos", "Point of Sale", Icons.Outlined.Storefront, SELL, AppTarget.Pos(HomeTab.Sell)),
+    if (isRetail) null else app("tables", "Tables", Icons.Outlined.TableRestaurant, SELL, AppTarget.Pos(HomeTab.Tables)),
+    app("orders", "Orders", Icons.Outlined.Receipt, SELL, AppTarget.Pos(HomeTab.Orders)),
+    app("barcode", "Barcode", Icons.Outlined.QrCodeScanner, SELL, AppTarget.Route("barcode"), "product:read", "product:update", "product:create", "inventory:read", "pos:checkout"),
+    app("products", "Products", Icons.Outlined.Category, CATALOG, AppTarget.Route("products"), "product:read", "product:update"),
+    if (isRetail) null else app("menu", "Menu", Icons.Outlined.LocalCafe, CATALOG, AppTarget.Route("menu-manager"), "product:update", "product:create"),
+    app("stock", "Inventory", Icons.Outlined.Inventory2, STOCK, AppTarget.Route("stock"), "inventory:read"),
+    app("count", "Stock Count", Icons.Outlined.Checklist, STOCK, AppTarget.Route("inventory-count"), "inventory_count:count"),
+    app("purchases", "Purchases", Icons.Outlined.ShoppingCart, STOCK, AppTarget.Route("purchases"), "purchase_order:receive", "inventory_doc:create"),
+    app("suppliers", "Suppliers", Icons.Outlined.Business, STOCK, AppTarget.Route("suppliers"), "supplier:read", "supplier:manage"),
+    app("customers", "Customers", Icons.Outlined.People, PEOPLE, AppTarget.Route("customers"), "partner:read"),
+    if (standalone) null else app("crm", "CRM", Icons.Outlined.Handshake, PEOPLE, AppTarget.Route("crm"), *CRM_PERMISSIONS),
+    app("expenses", "Expenses", Icons.Outlined.Description, MONEY, AppTarget.Route("expenses"), "expense:create", "expense:read"),
+    app("shifts", "Shifts", Icons.AutoMirrored.Outlined.ReceiptLong, MONEY, AppTarget.Route("shift-history"), "cash_session:read", "pos:reports"),
+    app("registers", "Registers", Icons.Outlined.PointOfSale, MONEY, AppTarget.Route("registers"), "cash_register:update", "cash_register:create"),
+    app("reports", "Reports", Icons.Outlined.BarChart, MONEY, AppTarget.Route("reports"), "pos:reports"),
+    app("pos-report", "POS Report", Icons.Outlined.Insights, MONEY, AppTarget.Route("pos-report"), "pos:reports"),
+    if (standalone) null else app("inbox", "Inbox", Icons.Outlined.Forum, PEOPLE, AppTarget.Route("messaging")),
+    app("staff", "Staff", Icons.Outlined.ManageAccounts, PEOPLE, AppTarget.Route("staff"), "user:update", "user:create"),
+    app("taxes", "Taxes", Icons.Outlined.Percent, CATALOG, AppTarget.Route("taxes"), "tax:update", "tax:create"),
+    if (isRetail) null else app("floor", "Floor Setup", Icons.Outlined.GridView, SETUP, AppTarget.Route("tables-manager"), "tables:edit", "tables:create"),
+    app("modifiers", "Modifiers", Icons.Outlined.LocalOffer, CATALOG, AppTarget.Route("modifier-groups"), "product:update"),
+    app("settings", "Settings", Icons.Outlined.Settings, SETUP, AppTarget.Route("business"), "organization:update"),
+    app("backup", "Backup", Icons.Outlined.Backup, SETUP, AppTarget.Route("backup"), "organization:update"),
+    if (standalone) null else app("sync", "Sync", Icons.Outlined.CloudSync, SETUP, AppTarget.Route("sync")),
 ).filter { allowed(permissions, it.need) }
 
 // ---------------------------------------------------------------------------
@@ -247,14 +262,14 @@ fun DashboardScreen(
                         "Shift",
                         when (shiftOpen) { true -> "Open"; false -> "Closed"; null -> "…" },
                         if (shiftOpen == true) "Till is taking money" else "Open one in Point of Sale",
-                        if (shiftOpen == true) Color(0xFF0E9F6E) else Color(0xFFF59E0B),
+                        if (shiftOpen == true) com.poscafe.pos.ui.theme.PosColors.Green else com.poscafe.pos.ui.theme.PosColors.Warning,
                     )
                     if (!vm.config.standalone) {
                         KpiCard(
                             "To sync",
                             toSync.toString(),
                             if (toSync == 0) "Everything is uploaded" else "Uploads when online",
-                            if (toSync == 0) Color(0xFF0284C7) else Color(0xFFF59E0B),
+                            if (toSync == 0) MaterialTheme.colorScheme.primary else com.poscafe.pos.ui.theme.PosColors.Warning,
                             onClick = onOpenSync,
                         )
                     }
@@ -384,27 +399,34 @@ private fun KpiCard(title: String, value: String, caption: String, accent: Color
     }
 }
 
-/** An Odoo-style app icon: a rounded, softly shaded colour tile with a white glyph, the name underneath. */
+/**
+ * An app icon: a rounded, softly shaded colour tile with a white glyph, the name underneath. The whole tile — icon and
+ * name — is one button with the app's name for TalkBack (review M4: only the 64 dp icon was tappable, and unnamed).
+ */
 @Composable
 private fun AppTile(app: DashboardApp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            onClick = onClick,
-            interactionSource = interaction,
-            shape = RoundedCornerShape(20.dp),
-            color = Color.Transparent,
-            modifier = Modifier.size(64.dp).shadow(4.dp, RoundedCornerShape(20.dp)).pressScale(interaction),
-        ) {
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.linearGradient(listOf(app.color.copy(alpha = 0.85f), app.color)),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple(), onClick = onClick)
+            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+            .padding(vertical = 6.dp),
+    ) {
+        Box(
+            Modifier
+                .size(64.dp)
+                .pressScale(interaction)
+                .shadow(4.dp, RoundedCornerShape(20.dp), ambientColor = app.color, spotColor = app.color)
+                .background(
+                    Brush.linearGradient(listOf(app.color.copy(alpha = 0.82f), app.color)),
                     RoundedCornerShape(20.dp),
                 ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(app.icon, null, tint = Color.White, modifier = Modifier.size(30.dp))
-            }
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(app.icon, null, tint = Color.White, modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(8.dp))
         Text(

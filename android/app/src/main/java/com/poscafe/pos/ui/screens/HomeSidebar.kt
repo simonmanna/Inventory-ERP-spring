@@ -288,13 +288,14 @@ private fun sidebarSections(standalone: Boolean, isRetail: Boolean): List<Sideba
 // ---------------------------------------------------------------------------
 
 private object SidebarColors {
-    val panel = Brush.verticalGradient(listOf(Color(0xFF0B2545), Color(0xFF0C3A66), Color(0xFF0D5689)))
+    // Sky-blue brand (owner decision D6): deep sky at the top, lighter towards the foot; white text stays >= 4.5:1.
+    val panel = Brush.verticalGradient(listOf(Color(0xFF07466E), Color(0xFF075985), Color(0xFF0369A1)))
     val border = Color(0x1FBAE6FD)
     val text = Color(0xDBEAF4FD)
     val muted = Color(0x9EADD6F5)
     val active = Color.White
     val activeBg = Brush.horizontalGradient(listOf(Color(0x3D7DD3FC), Color(0x0D7DD3FC)))
-    val activeBar = Color(0xFFD9B872) // champagne
+    val activeBar = Color(0xFF7DD3FC) // light sky
     val brand = Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF0369A1)))
 }
 

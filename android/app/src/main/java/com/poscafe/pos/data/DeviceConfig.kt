@@ -37,22 +37,55 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
      * Some devices lose or corrupt the Keystore master key (OS update, factory
      * restore of the keystore, OEM bugs); EncryptedSharedPreferences then
      * throws on every launch and the app can never start. The SQLCipher
-     * passphrase lived in those prefs, so the database is unreadable too:
-     * recover by wiping both and starting over at setup, and record it so the
-     * setup screen can say why.
+     * passphrase lived in those prefs, so the database is unreadable too.
+     *
+     * Android review A2 (H6): the Keystore is retried once first (it is often not ready right after boot), and the
+     * unreadable database is moved aside ([quarantineDatabase]) rather than deleted, so unsynced sales are never
+     * destroyed on the device. The app then starts over at setup, and the setup screen says why.
      */
     private fun openPrefs(): SharedPreferences = try {
         createPrefs()
-    } catch (e: Exception) {
-        Log.e(TAG, "Encrypted config unreadable, resetting device", e)
-        context.deleteSharedPreferences(PREFS_NAME)
-        runCatching {
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                .deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+    } catch (first: Exception) {
+        Log.w(TAG, "Encrypted config unreadable, retrying once", first)
+        try {
+            Thread.sleep(KEYSTORE_RETRY_MS)
+            createPrefs()
+        } catch (e: Exception) {
+            Log.e(TAG, "Encrypted config unreadable, resetting device", e)
+            context.deleteSharedPreferences(PREFS_NAME)
+            runCatching {
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    .deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+            val kept = quarantineDatabase()
+            createPrefs().also {
+                it.edit().putBoolean("keystoreReset", true).apply { kept?.let { name -> putString("quarantinedDb", name) } }
+                    .commit()
+            }
         }
-        context.deleteDatabase(DB_NAME)
-        createPrefs().also { it.edit().putBoolean("keystoreReset", true).commit() }
     }
+
+    /**
+     * Move the unreadable database (and its WAL/SHM files) to `<name>.lost-<time>` instead of deleting it. Returns
+     * the new name, or null when there was nothing to keep or the move failed (then it is deleted, as before, so the
+     * app can start).
+     */
+    private fun quarantineDatabase(): String? {
+        val db = context.getDatabasePath(DB_NAME)
+        if (!db.exists()) return null
+        val target = "$DB_NAME.lost-${System.currentTimeMillis()}"
+        val moved = runCatching {
+            listOf("", "-wal", "-shm", "-journal").all { suffix ->
+                val f = java.io.File(db.path + suffix)
+                !f.exists() || f.renameTo(java.io.File(db.parentFile, target + suffix))
+            }
+        }.getOrDefault(false)
+        if (!moved) context.deleteDatabase(DB_NAME)
+        return if (moved) target else null
+    }
+
+    /** The database kept aside by the last keystore reset, if any (for support / a future recovery). */
+    val quarantinedDb: String? get() = prefs.getString("quarantinedDb", null)
 
     private fun createPrefs(): SharedPreferences = EncryptedSharedPreferences.create(
         context,
@@ -455,5 +488,6 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
         const val TAG = "DeviceConfig"
         const val PREFS_NAME = "pos-device-config"
         const val DB_NAME = "pos-cafe.db"
+        const val KEYSTORE_RETRY_MS = 750L
     }
 }

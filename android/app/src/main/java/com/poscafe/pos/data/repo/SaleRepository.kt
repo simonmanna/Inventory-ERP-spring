@@ -1,6 +1,10 @@
 package com.poscafe.pos.data.repo
 
+import androidx.room.withTransaction
 import com.poscafe.pos.data.DeviceConfig
+import com.poscafe.pos.data.local.PosDatabase
+import com.poscafe.pos.data.local.dao.MenuDao
+import com.poscafe.pos.data.local.dao.SettingsDao
 import com.poscafe.pos.data.local.dao.InventoryDao
 import com.poscafe.pos.data.local.dao.OpQueueDao
 import com.poscafe.pos.data.local.dao.SaleDao
@@ -35,7 +39,21 @@ class SaleRepository @Inject constructor(
     private val opQueue: OpQueueDao,
     private val inventoryDao: InventoryDao,
     private val config: DeviceConfig,
+    private val db: PosDatabase,
+    private val settingsDao: SettingsDao,
+    private val menuDao: MenuDao,
 ) {
+    /** The service-charge policy the server shipped (`pos.serviceCharge`); null when none. */
+    suspend fun serviceChargePolicy(): ServiceChargeEngine.Policy? =
+        ServiceChargeEngine.parse(settingsDao.byKey(ServiceChargeEngine.SETTING_KEY)?.valueJson)
+
+    /** The charge on a bill of [orderType] priced at [totals] (Android review A1, B2); null when none applies. */
+    suspend fun serviceCharge(orderType: String, totals: CartEngine.CartTotals): ServiceChargeEngine.Charge? {
+        val policy = serviceChargePolicy() ?: return null
+        val rate = policy.taxId?.let { menuDao.tax(it)?.rate } ?: 0.0
+        return ServiceChargeEngine.charge(policy, orderType, totals, rate)
+    }
+
     /**
      * One payment leg. [accountId] is the receiving account of the configured
      * payment tile (null = cash drawer / the server's default mapping).
@@ -49,6 +67,8 @@ class SaleRepository @Inject constructor(
         val occurredAt: Instant,
         /** Cash to hand back on an overpay; 0 when the legs paid exactly. */
         val change: Double = 0.0,
+        /** The service charge included in [totals], for the receipt. */
+        val serviceCharge: ServiceChargeEngine.Charge? = null,
     )
 
     private val json = Json { encodeDefaults = false }
@@ -64,10 +84,14 @@ class SaleRepository @Inject constructor(
         partnerId: String? = null,
         /** R-series (audit P0-1): the order discount's reason; a line discount carries its own. */
         discountReason: String? = null,
+        /** Android review A1 (H1): every line is already on a printed kitchen ticket — the server must not fire again. */
+        kitchenFired: Boolean = false,
     ): CompletedSale {
         require(lines.isNotEmpty()) { "Cart is empty" }
         CartEngine.taxScale = config.taxScale
-        val totals = CartEngine.totals(lines, transactionDiscountPercent)
+        val itemTotals = CartEngine.totals(lines, transactionDiscountPercent)
+        val charge = serviceCharge(orderType, itemTotals)
+        val totals = ServiceChargeEngine.withCharge(itemTotals, charge)
         val tenderSum = tenders.sumOf { it.amount }
         val minor = minorUnit()
         require(tenderSum >= totals.total - minor) { "Tendered $tenderSum < due ${totals.total}" }
@@ -112,70 +136,81 @@ class SaleRepository @Inject constructor(
             tableId?.let { put("tableId", it) }
             partnerId?.let { put("partnerId", it) }
             put("orderType", orderType)
+            // Android review A1 (B2): the till priced and collected the service charge; the server re-prices with it.
+            if (charge != null) put("serviceChargeApplied", true)
+            if (kitchenFired) put("kitchenFired", true)
             put("provisionalNumber", provisionalNumber)
             put("clientId", localId)
         }
 
-        saleDao.insert(
-            LocalSaleEntity(
-                id = localId,
-                occurredAt = occurredAt.toEpochMilli(),
-                actorUserId = actorUserId,
-                cashSessionLocalId = cashSessionLocalId,
-                tableId = tableId,
-                orderType = orderType,
-                provisionalNumber = provisionalNumber,
-                subtotal = totals.subtotal,
-                taxAmount = totals.taxTotal,
-                total = totals.total,
-                tendersJson = json.encodeToString(JsonArray.serializer(), payload["tenders"] as JsonArray),
-                linesJson = json.encodeToString(JsonArray.serializer(), payload["lines"] as JsonArray),
-                syncStatus = "queued",
-                serverInvoiceId = null,
-                finalInvoiceNumber = null,
-                lastError = null,
-            ),
+        // Android review A1 (H5): the sale, its stock movements and its outbox op commit together, so a crash can
+        // never leave a sale that never syncs, or stock that moved without a sale.
+        db.withTransaction {
+            saleDao.insert(
+                LocalSaleEntity(
+                    id = localId,
+                    occurredAt = occurredAt.toEpochMilli(),
+                    actorUserId = actorUserId,
+                    cashSessionLocalId = cashSessionLocalId,
+                    tableId = tableId,
+                    orderType = orderType,
+                    provisionalNumber = provisionalNumber,
+                    subtotal = totals.subtotal,
+                    taxAmount = totals.taxTotal,
+                    total = totals.total,
+                    tendersJson = json.encodeToString(JsonArray.serializer(), payload["tenders"] as JsonArray),
+                    linesJson = json.encodeToString(JsonArray.serializer(), payload["lines"] as JsonArray),
+                    syncStatus = "queued",
+                    serverInvoiceId = null,
+                    finalInvoiceNumber = null,
+                    lastError = null,
+                ),
+            )
+
+            // Movement-based stock: one 'sale' issue per catalog/product line.
+            // Best-effort and never blocks the sale; negative on-hand is allowed.
+            runCatching {
+                inventoryDao.insertAll(
+                    lines.filter { it.menuItemId != null || it.productId != null }.map { l ->
+                        InventoryMovementEntity(
+                            id = UUID.randomUUID().toString(),
+                            menuItemId = l.menuItemId ?: "",
+                            productId = l.productId,
+                            // A retail line's variant is a product variant (its own quant on the server).
+                            variantId = if (l.productId != null) l.variantId else null,
+                            type = "sale",
+                            qtyDelta = -l.quantity,
+                            unitCost = null,
+                            supplierId = null,
+                            reason = null,
+                            saleLocalId = localId,
+                            actorUserId = actorUserId,
+                            occurredAt = occurredAt.toEpochMilli(),
+                        )
+                    },
+                )
+            }
+
+            opQueue.enqueueNext { seq ->
+                OpQueueEntity(
+                    opId = localId,
+                    deviceSeq = seq,
+                    type = "sale.checkout",
+                    actorUserId = actorUserId,
+                    occurredAt = occurredAt.toEpochMilli(),
+                    payloadJson = payload.toString(),
+                    status = "queued",
+                    attempts = 0,
+                    lastError = null,
+                )
+            }
+        }
+
+        return CompletedSale(
+            localId, provisionalNumber, totals, occurredAt,
+            change = cashHanded?.let { it - totals.total } ?: 0.0,
+            serviceCharge = charge,
         )
-
-        // Movement-based stock: one 'sale' issue per catalog/product line.
-        // Best-effort and never blocks the sale; negative on-hand is allowed.
-        runCatching {
-            inventoryDao.insertAll(
-                lines.filter { it.menuItemId != null || it.productId != null }.map { l ->
-                    InventoryMovementEntity(
-                        id = UUID.randomUUID().toString(),
-                        menuItemId = l.menuItemId ?: "",
-                        productId = l.productId,
-                        // A retail line's variant is a product variant (its own quant on the server).
-                        variantId = if (l.productId != null) l.variantId else null,
-                        type = "sale",
-                        qtyDelta = -l.quantity,
-                        unitCost = null,
-                        supplierId = null,
-                        reason = null,
-                        saleLocalId = localId,
-                        actorUserId = actorUserId,
-                        occurredAt = occurredAt.toEpochMilli(),
-                    )
-                },
-            )
-        }
-
-        opQueue.enqueueNext { seq ->
-            OpQueueEntity(
-                opId = localId,
-                deviceSeq = seq,
-                type = "sale.checkout",
-                actorUserId = actorUserId,
-                occurredAt = occurredAt.toEpochMilli(),
-                payloadJson = payload.toString(),
-                status = "queued",
-                attempts = 0,
-                lastError = null,
-            )
-        }
-
-        return CompletedSale(localId, provisionalNumber, totals, occurredAt, change = cashHanded?.let { it - totals.total } ?: 0.0)
     }
 
     /** One minor unit of the server's currency (tax rounding scale); 0.000001 when it keeps 6 places. */
