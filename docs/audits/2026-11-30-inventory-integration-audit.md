@@ -171,3 +171,16 @@ The full `./gradlew build` was not run locally; CI runs it.
 - all J6 enhancements, including the E7 `serialNumbers` field on goods-receipt lines.
 
 Each is recorded under Deviations in its `docs/spec/*.md`.
+
+## Go-live gates (2026-12-01, after deploy)
+
+Evidence: [G-gates-2026-12-01](iip-evidence/G-gates-2026-12-01.md).
+
+| Gate | Status |
+|---|---|
+| Browser pass (live DEMO) | 26/26 resolved pages error-free. Detail pages and interactive flows still need a manual pass |
+| LK-2 / LK-4 proofs | `IipLockOrderRaceIT`: red (deadlock) with the fixes reverted, 4/4 green with them |
+| Recovery drill | Trial balance, integrity and valuation identical on a restored copy |
+| Parity harness | N/A on this host (no Nest reference server) |
+| Data (DEMO) | Owner decision on the 2 zero-value negative quants of untracked products, and on the 3 promoted P2s (X-9, F5, S13) |
+| Sign-off | Owner and reviewer: 20 IPR items, IIP closure step 7 |

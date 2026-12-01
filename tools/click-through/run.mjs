@@ -2,7 +2,7 @@
 // Browser click-through of every web route against a running stack (PR-1 part 2).
 //
 //   cd tools/click-through && npm install && npx playwright-core install chromium-headless-shell
-//   WEB_URL=http://localhost:5173 node run.mjs [--only /pos] [--out report.json]
+//   WEB_URL=http://localhost:5173 [CT_ORG=DEMO] node run.mjs [--only /pos] [--out report.json]
 //
 // Signs in through the login form, then opens every route declared in web/src (App.tsx + pages/**/routes.tsx).
 // Parameterised routes (/x/:id) are resolved from the first matching link on the parent list page.
@@ -16,6 +16,7 @@ import { chromium } from 'playwright-core';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const WEB = (process.env.WEB_URL ?? 'http://localhost:5173').replace(/\/$/, '');
 const EMAIL = process.env.CT_EMAIL ?? 'admin@demo.test';
+const ORG = process.env.CT_ORG ?? 'DEMO';
 const PASSWORD = process.env.CT_PASSWORD ?? 'Admin@123';
 // Default: Playwright's headless shell (`npx playwright-core install chromium-headless-shell`).
 const CHROME = process.env.CHROME_PATH;
@@ -76,8 +77,10 @@ async function main() {
   });
 
   await page.goto(`${WEB}/login`);
-  await page.locator('form input').first().fill(EMAIL);
-  await page.locator('form input[autocomplete="current-password"]').fill(PASSWORD);
+  // The login form asks for the organisation code first (login redesign); fill each field by its autocomplete hint.
+  await page.locator('input[autocomplete="organization"]').fill(ORG, { timeout: 20000 });
+  await page.locator('input[type="email"]').fill(EMAIL, { timeout: 20000 });
+  await page.locator('input[autocomplete="current-password"]').fill(PASSWORD, { timeout: 20000 });
   await page.locator('form button[type="submit"]').click();
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30000 });
 
