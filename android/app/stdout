@@ -1,0 +1,272 @@
+/home/ierp-retail-r1/android/app/lint-baseline.xml: Hint: 87 warnings and 6 hints were filtered out because they are listed in the baseline file, lint-baseline.xml [LintBaseline]
+/home/ierp-retail-r1/android/app/lint-baseline.xml: Hint: 15 errors/warnings were listed in the baseline file (lint-baseline.xml) but not found in the project; perhaps they have been fixed? Another possible explanation is that lint recently stopped analyzing (and including results from) dependent projects by default. You can turn this back on with android.lintOptions.checkDependencies=true. Unmatched issue types: AndroidGradlePluginVersion, AutoboxingStateCreation (2), GradleDependency (7), NewerVersionAvailable (3), OldTargetApi, PropertyEscape [LintBaselineFixed]
+
+   Explanation for issues of type "LintBaselineFixed":
+   If a lint baseline describes a problem which is no longer reported, then
+   the problem has either been fixed, or perhaps the issue type has been
+   disabled. In any case, the entry can be removed from the baseline (such
+   that if the issue is reintroduced at some point, lint will complain rather
+   than just silently starting to match the old baseline entry again.)
+
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/printing/RelayJournal.kt:21: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        prefs.edit().putString(KEY, list.joinToString(",")).commit()
+                                                            ~~~~~~~~
+
+   Explanation for issues of type "ApplySharedPref":
+   Consider using apply() instead of commit on shared preferences. Whereas
+   commit blocks and writes its data to persistent storage immediately, apply
+   will handle it in the background.
+
+/home/ierp-retail-r1/android/gradle/wrapper/gradle-wrapper.properties:5: Warning: A newer version of Gradle than 8.13 is available: 8.14.8 [AndroidGradlePluginVersion]
+distributionUrl=https\://services.gradle.org/distributions/gradle-8.13-bin.zip
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "AndroidGradlePluginVersion":
+   This detector looks for usage of the Android Gradle Plugin where the
+   version you are using is not the current stable release. Using older
+   versions is fine, and there are cases where you deliberately want to stick
+   with an older version. However, you may simply not be aware that a more
+   recent version is available, and that is what this lint check helps find.
+
+/home/ierp-retail-r1/android/app/build.gradle.kts:114: Warning: A newer version of androidx.compose:compose-bom than 2024.09.02 is available: 2026.11.01 [GradleDependency]
+    implementation(platform("androidx.compose:compose-bom:2024.09.02"))
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:126: Warning: A newer version of androidx.lifecycle:lifecycle-runtime-compose than 2.8.6 is available: 2.11.1 [GradleDependency]
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:127: Warning: A newer version of androidx.lifecycle:lifecycle-viewmodel-compose than 2.8.6 is available: 2.11.1 [GradleDependency]
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:158: Warning: A newer version of androidx.camera:camera-core than 1.5.3 is available: 1.7.0 [GradleDependency]
+    implementation("androidx.camera:camera-core:1.5.3")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:159: Warning: A newer version of androidx.camera:camera-camera2 than 1.5.3 is available: 1.7.0 [GradleDependency]
+    implementation("androidx.camera:camera-camera2:1.5.3")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:160: Warning: A newer version of androidx.camera:camera-lifecycle than 1.5.3 is available: 1.7.0 [GradleDependency]
+    implementation("androidx.camera:camera-lifecycle:1.5.3")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:161: Warning: A newer version of androidx.camera:camera-view than 1.5.3 is available: 1.7.0 [GradleDependency]
+    implementation("androidx.camera:camera-view:1.5.3")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:173: Warning: A newer version of androidx.compose:compose-bom than 2024.09.02 is available: 2026.11.01 [GradleDependency]
+    testImplementation(platform("androidx.compose:compose-bom:2024.09.02"))
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:180: Warning: A newer version of androidx.test.uiautomator:uiautomator than 2.3.0 is available: 2.4.1 [GradleDependency]
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "GradleDependency":
+   This detector looks for usages of libraries where the version you are using
+   is not the current stable release. Using older versions is fine, and there
+   are cases where you deliberately want to stick with an older version.
+   However, you may simply not be aware that a more recent version is
+   available, and that is what this lint check helps find.
+
+/home/ierp-retail-r1/android/app/build.gradle.kts:140: Warning: A newer version of net.zetetic:sqlcipher-android than 4.6.1 is available: 4.20.0 [NewerVersionAvailable]
+    implementation("net.zetetic:sqlcipher-android:4.6.1@aar")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:147: Warning: A newer version of org.jetbrains.kotlinx:kotlinx-serialization-json than 1.7.3 is available: 1.13.0 [NewerVersionAvailable]
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/build.gradle.kts:170: Warning: A newer version of org.robolectric:robolectric than 4.14.1 is available: 4.18.1 [NewerVersionAvailable]
+    testImplementation("org.robolectric:robolectric:4.14.1")
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "NewerVersionAvailable":
+   This detector checks with a central repository to see if there are newer
+   versions available for the dependencies used by this project. This is
+   similar to the GradleDependency check, which checks for newer versions
+   available in the Android SDK tools and libraries, but this works with any
+   MavenCentral dependency, and connects to the library every time, which
+   makes it more flexible but also much slower.
+
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/ui/screens/MoreScreen.kt:663: Warning: Unnecessary; SDK_INT is always >= 31 [ObsoleteSdkInt]
+                    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "ObsoleteSdkInt":
+   This check flags version checks that are not necessary, because the
+   minSdkVersion (or surrounding known API level) is already at least as high
+   as the version checked for.
+
+   Similarly, it also looks for resources in -vNN folders, such as values-v14
+   where the version qualifier is less than or equal to the minSdkVersion,
+   where the contents should be merged into the best folder.
+
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/ui/screens/manage/BackupScreen.kt:86: Hint: Prefer mutableIntStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    var unsynced by mutableStateOf(0); private set
+                    ~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/ui/screens/manage/BackupScreen.kt:87: Hint: Prefer mutableLongStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    var lastBackupAt by mutableStateOf(config.lastBackupAt); private set
+                        ~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/ui/screens/TerminalItemSheets.kt:176: Hint: Prefer mutableIntStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    var qty by remember(config) { mutableStateOf(1) }
+                                  ~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/ui/screens/TerminalViewModel.kt:452: Hint: Prefer mutableDoubleStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    var orderDiscountPercent by mutableStateOf(0.0); private set
+                                ~~~~~~~~~~~~~~
+
+   Explanation for issues of type "AutoboxingStateCreation":
+   Calling mutableStateOf<T>() when T is either backed by a primitive type on
+   the JVM or is a value class results in a state implementation that requires
+   all state values to be boxed. This usually causes an additional allocation
+   for each state write, and adds some additional work to auto-unbox values
+   when reading the value of the state. Instead, prefer to use a specialized
+   primitive state implementation for Int, Long, Float, and Double when the
+   state does not need to track null values and does not override the default
+   SnapshotMutationPolicy. See mutableIntStateOf(), mutableLongStateOf(),
+   mutableFloatStateOf(), and mutableDoubleStateOf() for more information.
+
+   Vendor: Jetpack Compose
+   Identifier: androidx.compose.runtime
+   Feedback: https://issuetracker.google.com/issues/new?component=612128
+
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/ui/screens/manage/BackupScreen.kt:268: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+    Uri.decode(Uri.parse(uri).lastPathSegment ?: uri).substringAfter(':').ifBlank { "storage root" }
+               ~~~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:237: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("printerUsbName", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:254: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putBoolean("standalone", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:259: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("businessName", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:263: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("businessAddress", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:267: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("businessTin", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:271: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("receiptFooter", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:287: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putInt("catalogUnitsVersion", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:296: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putInt("taxScale", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:301: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("currencyCode", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:306: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putInt("currencyDecimals", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:311: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putBoolean("legacyMenuQueueRescaled", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:330: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        check(prefs.edit().putString("dbPassphrase", encoded).commit()) { "Could not store the database key" }
+              ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:339: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        check(prefs.edit().putLong("saleCounter", next).commit()) { "Could not advance the sale counter" }
+              ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:346: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) { check(prefs.edit().putLong("saleCounter", v).commit()) { "Could not store the sale counter" } }
+                       ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:353: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) { prefs.edit().putString("backupPassphrase", v).commit() }
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:358: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("backupFolderUri", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:363: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putBoolean("printRelayEnabled", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:367: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putBoolean("autoBackup", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:371: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putLong("lastBackupAt", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:375: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("lastBackupError", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:382: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        prefs.edit().putString("deviceToken", token).putString("deviceTokenExpiresAt", expiresAt).commit()
+        ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:389: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) = prefs.edit().putString("serverId", v).apply()
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:408: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        val e = prefs.edit()
+                ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:426: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        prefs.edit().putString("syncProblem", value).commit()
+        ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:436: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) { prefs.edit().putLong("seqHighWater", v).commit() }
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:441: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) { prefs.edit().putLong("lastPullAt", v ?: 0L).commit() }
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:446: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        set(v) { prefs.edit().putBoolean("renumberPending", v).commit() }
+                 ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/data/DeviceConfig.kt:449: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        prefs.edit().remove("deviceId").remove("deviceToken").remove("prefix").remove("deviceTokenExpiresAt")
+        ~~~~~~~~~~~~
+/home/ierp-retail-r1/android/app/src/main/java/com/poscafe/pos/printing/RelayJournal.kt:21: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        prefs.edit().putString(KEY, list.joinToString(",")).commit()
+        ~~~~~~~~~~~~
+
+   Explanation for issues of type "UseKtx":
+   The Android KTX libraries decorates the Android platform SDK as well as
+   various libraries with more convenient extension functions available from
+   Kotlin, allowing you to use default parameters, named parameters, and
+   more.
+
+   Available options:
+
+   **remove-defaults** (default is true):
+   Whether to skip arguments that match the defaults provided by the extension.
+
+   Extensions often provide default values for some of the parameters. For example:
+   ```kotlin
+   fun Path.readLines(charset: Charset = Charsets.UTF_8): List<String> { return Files.readAllLines(this, charset) }
+   ```
+   This lint check will by default automatically omit parameters that match the default, so if your code was calling
+
+   ```kotlin
+   Files.readAllLines(file, Charset.UTF_8)
+   ```
+   lint would replace this with
+   ```kotlin
+   file.readLines()
+   ```
+   rather than
+
+   ```kotlin
+   file.readLines(Charset.UTF_8
+   ```
+   You can turn this behavior off using this option.
+
+   To configure this option, use a `lint.xml` file with an <option> like this:
+
+   ```xml
+   <lint>
+       <issue id="UseKtx">
+           <option name="remove-defaults" value="true" />
+       </issue>
+   </lint>
+   ```
+
+   **require-present** (default is true):
+   Whether to only offer extensions already available.
+
+   This option lets you only have lint suggest extension replacements if those extensions are already available on the class path (in other words, you're already depending on the library containing the extension method.)
+
+   To configure this option, use a `lint.xml` file with an <option> like this:
+
+   ```xml
+   <lint>
+       <issue id="UseKtx">
+           <option name="require-present" value="true" />
+       </issue>
+   </lint>
+   ```
+
+0 errors, 45 warnings, 4 hints (and 87 warnings, 6 hints filtered by baseline lint-baseline.xml)

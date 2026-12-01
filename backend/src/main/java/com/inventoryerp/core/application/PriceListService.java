@@ -88,6 +88,19 @@ public class PriceListService {
      * (the caller keeps its own catalogue fallback, in its own unit).
      */
     @Transactional(readOnly = true)
+    /** R-series: {@link #resolve} for a retail till line, active promotions included. */
+    public ListPrice resolveWithPromotions(PriceQuery q) {
+        PricingEngine e = engine.getIfAvailable();
+        if (e == null) {
+            return namedListPrice(q);
+        }
+        PricingEngine.Quote quote = e.quoteWithPromotions(q);
+        if (quote == null || "list".equals(quote.source())) {
+            return null;
+        }
+        return new ListPrice(quote.unitPrice(), quote.discountPercent(), quote.ruleId(), quote.ruleName());
+    }
+
     public ListPrice resolve(PriceQuery q) {
         PricingEngine e = engine.getIfAvailable();
         if (e == null) {

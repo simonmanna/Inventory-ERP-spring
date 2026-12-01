@@ -93,10 +93,14 @@ internal fun fmtPct(p: Double): String = if (p % 1.0 == 0.0) p.toInt().toString(
 internal fun DiscountDialog(
     title: String,
     current: Double,
-    onApply: (Double) -> Unit,
+    onApply: (Double, String?) -> Unit,
     onDismiss: () -> Unit,
+    currentReason: String? = null,
 ) {
     var pct by remember { mutableStateOf(if (current > 0) fmtPct(current) else "") }
+    // R-series (audit P0-1): the server refuses a discount without a reason, so one is asked for here.
+    var reason by remember { mutableStateOf(currentReason ?: "") }
+    val pctValue = pct.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
@@ -109,6 +113,15 @@ internal fun DiscountDialog(
                     label = { Text("Discount %") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(200) },
+                    label = { Text("Reason (required)") },
+                    singleLine = true,
+                    isError = pctValue > 0 && reason.isBlank(),
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -126,9 +139,13 @@ internal fun DiscountDialog(
             }
         },
         confirmButton = {
-            Button(shape = MaterialTheme.shapes.medium, onClick = { onApply(pct.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0) }) { Text("Apply") }
+            Button(
+                shape = MaterialTheme.shapes.medium,
+                enabled = pctValue == 0.0 || reason.isNotBlank(),
+                onClick = { onApply(pctValue, reason.trim().takeIf { it.isNotEmpty() }) },
+            ) { Text("Apply") }
         },
-        dismissButton = { TextButton(onClick = { onApply(0.0) }) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = { onApply(0.0, null) }) { Text("Clear") } },
     )
 }
 

@@ -98,6 +98,9 @@ class SyncViewModel @Inject constructor(
     }
 
     val snapshot = status.snapshot.stateIn(viewModelScope, SharingStarted.Eagerly, SyncSnapshot())
+
+    /** Paged first sync (catalog download) progress; null when none is running. */
+    val pullProgress = sync.pullProgress
     val failed = opQueue.failed().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList<OpQueueEntity>())
 
     /** Most recent on-device crash report, if any (see [CrashLog]). */
@@ -218,7 +221,11 @@ fun SyncScreen(onBack: () -> Unit, vm: SyncViewModel = hiltViewModel()) {
             modifier = Modifier.fillMaxWidth(),
             height = 48.dp,
         )
-        if (s.running) {
+        val progress by vm.pullProgress.collectAsStateWithLifecycle()
+        if (progress != null) {
+            Spacer(Modifier.height(8.dp))
+            PullProgressBar(progress!!)
+        } else if (s.running) {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -409,5 +416,18 @@ private fun ConnectionCard(s: SyncSnapshot, now: Long) {
                 }
             }
         }
+    }
+}
+
+/** Catalog download progress of a paged first sync: pages done of all pages, rows so far, scope being fetched. */
+@Composable
+internal fun PullProgressBar(p: SyncRepository.PullProgress) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
+        Text(
+            "Downloading catalog: page ${p.pagesDone} of ${p.pageCount} · ${p.rows} rows" + (p.scope?.let { " · $it" } ?: ""),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

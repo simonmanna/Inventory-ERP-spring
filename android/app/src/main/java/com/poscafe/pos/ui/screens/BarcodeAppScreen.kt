@@ -150,6 +150,11 @@ class BarcodeAppViewModel @Inject constructor(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BarcodeAppScreen(onBack: () -> Unit, vm: BarcodeAppViewModel = hiltViewModel()) {
+    // Keyboard-wedge scanners look codes up here too, without a field to type into.
+    androidx.compose.runtime.DisposableEffect(vm) {
+        val unregister = com.poscafe.pos.scan.HidScanner.register { code -> vm.onScanned(code) }
+        onDispose { unregister() }
+    }
     var scanning by remember { mutableStateOf(false) }
     val categories by vm.categories.collectAsStateWithLifecycle()
     val taxes by vm.taxes.collectAsStateWithLifecycle()
@@ -274,7 +279,13 @@ private fun ScanResultCard(m: ScanMatch, vm: BarcodeAppViewModel) {
                 }
                 is ScanMatch.Pack -> {
                     KVRow("Pack", "${qty(m.pack.quantity)} × ${m.product.name}")
-                    KVRow("Pack price", Money.format(m.product.salesPrice * m.pack.quantity), emphasize = true)
+                    // The price is per sales unit: a pack is priced at its quantity in that unit.
+                    val sold = m.salesQuantity
+                    if (sold != null) {
+                        KVRow("Pack price", Money.format(java.math.BigDecimal.valueOf(m.product.salesPrice).multiply(sold).toDouble()), emphasize = true)
+                    } else {
+                        KVRow("Pack price", "Unit conversion not synced")
+                    }
                     vm.onHandOf(m.product.id)?.let { KVRow("On hand (units)", qty(it)) }
                 }
                 is ScanMatch.NotFound -> if (vm.canCreate) {

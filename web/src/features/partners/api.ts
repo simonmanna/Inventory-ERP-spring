@@ -15,6 +15,8 @@ export interface Partner {
   website: string | null;
   taxNumber: string | null;
   membershipLevel: string | null;
+  /** R-series: the POS sells to this customer without VAT. */
+  taxExempt?: boolean;
   gender: string | null;
   notes: string | null;
   openingBalance: number | null;

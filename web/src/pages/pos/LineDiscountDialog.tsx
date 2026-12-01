@@ -24,13 +24,15 @@ interface Props {
    * (which used >= where this used >).
    */
   thresholdPercent: number;
+  /** The money threshold (`discountApproval.tier1Amount`); 0 / absent = no money threshold. */
+  thresholdAmount?: number;
 }
 
 const fmt = (n: number) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
 
 const COMMON_REASONS = ['Staff', 'Regular customer', 'Promotion', 'Damaged item', 'Price match'];
 
-export const LineDiscountDialog: React.FC<Props> = ({ open, line, onClose, onApply, thresholdPercent }) => {
+export const LineDiscountDialog: React.FC<Props> = ({ open, line, onClose, onApply, thresholdPercent, thresholdAmount = 0 }) => {
   const [mode, setMode] = useState<DiscountType>('percentage');
   const [value, setValue] = useState('');
   const [reason, setReason] = useState('');
@@ -57,7 +59,8 @@ export const LineDiscountDialog: React.FC<Props> = ({ open, line, onClose, onApp
   // evaluatePricingAuthority uses (discountAmount / (quantity * unitPrice)).
   const lineGross = line.quantity * line.unitPrice;
   const asPercent = mode === 'fixed_amount' ? (lineGross > 0 ? (num / lineGross) * 100 : 0) : num;
-  const requiresOverride = num > 0 && asPercent > thresholdPercent;
+  const givenAway = mode === 'fixed_amount' ? num : lineGross * (num / 100);
+  const requiresOverride = num > 0 && (asPercent > thresholdPercent || (thresholdAmount > 0 && givenAway > thresholdAmount));
 
   const currentDisc = line.discountType === 'fixed_amount'
     ? (line.discountAmount ?? 0)
@@ -71,7 +74,11 @@ export const LineDiscountDialog: React.FC<Props> = ({ open, line, onClose, onApp
       <DialogContent className="sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Tag className="h-4 w-4" /> {tx('Line discount')}</DialogTitle>
-          <DialogDescription>{tx('Discount a single item. A reason is required; ≥10% or')} {orgCur()} {tx('50,000 needs a manager override.')}</DialogDescription>
+          <DialogDescription>
+            {thresholdAmount > 0
+              ? tx('Discount a single item. A reason is required; more than {{pct}}% or {{amount}} needs a manager override.', { pct: thresholdPercent, amount: fmt(thresholdAmount) })
+              : tx('Discount a single item. A reason is required; more than {{pct}}% needs a manager override.', { pct: thresholdPercent })}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">

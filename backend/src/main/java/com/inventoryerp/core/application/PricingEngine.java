@@ -21,6 +21,14 @@ public interface PricingEngine {
     Quote quote(PriceQuery query);
 
     /**
+     * R-series: as {@link #quote} for a retail till bill, where active promotions also apply (a sales document keeps
+     * its prices: promotions stay off there). Default: {@link #quote}.
+     */
+    default Quote quoteWithPromotions(PriceQuery query) {
+        return quote(query);
+    }
+
+    /**
      * {@code unitPrice} is per the requested unit; null (named price lists only) means the catalogue price with
      * {@code discountPercent}. {@code breakdown}: base price, discount, net, tax and final price.
      */

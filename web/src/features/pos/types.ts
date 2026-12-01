@@ -54,9 +54,18 @@ export interface CartLine {
    */
   punchedById?: string;
   punchedByName?: string;
+  /** R-series: one serial per unit of a serial-tracked product (sent as `serialNumbers`). */
+  serialNumbers?: string[];
+  /** R-series: the lot the till picked (`retail.lotCapture = prompt`). */
+  lotId?: string;
+  /** R-series price override (capability `priceOverride`): the price the cashier set and why. */
+  overridePrice?: number;
+  priceOverrideReason?: string;
+  /** Client-only: the product is serial-tracked (from the catalog / lookup). Never sent. */
+  serialTracking?: boolean;
 }
 
-export type PaymentMethod = 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit';
+export type PaymentMethod = 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit' | 'gift_card';
 
 export interface PaymentTender {
   method: PaymentMethod;
@@ -75,6 +84,11 @@ export interface PosProduct {
   category?: { id: string; name: string } | null;
   image?: string | null;
   isActive: boolean;
+  barcode?: string | null;
+  hasVariants?: boolean;
+  serialTracking?: boolean | null;
+  taxInclusive?: boolean | null;
+  deletedAt?: string | null;
 }
 
 export interface PosHold {

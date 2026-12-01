@@ -16,18 +16,22 @@ export interface PosCapabilities {
   serviceCharge: boolean;
   /** ADR-S100: tips may be taken with a payment and paid out from the drawer. */
   tips: boolean;
+  /** R-series: a cashier may override a line's price (manager approval unless pos:price_override). */
+  priceOverride: boolean;
+  /** R-series: the customer's sales pricelist prices POS lines. */
+  pricelists: boolean;
 }
 
-const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose', 'serviceCharge', 'tips'];
+const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose', 'serviceCharge', 'tips', 'priceOverride', 'pricelists'];
 
 const PROFILES: Record<string, boolean[]> = {
-  // tables courses kds autoFire hold seat blind service tips
-  cafe: [true, false, true, true, true, false, false, false, false],
-  restaurant: [true, true, true, false, true, true, false, true, true],
-  takeaway: [false, false, true, true, true, false, false, false, false],
-  bar: [true, false, true, true, true, false, false, false, false],
-  retail: [false, false, false, true, true, false, false, false, false],
-  rental: [false, false, false, true, false, false, false, false, false],
+  // tables courses kds autoFire hold seat blind service tips priceOverride pricelists
+  cafe: [true, false, true, true, true, false, false, false, false, false, false],
+  restaurant: [true, true, true, false, true, true, false, true, true, false, false],
+  takeaway: [false, false, true, true, true, false, false, false, false, false, false],
+  bar: [true, false, true, true, true, false, false, false, false, false, false],
+  retail: [false, false, false, true, true, false, true, false, false, true, true],
+  rental: [false, false, false, true, false, false, false, false, false, false, false],
 };
 
 /** Labels for the settings page (blind close is set by "show closing amounts"). */
@@ -40,6 +44,8 @@ export const CAPABILITY_LABELS: Partial<Record<keyof PosCapabilities, string>> =
   splitBySeat: tx('Split bills by seat'),
   serviceCharge: tx('Service charge on bills'),
   tips: tx('Tips at payment, paid out from the drawer'),
+  priceOverride: tx('Price override at the till'),
+  pricelists: tx("Customer pricelists price the till's lines"),
 };
 
 /** Every mode the API accepts, for the settings pickers. */

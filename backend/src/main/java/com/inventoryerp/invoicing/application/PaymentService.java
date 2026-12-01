@@ -366,7 +366,7 @@ public class PaymentService {
                     && !a.invoiceId().isEmpty())) {
                 throw ApiException.badRequest("Withholding tax cannot be recorded on a POS invoice collection");
             }
-            if ("store_credit".equals(method)) {
+            if ("store_credit".equals(method) || "gift_card".equals(method)) {
                 throw ApiException.badRequest("Withholding tax cannot be deducted from a store-credit payment");
             }
             if (withholding.compareTo(amount) >= 0) {
@@ -397,7 +397,7 @@ public class PaymentService {
                 : dto.currencyCode().trim().toUpperCase();
         boolean foreign = !payCurrency.equals(baseCode);
         // ADR-S080: a deposit application may be foreign (the deposit's currency, at the deposit's own rate)
-        if (foreign && (withholding.signum() > 0 || "store_credit".equals(method)
+        if (foreign && (withholding.signum() > 0 || "store_credit".equals(method) || "gift_card".equals(method)
                 || (DEPOSIT_METHOD.equals(method) && !Boolean.TRUE.equals(DEPOSIT_APPLICATION.get()))
                 || dto.cashSessionId() != null || dto.refundOfId() != null
                 || allocations.stream().anyMatch(a -> a.invoiceId() != null && !a.invoiceId().isEmpty()))) {
@@ -1061,7 +1061,8 @@ public class PaymentService {
         }
         long invoiceAllocs = jdbc.sql("SELECT count(*) FROM \"PaymentAllocation\" WHERE \"paymentId\" = ?"
                 + " AND \"invoiceId\" IS NOT NULL").param(id).query(Long.class).single();
-        if (payment.get("refundOfId") != null || "store_credit".equals(payment.get("paymentMethod")) || invoiceAllocs > 0) {
+        if (payment.get("refundOfId") != null || "store_credit".equals(payment.get("paymentMethod"))
+                || "gift_card".equals(payment.get("paymentMethod")) || invoiceAllocs > 0) {
             throw ApiException.badRequest("Use the linked POS invoice refund so tender, receivable and stock disposition"
                     + " remain consistent");
         }

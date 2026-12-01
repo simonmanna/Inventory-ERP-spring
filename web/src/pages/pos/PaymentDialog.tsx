@@ -1,4 +1,5 @@
 import { changeDue, tenderLeg } from './tender-math';
+import { dueFor, quickCashAmounts } from '@/features/pos/retail-money';
 import {
   methodsByKind, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
   type PosPaymentMethod as PosMethod,
@@ -10,7 +11,7 @@ const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR'
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote, Smartphone, CreditCard, Building2, Wallet, Check, X, Plus, Gift, UserPlus, AlertTriangle,
-  Settings2,
+  Settings2, Ticket,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
@@ -20,6 +21,9 @@ import { Label } from '@/components/ui/label';
 import type { PaymentMethod, PaymentTender } from './types';
 import { tx } from '@/lib/i18n/tx';
 import { settleWithTip, tipMethodsFor, tipPayload, type TipInput, type TipMethod } from '@/features/pos/tips';
+import { giftCardCodeValid, giftCardTenderDefault, giftCardUsed, type GiftCard } from '@/features/pos/retail-extras';
+import { fetchGiftCard } from '@/features/pos/retail-extras-api';
+import { apiErrorMessage } from '@/lib/api-error';
 
 /** The pay panel offers the tender kinds PLUS a non-tender "settle on account"
  *  mode (credit_settlement) that books the sale to the customer's AR instead of
@@ -40,6 +44,7 @@ const KIND_ICON: Record<string, React.ReactNode> = {
   card: <CreditCard className="h-4 w-4" />,
   bank: <Building2 className="h-4 w-4" />,
   store_credit: <Gift className="h-4 w-4" />,
+  gift_card: <Ticket className="h-4 w-4" />,
 };
 
 const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
@@ -76,12 +81,23 @@ interface Props {
   creditInfo?: { creditLimit: number; outstanding: number; available: number | null; creditHold: boolean } | null;
   /** Opens the customer picker — the credit tile is useless without a customer. */
   onPickCustomer?: () => void;
+  /**
+   * R-series: the bill's total after cash rounding (`rounding.cashTotal`). A bill paid (partly) in cash is due at
+   * this amount; absent = no cash rounding.
+   */
+  cashTotal?: number;
+  /** R-series: offer the gift-card tender (redeemed by code; online only). */
+  giftCardsEnabled?: boolean;
+  /** The server cannot be reached: tenders that need it (gift card) are disabled. */
+  offline?: boolean;
 }
 
 export const PaymentDialog: React.FC<Props> = ({
   open, total, effectiveDiscountPercent = 0, storeCreditBalance = 0, onRequestOverride, onClose, onSettle,
-  creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer, tipsEnabled = false,
+  creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer, tipsEnabled = false, cashTotal,
+  giftCardsEnabled = false, offline = false,
 }) => {
+  const cashDue = cashTotal ?? total;
   const { data: paymentMethods = [] } = usePosPaymentMethods();
   /** Configured method chosen within the active kind (the "provider" step). */
   const [methodId, setMethodId] = useState('');
@@ -92,7 +108,7 @@ export const PaymentDialog: React.FC<Props> = ({
   /** Method label per tender, index-aligned — what the cashier actually picked. */
   const [tenderLabels, setTenderLabels] = useState<string[]>([]);
   const [activeKind, setActiveKind] = useState<SettleMode>('cash');
-  const [tendered, setTendered] = useState(() => String(total));
+  const [tendered, setTendered] = useState(() => String(cashTotal ?? total));
   const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,13 +116,17 @@ export const PaymentDialog: React.FC<Props> = ({
   const [overridePin, setOverridePin] = useState<string | undefined>(undefined);
   const [tipAmount, setTipAmount] = useState('');
   const [tipMethod, setTipMethod] = useState<TipMethod>('cash');
+  /** Gift-card tender: the code typed / scanned and the card it resolved to. */
+  const [giftCode, setGiftCode] = useState('');
+  const [giftCard, setGiftCard] = useState<GiftCard | null>(null);
+  const [giftBusy, setGiftBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setTenders([]);
     setTenderRaw([]);
     setTenderLabels([]);
-    setTendered(String(total));
+    setTendered(String(cashDue));
     setReference('');
     setError(null);
     setOverrideId(undefined);
@@ -115,7 +135,12 @@ export const PaymentDialog: React.FC<Props> = ({
     setMethodId('');
     setTipAmount('');
     setTipMethod('cash');
-  }, [open, total]);
+    setGiftCode('');
+    setGiftCard(null);
+    // Reset only when the dialog opens: a total that moves while it is open (a fresh quote) re-validates the tenders
+    // already entered instead of wiping them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   // Store-credit tile only appears when the selected customer carries a balance.
   // Credit-settlement ("Credit") is ALWAYS offered: hiding it until a customer
@@ -136,24 +161,43 @@ export const PaymentDialog: React.FC<Props> = ({
     if (storeCreditBalance > 0) {
       base.push({ key: 'store_credit', label: tx('Store Credit'), icon: KIND_ICON.store_credit, color: TENDER_KIND_COLOR.store_credit, methods: [] });
     }
+    if (giftCardsEnabled) {
+      base.push({ key: 'gift_card', label: tx('Gift card'), icon: KIND_ICON.gift_card, color: TENDER_KIND_COLOR.gift_card, methods: [] });
+    }
     if (onCreditSale) {
       base.push({ key: 'credit_settlement', label: tx('Credit'), icon: <Wallet className="h-4 w-4" />, color: '#0284c7', methods: [] });
     }
     return base;
-  }, [byKind, storeCreditBalance, onCreditSale]);
+  }, [byKind, storeCreditBalance, onCreditSale, giftCardsEnabled]);
 
   const activeTile = methods.find((m) => m.key === activeKind);
   const kindMethods = activeTile?.methods ?? [];
   // Cash and store credit never need an account; every other kind does. A kind
   // with exactly one configured method skips the provider step entirely.
-  const needsMethod = activeKind !== 'cash' && activeKind !== 'store_credit' && activeKind !== 'credit_settlement';
+  const needsMethod = activeKind !== 'cash' && activeKind !== 'store_credit' && activeKind !== 'credit_settlement'
+    && activeKind !== 'gift_card';
+  const isGift = activeKind === 'gift_card';
   const selectedMethod = kindMethods.find((m) => m.id === methodId)
     ?? (kindMethods.length === 1 ? kindMethods[0] : undefined);
   const unconfigured = needsMethod && kindMethods.length === 0;
   const isCredit = activeKind === 'credit_settlement';
 
   const paid = useMemo(() => tenders.reduce((s, t) => s + (t.amount || 0), 0), [tenders]);
-  const remaining = Math.max(0, total - paid);
+  /** What the bill is due at with the tenders so far (its cash total once cash is among them). */
+  const due = dueFor(tenders, total, cashTotal);
+  const remaining = Math.max(0, due - paid);
+  /** What a cash tender would still have to cover (adding cash switches the bill to its cash total). */
+  const cashRemaining = Math.max(0, cashDue - paid);
+  const kindRemaining = activeKind === 'cash' ? cashRemaining : remaining;
+  /** The total moved under tenders already entered (a new quote): they now cover more than the bill. */
+  const overTendered = tenders.length > 0 && paid > due + 0.000001;
+  const rounded = cashTotal != null && Math.abs(cashTotal - total) > 0.000001;
+
+  // A new total with nothing entered yet: keep the amount box on the amount due.
+  useEffect(() => {
+    if (open && tenders.length === 0) setTendered(String(activeKind === 'cash' ? cashDue : total));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [total, cashDue]);
   // Change = cash over-tender: each tender's raw entered amount minus the amount
   // actually applied to the bill (only cash is allowed to exceed the bill).
   const rawChange = useMemo(() => changeDue(tenders, tenderRaw), [tenders, tenderRaw]);
@@ -167,6 +211,8 @@ export const PaymentDialog: React.FC<Props> = ({
     [tenders],
   );
   const availableCredit = Math.max(0, storeCreditBalance - creditUsed);
+  /** What the looked-up gift card still covers after the tenders already drawing on it. */
+  const giftLeft = giftCard ? Math.max(0, Number(giftCard.balance) - giftCardUsed(tenders, giftCard.code)) : 0;
   const tenderNum = Number(tendered);
   const tenderValid = Number.isFinite(tenderNum) && tenderNum > 0;
   const creditBlocked = activeKind === 'store_credit' && availableCredit <= 0;
@@ -183,8 +229,11 @@ export const PaymentDialog: React.FC<Props> = ({
         ? tx('Choose which wallet the customer paid into.')
         : `Choose which ${TENDER_KIND_LABEL[activeKind]?.toLowerCase()} account this went to.`;
     }
-    if (remaining <= 0) return tx('This bill is already fully covered.');
+    if (kindRemaining <= 0) return tx('This bill is already fully covered.');
     if (creditBlocked) return tx('This customer has no store credit left.');
+    if (isGift && offline) return tx('Gift cards need a connection to the server.');
+    if (isGift && !giftCard) return tx('Enter the gift card code and check its balance.');
+    if (isGift && giftLeft <= 0) return tx('This gift card has nothing left.');
     if (!tenderValid) return tx('Enter the amount to charge.');
     return null;
   })();
@@ -204,7 +253,7 @@ export const PaymentDialog: React.FC<Props> = ({
   const addTender = () => {
     // credit_settlement is not a tender — it's routed to onCreditSale instead.
     if (activeKind === 'credit_settlement') return;
-    if (!tenderValid || remaining <= 0 || creditBlocked) return;
+    if (!tenderValid || kindRemaining <= 0 || creditBlocked) return;
     // The tile decides the account. Only ask when a kind has SEVERAL providers
     // and none is picked yet; a kind with nothing configured is disabled upstream.
     if (needsMethod && !selectedMethod) {
@@ -214,12 +263,22 @@ export const PaymentDialog: React.FC<Props> = ({
     // Cash may exceed the bill (customer overpays → change). The tender LEG stays
     // clamped to `remaining` so tenders still sum to the total (backend guard),
     // while the raw amount handed over is remembered to compute the change.
-    const leg = tenderLeg({ entered: tenderNum, remaining, method: activeKind, availableCredit });
+    const leg = tenderLeg({ entered: tenderNum, remaining: kindRemaining, method: activeKind,
+      availableCredit: activeKind === 'gift_card' ? giftLeft : availableCredit });
     if (!leg) return;
     const { amount, raw } = leg;
     const method: PaymentMethod = activeKind;
     // Cash carries no account: the register's own drawer wins server-side.
     const accountId = method === 'cash' ? undefined : selectedMethod?.accountId ?? undefined;
+    if (method === 'gift_card') {
+      if (!giftCard || offline) return;
+      // The card's code is the tender reference; the server re-checks the balance at settle.
+      setTenders((prev) => [...prev, { method, amount, reference: giftCard.code }]);
+      setTenderRaw((prev) => [...prev, raw]);
+      setTenderLabels((prev) => [...prev, `${TENDER_KIND_LABEL.gift_card} ${giftCard.code}`]);
+      setTendered(''); setError(null);
+      return;
+    }
     setTenders((prev) => [...prev, { method, amount, accountId, reference: reference.trim() || undefined }]);
     setTenderRaw((prev) => [...prev, raw]);
     setTenderLabels((prev) => [...prev, selectedMethod?.label ?? TENDER_KIND_LABEL[method] ?? method]);
@@ -234,7 +293,19 @@ export const PaymentDialog: React.FC<Props> = ({
 
   // A-019: match the backend's ε (1e-6) — the old 0.01 slack let a 1-cent-short
   // tender through to the server, which then 400'd mid-payment.
-  const canSettle = tenders.length > 0 && paid >= total - 0.000001;
+  const canSettle = tenders.length > 0 && paid >= due - 0.000001 && !overTendered;
+
+  /** Quick cash: add a cash tender of exactly this handed-over amount. */
+  const addQuickCash = (amount: number) => {
+    if (activeKind !== 'cash' || cashRemaining <= 0) return;
+    const leg = tenderLeg({ entered: amount, remaining: cashRemaining, method: 'cash' });
+    if (!leg) return;
+    setTenders((prev) => [...prev, { method: 'cash', amount: leg.amount }]);
+    setTenderRaw((prev) => [...prev, leg.raw]);
+    setTenderLabels((prev) => [...prev, TENDER_KIND_LABEL.cash ?? 'Cash']);
+    setTendered(''); setError(null);
+  };
+  const quickCash = activeKind === 'cash' && cashRemaining > 0 ? quickCashAmounts(cashRemaining, orgCur()) : [];
 
   const settle = async () => {
     if (!canSettle) return;
@@ -270,6 +341,27 @@ export const PaymentDialog: React.FC<Props> = ({
     }
   };
 
+  /** Look the gift card up and default the amount to what it can cover. */
+  const checkGiftCard = async () => {
+    const code = giftCode.trim();
+    if (!giftCardCodeValid(code)) { setError(tx('A gift card code is 4 to 40 letters, digits or dashes.')); return; }
+    setGiftBusy(true); setError(null);
+    try {
+      const card = await fetchGiftCard(code);
+      setGiftCard(card);
+      if (card.status !== 'active') {
+        setError(tx('Gift card is void or expired'));
+      } else {
+        setTendered(String(giftCardTenderDefault(card.balance, remaining, giftCardUsed(tenders, card.code))));
+      }
+    } catch (e) {
+      setGiftCard(null);
+      setError(apiErrorMessage(e, tx('Gift card not found')));
+    } finally {
+      setGiftBusy(false);
+    }
+  };
+
   const requestOverride = async () => {
     const result = await onRequestOverride('discount');
     if (result) { setOverrideId(result.managerId); setOverridePin(result.pin); }
@@ -277,7 +369,17 @@ export const PaymentDialog: React.FC<Props> = ({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-[860px] p-0 overflow-hidden">
+      <DialogContent
+        className="sm:max-w-[860px] p-0 overflow-hidden"
+        onKeyDown={(e) => {
+          // Enter settles once the tenders cover the bill (the amount box handles its own Enter).
+          const tag = (e.target as HTMLElement)?.tagName;
+          if (e.key === 'Enter' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON' && canSettle && !busy && !isCredit) {
+            e.preventDefault();
+            void settle();
+          }
+        }}
+      >
         <DialogHeader className="bg-gradient-to-r from-emerald-500 to-emerald-700 text-white p-4">
           <DialogTitle className="text-white text-base font-bold flex items-center gap-2">
             <Wallet className="h-4 w-4" /> {tx('Charge')}
@@ -430,6 +532,27 @@ export const PaymentDialog: React.FC<Props> = ({
                 </span>
               </div>
             ) : null}
+            {isGift ? (
+              <div className="space-y-1.5" data-testid="gift-card-tender">
+                <Label>{tx('Gift card code')}</Label>
+                <div className="flex gap-2">
+                  <Input value={giftCode} className="font-mono" placeholder={tx('Scan or type the code')} disabled={offline}
+                    onChange={(e) => { setGiftCode(e.target.value); setGiftCard(null); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void checkGiftCard(); } }} />
+                  <Button type="button" variant="outline" disabled={offline || giftBusy || !giftCode.trim()} onClick={() => void checkGiftCard()}>
+                    {giftBusy ? tx('Checking…') : tx('Check balance')}
+                  </Button>
+                </div>
+                {offline ? (
+                  <p className="text-xs text-amber-700">{tx('Gift cards are not available offline. Take another payment method.')}</p>
+                ) : giftCard ? (
+                  <p className="text-xs font-semibold text-pink-700">
+                    {tx('Card {{code}}: {{balance}} left', { code: giftCard.code, balance: fmt(giftLeft) })}
+                    {giftCard.expiresAt ? ' · ' + tx('expires {{d}}', { d: String(giftCard.expiresAt).slice(0, 10) }) : ''}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             <div>
               <Label>{activeKind === 'cash' ? tx('Cash tendered') : tx('Amount to charge')}</Label>
               <Input
@@ -438,10 +561,29 @@ export const PaymentDialog: React.FC<Props> = ({
                 onChange={(e) => setTendered(e.target.value)}
                 placeholder="0"
                 className="text-right text-xl h-12 font-mono font-bold"
-                autoFocus
-                disabled={unconfigured}
-                onKeyDown={(e) => { if (e.key === 'Enter') addTender(); }}
+                autoFocus={!isGift}
+                disabled={unconfigured || (isGift && (!giftCard || offline))}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  if (canSettle && !busy && tendered.trim() === '') void settle();
+                  else addTender();
+                }}
               />
+              {quickCash.length > 0 && !unconfigured ? (
+                <div className="flex flex-wrap gap-1.5 mt-2" data-testid="quick-cash">
+                  {quickCash.map((a, i) => (
+                    <button
+                      key={a}
+                      type="button"
+                      className="px-2.5 py-1.5 rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100"
+                      onClick={() => addQuickCash(a)}
+                    >
+                      {i === 0 ? tx('Exact') + ' ' : ''}{Number(a).toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {activeKind === 'store_credit' ? (
                 <div className="flex items-center gap-2 mt-2 text-xs">
                   <span className="font-semibold text-sky-700">{tx('Available credit:')} {fmt(availableCredit)}</span>
@@ -457,7 +599,7 @@ export const PaymentDialog: React.FC<Props> = ({
               ) : null}
             </div>
 
-            {activeKind !== 'cash' && activeKind !== 'store_credit' && !unconfigured ? (
+            {activeKind !== 'cash' && activeKind !== 'store_credit' && !isGift && !unconfigured ? (
               <div>
                 <Label>
                   {tx('Reference / transaction id')} {selectedMethod?.requiresReference ? tx('(recommended)') : tx('(optional)')}
@@ -477,7 +619,7 @@ export const PaymentDialog: React.FC<Props> = ({
               className="w-full"
               style={{ background: activeTile?.color }}
             >
-              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {selectedMethod?.label ?? activeTile?.label} — {fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : remaining) : Math.min(tenderValid ? tenderNum : remaining, activeKind === 'store_credit' ? Math.min(remaining, availableCredit) : remaining))}
+              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {selectedMethod?.label ?? activeTile?.label} — {fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : kindRemaining) : Math.min(tenderValid ? tenderNum : kindRemaining, activeKind === 'store_credit' ? Math.min(kindRemaining, availableCredit) : isGift ? Math.min(kindRemaining, giftLeft) : kindRemaining))}
             </Button>
 
             {/* Never leave a dead button unexplained. */}
@@ -492,6 +634,9 @@ export const PaymentDialog: React.FC<Props> = ({
 
             )}
 
+            {overTendered ? (
+              <p className="text-sm text-amber-700">{tx('The total changed to {{v1}}. Remove a payment and enter it again.', { v1: fmt(due) })}</p>
+            ) : null}
             {error ? <p className="text-sm text-rose-600">{error}</p> : null}
           </div>
 
@@ -499,7 +644,12 @@ export const PaymentDialog: React.FC<Props> = ({
           <div className="bg-slate-50 border-l border-slate-200 p-4 flex flex-col">
             <div className="text-center mb-3">
               <div className="text-xs uppercase tracking-wider text-slate-500">{tx('Total due')}</div>
-              <div className="text-3xl font-extrabold text-slate-800 mt-1">{fmt(total)}</div>
+              <div className="text-3xl font-extrabold text-slate-800 mt-1">{fmt(due)}</div>
+              {rounded ? (
+                <div className="text-[11px] text-slate-500 mt-1" data-testid="cash-rounding">
+                  {tx('Bill {{v1}} · cash total {{v2}} (rounding {{v3}})', { v1: fmt(total), v2: fmt(cashTotal ?? total), v3: fmt((cashTotal ?? total) - total) })}
+                </div>
+              ) : null}
             </div>
             <div className="space-y-1 text-sm">
               <div className="flex justify-between"><span>{tx('Tenders entered')}</span><span className="font-mono">{fmt(paid)}</span></div>
@@ -564,7 +714,7 @@ export const PaymentDialog: React.FC<Props> = ({
                 ? tx('Processing…')
                 : isCredit
                   ? <><Wallet className="h-4 w-4 mr-1" /> {tx('Charge')} {fmt(total)} {tx('to account')}</>
-                  : <><Check className="h-4 w-4 mr-1" /> {tx('Settle')} {fmt(total)}</>}
+                  : <><Check className="h-4 w-4 mr-1" /> {tx('Settle')} {fmt(due)}</>}
             </Button>
           </div>
         </div>

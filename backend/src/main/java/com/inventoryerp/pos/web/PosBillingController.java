@@ -49,7 +49,7 @@ public class PosBillingController {
     public Map<String, Object> refund(@PathVariable String id, @Valid @RequestBody RefundInvoiceRequest dto) {
         List<Map<String, Object>> lines = dto.lines() == null ? null : (List<Map<String, Object>>) PosDtos.js(dto.lines());
         return billing.refund(id, dto.reason(), dto.overrideById(), dto.overridePin(), dto.stockDisposition(),
-                dto.cashSessionId(), lines);
+                dto.cashSessionId(), lines, dto.refundTo());
     }
 
     @PostMapping("/{id}/write-off")

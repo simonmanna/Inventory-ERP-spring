@@ -419,6 +419,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/orders', label: tx('Orders'), icon: ClipboardList },
       { to: '/pos/cash-registers', label: tx('Cash Register'), icon: Banknote, permission: PERMISSIONS.cashSession.read },
       { to: '/pos/receipts', label: tx('POS Receipts'), icon: ScrollText, permission: PERMISSIONS.pos.read },
+      { to: '/pos/fiscal-queue', label: tx('Fiscal queue'), icon: ListChecks, permission: PERMISSIONS.pos.read, group: 'Reporting' },
       { to: '/returns', label: tx('POS Returns'), icon: ListRestart, permission: PERMISSIONS.pos.read },
       { to: '/pos/receivables', label: tx('Receivables'), icon: HandCoins, permission: PERMISSIONS.pos.read },
       { to: '/pos/kds', label: tx('Kitchen Display'), icon: ChefHat, permission: PERMISSIONS.pos.kds, posVisibility: 'showKitchenDisplay' },

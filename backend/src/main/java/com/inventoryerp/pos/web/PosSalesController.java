@@ -13,6 +13,7 @@ import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.pos.application.PosInvoiceService;
+import com.inventoryerp.pos.application.PosLineVoidService;
 import com.inventoryerp.pos.application.PosService;
 import com.inventoryerp.pos.web.PosOrderDtos.OrderLineModifierRequest;
 import com.inventoryerp.pos.web.PosOrderDtos.TenderRequest;
@@ -60,7 +61,12 @@ public class PosSalesController {
             Double accompanimentPriceImpact,
             String comboId,
             Boolean taxInclusive,
-            Double course) {}
+            Double course,
+            // R-series (docs/spec/pos-retail.md): serials / lot sold, and a manager-approved line price.
+            List<String> serialNumbers,
+            String lotId,
+            @DecimalMin(value = "0", message = MIN0) Double overridePrice,
+            String priceOverrideReason) {}
 
     /** {@code CheckoutDto}. */
     public record CheckoutRequest(
@@ -86,7 +92,27 @@ public class PosSalesController {
             @OneOf({"dine_in", "takeaway", "delivery"}) String orderType,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
             @OneOf({"tender", "credit"}) String settleMode,
-            @Valid PosOrderDtos.TipRequest tip) {}
+            @Valid PosOrderDtos.TipRequest tip,
+            // R-series: the open, unbilled order an offline-sold retail cart replaces (cancelled with the sale).
+            String replacesOrderId) {}
+
+    /** R-series {@code POST /pos/line-voids}: lines removed from a cart before they were billed. */
+    public record LineVoidRequest(
+            String orderId,
+            String cashSessionId,
+            @NotNull(message = STR) String reason,
+            @NotNull(message = ARR) @ArrayMinSize(1) @Valid List<LineVoidLine> lines,
+            String approvedById,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt) {}
+
+    /** One removed line. */
+    public record LineVoidLine(
+            String productId,
+            String variantId,
+            String menuItemId,
+            @NotNull(message = STR) String description,
+            @NotNull(message = NUM) @DecimalMin(value = "0", message = MIN0) java.math.BigDecimal quantity,
+            java.math.BigDecimal unitPrice) {}
 
     /** {@code VoidDto}. */
     public record VoidRequest(
@@ -146,10 +172,25 @@ public class PosSalesController {
 
     private final PosService svc;
     private final PosInvoiceService billing;
+    private final PosLineVoidService lineVoids;
 
-    public PosSalesController(PosService svc, PosInvoiceService billing) {
+    public PosSalesController(PosService svc, PosInvoiceService billing, PosLineVoidService lineVoids) {
         this.svc = svc;
         this.billing = billing;
+        this.lineVoids = lineVoids;
+    }
+
+    @PostMapping("/line-voids")
+    @Idempotent
+    @RequirePermissions(Permissions.POS__CHECKOUT)
+    public Map<String, Object> recordLineVoids(@Valid @RequestBody LineVoidRequest dto) {
+        return lineVoids.record(toLineVoidInput(dto));
+    }
+
+    static PosLineVoidService.Input toLineVoidInput(LineVoidRequest dto) {
+        return new PosLineVoidService.Input(dto.orderId(), dto.cashSessionId(), dto.reason(), dto.lines().stream()
+                .map(l -> new PosLineVoidService.Line(l.productId(), l.variantId(), l.menuItemId(), l.description(),
+                        l.quantity(), l.unitPrice())).toList(), dto.approvedById(), dto.occurredAt());
     }
 
     @PostMapping("/checkout")

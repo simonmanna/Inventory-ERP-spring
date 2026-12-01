@@ -300,7 +300,7 @@ export function useRecordMovement() {
 export function useRecordDrawerOpening() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { sessionId?: string; cashRegisterId?: string; reason: 'sale' | 'refund' | 'cash_movement' | 'no_sale' | 'float' | 'other'; note?: string }) =>
+    mutationFn: async (body: { sessionId?: string; cashRegisterId?: string; reason: 'sale' | 'refund' | 'cash_movement' | 'no_sale' | 'float' | 'other'; note?: string; overrideById?: string; overridePin?: string }) =>
       submitCashOperation('/pos/cash-drawer/openings', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -423,7 +423,7 @@ export interface CheckoutBody {
     comboId?: string;
     taxInclusive?: boolean;
   }>;
-  tenders?: Array<{ method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit'; amount: number; reference?: string }>;
+  tenders?: Array<{ method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit' | 'gift_card'; amount: number; reference?: string }>;
   paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
   amountTendered?: number;
   tip?: TipInput;
@@ -758,7 +758,7 @@ export function useReceipt(id: string | undefined) {
 export function useRefundSale() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; _idemKey: string }) =>
+    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['pos-reports'] }); qc.invalidateQueries({ queryKey: ['pos-store-credit'] }); },
   });
@@ -794,7 +794,7 @@ export function useSendToKitchen() {
 
 export function useVerifyOverride() {
   return useMutation({
-    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' }) =>
+    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' }) =>
       (await api.post('/pos/override/verify', body)).data,
   });
 }

@@ -36,7 +36,7 @@ class MigrationTest {
             PosDatabase.MIGRATION_5_6, PosDatabase.MIGRATION_6_7, PosDatabase.MIGRATION_7_8,
             PosDatabase.MIGRATION_8_9, PosDatabase.MIGRATION_9_10, PosDatabase.MIGRATION_10_11,
             PosDatabase.MIGRATION_11_12, PosDatabase.MIGRATION_12_13, PosDatabase.MIGRATION_13_14,
-            PosDatabase.MIGRATION_14_15,
+            PosDatabase.MIGRATION_14_15, PosDatabase.MIGRATION_15_16,
         )
         // Unsynced sales survive the upgrade.
         db.query("SELECT COUNT(*) FROM op_queue WHERE status = 'queued'").use { c ->
@@ -63,6 +63,6 @@ class MigrationTest {
 
     private companion object {
         const val DB = "migration-test.db"
-        const val LATEST = 15
+        const val LATEST = 16
     }
 }

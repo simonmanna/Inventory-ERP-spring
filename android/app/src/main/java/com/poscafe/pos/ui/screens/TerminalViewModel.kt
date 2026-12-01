@@ -340,6 +340,7 @@ class TerminalViewModel @Inject constructor(
             firedLineIds = emptySet()
             selectedCustomer = null
             orderDiscountPercent = 0.0
+            orderDiscountReason = null
         }
     }
 
@@ -348,10 +349,10 @@ class TerminalViewModel @Inject constructor(
         val table = selectedTable.value ?: return
         val round = cart.filter { it.lineId !in firedLineIds }
         if (round.isEmpty()) return
-        val host = config.printerHost
+        val target = config.printerTarget()
         viewModelScope.launch {
-            if (host != null) {
-                val printed = runCatching { printer.printKot(host = host, title = tableLabel(table), lines = round) }
+            if (target != null) {
+                val printed = runCatching { printer.printKot(target = target, title = tableLabel(table), lines = round) }
                 if (printed.isFailure) {
                     // ADR-S096: the round did not reach the kitchen, so it stays unfired; pressing again resends it.
                     error = "KOT print failed: ${printed.exceptionOrNull()?.message} — the items were not sent; try again"
@@ -418,6 +419,7 @@ class TerminalViewModel @Inject constructor(
             cart = emptyList()
             selectedCustomer = null
             orderDiscountPercent = 0.0
+            orderDiscountReason = null
         }
     }
 
@@ -589,8 +591,16 @@ class TerminalViewModel @Inject constructor(
                 productSearchQuery.value = ""
             }
             is ScanMatch.Pack -> {
-                addProductPack(m.product, m.pack.quantity, m.pack.name)
-                scanFeedback = ScanFeedback("Added ${m.product.name} · ${m.pack.name}", ok = true)
+                val qty = m.salesQuantity
+                if (qty == null) {
+                    // Never guess: a case of base units sent as sales units bills the wrong quantity.
+                    val why = PackUnits.unknownFactorMessage(m.product.name, m.pack.name)
+                    scanFeedback = ScanFeedback(why, ok = false)
+                    error = why
+                } else {
+                    addProductPack(m.product, qty, m.pack.name)
+                    scanFeedback = ScanFeedback("Added ${m.product.name} · ${m.pack.name}", ok = true)
+                }
                 productSearchQuery.value = ""
             }
             is ScanMatch.NotFound -> if (fromCamera && m.code.isNotEmpty()) {
@@ -672,13 +682,16 @@ class TerminalViewModel @Inject constructor(
         }
     }
 
-    /** Add a whole pack = `quantity` base units of the product as one line. */
-    private fun addProductPack(product: ProductEntity, quantity: Double, packName: String) {
+    /**
+     * Add a whole pack as one line. [salesQuantity] is the pack in the product's sales unit ([PackUnits]), the unit
+     * `salesPrice` is per and the server reads the line's quantity in, so `quantity`, `unitPrice` and `uomId` agree.
+     */
+    private fun addProductPack(product: ProductEntity, salesQuantity: java.math.BigDecimal, packName: String) {
         cart = cart + CartEngine.CartLine(
             lineId = UUID.randomUUID().toString(),
             productId = product.id,
             name = "${product.name} · $packName",
-            quantity = quantity,
+            quantity = salesQuantity.toDouble(),
             baseUnitPrice = product.salesPrice,
             taxRatePercent = product.taxRate,
             taxInclusive = product.taxInclusive,
@@ -769,12 +782,19 @@ class TerminalViewModel @Inject constructor(
     }
 
     /** Per-line discount %. Folds into the line via CartEngine before tax. */
-    fun setLineDiscount(lineId: String, percent: Double) {
+    fun setLineDiscount(lineId: String, percent: Double, reason: String? = null) {
         val p = percent.coerceIn(0.0, 100.0)
-        cart = cart.map { if (it.lineId == lineId) it.copy(discountPercent = p) else it }
+        val r = reason?.trim()?.takeIf { it.isNotEmpty() && p > 0 }
+        cart = cart.map { if (it.lineId == lineId) it.copy(discountPercent = p, discountReason = r) else it }
     }
 
-    fun setOrderDiscount(percent: Double) { orderDiscountPercent = percent.coerceIn(0.0, 100.0) }
+    fun setOrderDiscount(percent: Double, reason: String? = null) {
+        orderDiscountPercent = percent.coerceIn(0.0, 100.0)
+        orderDiscountReason = reason?.trim()?.takeIf { it.isNotEmpty() && orderDiscountPercent > 0 }
+    }
+
+    /** R-series (audit P0-1): why the whole order is discounted (sent as `discountReason`). */
+    var orderDiscountReason by mutableStateOf<String?>(null); private set
 
     fun clear() {
         if (cart.any { it.lineId in firedLineIds }) {
@@ -783,6 +803,7 @@ class TerminalViewModel @Inject constructor(
         }
         cart = emptyList()
         orderDiscountPercent = 0.0
+        orderDiscountReason = null
     }
 
     /** Split tender: settle the whole cart with one or more payment legs. */
@@ -834,6 +855,7 @@ class TerminalViewModel @Inject constructor(
                     orderType = if (table != null) "dine_in" else "takeaway",
                     partnerId = selectedCustomer?.id,
                     transactionDiscountPercent = orderDiscountPercent,
+                    discountReason = orderDiscountReason,
                 )
                 printSale(sale, billLines, tenders, user.displayName)
                 val remaining = cart.filterNot { it.lineId in lineIds }
@@ -842,6 +864,7 @@ class TerminalViewModel @Inject constructor(
                     table?.let { tabRepo.clear(it.id) }
                     cart = emptyList()
                     orderDiscountPercent = 0.0
+                    orderDiscountReason = null
                     selectedTable.value = null
                     selectedCustomer = null
                     takeaway.value = false
@@ -865,10 +888,10 @@ class TerminalViewModel @Inject constructor(
         tenders: List<SaleRepository.Tender>,
         cashierName: String,
     ) {
-        val host = config.printerHost ?: return
+        val target = config.printerTarget() ?: return
         runCatching {
             printer.printReceipt(
-                host = host,
+                target = target,
                 header = config.receiptHeader(),
                 sale = sale,
                 lines = lines,
@@ -876,6 +899,8 @@ class TerminalViewModel @Inject constructor(
                 cashierName = cashierName,
                 offline = !config.standalone,
                 footer = config.receiptFooter,
+                // The drawer hangs off the receipt printer: a sale with a cash leg opens it with its receipt.
+                kickDrawer = ReceiptPrinter.paysCash(tenders),
             )
         }
     }

@@ -35,7 +35,8 @@ public class PosOverridesController {
             String pin,
             String password,
             @NotNull(message = "must be one of the following values: discount, void, manual_refund")
-            @OneOf({"discount", "void", "manual_refund"}) String overrideKind) {}
+            // R-series (docs/spec/pos-retail.md): price_change, the retail till's manual price approval
+            @OneOf({"discount", "price_change", "void", "manual_refund"}) String overrideKind) {}
 
     private final PosOverridesService svc;
 

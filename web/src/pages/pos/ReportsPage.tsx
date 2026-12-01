@@ -98,7 +98,10 @@ const TABS: Array<{ id: TabId; label: string }> = [
 
 const ReportsPage: React.FC = () => {
   const permissions = useAuthStore((s) => s.permissions);
-  const [tab, setTab] = useState<TabId>('sales');
+  // `?tab=x` opens a tab directly (the retail till's X report button); an unknown or hidden tab falls back below.
+  const [tab, setTab] = useState<TabId>(() => {
+    try { return (new URLSearchParams(window.location.search).get('tab') as TabId) || 'sales'; } catch { return 'sales'; }
+  });
   // Report visibility is configurable per role (Settings → Report Permissions).
   const canViewReport = useCanViewReport();
   const visibleTabs = useMemo(() => TABS.filter((t) => canViewReport(`pos.${t.id}`)), [canViewReport]);

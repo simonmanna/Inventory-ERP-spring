@@ -50,7 +50,9 @@ public class PartnerController {
             String notes,
             Map<String, Object> customFields,
             List<Map<String, Object>> contacts,
-            List<Map<String, Object>> addresses) {}
+            List<Map<String, Object>> addresses,
+            // R-series (V766): the POS sells to this customer without output tax.
+            Boolean taxExempt) {}
 
     /** {@code UpdatePartnerDto}. */
     public record UpdatePartnerRequest(
@@ -72,7 +74,9 @@ public class PartnerController {
             String notes,
             Map<String, Object> customFields,
             List<Map<String, Object>> contacts,
-            List<Map<String, Object>> addresses) {}
+            List<Map<String, Object>> addresses,
+            // R-series (V766): the POS sells to this customer without output tax.
+            Boolean taxExempt) {}
 
     /** One contact of a partner (contacts tab). */
     public record ContactRequest(

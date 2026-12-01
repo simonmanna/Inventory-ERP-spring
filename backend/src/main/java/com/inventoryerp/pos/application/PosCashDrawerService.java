@@ -37,7 +37,52 @@ public class PosCashDrawerService {
 
     /** One opening to record. {@code sessionId} and {@code cashRegisterId} are optional (see {@link #record}). */
     public record OpeningInput(String sessionId, String cashRegisterId, String reason, String note,
-            String referenceType, String referenceId, String occurredAt) {}
+            String referenceType, String referenceId, String occurredAt, String overrideById, String overridePin) {
+
+        public OpeningInput(String sessionId, String cashRegisterId, String reason, String note, String referenceType,
+                String referenceId, String occurredAt) {
+            this(sessionId, cashRegisterId, reason, note, referenceType, referenceId, occurredAt, null, null);
+        }
+    }
+
+    private PosSettingsService settings;
+    private PosOverridesService overrides;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRetail(PosSettingsService settings, PosOverridesService overrides) {
+        this.settings = settings;
+        this.overrides = overrides;
+    }
+
+    /**
+     * R-series ({@code retail.noSaleRequiresApproval}): a no-sale opening needs a manager approval ({@code no_sale},
+     * {@code pos:override}): the caller's own right, else {@code overrideById} + PIN. An offline replay is never refused;
+     * the opening is noted as unapproved. Returns the approver (null when not needed or not given).
+     */
+    private String noSaleApproval(OpeningInput in) {
+        if (settings == null || !settings.retail().noSaleRequiresApproval()) {
+            return null;
+        }
+        if (TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__OVERRIDE)) {
+            return TenantContext.userId();
+        }
+        boolean offline = com.inventoryerp.kernel.common.OfflineReplay.active();
+        if (in.overrideById() == null || in.overrideById().isBlank()) {
+            if (offline) {
+                return null;
+            }
+            throw ApiException.forbidden("Opening the drawer without a sale requires manager approval and PIN");
+        }
+        try {
+            overrides.verifyOperationApproval(in.overrideById(), in.overridePin(), "no_sale");
+            return in.overrideById();
+        } catch (RuntimeException e) {
+            if (offline) {
+                return null;
+            }
+            throw e;
+        }
+    }
 
     private final JdbcClient jdbc;
     private final AuditService audit;
@@ -75,6 +120,10 @@ public class PosCashDrawerService {
         Instant resolved = OccurredAt.resolveRecorded(in.occurredAt(), "cash_drawer.open");
         Instant occurredAt = resolved != null ? resolved : Instant.now();
         boolean noSale = "no_sale".equals(in.reason());
+        String approvedById = noSale ? noSaleApproval(in) : null;
+        String finalNote = noSale && approvedById == null && settings != null
+                && settings.retail().noSaleRequiresApproval()
+                ? (note == null ? "Offline no-sale without approval" : note + " | Offline no-sale without approval") : note;
         return tx.execute(st -> {
             Map<String, Object> session = session(organizationId, userId, in, noSale);
             String registerId = session != null ? (String) session.get("cashRegisterId") : in.cashRegisterId();
@@ -97,13 +146,13 @@ public class PosCashDrawerService {
             String sessionId = session == null ? null : (String) session.get("id");
             String id = UUID.randomUUID().toString();
             jdbc.sql("INSERT INTO \"CashDrawerOpening\" (id, \"organizationId\", \"branchId\", \"cashSessionId\","
-                    + " \"cashRegisterId\", \"userId\", reason, note, \"referenceType\", \"referenceId\", \"occurredAt\")"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").params(id, organizationId, branchId, sessionId,
-                            registerId, userId, in.reason(), note, in.referenceType(), in.referenceId(),
-                            SqlRows.ts(occurredAt)).update();
+                    + " \"cashRegisterId\", \"userId\", reason, note, \"referenceType\", \"referenceId\", \"occurredAt\","
+                    + " \"approvedById\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").params(id, organizationId, branchId,
+                            sessionId, registerId, userId, in.reason(), finalNote, in.referenceType(), in.referenceId(),
+                            SqlRows.ts(occurredAt), approvedById).update();
             audit.recordInTx(AuditInput.of("CashDrawerOpening", id, "create", null, Obj.of("cashSessionId", sessionId,
                     "cashRegisterId", registerId, "reason", in.reason(), "referenceType", in.referenceType(),
-                    "referenceId", in.referenceId())));
+                    "referenceId", in.referenceId(), "approvedById", approvedById)));
             events.publishOnCommit(DomainEvents.POS_CASH_DRAWER_OPENED, Obj.of("organizationId", organizationId,
                     "openingId", id, "cashRegisterId", registerId, "cashSessionId", sessionId, "userId", userId,
                     "reason", in.reason()));

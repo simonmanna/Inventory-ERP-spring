@@ -411,6 +411,24 @@ interface ProductPackagingDao {
 }
 
 @Dao
+interface ProductUomDao {
+    /** The product's own factor for [uomId] (base units per 1 of it), when it declares one. */
+    @Query("SELECT * FROM product_uoms WHERE productId = :productId AND uomId = :uomId LIMIT 1")
+    suspend fun forUnit(productId: String, uomId: String): ProductUomEntity?
+
+    @Query("SELECT COUNT(*) FROM product_uoms") suspend fun count(): Int
+    @Upsert suspend fun upsertAll(rows: List<ProductUomEntity>)
+    @Query("DELETE FROM product_uoms") suspend fun deleteAll()
+
+    /** `uomConversions` is a full set: what the server no longer sends is gone. */
+    @Transaction
+    suspend fun replaceAll(rows: List<ProductUomEntity>) {
+        deleteAll()
+        if (rows.isNotEmpty()) upsertAll(rows)
+    }
+}
+
+@Dao
 interface ProductVariantDao {
     @Query("SELECT * FROM product_variants WHERE isActive = 1 AND productId = :productId ORDER BY name")
     suspend fun forProduct(productId: String): List<ProductVariantEntity>

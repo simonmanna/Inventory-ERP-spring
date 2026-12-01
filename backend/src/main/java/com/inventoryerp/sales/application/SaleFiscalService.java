@@ -48,9 +48,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * sale-owned and submission-owned operations are retired.
  */
 @Service
-public class SaleFiscalService {
+public class SaleFiscalService implements com.inventoryerp.pos.application.PosFiscalPort {
 
     private static final Logger log = LoggerFactory.getLogger(SaleFiscalService.class);
+    private static final tools.jackson.databind.json.JsonMapper JSON =
+            tools.jackson.databind.json.JsonMapper.builder().build();
     static final int MAX_ATTEMPTS = 5;
     /** A claim older than this was left by a worker that stopped; the next attempt takes it over, lookup first. */
     static final Duration CLAIM_TIMEOUT = Duration.ofMinutes(2);
@@ -123,11 +125,14 @@ public class SaleFiscalService {
 
     private Map<String, Object> enqueue(Target t, String provider, String operation, String documentId,
             Map<String, Object> payload, String reason) {
+        // R-series: a POS invoice's operation has no Sale (ownerKind pos, reference pos:<invoiceId>:<operation>:<n>)
+        String kind = t.saleId() == null ? "pos" : "document";
+        String prefix = t.saleId() == null ? "pos:" : "doc:";
         // operations are numbered per document and operation
         long n = db.count("SELECT count(*) FROM \"FiscalDocument\" WHERE \"invoiceId\" = ? AND operation = ? AND"
-                + " \"ownerKind\" = 'document'", List.of(documentId, operation));
-        Map<String, Object> doc = db.insert("FiscalDocument", Obj.of("salesOrderId", t.saleId(), "ownerKind", "document",
-                "invoiceId", documentId, "provider", provider, "operation", operation, "requestRef", "doc:" + documentId
+                + " \"ownerKind\" = ?", List.of(documentId, operation, kind));
+        Map<String, Object> doc = db.insert("FiscalDocument", Obj.of("salesOrderId", t.saleId(), "ownerKind", kind,
+                "invoiceId", documentId, "provider", provider, "operation", operation, "requestRef", prefix + documentId
                         + ":" + operation + ":" + (n + 1), "requestPayload", null, "reason", reason, "userId", user()));
         db.update("UPDATE \"FiscalDocument\" SET \"requestPayload\" = ?::jsonb WHERE id = ?"
                 + " AND \"organizationId\" = ?", EntityJson.toJson(
@@ -137,6 +142,146 @@ public class SaleFiscalService {
             run(str(doc.get("id")));
         }
         return db.row("SELECT * FROM \"FiscalDocument\" WHERE id = ? AND \"organizationId\" = ?", doc.get("id"), org());
+    }
+
+    // ------------------------------------------------------------------ POS invoices (R-series)
+
+    /**
+     * R-series (docs/spec/pos-retail.md "EFRIS"): the fiscal provider POS invoices go to — the organization's
+     * {@code SalesSettings.fiscalProvider}, else {@code none} (nothing is queued).
+     */
+    public String posProvider() {
+        return providerFor(null);
+    }
+
+    /**
+     * R-series: queue {@code operation} ({@code issue}, or {@code credit_note} with {@code originalInvoiceId}) for a POS
+     * invoice in the current transaction. A local provider completes it at once; any other is sent by the fiscal job.
+     * The invoice's {@code fiscalStatus} follows the issue: {@code pending}, then {@code signed} or {@code failed}.
+     */
+    @Override
+    public Map<String, Object> requestForPosInvoice(String invoiceId, String operation, Map<String, Object> payload,
+            String reason) {
+        String provider = posProvider();
+        if ("none".equals(provider)) {
+            return null;
+        }
+        if ("issue".equals(operation)) {
+            db.update("UPDATE \"Invoice\" SET \"fiscalStatus\" = 'pending', \"updatedAt\" = " + NOW + " WHERE id = ?"
+                    + " AND \"organizationId\" = ?", invoiceId, org());
+        }
+        return enqueue(new Target(null), provider, operation, invoiceId, payload, reason);
+    }
+
+    /** R-series: every fiscal operation of a POS invoice, oldest first. */
+    @Override
+    public List<Map<String, Object>> posOperations(String invoiceId) {
+        return db.rows("SELECT * FROM \"FiscalDocument\" WHERE \"invoiceId\" = ? AND \"organizationId\" = ? AND"
+                + " \"ownerKind\" = 'pos' ORDER BY \"createdAt\", id", invoiceId, org());
+    }
+
+    /**
+     * R-series: send a POS invoice's open operations again (each keeps its reference; an unknown outcome is looked up
+     * first), and queue a failed issue / credit note once more under a new reference when nothing for it is live.
+     */
+    @Override
+    public List<Map<String, Object>> posRetry(String invoiceId) {
+        for (String operation : List.of("issue", "credit_note")) {
+            retrySafe.executeWithoutResult(s -> {
+                Map<String, Object> last = db.row("SELECT * FROM \"FiscalDocument\" WHERE \"invoiceId\" = ? AND"
+                        + " \"organizationId\" = ? AND \"ownerKind\" = 'pos' AND operation = ? ORDER BY \"createdAt\" DESC,"
+                        + " id DESC LIMIT 1", invoiceId, org(), operation);
+                if (last != null && "failed".equals(str(last.get("status")))) {
+                    enqueue(new Target(null), str(last.get("provider")), operation, invoiceId, payload(last),
+                            "retry of " + last.get("requestRef"));
+                    if ("issue".equals(operation)) {
+                        db.update("UPDATE \"Invoice\" SET \"fiscalStatus\" = 'pending', \"updatedAt\" = " + NOW
+                                + " WHERE id = ? AND \"organizationId\" = ?", invoiceId, org());
+                    }
+                }
+            });
+        }
+        for (Map<String, Object> d : posOperations(invoiceId)) {
+            if (Set.of("pending", "sent", "unknown").contains(str(d.get("status")))) {
+                run(str(d.get("id")));
+            }
+        }
+        return posOperations(invoiceId);
+    }
+
+    /** R-series: reconcile a POS operation whose outcome is unknown by hand (as {@link #resolve} for a Sale). */
+    @Override
+    public Map<String, Object> posResolve(String invoiceId, String fiscalId, Map<String, Object> in) {
+        Map<String, Object> d = db.row("SELECT \"ownerKind\" FROM \"FiscalDocument\" WHERE id = ? AND \"invoiceId\" = ?"
+                + " AND \"organizationId\" = ?", fiscalId, invoiceId, org());
+        if (d == null || !"pos".equals(str(d.get("ownerKind")))) {
+            throw ApiException.notFound("Fiscal operation not found");
+        }
+        return resolveOwned("invoiceId", invoiceId, fiscalId, in);
+    }
+
+    /** R-series: the organisation's POS fiscal operations that are not done ({@code open}), failed, or all (latest 200). */
+    @Override
+    public List<Map<String, Object>> posQueue(String status) {
+        String filter = "failed".equals(status) ? " AND f.status = 'failed'" : "all".equals(status) ? ""
+                : " AND f.status IN ('pending', 'sent', 'unknown', 'review')";
+        return db.rows("SELECT f.id, f.\"invoiceId\", i.\"invoiceNumber\", f.operation, f.status, f.attempts,"
+                + " f.\"lastError\", f.\"fiscalNumber\", f.\"createdAt\", f.\"updatedAt\" FROM \"FiscalDocument\" f"
+                + " LEFT JOIN \"Invoice\" i ON i.id = f.\"invoiceId\" WHERE f.\"organizationId\" = ? AND f.\"ownerKind\" = 'pos'"
+                + filter + " ORDER BY f.\"createdAt\" DESC LIMIT 200", org());
+    }
+
+    /** R-series: the latest POS fiscal issue of an invoice ({@code fdn}, {@code verificationCode}, {@code qrCode}), or null. */
+    @Override
+    public Map<String, Object> posFiscal(String invoiceId) {
+        Map<String, Object> d = db.row("SELECT status, \"fiscalNumber\", \"responsePayload\" FROM \"FiscalDocument\""
+                + " WHERE \"invoiceId\" = ? AND \"organizationId\" = ? AND \"ownerKind\" = 'pos' AND operation = 'issue'"
+                + " ORDER BY \"createdAt\" DESC, id DESC LIMIT 1", invoiceId, org());
+        if (d == null) {
+            return null;
+        }
+        Map<String, Object> response = responseOf(d.get("responsePayload"));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", d.get("status"));
+        out.put("fdn", d.get("fiscalNumber"));
+        out.put("verificationCode", response.get("verificationCode"));
+        out.put("qrCode", response.get("qrCode"));
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> responseOf(Object raw) {
+        if (raw instanceof Map<?, ?> m) {
+            return (Map<String, Object>) m;
+        }
+        if (raw == null) {
+            return Map.of();
+        }
+        try {
+            Object parsed = JSON.readValue(raw.toString(), Map.class);
+            return parsed instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+        } catch (RuntimeException e) {
+            return Map.of();
+        }
+    }
+
+    /** R-series: a POS issue's outcome on its invoice (FDN = fiscalCode, QR = fiscalQr). */
+    private void posInvoiceOutcome(Object fiscalId) {
+        Map<String, Object> d = db.row("SELECT * FROM \"FiscalDocument\" WHERE id = ? AND \"organizationId\" = ?",
+                fiscalId, org());
+        if (d == null || !"pos".equals(str(d.get("ownerKind"))) || !"issue".equals(str(d.get("operation")))) {
+            return;
+        }
+        String status = str(d.get("status"));
+        if ("succeeded".equals(status)) {
+            Object qr = responseOf(d.get("responsePayload")).get("qrCode");
+            db.update("UPDATE \"Invoice\" SET \"fiscalStatus\" = 'signed', \"fiscalCode\" = ?, \"fiscalQr\" = ?,"
+                    + " \"fiscalizedAt\" = " + NOW + ", \"updatedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\" = ?",
+                    d.get("fiscalNumber"), qr == null ? null : qr.toString(), d.get("invoiceId"), org());
+        } else if ("failed".equals(status)) {
+            db.update("UPDATE \"Invoice\" SET \"fiscalStatus\" = 'failed', \"updatedAt\" = " + NOW + " WHERE id = ?"
+                    + " AND \"organizationId\" = ?", d.get("invoiceId"), org());
+        }
     }
 
     /** The Sale an operation belongs to (its document is {@code invoiceId}). */
@@ -391,6 +536,7 @@ public class SaleFiscalService {
                 + " \"fiscalNumber\" = ?, \"responsePayload\" = ?::jsonb, \"lastError\" = NULL, \"updatedAt\" = " + NOW
                 + " WHERE id = ? AND \"organizationId\" = ?", result.externalRef(), result.fiscalNumber(),
                 EntityJson.toJson(result.response() == null ? Map.of() : result.response()), d.get("id"), org());
+        posInvoiceOutcome(d.get("id"));
     }
 
     private void unknown(Map<String, Object> d, String error) {
@@ -412,6 +558,11 @@ public class SaleFiscalService {
      * {@code note} is required. Only for operations in review or unknown.
      */
     public Map<String, Object> resolve(String orderId, String fiscalId, Map<String, Object> in) {
+        return resolveOwned("salesOrderId", orderId, fiscalId, in);
+    }
+
+    private Map<String, Object> resolveOwned(String ownerColumn, String ownerId, String fiscalId,
+            Map<String, Object> in) {
         for (String k : in.keySet()) {
             if (!Set.of("resolution", "fiscalNumber", "externalRef", "note").contains(k)) {
                 throw ApiException.badRequest("property " + k + " should not exist");
@@ -426,8 +577,8 @@ public class SaleFiscalService {
             throw ApiException.badRequest("note should not be empty");
         }
         Boolean resend = retrySafe.execute(s -> {
-            Map<String, Object> d = db.row("SELECT * FROM \"FiscalDocument\" WHERE id = ? AND \"salesOrderId\" = ? AND"
-                    + " \"organizationId\" = ? FOR UPDATE", fiscalId, orderId, org());
+            Map<String, Object> d = db.row("SELECT * FROM \"FiscalDocument\" WHERE id = ? AND \"" + ownerColumn + "\" = ?"
+                    + " AND \"organizationId\" = ? FOR UPDATE", fiscalId, ownerId, org());
             if (d == null) {
                 throw ApiException.notFound("Fiscal operation not found");
             }
@@ -502,7 +653,10 @@ public class SaleFiscalService {
         Object parsed = p == null ? null : EntityJson.parseJson(p.toString());
         if (parsed instanceof tools.jackson.databind.JsonNode node && node.isObject()) {
             Map<String, Object> out = new LinkedHashMap<>();
-            node.properties().forEach(e -> out.put(e.getKey(), e.getValue().isNull() ? null : e.getValue().asString()));
+            // R-series: a POS payload nests its buyer and lines; scalars keep their string form as before
+            node.properties().forEach(e -> out.put(e.getKey(), e.getValue().isNull() ? null
+                    : e.getValue().isContainer() ? JSON.treeToValue(e.getValue(), Object.class)
+                    : e.getValue().asString()));
             return out;
         }
         return Map.of();
@@ -511,5 +665,6 @@ public class SaleFiscalService {
     private void fail(Map<String, Object> d, String error) {
         db.update("UPDATE \"FiscalDocument\" SET status = 'failed', \"claimedAt\" = NULL, \"lastError\" = ?, \"updatedAt\" = "
                 + NOW + " WHERE id = ? AND \"organizationId\" = ?", error, d.get("id"), org());
+        posInvoiceOutcome(d.get("id"));
     }
 }

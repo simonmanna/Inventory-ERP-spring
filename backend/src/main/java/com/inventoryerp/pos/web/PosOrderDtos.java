@@ -53,7 +53,12 @@ final class PosOrderDtos {
             Double accompanimentPriceImpact,
             String comboId,
             Boolean taxInclusive,
-            Double course) {}
+            Double course,
+            // R-series (docs/spec/pos-retail.md): serials / lot sold, and a manager-approved line price.
+            List<String> serialNumbers,
+            String lotId,
+            @DecimalMin(value = "0", message = MIN0) Double overridePrice,
+            String priceOverrideReason) {}
 
     /** {@code CreateOrderDto}. */
     public record CreateOrderRequest(
@@ -132,6 +137,8 @@ final class PosOrderDtos {
     /** {@code QuoteOrderDto extends GenerateInvoiceDto}. */
     public record QuoteOrderRequest(
             String cashSessionId,
+            // R-series: the bill's customer — pricelist prices and tax exemption (docs/spec/pos-retail.md)
+            String partnerId,
             Double expectedVersion,
             String approvalToken,
             @DecimalMin(value = "0", message = MIN0) Double expectedTotal,
@@ -153,8 +160,9 @@ final class PosOrderDtos {
     /** {@code TenderDto}. */
     public record TenderRequest(
             String accountId,
-            @NotNull(message = "method must be one of the following values: cash, bank, card, mobile_money, store_credit")
-            @OneOf({"cash", "bank", "card", "mobile_money", "store_credit"}) String method,
+            @NotNull(message = "method must be one of the following values: cash, bank, card, mobile_money, store_credit,"
+                    + " gift_card")
+            @OneOf({"cash", "bank", "card", "mobile_money", "store_credit", "gift_card"}) String method,
             @NotNull(message = NUM) @Positive(message = POSITIVE) Double amount,
             String reference) {}
 
@@ -198,5 +206,7 @@ final class PosOrderDtos {
             String reason,
             @NotNull(message = STR) String overrideById,
             String cashSessionId,
-            @Valid List<RefundLineRequest> lines) {}
+            @Valid List<RefundLineRequest> lines,
+            // R-series: original (default) or store_credit (exchange flow).
+            @OneOf({"original", "store_credit"}) String refundTo) {}
 }

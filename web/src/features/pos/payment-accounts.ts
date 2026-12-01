@@ -52,11 +52,11 @@ export function usePosPaymentMethods() {
 export const TENDER_KIND_ORDER: PosPaymentMethod['kind'][] = ['cash', 'mobile_money', 'card', 'bank'];
 
 export const TENDER_KIND_LABEL: Record<string, string> = {
-  cash: tx('Cash'), mobile_money: tx('Mobile Money'), card: tx('Card'), bank: tx('Bank'), store_credit: tx('Store Credit'),
+  cash: tx('Cash'), mobile_money: tx('Mobile Money'), card: tx('Card'), bank: tx('Bank'), store_credit: tx('Store Credit'), gift_card: tx('Gift card'),
 };
 
 export const TENDER_KIND_COLOR: Record<string, string> = {
-  cash: '#16a34a', mobile_money: '#f59e0b', card: '#1a7fcf', bank: '#8b5cf6', store_credit: '#0ea5e9',
+  cash: '#16a34a', mobile_money: '#f59e0b', card: '#1a7fcf', bank: '#8b5cf6', store_credit: '#0ea5e9', gift_card: '#db2777',
 };
 
 /** Group active methods by kind, preserving the server's ordering within a kind. */

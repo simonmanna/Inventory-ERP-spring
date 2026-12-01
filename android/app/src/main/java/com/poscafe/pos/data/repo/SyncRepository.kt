@@ -9,6 +9,8 @@ import com.poscafe.pos.data.remote.PushRequest
 import com.poscafe.pos.data.remote.SyncApi
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,6 +41,8 @@ class SyncRepository @Inject constructor(
     private val api: SyncApi,
     private val db: PosDatabase,
     private val config: DeviceConfig,
+    /** ADR-S083 C5 paged first sync; null = always the plain full pull (tests, older wiring). */
+    private val snapshots: com.poscafe.pos.data.remote.SyncSnapshotApi? = null,
 ) {
     /**
      * Serialises every push/pull. The periodic and one-shot workers have
@@ -233,12 +237,156 @@ class SyncRepository @Inject constructor(
         db.syncStateDao().put(state.copy(cursor = null))
     }
 
+    /** Paged first-sync progress (null when no snapshot is running), for the setup and sync screens. */
+    val pullProgress: StateFlow<PullProgress?> get() = _pullProgress
+    private val _pullProgress = MutableStateFlow<PullProgress?>(null)
+
+    /** [pagesDone] of [pageCount] snapshot pages downloaded; [rows] applied so far; [scope] being downloaded. */
+    data class PullProgress(val pagesDone: Int, val pageCount: Int, val rows: Long, val scope: String?) {
+        val fraction: Float get() = if (pageCount <= 0) 0f else (pagesDone.toFloat() / pageCount).coerceIn(0f, 1f)
+    }
+
+    /**
+     * The pull with the scopes this app applies ([PULL_SCOPES]: the server's default set plus `uomConversions`, the
+     * unit factors that pack barcodes need). A server that does not know a scope answers 400; the default set is
+     * pulled then, as before.
+     */
+    private suspend fun pullScoped(cursor: String?): com.poscafe.pos.data.remote.PullResponse = try {
+        api.pull(cursor = cursor, scopes = PULL_SCOPES.joinToString(","))
+    } catch (e: HttpException) {
+        if (e.code() != 400) throw e
+        api.pull(cursor = cursor)
+    }
+
+    /**
+     * ADR-S083 C5 paged first sync. Opens a snapshot, downloads every scope page by page (each page's raw `rows`
+     * must hash to its `pageChecksum`, else it is fetched again, up to [PAGE_VERIFY_ATTEMPTS] times), applies each
+     * verified page, completes the snapshot with per-scope row counts and checksums, prunes what the server no longer
+     * has, and returns the delta cursor (watermarks = `snapshotAt`). Null when the server has no snapshot routes (or
+     * none is wired), so the caller does the plain full pull.
+     *
+     * Pages are applied as they arrive (server rows, upserts); full-set scopes are applied once, after their last
+     * page. Nothing is pruned and no cursor is stored until the server acknowledged the whole snapshot, so a sync that
+     * dies half-way leaves a cursor-less device that starts a new snapshot next time (an expired or refused snapshot
+     * is restarted once at once).
+     */
+    private suspend fun snapshotPull(): String? {
+        val sapi = snapshots ?: return null
+        return try {
+            try {
+                snapshotAttempt(sapi)
+            } catch (e: HttpException) {
+                // 410 expired, 409 verification refused / already completed: start over once.
+                if (e.code() == 410 || e.code() == 409) snapshotAttempt(sapi) else throw e
+            }
+        } catch (e: HttpException) {
+            if (e.code() == 404 || e.code() == 405) null else throw e
+        } finally {
+            _pullProgress.value = null
+        }
+    }
+
+    private suspend fun snapshotAttempt(sapi: com.poscafe.pos.data.remote.SyncSnapshotApi): String {
+        val open = sapi.open(com.poscafe.pos.data.remote.SnapshotOpenRequest(PULL_SCOPES.joinToString(",")))
+        val json = Json { ignoreUnknownKeys = true }
+        var pagesDone = 0
+        var rowsDone = 0L
+        val pageCount = open.pageCount.coerceAtLeast(open.scopes.size)
+        _pullProgress.value = PullProgress(0, pageCount, 0, open.scopes.firstOrNull())
+        val claims = linkedMapOf<String, com.poscafe.pos.data.remote.SnapshotScopeClaim>()
+        val kept = mutableMapOf<String, MutableSet<String>>()
+        val ordered = APPLY_ORDER.filter { it in open.scopes } + open.scopes.filterNot { it in APPLY_ORDER }
+        for (scope in ordered) {
+            var after: String? = null
+            val sums = mutableListOf<String>()
+            var count = 0L
+            val fullSet = mutableListOf<JsonObject>()
+            while (true) {
+                var page: com.poscafe.pos.data.remote.SnapshotPage? = null
+                for (attempt in 1..PAGE_VERIFY_ATTEMPTS) {
+                    val raw = sapi.page(open.snapshotId, scope, after).use { it.string() }
+                    val parsed = json.decodeFromString(com.poscafe.pos.data.remote.SnapshotPage.serializer(), raw)
+                    if (SnapshotChecksum.verifyPage(raw, parsed.pageChecksum)) { page = parsed; break }
+                }
+                val p = page ?: throw IllegalStateException(
+                    "Snapshot page for $scope failed its checksum $PAGE_VERIFY_ATTEMPTS times — sync again",
+                )
+                sums += p.pageChecksum
+                count += p.rows.size
+                if (scope in FULL_SET_SCOPES) {
+                    fullSet += p.rows
+                } else if (p.rows.isNotEmpty()) {
+                    db.withTransaction { applyScope(scope, p.rows) }
+                }
+                if (scope in SNAPSHOT_SCOPES) {
+                    kept.getOrPut(scope) { mutableSetOf() } += p.rows.filterNot { it.deleted() }.mapNotNull { it.str("id") }
+                }
+                pagesDone++
+                rowsDone += p.rows.size
+                _pullProgress.value = PullProgress(pagesDone, maxOf(pageCount, pagesDone), rowsDone, scope)
+                if (!p.hasMore || p.nextAfter == null) break
+                after = p.nextAfter
+            }
+            if (scope in FULL_SET_SCOPES) db.withTransaction { applyScope(scope, fullSet) }
+            claims[scope] = com.poscafe.pos.data.remote.SnapshotScopeClaim(count, SnapshotChecksum.scopeChecksum(sums))
+        }
+        val ack = sapi.complete(open.snapshotId, com.poscafe.pos.data.remote.SnapshotCompleteRequest(claims))
+        pruneToSnapshot(kept)
+        return ack.cursor
+    }
+
+    /** One pulled scope's rows → Room. Unknown scopes are ignored (a newer server may send more). */
+    private suspend fun applyScope(scope: String, rows: List<JsonObject>) {
+        when (scope) {
+            "menuCategories" -> applyCategories(rows)
+            "taxes" -> applyTaxes(rows)
+            "modifierGroups" -> applyModifierGroups(rows)
+            "menuItems" -> applyMenuItems(rows)
+            "posTables" -> applyTables(rows)
+            "cashRegisters" -> applyRegisters(rows)
+            "staff" -> applyStaff(rows)
+            "settings" -> applySettings(rows)
+            "products" -> applyProducts(rows)
+            "productCategories" -> applyProductCategories(rows)
+            "productPackagings" -> applyProductPackagings(rows)
+            "productVariants" -> applyProductVariants(rows)
+            "uomConversions" -> applyUomConversions(rows)
+            "partners" -> applyPartners(rows)
+            "reservations" -> applyReservations(rows)
+            "conversations" -> applyConversations(rows)
+            "messages" -> applyMessages(rows)
+            // Cash & inventory reference data (full snapshots, except stock/suppliers).
+            "paymentMethods" -> applyPaymentMethods(rows)
+            "ledgerAccounts" -> applyLedgerAccounts(rows)
+            "expenseCategories" -> applyExpenseCategories(rows)
+            "stockLocations" -> applyStockLocations(rows)
+            "stockLevels" -> applyStockLevels(rows)
+            "suppliers" -> applySuppliers(rows)
+        }
+    }
+
+    /** Ids a full pull returned per [SNAPSHOT_SCOPES] scope (tombstones excluded): everything else is stale. */
+    private fun keptIds(data: Map<String, List<JsonObject>>): Map<String, Set<String>> =
+        SNAPSHOT_SCOPES.keys.mapNotNull { scope ->
+            data[scope]?.let { rows -> scope to rows.filterNot { it.deleted() }.mapNotNull { it.str("id") }.toSet() }
+        }.toMap()
+
     private suspend fun pullLocked() {
         ensureCatalogUnits()
         val fullResync = config.catalogUnitsVersion < CATALOG_UNITS_VERSION
-        val state = db.syncStateDao().get()
-        val cursor = if (fullResync) null else state?.cursor
-        val res = api.pull(cursor = cursor)
+        var state = db.syncStateDao().get()
+        var cursor = if (fullResync) null else state?.cursor
+        if (cursor == null) {
+            // Retail scale: the first (or forced full) sync downloads the catalog in verified pages instead of one
+            // response holding every product. A server without snapshots (404) falls back to the plain full pull.
+            snapshotPull()?.let { snapCursor ->
+                cursor = snapCursor
+                state = SyncStateEntity(cursor = snapCursor, lastPullAt = state?.lastPullAt, lastPushAt = state?.lastPushAt)
+                db.syncStateDao().put(state!!)
+                if (fullResync) config.catalogUnitsVersion = CATALOG_UNITS_VERSION
+            }
+        }
+        val res = pullScoped(cursor)
         // ADR-S083 (protocol 2): the rotated token is stored before anything else, so a crash while applying rows
         // cannot leave the device holding only the replaced token (which the server honours for 24 h).
         res.deviceToken?.let { config.storeRotatedToken(it, res.deviceTokenExpiresAt) }
@@ -249,31 +397,9 @@ class SyncRepository @Inject constructor(
             config.applyOfflinePolicy(it.offlineWindowHours, it.idleTimeoutMinutes, it.pinMaxAttempts, it.pinLockoutMinutes)
         }
 
-        res.data["menuCategories"]?.let { applyCategories(it) }
-        res.data["taxes"]?.let { applyTaxes(it) }
-        res.data["modifierGroups"]?.let { applyModifierGroups(it) }
-        res.data["menuItems"]?.let { applyMenuItems(it) }
-        res.data["posTables"]?.let { applyTables(it) }
-        res.data["cashRegisters"]?.let { applyRegisters(it) }
-        res.data["staff"]?.let { applyStaff(it) }
-        res.data["settings"]?.let { applySettings(it) }
-        res.data["products"]?.let { applyProducts(it) }
-        res.data["productCategories"]?.let { applyProductCategories(it) }
-        res.data["productPackagings"]?.let { applyProductPackagings(it) }
-        res.data["productVariants"]?.let { applyProductVariants(it) }
-        res.data["partners"]?.let { applyPartners(it) }
-        res.data["reservations"]?.let { applyReservations(it) }
-        res.data["conversations"]?.let { applyConversations(it) }
-        res.data["messages"]?.let { applyMessages(it) }
-        // Cash & inventory reference data (full snapshots, except stock/suppliers).
-        res.data["paymentMethods"]?.let { applyPaymentMethods(it) }
-        res.data["ledgerAccounts"]?.let { applyLedgerAccounts(it) }
-        res.data["expenseCategories"]?.let { applyExpenseCategories(it) }
-        res.data["stockLocations"]?.let { applyStockLocations(it) }
-        res.data["stockLevels"]?.let { applyStockLevels(it) }
-        res.data["suppliers"]?.let { applySuppliers(it) }
+        for (scope in APPLY_ORDER) res.data[scope]?.let { applyScope(scope, it) }
         // Without a cursor the server sent everything it has, so anything else is stale.
-        if (cursor == null) pruneToSnapshot(res.data)
+        if (cursor == null) pruneToSnapshot(keptIds(res.data))
 
         db.syncStateDao().put(
             SyncStateEntity(
@@ -441,15 +567,14 @@ class SyncRepository @Inject constructor(
      * rows deleted while the device was away. Anything referenced by an
      * unpushed op was created on this device and is kept until it syncs.
      */
-    private suspend fun pruneToSnapshot(data: Map<String, List<JsonObject>>) = withContext(Dispatchers.IO) {
+    private suspend fun pruneToSnapshot(keptIds: Map<String, Set<String>>) = withContext(Dispatchers.IO) {
         val pending = db.opQueueDao().unpushed()
             .mapNotNull { op -> runCatching { Json.parseToJsonElement(op.payloadJson) as? JsonObject }.getOrNull() }
             .flatMap { p -> listOfNotNull(p.str("id"), p.str("clientId"), p.str("menuItemId"), p.str("productId")) }
             .toSet()
         val w = db.openHelper.writableDatabase
         for ((scope, table) in SNAPSHOT_SCOPES) {
-            val rows = data[scope] ?: continue
-            val keep = rows.filterNot { it.deleted() }.mapNotNull { it.str("id") }.toSet() + pending
+            val keep = (keptIds[scope] ?: continue) + pending
             val stale = buildList {
                 w.query("SELECT id FROM `$table`").use { c -> while (c.moveToNext()) c.getString(0).takeIf { it !in keep }?.let(::add) }
             }
@@ -916,6 +1041,7 @@ class SyncRepository @Inject constructor(
                         updatedAt = parseEpoch(row.str("updatedAt")),
                         salesUomId = row.str("salesUomId"),
                         hasVariants = row.bool("hasVariants") ?: false,
+                        uomId = row.str("uomId") ?: uom?.str("id"),
                     ),
                 ),
             )
@@ -942,6 +1068,28 @@ class SyncRepository @Inject constructor(
                 ),
             )
         }
+    }
+
+    /**
+     * `uomConversions` (a full set on every pull): each product's own units and their factor to its base unit. The
+     * factor is kept as the server's decimal text (the JSON number as written), so pack conversions stay exact.
+     */
+    private suspend fun applyUomConversions(rows: List<JsonObject>) {
+        db.productUomDao().replaceAll(
+            rows.mapNotNull { row ->
+                val id = row.str("id") ?: return@mapNotNull null
+                ProductUomEntity(
+                    id = id,
+                    productId = row.str("productId") ?: return@mapNotNull null,
+                    uomId = row.str("uomId") ?: return@mapNotNull null,
+                    uomCode = row.str("uomCode"),
+                    uomName = row.str("uomName"),
+                    factor = row.str("factor")?.takeIf { it.toBigDecimalOrNull() != null } ?: return@mapNotNull null,
+                    isSales = row.bool("isSales") ?: false,
+                    isPurchase = row.bool("isPurchase") ?: false,
+                )
+            },
+        )
     }
 
     private suspend fun applyProductCategories(rows: List<JsonObject>) {
@@ -1166,7 +1314,34 @@ class SyncRepository @Inject constructor(
 
     companion object {
         /** Bump to force one full catalog re-pull after a local price-units fix. */
-        const val CATALOG_UNITS_VERSION = 2 // 2: Phase I6 — re-pull taxes/products for inclusivity, units, variants
+        // 2: Phase I6 — re-pull taxes/products for inclusivity, units, variants
+        // 3: retail scale — re-pull products for their base unit (pack barcodes in sales units)
+        const val CATALOG_UNITS_VERSION = 3
+
+        /**
+         * Scopes this app pulls: the server's default set (`SyncPullService.SCOPES`) plus `uomConversions`, the
+         * per-product unit factors (an extension scope, sent only when named).
+         */
+        val PULL_SCOPES = listOf(
+            "menuItems", "menuCategories", "modifierGroups", "taxes", "posTables", "cashRegisters", "staff", "settings",
+            "products", "productCategories", "productPackagings", "partners", "reservations", "conversations",
+            "messages", "paymentMethods", "ledgerAccounts", "expenseCategories", "stockLocations", "stockLevels",
+            "suppliers", "productVariants", "uomConversions",
+        )
+
+        /** The order pulled scopes are applied in. */
+        private val APPLY_ORDER = listOf(
+            "menuCategories", "taxes", "modifierGroups", "menuItems", "posTables", "cashRegisters", "staff", "settings",
+            "products", "productCategories", "productPackagings", "productVariants", "uomConversions", "partners",
+            "reservations", "conversations", "messages", "paymentMethods", "ledgerAccounts", "expenseCategories",
+            "stockLocations", "stockLevels", "suppliers",
+        )
+
+        /** Scopes whose apply replaces the whole local table: a paged snapshot applies them once, all pages together. */
+        private val FULL_SET_SCOPES = setOf("paymentMethods", "ledgerAccounts", "expenseCategories", "stockLocations", "uomConversions")
+
+        /** Downloads of one snapshot page before the sync gives up on a checksum mismatch. */
+        const val PAGE_VERIFY_ATTEMPTS = 3
 
         /**
          * Rejections where the server committed nothing (bad input, business

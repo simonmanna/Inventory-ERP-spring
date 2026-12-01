@@ -125,12 +125,14 @@ public class PosOrdersService {
     public Map<String, Object> quote(Map<String, Object> input) {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
-        List<Resolved> resolved = resolveLines(lines);
+        List<Resolved> resolved = resolveLines(lines, (String) input.get("partnerId"));
         List<DocumentBuilderService.LineInput> inputs =
                 PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
         Totals itemTotals = builder.prepareLines(inputs);
         PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
-        Totals totals = charge == null ? itemTotals : charge.totals();
+        Totals charged = charge == null ? itemTotals : charge.totals();
+        // R-series: the bill total in whole currency units (+ the cash-rounding view the tender screen needs).
+        Totals totals = rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged, false, false).totals();
         PricingPolicy.Verdict authority = pricing.evaluate(pricingLines(resolved), input);
         List<Map<String, Object>> base = new ArrayList<>();
         resolved.forEach(r -> base.add(r.toMap()));
@@ -140,21 +142,38 @@ public class PosOrdersService {
         if (charge != null) {
             out.put("serviceCharge", charge.toMap()); // ADR-S099: additive, only when a charge applies
         }
+        out.put("rounding", rounding.quoteView(charged.total()));
         return out;
     }
 
     /** Resolved lines + their totals, for the checkout / tab paths (quote without serialization). */
-    public record Quote(List<Resolved> baseLines, double total) {}
+    /**
+     * {@code total}: the bill total for this payment (R-series: rounded to the currency, and to the cash increment when
+     * the payment has cash); {@code plainTotal}: the same bill without cash rounding (what a quote showed).
+     */
+    public record Quote(List<Resolved> baseLines, double total, double plainTotal) {
+
+        public Quote(List<Resolved> baseLines, double total) {
+            this(baseLines, total, total);
+        }
+
+        /** True when {@code expected} matches the bill with or without cash rounding. */
+        public boolean matches(double expected) {
+            return Math.abs(total - expected) <= 0.000001 || Math.abs(plainTotal - expected) <= 0.000001;
+        }
+    }
 
     public Quote quoteRaw(Map<String, Object> input) {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
-        List<Resolved> resolved = resolveLines(lines);
+        List<Resolved> resolved = resolveLines(lines, (String) input.get("partnerId"));
         List<DocumentBuilderService.LineInput> inputs =
                 PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
         Totals itemTotals = builder.prepareLines(inputs);
         PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
-        return new Quote(resolved, (charge == null ? itemTotals : charge.totals()).total().doubleValue());
+        BigDecimal charged = (charge == null ? itemTotals : charge.totals()).total();
+        return new Quote(resolved, rounding.target(charged, PosRounding.cashPayment(input)).doubleValue(),
+                rounding.target(charged, false).doubleValue());
     }
 
     /** The order type a cart is sold as: the stated one, else dine-in at a table, else takeaway (as checkout). */
@@ -169,6 +188,26 @@ public class PosOrdersService {
     @org.springframework.beans.factory.annotation.Autowired
     void setServiceCharge(PosServiceCharge serviceCharge) {
         this.serviceCharge = serviceCharge;
+    }
+
+    private PosRounding rounding;
+    private com.inventoryerp.core.application.PriceListService priceLists;
+
+    /** R-series: customer pricelists at the till (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setPriceLists(com.inventoryerp.core.application.PriceListService priceLists) {
+        this.priceLists = priceLists;
+    }
+
+    /** R-series: the bill's rounding line (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRounding(PosRounding rounding) {
+        this.rounding = rounding;
+    }
+
+    private String orderPartner(String orderId) {
+        return jdbc.sql("SELECT \"partnerId\" FROM \"Order\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(orderId, org()).query(String.class).optional().orElse(null);
     }
 
     static List<Map<String, Object>> pricingLines(List<Resolved> resolved) {
@@ -330,7 +369,7 @@ public class PosOrdersService {
         if (!lines.isEmpty()) {
             validateLines(lines, bypassRequired);
         }
-        List<Resolved> resolved = lines.isEmpty() ? List.of() : resolveLines(lines);
+        List<Resolved> resolved = lines.isEmpty() ? List.of() : resolveLines(lines, (String) dto.get("partnerId"));
         requireSellableAtTill(resolved, null);
         String orderType = dto.get("orderType") == null ? "dine_in" : dto.get("orderType").toString();
         String tableId = (String) dto.get("tableId");
@@ -411,7 +450,7 @@ public class PosOrdersService {
         if (!lines.isEmpty()) {
             validateLines(lines, bypassRequired);
         }
-        List<Resolved> resolved = lines.isEmpty() ? List.of() : resolveLines(lines);
+        List<Resolved> resolved = lines.isEmpty() ? List.of() : resolveLines(lines, orderPartner(orderId));
         Map<String, Object> saved = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
@@ -469,7 +508,7 @@ public class PosOrdersService {
         boolean bypassRequired = PosSql.truthy(dto.get("overrideById")) && assertOverride((String) dto.get("overrideById"));
         List<Map<String, Object>> lines = maps(dto.get("lines"));
         validateLines(lines, bypassRequired);
-        List<Resolved> resolved = resolveLines(lines);
+        List<Resolved> resolved = resolveLines(lines, orderPartner(orderId));
         Map<String, Object> result = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
@@ -1023,6 +1062,144 @@ public class PosOrdersService {
     }
 
     List<Resolved> resolveLines(List<Map<String, Object>> inputLines) {
+        return resolveLines(inputLines, null);
+    }
+
+    /**
+     * Resolve sale lines against the catalog. R-series (docs/spec/pos-retail.md), for the bill's customer
+     * {@code partnerId}: the customer's sales pricelist prices product lines ({@code pricelists} capability), a tax-exempt
+     * customer buys without output tax ({@code retail.taxExemptCustomers}), a line may carry a manual price
+     * ({@code overridePrice} + reason, {@code priceOverride} capability; approved at settle), the serials scanned and the
+     * lot picked.
+     */
+    List<Resolved> resolveLines(List<Map<String, Object>> inputLines, String partnerId) {
+        List<Resolved> base = resolveCatalogLines(inputLines);
+        RetailContext rc = retailContext(partnerId);
+        List<Resolved> out = new ArrayList<>();
+        for (int i = 0; i < base.size(); i++) {
+            out.add(applyRetail(base.get(i), inputLines.get(i), rc));
+        }
+        return out;
+    }
+
+    /** What the retail rules need about the bill: capabilities, settings and the customer. */
+    private record RetailContext(boolean pricelists, boolean priceOverride, boolean taxExempt, String partnerId) {}
+
+    private RetailContext retailContext(String partnerId) {
+        PosSettingsService s = settings.getIfAvailable();
+        if (s == null) {
+            return new RetailContext(false, false, false, partnerId);
+        }
+        Map<String, Boolean> caps = s.capabilities();
+        boolean exempt = false;
+        boolean namedCustomer = false;
+        if (partnerId != null) {
+            Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT code, \"taxExempt\" FROM \"Partner\" WHERE id = ? AND"
+                    + " \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(partnerId, org()));
+            namedCustomer = p != null && !"WALKIN".equals(p.get("code"));
+            exempt = p != null && Boolean.TRUE.equals(p.get("taxExempt")) && s.retail().taxExemptCustomers();
+        }
+        // pricing tiers (promotions, default and branch lists) apply to every bill; the customer's own lists and rules
+        // only to a named customer (a walk-in is priced as nobody in particular)
+        return new RetailContext(Boolean.TRUE.equals(caps.get("pricelists")),
+                Boolean.TRUE.equals(caps.get("priceOverride")), exempt, namedCustomer ? partnerId : null);
+    }
+
+    private Resolved applyRetail(Resolved r, Map<String, Object> l, RetailContext rc) {
+        double unitPrice = r.unitPrice();
+        String taxId = r.taxId();
+        Boolean taxInclusive = r.taxInclusive();
+        boolean productLine = r.productId() != null && r.menuItemId() == null && r.comboId() == null;
+        // pricelist: the customer's price for the product (before modifiers, which product lines do not carry)
+        if (rc.pricelists() && productLine && priceLists != null && r.modifiers().isEmpty()) {
+            try {
+                com.inventoryerp.core.application.PriceListService.ListPrice lp = priceLists.resolveWithPromotions(
+                        new com.inventoryerp.core.application.PriceListService.PriceQuery(rc.partnerId(), r.productId(),
+                                BigDecimal.valueOf(r.quantity()), null, null, null, java.time.LocalDate.now(),
+                                r.variantId()));
+                if (lp != null) {
+                    // the tier's unit price (or the catalog price) less the tier's discount: a percent promotion
+                    // comes back as the list price plus a discount
+                    BigDecimal p = (lp.unitPrice() != null ? lp.unitPrice() : BigDecimal.valueOf(unitPrice))
+                            .multiply(BigDecimal.ONE.subtract((lp.discountPercent() == null ? BigDecimal.ZERO
+                                    : lp.discountPercent()).movePointLeft(2)));
+                    if (p.signum() >= 0) {
+                        unitPrice = p.setScale(6, java.math.RoundingMode.HALF_UP).doubleValue();
+                    }
+                }
+            } catch (RuntimeException e) {
+                log.warn("pricelist price skipped for {}: {}", r.productId(), e.toString());
+            }
+        }
+        // manual price override (approved at settle / checkout; recorded on the order line)
+        Double original = null;
+        String overrideReason = null;
+        Object op = l.get("overridePrice");
+        if (op != null) {
+            if (!rc.priceOverride()) {
+                throw ApiException.forbidden("Price changes are turned off for this till");
+            }
+            double price = num(op);
+            if (!Double.isFinite(price) || price < 0) {
+                throw ApiException.badRequest("The new price must be zero or more");
+            }
+            Object reason = l.get("priceOverrideReason");
+            if (reason == null || reason.toString().isBlank()) {
+                throw ApiException.badRequest("A reason is required to change the price");
+            }
+            if (Math.abs(price - unitPrice) > 0.000001) {
+                original = unitPrice;
+                overrideReason = reason.toString().trim();
+                unitPrice = price;
+            }
+        }
+        // tax-exempt customer: the line carries the organisation's Exempt (0 %) tax — a null tax would fall back to the
+        // product's — and a tax-inclusive price drops its tax share
+        String productTax = taxId != null ? taxId : r.productId() == null ? null : jdbc.sql("SELECT \"taxId\" FROM"
+                + " \"Product\" WHERE id = ? AND \"organizationId\" = ?").params(r.productId(), org()).query(String.class)
+                .optional().orElse(null);
+        if (rc.taxExempt() && productTax != null) {
+            if (Boolean.TRUE.equals(taxInclusive)) {
+                BigDecimal rate = jdbc.sql("SELECT rate FROM \"Tax\" WHERE id = ? AND \"organizationId\" = ?")
+                        .params(productTax, org()).query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);
+                unitPrice = BigDecimal.valueOf(unitPrice).divide(BigDecimal.ONE.add(rate.movePointLeft(2)), 6,
+                        java.math.RoundingMode.HALF_UP).doubleValue();
+            }
+            taxId = exemptTax();
+            taxInclusive = false;
+        }
+        List<String> serials = new ArrayList<>();
+        for (String sn : PosSql.strings(l.get("serialNumbers"))) {
+            if (sn != null && !sn.isBlank() && !serials.contains(sn.trim())) {
+                serials.add(sn.trim());
+            }
+        }
+        Object lot = l.get("lotId");
+        PosLines.Extras extras = new PosLines.Extras(serials.isEmpty() ? null : serials,
+                lot == null || lot.toString().isBlank() ? null : lot.toString(), original, overrideReason, null);
+        return new Resolved(r.productId(), r.menuItemId(), r.comboId(), r.description(), r.quantity(), unitPrice, taxId,
+                r.discountPercent(), r.discountType(), r.discountAmount(), r.discountReason(), r.note(), taxInclusive,
+                r.modifiers(), r.variantId(), r.variantName(), r.accompanimentNames(), r.accompanimentOptionIds(),
+                r.course(), r.combo(), r.resolvedMods(), extras);
+    }
+
+    /** The organisation's "Exempt" VAT (rate 0, category exempt, code {@code EXEMPT}), created on first use. */
+    private String exemptTax() {
+        String orgId = org();
+        String id = jdbc.sql("SELECT id FROM \"Tax\" WHERE \"organizationId\" = ? AND code = 'EXEMPT' AND"
+                + " \"deletedAt\" IS NULL ORDER BY \"createdAt\" LIMIT 1").param(orgId).query(String.class).optional()
+                .orElse(null);
+        if (id != null) {
+            return id;
+        }
+        id = java.util.UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Tax\" (id, \"organizationId\", name, code, type, rate, \"isInclusive\", \"vatCategory\","
+                + " \"isActive\", \"updatedAt\") VALUES (?, ?, 'Exempt', 'EXEMPT', 'vat', 0, false, 'exempt', true, "
+                + NOW + ")").params(id, orgId).update();
+        return id;
+    }
+
+    private List<Resolved> resolveCatalogLines(List<Map<String, Object>> inputLines) {
         String orgId = org();
         Map<String, String> skuMap = resolveSkus(inputLines);
         List<Resolved> lines = new ArrayList<>();
@@ -1280,6 +1457,7 @@ public class PosOrdersService {
             data.put("accompanimentOptionIds", src.accompanimentOptionIds());
             data.put("course", src.course() == null ? null : (int) Math.round(src.course()));
             data.put("lineNumber", prepared.lineNumber());
+            data.putAll(src.extras().columns()); // R-series (V766)
             String itemId;
             if (row != null) {
                 db.update(OrderItem.class, data, "id = ?", row.get("id"));

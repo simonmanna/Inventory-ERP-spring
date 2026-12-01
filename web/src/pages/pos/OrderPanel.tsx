@@ -107,6 +107,10 @@ interface Props {
   onHandover?: () => void;
   /** Retail: open customer profile dialog (loyalty, store credit). */
   onCustomerProfile?: () => void;
+  /** Retail (R-series): the Price key opens a price-override dialog (price + reason) instead of live typing. */
+  onPriceOverride?: (line: CartLine) => void;
+  /** Retail (R-series): told before the numpad changes a line's quantity (a lowered quantity is recorded as a void). */
+  onQuantityEdit?: (line: CartLine) => void;
 }
 
 // Use the organization currency like every sibling POS component — OrderPanel
@@ -176,6 +180,8 @@ export const OrderPanel: React.FC<Props> = ({
   onHeldOrders,
   onHandover,
   onCustomerProfile,
+  onPriceOverride,
+  onQuantityEdit,
   courses = false,
   onSendCourse,
 }) => {
@@ -242,10 +248,15 @@ export const OrderPanel: React.FC<Props> = ({
       if (line) onLineDiscount?.(line);
       return;
     }
+    if (m === 'price' && onPriceOverride) {
+      const line = useCartStore.getState().lines.find((l) => l.lineId === selectedLineId);
+      if (line) onPriceOverride(line);
+      return;
+    }
     setMode(m);
     bufferRef.current = '';
     setEditing(false);
-  }, [canDiscount, canOverridePrice, selectedLineId, onLineDiscount]);
+  }, [canDiscount, canOverridePrice, selectedLineId, onLineDiscount, onPriceOverride]);
 
   /* A permission that was revoked (or a mode the cashier can't use) must never
    * stay active — fall back to Qty so digits can't apply to a gated field. */
@@ -268,6 +279,7 @@ export const OrderPanel: React.FC<Props> = ({
       // Park it at 0 (allowZero keeps the row — the numpad never deletes) so the
       // zero is visible and the order cannot be billed until it is resolved.
       const next = Number.isNaN(num) || num < 0 ? 0 : num;
+      onQuantityEdit?.(line);
       setQuantity(line.lineId, next, { allowZero: true });
     } else if (mode === 'disc') {
       // Unreachable: pickMode routes 'disc' to the reason dialog (F-02). Kept as
@@ -277,7 +289,7 @@ export const OrderPanel: React.FC<Props> = ({
       if (!canOverridePrice) return; // gated: price override right
       setUnitPrice(line.lineId, Number.isNaN(num) ? 0 : Math.max(0, num));
     }
-  }, [mode, selectedLineId, canDiscount, canOverridePrice, setQuantity, setDiscount, setUnitPrice]);
+  }, [mode, selectedLineId, canDiscount, canOverridePrice, setQuantity, setDiscount, setUnitPrice, onQuantityEdit]);
 
   const pressDigit = useCallback((d: string) => {
     if (!selectedLineId) return;

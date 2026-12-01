@@ -11,6 +11,10 @@ export function cartLinePayload(l: CartLine) {
     discountType: l.discountType, discountAmount: l.discountAmount, discountReason: l.discountReason,
     note: l.note, modifiers: l.modifiers, comboId: l.comboId, variantId: l.variantId,
     accompanimentOptionIds: l.accompanimentOptionIds, course: l.course,
+    // R-series contract fields: present only when set, so an older server never receives them.
+    ...(l.serialNumbers?.length ? { serialNumbers: l.serialNumbers } : {}),
+    ...(l.lotId ? { lotId: l.lotId } : {}),
+    ...(l.overridePrice != null ? { overridePrice: l.overridePrice, priceOverrideReason: l.priceOverrideReason } : {}),
   };
 }
 
@@ -35,5 +39,9 @@ export function serverLineToCart(l: any): CartLine {
     // rejects body fields it does not whitelist, and the first puncher wins).
     punchedById: l.punchedById ?? undefined,
     punchedByName: l.punchedByName ?? undefined,
+    serialNumbers: Array.isArray(l.serialNumbers) && l.serialNumbers.length ? l.serialNumbers : undefined,
+    lotId: l.lotId ?? undefined,
+    overridePrice: l.overridePrice == null ? undefined : Number(l.overridePrice),
+    priceOverrideReason: l.priceOverrideReason ?? undefined,
   };
 }

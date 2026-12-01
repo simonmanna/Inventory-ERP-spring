@@ -48,7 +48,9 @@ public class PosOverridesService {
             "void", "pos:void",
             "manual_refund", "pos:refund",
             "write_off", "pos:write_off",
-            "shift_handover", "pos:override");
+            "shift_handover", "pos:override",
+            // R-series: a no-sale drawer opening (retail.noSaleRequiresApproval)
+            "no_sale", "pos:override");
 
     private static final String PIN_ONLY_SENTINEL = "pin-only-override";
     private static final SecureRandom RANDOM = new SecureRandom();

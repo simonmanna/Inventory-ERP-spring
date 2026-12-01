@@ -78,7 +78,7 @@ public class SyncController {
                 "posTable.upsert", "posTable.delete", "staff.pinChange", "message.send", "message.markRead",
                 "stock.in", "stock.out", "stock.count", "expense.create", "kitchen.void", "cash_drawer.open",
                 "transfer.dispatch", "transfer.receive", "stock.adjust", "grn.receive", "salesOrder.create",
-                "quote.create", "payment.receive"}) String type,
+                "quote.create", "payment.receive", "pos.line_void"}) String type,
             @NotNull(message = STR) String actorUserId,
             @NotNull(message = "must be a valid ISO 8601 date string")
             @Pattern(regexp = ISO_DATE, message = "must be a valid ISO 8601 date string") String occurredAt,
@@ -109,8 +109,9 @@ public class SyncController {
             + " product.delete, productCategory.upsert, productCategory.delete, cashRegister.upsert, cashRegister.delete,"
             + " posTable.upsert, posTable.delete, staff.pinChange, message.send, message.markRead, stock.in, stock.out,"
             + " stock.count, expense.create, kitchen.void, cash_drawer.open, transfer.dispatch, transfer.receive,"
-            + " stock.adjust, grn.receive, salesOrder.create, quote.create, payment.receive";
-    // kitchen.void: Phase I6, cash_drawer.open: LP2b, transfer.dispatch..grn.receive: ADR-S083 O4, the last three: O5
+            + " stock.adjust, grn.receive, salesOrder.create, quote.create, payment.receive, pos.line_void";
+    // kitchen.void: Phase I6, cash_drawer.open: LP2b, transfer.dispatch..grn.receive: ADR-S083 O4, the next three: O5,
+    // pos.line_void: R-series
     // (all additive)
 
     /** {@code SyncPushDto}. */

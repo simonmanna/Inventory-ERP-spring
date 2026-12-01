@@ -13,6 +13,7 @@ import { OverrideDialog } from '@/pages/pos/OverrideDialog';
 import { money, date, useOrgCurrency } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { tx } from '@/lib/i18n/tx';
+import { usePosSettings } from '@/features/pos/api';
 import {
   CHANNEL_LABEL, useCreateReturn, useOpenRegisters, useReturnableInvoice, useReturnableInvoices,
   type ReturnableInvoice, type StockDisposition,
@@ -97,8 +98,13 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
   const [reason, setReason] = useState('');
   const [cashSessionId, setCashSessionId] = useState('');
   const [showOverride, setShowOverride] = useState(false);
+  // R-series: refund-to-store-credit (exchange flow) when the server offers it and the sale has a customer.
+  const { data: posSettings } = usePosSettings();
+  const storeCreditOffered = posSettings?.retail?.refundToStoreCredit === true && !!invoice.partner;
+  const [refundTo, setRefundTo] = useState<'original' | 'store_credit'>('original');
 
-  const paidCash = invoice.tenders.some((t) => t.paymentMethod === 'cash' && num(t.amount) - num(t.refundedAmount) > 0);
+  const paidCash = refundTo !== 'store_credit'
+    && invoice.tenders.some((t) => t.paymentMethod === 'cash' && num(t.amount) - num(t.refundedAmount) > 0);
   useEffect(() => {
     if (!cashSessionId && registers.length === 1) setCashSessionId(registers[0].id);
   }, [registers, cashSessionId]);
@@ -133,6 +139,8 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
         overridePin: pin,
         cashSessionId: cashSessionId || undefined,
         lines: selections.map((s) => ({ lineId: s.line.id, quantity: s.q })),
+        // Sent only when the server offers the choice (an older server rejects unknown fields).
+        ...(posSettings?.retail ? { refundTo } : {}),
       });
       toast.success(`${tx('Return recorded')} · ${money(res.amount, currency)}`);
       navigate(`/returns/${res.refundId}`, { replace: true });
@@ -252,6 +260,30 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
               placeholder={tx('Why is this being returned?')} />
           </div>
 
+          {storeCreditOffered && (
+            <div className="space-y-2">
+              <Label>{tx('Refund to')}</Label>
+              <div className="grid gap-2 sm:grid-cols-2" role="radiogroup">
+                {([['original', tx('Original payment'), tx('Back over the methods the customer paid with.')],
+                  ['store_credit', tx('Store credit'), tx('Added to the customer\'s store credit (exchange).')]] as const).map(([value, label, hint]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={refundTo === value}
+                    onClick={() => setRefundTo(value)}
+                    className={`rounded-lg border p-3 text-left transition-colors ${
+                      refundTo === value ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50'
+                    }`}
+                  >
+                    <div className="text-sm font-medium">{label}</div>
+                    <div className="text-xs text-muted-foreground">{hint}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {paidCash && (
             <div className="space-y-2">
               <Label htmlFor="return-register">{tx('Pay cash out of register')}</Label>
@@ -273,7 +305,9 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
             <div>
               <div className="text-xs uppercase tracking-wide text-muted-foreground">{tx('Return total')}</div>
               <div className="text-2xl font-semibold tabular-nums text-rose-600">{money(total, currency)}</div>
-              <div className="text-xs text-muted-foreground">{tx('Refunded over the original payment methods; unpaid balance is reduced first.')}</div>
+              <div className="text-xs text-muted-foreground">{refundTo === 'store_credit'
+                ? tx('Added to the customer\'s store credit.')
+                : tx('Refunded over the original payment methods; unpaid balance is reduced first.')}</div>
             </div>
             <div className="flex flex-col items-end gap-1">
               <Button
