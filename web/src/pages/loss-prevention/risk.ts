@@ -23,3 +23,11 @@ export function percent(p: string | null | undefined): string {
   const n = Number(p);
   return Number.isFinite(n) ? `${Math.round(n * 100)} %` : '–';
 }
+
+/** Seconds as "m:ss" (AI-5 service times); "–" when missing. */
+export function minutes(seconds: string | null | undefined): string {
+  if (seconds == null) return '–';
+  const s = Math.round(Number(seconds));
+  if (!Number.isFinite(s)) return '–';
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
