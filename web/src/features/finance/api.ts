@@ -242,11 +242,24 @@ export function useTaxPack(params: { from?: string; to?: string; branchId?: stri
 
 export interface Statement {
   side: 'ar' | 'ap';
-  partner: { id: string; name: string; email?: string | null };
+  partner: { id: string; code?: string; name: string; email?: string | null; phone?: string | null; taxNumber?: string | null; address?: string | null };
+  currency?: string | null;
+  statementDate?: string;
+  from?: string | null;
+  to?: string | null;
   openingBalance: string;
   totalDebit: string;
   totalCredit: string;
   closingBalance: string;
+  /** Customer statements: closing balance less deposits held. */
+  netBalance?: string;
+  deposits?: {
+    openingBalance: string;
+    totalReceived: string;
+    totalUsed: string;
+    closingBalance: string;
+    lines: { date: string; reference: string; description: string; received: string; used: string; balance: string }[];
+  };
   lines: {
     date: string;
     entryId: string;
@@ -261,7 +274,9 @@ export interface Statement {
   aging: {
     buckets: Record<'current' | 'd1_30' | 'd31_60' | 'd61_90' | 'd90_plus', string>;
     totalOpen: string;
-    documents: { documentNumber: string; dueDate: string | null; residual: string; daysOverdue: number }[];
+    /** Supplier statements: unapplied payments deducted from the total open. */
+    unapplied?: string;
+    documents: { documentNumber: string; issueDate?: string | null; dueDate: string | null; total?: string; residual: string; daysOverdue: number }[];
   };
 }
 
@@ -291,10 +306,10 @@ export async function openPdf(path: string, params?: Record<string, string | und
 
 export function useEmailStatement() {
   return useMutation({
-    mutationFn: async (input: { partnerId: string; from?: string; to?: string; recipient?: string; message?: string }) =>
+    mutationFn: async (input: { side?: 'ar' | 'ap'; partnerId: string; from?: string; to?: string; recipient?: string; message?: string }) =>
       (
         await api.post<{ ok: boolean; sentTo: string; message: string }>(
-          `/reports/ar/customers/${input.partnerId}/statement/email`,
+          `${statementPath(input.side ?? 'ar', input.partnerId)}/email`,
           { to: input.recipient || undefined, message: input.message || undefined },
           { params: { from: input.from, to: input.to } },
         )
