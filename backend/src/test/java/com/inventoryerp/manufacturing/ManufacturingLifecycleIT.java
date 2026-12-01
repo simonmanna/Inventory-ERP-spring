@@ -339,6 +339,217 @@ class ManufacturingLifecycleIT extends InventoryAuditSupport {
         green("multi-stage completed");
     }
 
+    // ------------------------------------------------------------------ K3 (X-9): partial output for every simple order
+
+    /** A two-stage order (crush → mould, final stage manual) with stage 1 complete and 100 crushed issued to stage 2. */
+    String[] stagedInProgress(String tag) {
+        String rock = prod(tag + "ROCK");
+        String crushed = prod(tag + "CRUSHED");
+        String block = prod(tag + "BLOCK");
+        String stageLoc = location("production");
+        stockIn(bakery, rock, 100, 5);
+        String routingId = okA(201, "POST", "/manufacturing/routings", Map.of("name", "Line " + sfx(), "operations",
+                List.of(Map.of("sequence", 10, "name", "Crush"), Map.of("sequence", 20, "name", "Mould")))).get("id")
+                .asString();
+        List<String> ops = new ArrayList<>();
+        okA(200, "GET", "/manufacturing/routings/" + routingId, null).get("operations").forEach(o -> ops.add(o.get("id")
+                .asString()));
+        okA(200, "PUT", "/manufacturing/routings/" + routingId + "/stage-setup", Map.of("stages", List.of(
+                Map.of("operationId", ops.get(0), "issueMode", "backflush", "outputProductId", crushed, "outputPerUnit",
+                        1, "stageLocationId", stageLoc, "materialProductIds", List.of(rock)),
+                Map.of("operationId", ops.get(1), "issueMode", "manual"))));
+        String bomId = okA(201, "POST", "/manufacturing/boms", Map.of("name", "Staged " + sfx(), "outputProductId",
+                block, "outputQuantity", 100, "lines", List.of(Map.of("componentProductId", rock, "quantity", 100)),
+                "routingId", routingId)).get("id").asString();
+        okA(201, "POST", "/manufacturing/boms/" + bomId + "/activate", null);
+        JsonNode order = okA(201, "POST", "/manufacturing/multistage-orders", Map.of("order", Map.of("bomId", bomId,
+                "plannedQty", 100, "locationId", bakery, "outputLocationId", warehouse)));
+        String id = order.get("id").asString();
+        String s1 = order.get("stages").get(0).get("id").asString();
+        String s2 = order.get("stages").get(1).get("id").asString();
+        okA(201, "POST", PO + id + "/confirm", null);
+        keyedOk("/manufacturing/production-stages/" + s1 + "/output", Map.of("qtyGood", 100, "complete", true));
+        keyedOk("/manufacturing/production-stages/" + s2 + "/issue", Map.of("lines", List.of(Map.of("productId",
+                crushed, "quantity", 100))));
+        keyedOk("/manufacturing/production-stages/" + s2 + "/conversion-costs", Map.of("amount", 40, "kind",
+                "labour"));
+        return new String[] {id, s2, block};
+    }
+
+    @Test
+    @DisplayName("K3 X-9: partial output of a multi-stage order posts from the final stage (WIP relieved in"
+            + " proportion), back-date limit and expected-quantity guard apply; final stage completes the rest; green")
+    void partialOutputMultiStage() {
+        String[] o = stagedInProgress("K3M");
+        String id = o[0];
+        String block = o[2];
+        green("multi-stage before the partial");
+        Res first = keyed("POST", PO + id + "/partial-output", Map.of("quantity", 40));
+        assertThat(first.status()).as(first.raw().body()).isEqualTo(200);
+        assertThat(onHand(block, warehouse)).isEqualByComparingTo("40");
+        // Final-stage WIP 500 (rock) + 40 (labour); 40 of 100 relieved → 216 at 5.40.
+        BigDecimal value = asOrg(() -> jdbc.sql("SELECT COALESCE(SUM(\"totalValue\"), 0) FROM \"InventoryLedger\""
+                + " WHERE \"organizationId\" = ? AND \"productId\" = ? AND \"quantityChange\" > 0").params(org, block)
+                .query(BigDecimal.class).single());
+        assertThat(value).isEqualByComparingTo("216");
+        assertThat(status(id)).isEqualTo("in_progress");
+        green("multi-stage after one partial");
+        Res old = keyed("POST", PO + id + "/partial-output", Map.of("quantity", 5, "date",
+                LocalDate.now().minusDays(40).toString()));
+        assertThat(old.status()).as(old.raw().body()).isEqualTo(400);
+        assertThat(msg(old)).contains("Partial output date is more than");
+        Res tooMuch = keyed("POST", PO + id + "/partial-output", Map.of("quantity", 60));
+        assertThat(tooMuch.status()).isEqualTo(400);
+        assertThat(msg(tooMuch)).contains("would reach its expected quantity");
+        keyedOk(PO + id + "/partial-output", Map.of("quantity", 20));
+        green("multi-stage after two partials");
+        JsonNode done = keyedOk("/manufacturing/production-stages/" + o[1] + "/output", Map.of("qtyGood", 40,
+                "complete", true));
+        assertThat(done.get("status").asString()).isEqualTo("completed");
+        assertThat(onHand(block, warehouse)).isEqualByComparingTo("100");
+        BigDecimal total = asOrg(() -> jdbc.sql("SELECT COALESCE(SUM(\"totalValue\"), 0) FROM \"InventoryLedger\""
+                + " WHERE \"organizationId\" = ? AND \"productId\" = ? AND \"quantityChange\" > 0").params(org, block)
+                .query(BigDecimal.class).single());
+        assertThat(total).as("the whole WIP (500 + 40) reached the output").isEqualByComparingTo("540");
+        green("multi-stage completed after partials");
+    }
+
+    String quarantine() {
+        return asOrg(() -> jdbc.sql("SELECT id FROM \"InventoryLocation\" WHERE \"organizationId\" = ? AND code = ?")
+                .params(org, "QC-QUARANTINE").query(String.class).single());
+    }
+
+    @Test
+    @DisplayName("K3 X-9: partial output of a QC order lands in QC quarantine like Complete; Complete → qc_hold, one"
+            + " QC decision releases every unit; reversal takes them back; green")
+    void partialOutputQc() {
+        String flour = prod("KQFLOUR");
+        String cake = prod("KQCAKE");
+        stockIn(bakery, flour, 40, 100);
+        String id = started(bom(cake, flour, 20, 4, Map.of("qcRequired", true, "overheadCost", 20)));
+        Res first = keyed("POST", PO + id + "/partial-output", Map.of("quantity", 5));
+        assertThat(first.status()).as(first.raw().body()).isEqualTo(200);
+        assertThat(onHand(cake, warehouse)).isEqualByComparingTo("0");
+        assertThat(onHand(cake, quarantine())).isEqualByComparingTo("5");
+        green("QC order after one partial");
+        keyedOk(PO + id + "/partial-output", Map.of("quantity", 5));
+        okA(201, "POST", PO + id + "/complete", Map.of("qtyProduced", 10));
+        assertThat(status(id)).isEqualTo("qc_hold");
+        assertThat(onHand(cake, quarantine())).isEqualByComparingTo("20");
+        green("QC hold after partials");
+        okA(201, "POST", PO + id + "/qc", Map.of("passedQty", 20));
+        assertThat(status(id)).isEqualTo("completed");
+        assertThat(onHand(cake, warehouse)).isEqualByComparingTo("20");
+        assertThat(onHand(cake, quarantine())).isEqualByComparingTo("0");
+        green("QC passed after partials");
+        okA(201, "POST", PO + id + "/reverse", Map.of());
+        assertThat(onHand(cake, warehouse)).isEqualByComparingTo("0");
+        assertThat(onHand(flour, bakery)).isEqualByComparingTo("40");
+        green("QC order reversed after partials");
+    }
+
+    @Test
+    @DisplayName("K3 X-9: partial output of a STANDARD product is received at standard; the difference settles in the"
+            + " production variance entry at Complete; reversal; green")
+    void partialOutputStandard() {
+        String flour = prod("KSFLOUR");
+        String cake = prod("KSCAKE");
+        stockIn(bakery, flour, 40, 100);
+        activateStandard(cake, 18);
+        String id = started(bom(cake, flour, 20, 4, Map.of("overheadCost", 40)));
+        Res first = keyed("POST", PO + id + "/partial-output", Map.of("quantity", 5));
+        assertThat(first.status()).as(first.raw().body()).isEqualTo(200);
+        BigDecimal value = asOrg(() -> jdbc.sql("SELECT COALESCE(SUM(\"totalValue\"), 0) FROM \"InventoryLedger\""
+                + " WHERE \"organizationId\" = ? AND \"productId\" = ? AND \"quantityChange\" > 0").params(org, cake)
+                .query(BigDecimal.class).single());
+        assertThat(value).as("5 at the standard 18").isEqualByComparingTo("90");
+        green("STANDARD order after one partial");
+        okA(201, "POST", PO + id + "/complete", Map.of("qtyProduced", 15));
+        assertThat(onHand(cake, warehouse)).isEqualByComparingTo("20");
+        green("STANDARD order completed after a partial");
+        okA(201, "POST", PO + id + "/reverse", Map.of());
+        assertThat(onHand(cake, warehouse)).isEqualByComparingTo("0");
+        green("STANDARD order reversed after a partial");
+    }
+
+    /** Net GL per account (code) of an order's entries, and its output's stock value. */
+    Map<String, BigDecimal> footprint(String orderId) {
+        String code = okA(200, "GET", PO + orderId, null).get("orderCode").asString();
+        Map<String, BigDecimal> out = new java.util.TreeMap<>();
+        asOrgRun(() -> jdbc.sql("SELECT a.code AS acc, SUM(l.debit - l.credit) AS net FROM \"JournalLine\" l JOIN"
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" JOIN \"Account\" a ON a.id = l.\"accountId\" WHERE"
+                + " e.\"organizationId\" = ? AND e.\"sourceId\" IN (?, ?) GROUP BY a.code").params(org, code, orderId)
+                .query().listOfRows().forEach(r -> {
+                    BigDecimal net = ((BigDecimal) r.get("net")).stripTrailingZeros();
+                    if (net.signum() != 0) {
+                        out.put("gl:" + r.get("acc"), net);
+                    }
+                }));
+        Map<String, Object> stock = asOrg(() -> jdbc.sql("SELECT SUM(\"quantityChange\") AS q, SUM(\"totalValue\") AS v"
+                + " FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND \"referenceId\" = ? AND type ="
+                + " 'production_output'").params(org, code).query().singleRow());
+        out.put("stock:qty", ((BigDecimal) stock.get("q")).stripTrailingZeros());
+        out.put("stock:value", ((BigDecimal) stock.get("v")).stripTrailingZeros());
+        return out;
+    }
+
+    @Test
+    @DisplayName("K3 X-9: STANDARD partial → partial → complete leaves the same stock, value and GL as one complete")
+    void partialOutputStandardEquivalence() {
+        String flour = prod("KEFLOUR");
+        String cake = prod("KECAKE");
+        stockIn(bakery, flour, 80, 100);
+        activateStandard(cake, 18);
+        String bomId = bom(cake, flour, 20, 4, Map.of("overheadCost", 40));
+        String single = started(bomId);
+        okA(201, "POST", PO + single + "/complete", Map.of("qtyProduced", 20));
+        String split = started(bomId);
+        keyedOk(PO + split + "/partial-output", Map.of("quantity", 5));
+        keyedOk(PO + split + "/partial-output", Map.of("quantity", 7));
+        okA(201, "POST", PO + split + "/complete", Map.of("qtyProduced", 8));
+        Map<String, BigDecimal> one = footprint(single);
+        assertThat(one).as("single complete footprint").containsKey("stock:value");
+        assertThat(one.get("stock:value")).isEqualByComparingTo("360");
+        assertThat(footprint(split)).as("partials + complete equal one complete").isEqualTo(one);
+        assertThat(onHand(cake, warehouse)).isEqualByComparingTo("40");
+        green("STANDARD equivalence");
+    }
+
+    /** The standard-cost variance register rows of an order: kind → (quantity, standard, actual, amount). */
+    Map<String, List<BigDecimal>> varianceRegister(String orderId) {
+        Map<String, List<BigDecimal>> out = new java.util.TreeMap<>();
+        asOrgRun(() -> jdbc.sql("SELECT kind::text AS kind, SUM(quantity) AS q, SUM(\"standardCost\") AS s,"
+                + " SUM(\"actualCost\") AS a, SUM(amount) AS m FROM \"StandardCostVariance\" WHERE \"organizationId\" = ?"
+                + " AND \"sourceId\" = ? GROUP BY 1").params(org, orderId).query().listOfRows().forEach(r -> out.put(
+                        (String) r.get("kind"), List.of(((BigDecimal) r.get("q")).stripTrailingZeros(),
+                                ((BigDecimal) r.get("s")).stripTrailingZeros(),
+                                ((BigDecimal) r.get("a")).stripTrailingZeros(),
+                                ((BigDecimal) r.get("m")).stripTrailingZeros()))));
+        return out;
+    }
+
+    @Test
+    @DisplayName("K-review R4: after a partial and Complete, the STANDARD variance register rows cover the whole order"
+            + " (quantity, standard and actual totals) like one Complete")
+    void partialOutputStandardVarianceRegister() {
+        String flour = prod("KRFLOUR");
+        String cake = prod("KRCAKE");
+        stockIn(bakery, flour, 80, 100);
+        activateStandard(cake, 18);
+        String bomId = bom(cake, flour, 20, 4, Map.of("overheadCost", 40));
+        String single = started(bomId);
+        okA(201, "POST", PO + single + "/complete", Map.of("qtyProduced", 20));
+        String split = started(bomId);
+        keyedOk(PO + split + "/partial-output", Map.of("quantity", 5));
+        okA(201, "POST", PO + split + "/complete", Map.of("qtyProduced", 15));
+        Map<String, List<BigDecimal>> one = varianceRegister(single);
+        assertThat(one).as("one complete has a variance register row").isNotEmpty();
+        assertThat(one.values().iterator().next().get(0)).as("produced quantity").isEqualByComparingTo("20");
+        assertThat(one.values().iterator().next().get(1)).as("standard total 20 × 18").isEqualByComparingTo("360");
+        assertThat(varianceRegister(split)).as("partial + complete register = one complete").isEqualTo(one);
+        green("STANDARD variance register after a partial");
+    }
+
     // ------------------------------------------------------------------ WIP-3 late cost on a cancelled order
 
     @Test

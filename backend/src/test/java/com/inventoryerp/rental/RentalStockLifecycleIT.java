@@ -241,4 +241,36 @@ class RentalStockLifecycleIT extends InventoryAuditSupport {
                 .isEqualTo("Cannot return 1 on agreement line " + ag.get(2) + ": only 0 still out");
         assertBooksGreen();
     }
+
+    // ------------------------------------------------------------------ K1 (F5)
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.inventoryerp.inventory.application.StockReservationService reservations;
+
+    @Test
+    @DisplayName("K1 (F5): a rental checkout out of RENT-STOCK leaves stock reserved for sales orders alone; released,"
+            + " the same checkout goes through")
+    void checkoutHonoursSalesReservations() {
+        String p = rentable("K1-RENT", false, 2);
+        List<String> u = units(p, 1);
+        String held = com.inventoryerp.SalesReservationFixture.reserve(reservations, txm, org, auditUserId, p, stockLoc,
+                2);
+        Instant now = Instant.now();
+        JsonNode ag = okA(201, "POST", "/rental/agreements", Map.of("partnerId", partner, "startAt",
+                iso(now.minus(Duration.ofHours(2))), "dueAt", iso(now.plus(Duration.ofDays(2))), "lines",
+                List.of(Map.of("productId", p, "unitId", u.get(0), "unitRate", 20))));
+        String id = ag.get("id").asString();
+        okA(201, "POST", "/rental/agreements/" + id + "/confirm", null);
+        Res co = keyed("POST", "/rental/agreements/" + id + "/checkout", Map.of("depositAmount", 0));
+        assertThat(co.status()).as(co.raw().body()).isEqualTo(400);
+        assertThat(co.raw().body()).contains("is reserved for sales orders");
+        assertThat(onHand(p, stockLoc)).isEqualByComparingTo("2");
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("0");
+
+        com.inventoryerp.SalesReservationFixture.release(jdbc, txm, org, auditUserId, held);
+        Res again = keyed("POST", "/rental/agreements/" + id + "/checkout", Map.of("depositAmount", 0));
+        assertThat(again.status()).as(again.raw().body()).isEqualTo(200);
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("1");
+        assertBooksGreen();
+    }
 }

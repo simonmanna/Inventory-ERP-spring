@@ -901,4 +901,44 @@ class RepairIT extends ApiTestSupport {
 
         assertThat(assertAuthorizationMatrix("com.inventoryerp.repair")).isEqualTo(65);
     }
+
+    // ------------------------------------------------------------------ K1 (F5)
+
+    @Autowired
+    com.inventoryerp.inventory.application.StockReservationService reservations;
+
+    @Test
+    @DisplayName("K1 (F5): issuing a repair part leaves stock reserved for sales orders alone; released, it issues; the"
+            + " part's stock GL follows its ledger")
+    void partIssueHonoursSalesReservations() {
+        String product = ok(201, "POST", "/products", Map.of("code", "RPR-K1-" + sfx, "name", "K1 screen " + sfx,
+                "productType", "stockable", "salesPrice", 120, "costPrice", 50)).get("id").asString();
+        Map<String, String> h = new LinkedHashMap<>();
+        h.put("Authorization", "Bearer " + adminToken);
+        h.put("Idempotency-Key", "repair-k1-stock-" + sfx);
+        Res in = call("POST", "/inventory/direct-stock/in", Map.of("locationId", warehouseId, "responsibleById",
+                adminId, "approvedById", adminId, "items", List.of(Map.of("productId", product, "quantity", 3,
+                        "unitCost", 50))), h);
+        assertThat(in.status()).as(in.raw().body()).isIn(200, 201);
+        BigDecimal drift = com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, product);
+        String held = com.inventoryerp.SalesReservationFixture.reserve(reservations, txm, demoOrg, adminId, product,
+                warehouseId, 2);
+        String id = order(Map.of()).get("id").asString();
+        String pid = ok(201, "POST", "/repair/orders/" + id + "/parts", Map.of("productId", product, "quantity", 2))
+                .get("id").asString();
+
+        Res refused = as("POST", "/repair/parts/" + pid + "/issue", Map.of("locationId", warehouseId));
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.raw().body()).contains("Only 1 of").contains("is reserved for sales orders");
+        assertThat(jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockItem\" WHERE \"productId\" = ?")
+                .param(product).query(BigDecimal.class).single()).isEqualByComparingTo("3");
+
+        com.inventoryerp.SalesReservationFixture.release(jdbc, txm, demoOrg, adminId, held);
+        assertThat(ok(201, "POST", "/repair/parts/" + pid + "/issue", Map.of("locationId", warehouseId)).get("status")
+                .asString()).isEqualTo("issued");
+        assertThat(jdbc.sql("SELECT COALESCE(SUM(quantity), 0) FROM \"StockItem\" WHERE \"productId\" = ?")
+                .param(product).query(BigDecimal.class).single()).isEqualByComparingTo("1");
+        assertThat(com.inventoryerp.IipTieOut.drift(jdbc, txm, demoOrg, adminId, product)).as("GL follows the ledger")
+                .isEqualByComparingTo(drift);
+    }
 }

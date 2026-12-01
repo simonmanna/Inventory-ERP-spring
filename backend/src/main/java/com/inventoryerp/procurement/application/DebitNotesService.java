@@ -680,7 +680,8 @@ public class DebitNotesService {
                                 .uom((String) ln.get("uomId"), ln.get("uomFactor") == null ? null
                                         : Money.dec(ln.get("uomFactor")))
                                 .moveType("return_to_supplier").skipGl().requireAvailable(true)
-                                .source("debit_note", id).reference((String) note.get("noteNumber"));
+                                .source("debit_note", id).reference((String) note.get("noteNumber"))
+                                .honourReservations(null); // K1 (F5): a return to the supplier leaves reserved stock
                         if (part.batchNumber() != null && Boolean.TRUE.equals(product.get("batchTracking"))) {
                             move.batch(part.batchNumber()).strategy("MANUAL");
                         }

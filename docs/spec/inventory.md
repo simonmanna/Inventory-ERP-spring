@@ -626,6 +626,37 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
       documents' 1 000).
     - **N3:** see "Negative stock policy" (offline stock-out).
 
+74. **Per-reason adjustment accounts (K2, IPR S13; owner default 2026-12-01, pending review).** Not in Nest, where
+    every adjustment and count variance posts to `stock_adjustment_income` / `stock_adjustment_expense`. Six optional
+    account mappings (registry, `required: false`, set on Accounting > Account mappings through the existing
+    `PUT /account-mappings/{key}`, `account_mapping:update`) take the gain / loss side of a variance by the
+    adjustment's `StockAdjustmentReason`: `cycle_count` and `initial_count` → `stock_count_loss_expense` (loss) /
+    `stock_count_gain_income` (gain); `theft` → `stock_theft_expense`; `damaged` → `stock_damage_expense`; `expired` →
+    `stock_expiry_expense` (the waste/expiry key of deviation 68); `found` → `stock_found_income`. A loss debits the
+    account and a gain credits it, so a gain under a loss reason credits that expense back. `other`, no reason
+    (direct quantity adjustments, reversal cost differences, transit losses) and every unmapped reason post as before:
+    the `ADJUSTMENT_GAIN` / `ADJUSTMENT_LOSS` posting rule, else the stock adjustment mappings. With a mapping, the
+    rule's gain / loss-side lines move to the reason account (the stock side keeps its account); an opening count still
+    posts to opening equity (D5). Count sessions, bottle counts' embedded adjustments and late count corrections post
+    as `cycle_count`. A reversal mirrors the original journal lines, so it hits the account the adjustment posted to
+    even after the mapping changed. No migration; the demo seed has no place for optional inventory mappings (the
+    chart-of-accounts template is generated from the Nest reference), so DEMO stays unmapped until set on the screen.
+    Evidence: `docs/audits/k-evidence/K2.md`, `K2AdjustmentAccountsIT`.
+    **K-review N3 (owner-approved as built, 2026-12-01):** (a) `stock_expiry_expense` is shared on purpose: an
+    organisation that mapped it for waste / expiry write-offs (deviation 68) now also sends adjustments with reason
+    `expired` there — expired stock goes to the expiry account, whichever document records it. (b) Precedence: an
+    explicit reason mapping wins over the organisation's own `ADJUSTMENT_GAIN` / `ADJUSTMENT_LOSS` posting rule (the
+    rule's gain / loss-side lines move to the mapped account; the stock side keeps the rule's account). An unmapped
+    reason keeps the rule.
+75. **Manual reservations are measured against free stock (K-review 2, K-1; owner principle 2026-12-01, pending
+    review).** Nest's `POST /inventory/reservations` reserves any quantity. Here a manual reservation refuses other
+    documents' moves, so it is refused when the checked reservations at the cell (sales orders, processing jobs, repair
+    parts, manual) would exceed on hand: 400 `Insufficient unreserved stock for <p>: on hand <n>, already reserved <r>,
+    requested <q>.`; a variant of another product is 404 `Variant not found`, and a product with variants needs one
+    unless the location holds stock without one (`Choose a variant for <p>`). Production-order and POS-bill
+    reservations stay unchecked: they never refuse a move, which is accepted and flagged `reservation_overdrawn`. See
+    "K-review, second review".
+
 ### Negative stock policy (as built; R5a evidence for gate G3)
 
 - `inventory.allowNegativeStock` (`SettingRegistry`) defaults to **on**: every issue may take a quant below zero
@@ -644,9 +675,10 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
   ADR-S083 S4, owner decision 2026-11-30: accept and flag, never refuse — before, strict failed the op with 400 and
   dead-lettered it). The item stock policy `block` and a lot-tracked block still apply, as for a sale drain. An online
   direct stock-out stays strict.
-- **Transfers** never take their source below zero, whatever the setting (`Insufficient stock at source`), but they
-  ignore sales reservations: a dispatch may leave a location over-reserved (only `processing_job_input`
-  reservations block an issue); the integrity `reservations` check reports it as `over_reserved`.
+- **Transfers** never take their source below zero, whatever the setting (`Insufficient stock at source`). A dispatch
+  honours checked reservations (K-review R1 / second review K-1: sales orders, processing jobs, repair parts, manual)
+  and is flagged, not refused, over unchecked ones (production orders, POS bills); an over-reserved cell left some
+  other way is reported by the integrity `reservations` check as `over_reserved`.
 - Tests: `NegativeStockPolicyIT` (two terminals permissive / strict-warn / strict-block, offline after online sale
   permissive / strict, dispatch over reservations, partial receipts + damage + short + recall with the integrity
   report green after each step), `SyncInventoryIT`, `StockConcurrencyIT`.
@@ -850,6 +882,122 @@ Evidence: [J5.md](../audits/iip-evidence/J5.md). Branch `phase/IIP-j5`.
   for the lot / serial trace reads; `InventoryLedger_organizationId_referenceType_referenceId_idx` is dropped as an
   exact prefix of `InventoryLedger_reference_seq_idx` (V654). Schema-only: no row changes.
 
+### K1: every stock issuer honours sales-order reservations (F5, 2026-12-01, owner policy of 2026-12-01)
+
+Evidence: [K1.md](../audits/k-evidence/K1.md). Branch `phase/K1-reservations`. Nest has no such guard: any issuer could
+take stock that a sales order had reserved. The engine check is `StockMove.honourReservations` (IPR E-1a); its refusal
+message is unchanged: "Only X of P is free in L; Y is reserved for sales orders. Release or deliver those reservations
+first."
+
+- **Back office refuses.** Forward issues or transfers out of sellable stock opt in: repair part issue, rental checkout
+  (RENT-STOCK → RENT-OUT only), fleet fuel from a site tank, fleet tyre fitment, stage material backflush / issue,
+  process-costing material issue, quarry stockpile consumption, debit-note and supplier-claim returns to the supplier,
+  manual warehouse pick-order shipping, branch transfers (distribution costing). Already opted in before K1: stock-out
+  documents, direct stock-out, transfers (approve / dispatch), production, quarry explosives, fleet dispatch and work
+  orders, project issues, invoice issues, cash sales.
+- **Paid sale drains accept and flag.** Online POS sales, offline replays (`sale.checkout`, `tab.settle`, `stock.out`
+  through `OfflineReplay` / `acceptShortfall`) and kitchen waste of fired items are not refused for reservations;
+  one that eats into another sales order's reservation writes one open `InventoryException` of kind
+  `reservation_overdrawn` (quantity = reserved units taken; payload: ledger code, source, reserved, on hand, free) in the
+  same transaction. Report-only: the close gate and the close checklist skip it (as the device-time flags). As before
+  (IPR E-1a), a sale drain of a product whose own availability rule refuses shortfalls (stock policy `block`, a
+  lot-tracked block, `requireAvailable`) is still refused, as the engine refuses its physical shortfall.
+- **Exempt (do not opt in), and why:** receipts (nothing leaves stock: GRN, bill auto-receipt, quarry extraction,
+  production output); reversals and take-backs of earlier rows (`StockReversalService`, credit-note cancel, bill-cancel
+  issue-back, stage posting reversal: a correction restores a prior state); quarantine-owner flows (quality lots and
+  decisions, QC quarantine, stage QC scrap, PLM rework release, sales-return inspection: they move stock they hold in
+  quarantine, never sellable stock reserved for an order); count and survey adjustments (inventory counts, bottle
+  counts, fuel-tank dip reconciliation, crushing surveys: they record a measured physical state); credit notes and
+  sales returns (receipts); a sales order's own fulfilment (it is the holder); opening import; demo seeds. Stage
+  intermediate moves between WIP stage locations are left as they are (not sellable-stock issues).
+- **Back-office waste and expiry write-offs accept and flag** (`StockMove.flagReservations()`): a physical loss that
+  already happened is never refused for reservations; it raises `reservation_overdrawn` ("Wrote off …").
+- **Integrity:** report-only check `reservations_overdrawn` (table above). The gating `reservations` check leaves the
+  sales-order reservations beyond on hand + incoming to it, so an accepted, flagged sale keeps the gating report green.
+
+### K4: repair reservations and warehouse checks (2026-12-01, not in Nest; awaiting owner approval)
+
+Evidence: [K4](../audits/k-evidence/K4.md).
+
+- **X-11: a repair part's reservation is a stock reservation.** `StockReservationService.REPAIR_PART`
+  (`repair_part`, source id = the part) is written by `POST /repair/orders/{id}/parts` when the part names a product and
+  a location. New `StockReservationService.reserveFromStock`: refuses when all active reservations at the cell together
+  would exceed its on-hand quantity (400 `Insufficient unreserved stock for <product>: on hand <n>, already reserved
+  <r>, requested <q>.`, the processing-job wording) and 404 `Location not found` for an unknown location.
+- **The engine keeps other issues off repair reservations** like processing-job reservations (same exemptions:
+  reversals and POS): 400 `Insufficient unreserved stock for <product>: on hand <n>, reserved for repair orders <r>,
+  requested <q>.` (`, reserved for processing jobs <p>` is added when both hold the cell). The processing-only refusal
+  keeps its text. Transfers and receipts are not checked (as for processing).
+- The `reservations` gating check now judges `repair_part` sources: active while the part is `reserved` and its repair
+  order is not closed / cancelled.
+- **S11:** report-only checks `bin_drift` and `pick_orders_orphaned` (table above). Neither changes anything; the
+  existing reconcile and pick-order cancel routes are the remedies, run by a user.
+
+### K-review: one reservation measure, flags for every type (2026-12-01, not in Nest; awaiting owner approval)
+
+Evidence: [K-review](../audits/k-evidence/K-review.md).
+
+- **R1: one measure.** An issuer that honours reservations (`StockMove.honourReservations`, every K1 back-office
+  issuer, the transfer path and `StockReservationService.assertNotReservedForSalesOrders`) measures free stock as on
+  hand less **every** active reservation at the cell — sales orders, processing jobs, repair parts and any other source
+  (production orders, POS bills, manual) — other than its own holder ids (matched on `sourceId`, any type). It runs
+  under the cell locks the engine already holds (L4 advisory, L5 `StockItem`). Which refusal: the reservations are
+  layered processing jobs → repair parts → other documents → sales orders, and the first layer the move does not fit
+  beside names the message (the processing / repair / sales-order texts verbatim; new: `Insufficient unreserved stock
+  for <p>: on hand <n>, reserved for other documents <r>, requested <q>.`). The sales-order message's "free" is on hand
+  less every reservation. Issuers that do not honour reservations (counts, quarantine flows, adjustments: K1
+  exemptions) keep the processing / repair guard only. *Second review (K-1): only checked types count; see below.*
+- **Holders.** A repair part's issue holds its part id and consumes the reservation after the stock move (R6: cell
+  locks before the reservation row); a production order's material consumption and a stage material issue hold the
+  order id (their `production_order` reservation); POS sale drains and kitchen waste hold the bill's invoice id; a
+  sales order's delivery holds its line (as before); a processing job's input issue holds the input id (K-5).
+- **R2: flags.** An accepted sale drain (POS, offline replay, kitchen waste) that eats into any reservation type raises
+  `reservation_overdrawn` (the reason names the types; payload adds `salesReserved`, `repairReserved`,
+  `processingReserved`, `otherReserved`). A POS drain refused by its own availability rule is still refused for
+  sales-order reservations only. The report-only check `reservations_overdrawn` covers sales-order, repair-part and
+  processing-job reservations (production-order, POS-bill and manual reservations may run ahead of stock by design).
+  The gating `reservations` check sets aside the larger of the sales-order overdraw (K1) and the open
+  `reservation_overdrawn` quantity at the cell, so a flagged drain over any type keeps it green; once the flag is
+  resolved while the cell is still over-reserved, the gating check reports it. *Second review (K-1, K-2, N-1): manual
+  is checked and reported; a flag sets aside only its still-active reservations; see below.*
+- **R3:** reserving or issuing a repair part checks the location against the caller's branch scope (403
+  `This location is outside your data access`).
+- **R4:** after partial outputs of a STANDARD order, the variance register rows carry the whole order's quantity and
+  standard / actual totals; the journal is unchanged.
+
+#### K-review, second review (2026-12-01, owner principle: refuse only on reservations checked when made)
+
+- **K-1: checked and unchecked reservations.** Only reservations measured against free stock when they are made
+  refuse another document's move: `sales_order_line` (sales ATP), `processing_job_input`, `repair_part` and `manual`
+  (`StockService.HARD_RESERVATION_TYPES`). Every other source type — `production_order` (confirm reserves without
+  checking stock) and `invoice` (a POS bill) — is unchecked: a back-office move that eats into it is accepted and raises
+  `reservation_overdrawn` (reason `Issued <q> of <p> … reserved for other documents …`), as a sale drain does; it is
+  still refused for checked reservations. A holder's own reservation is excluded through its holder ids, whatever its
+  type. The refusal messages are unchanged; the `reserved for other documents <r>` layer now counts manual
+  reservations only. `assertNotReservedForSalesOrders` never refuses on unchecked reservations and raises no flag
+  (the engine issue after it flags when it honours reservations). A transfer that honours reservations flags too.
+- **K-1: manual reservations are refused beyond free stock (new, not in Nest; deviation).** `POST
+  /inventory/reservations` reserves under the cell locks (L4 → L5 → L6) and is refused when the checked reservations
+  at the cell would exceed its on-hand quantity: 400 `Insufficient unreserved stock for <p>: on hand <n>, already
+  reserved <r>, requested <q>.` (the repair-part wording). `reserveFromStock` (repair parts) measures the same checked
+  types only; unchecked reservations no longer count against a new repair part.
+- **K-2: a flag sets aside only live reservations.** The flag's payload names the reservations it ate into
+  (`reservationIds`; also `manualReserved`, `uncheckedReserved`; `otherReserved` = both). The gating `reservations`
+  check sets aside an open `reservation_overdrawn` only while one of those reservations is still active and checked;
+  a flag without `reservationIds` sets nothing aside.
+- **Gating and report-only checks judge checked reservations only (K-1 / N-1).** The gating `reservations`
+  over-reserved measure and the report-only `reservations_overdrawn` check (now including `manual`) count the checked
+  types. Production-order and POS-bill reservations may run ahead of stock by design; they are judged only for a
+  closed or missing source (`closed_source`, unchanged) and through the flags of the moves that eat into them.
+- **K-3:** kitchen waste holds its order's bill (`invoiceId`) as reservation holder, as the sale drain does. A device
+  void (`/sync/push`) has no server bill and holds nothing.
+- **K-5:** a processing job's start issues each input first (the input id as holder, L4 / L5) and consumes its
+  reservation after (L6), as a repair part does (R6).
+- **N-3:** reserving a repair part (and a manual reservation) checks the variant at reserve time: 404 `Variant not
+  found` for a variant of another product or organisation; a product with variants without one is 400 `Choose a
+  variant for <p>` unless the location holds stock without a variant (the stock engine's rule). The repair screen
+  offers "No variant (existing stock)" for that stock.
+
 ### IIP enhancements (not in Nest)
 
 Stage J6 of the inventory integration program (2026-11-30). New features under new routes, no Nest counterpart; nothing
@@ -1009,7 +1157,7 @@ rows per check come back. Decimals in rows are exact decimal strings.
 | `valuation_vs_subledger` | per product: current valuation by costing method = Σ signed ledger `totalValue` | 0.01 per product |
 | `valuation_vs_gl` | the GL tie-out (organisation level; skipped under a location filter) | `inventory.glTieOut.tolerance` |
 | `transit` | per open transit transfer and product: dispatched − received − damaged − short − recalled = ledger balance at the transit location; Σ open per product = transit-location quantity (organisation level) | 0.000001 |
-| `reservations` | none negative; reserved ≤ on-hand + incoming per cell; none on a missing / closed / cancelled `invoice`, `sales_order_line`, `production_order` or `processing_job_input` | exact |
+| `reservations` | none negative; reserved ≤ on-hand + incoming per cell (K1: `sales_order_line` reservations beyond on-hand + incoming are left to the report-only `reservations_overdrawn`); none on a missing / closed / cancelled `invoice`, `sales_order_line`, `production_order` or `processing_job_input` | exact |
 | `offline_queue` | no open `offline_awaiting_dispatch` older than 24 h on an `in_transit` / `partially_received` transfer | — |
 
 The quantity checks share the reconciliation CTE (`InventoryQueryService.reconciliationCells`); the value checks call
@@ -1045,6 +1193,9 @@ Organisation-level checks are skipped under a location filter.
 | `quality_hold_unquarantined` | quality lot on hold still in a non-quarantine location |
 | `period_shifted` | informational: movements whose journal falls in another fiscal period than the movement (org time zone) |
 | `pos_invoice_unposted` | IIP P2-5: a POS invoice whose order is closed, with stock-moving lines, but no stock-posting job and no sale issue row (organisation level; skipped under `manual` timing) |
+| `reservations_overdrawn` | K1 (F5): active `sales_order_line` reservations at a cell above its on hand (incoming supply not counted). The gating `reservations` check no longer counts the sales-order part beyond on hand + incoming (K1 deviation): an accepted sale drain over reservations is a report, not a red report |
+| `bin_drift` | K4 (S11): per (location, product, variant) with bins, binned + staged > ledger quantity + issued awaiting ship (the warehouse overview's `mismatch`; `excessQty` = what `POST /warehouse/locations/{id}/reconcile` would trim). Report-only: an issue outside the pick orders (POS, stock-out without a pick) causes it by design |
+| `pick_orders_orphaned` | K4 (S11): open sourced pick order whose document is gone (`source_missing`), cancelled / rejected / reversed (`source_cancelled`), or done / delivered / closed / completed with nothing of its issue at the location left for this order (`source_fulfilled`); rows show `openPickQty` (still in bins) and `stagedQty`. Cleared by `POST /warehouse/pick-orders/{id}/cancel` |
 | `feature_risk` | P2 findings promoted by feature use (organisation level), see [feature-risk map](inventory-feature-risk-map.md) |
 
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in

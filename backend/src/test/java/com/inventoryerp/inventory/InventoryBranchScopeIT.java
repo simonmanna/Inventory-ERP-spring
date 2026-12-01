@@ -201,6 +201,9 @@ class InventoryBranchScopeIT extends ApiTestSupport {
         assertThat(noLocation.status()).isEqualTo(404);
         assertThat(noLocation.body().get("message").asString()).isEqualTo("Location not found");
 
+        // K-review 2 (K-1): a manual reservation is refused beyond free stock.
+        stockIn(locB, p, 5);
+        stockIn(locA, p, 2);
         ok(201, "POST", "/inventory/reservations", Map.of("productId", p, "locationId", locB, "quantity", 5,
                 "sourceType", "manual", "sourceId", source));
         Res mine = asA("POST", "/inventory/reservations", Map.of("productId", p, "locationId", locA, "quantity", 2,

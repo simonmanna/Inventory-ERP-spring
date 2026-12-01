@@ -461,13 +461,15 @@ public class ProcessingJobService {
         db.update(ProcessingJob.class, id, Obj.of("orderId", orderId, "stageId", stageId, "snapshot", new MfgDb.Json(snapshot),
                 "updatedBy", TenantContext.userId()));
 
-        // Issue: reservations turn into real issues in the same transaction, under the stock row locks.
+        // Issue: reservations turn into real issues in the same transaction, under the stock row locks. K-review 2
+        // (K-5): the issue takes the cell locks (L4/L5) first, holding the input's own reservation, which is consumed
+        // after it (L6), as a repair part's issue does (R6).
         for (Map<String, Object> in : inputs) {
-            reservations.consume(RESERVATION_SOURCE, str(in, "id"));
             Map<String, Object> m = materialByProduct.get(str(in, "productId"));
             BigDecimal qty = dec(in, "plannedQty");
             stages.issue(stageId, new StageIssue(List.of(new IssueLine(str(m, "id"), null, qty, str(in, "batchNumber"))),
-                    date, "Input · " + code));
+                    date, "Input · " + code), List.of(str(in, "id")));
+            reservations.consume(RESERVATION_SOURCE, str(in, "id"));
             BigDecimal cost = db.jdbc().sql("SELECT coalesce(sum(l.value), 0) FROM \"ProductionStagePostingLine\" l WHERE"
                     + " l.\"postingId\" = ? AND l.role = 'material'").param(latestPosting(orderId)).query(BigDecimal.class)
                     .single();

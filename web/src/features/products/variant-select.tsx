@@ -13,6 +13,12 @@ import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { useProductVariantOptions, useVariantConfig, type VariantOption } from './variants-api';
 
+/**
+ * Value of the "No variant (existing stock)" choice ({@link VariantSelectProps.allowNoVariant}): the product's stock
+ * held without a variant, from before it got variants. Callers send no variant for it.
+ */
+export const NO_VARIANT = '__no_variant__';
+
 interface VariantSelectProps {
   productId: string | null | undefined;
   value: string | null | undefined;
@@ -21,13 +27,19 @@ interface VariantSelectProps {
   className?: string;
   /** Read-only label shown when disabled (e.g. the saved line's variant name). */
   label?: string | null;
+  /**
+   * Offer "No variant (existing stock)" ({@link NO_VARIANT}): for a document that takes existing stock, which the
+   * server accepts without a variant while the location still holds stock without one.
+   */
+  allowNoVariant?: boolean;
 }
 
-export function VariantSelect({ productId, value, onChange, disabled, className, label }: VariantSelectProps) {
+export function VariantSelect({ productId, value, onChange, disabled, className, label, allowNoVariant }: VariantSelectProps) {
   const { data: options = [], isSuccess } = useProductVariantOptions(productId ?? undefined, !disabled);
   // The saved variant is not among the active choices: either archived since (kept, shown read-only) or a variant of
   // another product (product changed on the line, cleared). Only then are the product's archived variants loaded.
-  const missing = !disabled && !!productId && !!value && isSuccess && !options.some((o) => o.id === value);
+  const missing = !disabled && !!productId && !!value && value !== NO_VARIANT && isSuccess
+    && !options.some((o) => o.id === value);
   const { data: cfg, isSuccess: cfgLoaded } = useVariantConfig(missing ? productId ?? undefined : undefined);
   const archived = missing ? cfg?.variants.find((v) => v.id === value) : undefined;
 
@@ -46,6 +58,11 @@ export function VariantSelect({ productId, value, onChange, disabled, className,
         <SelectValue placeholder={tx('Choose variant…')} />
       </SelectTrigger>
       <SelectContent className="max-h-72">
+        {allowNoVariant && (
+          <SelectItem key={NO_VARIANT} value={NO_VARIANT}>
+            {tx('No variant (existing stock)')}
+          </SelectItem>
+        )}
         {archived && (
           <SelectItem key={archived.id} value={archived.id} disabled>
             {archived.name}
