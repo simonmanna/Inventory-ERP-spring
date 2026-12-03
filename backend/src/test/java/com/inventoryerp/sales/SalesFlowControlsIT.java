@@ -56,6 +56,9 @@ class SalesFlowControlsIT extends SaleTestBase {
         assertThat(count("SELECT count(*) FROM \"EventOutbox\" WHERE \"eventName\" = 'invoice.posted' AND"
                 + " payload->>'documentId' = ?", inv)).as("committed with the invoice").isEqualTo(1);
         drainOutboxFully();
+        JsonNode timeline = ok(200, "GET", "/sales/orders/" + so + "/timeline", null);
+        assertThat(timeline.findValuesAsString("entity").stream().anyMatch(e -> e.equalsIgnoreCase("invoice")
+                || e.equals("Document"))).as("the invoice's audit rows are on the order's timeline").isTrue();
 
         // a projection that failed (and left the order behind) is retried by the job, not only by the nightly run
         jdbc.sql("UPDATE \"SalesOrderLine\" SET \"qtyInvoiced\" = 0 WHERE \"orderId\" = ?").param(so).update();

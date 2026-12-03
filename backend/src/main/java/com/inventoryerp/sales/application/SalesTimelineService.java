@@ -38,8 +38,11 @@ public class SalesTimelineService {
                     FROM "AuditLog" a LEFT JOIN "User" u ON u.id = a."actorId"
                    WHERE a."organizationId" = ? AND (
                          (a.entity = 'SalesOrder' AND a."entityId" = ?)
-                      OR (a.entity = 'Document' AND a."entityId" IN (SELECT k."documentId" FROM "SalesInvoiceLink" k
-                            WHERE k."orderId" = ?))
+                      OR (lower(a.entity) IN ('document', 'invoice') AND a."entityId" IN (SELECT k."documentId"
+                            FROM "SalesInvoiceLink" k WHERE k."orderId" = ?))
+                      OR (lower(a.entity) = 'payment' AND a."entityId" IN (SELECT pa."paymentId" FROM "PaymentAllocation" pa
+                            WHERE COALESCE(pa."documentId", pa."invoiceId") IN (SELECT k."documentId" FROM
+                            "SalesInvoiceLink" k WHERE k."orderId" = ?) AND pa."organizationId" = a."organizationId"))
                       OR (a.entity = 'SalesReturn' AND a."entityId" IN (SELECT r.id FROM "SalesReturn" r
                             WHERE r."orderId" = ? AND r."organizationId" = a."organizationId"))
                       OR (a.entity = 'CustomerDeposit' AND a."entityId" IN (SELECT d.id FROM "CustomerDeposit" d
@@ -49,6 +52,6 @@ public class SalesTimelineService {
                          e.status, e.error
                     FROM "SalesProcessedEvent" e
                    WHERE e."organizationId" = ? AND e."orderId" = ?
-                ) t ORDER BY t.at DESC LIMIT ?""", org(), orderId, orderId, orderId, orderId, org(), orderId, LIMIT);
+                ) t ORDER BY t.at DESC LIMIT ?""", org(), orderId, orderId, orderId, orderId, orderId, org(), orderId, LIMIT);
     }
 }
