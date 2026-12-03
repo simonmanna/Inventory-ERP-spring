@@ -145,7 +145,7 @@ export function TaskEditPage() {
   const { id } = useParams<{ id: string }>();
   const isNew = !id;
 
-  const form = useForm<TaskFormData>({
+  const form = useForm<z.input<typeof taskSchema>, unknown, TaskFormData>({
     resolver: zodResolver(taskSchema),
     defaultValues: {
       title: '',
@@ -462,7 +462,7 @@ export function TaskEditPage() {
                   <div className="flex items-center gap-4">
                     <Checkbox
                       label={tx('Requires Verification')}
-                      checked={form.watch('requiresVerification')}
+                      checked={form.watch('requiresVerification') ?? false}
                       onChange={(checked) => form.setValue('requiresVerification', checked, { shouldValidate: true })}
                     />
                   </div>
@@ -559,7 +559,7 @@ export function TaskEditPage() {
                   <div className="flex items-center gap-4">
                     <Checkbox
                       label={tx('This is a recurring task')}
-                      checked={form.watch('isRecurring')}
+                      checked={form.watch('isRecurring') ?? false}
                       onChange={(checked) => form.setValue('isRecurring', checked, { shouldValidate: true })}
                     />
                   </div>

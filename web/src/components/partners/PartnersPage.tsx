@@ -190,7 +190,7 @@ export function PartnersList({ partnerType }: { partnerType?: PartnerTypeFilter 
     return { ...base, isCustomer: true, isSupplier: false, isEmployee: false };
   }, [partnerType]);
 
-  const form = useForm<FormValues>({
+  const form = useForm<z.input<typeof schema>, unknown, FormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaultFormValues,
   });

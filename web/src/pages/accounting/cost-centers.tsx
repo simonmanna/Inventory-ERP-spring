@@ -63,7 +63,7 @@ const TYPE_LABELS: Record<string, string> = {
 const formSchema = z.object({
   code: z.string().min(1, tx('Code is required')),
   name: z.string().min(1, tx('Name is required')),
-  type: z.enum(['cost', 'profit'], { required_error: 'Type is required' }),
+  type: z.enum(['cost', 'profit'], { error: (iss) => (iss.input === undefined ? 'Type is required' : undefined) }),
   parentId: z.string().optional(),
   category: z.enum(['department', 'branch', 'project', 'warehouse', 'shipment', 'vehicle', 'other']).optional(),
   description: z.string().optional(),
@@ -103,7 +103,7 @@ function CostCentersPage() {
 
   const isEdit = !!editing;
 
-  const form = useForm<FormValues>({
+  const form = useForm<z.input<typeof formSchema>, unknown, FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: EMPTY_FORM,
   });
