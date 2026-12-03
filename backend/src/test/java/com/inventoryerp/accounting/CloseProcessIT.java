@@ -393,12 +393,9 @@ class CloseProcessIT extends AccountingFixtures {
         LedgerInvariants.entriesBalanced(jdbc, b.org(), null);
         // The ledger integrity check (A0, I11) holds undone settlements to their reversal, not to a posted entry.
         assertThat(taxLockCheck(b).get("ok").asBoolean()).as(taxLockCheck(b).toString()).isTrue();
-        // Wave C (C5): settlements are evidence (V826); the tampering needs the operator purge escape
-        new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(st -> {
-            jdbc.sql("SET LOCAL app.evidence_purge = 'on'").update();
-            jdbc.sql("UPDATE \"TaxSettlement\" SET \"reversalJournalEntryId\" = NULL WHERE id = ?").param(settlementA)
-                    .update();
-        });
+        // Wave C (C5): settlements are evidence (V826); the tampering needs the operator purge escape, which only the
+        // owner role has (the application role's setting is ignored).
+        tamperAsOwner("UPDATE \"TaxSettlement\" SET \"reversalJournalEntryId\" = NULL WHERE id = ?", settlementA);
         JsonNode broken = taxLockCheck(b);
         assertThat(broken.get("ok").asBoolean()).isFalse();
         assertThat(broken.get("rows").get(0).get("kind").asString()).isEqualTo("settlement_reversal_not_posted");
@@ -460,5 +457,28 @@ class CloseProcessIT extends AccountingFixtures {
             }
         }
         throw new AssertionError("no tax_lock check");
+    }
+
+    @Autowired
+    org.springframework.beans.factory.ObjectProvider<org.springframework.boot.flyway.autoconfigure.FlywayConnectionDetails>
+            ownerDetails;
+
+    /** Runs one statement as the schema owner with the evidence purge escape on (as an operator purge would). */
+    private void tamperAsOwner(String sql, String id) {
+        var owner = ownerDetails.getIfAvailable();
+        String url = owner != null && owner.getJdbcUrl() != null ? owner.getJdbcUrl() : System.getenv("JDBC_DATABASE_URL");
+        String user = owner != null && owner.getUsername() != null ? owner.getUsername() : System.getenv("FLYWAY_USER");
+        String pw = owner != null && owner.getPassword() != null ? owner.getPassword() : System.getenv("FLYWAY_PASSWORD");
+        try (Connection c = java.sql.DriverManager.getConnection(url, user, pw)) {
+            c.setAutoCommit(false);
+            c.createStatement().execute("SET LOCAL app.evidence_purge = 'on'");
+            try (PreparedStatement ps = c.prepareStatement(sql)) {
+                ps.setString(1, id);
+                assertThat(ps.executeUpdate()).isEqualTo(1);
+            }
+            c.commit();
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

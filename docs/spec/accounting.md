@@ -1279,7 +1279,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
     while its period is open;
   - all of them keep the operator purge escape (`app.evidence_purge`).
 - **CurrencyRate RLS** (V826): the single V320 policy let a company update and delete the shared rates
-  (`organizationId` NULL). Now `currency_rate_read` keeps the shared rows readable, and `currency_rate_write` limits
+  (`organizationId` NULL). Now `currency_rate_read` keeps the shared rows readable, and `tenant_isolation` (now own rows only) limits
   insert, update and delete to the company's own rows, or a system context.
 - **Not built:** a database-level closed-period guard and same-org account checks on journal lines. The engine checks
   both on every path, and the integrity check reports them.

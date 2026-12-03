@@ -65,7 +65,9 @@ DROP POLICY IF EXISTS currency_rate_write ON "CurrencyRate";
 CREATE POLICY currency_rate_read ON "CurrencyRate" FOR SELECT
     USING (coalesce(current_setting('app.org_id', true), '') = '' OR "organizationId" = current_setting('app.org_id', true)
         OR "organizationId" IS NULL);
-CREATE POLICY currency_rate_write ON "CurrencyRate" FOR ALL
+-- Named tenant_isolation like every tenant table's policy (TenantRowSecurityIT); permissive, so reads are
+-- the union with currency_rate_read and writes are this policy alone.
+CREATE POLICY tenant_isolation ON "CurrencyRate" FOR ALL
     USING (coalesce(current_setting('app.org_id', true), '') = ''
         OR "organizationId" = current_setting('app.org_id', true))
     WITH CHECK (coalesce(current_setting('app.org_id', true), '') = ''

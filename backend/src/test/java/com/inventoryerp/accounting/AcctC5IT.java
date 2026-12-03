@@ -173,9 +173,10 @@ class AcctC5IT extends AccountingFixtures {
         }
 
         Map<String, Object> write = jdbc.sql("SELECT qual, with_check FROM pg_policies WHERE tablename = 'CurrencyRate'"
-                + " AND policyname = 'currency_rate_write'").query().singleRow();
+                + " AND policyname = 'tenant_isolation'").query().singleRow();
         assertThat(String.valueOf(write.get("qual"))).doesNotContain("IS NULL");
-        assertThat(jdbc.sql("SELECT count(*) FROM pg_policies WHERE tablename = 'CurrencyRate' AND policyname ="
-                + " 'tenant_isolation'").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT string_agg(policyname || ':' || cmd, ',' ORDER BY policyname) FROM pg_policies"
+                + " WHERE tablename = 'CurrencyRate'").query(String.class).single())
+                .isEqualTo("currency_rate_read:SELECT,tenant_isolation:ALL");
     }
 }
