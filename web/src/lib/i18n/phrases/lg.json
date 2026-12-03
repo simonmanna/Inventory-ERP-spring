@@ -1564,7 +1564,6 @@
   "Amount (excl. tax) *": "Omuwendo (awatali musolo) *",
   "Amount (income +, cost −)": "",
   "Amount (Rp)": "Omuwendo (Rp)",
-  "Amount (UGX)": "Omuwendo (UGX)",
   "Amount *": "Omuwendo *",
   "amount × probability": "omuwendo × obusobozi",
   "Amount added to the product price ({base}) for variants with this value.": "",
@@ -12940,7 +12939,6 @@
   "price": "omuwendo",
   "Price": "Omuwendo",
   "Price (Rp)": "Omuwendo (Rp)",
-  "Price (UGX)": "Omuwendo (UGX)",
   "Price = product price + value extras (Configure), unless a fixed price is typed. Leave price or cost empty to use the computed value.": "",
   "Price adjustment": "Okutereeza omuwendo",
   "Price change": "Enkyukakyuka mu muwendo",
@@ -18586,5 +18584,7 @@
   "Zone updated": "Ekitundu kizziddwa obuggya",
   "Zones": "Ebitundu",
   "Zones, benches and faces": "Ebitundu, amadaala n'obwenyi",
-  "Zoom": "Zuuma"
+  "Zoom": "Zuuma",
+  "Amount ({{c}})": "Omuwendo ({{c}})",
+  "Price ({{c}})": "Omuwendo ({{c}})"
 }

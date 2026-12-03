@@ -217,7 +217,8 @@ public class JournalEntryService {
         if (draft != null && "draft".equals(draft.get("status"))) {
             String author = (String) draft.get("createdBy");
             String me = TenantContext.userId();
-            boolean own = author == null || author.equals(me);
+            // Wave C (C8): a draft with no author (made by the system) is discarded only by someone who can post
+            boolean own = author != null && author.equals(me);
             if (!own && !TenantContext.has(com.inventoryerp.kernel.security.Permissions.JOURNAL_ENTRY__POST)) {
                 throw ApiException.forbidden("Only the author of draft " + (draft.get("entryNumber") != null
                         ? draft.get("entryNumber") : id) + ", or a user who can post journal entries, may discard it");

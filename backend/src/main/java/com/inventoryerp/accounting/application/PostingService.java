@@ -290,6 +290,13 @@ public class PostingService {
         em.refresh(reversal);
         String originalId = original.getId();
         String reversalId = reversal.getId();
+        // Wave C (C8): the reversal carries its original's rate snapshot (it mirrors the original's lines and rates)
+        jdbc.sql("INSERT INTO \"JournalEntryFxRate\" (id, \"organizationId\", \"journalEntryId\", \"fromCode\","
+                + " \"toCode\", rate, \"rateDate\", source, \"rateType\", context, \"policyRate\", \"overrideReason\","
+                + " \"approvedBy\") SELECT gen_random_uuid()::text, \"organizationId\", ?, \"fromCode\", \"toCode\", rate,"
+                + " \"rateDate\", source, \"rateType\", context, \"policyRate\", \"overrideReason\", \"approvedBy\" FROM"
+                + " \"JournalEntryFxRate\" WHERE \"journalEntryId\" = ? AND \"organizationId\" = ?")
+                .params(reversalId, originalId, organizationId).update();
         if (Boolean.TRUE.equals(original.getControlAdjustment())) {
             // Allowed like any reversal (the mirror keeps every partner, so the sub-ledger stays reconciled); recorded
             // because it undoes an approved control-account adjustment.
@@ -522,6 +529,7 @@ public class PostingService {
         draft.setPostedAt(Instant.now());
         draft.setPostedBy(userId);
         em.flush();
+        snapshotDraftRate(organizationId, draft);
         if (adjustment) {
             audit.recordInTx(AuditInput.of("JournalEntry", draft.getId(), "post", null,
                     adjustmentTrail(draft, lines(draft.getId()))));
@@ -831,6 +839,25 @@ public class PostingService {
         }
         ForeignCash.assertDenominated(jdbc, organizationId, perLine, sourceType);
         ForeignCash.assertForeignLines(jdbc, organizationId, perLine, sourceType);
+    }
+
+    /**
+     * Wave C (C8): an approved foreign-currency draft records the rate stated on its lines (source {@code document}),
+     * as a directly posted entry does, unless staging already stored one.
+     */
+    private void snapshotDraftRate(String organizationId, JournalEntry draft) {
+        String currency = draft.getCurrencyId();
+        String base = baseCurrency();
+        if (currency == null || currency.isBlank() || currency.equalsIgnoreCase(base)) {
+            return;
+        }
+        jdbc.sql("INSERT INTO \"JournalEntryFxRate\" (id, \"organizationId\", \"journalEntryId\", \"fromCode\","
+                + " \"toCode\", rate, \"rateDate\", source) SELECT gen_random_uuid()::text, ?, ?, ?, ?, r, ?, 'document'"
+                + " FROM (SELECT mode() WITHIN GROUP (ORDER BY l.\"exchangeRate\") AS r FROM \"JournalLine\" l WHERE l.\"journalEntryId\" = ? AND"
+                + " (l.\"currencyId\" IS NULL OR upper(l.\"currencyId\") = upper(?)) AND (l.debit > 0 OR l.credit > 0)) x"
+                + " WHERE x.r > 0 AND NOT EXISTS (SELECT 1 FROM \"JournalEntryFxRate\" f WHERE f.\"journalEntryId\" = ?)")
+                .params(organizationId, draft.getId(), currency.toUpperCase(), base, FiscalPeriodControl.ts(
+                        draft.getPostingDate()), draft.getId(), currency, draft.getId()).update();
     }
 
     /** Snapshot of the rate a foreign-currency entry was posted at: pair, rate, date and source. */

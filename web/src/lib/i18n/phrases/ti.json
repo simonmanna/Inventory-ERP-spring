@@ -1564,7 +1564,6 @@
   "Amount (excl. tax) *": "መጠን (ብዘይ ግብሪ) *",
   "Amount (income +, cost −)": "",
   "Amount (Rp)": "መጠን (Rp)",
-  "Amount (UGX)": "መጠን (UGX)",
   "Amount *": "መጠን *",
   "amount × probability": "መጠን × ተኽእሎ",
   "Amount added to the product price ({base}) for variants with this value.": "",
@@ -12940,7 +12939,6 @@
   "price": "ዋጋ",
   "Price": "ዋጋ",
   "Price (Rp)": "ዋጋ (Rp)",
-  "Price (UGX)": "ዋጋ (UGX)",
   "Price = product price + value extras (Configure), unless a fixed price is typed. Leave price or cost empty to use the computed value.": "",
   "Price adjustment": "ምትዕርራይ ዋጋ",
   "Price change": "ለውጢ ዋጋ",
@@ -18586,5 +18584,7 @@
   "Zone updated": "ዞባ ተሓዲሱ",
   "Zones": "ዞባታት",
   "Zones, benches and faces": "ዞባታት፣ መደባትን ገጻትን",
-  "Zoom": "ኣጉልሕ"
+  "Zoom": "ኣጉልሕ",
+  "Amount ({{c}})": "መጠን ({{c}})",
+  "Price ({{c}})": "ዋጋ ({{c}})"
 }

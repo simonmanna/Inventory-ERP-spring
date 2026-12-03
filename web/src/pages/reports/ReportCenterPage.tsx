@@ -25,9 +25,10 @@ import '../pos/pos-pro.css';
 import { exportCSV } from '@/lib/export-csv';
 import { exportPDF } from '@/lib/export-pdf';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string | null | undefined) =>
-  `UGX ${Number(n || 0).toLocaleString()}`;
+// Wave C (C8): the organisation's currency, not a hard-coded UGX
+const fmt = (n: number | string | null | undefined) => formatCurrency(n);
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -496,7 +497,7 @@ const CashFlowSummaryTab: React.FC<{
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead><tr className="text-left border-b border-slate-200 text-slate-600">
-                  <th className="py-2 pr-3">{tx('Metric')}</th><th className="py-2 pr-3 text-right">{tx('Amount (UGX)')}</th>
+                  <th className="py-2 pr-3">{tx('Metric')}</th><th className="py-2 pr-3 text-right">{tx('Amount ({{c}})', { c: useAuthStore.getState().organization?.currencyCode ?? '' })}</th>
                 </tr></thead>
                 <tbody>{sections.map((s) => (
                   <tr key={s.label} className={`border-b border-slate-100 ${s.accent ? 'font-semibold text-slate-800' : ''}`}>

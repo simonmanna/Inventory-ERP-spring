@@ -1564,7 +1564,6 @@
   "Amount (excl. tax) *": "Kiasi (bila kodi) *",
   "Amount (income +, cost −)": "",
   "Amount (Rp)": "Kiasi (Rp)",
-  "Amount (UGX)": "Kiasi (UGX)",
   "Amount *": "Kiasi *",
   "amount × probability": "kiasi × uwezekano",
   "Amount added to the product price ({base}) for variants with this value.": "",
@@ -12940,7 +12939,6 @@
   "price": "bei",
   "Price": "Bei",
   "Price (Rp)": "Bei (Rp)",
-  "Price (UGX)": "Bei (UGX)",
   "Price = product price + value extras (Configure), unless a fixed price is typed. Leave price or cost empty to use the computed value.": "",
   "Price adjustment": "Marekebisho ya bei",
   "Price change": "Mabadiliko ya bei",
@@ -18586,5 +18584,7 @@
   "Zone updated": "Kanda imesasishwa",
   "Zones": "Kanda",
   "Zones, benches and faces": "Kanda, ngazi na nyuso",
-  "Zoom": "Kuza"
+  "Zoom": "Kuza",
+  "Amount ({{c}})": "Kiasi ({{c}})",
+  "Price ({{c}})": "Bei ({{c}})"
 }

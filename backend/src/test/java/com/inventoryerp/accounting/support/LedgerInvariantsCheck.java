@@ -23,8 +23,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Finance readiness audit B6: after every accounting integration test class, the ledger invariants run over each
  * journal entry the class wrote, in every organization, so a test that forgets to call {@link LedgerInvariants} still
  * cannot leave a broken ledger behind. Registered on {@code ApiTestSupport}; it acts on classes under
- * {@code com.inventoryerp.accounting} only. A class that corrupts the ledger on purpose (to prove a detector finds it)
- * opts out with {@link Skip}.
+ * {@code com.inventoryerp.accounting} and, since Wave C (C8), on the modules that post most: POS, invoicing, sales,
+ * procurement and rental (the entry invariants there; the register tie-outs stay with the accounting classes). A class
+ * that corrupts the ledger on purpose (to prove a detector finds it) opts out with {@link Skip}.
  *
  * <p>Checked for posted and reversed entries created since the class started (database clock):
  * <ul>
@@ -44,9 +45,19 @@ public class LedgerInvariantsCheck implements BeforeAllCallback, AfterAllCallbac
 
     private static final ExtensionContext.Namespace NS = ExtensionContext.Namespace.create(LedgerInvariantsCheck.class);
 
+    /** Wave C (C8): modules whose test classes get the entry invariants too. */
+    private static final List<String> POSTING_MODULES = List.of("com.inventoryerp.pos", "com.inventoryerp.invoicing",
+            "com.inventoryerp.sales", "com.inventoryerp.procurement", "com.inventoryerp.rental");
+
+    private static boolean accounting(ExtensionContext context) {
+        return context.getRequiredTestClass().getPackageName().startsWith("com.inventoryerp.accounting");
+    }
+
     private static boolean applies(ExtensionContext context) {
         Class<?> type = context.getRequiredTestClass();
-        return type.getPackageName().startsWith("com.inventoryerp.accounting") && !type.isAnnotationPresent(Skip.class);
+        String pkg = type.getPackageName();
+        return (accounting(context) || POSTING_MODULES.stream().anyMatch(pkg::startsWith))
+                && !type.isAnnotationPresent(Skip.class);
     }
 
     private static JdbcClient jdbc(ExtensionContext context) {
@@ -69,7 +80,9 @@ public class LedgerInvariantsCheck implements BeforeAllCallback, AfterAllCallbac
         }
         try {
             check(jdbc(context), since);
-            registersTieOut(context, since);
+            if (accounting(context)) {
+                registersTieOut(context, since);
+            }
         } catch (AssertionError e) {
             echo("[ledger-invariants] " + context.getRequiredTestClass().getSimpleName() + ": " + e.getMessage());
             throw e;

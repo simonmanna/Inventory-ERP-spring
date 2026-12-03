@@ -17,8 +17,9 @@ import {
   useDeleteAccompanimentOption,
 } from '@/pages/pos/pos-features-api';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `UGX ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) => formatCurrency(n);
 
 export default function AccompanimentGroupsPage() {
   const { data: groups = [], isLoading } = useAllAccompanimentGroups();

@@ -405,8 +405,8 @@ public class LedgerIntegrityService {
                    AND (abs(l.debit * l."exchangeRate" - l."baseDebit") > :tol + l.debit * :slack
                      OR abs(l.credit * l."exchangeRate" - l."baseCredit") > :tol + l.credit * :slack)
                  ORDER BY e."postingDate", e."entryNumber", l."lineNumber\"""".formatted(POSTED), p);
-        // Information only: approved drafts and reversals never store a rate snapshot (audit P3), so a missing one is
-        // not a ledger defect.
+        // Information only: before Wave C C8, approved drafts and reversals stored no rate snapshot (audit P3), so a
+        // missing one on an older entry is not a ledger defect.
         long unsnapshotted = jdbc.sql("""
                 SELECT count(*) FROM "JournalEntry" e
                  WHERE e."organizationId" = :org AND %s AND e."postingType" <> 'reversal'
@@ -415,7 +415,7 @@ public class LedgerIntegrityService {
                 .formatted(POSTED)).params(p).query(Long.class).single();
         return check(FX_LINES, invariant, TOLERANCE, drift, unsnapshotted == 0 ? null : unsnapshotted
                 + " foreign-currency entr" + (unsnapshotted == 1 ? "y has" : "ies have") + " no rate snapshot"
-                + " (approved drafts never store one)");
+                + " (approved drafts stored none before Wave C C8)");
     }
 
     private IntegrityCheck trialBalance() {

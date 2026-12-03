@@ -120,6 +120,23 @@ class GlAutomationIT extends AccountingFixtures {
     }
 
     @Test
+    @DisplayName("Wave C (C8): a recurring entry is dated on the organisation's day, also west of UTC")
+    void recurringDateIsOrgLocal() {
+        Books b = freshBooks();
+        jdbc.sql("UPDATE \"Organization\" SET timezone = 'America/New_York' WHERE id = ?").param(b.org()).update();
+        monthlyPeriods(b, lastAndThisMonth());
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("America/New_York"));
+        String id = okAs(b, 201, "POST", "/recurring-entries", template(b, "monthly", today, "post", 30)).get("id")
+                .asString();
+        approveAsChecker(b, "/recurring-entries/" + id);
+        JsonNode run = okAs(b, 200, "POST", "/recurring-entries/" + id + "/run", Map.of("date", today.toString()));
+        String entry = run.get("journalEntryId").asString();
+        assertThat(jdbc.sql("SELECT ((\"postingDate\" AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York')::date::text"
+                + " FROM \"JournalEntry\" WHERE id = ?").param(entry).query(String.class).single())
+                .isEqualTo(today.toString());
+    }
+
+    @Test
     @DisplayName("[ADR-S073] recurring: draft mode stages a draft the template author cannot approve")
     void recurringDraftIsMakerChecker() {
         Books b = freshBooks();

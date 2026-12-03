@@ -1318,3 +1318,28 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
 - Found on the way, fix in C8: `CustomerDepositService.depositAccount()` asks for category `current_liabilities`, which
   does not exist (the key is `current_liability`). An organisation with no `customer_deposit` mapping and no account
   2350 would get a 400 on its first customer deposit.
+
+### C8 — hygiene (P3)
+- **Rate snapshots.** An approved foreign-currency draft records a rate snapshot when it is posted (source `document`,
+  the rate stated on its lines), and a reversal copies its original's snapshot. Before this, both stored none. The
+  `fx_lines` note now names only the older entries.
+- **Draft discard.** A draft with no author (staged by the system) is discarded only by a holder of
+  `journal_entry:post`. The author of a draft can still discard their own.
+- **Recurring journals** are dated at the start of the organisation's day (`AccountingDay.start`), not UTC midnight,
+  which lands on the day before west of UTC. Test: `GlAutomationIT.recurringDateIsOrgLocal`.
+- **Customer deposits.** `CustomerDepositService.depositAccount()` asked for category `current_liabilities`, a key
+  that does not exist. It now asks for `current_liability`, so the first customer deposit no longer fails with 400 when
+  the account is missing.
+- **Web:** no hard-coded UGX on the Report Centre, menu modifiers, accompaniment groups and item dialog. They use
+  `formatCurrency` (the organisation's currency and its decimals), and the labels name the organisation's currency.
+- **`LedgerInvariantsCheck`** now also runs the entry invariants after every POS, invoicing, sales, procurement and
+  rental test class. The register tie-outs stay with the accounting classes.
+- **Not done in C8:**
+  - the two seed contributors still insert journals directly (demo data only);
+  - replay tests for treasury and bank import, a close-vs-post race test, and a cross-tenant test for FX revaluation
+    are still to add.
+- **Tests:** `AcctC8IT`, `GlAutomationIT.recurringDateIsOrgLocal`.
+
+### C0 — read-only data checks
+`docs/audits/2026-12-03-acct-c0-checks.sql` sizes each finding on a restored copy of live: `psql -v org_code=DEMO -f …`.
+Every statement is a SELECT. Run it on the copy before any repair; repairs need the owner's OK.
