@@ -116,7 +116,10 @@ interface SalesDash {
   quotationsPending: { count: number; total: number }; ordersToDeliver: { count: number; total: number };
   ordersToInvoice: number; overdueReceivables: { customers: number; total: number };
   chart: Array<{ month: string; revenue: number; margin: number }>;
+  /** This month (Sales Analytics). */
   topCustomers: Array<{ partnerId: string; name: string; revenue: number }>;
+  /** The chart's 12 months (this panel); absent from an older API, which falls back to this month. */
+  topCustomers12Months?: Array<{ partnerId: string; name: string; revenue: number }>;
 }
 
 interface Kpi {
@@ -162,6 +165,8 @@ export function DashboardPage() {
     retry: false,
     refetchInterval: 5 * 60_000,
   });
+  // The panel reads "last 12 months": topCustomers is this month only (Sales Analytics keeps that meaning).
+  const topCustomers = sales.data?.topCustomers12Months ?? sales.data?.topCustomers ?? [];
   const salesOk = canSales && !sales.isError;
 
   /* ── Point of sale analytics — gated on pos:reports so a waiter's dashboard does not fire 403s. ── */
@@ -354,11 +359,11 @@ export function DashboardPage() {
 
             <Panel delay={120} icon={Users} title={tx('Top customers')} subtitle={tx('By revenue, last 12 months')}
               action={<Link to="/partners" className="text-xs font-semibold text-primary hover:underline">{tx('Customers')}</Link>}>
-              {sales.isLoading ? <Skeleton className="h-72 w-full" /> : !sales.data?.topCustomers?.length ? (
+              {sales.isLoading ? <Skeleton className="h-72 w-full" /> : !topCustomers.length ? (
                 <EmptyState icon={Users} label={tx('No customer revenue yet.')} />
               ) : (
                 <ol className="space-y-3.5">
-                  {sales.data.topCustomers.slice(0, 6).map((c, i, arr) => {
+                  {topCustomers.slice(0, 6).map((c, i, arr) => {
                     const pct = Math.max(3, Math.round((num(c.revenue) / (num(arr[0]?.revenue) || 1)) * 100));
                     return (
                       <li key={c.partnerId} className="group">

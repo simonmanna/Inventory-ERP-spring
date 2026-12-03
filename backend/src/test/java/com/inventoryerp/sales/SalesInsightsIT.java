@@ -87,6 +87,14 @@ class SalesInsightsIT extends ApiTestSupport {
         assertThat(row(ok(200, "GET", "/sales/analytics/analysis?groupBy=customer&from=" + month, null).get("rows"),
                 "key", c).get("revenue").asDouble()).isEqualTo(10000);
         assertThat(as("GET", "/sales/analytics/analysis?groupBy=planet", null).status()).isEqualTo(400);
+
+        // topCustomers is this month; topCustomers12Months (home dashboard panel) also counts earlier months
+        String earlier = customer(null);
+        postedInvoice(earlier, 10, 100_000_000, LocalDate.now().minusDays(45).toString());
+        JsonNode top = ok(200, "GET", "/sales/analytics/dashboard", null);
+        assertThat(row(top.get("topCustomers12Months"), "partnerId", earlier).get("revenue").asDouble())
+                .isEqualTo(1_000_000_000);
+        assertThat(row(top.get("topCustomers"), "partnerId", earlier)).isNull();
         JsonNode prof = row(ok(200, "GET", "/sales/analytics/profitability?from=" + month, null).get("rows"),
                 "partnerId", c);
         assertThat(prof.get("grossMargin").asDouble()).isEqualTo(4000);

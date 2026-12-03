@@ -108,27 +108,36 @@ public class SalesAnalyticsService {
                 + " COALESCE(sum(\"amountResidual\"), 0) AS total FROM \"Document\" WHERE \"organizationId\" = ? AND"
                 + " \"documentType\" = 'sales_invoice' AND status = 'posted' AND \"amountResidual\" > 0 AND \"dueDate\" <"
                 + " CURRENT_DATE", org());
+        List<Map<String, Object>> topCustomers = topCustomers(lines, first);
+        List<Map<String, Object>> topCustomers12Months = topCustomers(lines, from12);
+        return Obj.of("revenueThisMonth", money(thisMonth), "revenueLastMonth", money(lastMonth), "growthPercent",
+                lastMonth.signum() == 0 ? null : pct(thisMonth.subtract(lastMonth), lastMonth), "quotationsPending",
+                quotes, "ordersToDeliver", toDeliver, "ordersToInvoice", toInvoice.get("count"), "overdueReceivables",
+                overdue, "chart", chart, "topCustomers", topCustomers, "topCustomers12Months", topCustomers12Months);
+    }
+
+    /**
+     * The five customers with the most invoiced revenue from {@code from} on. {@code topCustomers} is this month (the
+     * Sales Analytics tile); {@code topCustomers12Months} covers the chart's 12 months (the home dashboard panel).
+     */
+    private List<Map<String, Object>> topCustomers(List<Map<String, Object>> lines, LocalDate from) {
         Map<String, BigDecimal> top = new LinkedHashMap<>();
-        Map<String, String> names = new LinkedHashMap<>();
         for (Map<String, Object> l : lines) {
-            if (String.valueOf(l.get("date")).compareTo(first.toString()) >= 0) {
+            if (String.valueOf(l.get("date")).compareTo(from.toString()) >= 0) {
                 top.merge(str(l.get("partnerId")), dec(l.get("revenue")), BigDecimal::add);
             }
         }
+        Map<String, String> names = new LinkedHashMap<>();
         if (!top.isEmpty()) {
             for (Map<String, Object> p : db.rows("SELECT id, name FROM \"Partner\" WHERE \"organizationId\" = ? AND id IN ("
                     + SalesDb.marks(top.size()) + ")", concat(org(), top.keySet()))) {
                 names.put(str(p.get("id")), str(p.get("name")));
             }
         }
-        List<Map<String, Object>> topCustomers = top.entrySet().stream()
+        return top.entrySet().stream()
                 .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed()).limit(5)
                 .map(e -> Obj.of("partnerId", e.getKey(), "name", names.get(e.getKey()), "revenue", money(e.getValue())))
                 .toList();
-        return Obj.of("revenueThisMonth", money(thisMonth), "revenueLastMonth", money(lastMonth), "growthPercent",
-                lastMonth.signum() == 0 ? null : pct(thisMonth.subtract(lastMonth), lastMonth), "quotationsPending",
-                quotes, "ordersToDeliver", toDeliver, "ordersToInvoice", toInvoice.get("count"), "overdueReceivables",
-                overdue, "chart", chart, "topCustomers", topCustomers);
     }
 
     private static List<Object> concat(Object first, java.util.Collection<?> rest) {
