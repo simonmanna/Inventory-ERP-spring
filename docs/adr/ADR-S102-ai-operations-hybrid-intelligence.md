@@ -6,7 +6,7 @@
 - Extends: [ADR-S077](ADR-S077-loss-prevention.md) (the loss-prevention foundation, kept as is). Related: ADR-S021
   (alerts), ADR-S065 (notification routing), ADR-S078/S079 (the deferred AI provider seam), ADR-S099 (service charge),
   ADR-S100 (tips).
-- Extension: no NestJS counterpart. Migrations from **V810** (V746–V759 are left to parallel work).
+- Extension: no NestJS counterpart. Migrations from **V810** (first built as V760–V765, renumbered on 2026-12-03 above the live head V797; V804–V809 are left to accounting Wave C).
 
 ## Context
 
