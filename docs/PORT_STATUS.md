@@ -1983,6 +1983,12 @@ channels per event. The actor is never told.
   no migration), web tab "Operations". Tests: `LpOperationsIT`, `LpReconIT`, web `risk.test.ts`. Owner review 2026-12-01:
   abandonment matches one sale to one wait, counts duplicates once and leaves inferred / camera-gap waits out with a
   coverage figure — `LpAbandonmentIT` (served, abandoned, duplicate, out-of-order, incomplete), `LpOperationsMatchingTest`.
+- [x] AI-6 read-only assistant (off by default): `LpAssistantSetting` / `LpAssistantLog` (V815), Claude and
+  OpenAI-compatible adapters, case narrative + daily summary with citation and no-guilt checks, pseudonymised
+  context, settings / log routes, web settings + draft buttons. Tests: `LpAssistantProvidersTest`, `LpAssistantIT`,
+  `LpReconIT`, `ModularityTests`, `ArchitectureTests`. Owner review 2026-12-01: no fallback after a refusal, transient
+  retries only, claims checked against the records cited (`LpClaimCheck`), key bound to its organization, rotation,
+  daily limit, errors answered and logged — `LpClaimCheckTest`, `LpAssistantIT.{retries,keys,dailyLimit}`.
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 

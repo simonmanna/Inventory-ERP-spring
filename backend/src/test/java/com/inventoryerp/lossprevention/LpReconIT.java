@@ -319,7 +319,9 @@ class LpReconIT extends ApiTestSupport {
                 com.inventoryerp.lossprevention.web.LossPreventionStreamController.class,
                 com.inventoryerp.lossprevention.web.LossPreventionModelController.class,
                 com.inventoryerp.lossprevention.web.LossPreventionCorrelationController.class,
-                com.inventoryerp.lossprevention.web.LossPreventionOperationsController.class))
-                .as("+4 model registry (AI-3), +4 correlation (AI-4), +5 operations (AI-5)").isEqualTo(18);
+                com.inventoryerp.lossprevention.web.LossPreventionOperationsController.class,
+                com.inventoryerp.lossprevention.web.LossPreventionAssistantController.class))
+                .as("+4 model registry (AI-3), +4 correlation (AI-4), +5 operations (AI-5), +5 assistant (AI-6)")
+                .isEqualTo(23);
     }
 }

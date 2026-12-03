@@ -26,6 +26,7 @@ import {
 import { CaseEvidence } from './EvidenceTab';
 import { ViewFootageButton } from './FootageDialog';
 import { duration, slaState } from './case-sla';
+import { AssistantDraftButton } from './AssistantPanel';
 
 const SEVERITY: Record<Severity, 'destructive' | 'default' | 'secondary'> = {
   critical: 'destructive',
@@ -308,6 +309,7 @@ export function CaseDialog({ id, canInvestigate, canConfigure, showEvidence, onC
                 ))}
               </div>
             </div>
+            {canInvestigate && <AssistantDraftButton caseId={c.id} />}
             {canInvestigate && (
               <div className="space-y-3 border-t pt-3">
                 <div className="space-y-1">

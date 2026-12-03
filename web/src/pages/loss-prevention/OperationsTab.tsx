@@ -10,6 +10,7 @@ import {
   type AbandonmentRow, type BranchRow, type ServiceTimeRow, type StaffingRow,
 } from '@/features/loss-prevention/api';
 import { minutes, percent } from './risk';
+import { AssistantDraftButton } from './AssistantPanel';
 
 function iso(d: Date) {
   return d.toISOString().slice(0, 10);
@@ -83,6 +84,7 @@ export function OperationsTab() {
             ))}
           </ul>
           {brief.data && <p className="text-xs text-muted-foreground">{tx(brief.data.note)}</p>}
+          <AssistantDraftButton />
         </CardContent>
       </Card>
       <ListToolbar><DateRangeFilter from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /></ListToolbar>
