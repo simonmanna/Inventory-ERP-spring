@@ -51,7 +51,9 @@ POS↔camera correlation layer.
    priority. **Rule precision** counts adjudicated cases only (confirmed ÷ confirmed + false alarm); inconclusive and
    unreviewed are shown apart; threshold suggestions are never applied automatically.
 8. **Correlation (AI-4)** runs in shadow mode first; engines read it only after replay regression shows unchanged
-   findings and the owner approves. The service KPI is **POS-to-Service Compliance**, always shown with its
+   findings and the owner approves. The regression is `POST /loss-prevention/correlation/replay` (V816,
+   `LpReplayRun`): per camera day, engine findings vs recomputed vs stored correlations; verdict `pass` / `fail` /
+   `no_data`. It records evidence and switches nothing. The service KPI is **POS-to-Service Compliance**, always shown with its
    observation coverage.
 9. **Payment-method change and comps are excluded**: the POS has no such features, so no events are invented for them.
 10. **Control.** No merge, deploy, production migration or out-of-scope change without the owner's authorisation;
@@ -65,7 +67,7 @@ POS↔camera correlation layer.
 | AI-1 | Projection of reprints, splits, transfers, tips, staff sessions, discounts; new cashier rules; risk profile; rule performance | built |
 | AI-2 | Acknowledge, SLA, loss/recovery, `lp:assign`/`lp:close`, notifications through alerts, LP SSE, workflow UI, Android inbox | built |
 | AI-3 | Model registry, HTTP Range evidence (LPE2), ONVIF/NVR adapters, validated activities | built against simulated devices; pilot site + validated activities deferred |
-| AI-4 | Correlation model and service (shadow first), POS-to-Service Compliance | built (shadow mode; engine switch-over awaits owner approval) |
+| AI-4 | Correlation model and service (shadow first), POS-to-Service Compliance, replay regression | built (shadow mode; replay regression built 2026-12-03; engine switch-over awaits a passing replay on real camera data and owner approval) |
 | AI-5 | Service times, queues, staffing, briefing | built (read-only routes, Operations tab) |
 | AI-6 | Read-only assistant | built, off by default (provider choice still the owner's; deviations in spec) |
 

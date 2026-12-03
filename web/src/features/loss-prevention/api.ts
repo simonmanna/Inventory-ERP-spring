@@ -402,6 +402,34 @@ export const useLpCorrelationComparison = (filters: Filters, enabled = true) => 
   queryFn: async () => (await api.get<CorrelationComparison>(`${BASE}/correlation/compare`, { params: filters })).data,
 });
 
+/** AI-4 replay regression (ADR-S102 §8): evidence for a switch-over; engines do not read correlations either way. */
+export type ReplayVerdict = 'pass' | 'fail' | 'no_data';
+export interface ReplayDay {
+  branchId: string; businessDate: string; status: 'identical' | 'differs' | 'not_correlated';
+  findings: number; observations: number; onlyEngine: string[]; onlyCorrelation: string[]; storedDrift: boolean;
+  salesAtCameraTills: number; salesCovered: number;
+}
+export interface ReplayRun {
+  id: string; branchId: string | null; fromDate: string; toDate: string; verdict: ReplayVerdict; days: number;
+  identicalDays: number; differingDays: number; notCorrelatedDays: number; observations: number;
+  engineVersion: string; policyVersion: string; createdAt: string; result?: ReplayDay[]; note?: string;
+}
+
+export const useLpReplayRuns = (enabled = true) => useQuery({
+  queryKey: [...KEY, 'correlation-replays'],
+  enabled,
+  queryFn: async () => (await api.get<{ rows: ReplayRun[] }>(`${BASE}/correlation/replay`)).data.rows,
+});
+
+export const useRunLpReplay = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { from: string; to: string; branchId?: string }) =>
+      (await api.post<ReplayRun>(`${BASE}/correlation/replay`, v)).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...KEY, 'correlation-replays'] }),
+  });
+};
+
 // ------------------------------------------------------------------ AI-5 (ADR-S102), operations
 
 export interface ServiceTimeRow {
