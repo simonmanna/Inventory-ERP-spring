@@ -542,9 +542,18 @@ export interface AccountLedgerResult {
   openingBalance?: string;
   lines: AccountLedgerLine[];
   closingBalance: string;
+  /** Wave C (C6): set when the request was paged. */
+  page?: number;
+  pageSize?: number;
+  total?: number;
+  /** Running balance before the first line of this page. */
+  pageOpeningBalance?: string;
 }
 
-export function useAccountLedger(accountId: string | undefined, params: { from?: string; to?: string }) {
+export function useAccountLedger(
+  accountId: string | undefined,
+  params: { from?: string; to?: string; page?: number; pageSize?: number },
+) {
   return useQuery({
     queryKey: ['account-ledger', accountId, params],
     queryFn: async () =>

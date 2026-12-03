@@ -30,7 +30,7 @@ if [[ "${1:-}" == "--restore-db" ]]; then
   log "Stopping api so nothing writes during the restore"
   $COMPOSE stop api
   $COMPOSE exec -T db sh -c 'dropdb -U "$POSTGRES_USER" --if-exists "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -T template0 "$POSTGRES_DB"'
-  $COMPOSE exec -T db sh -c 'pg_restore --no-owner --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$DUMP"
+  $COMPOSE exec -T db sh -c 'pg_restore --no-owner --no-privileges --no-acl --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$DUMP"
   log "Database restored from $DUMP"
 fi
 

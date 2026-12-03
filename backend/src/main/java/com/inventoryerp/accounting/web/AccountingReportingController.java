@@ -71,8 +71,9 @@ public class AccountingReportingController {
 
     @GetMapping("/account-ledger/{accountId}")
     public Map<String, Object> accountLedger(@PathVariable String accountId, @RequestParam(required = false) String from,
-            @RequestParam(required = false) String to) {
-        return reports.accountLedger(accountId, from, to);
+            @RequestParam(required = false) String to, @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer pageSize) {
+        return reports.accountLedger(accountId, from, to, page, pageSize);
     }
 
     @GetMapping("/general-ledger")

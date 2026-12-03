@@ -1285,3 +1285,25 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   both on every path, and the integrity check reports them.
 - **Tests:** `AcctC5IT`, plus updated `GlControlPermissionsIT` (permission matrix) and `CloseProcessIT` (its tampering
   step now uses the purge escape).
+
+### C6 — operations and performance (P1-7, P2-8)
+- **Restore.** `POST /backups/restore` restores with `--no-owner --no-privileges --no-acl` (`BackupService.restoreArgs`),
+  and so does `scripts/rollback.sh`. A restoring role that is not the dump's owner used to stop at the dump's
+  `ALTER DEFAULT PRIVILEGES FOR ROLE <owner>`. The restored database gets the API role's grants from the afterMigrate
+  callback. `RestorePrivilegesIT` restores a dump with default privileges as a non-owner role with the service's
+  arguments, and shows the old arguments still fail. It needs local client tools of the server's major version.
+- **WAL archiving and point-in-time recovery:** runbook `docs/runbooks/wal-pitr.md`. Turning it on for live is an ops
+  step that needs the owner's OK.
+- **API role timeouts.** The afterMigrate callback sets `statement_timeout = 10min` and
+  `idle_in_transaction_session_timeout = 5min` on the API role (`DB_USER`), only when the operator has not set them.
+  Nothing changes when the API and Flyway use the same role.
+- **Account ledger.** `GET /reports/accounting/account-ledger/{id}` takes optional `page` and `pageSize` (≤ 1000).
+  A paged answer adds `page`, `pageSize`, `total` and `pageOpeningBalance`; `closingBalance` stays the range's closing
+  balance. Lines come in a stable order (date, entry number, line number, id). An unpaged request over 20 000 lines is
+  refused with 400. Otherwise the unpaged answer is unchanged. The web page shows 200 lines a page.
+- **Integrity report.** The Ledger Integrity page (C3) reads the stored findings of the nightly run. The live check
+  runs only on **Check now** or **Show every check**.
+- **Volume:** `GlVolumePerfIT` (`./gradlew perfTest --tests '*GlVolumePerfIT'`, `-Dgl.volume.entries`,
+  `-Dgl.volume.assert=true`, `-Dgl.volume.p95.ms`). It seeds a large ledger and times the trial balance, P&L, balance
+  sheet, the paged account ledger and the integrity check. It is not part of the build. The incremental snapshot
+  (B3) is built only if a budget fails on production-like hardware.

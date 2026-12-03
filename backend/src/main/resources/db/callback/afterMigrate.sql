@@ -36,6 +36,32 @@ BEGIN
     END IF;
 END $body$;
 
+-- Wave C (C6, accounting readiness 2026-12-03): the API role gets a ceiling on one statement and on a transaction left
+-- idle, so a runaway report or a request stuck holding row locks cannot block posting for good. Set only when the
+-- operator has not set the value already (ALTER ROLE <app> SET ... wins); a migration role that may not alter the API
+-- role only warns.
+DO $timeouts$
+DECLARE
+    app text := btrim($q$ ${approle} $q$);
+    setting text;
+BEGIN
+    IF app = '' OR app = current_user OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = app) THEN
+        RETURN;
+    END IF;
+    FOREACH setting IN ARRAY ARRAY['statement_timeout=10min', 'idle_in_transaction_session_timeout=5min'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
+                        WHERE r.rolname = app AND s.setdatabase = 0
+                          AND EXISTS (SELECT 1 FROM unnest(s.setconfig) c WHERE c LIKE split_part(setting, '=', 1) || '=%'))
+        THEN
+            BEGIN
+                EXECUTE format('ALTER ROLE %I SET %s = %L', app, split_part(setting, '=', 1), split_part(setting, '=', 2));
+            EXCEPTION WHEN insufficient_privilege THEN
+                RAISE WARNING 'C6: cannot set % on role % (not permitted); set it by hand', setting, app;
+            END;
+        END IF;
+    END LOOP;
+END $timeouts$;
+
 -- Embedded Superset (V570, ADR-S078): superset_reader reads every view in `bi`, including views a later migration adds.
 -- The API role gets nothing there: those views are not filtered by row-level security.
 DO $bi$
