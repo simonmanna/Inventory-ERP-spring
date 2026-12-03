@@ -381,3 +381,23 @@ export function useLpLiveUpdates(enabled: boolean) {
     return () => handle.close();
   }, [enabled, qc]);
 }
+
+// ------------------------------------------------------------------ AI-4 (ADR-S102), shadow mode
+
+export interface Compliance {
+  from: string; to: string; eligible: number; matched: number; unmatched: number;
+  coverage: string | null; minCoverage: string; status: 'ok' | 'insufficient_coverage'; compliance: string | null;
+}
+export interface CorrelationComparison { agree: number; onlyCorrelation: string[]; onlyEngine: string[]; note: string }
+
+export const useLpCompliance = (filters: Filters, enabled = true) => useQuery({
+  queryKey: [...KEY, 'compliance', filters],
+  enabled,
+  queryFn: async () => (await api.get<Compliance>(`${BASE}/correlation/compliance`, { params: filters })).data,
+});
+
+export const useLpCorrelationComparison = (filters: Filters, enabled = true) => useQuery({
+  queryKey: [...KEY, 'correlation-compare', filters],
+  enabled,
+  queryFn: async () => (await api.get<CorrelationComparison>(`${BASE}/correlation/compare`, { params: filters })).data,
+});

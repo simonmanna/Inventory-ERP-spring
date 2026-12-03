@@ -45,7 +45,20 @@ public final class LpCommands {
             String evidenceLevel,
             String evidenceSource,
             String observationStatus,
-            BigDecimal confidence) {}
+            BigDecimal confidence,
+            /** AI-4 (ADR-S102), optional: the correlation this event belongs to, and the event that caused it. */
+            String correlationId,
+            String causationId) {
+
+        public EventInput(String eventId, String source, String sourceEventId, String branchId, String deviceId,
+                String actorId, String transactionId, String orderId, String ticketId, String lineId, String sessionId,
+                String businessDate, String occurredAt, Integer schemaVersion, String type, JsonNode payload,
+                String evidenceLevel, String evidenceSource, String observationStatus, BigDecimal confidence) {
+            this(eventId, source, sourceEventId, branchId, deviceId, actorId, transactionId, orderId, ticketId, lineId,
+                    sessionId, businessDate, occurredAt, schemaVersion, type, payload, evidenceLevel, evidenceSource,
+                    observationStatus, confidence, null, null);
+        }
+    }
 
     /** {@code PUT /loss-prevention/rules/:code}: the whole rule. A parameter left out keeps its default. */
     public record RuleInput(

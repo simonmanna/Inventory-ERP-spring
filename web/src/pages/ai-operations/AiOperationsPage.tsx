@@ -22,6 +22,7 @@ import { MetersTab } from '@/pages/loss-prevention/MetersTab';
 import { ResearchTab } from '@/pages/loss-prevention/ResearchTab';
 import { RiskTab, RulePerformancePanel } from '@/pages/loss-prevention/RiskTab';
 import { useLpLiveUpdates } from '@/features/loss-prevention/api';
+import { ComplianceCard } from '@/pages/loss-prevention/ComplianceCard';
 import { AI_OPS_ALERTS_ENABLED, AI_OPS_LP_ENABLED } from './access';
 
 /**
@@ -126,6 +127,7 @@ export function AiOperationsPage() {
           </TabsContent>
           {insights && (
             <TabsContent value="insights" className="mt-4 space-y-4">
+              {vision && <ComplianceCard />}
               <InsightsTab canConfigure={canConfigure} canInvestigate={canInvestigate} vision={vision} />
             </TabsContent>
           )}

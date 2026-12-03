@@ -248,6 +248,26 @@ public class LpReconService {
     }
 
     /** Reconciles one window now, in the caller's transaction, and returns the run. */
+    /**
+     * AI-4: the input an engine would read for a branch and day right now, without running it or changing anything
+     * (the correlation service in shadow mode reads exactly what the engine reads).
+     */
+    @Transactional(readOnly = true)
+    public Input inputFor(String engineCode, String branch, LocalDate date) {
+        LpEngine engine = engines.get(engineCode);
+        if (engine == null) {
+            throw ApiException.badRequest("Unknown engine '" + engineCode + "'");
+        }
+        String org = LpScope.org();
+        Map<String, Integer> s = settings.effective(branch);
+        boolean dayFinal = !date.isAfter(finalCutoff(s));
+        long maxSeq = jdbc.sql("SELECT coalesce(max(seq), 0) FROM \"LpEvent\" WHERE \"organizationId\" = ?")
+                .param(org).query(Long.class).single();
+        Map<String, Object> context = context(engine, branch);
+        return new Input(branch, date, dayFinal, load(engine, branch, date, maxSeq, zoneOf(context)),
+                engineRules(engine.code(), rules.effective()), context);
+    }
+
     public Map<String, Object> runWindow(String windowId, String trigger) {
         String org = LpScope.org();
         Map<String, Object> w = SqlRows.one(jdbc.sql("SELECT * FROM \"LpWindow\" WHERE id = ? AND \"organizationId\" ="

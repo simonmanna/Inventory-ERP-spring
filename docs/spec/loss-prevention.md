@@ -1047,6 +1047,36 @@ to localhost or an allowed address, token from enrolment). **Tested only against
 camera validation waits for the pilot site (deferred by the owner, 2026-12-01). Stream addresses already in
 `streams.yaml` are not re-checked at connect time.
 
+## Correlation engine, shadow mode (AI-4, ADR-S102)
+
+**Envelope.** Events take optional `correlationId` and `causationId` (≤ the id length limit), stored on `LpEvent`
+(V814). Neither is required; nothing on the wire changes for existing senders.
+
+**Correlations** (`LpCorrelation` + `LpCorrelationItem`, V814, RLS). For a branch and day, the cashier-vision input
+(exactly what V-C1–V-C3 read) is correlated with policy version 1:
+
+| Type | Observation | Outcome |
+|---|---|---|
+| `drawer_open` | drawer seen open (V-C1 window and confidence) | `matched` by sale / refund / cash movement / session change; `partially_matched` (0.5) by a recorded drawer opening only (e.g. no-sale); else `unmatched` |
+| `service` | customer dwell at a checkout at an open till (V-C3 thresholds) | `matched` by a sale or refund in the window, else `unmatched` |
+| `reversal_presence` | refund / void / cancel at a till whose checkout camera saw the whole window (V-C2) | `matched` with a customer present, else `unmatched` |
+
+A rule's configured parameters are used when present, else its defaults. Items link the observation, the records
+and explanations. A rerun marks the day's previous correlations `superseded`. Statuses `pending`, `requires_review`,
+`expired` are reserved. **Shadow mode:** no engine reads correlations; switching engines over needs the replay
+regression (fingerprints unchanged) and the owner's approval.
+
+Routes: `POST /loss-prevention/correlation/run` `{ branchId, businessDate }` (`lp:configure`, 201); `GET
+/correlation?from&to&branchId&status&type` (`lp:investigate`, ≤ 500 current rows with items); `GET
+/correlation/compare` (`lp:view`): unmatched correlations against active V-C1/V-C2/V-C3 findings by key event —
+`agree`, `onlyCorrelation`, `onlyEngine`; `GET /correlation/compliance` (`lp:view`). Nightly job 04:00
+(`app.lossprevention.correlation-cron`) for days with cashier-vision windows in the last 2 days.
+
+**POS-to-Service compliance** = matched ÷ eligible `service` correlations, always returned with **observation
+coverage** = sales at tills with a checkout camera whose moment the camera fully saw (watermark past it, no gap) ÷ all
+such sales. Below 0.80 coverage (or nothing eligible) the status is `insufficient_coverage` and the figure is null.
+Web: card on Insights (vision licence). A visual observation alone never opens a theft case.
+
 ## Known limits (by design)
 
 - A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it
