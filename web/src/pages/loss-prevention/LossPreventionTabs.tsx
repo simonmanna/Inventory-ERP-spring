@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useAuthStore } from '@/stores/auth.store';
 import { Eye, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,6 +25,7 @@ import {
 } from '@/features/loss-prevention/api';
 import { CaseEvidence } from './EvidenceTab';
 import { ViewFootageButton } from './FootageDialog';
+import { duration, slaState } from './case-sla';
 
 const SEVERITY: Record<Severity, 'destructive' | 'default' | 'secondary'> = {
   critical: 'destructive',
@@ -58,7 +61,19 @@ const TIMELINE_LABELS: Record<string, string> = {
   opened: tx('Case opened'), viewed: tx('Viewed'), assigned: tx('Assigned'), note: tx('Note'),
   review_started: tx('Review started'), escalated: tx('Escalated'), finding_changed: tx('Figures changed'),
   finding_withdrawn: tx('No longer found'), closed: tx('Closed'), reopened: tx('Reopened'),
+  evidence_linked: tx('Evidence linked'), acknowledged: tx('Acknowledged'), sla_breached: tx('Not acknowledged in time'),
+  loss_recorded: tx('Loss recorded'), notified: tx('People notified'),
 };
+
+/** AI-2: the SLA badge of a case in the list and the dialog. */
+function SlaBadge({ c }: { c: LpCase }) {
+  const s = slaState(c);
+  if (s === 'none' || s === 'closed') return null;
+  if (s === 'acknowledged') return <Badge variant="outline">{tx('Acknowledged')}</Badge>;
+  const left = new Date(c.dueAt as string).getTime() - Date.now();
+  if (s === 'overdue') return <Badge variant="destructive">{tx('Overdue')} {duration(left)}</Badge>;
+  return <Badge variant={s === 'due_soon' ? 'secondary' : 'outline'}>{tx('Due in')} {duration(left)}</Badge>;
+}
 const words = (code: string) => code.replace(/_/g, ' ');
 const num = (v: number | string | null | undefined, digits = 2) =>
   v === null || v === undefined || v === '' ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: digits });
@@ -97,9 +112,12 @@ function Stat({ label, value, hint }: { label: string; value: string | number; h
   );
 }
 
-export function CasesTab({ canInvestigate, canConfigure, vision, canEvidence }: {
-  canInvestigate: boolean; canConfigure: boolean; vision: boolean; canEvidence: boolean;
+export function CasesTab({ canInvestigate, canConfigure, vision, canEvidence, canAssign = canInvestigate, canClose = canInvestigate }: {
+  canInvestigate: boolean; canConfigure: boolean; vision: boolean; canEvidence: boolean; canAssign?: boolean; canClose?: boolean;
 }) {
+  const [params, setParams] = useSearchParams();
+  const [attention, setAttention] = useState('');
+  const [q, setQ] = useState('');
   const [state, setState] = useState('');
   const [engine, setEngine] = useState('');
   const [severity, setSeverity] = useState('');
@@ -107,10 +125,20 @@ export function CasesTab({ canInvestigate, canConfigure, vision, canEvidence }: 
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // `?case=<id>` (notification and alert links) opens that case; closing the dialog drops it from the address.
+  const linked = params.get('case');
+  const [openId, setOpenIdState] = useState<string | null>(linked);
+  useEffect(() => { if (linked) setOpenIdState(linked); }, [linked]);
+  const setOpenId = (id: string | null) => {
+    setOpenIdState(id);
+    setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('case', id); else n.delete('case'); return n; }, { replace: true });
+  };
   const filters = {
     state: state || undefined, engine: engine || undefined, severity: severity || undefined,
-    from: from || undefined, to: to || undefined,
+    from: from || undefined, to: to || undefined, q: q.trim() || undefined,
+    acknowledged: attention === 'unacknowledged' ? 'false' : undefined,
+    overdue: attention === 'overdue' ? 'true' : undefined,
+    assigneeId: attention === 'mine' ? useAuthStore.getState().user?.id : undefined,
   };
   const { data, isLoading, isError } = useLpCases({ ...filters, page, pageSize });
   const columns: Column<LpCase>[] = [
@@ -132,6 +160,7 @@ export function CasesTab({ canInvestigate, canConfigure, vision, canEvidence }: 
       ),
     },
     { key: 'assigneeName', header: tx('Assigned to'), render: (c) => c.assigneeName ?? '—' },
+    { key: 'sla', header: tx('SLA'), render: (c) => <SlaBadge c={c} /> },
     {
       key: 'open', header: '', className: 'text-right', render: (c) => (
         <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); setOpenId(c.id); }}>
@@ -149,6 +178,11 @@ export function CasesTab({ canInvestigate, canConfigure, vision, canEvidence }: 
           options={engineOptions(vision)} />
         <FilterSelect value={severity} onChange={(v) => { setSeverity(v); setPage(1); }} allLabel={tx('All severities')}
           options={['critical', 'warning', 'info'].map((s) => ({ value: s, label: severityLabel(s) }))} />
+        <FilterSelect value={attention} onChange={(v) => { setAttention(v); setPage(1); }} allLabel={tx('Any attention')}
+          options={[{ value: 'unacknowledged', label: tx('Not acknowledged') }, { value: 'overdue', label: tx('Overdue') },
+            { value: 'mine', label: tx('Assigned to me') }]} />
+        <Input className="h-8 w-48" value={q} placeholder={tx('Case, rule or title')} aria-label={tx('Search cases')}
+          onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         <DateRangeFilter from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); setPage(1); }} />
       </ListToolbar>
       <ListCard>
@@ -164,8 +198,8 @@ export function CasesTab({ canInvestigate, canConfigure, vision, canEvidence }: 
           onPageChange={setPage} onPageSizeChange={setPageSize} noun="case" />
       )}
       {openId && (
-        <CaseDialog id={openId} canInvestigate={canInvestigate} canConfigure={canConfigure}
-          showEvidence={vision && canEvidence} onClose={() => setOpenId(null)} />
+        <CaseDialog id={openId} canInvestigate={canInvestigate} canConfigure={canConfigure} canAssign={canAssign}
+          canClose={canClose} showEvidence={vision && canEvidence} onClose={() => setOpenId(null)} />
       )}
     </>
   );
@@ -181,11 +215,17 @@ function FindingFigures({ f }: { f: Finding }) {
   );
 }
 
-export function CaseDialog({ id, canInvestigate, canConfigure, showEvidence, onClose }: {
+export function CaseDialog({ id, canInvestigate, canConfigure, showEvidence, onClose, canAssign = canInvestigate, canClose = canInvestigate }: {
   id: string; canInvestigate: boolean; canConfigure: boolean; showEvidence: boolean; onClose: () => void;
+  canAssign?: boolean; canClose?: boolean;
 }) {
   const { data: c, isLoading, isError } = useLpCase(id);
   const action = useLpCaseAction();
+  const me = useAuthStore((st) => st.user?.id);
+  const [loss, setLoss] = useState('');
+  const [recovered, setRecovered] = useState('');
+  const amount = (v: string) => (v.trim() === '' ? null : Number(v));
+  const lossInvalid = [loss, recovered].some((v) => v.trim() !== '' && !(Number(v) >= 0));
   const [note, setNote] = useState('');
   const [outcome, setOutcome] = useState('');
   const [cause, setCause] = useState('');
@@ -213,8 +253,14 @@ export function CaseDialog({ id, canInvestigate, canConfigure, showEvidence, onC
               <Badge variant={SEVERITY[c.severity]}>{severityLabel(c.severity)}</Badge>
               <Badge variant="secondary">{c.outcome ? OUTCOME_LABELS[c.outcome] : STATE_LABELS[c.state]}</Badge>
               {c.causeCode && <Badge variant="secondary">{words(c.causeCode)}</Badge>}
+              <SlaBadge c={c} />
               <span className="text-muted-foreground">{c.ruleCode} · {c.businessDate}{c.subjectName ? ` · ${c.subjectName}` : ''}</span>
+              {c.assigneeName && <span className="text-muted-foreground">· {tx('Assigned to')} {c.assigneeName}</span>}
             </div>
+            {(c.confirmedLoss != null || c.recoveredAmount != null) && (
+              <p className="text-sm">{tx('Confirmed loss')}: <span className="font-medium tabular-nums">{num(c.confirmedLoss ?? null)}</span>
+                {' · '}{tx('Recovered')}: <span className="font-medium tabular-nums">{num(c.recoveredAmount ?? null)}</span> {c.currency ?? ''}</p>
+            )}
             {current && (
               <Card>
                 <CardContent className="space-y-3 p-4">
@@ -275,6 +321,15 @@ export function CaseDialog({ id, canInvestigate, canConfigure, showEvidence, onC
                 {!closed && (
                   <>
                     <div className="flex flex-wrap gap-2">
+                      {!c.acknowledgedAt && (
+                        <Button disabled={action.isPending} onClick={() => run('acknowledge')}>{tx('Acknowledge')}</Button>
+                      )}
+                      {canAssign && me && c.assigneeId !== me && (
+                        <Button variant="outline" disabled={action.isPending} onClick={() => run('assign', { assigneeId: me })}>{tx('Assign to me')}</Button>
+                      )}
+                      {canAssign && c.assigneeId && (
+                        <Button variant="ghost" disabled={action.isPending} onClick={() => run('assign', { assigneeId: null })}>{tx('Unassign')}</Button>
+                      )}
                       {c.state !== 'reviewing' && (
                         <Button variant="outline" disabled={action.isPending} onClick={() => run('start-review')}>{tx('Start review')}</Button>
                       )}
@@ -283,6 +338,19 @@ export function CaseDialog({ id, canInvestigate, canConfigure, showEvidence, onC
                           onClick={() => run('escalate', { reason: note.trim() }, () => setNote(''))}>{tx('Escalate (uses the note as the reason)')}</Button>
                       )}
                     </div>
+                    {canClose && (
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <Label>{tx('Confirmed loss (optional)')}</Label>
+                        <Input inputMode="decimal" value={loss} onChange={(e) => setLoss(e.target.value)} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{tx('Recovered (optional)')}</Label>
+                        <Input inputMode="decimal" value={recovered} onChange={(e) => setRecovered(e.target.value)} />
+                      </div>
+                    </div>
+                    )}
+                    {canClose && (
                     <div className="grid gap-2 sm:grid-cols-3">
                       <div className="space-y-1">
                         <Label>{tx('Outcome')}</Label>
@@ -299,11 +367,30 @@ export function CaseDialog({ id, canInvestigate, canConfigure, showEvidence, onC
                         </select>
                       </div>
                       <div className="flex items-end">
-                        <Button className="w-full" disabled={closeInvalid || action.isPending}
-                          onClick={() => run('close', { outcome, causeCode: cause || null, note: note.trim() || null }, onClose)}>{tx('Close case')}</Button>
+                        <Button className="w-full" disabled={closeInvalid || lossInvalid || action.isPending}
+                          onClick={() => run('close', {
+                            outcome, causeCode: cause || null, note: note.trim() || null,
+                            confirmedLoss: amount(loss), recoveredAmount: amount(recovered),
+                          }, onClose)}>{tx('Close case')}</Button>
                       </div>
                     </div>
+                    )}
                   </>
+                )}
+                {closed && canClose && (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="space-y-1">
+                      <Label>{tx('Confirmed loss')}</Label>
+                      <Input className="w-36" inputMode="decimal" value={loss} onChange={(e) => setLoss(e.target.value)} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{tx('Recovered')}</Label>
+                      <Input className="w-36" inputMode="decimal" value={recovered} onChange={(e) => setRecovered(e.target.value)} />
+                    </div>
+                    <Button variant="outline" disabled={lossInvalid || (!loss.trim() && !recovered.trim()) || action.isPending}
+                      onClick={() => run('loss', { confirmedLoss: amount(loss), recoveredAmount: amount(recovered), note: note.trim() || null },
+                        () => { setLoss(''); setRecovered(''); })}>{tx('Record loss')}</Button>
+                  </div>
                 )}
                 {closed && canConfigure && (
                   <Button variant="outline" disabled={!note.trim() || action.isPending}

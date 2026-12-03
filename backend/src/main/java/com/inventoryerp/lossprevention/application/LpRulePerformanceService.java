@@ -52,7 +52,7 @@ public class LpRulePerformanceService {
                 + " count(*) FILTER (WHERE c.outcome = 'explained') AS explained,"
                 + " count(*) FILTER (WHERE c.outcome = 'inconclusive') AS inconclusive,"
                 + " count(*) FILTER (WHERE c.state <> 'closed') AS open,"
-                + " count(*) FILTER (WHERE c.state = 'open' AND c.\"reviewStartedAt\" IS NULL) AS unreviewed"
+                + " count(*) FILTER (WHERE c.state <> 'closed' AND c.\"acknowledgedAt\" IS NULL AND c.\"reviewStartedAt\" IS NULL) AS unreviewed"
                 + " FROM \"LpCase\" c" + w + " GROUP BY c.\"ruleCode\" ORDER BY c.\"ruleCode\"").params(params))) {
             long confirmed = ((Number) r.get("confirmed")).longValue();
             long falseAlarm = ((Number) r.get("falseAlarm")).longValue();

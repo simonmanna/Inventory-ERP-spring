@@ -123,6 +123,22 @@ object AppModule {
             .create(CrmApi::class.java)
     }
 
+    /** AI-2 (ADR-S102): the manager's loss-prevention inbox, with the person's own bearer token. */
+    @Provides
+    @Singleton
+    fun lpApi(client: OkHttpClient, config: DeviceConfig): com.poscafe.pos.data.remote.LpApi {
+        val json = Json { ignoreUnknownKeys = true }
+        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
+            if (it.endsWith("/")) it else "$it/"
+        }
+        return Retrofit.Builder()
+            .baseUrl(base)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.poscafe.pos.data.remote.LpApi::class.java)
+    }
+
     /** Mobile app shell: the person's own account (sign-in, refresh, device self-enrolment). */
     @Provides
     @Singleton

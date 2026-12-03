@@ -288,6 +288,8 @@
   "lossPrevention": {
     "view": "lp:view",
     "investigate": "lp:investigate",
+    "assign": "lp:assign",
+    "close": "lp:close",
     "configure": "lp:configure",
     "ingest": "lp:ingest",
     "evidence": "lp:evidence"

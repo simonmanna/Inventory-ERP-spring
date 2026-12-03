@@ -43,7 +43,8 @@ public class AuthenticationFilter extends OncePerRequestFilter {
 
     /** Routes allowed to authenticate from a query-string token (EventSource cannot send headers). */
     public static final List<String> EVENT_STREAM_PATHS =
-            List.of("/pos/tables/stream", "/pos/kds/stream", "/communication/stream", "/pos/events/stream");
+            List.of("/pos/tables/stream", "/pos/kds/stream", "/communication/stream", "/pos/events/stream",
+                    "/loss-prevention/stream");
 
     /** ADR-S097 §4: the legacy {@code ?access_token=} stays on the pre-ticket streams only; new streams take tickets. */
     static final List<String> LEGACY_TOKEN_STREAM_PATHS =

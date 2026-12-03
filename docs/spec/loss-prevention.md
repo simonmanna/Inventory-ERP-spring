@@ -964,6 +964,52 @@ outcome, open, unreviewed (open, review not started), adjudicated = confirmed + 
 adjudicated (null without any). A rule with at least 10 adjudicated cases and precision below 30 % is marked `noisy`
 with advice; thresholds are never changed automatically. Web: "Rule performance" under Rules & settings.
 
+## Case workflow, notifications and live updates (AI-2, ADR-S102)
+
+**Permissions.** `lp:assign` assigns and reassigns (`POST /cases/{id}/assign`, was `lp:investigate`); `lp:close`
+closes (`POST /cases/{id}/close`, was `lp:investigate`) and records loss. Reopen stays `lp:configure`. V812 grants
+both to every role that held `lp:investigate`, so existing roles keep working. An assignee must be an active user
+holding `lp:investigate` whose data scope reaches the case's branch (no `UserDataScope` rows = every branch); errors
+"The assignee must hold the lp:investigate permission", "The case's branch is outside the assignee's data scope".
+
+**Acknowledgement and SLA** (V812). A new case gets `dueAt` = opened + the hours of its severity: settings
+`slaCriticalHours` 4, `slaWarningHours` 24, `slaInfoHours` 72 (0 = no due time; per organization or branch). Cases
+opened before V812 have none. `POST /cases/{id}/acknowledge` (`lp:investigate`, 201) stamps `acknowledgedAt/By`; a
+second time: 400 "The case is already acknowledged"; a closed case: 400 as for every action on it. Every 5 minutes
+(`app.lossprevention.sla-cron`, ShedLock `loss-prevention-sla`) open cases past `dueAt` and not acknowledged get
+`slaBreachedAt`, a `sla_breached` timeline entry and `lp.case.sla_breached`, once each. The blueprint's
+"pending review" is `state = open AND acknowledgedAt IS NULL`; "dismissed" is closed with `false_alarm`.
+
+**Loss.** Close accepts `confirmedLoss` and `recoveredAmount` (≥ 0); `POST /cases/{id}/loss` (`lp:close`, also on a
+closed case) changes them later. Recovered may not exceed confirmed: 400 "recoveredAmount cannot exceed
+confirmedLoss". `currency` is the organization's. Each change is a `loss_recorded` timeline entry and an audit row.
+
+**List filters.** `GET /cases` adds `acknowledged=true|false`, `overdue=true` and `q` (case number, title, rule code).
+
+**Notifications** (after commit, from the outbox). Never to the case's subject; the text names the rule title only.
+
+| Event | Who | Channels |
+|---|---|---|
+| `lp.case.opened`, critical only | `lp:investigate` holders with the branch in scope | in-app, push |
+| `lp.case.assigned` | the assignee | in-app, push, e-mail |
+| `lp.case.escalated` | `lp:assign` holders with the branch in scope | in-app, push, e-mail |
+| `lp.case.sla_breached` | the assignee, else `lp:assign` holders in scope | in-app, push; + SMS when critical |
+
+At most 50 recipients; the timeline records `notified` (event, recipient ids, channels). Users' notification
+preferences (category `loss_prevention`) apply. New events: `lp.case.assigned`, `.acknowledged`, `.escalated`,
+`.closed`, `.sla_breached`.
+
+**Live updates.** `POST /loss-prevention/stream-ticket` (`lp:view`, 201) then `GET /loss-prevention/stream?ticket=`
+(ADR-S097). The stream carries `{"type":"changed"}` only — on connect, after every case event and agent health change —
+and the client refetches through its permission-checked routes. Signals reach the clients of the replica whose outbox
+worker handled the event; the web keeps its 30 s poll as fallback.
+
+**Web.** Case list: SLA badge, "Not acknowledged / Overdue / Assigned to me" filter, search, `?tab=cases&case=<id>`
+deep link (notifications use it). Case dialog: Acknowledge, Assign to me / Unassign (`lp:assign`), loss fields on close
+and Record loss after (`lp:close`). **Android:** dashboard tile "Loss cases" (`lp:investigate`, not standalone):
+unacknowledged open cases, critical and overdue first, Acknowledge and Assign to me with the account session. Stills
+are not shown on the phone yet.
+
 ## Known limits (by design)
 
 - A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it

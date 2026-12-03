@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { api } from '@/lib/api';
+import { openTicketStream } from '@/features/pos/realtime';
 
 /** Loss prevention (ADR-S077): cases raised by reconciliation, the rules behind them, runs and reports. */
 export type Severity = 'info' | 'warning' | 'critical';
@@ -40,6 +42,14 @@ export interface LpCase {
   openedAt: string;
   closedAt: string | null;
   closedBy: string | null;
+  /** AI-2 workflow. */
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  dueAt?: string | null;
+  slaBreachedAt?: string | null;
+  confirmedLoss?: Num;
+  recoveredAmount?: Num;
+  currency?: string | null;
 }
 
 export interface Finding {
@@ -355,3 +365,19 @@ export const useLpRulePerformance = (filters: Filters) => useQuery({
   queryFn: async () => (await api.get<{ rows: RulePerformanceRow[]; note: string; minAdjudicated: number }>(
     `${BASE}/rules/performance`, { params: filters })).data,
 });
+
+/**
+ * AI-2: live signals for AI Operations. The stream says only that something changed; every list refetches through
+ * its own permission-checked route. The 30 s polls stay as the fallback.
+ */
+export function useLpLiveUpdates(enabled: boolean) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const handle = openTicketStream('/loss-prevention/stream', {}, {
+      onMessage: (msg) => { if (msg?.type === 'changed') void qc.invalidateQueries({ queryKey: KEY }); },
+      onReconnect: () => { void qc.invalidateQueries({ queryKey: KEY }); },
+    }, '/loss-prevention/stream-ticket');
+    return () => handle.close();
+  }, [enabled, qc]);
+}
