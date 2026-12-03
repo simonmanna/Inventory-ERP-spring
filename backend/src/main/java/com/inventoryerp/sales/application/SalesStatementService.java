@@ -107,7 +107,7 @@ public class SalesStatementService {
             BigDecimal running = BigDecimal.ZERO;
             for (Map<String, Object> r : db.rows("SELECT e.\"postingDate\" AS date, e.\"entryNumber\", e.\"sourceType\", l.description, l.\"baseDebit\" AS debit,"
                     + " l.\"baseCredit\" AS credit, l.\"branchId\", d.\"documentNumber\" FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
-                    + " JOIN \"Account\" a ON a.id = l.\"accountId\" LEFT JOIN \"Currency\" c ON c.id = l.\"currencyId\" LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\""
+                    + " JOIN \"Account\" a ON a.id = l.\"accountId\" LEFT JOIN \"Currency\" c ON (c.id = l.\"currencyId\" OR c.code = l.\"currencyId\") LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\""
                     + where + " ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"", params)) {
                 running = running.add(dec(r.get("debit"))).subtract(dec(r.get("credit")));
                 r.put("reference", r.get("documentNumber") != null ? r.get("documentNumber") : r.get("entryNumber"));
@@ -234,7 +234,7 @@ public class SalesStatementService {
         }
         Map<String, Object> row = db.insert("SalesStatementDispute", Obj.of("partnerId", partnerId, "documentNumber", str(in.get("documentNumber")), "amount",
                 dec(in.get("amount")), "reason", reason, "createdById", user()));
-        audit.record(AuditInput.of("SalesStatementDispute", str(row.get("id")), "create", null, Obj.of("reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesStatementDispute", str(row.get("id")), "create", null, Obj.of("reason", reason)));
         return row;
     }
 

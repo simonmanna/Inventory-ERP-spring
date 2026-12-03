@@ -51,6 +51,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   // Customer deposits (owner request 2026-11-29): giving an advance back can be held for approval.
   deposit_refund: tx('Customer Deposit Refund'),
   deposit_void: tx('Customer Deposit Void'),
+  sales_credit_refund: tx('Customer Credit Refund'),
 };
 
 export function entityTypeLabel(entityType: string): string {

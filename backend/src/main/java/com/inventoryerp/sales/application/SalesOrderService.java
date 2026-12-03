@@ -385,6 +385,7 @@ public class SalesOrderService {
         agreement(header, partnerId);
         header.put("number", nextNumber(str(header.get("branchId"))));
         header.putIfAbsent("currencyCode", orgCurrency());
+        fillRate(header); // SF-14
         header.putIfAbsent("ownerId", user());
         header.put("createdById", user());
         Map<String, Object> row = db.insert("SalesOrder", header);
@@ -392,7 +393,7 @@ public class SalesOrderService {
         writeLines(id, partnerId, str(header.get("agreementId")), LocalDate.now(BusinessZone.get()), in.get("lines"),
                 str(header.get("locationId")), PriceScope.of(header));
         evaluateApproval(id);
-        audit.record(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"))));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"))));
         return get(id);
     }
 
@@ -428,6 +429,7 @@ public class SalesOrderService {
         header.putIfAbsent("pricelistId", q.get("pricelistId"));
         header.put("currencyCode", q.get("currencyCode"));
         header.putIfAbsent("exchangeRate", q.get("exchangeRate"));
+        fillRate(header); // SF-14
         header.putIfAbsent("agreementId", q.get("agreementId"));
         header.putIfAbsent("ownerId", q.get("ownerId") == null ? user() : q.get("ownerId"));
         header.putIfAbsent("teamId", q.get("teamId"));
@@ -463,7 +465,7 @@ public class SalesOrderService {
             }
         }
         evaluateApproval(id);
-        audit.record(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"), "quotationId",
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"), "quotationId",
                 q.get("id"))));
         return get(id);
     }
@@ -484,6 +486,15 @@ public class SalesOrderService {
         in.remove("version");
         saleType(in);
         Map<String, Object> d = header(in, false);
+        // SF-14: a currency changed without a rate, or a foreign order still at the default rate 1, takes the table rate
+        if (d.containsKey("currencyCode") && !d.containsKey("exchangeRate")) {
+            boolean changed = !str(d.get("currencyCode")).equalsIgnoreCase(str(o.get("currencyCode")));
+            boolean unset = !str(o.get("currencyCode")).equalsIgnoreCase(orgCurrency())
+                    && dec(o.get("exchangeRate")).compareTo(BigDecimal.ONE) == 0;
+            if (changed || unset) {
+                fillRate(d);
+            }
+        }
         if (d.containsKey("branchId")) {
             d.put("branchId", access.documentBranch(str(d.get("branchId"))));
         }
@@ -506,7 +517,7 @@ public class SalesOrderService {
                             o.get("locationId"))), PriceScope.of(o, d));
         }
         evaluateApproval(id);
-        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("fields", d.keySet(), "lines",
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("fields", d.keySet(), "lines",
                 in.containsKey("lines"))));
         return get(id);
     }
@@ -518,11 +529,16 @@ public class SalesOrderService {
         if (!"draft".equals(o.get("status"))) {
             throw ApiException.badRequest("Only draft orders can be deleted; cancel it instead");
         }
+        // SF-33: an advance received against the draft would be orphaned by the delete.
+        if (db.count("SELECT count(*) FROM \"CustomerDeposit\" WHERE \"organizationId\" = ? AND \"salesOrderId\" = ? AND"
+                + " status = 'open' AND amount - \"appliedAmount\" - \"refundedAmount\" > 0", List.of(org(), id)) > 0) {
+            throw ApiException.badRequest("Refund or apply the deposits of this order first");
+        }
         db.update("UPDATE \"SalesOrder\" SET \"deletedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\" = ?", id,
                 org());
         closeCreditRequests(id, "Order deleted");
         withdrawEngineRequest(o, "Order deleted");
-        audit.record(AuditInput.of("SalesOrder", id, "delete"));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "delete"));
         return Obj.of("ok", true);
     }
 
@@ -691,12 +707,77 @@ public class SalesOrderService {
         }
     }
 
+    /**
+     * SF-14: the price engine's list and unit prices are in the company currency (the product's sales price, and a
+     * price rule of a pricelist without a currency); on a foreign-currency order they are converted at the order's rate,
+     * so a line priced in USD is compared with a list price in USD (not "discount 99.8 %"). A rule of a pricelist in the
+     * order's own currency is already in it.
+     */
+    private QuotationPricingPort.Price inOrderCurrency(QuotationPricingPort.Price p, PriceScope scope) {
+        String ccy = scope.currencyCode();
+        BigDecimal rate = scope.exchangeRate();
+        if (p == null || blank(ccy) || ccy.equalsIgnoreCase(orgCurrency()) || rate == null || rate.signum() <= 0
+                || rate.compareTo(BigDecimal.ONE) == 0) {
+            return p;
+        }
+        if (p.ruleId() != null && db.count("SELECT count(*) FROM \"PricelistItem\" i JOIN \"Pricelist\" pl ON pl.id ="
+                + " i.\"pricelistId\" WHERE i.id = ? AND i.\"organizationId\" = ? AND upper(pl.\"currencyCode\") = upper(?)",
+                List.of(p.ruleId(), org(), ccy)) > 0) {
+            return p;
+        }
+        java.math.MathContext mc = new java.math.MathContext(20, java.math.RoundingMode.HALF_UP);
+        return new QuotationPricingPort.Price(p.listPrice().divide(rate, mc).setScale(6, java.math.RoundingMode.HALF_UP),
+                p.unitPrice().divide(rate, mc).setScale(6, java.math.RoundingMode.HALF_UP), p.discountPercent(), p.source(),
+                p.ruleId(), p.taxId(), p.taxInclusive(), p.description());
+    }
+
+    /**
+     * SF-14: a foreign-currency order needs its rate: a rate stated on the request (other than 1) wins, else the rate table's (the
+     * company's sales rate policy); refused when there is none, instead of silently selling at 1. The company currency
+     * always has rate 1.
+     */
+    void fillRate(Map<String, Object> h) {
+        String ccy = str(h.get("currencyCode"));
+        if (blank(ccy)) {
+            return;
+        }
+        String base = orgCurrency();
+        if (ccy.equalsIgnoreCase(base)) {
+            h.put("exchangeRate", BigDecimal.ONE);
+            return;
+        }
+        // as for documents (FX-1), a stored 1 on a foreign currency means "not stated"
+        if (h.get("exchangeRate") != null && dec(h.get("exchangeRate")).signum() > 0
+                && dec(h.get("exchangeRate")).compareTo(BigDecimal.ONE) != 0) {
+            return;
+        }
+        try {
+            h.put("exchangeRate", fxRates.policyRate(ccy.toUpperCase(java.util.Locale.ROOT), base, java.time.Instant.now(),
+                    "sales"));
+        } catch (ApiException e) {
+            throw ApiException.badRequest("There is no exchange rate for " + ccy + " to " + base
+                    + ": enter the rate on the order");
+        }
+    }
+
+    private com.inventoryerp.accounting.application.CurrencyService fxRates;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setFxRates(com.inventoryerp.accounting.application.CurrencyService fxRates) {
+        this.fxRates = fxRates;
+    }
+
     /** Replace the lines of a draft order (price resolved for product lines without an explicit price). */
     /** The order header fields that select price rules. */
-    record PriceScope(String siteId, String branchId, String currencyCode) {
+    record PriceScope(String siteId, String branchId, String currencyCode, BigDecimal exchangeRate) {
+
+        PriceScope(String siteId, String branchId, String currencyCode) {
+            this(siteId, branchId, currencyCode, null);
+        }
 
         static PriceScope of(Map<String, Object> order) {
-            return new PriceScope(str(order.get("siteId")), str(order.get("branchId")), str(order.get("currencyCode")));
+            return new PriceScope(str(order.get("siteId")), str(order.get("branchId")), str(order.get("currencyCode")),
+                    order.get("exchangeRate") == null ? null : dec(order.get("exchangeRate")));
         }
 
         /** {@code changes} win over the stored order. */
@@ -746,8 +827,16 @@ public class SalesOrderService {
         for (Map<String, Object> m : rows) {
             m.put("lineDiscountPercent", m.get("discountPercent"));
             m.put("discountPercent", SalesDiscounts.combine(dec(m.get("discountPercent")), percent));
+            // SF-03: an order discount on top takes an agreement line off its agreed price (a quotation line stays
+            // exempt only while within its quoted discount, checked in approvalReasons).
+            if ("agreement".equals(m.get("priceSource"))) {
+                m.put("priceSource", "manual");
+            }
         }
     }
+
+    private static final BigDecimal MAX_QTY = new BigDecimal("1000000000");
+    private static final BigDecimal MAX_LINE = new BigDecimal("10000000000000");
 
     /** Validated, priced line values (not yet taxed). */
     Map<String, Object> line(String partnerId, String agreementId, LocalDate on, Map<String, Object> l,
@@ -761,9 +850,9 @@ public class SalesOrderService {
         }
         ProductVariantService.VariantRef variant = variants.resolve(productId, str(l.get("variantId")));
         String variantId = variant == null ? null : variant.id();
-        QuotationPricingPort.Price price = productId == null ? null : pricing.price(partnerId, productId, variantId, qty,
-                blank(str(l.get("uomId"))) ? null : str(l.get("uomId")), on, agreementId, scope.siteId(), scope.branchId(),
-                scope.currencyCode());
+        QuotationPricingPort.Price price = inOrderCurrency(productId == null ? null : pricing.price(partnerId, productId,
+                variantId, qty, blank(str(l.get("uomId"))) ? null : str(l.get("uomId")), on, agreementId, scope.siteId(),
+                scope.branchId(), scope.currencyCode()), scope);
         BigDecimal unit;
         BigDecimal disc;
         String source;
@@ -776,7 +865,9 @@ public class SalesOrderService {
             }
             boolean same = price != null && unit.compareTo(price.unitPrice()) == 0
                     && disc.compareTo(price.discountPercent()) == 0;
-            source = !blank(str(l.get("priceSource"))) ? str(l.get("priceSource")) : same ? price.source() : "manual";
+            // SF-03: the price source is decided here, never taken from the request (a client "quotation" or
+            // "agreement" switched the approval rules off).
+            source = same ? price.source() : "manual";
         } else {
             unit = price == null ? BigDecimal.ZERO : price.unitPrice();
             disc = price == null ? BigDecimal.ZERO : price.discountPercent();
@@ -785,6 +876,10 @@ public class SalesOrderService {
         if (unit.signum() < 0) {
             throw ApiException.badRequest("unitPrice must not be less than 0");
         }
+        // SF-32: 10^12 units answered 500 (numeric overflow); refuse amounts the columns cannot hold.
+        if (qty.compareTo(MAX_QTY) > 0 || qty.multiply(unit).compareTo(MAX_LINE) > 0) {
+            throw ApiException.badRequest("quantity or unitPrice is too large");
+        }
         if (disc.signum() < 0 || disc.compareTo(HUNDRED) > 0) {
             throw ApiException.badRequest("discountPercent must be between 0 and 100");
         }
@@ -792,6 +887,22 @@ public class SalesOrderService {
                 : price != null ? price.description() : null;
         if (blank(description)) {
             throw ApiException.badRequest("description should not be empty");
+        }
+        // SF-03: a quotation line is honoured only when it exists in this organization for the same product and the
+        // line is at its price with no more discount; its list price comes from the quotation, never from the request.
+        String quotationLineId = null;
+        BigDecimal listPrice = price == null ? unit : price.listPrice();
+        if (!blank(str(l.get("quotationLineId")))) {
+            Map<String, Object> q = db.row("SELECT id, \"productId\", \"listPrice\", \"unitPrice\", \"discountPercent\" FROM"
+                    + " \"SalesQuotationLine\" WHERE id = ? AND \"organizationId\" = ?", str(l.get("quotationLineId")), org());
+            if (q != null && java.util.Objects.equals(str(q.get("productId")), productId)) {
+                quotationLineId = str(q.get("id"));
+                listPrice = dec(q.get("listPrice"));
+                if ("quotation".equals(str(l.get("priceSource"))) && unit.compareTo(dec(q.get("unitPrice"))) == 0
+                        && disc.compareTo(dec(q.get("discountPercent"))) <= 0) {
+                    source = "quotation";
+                }
+            }
         }
         String location = blank(str(l.get("sourceLocationId"))) ? defaultLocation : str(l.get("sourceLocationId"));
         if (location != null && !db.exists("InventoryLocation", location)) {
@@ -803,7 +914,7 @@ public class SalesOrderService {
         m.put("description", description);
         m.put("quantity", qty);
         m.put("uomId", blank(str(l.get("uomId"))) ? null : str(l.get("uomId")));
-        m.put("listPrice", l.get("listPrice") != null ? dec(l.get("listPrice")) : price == null ? unit : price.listPrice());
+        m.put("listPrice", listPrice);
         m.put("unitPrice", unit);
         m.put("discountPercent", disc);
         m.put("priceSource", source);
@@ -814,9 +925,19 @@ public class SalesOrderService {
         m.put("promisedDate", SalesDb.date(str(l.get("promisedDate"))));
         m.put("sourceLocationId", location);
         m.put("tolerancePct", l.get("tolerancePct") == null ? BigDecimal.ZERO : dec(l.get("tolerancePct")));
-        m.put("quotationLineId", str(l.get("quotationLineId")));
+        m.put("quotationLineId", quotationLineId);
         m.putAll(ProductSizingService.Sizing.columns(size));
         return m;
+    }
+
+    /**
+     * SF-30: the tax mapping of the customer's default fiscal position (export, exempt). The invoice applies it, so an
+     * order taxed without it gave an invoice whose taxes no longer matched the order and could not be posted.
+     */
+    Map<String, String> fiscalTaxMap(String orderId) {
+        Map<String, Object> o = db.row("SELECT \"partnerId\" FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ?",
+                orderId, org());
+        return o == null ? Map.of() : builder.fiscalTaxMap(null, str(o.get("partnerId")));
     }
 
     /** Insert priced lines (taxed by the invoicing tax engine) starting at {@code sortFrom}; returns new ids. */
@@ -833,7 +954,8 @@ public class SalesOrderService {
                     str(m.get("uomId"))).withUnitSnapshot(str(m.get("uomId")), frozenFactor(m))
                     .withSizing(ProductSizingService.Sizing.stored(m))); // U-10: the builder gives a sized line its unit
         }
-        Totals totals = builder.prepareLines(inputs);
+        Totals totals = builder.prepareLines(inputs, com.inventoryerp.core.application.UomConversionService.UnitRole.SALES,
+                fiscalTaxMap(orderId));
         int i = 0;
         for (PreparedLine pl : totals.prepared()) {
             Map<String, Object> m = rows.get(i);
@@ -997,7 +1119,7 @@ public class SalesOrderService {
     /** The approval state of a draft as it is now, its current reasons and the hash of its approvable content. */
     private record Approval(String status, List<String> reasons, String hash) {}
 
-    private List<Map<String, Object>> orderLines(String id) {
+    List<Map<String, Object>> orderLines(String id) {
         return db.rows("SELECT * FROM \"SalesOrderLine\" WHERE \"orderId\" = ? ORDER BY \"sortOrder\", id", id);
     }
 
@@ -1098,7 +1220,7 @@ public class SalesOrderService {
         d.put("approvalContentHash", a.hash());
         d.put("version", ((Number) o.get("version")).intValue() + 1);
         db.patch("SalesOrder", id, d, true);
-        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "submitted", "reasons", a.reasons(),
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "submitted", "reasons", a.reasons(),
                 "justification", blank(justification) ? null : justification)));
         return get(id);
     }
@@ -1122,7 +1244,7 @@ public class SalesOrderService {
         d.put("approvalRequestId", null);
         d.put("version", ((Number) o.get("version")).intValue() + 1);
         db.patch("SalesOrder", id, d, true);
-        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "withdrawn", "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "withdrawn", "reason", reason)));
         return get(id);
     }
 
@@ -1137,6 +1259,7 @@ public class SalesOrderService {
      * OD-8: an approver is not the order's creator, its submitter or the last person who changed its approvable
      * content — unless the organization allows sales administrators to approve their own (audited). Null = allowed.
      */
+    /** SF-04: whether the organization lets a sales administrator approve their own sales documents (audited). */
     private String selfApprovalProblem(Map<String, Object> o) {
         String me = user();
         if (me == null || !(me.equals(o.get("createdById")) || me.equals(o.get("approvalSubmittedById"))
@@ -1177,7 +1300,7 @@ public class SalesOrderService {
         // OD-8: an approval by one of the order's makers (allowed by the organization) is marked in the audit trail
         boolean self = user() != null && (user().equals(o.get("createdById")) || user().equals(o.get(
                 "approvalSubmittedById")) || user().equals(o.get("approvalContentEditedById")));
-        audit.record(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("comment", comment, "via", via,
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("comment", comment, "via", via,
                 "selfApproval", self)));
         if (!Boolean.FALSE.equals(settings.settings().get("confirmOnApproval"))) {
             Map<String, Object>[] out = new Map[1];
@@ -1196,6 +1319,25 @@ public class SalesOrderService {
                 .findFirst().orElse("a line");
     }
 
+    /**
+     * SF-03: a line priced by an agreement, or by a quotation whose line it still matches (same product and price, no
+     * more discount than quoted), was approved there and is left out of the discount and margin rules.
+     */
+    private boolean exemptPrice(Map<String, Object> l) {
+        String source = str(l.get("priceSource"));
+        if ("agreement".equals(source)) {
+            return true;
+        }
+        if (!"quotation".equals(source) || blank(str(l.get("quotationLineId")))) {
+            return false;
+        }
+        Map<String, Object> q = db.row("SELECT \"productId\", \"unitPrice\", \"discountPercent\" FROM \"SalesQuotationLine\""
+                + " WHERE id = ? AND \"organizationId\" = ?", str(l.get("quotationLineId")), org());
+        return q != null && java.util.Objects.equals(str(q.get("productId")), str(l.get("productId")))
+                && dec(l.get("unitPrice")).compareTo(dec(q.get("unitPrice"))) == 0
+                && dec(l.get("discountPercent")).compareTo(dec(q.get("discountPercent"))) <= 0;
+    }
+
     /** Why this order needs commercial approval (empty = within policy). */
     List<String> approvalReasons(Map<String, Object> o, List<Map<String, Object>> lines) {
         return approvalReasons(o, lines, settings.settings());
@@ -1203,8 +1345,8 @@ public class SalesOrderService {
 
     private List<String> approvalReasons(Map<String, Object> o, List<Map<String, Object>> lines, Map<String, Object> s) {
         List<String> reasons = new ArrayList<>(engine.breaches(str(o.get("partnerId")), str(o.get("branchId")),
-                LocalDate.now(BusinessZone.get()), lines.stream().filter(l -> !Set.of("quotation", "agreement").contains(str(l.get(
-                        "priceSource")))).toList(), dec(s.get("orderMaxDiscountPercent")), Boolean.TRUE.equals(s.get(
+                LocalDate.now(BusinessZone.get()), lines.stream().filter(l -> !exemptPrice(l)).toList(),
+                dec(s.get("orderMaxDiscountPercent")), Boolean.TRUE.equals(s.get(
                                 "marginCheck"))));
         reasons.addAll(agreements.releaseReasons(o, lines));
         if (Boolean.TRUE.equals(s.get("orderApprovalAlways"))) {
@@ -1239,7 +1381,7 @@ public class SalesOrderService {
         // limits and segregation of duties apply), so the inbox item resolves; a multi-step request that still waits
         // for another approver leaves the order pending.
         if (decideEngineRequest(o, "approved", comment)) {
-            audit.record(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("comment", comment, "step", "partial")));
+            audit.recordWithCommand(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("comment", comment, "step", "partial")));
             return get(id);
         }
         Approved approved = markApproved(id, o, comment, "approver");
@@ -1281,7 +1423,7 @@ public class SalesOrderService {
         db.patch("SalesOrder", id, Obj.of("approvalStatus", "rejected", "approvalReasons", List.of("Rejected: "
                 + (blank(reason) ? "no reason given" : reason)), "approvalRequestId", null, "version",
                 ((Number) o.get("version")).intValue() + 1), true);
-        audit.record(AuditInput.of("SalesOrder", id, "reject", null, Obj.of("reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "reject", null, Obj.of("reason", reason)));
         return get(id);
     }
 
@@ -1307,21 +1449,21 @@ public class SalesOrderService {
             boolean changed = !SalesApprovalContent.hash(o, orderLines(id)).equals(o.get("approvalSubmittedHash"));
             if (self != null || changed) {
                 db.patch("SalesOrder", id, Obj.of("approvalStatus", "required", "approvalRequestId", null), true);
-                audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "refused", "via", "approval_engine",
+                audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "refused", "via", "approval_engine",
                         "reason", self != null ? self : "content changed after it was submitted")));
                 return;
             }
             Approved done = markApproved(id, o, comment, "approval_engine");
             if (done.confirmError() != null) {
                 // nobody waits for this response: the refusal of the confirm that followed is kept in the audit trail
-                audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "approved",
+                audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("approval", "approved",
                         "confirmError", done.confirmError())));
             }
             return;
         }
         db.patch("SalesOrder", id, Obj.of("approvalStatus", "rejected", "approvalReasons", List.of("Rejected: "
                 + (blank(comment) ? "rejected in approval workflow" : comment)), "approvalRequestId", null), true);
-        audit.record(AuditInput.of("SalesOrder", id, "reject", null, Obj.of("via", "approval_engine")));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "reject", null, Obj.of("via", "approval_engine")));
     }
 
     private Map<String, Object> finishConfirm(String id) {
@@ -1366,8 +1508,10 @@ public class SalesOrderService {
             d.put("holdKind", "blocked".equals(c.result()) ? "customer" : "credit");
         }
         db.patch("SalesOrder", id, d, true);
-        audit.record(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("status", "confirmed", "onHold", hold,
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("status", "confirmed", "onHold", hold,
                 "creditDecision", c.id())));
+        // SF-10: free-text lines are fulfilled on confirm (an order of only those is ready to invoice).
+        refreshStatus(id);
         Map<String, Object> policy = settings.settings();
         if ("confirm".equals(policy.get("reservationTrigger"))) {
             atp.reserveOrder(id);
@@ -1422,9 +1566,14 @@ public class SalesOrderService {
         if (blank(reason)) {
             throw ApiException.badRequest("reason should not be empty");
         }
+        // SF-33: a manual hold on top of a credit / customer hold replaced its kind, and releasing the "manual" hold
+        // then skipped the credit override.
+        if (Boolean.TRUE.equals(o.get("onHold")) && o.get("holdKind") != null && !"manual".equals(o.get("holdKind"))) {
+            throw ApiException.badRequest("Order is already on " + o.get("holdKind") + " hold");
+        }
         db.patch("SalesOrder", id, Obj.of("onHold", true, "holdReason", reason, "holdKind", "manual", "version",
                 ((Number) o.get("version")).intValue() + 1), true);
-        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("onHold", true, "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("onHold", true, "reason", reason)));
         publish(DomainEvents.SALES_ORDER_HELD, id, Map.of("reason", reason));
         if (Boolean.TRUE.equals(settings.settings().get("notifyOnHold"))) {
             alerts.order(o, "sales_order_hold", "Order " + o.get("number") + " is on hold", reason);
@@ -1448,7 +1597,7 @@ public class SalesOrderService {
         }
         db.patch("SalesOrder", id, Obj.of("onHold", false, "holdReason", null, "holdKind", null, "version",
                 ((Number) o.get("version")).intValue() + 1), true);
-        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("onHold", false)));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("onHold", false)));
         publish(DomainEvents.SALES_ORDER_RELEASED, id, Map.of());
         return get(id);
     }
@@ -1460,10 +1609,22 @@ public class SalesOrderService {
         if (Set.of("cancelled", "done").contains(o.get("status"))) {
             throw ApiException.badRequest("Order cannot be cancelled");
         }
-        Map<String, Object> moved = db.row("SELECT COALESCE(sum(\"qtyDelivered\"), 0) AS d, COALESCE(sum(\"qtyInvoiced\"),"
-                + " 0) AS i FROM \"SalesOrderLine\" WHERE \"orderId\" = ?", id);
+        // SF-10: free-text lines count as delivered on confirm; only product lines delivered block a cancel.
+        Map<String, Object> moved = db.row("SELECT COALESCE(sum(\"qtyDelivered\") FILTER (WHERE \"productId\" IS NOT NULL),"
+                + " 0) AS d, COALESCE(sum(\"qtyInvoiced\"), 0) AS i FROM \"SalesOrderLine\" WHERE \"orderId\" = ?", id);
         if (dec(moved.get("d")).signum() > 0 || dec(moved.get("i")).signum() > 0) {
             throw ApiException.badRequest("Order has deliveries or invoices; close the remaining quantities short instead");
+        }
+        // SF-25: delivery orders that moved nothing are cancelled with the order (the Fleet screen was the only way);
+        // fleet refuses one with a dispatched trip.
+        var fleet = deliveryOrders == null ? null : deliveryOrders.getIfAvailable();
+        if (fleet != null) {
+            for (Map<String, Object> d : db.rows("SELECT id FROM \"FleetDeliveryOrder\" WHERE \"organizationId\" = ? AND"
+                    + " \"sourceType\" = 'sales_order' AND \"sourceId\" = ? AND status NOT IN ('cancelled', 'closed',"
+                    + " 'delivered') ORDER BY id", org(), id)) {
+                fleet.cancel(str(d.get("id")), "Sales order " + o.get("number") + " cancelled" + (blank(reason) ? ""
+                        : ": " + reason.trim()));
+            }
         }
         if (db.count("SELECT count(*) FROM \"FleetDeliveryOrder\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
                 + " 'sales_order' AND \"sourceId\" = ? AND status NOT IN ('cancelled')", List.of(org(), id)) > 0) {
@@ -1494,7 +1655,7 @@ public class SalesOrderService {
             cancelled.put("approvalRequestId", null);
         }
         db.patch("SalesOrder", id, cancelled, true);
-        audit.record(AuditInput.of("SalesOrder", id, "cancel", null, Obj.of("reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "cancel", null, Obj.of("reason", reason)));
         closeCreditRequests(id, "Order cancelled");
         atp.releaseOrder(id);
         Map<String, Object> extra = new LinkedHashMap<>();
@@ -1539,7 +1700,7 @@ public class SalesOrderService {
         db.update("UPDATE \"SalesOrderLine\" SET \"qtyCancelled\" = ?, \"closedShortAt\" = " + NOW + ","
                 + " \"closeShortReason\" = ? WHERE id = ? AND \"organizationId\" = ?", cancel, reason, lineId, org());
         db.patch("SalesOrder", id, Obj.of("version", ((Number) o.get("version")).intValue() + 1), true);
-        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("lineId", lineId, "closedShort", cancel,
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("lineId", lineId, "closedShort", cancel,
                 "reason", reason)));
         // Sales readiness R4d (DEL-1): the live delivery order follows (refused when deliveries already plan more).
         resyncDeliveries(id);
@@ -1571,15 +1732,21 @@ public class SalesOrderService {
         if (o == null) {
             return;
         }
+        String status = str(o.get("status"));
+        if ("done".equals(status) && reopenIfUnbalanced(id)) {
+            status = "confirmed";
+        }
+        boolean open = OPEN.contains(status);
+        if (open) {
+            fulfilNonDeliveryLines(id);
+        }
         SalesOutcomeService.Outcome money = outcome.compute(id);
         Map<String, Object> d = new LinkedHashMap<>();
-        boolean open = OPEN.contains(o.get("status"));
-        String status = str(o.get("status"));
         if (open) {
             Map<String, Object> s = db.row("SELECT COALESCE(sum(l.quantity - l.\"qtyCancelled\"), 0) AS open,"
                     + " COALESCE(sum(l.\"qtyDelivered\"), 0) AS delivered, COALESCE(sum(" + BILLABLE + "), 0) AS billable,"
-                    + " COALESCE(sum(l.\"qtyInvoiced\" - l.\"qtyCredited\"), 0) AS invoiced, bool_and(l.\"qtyDelivered\" >="
-                    + " (l.quantity - l.\"qtyCancelled\") * (1 - l.\"tolerancePct\" / 100)) AS alldelivered, bool_and(("
+                    + " COALESCE(sum(l.\"qtyInvoiced\" - l.\"qtyCredited\"), 0) AS invoiced, bool_and(l.\"qtyDelivered\" - l.\"qtyRedeliver\""
+                    + " >= (l.quantity - l.\"qtyCancelled\") * (1 - l.\"tolerancePct\" / 100)) AS alldelivered, bool_and(("
                     + BILLABLE + ") = l.\"qtyInvoiced\" - l.\"qtyCredited\") AS balanced FROM \"SalesOrderLine\" l JOIN"
                     + " \"SalesOrder\" o ON o.id = l.\"orderId\" LEFT JOIN \"Product\" p ON p.id = l.\"productId\""
                     + " WHERE l.\"orderId\" = ?", id);
@@ -1619,6 +1786,53 @@ public class SalesOrderService {
     }
 
     /**
+     * SF-05: a done order whose net invoiced quantity no longer equals what it may bill (an invoice of it was cancelled,
+     * a credit note reversed) goes back to confirmed, so it reappears in the to-invoice queues. Only orders billed
+     * through Sales (an invoice link of origin {@code sales}) reopen: historical orders keep their state.
+     */
+    private boolean reopenIfUnbalanced(String id) {
+        Map<String, Object> b = db.row("SELECT bool_and((" + BILLABLE + ") = l.\"qtyInvoiced\" - l.\"qtyCredited\") AS"
+                + " balanced, EXISTS (SELECT 1 FROM \"SalesInvoiceLink\" k WHERE k.\"orderId\" = o.id AND k.origin ="
+                + " 'sales') AS billed FROM \"SalesOrderLine\" l JOIN \"SalesOrder\" o ON o.id = l.\"orderId\" LEFT JOIN"
+                + " \"Product\" p ON p.id = l.\"productId\" WHERE l.\"orderId\" = ? AND o.\"organizationId\" = ? GROUP BY o.id",
+                id, org());
+        if (b == null || Boolean.TRUE.equals(b.get("balanced")) || !Boolean.TRUE.equals(b.get("billed"))) {
+            return false;
+        }
+        db.patch("SalesOrder", id, Obj.of("status", "confirmed", "doneAt", null), true);
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", Obj.of("status", "done"), Obj.of("status", "confirmed",
+                "reason", "Invoiced quantity no longer matches the billable quantity")));
+        return true;
+    }
+
+    /**
+     * SF-10: a line that is never delivered by truck — no product (a free-text charge such as transport) — is
+     * fulfilled on the ordered quantity once the order is confirmed: delivered and billable as ordered less
+     * closed short, returned and credited, written off (a zero-value line bills nothing, AD-19). A manual billable
+     * decision on the line is kept.
+     */
+    private void fulfilNonDeliveryLines(String id) {
+        db.update("""
+                UPDATE "SalesOrderLine" l SET
+                       "qtyDispatched" = GREATEST(l.quantity - l."qtyCancelled", 0),
+                       "qtyReceived" = GREATEST(l.quantity - l."qtyCancelled", 0),
+                       "qtyAccepted" = GREATEST(l.quantity - l."qtyCancelled", 0),
+                       "qtyDelivered" = GREATEST(l.quantity - l."qtyCancelled", 0),
+                       "qtyBillable" = CASE WHEN EXISTS (SELECT 1 FROM "SalesFulfilmentDecision" f
+                                                          WHERE f."orderLineId" = l.id AND f.basis = 'manual')
+                                            THEN l."qtyBillable"
+                                            WHEN l."lineTotal" = 0 THEN 0
+                                            ELSE GREATEST(l.quantity - l."qtyCancelled" - l."qtyReturnCredited"
+                                                          - l."qtyWrittenOff", 0) END
+                  FROM "SalesOrderLine" x
+                 WHERE x.id = l.id AND l."orderId" = ? AND l."organizationId" = ? AND x."productId" IS NULL
+                   AND (l."qtyDelivered" IS DISTINCT FROM GREATEST(l.quantity - l."qtyCancelled", 0)
+                        OR l."qtyBillable" IS DISTINCT FROM CASE WHEN l."lineTotal" = 0 THEN 0
+                               ELSE GREATEST(l.quantity - l."qtyCancelled" - l."qtyReturnCredited" - l."qtyWrittenOff", 0)
+                               END)""", id, org());
+    }
+
+    /**
      * ADR-S094 §4.5 B per order line (aliases {@code l} line, {@code o} order, {@code p} product): what the line may be
      * invoiced for in total. Zero-value lines are never invoiced (AD-19: delivery note only); the ordered policy bills
      * ordered − closed short − returned and credited − written off; the delivered policy bills the billable quantity
@@ -1644,7 +1858,7 @@ public class SalesOrderService {
         }
         db.patch("SalesOrder", id, Obj.of("creditKept", dec(o.get("creditKept")).add(c.openCredit()), "version",
                 ((Number) o.get("version")).intValue() + 1), true);
-        audit.record(AuditInput.of("SalesOrder", id, "update", null, Obj.of("creditKept", JsNumbers.js(c.openCredit()),
+        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("creditKept", JsNumbers.js(c.openCredit()),
                 "reason", reason)));
         refreshStatus(id);
         return get(id);
@@ -1716,6 +1930,11 @@ public class SalesOrderService {
 
     private void requirePartner(String partnerId) {
         db.requireActivePartner(partnerId);
+        // SF-32: a supplier that is not also a customer is not sold to (the customer picker listed suppliers too).
+        if (db.count("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? AND \"isSupplier\" AND NOT"
+                + " \"isCustomer\"", List.of(partnerId, org())) > 0) {
+            throw ApiException.badRequest("This partner is a supplier, not a customer; mark it as a customer first");
+        }
     }
 
     private String requireUser(String id) {

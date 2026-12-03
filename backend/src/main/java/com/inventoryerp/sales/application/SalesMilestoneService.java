@@ -76,7 +76,7 @@ public class SalesMilestoneService {
         }
         db.update("DELETE FROM \"SalesOrderMilestone\" WHERE \"orderId\" = ? AND \"organizationId\" = ? AND status = 'pending'", orderId, org());
         rows.forEach(r -> db.insert("SalesOrderMilestone", r));
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("milestones", rows.size())));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("milestones", rows.size())));
         return list(orderId);
     }
 

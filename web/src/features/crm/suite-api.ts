@@ -780,7 +780,16 @@ export function useProductOptions() {
   return useQuery({
     // Outside the 'crm-suite' tree: CRM writes must not refetch the whole product catalogue.
     queryKey: ['crm-products'],
-    queryFn: async () => (await api.get<{ data: ProductOption[] }>('/products', { params: { pageSize: 500 } })).data.data,
+    // SF-34: the order and quotation product pickers stopped at the first 500 products; read every page (bounded).
+    queryFn: async () => {
+      const all: ProductOption[] = [];
+      for (let page = 1; page <= 40; page += 1) {
+        const rows = (await api.get<{ data: ProductOption[] }>('/products', { params: { page, pageSize: 500 } })).data.data;
+        all.push(...rows);
+        if (rows.length < 500) break;
+      }
+      return all;
+    },
     staleTime: 5 * 60_000,
   });
 }

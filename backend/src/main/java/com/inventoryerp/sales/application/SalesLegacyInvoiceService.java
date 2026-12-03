@@ -200,7 +200,7 @@ public class SalesLegacyInvoiceService {
         }
         db.update("UPDATE \"SalesLegacyInvoiceReview\" SET status = 'submitted', \"approvalRequestId\" = ?, \"updatedAt\" ="
                 + " now() WHERE id = ? AND \"organizationId\" = ?", request.get("id"), id, org());
-        audit.record(AuditInput.of("SalesLegacyInvoiceReview", id, existing == null ? "create" : "update",
+        audit.recordWithCommand(AuditInput.of("SalesLegacyInvoiceReview", id, existing == null ? "create" : "update",
                 existing, Obj.of("order", o.get("number"), "document", g.get("documentNumber"), "matches", matches,
                         "approvalRequestId", request.get("id"))));
         return review(orderId, documentId);
@@ -319,7 +319,7 @@ public class SalesLegacyInvoiceService {
         withdrawPending(r, "Recorded as an exception");
         db.update("UPDATE \"SalesLegacyInvoiceReview\" SET status = 'exception', notes = ?, \"updatedAt\" = now() WHERE"
                 + " id = ?", notes.trim(), reviewId);
-        audit.record(AuditInput.of("SalesLegacyInvoiceReview", reviewId, "update", Obj.of("status", r.get("status")),
+        audit.recordWithCommand(AuditInput.of("SalesLegacyInvoiceReview", reviewId, "update", Obj.of("status", r.get("status")),
                 Obj.of("status", "exception", "notes", notes.trim())));
         log.warn("Legacy Fleet invoice review {} of order {} is an exception; the order stays blocked", reviewId,
                 r.get("orderId"));
@@ -335,7 +335,7 @@ public class SalesLegacyInvoiceService {
         }
         db.update("UPDATE \"SalesLegacyInvoiceReview\" SET status = 'open', \"updatedAt\" = now() WHERE id = ?"
                 + " AND \"organizationId\" = ?", reviewId, org());
-        audit.record(AuditInput.of("SalesLegacyInvoiceReview", reviewId, "update", Obj.of("status", "exception"),
+        audit.recordWithCommand(AuditInput.of("SalesLegacyInvoiceReview", reviewId, "update", Obj.of("status", "exception"),
                 Obj.of("status", "open")));
         return review(str(r.get("orderId")), str(r.get("documentId")));
     }

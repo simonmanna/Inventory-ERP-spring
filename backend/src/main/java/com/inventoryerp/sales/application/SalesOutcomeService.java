@@ -69,6 +69,9 @@ public class SalesOutcomeService {
                    COALESCE((SELECT sum(c.total - COALESCE(a.total, 0) - c.residual) FROM cn c LEFT JOIN alloc a
                               ON a.cn = c.id), 0) AS refunded,
                    COALESCE((SELECT sum(elsewhere) FROM alloc), 0) AS elsewhere,
+                   COALESCE((SELECT sum(LEAST(d."amountResidual", p."appliedAmount")) FROM "Document" d
+                              JOIN "CustomerDeposit" p ON p."documentId" = d.id AND p.status <> 'void'
+                              WHERE d.id IN (SELECT id FROM dp) AND d.status::text IN ('posted', 'paid')), 0) AS "dpOpen",
                    COALESCE((SELECT sum(p.amount - p."appliedAmount" - p."refundedAmount") FROM "CustomerDeposit" p
                               WHERE p."organizationId" = ? AND p."salesOrderId" = ? AND p.status <> 'void'), 0)
                        AS "advanceHeld\"""";
@@ -120,7 +123,9 @@ public class SalesOutcomeService {
         }
         Map<String, Object> r = db.row(SQL, orderId, orderId, org(), orderId, org(), orderId, org(), orderId);
         return outcome(str(o.get("status")), money(o.get("total")), money(o.get("creditKept")), money(r.get("invoiced")),
-                money(r.get("invoiceOpen")), money(r.get("credited")), money(r.get("writtenOff")),
+                // SF-11: a down-payment deposit applied to the sale's invoices before its own invoice was paid leaves
+                // that much still owed by the customer.
+                money(r.get("invoiceOpen")).add(money(r.get("dpOpen"))), money(r.get("credited")), money(r.get("writtenOff")),
                 money(r.get("creditOpen")), money(r.get("refunded")), money(r.get("elsewhere")),
                 money(r.get("advanceHeld")).max(ZERO));
     }
@@ -147,9 +152,13 @@ public class SalesOutcomeService {
     /** The documents a payment was allocated to (also after a void, from its recorded allocations). */
     @Transactional(readOnly = true)
     public List<String> documentsOfPayment(String paymentId) {
-        return db.rows("SELECT DISTINCT COALESCE(a.\"documentId\", a.\"invoiceId\") AS doc FROM \"PaymentAllocation\" a"
-                + " WHERE a.\"paymentId\" = ? AND a.\"organizationId\" = ? AND COALESCE(a.\"documentId\","
-                + " a.\"invoiceId\") IS NOT NULL", paymentId, org()).stream().map(x -> str(x.get("doc"))).toList();
+        // SF-06: a void deletes the allocations and keeps them in Payment.voidedAllocations.
+        return db.rows("SELECT DISTINCT doc FROM (SELECT COALESCE(a.\"documentId\", a.\"invoiceId\") AS doc FROM"
+                + " \"PaymentAllocation\" a WHERE a.\"paymentId\" = ? AND a.\"organizationId\" = ? UNION ALL SELECT"
+                + " COALESCE(v->>'documentId', v->>'invoiceId') FROM \"Payment\" p, jsonb_array_elements(CASE WHEN"
+                + " jsonb_typeof(p.\"voidedAllocations\") = 'array' THEN p.\"voidedAllocations\" ELSE '[]'::jsonb END) v"
+                + " WHERE p.id = ? AND p.\"organizationId\" = ?) x WHERE doc IS NOT NULL", paymentId, org(), paymentId,
+                org()).stream().map(x -> str(x.get("doc"))).toList();
     }
 
     /** The §4.4 rules on computed amounts (pure). */

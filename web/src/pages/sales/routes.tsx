@@ -16,6 +16,7 @@ const DeliveryPage = lazy(() => import('./DeliveriesPages').then((m) => ({ defau
 const PricingToolsPage = lazy(() => import('./PricingToolsPage').then((m) => ({ default: m.PricingToolsPage })));
 const CustomerDepositsPage = lazy(() => import('./CustomerDepositsPage').then((m) => ({ default: m.CustomerDepositsPage })));
 const CreditNotesPage = lazy(() => import('./CreditNotesPage').then((m) => ({ default: m.CreditNotesPage })));
+const QuarantinePage = lazy(() => import('./QuarantinePage').then((m) => ({ default: m.QuarantinePage })));
 const CreditRequestsPage = lazy(() => import('./CreditRequestsPage').then((m) => ({ default: m.CreditRequestsPage })));
 const StatementsPage = lazy(() => import('./StatementsPage').then((m) => ({ default: m.StatementsPage })));
 const PricelistsPage = lazy(() => import('./PricelistsPage').then((m) => ({ default: m.PricelistsPage })));
@@ -68,6 +69,7 @@ export const salesRoutes = (
     <Route path="/sales/commissions" element={<RequirePermission permission={P.commissionRead}><CommissionsPage /></RequirePermission>} />
     <Route path="/sales/deposits" element={<RequirePermission permission={PERMISSIONS.payment.read}><CustomerDepositsPage /></RequirePermission>} />
     <Route path="/sales/credit-notes" element={<RequirePermission permission={P.returnRead}><CreditNotesPage /></RequirePermission>} />
+    <Route path="/sales/quarantine" element={<RequirePermission permission={P.returnRead}><QuarantinePage /></RequirePermission>} />
     <Route path="/sales/returns" element={<RequirePermission permission={P.returnRead}><ReturnsPage /></RequirePermission>} />
     <Route path="/sales/returns/:id" element={<RequirePermission permission={P.returnRead}><ReturnDetailPage /></RequirePermission>} />
     <Route path="/sales/complaints" element={<RequirePermission permission={P.complaintRead}><ComplaintsPage /></RequirePermission>} />

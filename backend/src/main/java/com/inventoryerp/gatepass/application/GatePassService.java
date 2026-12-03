@@ -432,10 +432,35 @@ public class GatePassService {
             // Sales readiness DEL-11: the source was re-planned, re-weighed or partly returned since the pass was issued.
             problems.add("source_quantity_changed");
         }
+        if (src != null && !src.cancelled() && "issued".equals(p.get("status")) && "sales_order".equals(src.rootType())
+                && beyondIssued(s(p.get("id")), src.rootId())) {
+            // SF-07: goods of a sales order leave only up to what its deliveries issued from stock, less what earlier
+            // passes of the order (and of its invoices and deliveries) already let out.
+            problems.add("exceeds_issued");
+        }
         out.put("problems", problems);
         out.put("canLetOut", problems.isEmpty());
         out.put("liveWarnings", src == null ? List.of() : warnings(src));
         return out;
+    }
+
+    /**
+     * SF-07: whether pass {@code passId} together with the passes already used for sales order {@code orderId} lets
+     * out more of a stock-tracked product than the order's deliveries issued (dispatched).
+     */
+    private boolean beyondIssued(String passId, String orderId) {
+        return jdbc.sql("""
+                WITH issued AS (SELECT l."productId", sum(l."qtyDispatched") AS q FROM "SalesOrderLine" l
+                                 WHERE l."orderId" = ? AND l."organizationId" = ? GROUP BY l."productId"),
+                     passed AS (SELECT gl."productId", sum(gl.quantity) AS q FROM "GatePassLine" gl
+                                  JOIN "GatePass" g ON g.id = gl."gatePassId"
+                                 WHERE g."organizationId" = ? AND g."rootType" = 'sales_order' AND g."rootId" = ?
+                                   AND (g.status = 'used' OR g.id = ?) AND gl."productId" IS NOT NULL
+                                 GROUP BY gl."productId")
+                SELECT count(*) FROM passed x JOIN "Product" pr ON pr.id = x."productId" AND pr."trackInventory"
+                  LEFT JOIN issued i ON i."productId" = x."productId"
+                 WHERE x.q > coalesce(i.q, 0)""").params(orderId, org(), org(), orderId, passId).query(Long.class)
+                .single() > 0;
     }
 
     /** Adds {@code state} (issued, used, void, expired) and {@code expired}. */
@@ -497,6 +522,11 @@ public class GatePassService {
     public Map<String, Object> gateOut(String id, GateOutInput in) {
         Map<String, Object> pass = tx.execute(st -> {
             Map<String, Object> p = require(id, true);
+            if (p.get("rootId") != null) {
+                // SF-07: passes of one order go out one at a time, so two cannot both fit the issued quantity.
+                jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?))").param("gatepass-root:" + p.get("rootId")).query()
+                        .listOfRows();
+            }
             Map<String, Object> d = detail(p);
             List<?> problems = (List<?>) d.get("problems");
             if (problems.contains("void")) {
@@ -518,6 +548,10 @@ public class GatePassService {
             if (problems.contains("goods_not_issued")) {
                 throw ApiException.badRequest("The goods on this pass have not been issued from stock yet (dispatch the"
                         + " delivery, confirm the sale or post the invoice first); they may not leave");
+            }
+            if (problems.contains("exceeds_issued")) {
+                throw ApiException.badRequest("This pass carries more than the deliveries of the sales order issued from"
+                        + " stock; dispatch the goods first or void the pass and issue one for what was issued");
             }
             String code = in == null ? null : trim(in.verifyCode());
             if (code != null && !code.equalsIgnoreCase(s(p.get("verifyCode")))) {

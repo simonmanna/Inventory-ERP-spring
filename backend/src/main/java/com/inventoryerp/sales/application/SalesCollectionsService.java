@@ -135,7 +135,7 @@ public class SalesCollectionsService {
         } catch (org.springframework.dao.DuplicateKeyException e) {
             throw ApiException.conflict("A dunning level with this sequence already exists");
         }
-        audit.record(AuditInput.of("DunningLevel", str(row.get("id")), id == null ? "create" : "update", null, in));
+        audit.recordWithCommand(AuditInput.of("DunningLevel", str(row.get("id")), id == null ? "create" : "update", null, in));
         return row;
     }
 
@@ -151,6 +151,9 @@ public class SalesCollectionsService {
         if (levels.isEmpty()) {
             throw ApiException.badRequest("Configure at least one active dunning level first");
         }
+        // SF-35: a manual run during the scheduled one (or a double click) charged fees and sent reminders twice; runs of
+        // one organization queue here and the second sees the first one's entries.
+        db.jdbc().sql("SELECT pg_advisory_xact_lock(hashtext('sales-dunning:' || ?))").param(org()).query().singleRow();
         expirePromises(asOf);
         String runId = SalesDb.newId();
         db.update("INSERT INTO \"DunningRun\" (id, \"organizationId\", \"runDate\", trigger, \"createdById\") VALUES (?, ?, ?,"
@@ -191,7 +194,7 @@ public class SalesCollectionsService {
         }
         db.update("UPDATE \"DunningRun\" SET entries = ?, skipped = ? WHERE id = ?"
                 + " AND \"organizationId\" = ?", entries, skipped, runId, org());
-        audit.record(AuditInput.of("DunningRun", runId, "create", null, Obj.of("entries", entries, "skipped", skipped)));
+        audit.recordWithCommand(AuditInput.of("DunningRun", runId, "create", null, Obj.of("entries", entries, "skipped", skipped)));
         return run(runId);
     }
 
@@ -362,7 +365,7 @@ public class SalesCollectionsService {
         db.update("INSERT INTO \"PromiseToPay\" (id, \"organizationId\", \"partnerId\", amount, \"promisedDate\", notes,"
                 + " \"createdById\") VALUES (?, ?, ?, ?, ?, ?, ?)", id, org(), partnerId, amount, date, str(in.get("notes")),
                 user());
-        audit.record(AuditInput.of("PromiseToPay", id, "create", null, in));
+        audit.recordWithCommand(AuditInput.of("PromiseToPay", id, "create", null, in));
         return db.row("SELECT * FROM \"PromiseToPay\" WHERE id = ? AND \"organizationId\" = ?", id, org());
     }
 
@@ -401,7 +404,10 @@ public class SalesCollectionsService {
 
     // ------------------------------------------------------------------ worklist / statements
 
-    /** Customers with open receivables by aging bucket, salesperson, last dunning level, open promise, hold. */
+    /**
+     * Customers with open receivables by aging bucket, salesperson, last dunning level, open promise, hold. SF-14: in the
+     * company currency (each invoice at its own rate), so foreign and local invoices add up.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> worklist(Map<String, String> p) {
         List<Object> params = new ArrayList<>(List.of(org()));
@@ -417,14 +423,14 @@ public class SalesCollectionsService {
         extra += access.branchClause("d.\"branchId\"", params);
         List<Map<String, Object>> rows = db.rows("""
                 SELECT d."partnerId", pa.name AS "partnerName", pa."creditHold", pa."salespersonId",
-                       COALESCE(sum(d."amountResidual"), 0) AS open,
-                       COALESCE(sum(d."amountResidual") FILTER (WHERE d."dueDate" IS NULL OR d."dueDate" >= now()), 0) AS "current",
-                       COALESCE(sum(d."amountResidual") FILTER (WHERE now() - d."dueDate" BETWEEN interval '0' AND interval '30 days'), 0) AS d30,
-                       COALESCE(sum(d."amountResidual") FILTER (WHERE now() - d."dueDate" > interval '30 days'
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)), 0) AS open,
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE d."dueDate" IS NULL OR d."dueDate" >= now()), 0) AS "current",
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" BETWEEN interval '0' AND interval '30 days'), 0) AS d30,
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" > interval '30 days'
                            AND now() - d."dueDate" <= interval '60 days'), 0) AS d60,
-                       COALESCE(sum(d."amountResidual") FILTER (WHERE now() - d."dueDate" > interval '60 days'
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" > interval '60 days'
                            AND now() - d."dueDate" <= interval '90 days'), 0) AS d90,
-                       COALESCE(sum(d."amountResidual") FILTER (WHERE now() - d."dueDate" > interval '90 days'), 0) AS over90,
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" > interval '90 days'), 0) AS over90,
                        (SELECT e."levelSequence" FROM "DunningEntry" e WHERE e."partnerId" = d."partnerId"
                           ORDER BY e."createdAt" DESC LIMIT 1) AS "lastLevel",
                        (SELECT max(e."createdAt") FROM "DunningEntry" e WHERE e."partnerId" = d."partnerId") AS "lastDunnedAt",
@@ -600,7 +606,7 @@ public class SalesCollectionsService {
                 }
             }
         }
-        audit.record(AuditInput.of("Partner", partnerId, "update", null, in));
+        audit.recordWithCommand(AuditInput.of("Partner", partnerId, "update", null, in));
         return followup(partnerId);
     }
 

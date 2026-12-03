@@ -164,7 +164,7 @@ public class SalesCustomerService {
         }
         if (!d.isEmpty()) {
             db.patch("Partner", id, d, true);
-            audit.record(AuditInput.of("Partner", id, "update", before.get("customerType"), d));
+            audit.recordWithCommand(AuditInput.of("Partner", id, "update", before.get("customerType"), d));
         }
         return profile(id);
     }
@@ -177,7 +177,7 @@ public class SalesCustomerService {
         }
         db.update("UPDATE \"Partner\" SET \"suspendedAt\" = " + NOW + ", \"suspendedReason\" = ?, \"updatedAt\" = " + NOW
                 + " WHERE id = ? AND \"organizationId\" = ?", reason, id, org());
-        audit.record(AuditInput.of("Partner", id, "update", null, Obj.of("suspended", true, "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("Partner", id, "update", null, Obj.of("suspended", true, "reason", reason)));
         return profile(id);
     }
 
@@ -186,7 +186,7 @@ public class SalesCustomerService {
         require(id);
         db.update("UPDATE \"Partner\" SET \"suspendedAt\" = NULL, \"suspendedReason\" = NULL, \"updatedAt\" = " + NOW
                 + " WHERE id = ? AND \"organizationId\" = ?", id, org());
-        audit.record(AuditInput.of("Partner", id, "update", null, Obj.of("suspended", false)));
+        audit.recordWithCommand(AuditInput.of("Partner", id, "update", null, Obj.of("suspended", false)));
         return profile(id);
     }
 
@@ -265,7 +265,7 @@ public class SalesCustomerService {
                 + " = ?, status = 'inactive', \"updatedAt\" = " + NOW + " WHERE id = ?"
                         + " AND \"organizationId\" = ?", intoId, user(),
                 reason, id, org());
-        audit.record(AuditInput.of("Partner", id, "update", null, Obj.of("mergedInto", intoId, "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("Partner", id, "update", null, Obj.of("mergedInto", intoId, "reason", reason)));
         return profile(intoId);
     }
 
@@ -324,7 +324,7 @@ public class SalesCustomerService {
             }
         }
         if (!dryRun && good > 0) {
-            audit.record(AuditInput.of("Partner", org(), "create", null, Obj.of("imported", good, "rejected", errors.size())));
+            audit.recordWithCommand(AuditInput.of("Partner", org(), "create", null, Obj.of("imported", good, "rejected", errors.size())));
         }
         return Obj.of("dryRun", dryRun, "total", rows.size(), "valid", good, "imported", dryRun ? 0 : good, "rejected", errors.size(),
                 "errors", errors);

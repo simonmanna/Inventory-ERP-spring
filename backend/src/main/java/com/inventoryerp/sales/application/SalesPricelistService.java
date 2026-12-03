@@ -135,7 +135,7 @@ public class SalesPricelistService {
             require(id);
             row = db.patch("Pricelist", id, d, true);
         }
-        audit.record(AuditInput.of("Pricelist", str(row.get("id")), id == null ? "create" : "update", null, in));
+        audit.recordWithCommand(AuditInput.of("Pricelist", str(row.get("id")), id == null ? "create" : "update", null, in));
         return get(str(row.get("id")));
     }
 
@@ -149,7 +149,7 @@ public class SalesPricelistService {
                 org());
         db.update("UPDATE \"PartnerCategory\" SET \"pricelistId\" = NULL WHERE \"pricelistId\" = ? AND"
                 + " \"organizationId\" = ?", id, org());
-        audit.record(AuditInput.of("Pricelist", id, "delete"));
+        audit.recordWithCommand(AuditInput.of("Pricelist", id, "delete"));
         return Obj.of("ok", true);
     }
 
@@ -177,7 +177,7 @@ public class SalesPricelistService {
             db.update("UPDATE \"PartnerCategory\" SET \"pricelistId\" = ? WHERE id = ? AND \"organizationId\" = ?",
                     un ? null : id, c, org());
         }
-        audit.record(AuditInput.of("Pricelist", id, "update", null, in));
+        audit.recordWithCommand(AuditInput.of("Pricelist", id, "update", null, in));
         return get(id);
     }
 
@@ -254,7 +254,7 @@ public class SalesPricelistService {
         } else {
             row = db.patch("PricelistItem", id, d, true);
         }
-        audit.record(AuditInput.of("Pricelist", pricelistId, "update", null, Obj.of("item", row.get("id"), "change", in)));
+        audit.recordWithCommand(AuditInput.of("Pricelist", pricelistId, "update", null, Obj.of("item", row.get("id"), "change", in)));
         return row;
     }
 
@@ -262,7 +262,7 @@ public class SalesPricelistService {
     public Map<String, Object> deleteItem(String pricelistId, String id) {
         requireItem(pricelistId, id);
         db.update("DELETE FROM \"PricelistItem\" WHERE id = ? AND \"organizationId\" = ?", id, org());
-        audit.record(AuditInput.of("Pricelist", pricelistId, "update", null, Obj.of("deletedItem", id)));
+        audit.recordWithCommand(AuditInput.of("Pricelist", pricelistId, "update", null, Obj.of("deletedItem", id)));
         return Obj.of("ok", true);
     }
 
@@ -302,7 +302,7 @@ public class SalesPricelistService {
             db.require("MarginFloor", id, "Margin floor not found");
             row = db.patch("MarginFloor", id, d, true);
         }
-        audit.record(AuditInput.of("MarginFloor", str(row.get("id")), id == null ? "create" : "update", null, in));
+        audit.recordWithCommand(AuditInput.of("MarginFloor", str(row.get("id")), id == null ? "create" : "update", null, in));
         return row;
     }
 
@@ -310,7 +310,7 @@ public class SalesPricelistService {
     public Map<String, Object> deleteFloor(String id) {
         db.require("MarginFloor", id, "Margin floor not found");
         db.update("DELETE FROM \"MarginFloor\" WHERE id = ? AND \"organizationId\" = ?", id, org());
-        audit.record(AuditInput.of("MarginFloor", id, "delete"));
+        audit.recordWithCommand(AuditInput.of("MarginFloor", id, "delete"));
         return Obj.of("ok", true);
     }
 

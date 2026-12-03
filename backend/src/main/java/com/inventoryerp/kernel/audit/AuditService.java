@@ -9,11 +9,14 @@ import com.inventoryerp.shared.web.EntityJson;
 import jakarta.persistence.EntityManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.util.UUID;
 
 /**
  * Audit trail (port of {@code audit.service.ts}, ADR-006).
@@ -43,11 +46,13 @@ public class AuditService {
     }
 
     private final EntityManager em;
+    private final JdbcClient jdbc;
     private final DetachedWrites detached;
     private final TransactionTemplate newTx;
 
-    public AuditService(EntityManager em, DetachedWrites detached, PlatformTransactionManager txm) {
+    public AuditService(EntityManager em, DetachedWrites detached, PlatformTransactionManager txm, JdbcClient jdbc) {
         this.em = em;
+        this.jdbc = jdbc;
         this.detached = detached;
         // REQUIRED: a detached write never runs inside the caller's transaction (DetachedWrites), but joins a batch flush.
         this.newTx = new TransactionTemplate(txm);
@@ -61,6 +66,29 @@ public class AuditService {
             throw new IllegalStateException("recordInTx called without a tenant context");
         }
         em.persist(row(organizationId, TenantContext.userId(), input));
+    }
+
+    /**
+     * SF-19: the audit row of a business command. Inside a read-write transaction it is inserted on that transaction's
+     * connection (a plain statement, not a JPA persist), so it commits with the command, disappears with it on
+     * rollback (including a rolled-back savepoint), and a failure fails the command. Outside a transaction, or without
+     * a tenant, it falls back to {@link #record}.
+     */
+    public void recordWithCommand(AuditInput input) {
+        String organizationId = TenantContext.optionalOrganizationId();
+        if (organizationId == null || !TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            record(input);
+            return;
+        }
+        AuditLog row = row(organizationId, TenantContext.userId(), input);
+        jdbc.sql("INSERT INTO \"AuditLog\" (id, \"organizationId\", entity, \"entityId\", action, \"oldValues\","
+                + " \"newValues\", \"actorId\", \"ipAddress\", \"userAgent\", \"createdAt\") VALUES (?, ?, ?, ?,"
+                + " ?::\"AuditAction\", ?::jsonb, ?::jsonb, ?, ?, ?, date_trunc('milliseconds', clock_timestamp())::timestamp(3))")
+                .params(UUID.randomUUID().toString(), organizationId, row.getEntity(), row.getEntityId(),
+                        row.getAction().value(), row.getOldValues(), row.getNewValues(), row.getActorId(),
+                        row.getIpAddress(), row.getUserAgent())
+                .update();
     }
 
     /**

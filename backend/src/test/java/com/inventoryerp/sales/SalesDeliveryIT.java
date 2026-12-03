@@ -135,6 +135,67 @@ class SalesDeliveryIT extends ApiTestSupport {
         assertThat(photos.get("photos").size()).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("SF-26: a damaged unit is sent again on the same order; rejected goods are released or scrapped")
+    void recoverAfterDelivery() {
+        String so = confirmed(10).get("id").asString();
+        JsonNode d = ok(201, "POST", "/sales/orders/" + so + "/deliveries", Map.of("vehiclePlate", "UAX 26"));
+        String id = d.get("id").asString();
+        money("/sales/deliveries/" + id + "/issue", null);
+        money("/sales/deliveries/" + id + "/confirm", Map.of("receiverName", "Agent", "lines", List.of(Map.of(
+                "loadLineId", d.get("lines").get(0).get("id").asString(), "deliveredQty", 7, "damagedQty", 1,
+                "rejectedQty", 2))));
+
+        JsonNode lost = ok(200, "GET", "/sales/orders/" + so + "/redeliverable", null);
+        assertThat(lost.size()).isEqualTo(1);
+        assertThat(lost.get(0).get("lost").asDouble()).as("the damaged unit").isEqualTo(1);
+        String line = lost.get(0).get("lineId").asString();
+        Map<String, String> h = new LinkedHashMap<>();
+        h.put("Authorization", "Bearer " + adminToken);
+        h.put("Idempotency-Key", UUID.randomUUID().toString());
+        Res tooMany = call("POST", "/sales/orders/" + so + "/redeliver", Map.of("lineId", line, "quantity", 2, "reason",
+                "two"), h);
+        assertThat(tooMany.status()).as(tooMany.raw().body()).isEqualTo(400);
+        JsonNode after = money("/sales/orders/" + so + "/redeliver", Map.of("lineId", line, "quantity", 1, "reason",
+                "broken in transit"));
+        assertThat(after.get(0).get("redeliverable").asDouble()).isZero();
+        assertThat(ok(200, "GET", "/sales/orders/" + so, null).get("deliveryStatus").asString()).isEqualTo("partial");
+        BigDecimal open = jdbc.sql("SELECT COALESCE(sum(dl.\"orderedQty\" - dl.\"plannedQty\"), 0) FROM"
+                + " \"FleetDeliveryOrderLine\" dl JOIN \"FleetDeliveryOrder\" o ON o.id = dl.\"deliveryOrderId\" WHERE"
+                + " o.\"sourceId\" = ? AND o.status NOT IN ('cancelled', 'closed')").param(so).query(BigDecimal.class)
+                .single();
+        assertThat(open).as("2 rejected + 1 damaged can be delivered again").isEqualByComparingTo("3");
+
+        // the rejected goods wait in the sales quarantine: release one back to the yard, scrap the other
+        JsonNode row = null;
+        for (JsonNode r : ok(200, "GET", "/sales/quarantine", null)) {
+            if (stone.equals(r.get("productId").asString())) {
+                row = r;
+            }
+        }
+        assertThat(row).isNotNull();
+        double inQuarantine = row.get("quantity").asDouble();
+        assertThat(inQuarantine).isGreaterThanOrEqualTo(2);
+        String from = row.get("locationId").asString();
+        BigDecimal yardBefore = stockNow();
+        money("/sales/quarantine/release", Map.of("productId", stone, "fromLocationId", from, "quantity", 1,
+                "locationId", yard, "notes", "checked, fine"));
+        assertThat(stockNow()).isEqualByComparingTo(yardBefore.add(BigDecimal.ONE));
+        h.put("Idempotency-Key", UUID.randomUUID().toString());
+        Res noReason = call("POST", "/sales/quarantine/scrap", Map.of("productId", stone, "fromLocationId", from,
+                "quantity", 1), h);
+        assertThat(noReason.status()).isEqualTo(400);
+        money("/sales/quarantine/scrap", Map.of("productId", stone, "fromLocationId", from, "quantity", 1, "reason",
+                "crushed"));
+        double left = 0;
+        for (JsonNode r : ok(200, "GET", "/sales/quarantine", null)) {
+            if (stone.equals(r.get("productId").asString())) {
+                left = r.get("quantity").asDouble();
+            }
+        }
+        assertThat(left).isEqualTo(inQuarantine - 2);
+    }
+
     BigDecimal stockNow() {
         return jdbc.sql("SELECT COALESCE(sum(quantity), 0) FROM \"StockItem\" WHERE \"productId\" = ? AND \"locationId\" = ?")
                 .params(stone, yard).query(BigDecimal.class).single();

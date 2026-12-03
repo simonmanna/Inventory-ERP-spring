@@ -119,7 +119,7 @@ public class SalesQuoteLinkService {
         db.update("INSERT INTO \"SalesQuoteLink\" (id, \"organizationId\", \"quotationId\", \"tokenHash\", \"expiresAt\","
                 + " \"createdById\", revision) VALUES (?, ?, ?, ?, ?, ?, ?)", id, org(), quotationId, sha256(token),
                 java.sql.Timestamp.from(expires), user(), revision);
-        audit.record(AuditInput.of("SalesQuotation", quotationId, "update", null, Obj.of("shareLink", "created",
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", quotationId, "update", null, Obj.of("shareLink", "created",
                 "expiresAt", expires, "revision", revision)));
         return Obj.of("active", true, "path", "/q/" + token, "expiresAt", expires);
     }
@@ -129,7 +129,7 @@ public class SalesQuoteLinkService {
     public Map<String, Object> revoke(String quotationId) {
         quotations.get(quotationId);
         if (revokeLive(quotationId) > 0) {
-            audit.record(AuditInput.of("SalesQuotation", quotationId, "update", null, Obj.of("shareLink", "revoked")));
+            audit.recordWithCommand(AuditInput.of("SalesQuotation", quotationId, "update", null, Obj.of("shareLink", "revoked")));
         }
         return Obj.of("active", false);
     }
@@ -288,7 +288,7 @@ public class SalesQuoteLinkService {
                 + " \"decisionSnapshot\" = ?::jsonb WHERE id = ?"
                         + " AND \"organizationId\" = ?", decision, signer, note, client.ip(), client.userAgent(),
                 l.revision(), SalesDb.toJson(terms), l.id(), org());
-        audit.record(AuditInput.of("SalesQuotation", l.quotationId(), "update", null, Obj.of("via", "quote_link",
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", l.quotationId(), "update", null, Obj.of("via", "quote_link",
                 "decision", decision, "signerName", signer, "revision", l.revision(), "total", terms.get("total"),
                 "signerIp", client.ip())));
         Map<String, Object> out = publicView(l);

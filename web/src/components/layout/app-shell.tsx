@@ -370,6 +370,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales/deposits', label: tx('Customer Deposits'), icon: Wallet, permission: PERMISSIONS.payment.read },
       { to: '/sales/credit-notes', label: tx('Credit Notes'), icon: Receipt, permission: PERMISSIONS.sales.returnRead },
       { to: '/sales/returns', label: tx('Returns'), icon: Undo2, permission: PERMISSIONS.sales.returnRead },
+      { to: '/sales/quarantine', label: tx('Rejected goods'), icon: ShieldAlert, permission: PERMISSIONS.sales.returnRead },
       { to: '/sales/complaints', label: tx('Complaints'), icon: MessageSquareWarning, permission: PERMISSIONS.sales.complaintRead },
       { to: '/sales/backorders', label: tx('Backorders'), icon: PackageX, permission: PERMISSIONS.sales.reportRead },
       { to: '/sales/reports', label: tx('Sales Reports'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },

@@ -36,7 +36,7 @@ const CONDITIONS: Record<string, string> = { usable: tx('Usable'), damaged: tx('
 const serialList = (v?: string) => (v ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 interface SalesReturn {
   id: string; number: string; orderId: string; orderNumber: string; partnerName: string; status: string; reason: string; physicalReturn: boolean;
-  outcome: string | null; creditNoteId: string | null; refundPaymentId: string | null; replacementOrderId: string | null; createdAt: string; lines?: ReturnLine[];
+  outcome: string | null; creditNoteId: string | null; creditNoteNumber?: string | null; creditReversed?: boolean | null; creditReversedAt?: string | null; refundPaymentId: string | null; replacementOrderId: string | null; createdAt: string; lines?: ReturnLine[];
 }
 interface Complaint { id: string; number: string; partnerName: string; orderNumber: string | null; category: string; description: string; status: string; returnNumber: string | null; createdAt: string; resolution: string | null }
 
@@ -85,6 +85,8 @@ export function ReturnDetailPage() {
   const [disp, setDisp] = useState<Record<string, { disposition: string; locationId?: string; rejectedQty?: number; rejectReason?: string; condition?: string }>>({});
   const [recv, setRecv] = useState<Record<string, { receivedQty?: number; serials?: string }>>({});
   const [outcome, setOutcome] = useState('credit_note');
+  // SF-08: where the goods come back into (default: the warehouse their delivery left from)
+  const [recvLoc, setRecvLoc] = useState('');
   const act = useMutation({
     mutationFn: async ({ action, body }: { action: string; body?: Record<string, unknown> }) =>
       ['receive', 'inspect', 'close'].includes(action)
@@ -106,7 +108,8 @@ export function ReturnDetailPage() {
       <div className="flex flex-wrap gap-2">
         {r.status === 'requested' && canApprove && <Button onClick={() => act.mutate({ action: 'approve' })}>{tx('Approve')}</Button>}
         {['requested', 'approved'].includes(r.status) && canApprove && <Button variant="outline" onClick={async () => { const reason = await ask({ title: `${tx('Reject')} ${r.number}?`, label: tx('Reason'), confirmLabel: tx('Reject'), destructive: true }); if (reason) act.mutate({ action: 'reject', body: { reason } }); }}>{tx('Reject')}</Button>}
-        {r.status === 'approved' && r.physicalReturn && canWrite && <Button onClick={() => act.mutate({ action: 'receive', body: { lines: (r.lines ?? []).map((l) => ({
+        {r.status === 'approved' && r.physicalReturn && canWrite && <div className="w-56"><HeaderSelect value={recvLoc} options={options.locations.filter((x) => x.code !== 'SALES-QUARANTINE')} none={tx('Delivery warehouse')} onChange={setRecvLoc} /></div>}
+        {r.status === 'approved' && r.physicalReturn && canWrite && <Button onClick={() => act.mutate({ action: 'receive', body: { ...(recvLoc ? { locationId: recvLoc } : {}), lines: (r.lines ?? []).map((l) => ({
           lineId: l.id, ...(recv[l.id]?.receivedQty != null ? { receivedQty: recv[l.id]?.receivedQty } : {}), serialNumbers: serialList(recv[l.id]?.serials),
         })) } })}>{tx('Receive goods')}</Button>}
         {/* Every line is sent with the disposition its select shows ("Restock" until changed, the server's own default). */}
@@ -121,7 +124,8 @@ export function ReturnDetailPage() {
       </div>
       <div className="rounded-xl border bg-card p-4 text-sm shadow-sm">
         <p>{tx('Customer')}: {r.partnerName} · {tx('Reason')}: {REASONS[r.reason]} · {r.physicalReturn ? tx('Goods returned') : tx('Claim without goods')}</p>
-        {r.creditNoteId && <button className="text-primary hover:underline" onClick={() => navigate(`/credit-notes/${r.creditNoteId}`)}>{tx('Credit note')}</button>}
+        {r.creditNoteId && <button className="text-primary hover:underline" onClick={() => navigate(`/credit-notes/${r.creditNoteId}`)}>{r.creditNoteNumber ?? tx('Credit note')}</button>}
+        {r.creditReversed && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800 dark:bg-red-900/40 dark:text-red-200">{tx('Credit note reversed')}{r.creditReversedAt ? ` · ${new Date(r.creditReversedAt).toLocaleDateString()}` : ''}</span>}
         {r.replacementOrderId && <button className="ml-3 text-primary hover:underline" onClick={() => navigate(`/sales/orders/${r.replacementOrderId}`)}>{tx('Replacement order')}</button>}
         <table className="mt-3 w-full text-sm">
           <thead className="text-left text-xs text-muted-foreground"><tr><th>{tx('Line')}</th><th>{tx('Delivery')}</th><th className="text-right">{tx('Claimed')}</th><th className="text-right">{tx('Received')}</th><th>{tx('Disposition')}</th><th className="text-right">{tx('Credited')}</th></tr></thead>

@@ -42,11 +42,16 @@ public class SalesBillingSubscriber {
         }
         TenantContext.run(TenantStore.organization(org), () -> {
             try {
-                billing.onInvoiceChanged(doc, posted);
+                apply(name, p);
             } catch (RuntimeException e) {
                 log.warn("Sales invoice projection failed for {} on {}: {}", doc, name, e.toString());
                 fulfilment.logEvent(name, "invoice", doc, null, p.toString(), "failed", e.toString());
             }
         });
+    }
+
+    /** SF-18: the projection itself, throwing on failure; {@link SalesEventRetryService} re-runs a failed one. */
+    void apply(String name, JsonNode p) {
+        billing.onInvoiceChanged(p.path("documentId").asString(""), "invoice.posted".equals(name));
     }
 }

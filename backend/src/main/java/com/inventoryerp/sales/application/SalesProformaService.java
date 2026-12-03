@@ -121,8 +121,8 @@ public class SalesProformaService {
                 org());
         out.put("partner", partner);
         out.put("partnerName", partner == null ? null : partner.get("name"));
-        Map<String, Object> cur = d.get("currencyId") == null ? null : db.row("SELECT code FROM \"Currency\" WHERE id = ?",
-                d.get("currencyId"));
+        Map<String, Object> cur = d.get("currencyId") == null ? null : db.row("SELECT code FROM \"Currency\" WHERE id = ? OR code = ?",
+                d.get("currencyId"), d.get("currencyId"));
         out.put("currencyCode", cur == null ? null : cur.get("code"));
         out.put("lines", lines(id));
         return out;
@@ -165,7 +165,7 @@ public class SalesProformaService {
         if (inputs.isEmpty()) {
             throw ApiException.badRequest("Add at least one line first");
         }
-        Map<String, Object> cur = db.row("SELECT id FROM \"Currency\" WHERE code = ?", o.get("currencyCode"));
+        Map<String, Object> cur = db.row("SELECT code AS id FROM \"Currency\" WHERE code = ?", o.get("currencyCode")); // SF-14
         HeaderInput h = new HeaderInput(str(o.get("partnerId")), LocalDate.now(BusinessZone.get()).toString(), str(in.get("dueDate")),
                 str(o.get("paymentTermId")), null, null, null, null, null, null, str(o.get("ownerId")), null, null,
                 str(o.get("deliveryAddress")), null, null, str(o.get("number")), cur == null ? null : str(cur.get("id")),
@@ -174,7 +174,7 @@ public class SalesProformaService {
         Map<String, Object> doc = builder.createDocument(TYPE, new SourceRef.Sale(orderId), h, inputs);
         String id = str(doc.get("id"));
         applyTerms(id, in, orderId);
-        audit.record(AuditInput.of("Document", id, "create", null, Obj.of("proformaOf", o.get("number"))));
+        audit.recordWithCommand(AuditInput.of("Document", id, "create", null, Obj.of("proformaOf", o.get("number"))));
         return get(id);
     }
 

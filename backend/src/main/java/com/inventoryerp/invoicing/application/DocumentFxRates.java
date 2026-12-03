@@ -61,7 +61,19 @@ public class DocumentFxRates {
     /** Currency of a document (null = base). */
     public String currencyOf(Map<String, Object> doc) {
         Object c = doc.get("currencyId");
-        return c == null || c.toString().isBlank() ? base() : c.toString().trim().toUpperCase();
+        if (c == null || c.toString().isBlank()) {
+            return base();
+        }
+        String v = c.toString().trim();
+        // SF-14: documents written before the fix (and other writers) may hold the Currency row id, not its code
+        if (v.length() > 3 && v.indexOf('-') > 0) {
+            String code = jdbc.sql("SELECT code FROM \"Currency\" WHERE id = ?").param(v).query(String.class).optional()
+                    .orElse(null);
+            if (code != null) {
+                return code.toUpperCase();
+            }
+        }
+        return v.toUpperCase();
     }
 
     /** Whether a document is in a currency other than the organisation's base currency. */

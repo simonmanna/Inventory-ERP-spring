@@ -351,7 +351,7 @@ public class SalesQuotationService {
         row = db.patch("SalesQuotation", str(row.get("id")), commercial, true);
         String id = str(row.get("id"));
         writeLines(id, partnerId, issue, in.get("lines"), row);
-        audit.record(AuditInput.of("SalesQuotation", id, "create", null, Obj.of("number", number, "dealId", dealId)));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "create", null, Obj.of("number", number, "dealId", dealId)));
         return get(id);
     }
 
@@ -404,7 +404,7 @@ public class SalesQuotationService {
             scope.putAll(d);
             writeLines(id, partner, issue, in.get("lines"), scope);
         }
-        audit.record(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("fields", d.keySet(), "lines",
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("fields", d.keySet(), "lines",
                 in.containsKey("lines"))));
         return get(id);
     }
@@ -682,7 +682,7 @@ public class SalesQuotationService {
         if (reasons.isEmpty()) {
             db.patch("SalesQuotation", id, Obj.of("status", "approved", "approvalReasons", List.of(), "approvedAt",
                     java.time.Instant.now(), "approvedById", user()), true);
-            audit.record(AuditInput.of("SalesQuotation", id, "approve", null, Obj.of("auto", true)));
+            audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "approve", null, Obj.of("auto", true)));
             return get(id);
         }
         Map<String, Object> snapshot = Obj.of("number", q.get("number"), "partnerId", q.get("partnerId"), "total",
@@ -691,7 +691,7 @@ public class SalesQuotationService {
         Map<String, Object> req = approvals.requestApproval(APPROVAL_ENTITY, id, snapshot, null);
         db.patch("SalesQuotation", id, Obj.of("status", "pending_approval", "approvalReasons", reasons,
                 "approvalRequestId", req == null ? null : req.get("id"), "rejectionReason", null), true);
-        audit.record(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("status", "pending_approval", "reasons",
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("status", "pending_approval", "reasons",
                 reasons)));
         return get(id);
     }
@@ -774,7 +774,7 @@ public class SalesQuotationService {
         db.patch("SalesQuotation", id, Obj.of("status", "approved", "approvedById", user(), "approvedAt",
                 java.time.Instant.now()), true);
         withdrawApproval(q, "Approved directly on the quotation");
-        audit.record(AuditInput.of("SalesQuotation", id, "approve", null, Obj.of("comment", comment)));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "approve", null, Obj.of("comment", comment)));
         events.publishOnCommit(DomainEvents.CRM_QUOTATION_APPROVED, Obj.of("organizationId", org(), "quotationId", id,
                 "number", q.get("number")));
         return get(id);
@@ -789,7 +789,7 @@ public class SalesQuotationService {
         db.patch("SalesQuotation", id, Obj.of("status", "rejected", "rejectedById", user(), "rejectionReason",
                 blank(reason) ? "Rejected" : reason), true);
         withdrawApproval(q, "Rejected directly on the quotation");
-        audit.record(AuditInput.of("SalesQuotation", id, "reject", null, Obj.of("reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "reject", null, Obj.of("reason", reason)));
         return get(id);
     }
 
@@ -812,7 +812,7 @@ public class SalesQuotationService {
         db.patch("SalesQuotation", id, approved ? Obj.of("status", "approved", "approvedById", user(), "approvedAt",
                 java.time.Instant.now()) : Obj.of("status", "rejected", "rejectedById", user(), "rejectionReason",
                 blank(comment) ? "Rejected in approval workflow" : comment), true);
-        audit.record(AuditInput.of("SalesQuotation", id, approved ? "approve" : "reject", null, Obj.of("via",
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, approved ? "approve" : "reject", null, Obj.of("via",
                 "approval_engine")));
         if (approved) {
             events.publishOnCommit(DomainEvents.CRM_QUOTATION_APPROVED, Obj.of("organizationId", org(), "quotationId", id,
@@ -853,7 +853,7 @@ public class SalesQuotationService {
             throw ApiException.badRequest("Quotation has expired; revise it first");
         }
         db.patch("SalesQuotation", id, Obj.of("status", "sent", "sentAt", java.time.Instant.now()), true);
-        audit.record(AuditInput.of("SalesQuotation", id, "issue", null, Obj.of("status", "sent")));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "issue", null, Obj.of("status", "sent")));
         return q;
     }
 
@@ -889,7 +889,7 @@ public class SalesQuotationService {
             retotal(id);
         }
         db.patch("SalesQuotation", id, Obj.of("status", "accepted", "acceptedAt", java.time.Instant.now()), true);
-        audit.record(AuditInput.of("SalesQuotation", id, "update", null, chosen.isEmpty() ? Obj.of("status", "accepted")
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, chosen.isEmpty() ? Obj.of("status", "accepted")
                 : Obj.of("status", "accepted", "optionalLineIds", chosen)));
         return get(id);
     }
@@ -915,7 +915,7 @@ public class SalesQuotationService {
         db.patch("SalesQuotation", id, Obj.of("status", "rejected", "lostReasonId", blank(lostReasonId) ? null : lostReasonId,
                 "rejectionReason", blank(reason) ? "Declined by customer" : reason, "declinedAt", java.time.Instant.now()),
                 true);
-        audit.record(AuditInput.of("SalesQuotation", id, "reject", null, Obj.of("byCustomer", true, "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "reject", null, Obj.of("byCustomer", true, "reason", reason)));
         return get(id);
     }
 
@@ -928,7 +928,7 @@ public class SalesQuotationService {
         db.patch("SalesQuotation", id, Obj.of("status", "cancelled"), true);
         withdrawApproval(q, "Quotation cancelled");
         revokeShareLinks(id, "cancelled");
-        audit.record(AuditInput.of("SalesQuotation", id, "cancel"));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "cancel"));
         return get(id);
     }
 
@@ -948,7 +948,7 @@ public class SalesQuotationService {
                 "rejectionReason", null, "declinedAt", null, "sentAt", null, "acceptedAt", null, "expiryRemindedAt", null,
                 "validUntil", today().plusDays(
                         ((Number) s.get("quoteValidityDays")).longValue())), true);
-        audit.record(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("revision", "new")));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("revision", "new")));
         return get(id);
     }
 
@@ -960,7 +960,7 @@ public class SalesQuotationService {
         int n = db.update("UPDATE \"SalesQuoteLink\" SET \"revokedAt\" = " + NOW + " WHERE \"quotationId\" = ? AND"
                 + " \"organizationId\" = ? AND \"revokedAt\" IS NULL", id, org());
         if (n > 0) {
-            audit.record(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("shareLink", "revoked", "reason",
+            audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("shareLink", "revoked", "reason",
                     why)));
         }
     }
@@ -993,7 +993,7 @@ public class SalesQuotationService {
         db.update("UPDATE \"SalesQuotation\" SET \"deletedAt\" = " + NOW + " WHERE id = ?"
                 + " AND \"organizationId\" = ?", id,
                 org());
-        audit.record(AuditInput.of("SalesQuotation", id, "delete"));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "delete"));
         return Obj.of("ok", true);
     }
 
@@ -1086,7 +1086,7 @@ public class SalesQuotationService {
                         ProductSizingService.Sizing.stored(l)));
             }
             // Audit fix 3: payment terms, delivery date / address, currency and rate carry over (as from a sales order).
-            Map<String, Object> cur = db.row("SELECT id FROM \"Currency\" WHERE code = ?", q.get("currencyCode"));
+            Map<String, Object> cur = db.row("SELECT code AS id FROM \"Currency\" WHERE code = ?", q.get("currencyCode")); // SF-14
             BigDecimal rate = dec(q.get("exchangeRate"));
             HeaderInput h = new HeaderInput(str(q.get("partnerId")), today().toString(), q.get("validUntil") == null
                     ? null : q.get("validUntil").toString(), str(q.get("paymentTermId")), null, null, null, null, null,
@@ -1103,7 +1103,7 @@ public class SalesQuotationService {
         db.patch("SalesQuotation", id, Obj.of("status", "converted", "acceptedAt", q.get("acceptedAt") == null
                 ? java.time.Instant.now() : q.get("acceptedAt"), "convertedType", target, "convertedId", convertedId,
                 "convertedNumber", convertedNumber, "convertedAt", java.time.Instant.now()), true);
-        audit.record(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("status", "converted", "target", target,
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("status", "converted", "target", target,
                 "convertedId", convertedId)));
         events.publishOnCommit(DomainEvents.CRM_QUOTATION_CONVERTED, Obj.of("organizationId", org(), "quotationId", id,
                 "convertedType", target, "convertedId", convertedId));
@@ -1408,7 +1408,7 @@ public class SalesQuotationService {
         }
         in.put("lines", linesAsInput(id));
         Map<String, Object> copy = create(in);
-        audit.record(AuditInput.of("SalesQuotation", str(copy.get("id")), "update", null, Obj.of("duplicateOf",
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", str(copy.get("id")), "update", null, Obj.of("duplicateOf",
                 q.get("number"))));
         return copy;
     }

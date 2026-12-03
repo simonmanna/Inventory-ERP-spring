@@ -143,7 +143,7 @@ public class SalesRebateService {
         } else {
             db.patch("RebateProgram", id, d, true);
         }
-        audit.record(AuditInput.of("RebateProgram", id, current == null ? "create" : "update", null, Obj.of("fields",
+        audit.recordWithCommand(AuditInput.of("RebateProgram", id, current == null ? "create" : "update", null, Obj.of("fields",
                 in.keySet())));
         return db.row("SELECT * FROM \"RebateProgram\" WHERE id = ? AND \"organizationId\" = ?", id, org());
     }
@@ -300,7 +300,7 @@ public class SalesRebateService {
                             new Line(rebates, null, abs, partnerId, desc, null, null, null));
             posting.post(new PostingRequest("GEN", LocalDate.now(BusinessZone.get()).atStartOfDay().toInstant(ZoneOffset.UTC), desc, null,
                     null, "rebate_accrual", id, null, null, null, null, null, lines));
-            audit.record(AuditInput.of("RebateAccrual", id, "update", null, Obj.of("amount", amount, "delta", delta)));
+            audit.recordWithCommand(AuditInput.of("RebateAccrual", id, "update", null, Obj.of("amount", amount, "delta", delta)));
         }
         Map<String, Object> out = db.row("SELECT * FROM \"RebateAccrual\" WHERE id = ?"
                 + " AND \"organizationId\" = ?", id, org());
@@ -378,7 +378,7 @@ public class SalesRebateService {
             }
         }
         db.patch("RebateAccrual", accrualId, Obj.of("status", "settled", "creditNoteId", cnId), true);
-        audit.record(AuditInput.of("RebateAccrual", accrualId, "approve", null, Obj.of("creditNoteId", cnId, "amount",
+        audit.recordWithCommand(AuditInput.of("RebateAccrual", accrualId, "approve", null, Obj.of("creditNoteId", cnId, "amount",
                 amount)));
         return db.row("SELECT * FROM \"RebateAccrual\" WHERE id = ? AND \"organizationId\" = ?", accrualId, org());
     }

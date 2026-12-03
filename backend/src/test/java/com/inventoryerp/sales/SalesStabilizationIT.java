@@ -125,7 +125,7 @@ class SalesStabilizationIT extends ApiTestSupport {
         String inv = money("POST", "/sales/orders/" + so + "/invoices", Map.of()).get("id").asString();
         Map<String, Object> doc = jdbc.sql("SELECT \"currencyId\", \"exchangeRate\", \"totalAmount\" FROM \"Document\""
                 + " WHERE id = ?").param(inv).query().singleRow();
-        assertThat(doc.get("currencyId")).isEqualTo(currency.get("id"));
+        assertThat(doc.get("currencyId")).as("SF-14: the ISO code").isEqualTo(currency.get("code"));
         assertThat((java.math.BigDecimal) doc.get("exchangeRate")).isEqualByComparingTo("4");
         assertThat((java.math.BigDecimal) doc.get("totalAmount")).isEqualByComparingTo("100");
         ok(200, "POST", "/invoices/" + inv + "/post", null);
@@ -145,7 +145,7 @@ class SalesStabilizationIT extends ApiTestSupport {
                 inv, "lines", List.of(Map.of("productId", product, "quantity", 1, "unitPrice", 100)))).get("id").asString();
         Map<String, Object> credit = jdbc.sql("SELECT \"currencyId\", \"exchangeRate\" FROM \"Document\" WHERE id = ?")
                 .param(cn).query().singleRow();
-        assertThat(credit.get("currencyId")).as("credit note follows its invoice").isEqualTo(currency.get("id"));
+        assertThat(credit.get("currencyId")).as("credit note follows its invoice").isEqualTo(currency.get("code"));
         assertThat((java.math.BigDecimal) credit.get("exchangeRate")).isEqualByComparingTo("4");
         ok(200, "POST", "/credit-notes/" + cn + "/post", null);
         assertThat(ok(200, "GET", "/reports/ar/customers/" + c + "/statement", null).get("closingBalance").asDouble())

@@ -82,7 +82,7 @@ public class SalesQuotationTemplateService {
                 + " \"createdById\") VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?)", id, org(), name.trim(),
                 blank(description) ? null : description, SalesDb.toJson(lines), str(q.get("notes")), str(q.get("terms")),
                 user());
-        audit.record(AuditInput.of("SalesQuotationTemplate", id, "create", null, Obj.of("name", name.trim(), "from",
+        audit.recordWithCommand(AuditInput.of("SalesQuotationTemplate", id, "create", null, Obj.of("name", name.trim(), "from",
                 q.get("number"))));
         return get(id);
     }
@@ -93,7 +93,7 @@ public class SalesQuotationTemplateService {
         get(id);
         db.update("UPDATE \"SalesQuotationTemplate\" SET \"deletedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\""
                 + " = ?", id, org());
-        audit.record(AuditInput.of("SalesQuotationTemplate", id, "delete"));
+        audit.recordWithCommand(AuditInput.of("SalesQuotationTemplate", id, "delete"));
         return Obj.of("ok", true);
     }
 }

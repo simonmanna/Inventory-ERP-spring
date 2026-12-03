@@ -200,6 +200,15 @@ class ReportingIT extends ApiTestSupport {
                     null, null, null, null, List.of(PostingRequest.Line.debit(eurBank, 100, "EUR in"),
                             PostingRequest.Line.credit(accountId("3100"), 100, "EUR in"))));
             currency.upsertRate("EUR", base, now.minus(Duration.ofMinutes(1)), new BigDecimal("2.5"), "test");
+            // demoOrg is shared: a foreign item another class booked at a rate stated on its document (e.g. a USD
+            // sales invoice) has no rate-table row; give it one so this run is not refused for it.
+            for (String ccy : jdbc.sql("SELECT DISTINCT l.\"currencyId\" FROM \"JournalLine\" l JOIN \"JournalEntry\" e"
+                    + " ON e.id = l.\"journalEntryId\" WHERE e.\"organizationId\" = ? AND l.\"currencyId\" <> ? AND"
+                    + " l.\"currencyId\" <> 'EUR' AND EXISTS (SELECT 1 FROM \"Currency\" c WHERE c.code = l.\"currencyId\")"
+                    + " AND NOT EXISTS (SELECT 1 FROM \"CurrencyRate\" r WHERE r.\"fromCode\" ="
+                    + " l.\"currencyId\" AND r.\"toCode\" = ?)").params(demoOrg, base, base).query(String.class).list()) {
+                currency.upsertRate(ccy, base, now.minus(Duration.ofDays(2)), BigDecimal.ONE, "test");
+            }
             return revaluation.run(now);
         });
         // demoOrg is shared: other classes' open foreign items (e.g. a received, unpaid foreign PO, whose AP now carries

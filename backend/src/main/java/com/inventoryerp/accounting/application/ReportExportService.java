@@ -16,6 +16,10 @@ import org.openpdf.text.Font;
 import org.openpdf.text.FontFactory;
 import org.openpdf.text.PageSize;
 import org.openpdf.text.Paragraph;
+import org.openpdf.text.Phrase;
+import org.openpdf.text.Rectangle;
+import org.openpdf.text.pdf.PdfPCell;
+import org.openpdf.text.pdf.PdfPTable;
 import org.openpdf.text.pdf.PdfWriter;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -141,64 +145,175 @@ public class ReportExportService {
     @Transactional(readOnly = true)
     public Export invoicePdf(String id) {
         String org = TenantContext.organizationId();
-        Map<String, Object> doc = SqlRows.one(jdbc.sql("SELECT d.*, d.\"documentType\"::text AS doc_type, p.name AS partner_name"
-                + " FROM \"Document\" d LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = :org"
-                + (id != null ? " AND d.id = :id" : "") + " LIMIT 1").param("org", org).params(id != null ? Map.of("id", id) : Map.of()));
+        Map<String, Object> doc = SqlRows.one(jdbc.sql("SELECT d.*, d.\"documentType\"::text AS doc_type, p.name AS partner_name,"
+                + " p.\"taxNumber\" AS partner_tin, p.phone AS partner_phone, p.email AS partner_email,"
+                + " COALESCE(c.code, g.\"currencyCode\") AS currency, COALESCE(c.\"decimalPlaces\", gc.\"decimalPlaces\", 2) AS dp"
+                + " FROM \"Document\" d LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\" JOIN \"Organization\" g ON g.id ="
+                + " d.\"organizationId\" LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") LEFT JOIN \"Currency\" gc ON gc.code ="
+                + " g.\"currencyCode\" WHERE d.\"organizationId\" = :org" + (id != null ? " AND d.id = :id" : "") + " LIMIT 1")
+                .param("org", org).params(id != null ? Map.of("id", id) : Map.of()));
         if (doc == null) {
             return null;
         }
-        Map<String, Object> organization = SqlRows.one(jdbc.sql("SELECT name, settings->>'address' AS address FROM \"Organization\""
-                + " WHERE id = ?").param(org));
-        List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT description, quantity, \"unitPrice\", total"
-                + " FROM \"DocumentLine\" WHERE \"documentId\" = ?").param(doc.get("id")));
+        // SF-15: seller name, address, phone, e-mail and TIN as on the other sales documents (company settings first,
+        // then the receipt header).
+        Map<String, Object> organization = SqlRows.one(jdbc.sql("SELECT COALESCE(NULLIF(\"receiptHeader\"->>'businessName',"
+                + " ''), name) AS name, COALESCE(NULLIF(settings->>'address', ''), \"receiptHeader\"->>'addressLine1') AS a1,"
+                + " \"receiptHeader\"->>'addressLine2' AS a2, COALESCE(NULLIF(settings->>'phone', ''),"
+                + " \"receiptHeader\"->>'phone') AS phone, settings->>'email' AS email, COALESCE(NULLIF(settings->>'taxNumber',"
+                + " ''), NULLIF(settings->>'tin', ''), \"receiptHeader\"->>'taxId') AS tin FROM \"Organization\" WHERE id = ?")
+                .param(org));
+        List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT l.description, l.quantity, l.\"unitPrice\","
+                + " l.\"discountPercent\", l.subtotal, l.\"taxAmount\", l.total, (SELECT coalesce(u.symbol, u.code, u.name) FROM"
+                + " \"UnitOfMeasure\" u WHERE u.id = l.\"uomId\") AS unit FROM \"DocumentLine\" l WHERE l.\"documentId\" = ?"
+                + " ORDER BY l.\"lineNumber\", l.id").param(doc.get("id")));
+        List<Map<String, Object>> taxes = SqlRows.list(jdbc.sql("SELECT t.name, x.rate, sum(x.base) AS base, sum(x.amount) AS"
+                + " amount FROM \"DocumentLineTax\" x JOIN \"Tax\" t ON t.id = x.\"taxId\" WHERE x.\"documentId\" = ? GROUP BY"
+                + " t.name, x.rate ORDER BY t.name").param(doc.get("id")));
+        int dp = ((Number) doc.get("dp")).intValue();
+        String cur = String.valueOf(doc.get("currency"));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Document pdf = new Document(PageSize.A4, 50, 50, 50, 50);
+        Document pdf = new Document(PageSize.A4, 40, 40, 40, 40);
         PdfWriter.getInstance(pdf, out);
         pdf.open();
-        Font gray10 = FontFactory.getFont(FontFactory.HELVETICA, 10, java.awt.Color.GRAY);
+        Font gray9 = FontFactory.getFont(FontFactory.HELVETICA, 9, java.awt.Color.GRAY);
+        Font f9 = FontFactory.getFont(FontFactory.HELVETICA, 9);
+        Font b9 = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9);
         Font f10 = FontFactory.getFont(FontFactory.HELVETICA, 10);
-        Font f11u = FontFactory.getFont(FontFactory.HELVETICA, 11, Font.UNDERLINE);
-        Font f12 = FontFactory.getFont(FontFactory.HELVETICA, 12);
-        Font f14 = FontFactory.getFont(FontFactory.HELVETICA, 14);
+        Font b10 = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 10);
+        Font b12 = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 12);
 
-        pdf.add(new Paragraph(organization != null && organization.get("name") != null ? (String) organization.get("name") : "ERP",
-                FontFactory.getFont(FontFactory.HELVETICA, 20)));
-        pdf.add(new Paragraph(organization != null && organization.get("address") != null ? (String) organization.get("address") : "",
-                gray10));
-        pdf.add(new Paragraph(" "));
         String type = (String) doc.get("doc_type");
-        pdf.add(aligned("sales_invoice".equals(type) ? "INVOICE" : type.toUpperCase(), FontFactory.getFont(FontFactory.HELVETICA, 18),
-                Element.ALIGN_RIGHT));
-        pdf.add(aligned("# " + doc.get("documentNumber"), gray10, Element.ALIGN_RIGHT));
-        pdf.add(new Paragraph(" "));
-        pdf.add(new Paragraph("Issue date: " + day((Instant) doc.get("issueDate")), f10));
+        boolean taxed = SqlRows.dec(doc, "taxAmount").signum() != 0;
+        String title = "sales_invoice".equals(type) ? (taxed ? "TAX INVOICE" : "INVOICE")
+                : "credit_note".equals(type) ? "CREDIT NOTE" : type.toUpperCase();
+        PdfPTable head = new PdfPTable(new float[] {3, 2});
+        head.setWidthPercentage(100);
+        PdfPCell seller = cell(null);
+        seller.addElement(new Paragraph(organization == null ? "ERP" : String.valueOf(organization.get("name")),
+                FontFactory.getFont(FontFactory.HELVETICA_BOLD, 16)));
+        if (organization != null) {
+            for (String[] k : new String[][] {{"a1", ""}, {"a2", ""}, {"phone", "Tel: "}, {"email", ""}, {"tin", "TIN: "}}) {
+                Object v = organization.get(k[0]);
+                if (v != null && !v.toString().isBlank()) {
+                    seller.addElement(new Paragraph(k[1] + v, gray9));
+                }
+            }
+        }
+        head.addCell(seller);
+        PdfPCell meta = cell(null);
+        meta.addElement(aligned(title, FontFactory.getFont(FontFactory.HELVETICA_BOLD, 16), Element.ALIGN_RIGHT));
+        meta.addElement(aligned("No. " + doc.get("documentNumber"), b10, Element.ALIGN_RIGHT));
+        meta.addElement(aligned("Date: " + docDay((Instant) doc.get("issueDate")), f10, Element.ALIGN_RIGHT));
         if (doc.get("dueDate") != null) {
-            pdf.add(new Paragraph("Due date: " + day((Instant) doc.get("dueDate")), f10));
+            meta.addElement(aligned("Due: " + docDay((Instant) doc.get("dueDate")), f10, Element.ALIGN_RIGHT));
         }
+        meta.addElement(aligned("Currency: " + cur, f10, Element.ALIGN_RIGHT));
         if (doc.get("reference") != null && !((String) doc.get("reference")).isEmpty()) {
-            pdf.add(new Paragraph("Reference: " + doc.get("reference"), f10));
+            meta.addElement(aligned("Reference: " + doc.get("reference"), f10, Element.ALIGN_RIGHT));
         }
+        head.addCell(meta);
+        pdf.add(head);
         pdf.add(new Paragraph(" "));
-        pdf.add(new Paragraph("Bill to:", f11u));
+        pdf.add(new Paragraph("Bill to", b10));
         pdf.add(new Paragraph(doc.get("partner_name") != null ? (String) doc.get("partner_name") : "", f10));
-        pdf.add(new Paragraph(" "));
-        pdf.add(new Paragraph("Items:", f11u));
-        for (Map<String, Object> ln : lines) {
-            pdf.add(new Paragraph(ln.get("description") + "    qty " + PostingService.plain(SqlRows.dec(ln, "quantity")) + " × "
-                    + toFixed2(SqlRows.dec(ln, "unitPrice").doubleValue()) + "  =  " + toFixed2(SqlRows.dec(ln, "total").doubleValue()), f10));
+        for (String[] k : new String[][] {{"deliveryAddress", ""}, {"partner_phone", "Tel: "}, {"partner_email", ""},
+                {"partner_tin", "TIN: "}}) {
+            Object v = doc.get(k[0]);
+            if (v != null && !v.toString().isBlank()) {
+                pdf.add(new Paragraph(k[1] + v, f9));
+            }
         }
         pdf.add(new Paragraph(" "));
-        pdf.add(aligned("Subtotal: " + toFixed2(SqlRows.dec(doc, "subtotal").doubleValue()), f12, Element.ALIGN_RIGHT));
-        pdf.add(aligned("Tax: " + toFixed2(SqlRows.dec(doc, "taxAmount").doubleValue()), f12, Element.ALIGN_RIGHT));
-        pdf.add(aligned("Total: " + toFixed2(SqlRows.dec(doc, "totalAmount").doubleValue()), f14, Element.ALIGN_RIGHT));
-        pdf.add(aligned("Amount due: " + toFixed2(SqlRows.dec(doc, "amountResidual").doubleValue()), f14, Element.ALIGN_RIGHT));
+
+        // Unit price and discount are tax-exclusive unless the line says otherwise; net, VAT and total per line, so the
+        // line maths reads left to right (net = qty × price × (1 − discount)).
+        PdfPTable t = new PdfPTable(new float[] {5, 1.3f, 1, 2, 1.1f, 2, 1.7f,
+                2});
+        t.setWidthPercentage(100);
+        t.setHeaderRows(1);
+        for (String h : List.of("Description", "Qty", "Unit", "Unit price", "Disc %", "Net", "Tax", "Total")) {
+            PdfPCell c = cell(new Phrase(h, b9));
+            c.setBorder(Rectangle.BOTTOM);
+            c.setHorizontalAlignment("Description".equals(h) || "Unit".equals(h) ? Element.ALIGN_LEFT : Element.ALIGN_RIGHT);
+            t.addCell(c);
+        }
+        for (Map<String, Object> ln : lines) {
+            t.addCell(cell(new Phrase(String.valueOf(ln.get("description")), f9)));
+            t.addCell(right(PostingService.plain(SqlRows.dec(ln, "quantity")), f9));
+            t.addCell(cell(new Phrase(ln.get("unit") == null ? "" : String.valueOf(ln.get("unit")), f9)));
+            t.addCell(right(money(SqlRows.dec(ln, "unitPrice"), Math.max(dp, 0), true), f9));
+            t.addCell(right(SqlRows.dec(ln, "discountPercent").signum() == 0 ? ""
+                    : PostingService.plain(SqlRows.dec(ln, "discountPercent")), f9));
+            t.addCell(right(money(SqlRows.dec(ln, "subtotal"), dp, false), f9));
+            t.addCell(right(money(SqlRows.dec(ln, "taxAmount"), dp, false), f9));
+            t.addCell(right(money(SqlRows.dec(ln, "total"), dp, false), f9));
+        }
+        pdf.add(t);
+        pdf.add(new Paragraph(" "));
+        PdfPTable sums = new PdfPTable(new float[] {4, 2});
+        sums.setWidthPercentage(50);
+        sums.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        sums.addCell(cell(new Phrase("Total excluding tax (" + cur + ")", f10)));
+        sums.addCell(right(money(SqlRows.dec(doc, "subtotal"), dp, false), f10));
+        for (Map<String, Object> x : taxes) {
+            sums.addCell(cell(new Phrase(x.get("name") + " " + PostingService.plain(SqlRows.dec(x, "rate"))
+                    + "% on " + money(SqlRows.dec(x, "base"), dp, false), f10)));
+            sums.addCell(right(money(SqlRows.dec(x, "amount"), dp, false), f10));
+        }
+        if (taxes.isEmpty() && taxed) {
+            sums.addCell(cell(new Phrase("Tax", f10)));
+            sums.addCell(right(money(SqlRows.dec(doc, "taxAmount"), dp, false), f10));
+        }
+        sums.addCell(cell(new Phrase("Total (" + cur + ")", b12)));
+        sums.addCell(right(money(SqlRows.dec(doc, "totalAmount"), dp, false), b12));
+        sums.addCell(cell(new Phrase("Amount due", b10)));
+        sums.addCell(right(money(SqlRows.dec(doc, "amountResidual"), dp, false), b10));
+        pdf.add(sums);
         if (doc.get("notes") != null && !((String) doc.get("notes")).isEmpty()) {
             pdf.add(new Paragraph(" "));
-            pdf.add(new Paragraph("Notes: " + doc.get("notes"), gray10));
+            pdf.add(new Paragraph("Notes: " + doc.get("notes"), gray9));
         }
         pdf.close();
         return new Export(doc.get("documentNumber") + ".pdf", out.toByteArray());
+    }
+
+    /**
+     * SF-15: the calendar day of a document date. Issue dates are stored at midnight UTC, due dates at midnight in the
+     * organization's zone (21:00 UTC the day before in Kampala, printed a day early before this fix).
+     */
+    static String docDay(Instant i) {
+        return docDay(i, com.inventoryerp.kernel.common.BusinessZone.get());
+    }
+
+    static String docDay(Instant i, java.time.ZoneId zone) {
+        if (i.atZone(java.time.ZoneOffset.UTC).toLocalTime().equals(java.time.LocalTime.MIDNIGHT)) {
+            return i.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
+        }
+        return i.atZone(zone).toLocalDate().toString();
+    }
+
+    /** An amount with thousands separators in the currency's decimals ({@code atLeast}: never fewer than needed). */
+    static String money(BigDecimal v, int dp, boolean atLeast) {
+        BigDecimal x = v == null ? BigDecimal.ZERO : v;
+        int scale = atLeast ? Math.max(dp, Math.min(6, x.stripTrailingZeros().scale())) : dp;
+        java.text.DecimalFormat f = new java.text.DecimalFormat(scale <= 0 ? "#,##0" : "#,##0." + "0".repeat(scale),
+                java.text.DecimalFormatSymbols.getInstance(java.util.Locale.ROOT));
+        return f.format(x.setScale(Math.max(scale, 0), RoundingMode.HALF_UP));
+    }
+
+    private static PdfPCell cell(Phrase p) {
+        PdfPCell c = p == null ? new PdfPCell() : new PdfPCell(p);
+        c.setBorder(Rectangle.NO_BORDER);
+        c.setPadding(3);
+        return c;
+    }
+
+    private static PdfPCell right(String text, Font font) {
+        PdfPCell c = cell(new Phrase(text, font));
+        c.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        return c;
     }
 
     private static Paragraph aligned(String text, Font font, int alignment) {

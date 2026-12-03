@@ -41,6 +41,14 @@ public class SalesCreditFlowController {
         return svc.create(SalesController.body(b));
     }
 
+    /** SF-22: post a sales credit kept as a draft for approval. */
+    @PostMapping("/credit-notes/{id}/post")
+    @Idempotent(required = true)
+    @RequirePermissions(Permissions.SALES__CREDIT_NOTE_WRITE)
+    public Map<String, Object> post(@PathVariable String id) {
+        return svc.postDraft(id);
+    }
+
     @PostMapping("/credit-notes/{id}/allocate")
     @Idempotent(required = true)
     @RequirePermissions(Permissions.SALES__CREDIT_NOTE_WRITE)

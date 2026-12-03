@@ -79,6 +79,10 @@ public class DmsResourceRegistry {
                 new TableResource(jdbc, "sales_order", "Sales order", Permissions.SALES__ORDER_READ,
                         Permissions.SALES__ORDER_WRITE, "sales", "SELECT number FROM \"SalesOrder\" WHERE id = ? AND"
                         + " \"organizationId\" = ? AND \"deletedAt\" IS NULL", "/sales/orders/"),
+                // SF-27: the return screen's attachments (photos of the damage, the customer's claim) were refused.
+                new TableResource(jdbc, "sales_return", "Sales return", Permissions.SALES__RETURN_READ,
+                        Permissions.SALES__RETURN_WRITE, "sales", "SELECT number FROM \"SalesReturn\" WHERE id = ? AND"
+                        + " \"organizationId\" = ?", "/sales/returns/"),
                 new TableResource(jdbc, "sales_delivery", "Sales delivery", Permissions.SALES__DELIVERY_READ,
                         Permissions.SALES__DELIVERY_WRITE, "sales", "SELECT code FROM \"FleetLoad\" WHERE id = ? AND"
                         + " \"organizationId\" = ?", "/sales/deliveries/"),

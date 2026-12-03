@@ -1,0 +1,75 @@
+package com.inventoryerp.core.application;
+
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/**
+ * SF-13 (sales flow audit 2026-12-01): editable sales role templates every organization starts with, so the
+ * order-to-cash steps can be split between people (separation of duties). V791 created the same templates for the
+ * organizations that existed then; keep the two in step when a template changes.
+ */
+public final class RoleTemplates {
+
+    /** One template role. */
+    public record Template(String name, String description, List<String> permissions) {}
+
+    public static final List<Template> SALES = List.of(
+            new Template("Salesperson",
+                    "Sales template: quotations and orders for own customers, submit for approval, request changes",
+                    List.of("sales:order:read", "sales:order:write", "sales:order:confirm", "sales:order:amend",
+                    "sales:quotation:read", "sales:quotation:write", "sales:quotation:send",
+                    "sales:quotation:convert", "sales:customer:read", "sales:pricing:read", "sales:delivery:read",
+                    "sales:return:read", "sales:return:write", "sales:complaint:read", "sales:complaint:write",
+                    "sales:report:read", "sales:collections:read", "partner:read", "partner:create", "product:read",
+                    "inventory:read", "invoice:read", "payment:read", "crm:activity:read", "crm:activity:write")),
+            new Template("Sales Manager",
+                    "Sales template: approves orders, changes, quotations and returns; closes short and cancels",
+                    List.of("sales:order:read", "sales:order:read_all", "sales:order:write", "sales:order:confirm",
+                    "sales:order:approve", "sales:order:amend", "sales:order:amend_approve", "sales:order:cancel",
+                    "sales:order:close_short", "sales:order:hold_release", "sales:quotation:read",
+                    "sales:quotation:write", "sales:quotation:approve", "sales:quotation:send",
+                    "sales:quotation:convert", "sales:customer:read", "sales:customer:manage", "sales:pricing:read",
+                    "sales:pricing:manage", "sales:agreement:read", "sales:agreement:manage", "sales:delivery:read",
+                    "sales:delivery:approve", "sales:return:read", "sales:return:write", "sales:return:approve",
+                    "sales:complaint:read", "sales:complaint:write", "sales:report:read", "sales:cost:read",
+                    "sales:commission:read", "sales:target:manage", "sales:collections:read", "partner:read",
+                    "partner:create", "partner:update", "product:read", "inventory:read", "invoice:read",
+                    "payment:read", "credit_note:read", "crm:activity:read", "crm:activity:write")),
+            new Template("Dispatcher",
+                    "Sales template: plans and dispatches deliveries, records proof of delivery, issues gate passes",
+                    List.of("sales:order:read", "sales:order:read_all", "sales:delivery:read", "sales:delivery:write",
+                    "sales:delivery:dispatch", "sales:delivery:confirm", "sales:delivery:cancel",
+                    "sales:return:read", "fleet_dispatch:read", "fleet_dispatch:create", "fleet_dispatch:plan",
+                    "fleet_dispatch:update", "fleet_trip:read", "fleet_trip:create", "fleet_trip:update",
+                    "fleet_trip:dispatch", "fleet_trip:deliver", "fleet_vehicle:read", "fleet_driver:read",
+                    "gate_pass:read", "gate_pass:issue", "product:read", "inventory:read", "partner:read")),
+            new Template("AR Clerk",
+                    "Sales template: invoices orders, records receipts and deposits, follows up collections",
+                    List.of("sales:order:read", "sales:order:read_all", "sales:invoice:create", "sales:deposit:record",
+                    "sales:collections:read", "sales:collections:manage", "sales:customer:read", "sales:report:read",
+                    "sales:return:read", "invoice:read", "invoice:create", "invoice:update", "invoice:post",
+                    "invoice:send", "payment:read", "payment:create", "payment:allocate", "credit_note:read",
+                    "partner:read", "product:read", "report:ar")),
+            new Template("Credit Controller",
+                    "Sales template: credit limits and holds, credit notes, refunds, write-offs and voids",
+                    List.of("sales:order:read", "sales:order:read_all", "sales:order:hold_release", "sales:customer:read",
+                    "sales:credit_note:write", "sales:deposit:refund", "sales:deposit:classify",
+                    "sales:write_off:post", "sales:return:read", "sales:return:write_off", "sales:collections:read",
+                    "sales:collections:manage", "sales:report:read", "credit:read", "credit:manage",
+                    "credit:override", "credit_control:read", "credit_control:manage", "credit_control:override",
+                    "credit_note:read", "credit_note:create", "credit_note:post", "credit_note:reverse",
+                    "invoice:read", "payment:read", "payment:void", "partner:read", "report:ar")));
+
+    private RoleTemplates() {}
+
+    /** Create the templates the organization does not have yet (by name). */
+    public static void seed(JdbcClient jdbc, String orgId) {
+        for (Template t : SALES) {
+            jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, description, \"isSystem\", permissions,"
+                    + " \"updatedAt\") VALUES (?, ?, ?, ?, false, ?, now()) ON CONFLICT (\"organizationId\", name) DO NOTHING")
+                    .params(UUID.randomUUID().toString(), orgId, t.name(), t.description(),
+                            t.permissions().toArray(String[]::new)).update();
+        }
+    }
+}

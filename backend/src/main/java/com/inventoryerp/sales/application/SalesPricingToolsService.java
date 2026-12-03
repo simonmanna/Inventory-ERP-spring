@@ -94,7 +94,7 @@ public class SalesPricingToolsService {
             }
             row = db.patch("SalesPromotion", id, d, true);
         }
-        audit.record(AuditInput.of("SalesPromotion", str(row.get("id")), id == null ? "create" : "update", null, Obj.of("name", name,
+        audit.recordWithCommand(AuditInput.of("SalesPromotion", str(row.get("id")), id == null ? "create" : "update", null, Obj.of("name", name,
                 "kind", kind, "value", value)));
         return row;
     }
@@ -104,7 +104,7 @@ public class SalesPricingToolsService {
         if (db.update("DELETE FROM \"SalesPromotion\" WHERE id = ? AND \"organizationId\" = ?", id, org()) == 0) {
             throw ApiException.notFound("Promotion not found");
         }
-        audit.record(AuditInput.of("SalesPromotion", id, "delete"));
+        audit.recordWithCommand(AuditInput.of("SalesPromotion", id, "delete"));
         return Obj.of("ok", true);
     }
 
@@ -135,7 +135,7 @@ public class SalesPricingToolsService {
                 + " \"productCategoryId\" IS NOT DISTINCT FROM ?", org(), product, category);
         Map<String, Object> row = db.insert("SalesPriceLimit", Obj.of("productId", product, "productCategoryId", category, "minPrice",
                 min, "maxPrice", max));
-        audit.record(AuditInput.of("SalesPriceLimit", str(row.get("id")), "update", null, Obj.of("min", min, "max", max)));
+        audit.recordWithCommand(AuditInput.of("SalesPriceLimit", str(row.get("id")), "update", null, Obj.of("min", min, "max", max)));
         return row;
     }
 

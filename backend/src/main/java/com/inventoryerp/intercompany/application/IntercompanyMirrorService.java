@@ -196,7 +196,7 @@ public class IntercompanyMirrorService {
     private Source source(String org, String documentId) {
         Map<String, Object> d = SqlRows.one(jdbc.sql("SELECT d.id, d.\"documentNumber\", d.\"partnerId\","
                 + " d.\"currencyId\", c.code AS \"currencyCode\", d.\"issueDate\", d.\"dueDate\", d.\"totalAmount\","
-                + " d.status::text AS status FROM \"Document\" d LEFT JOIN \"Currency\" c ON c.id = d.\"currencyId\""
+                + " d.status::text AS status FROM \"Document\" d LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\")"
                 + " WHERE d.id = ? AND d.\"organizationId\" = ? AND d.\"documentType\"::text = 'sales_invoice'")
                 .params(documentId, org));
         if (d == null) {

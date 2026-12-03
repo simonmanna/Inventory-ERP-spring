@@ -133,7 +133,7 @@ public class SalesCommissionService {
             db.update("UPDATE \"SalesCommissionRule\" SET splits = ?::jsonb WHERE id = ?"
                     + " AND \"organizationId\" = ?", splits, row.get("id"), org());
         }
-        audit.record(AuditInput.of("SalesCommissionRule", str(row.get("id")), id == null ? "create" : "update", null,
+        audit.recordWithCommand(AuditInput.of("SalesCommissionRule", str(row.get("id")), id == null ? "create" : "update", null,
                 Obj.of("fields", d.keySet())));
         return row;
     }
@@ -489,7 +489,7 @@ public class SalesCommissionService {
         }
         db.patch("CommissionStatement", id, Obj.of("status", "approved", "approvedById", user(), "approvedAt",
                 Instant.now(), "payrollInputId", inputId), false);
-        audit.record(AuditInput.of("CommissionStatement", id, "approve", null, Obj.of("total", total, "payrollInputId",
+        audit.recordWithCommand(AuditInput.of("CommissionStatement", id, "approve", null, Obj.of("total", total, "payrollInputId",
                 inputId)));
         return statement(id);
     }
@@ -512,7 +512,7 @@ public class SalesCommissionService {
         db.insert("CommissionAdjustment", Obj.of("statementId", id, "amount", amount, "reason", reason, "createdById", user()));
         db.update("UPDATE \"CommissionStatement\" SET total = total + ?, \"adjustmentTotal\" = \"adjustmentTotal\" + ? WHERE id = ?"
                 + " AND \"organizationId\" = ?", amount, amount, id, org());
-        audit.record(AuditInput.of("CommissionStatement", id, "update", null, Obj.of("adjustment", amount, "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("CommissionStatement", id, "update", null, Obj.of("adjustment", amount, "reason", reason)));
         return statement(id);
     }
 
@@ -561,7 +561,7 @@ public class SalesCommissionService {
         db.update("UPDATE \"CommissionStatement\" SET status = 'paid', \"paidAt\" = now(), \"paidById\" = ?, \"paymentReference\" = ? WHERE id = ?"
                 + " AND \"organizationId\" = ?", user(),
                 str(in.get("reference")), id, org());
-        audit.record(AuditInput.of("CommissionStatement", id, "update", null, Obj.of("status", "paid")));
+        audit.recordWithCommand(AuditInput.of("CommissionStatement", id, "update", null, Obj.of("status", "paid")));
         return statement(id);
     }
 
@@ -590,7 +590,7 @@ public class SalesCommissionService {
             throw ApiException.badRequest("Only draft statements can be cancelled");
         }
         db.patch("CommissionStatement", id, Obj.of("status", "cancelled"), false);
-        audit.record(AuditInput.of("CommissionStatement", id, "update", null, Obj.of("status", "cancelled")));
+        audit.recordWithCommand(AuditInput.of("CommissionStatement", id, "update", null, Obj.of("status", "cancelled")));
         return statement(id);
     }
 
@@ -648,7 +648,7 @@ public class SalesCommissionService {
             d.put("quantity", SalesDb.decOrNull(in.get("quantity")));
         }
         Map<String, Object> row = id == null ? db.insert("SalesTarget", d) : db.patch("SalesTarget", id, d, false);
-        audit.record(AuditInput.of("SalesTarget", str(row.get("id")), id == null ? "create" : "update", null,
+        audit.recordWithCommand(AuditInput.of("SalesTarget", str(row.get("id")), id == null ? "create" : "update", null,
                 Obj.of("fields", d.keySet())));
         return row;
     }
@@ -657,7 +657,7 @@ public class SalesCommissionService {
     public Map<String, Object> deleteTarget(String id) {
         db.require("SalesTarget", id, "Sales target not found");
         db.update("DELETE FROM \"SalesTarget\" WHERE id = ? AND \"organizationId\" = ?", id, org());
-        audit.record(AuditInput.of("SalesTarget", id, "delete"));
+        audit.recordWithCommand(AuditInput.of("SalesTarget", id, "delete"));
         return Obj.of("ok", true);
     }
 

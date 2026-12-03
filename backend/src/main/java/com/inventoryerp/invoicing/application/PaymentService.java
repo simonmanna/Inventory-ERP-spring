@@ -255,9 +255,24 @@ public class PaymentService {
 
     // ------------------------------------------------------------------ record
 
+    /**
+     * SF-31: money is received on or before today (organization zone); a receipt dated a year ahead was accepted and
+     * numbered in that year.
+     */
+    public static void notInFuture(String date, String what) {
+        if (date == null || date.length() < 10) {
+            return;
+        }
+        java.time.LocalDate day = java.time.LocalDate.parse(date.substring(0, 10));
+        if (day.isAfter(java.time.LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()))) {
+            throw ApiException.badRequest(what + " cannot be dated in the future (" + day + ")");
+        }
+    }
+
     /** Customer receipt: Dr Cash/Bank / Cr AR. */
     @Transactional
     public Map<String, Object> createReceipt(PaymentInput dto, boolean nested, boolean allowSessionOwnerMismatch) {
+        notInFuture(dto.paymentDate(), "A receipt");
         return record(dto, "inbound", null, allowSessionOwnerMismatch, nested);
     }
 
@@ -1011,7 +1026,7 @@ public class PaymentService {
         p.put("paymentId", paymentId);
         p.put("documentId", documentId);
         p.put("amount", JsNumbers.dec(amount));
-        events.publishOnCommit("payment.allocated", p);
+        events.publishFact("payment.allocated", p); // SF-18
     }
 
     static String residualStatus(BigDecimal total, BigDecimal residual) {
@@ -1089,11 +1104,25 @@ public class PaymentService {
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("payment", id,
                 number, (String) payment.get("partnerId"), reason.trim(), "Payment", List.of("payment"), List.of(),
                 voidedAllocations(id)));
+        // SF-28: the void of a credit-note refund gives the refunded credit back to the note (the reversal entry has put
+        // it back on the receivable).
+        Map<String, Object> refund = jdbc.sql("SELECT \"creditNoteId\", amount FROM \"CreditNoteRefund\" WHERE \"paymentId\" = ?"
+                + " AND \"organizationId\" = ?").params(id, org()).query().listOfRows().stream().findFirst().orElse(null);
+        String refundedNote = refund == null ? null : (String) refund.get("creditNoteId");
+        if (refundedNote != null) {
+            jdbc.sql("UPDATE \"Document\" SET \"amountResidual\" = \"amountResidual\" + ?, \"updatedAt\" = " + NOW
+                    + " WHERE id = ? AND \"organizationId\" = ? AND \"documentType\"::text = 'credit_note'")
+                    .params(Money.dec(refund.get("amount")), refundedNote, org()).update();
+        }
         Map<String, Object> voided = new HashMap<>();
         voided.put("organizationId", org());
         voided.put("paymentId", id);
         voided.put("amount", JsNumbers.dec(Money.dec(payment.get("amount"))));
-        events.publishOnCommit("payment.voided", voided);
+        // SF-06: the documents the void gave money back to, so their sales are refreshed (the allocations are gone).
+        voided.put("documentIds", java.util.stream.Stream.concat(voidedAllocations(id).stream().map(a -> a.get(
+                "documentId") != null ? a.get("documentId") : a.get("invoiceId")), java.util.stream.Stream.ofNullable(
+                        refundedNote)).filter(java.util.Objects::nonNull).distinct().toList());
+        events.publishFact("payment.voided", voided); // SF-18
         return SqlRows.one(Payment.class, jdbc.sql("SELECT * FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?").params(id, org()));
     }
 

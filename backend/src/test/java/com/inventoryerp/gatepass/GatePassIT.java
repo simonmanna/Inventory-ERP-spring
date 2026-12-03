@@ -171,6 +171,26 @@ class GatePassIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("SF-07: a pass for 10 tracked units cannot go out after only 2 were issued")
+    void gateOutCappedAtIssued() {
+        String sale = order(goods, 10);
+        JsonNode p = ok(201, "POST", "/gate-passes", issueBody("sales_order", sale));
+        String id = p.get("id").asString();
+        // as after a first delivery of 2 dispatched (goods issued for the order, 2 of the line)
+        jdbc.sql("UPDATE \"SalesOrder\" SET \"deliveryStatus\" = 'full' WHERE id = ?").param(sale).update();
+        jdbc.sql("UPDATE \"SalesOrderLine\" SET \"qtyDispatched\" = 2 WHERE \"orderId\" = ?").param(sale).update();
+        JsonNode view = ok(200, "GET", "/gate-passes/" + id, null);
+        assertThat(view.get("problems").valueStream().map(JsonNode::asString)).contains("exceeds_issued");
+        Res out = as("POST", "/gate-passes/" + id + "/gate-out", Map.of());
+        assertThat(out.status()).isEqualTo(400);
+        assertThat(out.body().get("message").asString()).startsWith("This pass carries more than the deliveries");
+
+        jdbc.sql("UPDATE \"SalesOrderLine\" SET \"qtyDispatched\" = 10 WHERE \"orderId\" = ?").param(sale).update();
+        assertThat(ok(200, "POST", "/gate-passes/" + id + "/gate-out", Map.of()).get("state").asString())
+                .isEqualTo("used");
+    }
+
+    @Test
     @DisplayName("gate: verify by QR text, wrong code / plate refused, gate-out marks the handover dispatched, once only")
     void gateOutOrder() {
         String sale = order(loose, 3);

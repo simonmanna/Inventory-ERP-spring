@@ -94,7 +94,7 @@ public class OpenItems {
                 + " " + currencyOf("d") + " AS currency, " + carryingRate("d") + " AS rate,"
                 + " d.\"branchId\" FROM \"Document\" d JOIN \"Organization\" org ON org.id = d.\"organizationId\""
                 + " LEFT JOIN \"Partner\" pt ON pt.id = d.\"partnerId\" LEFT JOIN"
-                + " \"Currency\" c ON c.id = d.\"currencyId\" WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text"
+                + " \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text"
                 + " IN " + types + " AND d.status::text IN ('posted', 'paid') AND d.\"issueDate\" < ?" + partners
                 + branches).params(p))) {
             BigDecimal res = SqlRows.dec(r, "residual");
@@ -121,7 +121,7 @@ public class OpenItems {
                     + " AS residual, " + currencyOf("i") + " AS currency, " + carryingRate("i") + " AS rate,"
                     + " i.\"branchId\""
                     + " FROM \"Invoice\" i JOIN \"Organization\" org ON org.id = i.\"organizationId\" LEFT JOIN \"Partner\" pt ON"
-                    + " pt.id = i.\"partnerId\" LEFT JOIN \"Currency\" c ON c.id = i.\"currencyId\" WHERE"
+                    + " pt.id = i.\"partnerId\" LEFT JOIN \"Currency\" c ON (c.id = i.\"currencyId\" OR c.code = i.\"currencyId\") WHERE"
                     + " i.\"organizationId\" = ? AND i.status::text IN ('posted', 'paid') AND i.\"issueDate\" < ?" + ip
                     + ib).params(q))) {
                 BigDecimal res = SqlRows.dec(r, "residual");

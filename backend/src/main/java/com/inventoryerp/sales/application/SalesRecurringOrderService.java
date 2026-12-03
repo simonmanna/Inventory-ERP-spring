@@ -24,11 +24,14 @@ public class SalesRecurringOrderService {
     private final SalesDb db;
     private final SalesOrderService orders;
     private final SalesAlerts alerts;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
-    public SalesRecurringOrderService(SalesDb db, SalesOrderService orders, SalesAlerts alerts) {
+    public SalesRecurringOrderService(SalesDb db, SalesOrderService orders, SalesAlerts alerts,
+            org.springframework.transaction.PlatformTransactionManager txManager) {
         this.db = db;
         this.orders = orders;
         this.alerts = alerts;
+        this.tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
     }
 
     @Transactional(readOnly = true)
@@ -69,13 +72,40 @@ public class SalesRecurringOrderService {
         };
     }
 
-    /** Job body: draft a copy of every order due. A customer no longer active stops its schedule instead of failing. */
-    @Transactional
+    /**
+     * Job body: draft a copy of every order due. A customer no longer active stops its schedule instead of failing.
+     * SF-35: each schedule runs in its own transaction, so one that fails (a deleted product, a closed price list) no
+     * longer rolls back every other schedule of the organization; it stays due, is retried next run and its owner is
+     * told why.
+     */
     public int runDue(LocalDate today) {
+        List<String> due = tx.execute(st -> db.rows("SELECT id FROM \"SalesRecurringOrder\" WHERE \"organizationId\" = ?"
+                + " AND active AND \"nextRunDate\" <= ? ORDER BY \"nextRunDate\", id", org(), today).stream()
+                .map(r -> str(r.get("id"))).toList());
         int made = 0;
-        for (Map<String, Object> r : db.rows("SELECT * FROM \"SalesRecurringOrder\" WHERE \"organizationId\" = ? AND active AND"
-                + " \"nextRunDate\" <= ? FOR UPDATE SKIP LOCKED", org(), today)) {
-            String id = str(r.get("id"));
+        for (String id : due == null ? List.<String>of() : due) {
+            try {
+                Integer one = tx.execute(st -> runOne(id, today));
+                made += one == null ? 0 : one;
+            } catch (RuntimeException e) {
+                tx.executeWithoutResult(st -> {
+                    Map<String, Object> r = db.row("SELECT \"createdById\", \"sourceOrderId\" FROM \"SalesRecurringOrder\""
+                            + " WHERE id = ? AND \"organizationId\" = ?", id, org());
+                    if (r != null) {
+                        alerts.send(str(r.get("createdById")), "sales_recurring_failed", "A recurring sales order failed",
+                                String.valueOf(e.getMessage()), Obj.of("entityType", "sales_order", "entityId",
+                                        r.get("sourceOrderId")));
+                    }
+                });
+            }
+        }
+        return made;
+    }
+
+    private int runOne(String id, LocalDate today) {
+        int made = 0;
+        for (Map<String, Object> r : db.rows("SELECT * FROM \"SalesRecurringOrder\" WHERE id = ? AND \"organizationId\" = ?"
+                + " AND active AND \"nextRunDate\" <= ? FOR UPDATE SKIP LOCKED", id, org(), today)) {
             LocalDate end = r.get("endDate") instanceof LocalDate d ? d : null;
             if (end != null && end.isBefore(today)) {
                 db.update("UPDATE \"SalesRecurringOrder\" SET active = false, \"updatedAt\" = " + NOW + " WHERE id = ?"

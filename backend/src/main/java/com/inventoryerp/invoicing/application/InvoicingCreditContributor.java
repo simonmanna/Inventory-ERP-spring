@@ -32,21 +32,25 @@ public class InvoicingCreditContributor implements CreditExposureContributor {
     public Contribution contribute(String partnerId, String excludeDocumentId) {
         String org = TenantContext.organizationId();
         Map<String, Object> r = jdbc.sql("""
-                SELECT COALESCE(sum("amountResidual") FILTER (WHERE "documentType"::text IN ('sales_invoice', 'debit_note')
-                           AND status::text IN ('posted', 'paid')), 0) AS receivables,
-                       COALESCE(sum("amountResidual") FILTER (WHERE "documentType"::text IN ('sales_invoice', 'debit_note')
-                           AND status::text IN ('posted', 'paid') AND "dueDate" < now()), 0) AS overdue,
+                SELECT COALESCE(sum("amountResidual" * r.fx) FILTER (WHERE "documentType"::text IN ('sales_invoice',
+                           'debit_note') AND status::text IN ('posted', 'paid')), 0) AS receivables,
+                       COALESCE(sum("amountResidual" * r.fx) FILTER (WHERE "documentType"::text IN ('sales_invoice',
+                           'debit_note') AND status::text IN ('posted', 'paid') AND "dueDate" < now()), 0) AS overdue,
                        COALESCE(max(EXTRACT(DAY FROM now() - "dueDate")) FILTER (WHERE "documentType"::text IN
                            ('sales_invoice', 'debit_note') AND status::text IN ('posted', 'paid') AND "amountResidual" > 0
                            AND "dueDate" < now()), 0) AS days,
-                       COALESCE(sum("totalAmount") FILTER (WHERE "documentType"::text = 'sales_invoice'
+                       COALESCE(sum("totalAmount" * r.fx) FILTER (WHERE "documentType"::text = 'sales_invoice'
                            AND status::text IN ('draft', 'submitted', 'approved')
                            AND COALESCE("sourceType", '') <> 'sales_order' AND id <> ?), 0) AS other,
-                       COALESCE(sum("amountResidual") FILTER (WHERE "documentType"::text = 'credit_note'
+                       COALESCE(sum("amountResidual" * r.fx) FILTER (WHERE "documentType"::text = 'credit_note'
                            AND status::text IN ('posted', 'paid')), 0) AS credits
-                  FROM "Document" WHERE "organizationId" = ? AND "partnerId" = ?""")
+                  FROM "Document"
+                  -- SF-14: credit limits are in the company currency; a foreign document counts at its own rate
+                  CROSS JOIN LATERAL (SELECT COALESCE(NULLIF("exchangeRate", 0), 1) AS fx) r
+                 WHERE "organizationId" = ? AND "partnerId" = ?""")
                 .params(excludeDocumentId == null ? "" : excludeDocumentId, org, partnerId).query().singleRow();
-        BigDecimal onAccount = jdbc.sql("SELECT COALESCE(sum(\"unallocatedAmount\"), 0) FROM \"Payment\" WHERE"
+        BigDecimal onAccount = jdbc.sql("SELECT COALESCE(sum(\"unallocatedAmount\" * COALESCE(NULLIF(\"exchangeRate\", 0), 1)),"
+                + " 0) FROM \"Payment\" WHERE"
                 + " \"organizationId\" = ? AND \"partnerId\" = ? AND direction::text = 'inbound' AND status::text ="
                 + " 'posted'").params(org, partnerId).query(BigDecimal.class).single();
         // functional value at each deposit's own rate (ADR-S080; functional deposits have rate 1)

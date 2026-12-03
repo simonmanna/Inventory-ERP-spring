@@ -108,7 +108,7 @@ public class SalesOrderChangeService {
                 + " changes, impact, \"baseRevision\", \"requestedById\") VALUES (?, ?, ?, ?, 'pending_approval', ?,"
                 + " ?::jsonb, ?::jsonb, ?, ?)", id, org(), orderId, number, reason, SalesDb.toJson(changes),
                 SalesDb.toJson(impact), ((Number) o.get("revision")).intValue(), user());
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("changeRequest", number, "reason",
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("changeRequest", number, "reason",
                 reason)));
         return get(id);
     }
@@ -134,12 +134,21 @@ public class SalesOrderChangeService {
                 : (Map<String, Object>) JSON.readValue(String.valueOf(cr.get("changes")), Map.class);
         impact(o, changes); // re-validate against the current quantities
         Map<String, Object> before = snapshot(orderId);
+        List<String> reasonsBefore = orders.approvalReasons(o, orders.orderLines(orderId));
         apply(o, changes);
         orders.resyncDeliveries(orderId);
         int revision = ((Number) o.get("revision")).intValue() + 1;
         db.patch("SalesOrder", orderId, Obj.of("revision", revision, "version",
                 ((Number) o.get("version")).intValue() + 1), true);
         orders.retotal(orderId);
+        // SF-04: the amended order is held to the commercial rules (discount limit, margin floor, approval amount). A
+        // reason the confirmed order did not already have needs an order approver, on top of the amendment approver.
+        List<String> newReasons = new ArrayList<>(orders.approvalReasons(orders.lock(orderId),
+                orders.orderLines(orderId)));
+        newReasons.removeAll(reasonsBefore);
+        if (!newReasons.isEmpty() && !TenantContext.has(Permissions.SALES__ORDER_APPROVE)) {
+            throw ApiException.forbidden("This change needs a sales order approver: " + String.join("; ", newReasons));
+        }
         Map<String, Object> after = snapshot(orderId);
         db.update("INSERT INTO \"SalesOrderRevision\" (id, \"organizationId\", \"orderId\", revision, total, snapshot,"
                 + " diff, reason, \"changeRequestId\", \"createdById\") VALUES (?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?)",
@@ -147,8 +156,8 @@ public class SalesOrderChangeService {
                 SalesDb.toJson(diff(before, after)), cr.get("reason"), id, user());
         db.patch("SalesOrderChangeRequest", id, Obj.of("status", "applied", "decidedById", user(), "decidedAt",
                 Instant.now(), "decisionComment", blank(comment) ? null : comment, "appliedRevision", revision), true);
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", before, Obj.of("changeRequest", cr.get("number"),
-                "revision", revision)));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", before, Obj.of("changeRequest", cr.get("number"),
+                "revision", revision, "approvalReasons", newReasons)));
         orders.publish(DomainEvents.SALES_ORDER_AMENDED, orderId, Map.of("revision", revision, "changeRequestId", id));
         atp.followOrder(orderId);
         BigDecimal delta = dec(after.get("total")).subtract(dec(before.get("total")));
@@ -170,7 +179,7 @@ public class SalesOrderChangeService {
         Map<String, Object> cr = lockRequest(id);
         db.patch("SalesOrderChangeRequest", id, Obj.of("status", "rejected", "decidedById", user(), "decidedAt",
                 Instant.now(), "decisionComment", blank(comment) ? "Rejected" : comment), true);
-        audit.record(AuditInput.of("SalesOrder", str(cr.get("orderId")), "reject", null, Obj.of("changeRequest",
+        audit.recordWithCommand(AuditInput.of("SalesOrder", str(cr.get("orderId")), "reject", null, Obj.of("changeRequest",
                 cr.get("number"))));
         return get(id);
     }
@@ -363,7 +372,8 @@ public class SalesOrderChangeService {
                         str(m.get("description")), qty, dec(m.get("unitPrice")), dec(m.get("discountPercent")), null, null,
                         null, "manual", str(m.get("taxId")), null, Boolean.TRUE.equals(m.get("taxInclusive")),
                         str(m.get("uomId"))));
-                var p = builder.prepareLines(in).prepared().getFirst();
+                var p = builder.prepareLines(in, com.inventoryerp.core.application.UomConversionService.UnitRole.SALES,
+                        orders.fiscalTaxMap(str(o.get("id")))).prepared().getFirst();
                 // Review N2: the line keeps its variant (or takes the new product's validated one), its unit and saved
                 // factor; a product change resolves the new product's unit and factor and its cost.
                 BigDecimal factor = saved != null && java.util.Objects.equals(p.uomId(), l.get("uomId")) ? saved

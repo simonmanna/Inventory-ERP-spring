@@ -87,7 +87,9 @@ public class SalesBillingService {
         BigDecimal total = BigDecimal.ZERO;
         for (Map<String, Object> l : toInvoice(o)) {
             total = total.add(dec(l.get("amount")));
-            lines.add(l);
+            Map<String, Object> out = new java.util.LinkedHashMap<>(l);
+            out.remove("_row"); // audit 2026-12-01: the raw order-line row is internal
+            lines.add(out);
         }
         List<Map<String, Object>> legacy = legacyInvoices(orderId, deliveryInvoicing.goodsInvoices(orderId));
         return Obj.of("orderId", orderId, "legacyFleetInvoices", legacy, "blocked", !legacy.isEmpty(), "lines", lines,
@@ -277,7 +279,10 @@ public class SalesBillingService {
             boolean aligned = docLines.size() == items.size() + deductions.size();
             for (int i = 0; i < items.size(); i++) {
                 Map<String, Object> it = items.get(i);
-                link(orderId, str(it.get("lineId")), docId, "regular", dec(it.get("quantity")), dec(it.get("amount")),
+                // SF-01: the link carries what the invoice line charges (tax rounded in the currency), not the order
+                // line's 2-decimal pro rata share, so a partial invoice in a 0-decimal currency matches its own line.
+                link(orderId, str(it.get("lineId")), docId, "regular", dec(it.get("quantity")), aligned
+                        ? dec(docLines.get(i).get("total")) : dec(it.get("amount")),
                         aligned ? str(docLines.get(i).get("id")) : null);
             }
             if (!deductions.isEmpty()) {
@@ -300,7 +305,7 @@ public class SalesBillingService {
         } else {
             throw ApiException.badRequest("mode must be one of: down_payment, regular");
         }
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("invoice", doc.get("documentNumber"),
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("invoice", doc.get("documentNumber"),
                 "mode", mode)));
         return invoices.findOne(str(doc.get("id")));
     }
@@ -334,14 +339,25 @@ public class SalesBillingService {
                 "address"), site.get("city")).filter(x -> x != null).map(Object::toString).toList())
                 : str(o.get("deliveryAddress"));
         // The order's prices are in its currency, so its invoice must be too.
-        Map<String, Object> currency = db.row("SELECT c.id FROM \"Currency\" c JOIN \"Organization\" g ON g.id = ?"
+        // SF-14: the document carries the ISO code, as receipts, FX and revaluation read it (it held the Currency row id,
+        // so a foreign-currency sales invoice could not be paid)
+        Map<String, Object> currency = db.row("SELECT c.code FROM \"Currency\" c JOIN \"Organization\" g ON g.id = ?"
                 + " WHERE c.code = ? AND c.code <> g.\"currencyCode\"", org(), o.get("currencyCode"));
-        String currencyId = currency == null ? null : str(currency.get("id"));
+        String currencyId = currency == null ? null : str(currency.get("code"));
         BigDecimal rate = currencyId == null ? null : dec(o.get("exchangeRate"));
-        Map<String, Object> inv = invoices.createCopied(new InvoiceInput(str(o.get("partnerId")), issue, null,
+        // SF-30: an order without a payment term gave an invoice without a due date, which ageing and dunning never
+        // picked up; such an invoice is due on issue.
+        String due = blank(str(o.get("paymentTermId"))) ? issue : null;
+        Map<String, Object> inv = invoices.createCopied(new InvoiceInput(str(o.get("partnerId")), issue, due,
                 str(o.get("paymentTermId")), null, null, null, str(o.get("ownerId")), null, address,
                 str(o.get("incoterm")), null, str(o.get("number")), currencyId, rate, str(o.get("customerRef")), notes,
                 lines), source);
+        // SF-30: the invoice belongs to the order's branch (it took the invoicing user's branch, or none).
+        if (o.get("branchId") != null) {
+            db.update("UPDATE \"Document\" SET \"branchId\" = ? WHERE id = ? AND \"organizationId\" = ? AND \"branchId\" IS"
+                    + " DISTINCT FROM ?", o.get("branchId"), inv.get("id"), org(), o.get("branchId"));
+            inv.put("branchId", o.get("branchId"));
+        }
         // ADR-S075: an invoice to a customer site carries the site and its project.
         invoices.setSiteReference(str(inv.get("id")), str(o.get("siteId")), site == null ? null
                 : str(site.get("projectId")));
@@ -562,7 +578,7 @@ public class SalesBillingService {
         }
         // qtyCredited follows the links; the deferral releases the credited units
         recomputeInvoiced(orderId);
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("lineId", lineId,
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("lineId", lineId,
                 "creditedUndelivered", JsNumbers.js(credited), "creditNotes", notes, "reason", reason.trim())));
         return orders.closeShort(orderId, lineId, reason);
     }
@@ -666,6 +682,8 @@ public class SalesBillingService {
         if (rows.isEmpty()) {
             return out;
         }
+        // SF-01: links written before the fix carry the 2-decimal share; allow one minor unit of the invoice currency.
+        BigDecimal tolerance = minorUnit(documentId);
         java.util.Set<Object> linkedLines = new java.util.HashSet<>();
         for (Map<String, Object> r : rows) {
             String where = "Sales order " + r.get("orderNumber") + " line \"" + r.get("description") + "\"";
@@ -697,7 +715,7 @@ public class SalesBillingService {
                     || !java.util.Objects.equals(r.get("oInclusive"), r.get("dInclusive"))) {
                 diff.add("tax");
             }
-            if (diff.isEmpty() && dec(r.get("linkAmount")).subtract(dec(r.get("dTotal"))).abs().compareTo(CENT) > 0) {
+            if (diff.isEmpty() && dec(r.get("linkAmount")).subtract(dec(r.get("dTotal"))).abs().compareTo(tolerance) > 0) {
                 diff.add("amount");
             }
             if (!diff.isEmpty()) {
@@ -730,6 +748,16 @@ public class SalesBillingService {
             return List.of("The down-payment invoice no longer matches the down payment recorded on its sales order");
         }
         return List.of();
+    }
+
+    /** One minor unit of the document's currency (the organization's when none), never below one cent. */
+    private BigDecimal minorUnit(String documentId) {
+        Map<String, Object> c = db.row("SELECT COALESCE(cd.\"decimalPlaces\", co.\"decimalPlaces\") AS dp FROM \"Document\" d"
+                + " JOIN \"Organization\" g ON g.id = d.\"organizationId\" LEFT JOIN \"Currency\" cd ON (cd.id = d.\"currencyId\" OR cd.code = d.\"currencyId\")"
+                + " LEFT JOIN \"Currency\" co ON co.code = g.\"currencyCode\" WHERE d.id = ? AND d.\"organizationId\" = ?"
+                + " LIMIT 1", documentId, org());
+        int dp = c == null || c.get("dp") == null ? 2 : ((Number) c.get("dp")).intValue();
+        return BigDecimal.ONE.movePointLeft(Math.max(0, Math.min(dp, 2))).max(CENT);
     }
 
     private static boolean sameOrNull(Object a, Object b) {
@@ -793,7 +821,7 @@ public class SalesBillingService {
                         null))), new SourceRef.CreditFor(str(inv.get("id")), "sales"));
         link(orderId, lineId, str(cn.get("id")), "credit_note", qty, BigDecimal.ZERO, null);
         db.update(SalesCreditFlowService.MARK_KIND, "quantity", str(cn.get("id")), org());
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("lateDisputeCredit",
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("lateDisputeCredit",
                 cn.get("documentNumber"), "discrepancy", x.get("code"), "quantity", qty)));
         return cn;
     }

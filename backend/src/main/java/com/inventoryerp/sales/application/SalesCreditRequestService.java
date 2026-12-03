@@ -82,7 +82,7 @@ public class SalesCreditRequestService {
         Map<String, Object> e = credit.exposure(partner, str(o.get("branchId")), str(o.get("id")));
         Map<String, Object> row = db.insert("SalesCreditRequest", Obj.of("orderId", o.get("id"), "partnerId", partner, "amount", o.get("total"),
                 "exposureAtRequest", e.get("exposure"), "limitAtRequest", e.get("effectiveLimit"), "reason", reason, "requestedById", user()));
-        audit.record(AuditInput.of("SalesCreditRequest", str(row.get("id")), "create", null, Obj.of("order", o.get("number"), "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesCreditRequest", str(row.get("id")), "create", null, Obj.of("order", o.get("number"), "reason", reason)));
         Map<String, Object> p = db.row("SELECT \"creditControllerId\", name FROM \"Partner\" WHERE id = ?"
                 + " AND \"organizationId\" = ?", partner, org());
         if (p != null) {
@@ -111,7 +111,7 @@ public class SalesCreditRequestService {
         db.update("UPDATE \"SalesCreditRequest\" SET status = ?, \"decidedById\" = ?, \"decidedAt\" = " + NOW + ", \"decisionComment\" = ?,"
                 + " \"exposureAtDecision\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ?"
                         + " AND \"organizationId\" = ?", status, user(), comment, dec(e.get("exposure")), r.get("id"), org());
-        audit.record(AuditInput.of("SalesCreditRequest", str(r.get("id")), "approved".equals(status) ? "approve" : "reject", null, Obj.of("comment",
+        audit.recordWithCommand(AuditInput.of("SalesCreditRequest", str(r.get("id")), "approved".equals(status) ? "approve" : "reject", null, Obj.of("comment",
                 comment)));
         alerts.send(str(r.get("requestedById")), "sales_credit_decision", "Credit request " + status, comment == null ? "" : comment,
                 Obj.of("entityType", "sales_order", "entityId", r.get("orderId")));

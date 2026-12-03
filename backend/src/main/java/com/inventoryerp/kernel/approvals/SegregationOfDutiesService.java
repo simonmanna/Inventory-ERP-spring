@@ -91,6 +91,17 @@ public class SegregationOfDutiesService {
      */
     public static final String INVENTORY_VALUATION = "inventory_valuation";
 
+    /**
+     * SF-21: whoever requested a sales return or raised a customer credit does not also approve the return or pay the
+     * credit back.
+     */
+    public static final String SALES_RETURN = "sales_return";
+
+    static {
+        PAIRS.put(SALES_RETURN, new Pair(SALES_RETURN, "Sales return and customer credit",
+                "Requests the return or raises the credit note", "Approves the return or refunds the credit", false));
+    }
+
     static {
         PAIRS.put(INVENTORY_VALUATION, new Pair(INVENTORY_VALUATION, "Inventory valuation change",
                 "Creates the revaluation, standard cost or cost policy", "Approves, posts, reverses or writes it off",
