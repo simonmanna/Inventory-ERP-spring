@@ -61,6 +61,21 @@ public class CurrencyService {
     private final EntityManager em;
     private final JdbcClient jdbc;
 
+    /** Wave C (C5): currency rates, rate policies and rate overrides are audited (optional for unit tests). */
+    private com.inventoryerp.kernel.audit.AuditService audit;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(com.inventoryerp.kernel.audit.AuditService audit) {
+        this.audit = audit;
+    }
+
+    private void audited(String entity, String entityId, String action, Map<String, Object> values) {
+        if (audit != null && TenantContext.optionalOrganizationId() != null) {
+            audit.recordWithCommand(com.inventoryerp.kernel.audit.AuditService.AuditInput.of(entity, entityId, action,
+                    null, values));
+        }
+    }
+
     public CurrencyService(EntityManager em, JdbcClient jdbc) {
         this.em = em;
         this.jdbc = jdbc;
@@ -123,6 +138,15 @@ public class CurrencyService {
                 .params(org, fromCode, toCode, FiscalPeriodControl.ts(asOf), rate, source, TenantContext.userId(), type,
                         status)
                 .update();
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("fromCode", fromCode);
+        values.put("toCode", toCode);
+        values.put("asOf", asOf == null ? null : asOf.toString());
+        values.put("rate", rate.toPlainString());
+        values.put("rateType", type);
+        values.put("source", source);
+        values.put("status", status);
+        audited("CurrencyRate", fromCode + "/" + toCode + "@" + asOf, "create", values);
     }
 
     /**
@@ -144,6 +168,7 @@ public class CurrencyService {
         }
         jdbc.sql("UPDATE \"CurrencyRate\" SET status = ?, \"approvedBy\" = ?, \"approvedAt\" = now() WHERE id = ?")
                 .params(approve ? "approved" : "rejected", me, id).update();
+        audited("CurrencyRate", id, approve ? "approve" : "reject", Map.of("status", approve ? "approved" : "rejected"));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
         out.put("status", approve ? "approved" : "rejected");
@@ -216,6 +241,7 @@ public class CurrencyService {
         out.put("statedRateTolerancePct", p.statedRateTolerancePct());
         out.put("allowStatedRate", p.allowStatedRate());
         out.put("configured", true);
+        audited("FxRatePolicy", context, "update", new LinkedHashMap<>(out));
         return out;
     }
 
@@ -338,6 +364,18 @@ public class CurrencyService {
             return FxRateOverride.reason();
         }
         String reason = FxRateOverride.reason();
+        if (reason != null && TenantContext.has(com.inventoryerp.kernel.security.Permissions.CURRENCY__RATE_OVERRIDE)) {
+            // Wave C (C5): a stated rate beyond the policy tolerance, let through by an override, is audited
+            Map<String, Object> values = new LinkedHashMap<>();
+            values.put("context", p.context());
+            values.put("rateType", p.rateType());
+            values.put("statedRate", stated.toPlainString());
+            values.put("policyRate", policyRate.toPlainString());
+            values.put("deviationPct", deviation.toPlainString());
+            values.put("tolerancePct", p.statedRateTolerancePct().toPlainString());
+            values.put("reason", reason);
+            audited("FxRateOverride", p.context(), "approve", values);
+        }
         if (reason == null || !TenantContext.has(com.inventoryerp.kernel.security.Permissions.CURRENCY__RATE_OVERRIDE)) {
             throw ApiException.badRequest("The stated rate " + stated.stripTrailingZeros().toPlainString()
                     + " differs from the " + p.rateType() + " rate " + policyRate.stripTrailingZeros().toPlainString()

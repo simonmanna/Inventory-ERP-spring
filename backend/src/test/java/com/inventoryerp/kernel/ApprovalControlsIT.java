@@ -223,7 +223,9 @@ class ApprovalControlsIT extends ApiTestSupport {
     @DisplayName("separation of duties: the catalogue lists the pairs; weighbridge cannot be switched off")
     void sodCatalogue() {
         JsonNode rules = okAs(senior, 200, "GET", "/approval-controls/sod-rules", null);
-        assertThat(rules).hasSize(12); // + supplier_claim_settlement, stock_write_off, inventory_valuation, landed_cost_approval, sales_return
+        // + supplier_claim_settlement, stock_write_off, inventory_valuation, landed_cost_approval, sales_return;
+        // Wave C (C5): + journal_reversal, vat_settlement, bank_statement_signoff
+        assertThat(rules).hasSize(15);
         Res off = call("PUT", "/approval-controls/sod-rules/" + SegregationOfDutiesService.WEIGHBRIDGE_EXCEPTION,
                 Map.of("isActive", false), senior.token());
         assertThat(off.status()).isEqualTo(400);

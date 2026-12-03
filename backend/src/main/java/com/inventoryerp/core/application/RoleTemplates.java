@@ -61,11 +61,42 @@ public final class RoleTemplates {
                     "credit_note:read", "credit_note:create", "credit_note:post", "credit_note:reverse",
                     "invoice:read", "payment:read", "payment:void", "partner:read", "report:ar")));
 
+    /**
+     * Wave C (C5, accounting readiness 2026-12-03): finance role templates that split the record-to-report steps. The
+     * bookkeeper prepares (drafts journals, enters documents, matches bank lines); the accountant posts, reverses,
+     * settles VAT and signs off bank reconciliations; the finance manager closes and locks periods and years and may
+     * override the integrity gate. V807 created the same templates for the organizations that existed then.
+     */
+    public static final List<Template> FINANCE = List.of(
+            new Template("Bookkeeper",
+                    "Finance template: drafts journals, enters invoices, payments and expenses, matches bank lines",
+                    List.of("journal_entry:read", "journal_entry:create", "account:read", "invoice:read",
+                    "invoice:create", "invoice:update", "payment:read", "payment:create", "expense:read",
+                    "expense:create", "bank_account:read", "bank_account:update", "partner:read", "currency:read",
+                    "tax:read", "fiscal_period:read")),
+            new Template("Accountant",
+                    "Finance template: posts and reverses journals, posts invoices, allocates payments, settles VAT,"
+                            + " signs off bank reconciliations, maintains rates",
+                    List.of("journal_entry:read", "journal_entry:post", "journal_entry:reverse", "account:read",
+                    "invoice:read", "invoice:post", "payment:read", "payment:allocate", "expense:read",
+                    "bank_account:read", "bank_reconciliation:approve", "partner:read", "currency:read",
+                    "currency:update", "currency:approve", "tax:read", "tax:settle", "fiscal_period:read",
+                    "report:accounting", "report:ar")),
+            new Template("Finance Manager",
+                    "Finance template: closes, locks and reopens periods, closes the year, overrides the integrity"
+                            + " gate with a reason, approves rate overrides",
+                    List.of("journal_entry:read", "journal_entry:post", "journal_entry:reverse", "account:read",
+                    "invoice:read", "payment:read", "expense:read", "bank_account:read", "bank_reconciliation:approve",
+                    "partner:read", "currency:read", "currency:approve", "currency:rate_override", "tax:read",
+                    "tax:settle", "fiscal_period:read", "fiscal_period:update", "fiscal_period:close",
+                    "fiscal_period:lock", "fiscal_period:reopen", "fiscal_period:close_override", "fiscal_year:close",
+                    "report:accounting", "report:ar")));
+
     private RoleTemplates() {}
 
     /** Create the templates the organization does not have yet (by name). */
     public static void seed(JdbcClient jdbc, String orgId) {
-        for (Template t : SALES) {
+        for (Template t : java.util.stream.Stream.concat(SALES.stream(), FINANCE.stream()).toList()) {
             jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, description, \"isSystem\", permissions,"
                     + " \"updatedAt\") VALUES (?, ?, ?, ?, false, ?, now()) ON CONFLICT (\"organizationId\", name) DO NOTHING")
                     .params(UUID.randomUUID().toString(), orgId, t.name(), t.description(),

@@ -196,7 +196,11 @@ public class JournalEntryService {
     }
 
     public Map<String, Object> post(String id) {
-        return posting.postDraft(id);
+        Map<String, Object> out = posting.postDraft(id);
+        // Wave C (C5): posting a manual draft is audited
+        audit.recordWithCommand(com.inventoryerp.kernel.audit.AuditService.AuditInput.of("JournalEntry", id, "post",
+                null, com.inventoryerp.kernel.common.Obj.of("entryNumber", out.get("entryNumber"))));
+        return out;
     }
 
     /**
@@ -236,6 +240,29 @@ public class JournalEntryService {
     @Transactional
     public Map<String, Object> reverse(String id, Instant date, String description) {
         subledger.assertGenericReversible(id);
-        return posting.reverse(id, date, description);
+        if (sod != null) {
+            java.util.List<String> makers = new java.util.ArrayList<>();
+            jdbc.sql("SELECT \"createdBy\", \"postedBy\" FROM \"JournalEntry\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(id, TenantContext.organizationId()).query().listOfRows().forEach(r -> {
+                        makers.add((String) r.get("createdBy"));
+                        makers.add((String) r.get("postedBy"));
+                    });
+            sod.assertSeparated(com.inventoryerp.kernel.approvals.SegregationOfDutiesService.JOURNAL_REVERSAL,
+                    "JournalEntry", id, makers);
+        }
+        Map<String, Object> out = posting.reverse(id, date, description);
+        // Wave C (C5): a manual reversal is audited (only control-account adjustments were)
+        audit.recordWithCommand(com.inventoryerp.kernel.audit.AuditService.AuditInput.of("JournalEntry", id, "cancel",
+                null, com.inventoryerp.kernel.common.Obj.of("action", "reverse", "reversalId", out.get("id"), "date",
+                        date, "description", description)));
+        return out;
     }
+    /** Wave C (C5): separation of duties (optional, so unit tests may build the service without it). */
+    private com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSod(com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod) {
+        this.sod = sod;
+    }
+
 }

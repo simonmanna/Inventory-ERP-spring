@@ -54,7 +54,7 @@ public class PeriodCloseController {
 
     @PostMapping("/{id}/close")
     @Idempotent
-    @RequirePermissions(Permissions.FISCAL_PERIOD__UPDATE)
+    @RequirePermissions(Permissions.FISCAL_PERIOD__CLOSE)
     public Map<String, Object> close(@PathVariable String id,
             @Valid @RequestBody(required = false) CloseRequest dto) {
         return periodClose.close(id, dto == null ? null : dto.integrityOverrideReason());
@@ -63,7 +63,7 @@ public class PeriodCloseController {
     @PostMapping("/{id}/lock")
     @Idempotent
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @RequirePermissions(Permissions.FISCAL_PERIOD__UPDATE)
+    @RequirePermissions(Permissions.FISCAL_PERIOD__LOCK)
     public void lock(@PathVariable String id) {
         periodClose.lock(id);
     }

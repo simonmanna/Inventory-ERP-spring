@@ -545,6 +545,14 @@ public class BankReconciliationService {
                 "lockedThrough", locked == null ? null : JsonConfig.toJsIso(locked)));
     }
 
+    /** Wave C (C5): separation of duties (optional, so unit tests may build the service without it). */
+    private com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSod(com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod) {
+        this.sod = sod;
+    }
+
     /** Lock a reconciled statement: refused unless the difference is zero and the date is after any earlier lock. */
     @Transactional
     public Map<String, Object> lockStatement(String bankAccountId, Instant asOf, BigDecimal closingBalance,
@@ -552,6 +560,16 @@ public class BankReconciliationService {
         String org = TenantContext.organizationId();
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(? || '|bankrec|' || ?, 0))").params(org, bankAccountId)
                 .query().listOfRows();
+        if (sod != null) {
+            // Wave C (C5): the people who matched or excluded this account's statement lines up to the statement day
+            List<String> makers = jdbc.sql("SELECT DISTINCT a.\"actorId\" FROM \"AuditLog\" a JOIN \"BankStatementLine\" b"
+                    + " ON b.id = a.\"entityId\" WHERE a.\"organizationId\" = ? AND a.entity = 'BankStatementLine' AND"
+                    + " b.\"organizationId\" = ? AND b.\"bankAccountId\" = ? AND b.\"postedAt\" <= ? AND a.\"actorId\""
+                    + " IS NOT NULL").params(org, org, bankAccountId, FiscalPeriodControl.ts(asOf)).query(String.class)
+                    .list();
+            sod.assertSeparated(com.inventoryerp.kernel.approvals.SegregationOfDutiesService.BANK_STATEMENT_SIGNOFF,
+                    "BankReconciliationStatement", bankAccountId + "@" + asOf, makers);
+        }
         Instant locked = lockedThrough(org, bankAccountId);
         if (locked != null && !asOf.isAfter(locked)) {
             throw ApiException.badRequest("A reconciliation is already locked through " + FiscalPeriodControl.day(locked));

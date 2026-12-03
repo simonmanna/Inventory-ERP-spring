@@ -59,7 +59,9 @@ public class AuditReports implements ReportProvider {
         {"purchase_order:create", "purchase_order:approve", "Raise and approve purchase orders"},
         {"bank_account:update", "payment:create", "Change bank details and make payments"},
         {"role:update", "journal_entry:post", "Grant access and post journals"},
-        {"inventory:adjust", "inventory:approve", "Adjust and approve stock"}};
+        {"inventory:adjust", "inventory:approve", "Adjust and approve stock"},
+        // Wave C (C5)
+        {"bank_account:update", "bank_reconciliation:approve", "Match bank lines and sign off the reconciliation"}};
 
     private final JdbcClient jdbc;
 

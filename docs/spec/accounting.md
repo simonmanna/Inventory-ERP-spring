@@ -1237,3 +1237,51 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - the defaults.
   The successful re-date path, a sale actually posting, is not covered by an IT. It needs a device, a cash session
   and a closed DEMO period; it runs through the same `push.retry` as `/retry`.
+
+### C5 — controls and audit trail (P1-6)
+- **New permissions** (deviation: Nest gated these with `fiscal_period:update` / `bank_account:update`):
+
+  | Permission | Route |
+  |---|---|
+  | `fiscal_period:close` | `POST /fiscal-periods/{id}/close` |
+  | `fiscal_period:lock` | `POST /fiscal-periods/{id}/lock`, which cannot be undone |
+  | `fiscal_year:close` | `POST /fiscal-years/{id}/close` |
+  | `bank_reconciliation:approve` | `POST /bank-reconciliation/statement`: signing off (locking) a reconciliation |
+
+  Matching stays `bank_account:update`. V805 grants the period permissions to every role holding
+  `fiscal_period:update`, and `bank_reconciliation:approve` to every role holding `bank_account:update`, so nothing
+  changes for an existing role until it is edited. The web Close / Lock / Close the year / Lock reconciliation buttons
+  follow the new permissions. The SoD conflict report also flags `bank_account:update` + `bank_reconciliation:approve`.
+- **Separation of duties.** Three new pairs:
+  - `journal_reversal`: whoever created or posted a journal entry cannot reverse it through `POST
+    /journal-entries/{id}/reverse`;
+  - `vat_settlement`: whoever settled a VAT period cannot reverse the settlement;
+  - `bank_statement_signoff`: whoever matched or excluded the account's statement lines up to the statement day (from
+    the audit trail) cannot lock the reconciliation.
+
+  A new organisation starts with these three and `document_reversal` switched on, next to the inventory pairs
+  (`erp.sod.new-org-active-pairs`; owner decision 2026-12-03). Existing organisations switch them on under Settings →
+  Separation of duties. Settling VAT itself stays one step, gated by `tax:settle`: there is no prepared return to hold
+  a maker against. The integration suite keeps the earlier defaults in its config; `AcctC5IT` turns the production
+  defaults on.
+- **Audit trail.** These are now audited (the AuditLog itself has been append-only since V794):
+  - manual journal post (`POST /journal-entries/{id}/post`, action `post`);
+  - generic reversal (action `cancel` with `{action: reverse, reversalId}`);
+  - currency rate create (every source, including the rate feed), approve and reject;
+  - FX rate policy saves;
+  - stated rates let through beyond tolerance by a `currency:rate_override` (entity `FxRateOverride`).
+- **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V807
+  for existing ones; existing roles with those names are untouched).
+- **Evidence guards** (V806):
+  - `TaxSettlement` cannot be updated or deleted, except being reversed once (`reversedAt`, `reversedBy` and
+    `reversalJournalEntryId` set while empty);
+  - `DocumentReversal` is append-only; `FxRevaluation` is never deleted, and is re-stated by a revaluation run only
+    while its period is open;
+  - all of them keep the operator purge escape (`app.evidence_purge`).
+- **CurrencyRate RLS** (V806): the single V320 policy let a company update and delete the shared rates
+  (`organizationId` NULL). Now `currency_rate_read` keeps the shared rows readable, and `currency_rate_write` limits
+  insert, update and delete to the company's own rows, or a system context.
+- **Not built:** a database-level closed-period guard and same-org account checks on journal lines. The engine checks
+  both on every path, and the integrity check reports them.
+- **Tests:** `AcctC5IT`, plus updated `GlControlPermissionsIT` (permission matrix) and `CloseProcessIT` (its tampering
+  step now uses the purge escape).

@@ -122,7 +122,28 @@ public class SegregationOfDutiesService {
      * {@code erp.sod.new-org-active-pairs}, comma separated; empty switches none). Existing organisations are not
      * changed.
      */
-    public static final String NEW_ORG_DEFAULTS = STOCK_ADJUSTMENT + "," + STOCK_WRITE_OFF + "," + INVENTORY_VALUATION;
+    public static final String NEW_ORG_DEFAULTS = STOCK_ADJUSTMENT + "," + STOCK_WRITE_OFF + "," + INVENTORY_VALUATION
+            // Wave C (C5, owner decision 2026-12-03): the finance pairs start switched on too
+            + "," + DOCUMENT_REVERSAL + "," + "journal_reversal" + "," + "vat_settlement" + ","
+            + "bank_statement_signoff";
+
+    /** Wave C (C5): whoever created or posted a journal entry does not also reverse it. */
+    public static final String JOURNAL_REVERSAL = "journal_reversal";
+
+    /** Wave C (C5): whoever settled a VAT period does not also undo the settlement. */
+    public static final String VAT_SETTLEMENT = "vat_settlement";
+
+    /** Wave C (C5): whoever matched or excluded a bank account's statement lines does not also sign off its reconciliation. */
+    public static final String BANK_STATEMENT_SIGNOFF = "bank_statement_signoff";
+
+    static {
+        PAIRS.put(JOURNAL_REVERSAL, new Pair(JOURNAL_REVERSAL, "Journal entry reversal",
+                "Creates or posts the journal entry", "Reverses it", false));
+        PAIRS.put(VAT_SETTLEMENT, new Pair(VAT_SETTLEMENT, "VAT settlement reversal", "Settles the VAT period",
+                "Reverses the settlement", false));
+        PAIRS.put(BANK_STATEMENT_SIGNOFF, new Pair(BANK_STATEMENT_SIGNOFF, "Bank reconciliation sign-off",
+                "Matches or excludes the statement lines", "Signs off (locks) the reconciliation", false));
+    }
 
     private static final String NOW = "date_trunc('milliseconds', clock_timestamp())::timestamp(3)";
 

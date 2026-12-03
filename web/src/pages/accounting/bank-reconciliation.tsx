@@ -399,7 +399,7 @@ export function BankReconciliationPage() {
             />
           </div>
 
-          <StatementSignOff bankAccountId={accountId} canUpdate={canUpdate} />
+          <StatementSignOff bankAccountId={accountId} canUpdate={has(PERMISSIONS.bankReconciliation.approve)} />
 
           {lines.isError && <p className="text-sm text-destructive">{tx('Could not load the statement lines.')}</p>}
 

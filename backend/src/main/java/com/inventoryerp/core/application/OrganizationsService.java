@@ -63,7 +63,7 @@ public class OrganizationsService {
     private final ObjectProvider<AccountingBootstrap> accountingBootstrap;
     private final TransactionTemplate tx;
     private final SegregationOfDutiesService sod;
-    private final List<String> sodDefaults;
+    private List<String> sodDefaults; // not final: AcctC5IT switches the production defaults on
 
     /**
      * Wave C (C4, owner decision 2026-12-03): a new organisation requires a fiscal period to post and refuses a posting

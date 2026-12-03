@@ -99,7 +99,7 @@ class AcctC3IT extends AccountingFixtures {
         String role = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
                 + " VALUES (?, ?, ?, false, ?, now())").params(role, b.org(), "Closer " + role,
-                new String[] {"fiscal_period:read", "fiscal_period:update"}).update();
+                new String[] {"fiscal_period:read", "fiscal_period:update", "fiscal_period:close"}).update();
         String email = "closer-" + role.substring(0, 8) + "@" + b.code() + ".test";
         createUser(b.org(), email, "Closer@12345", role);
         String closer = login(b.code(), email, "Closer@12345");

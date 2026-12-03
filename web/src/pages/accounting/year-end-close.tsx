@@ -27,7 +27,8 @@ const STATUS_BADGES: Record<string, { label: string; variant: string }> = {
 export function YearEndClosePage() {
   const navigate = useNavigate();
   const has = useAuthStore((s) => s.hasPermission);
-  const canUpdate = has(PERMISSIONS.fiscalPeriod.update);
+  const canClose = has(PERMISSIONS.fiscalPeriod.close);
+  const canLock = has(PERMISSIONS.fiscalPeriod.lock);
   const canReopen = has(PERMISSIONS.fiscalPeriod.reopen);
   const [page, setPage] = useState(1);
   const { data, isLoading } = useFiscalPeriods({ page });
@@ -121,7 +122,7 @@ export function YearEndClosePage() {
                       </TableCell>
                       <TableCell className="text-right pr-4">
                         <div className="flex items-center justify-end gap-1.5">
-                          {p.status === 'open' && canUpdate && (
+                          {p.status === 'open' && canClose && (
                             <Button size="sm" variant="outline" className="h-7 text-[10px] gap-1"
                               onClick={() => handleAction(p.id, 'close')} disabled={closeMut.isPending}>
                               <FileText className="h-3 w-3" /> {tx('Close')}
@@ -129,7 +130,7 @@ export function YearEndClosePage() {
                           )}
                           {p.status === 'closed' && (
                             <>
-                              {canUpdate && (
+                              {canLock && (
                                 <Button size="sm" variant="outline" className="h-7 text-[10px] gap-1"
                                   onClick={() => handleAction(p.id, 'lock')} disabled={lockMut.isPending}>
                                   <Lock className="h-3 w-3" /> {tx('Lock')}
