@@ -1,6 +1,6 @@
 /** IIP E1 — the Lots & Serials tab of the inventory item page: active lots (from the item detail) and serial numbers. */
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';

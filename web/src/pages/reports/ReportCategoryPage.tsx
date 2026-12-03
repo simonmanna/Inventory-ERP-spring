@@ -3,7 +3,7 @@
  * reports open in the generic viewer; reports with their own screen open that screen.
  */
 import { useMemo, useState } from 'react';
-import { Link, Navigate, NavLink, useParams } from 'react-router-dom';
+import { Link, Navigate, NavLink, useParams } from 'react-router';
 import { ArrowLeft, ArrowRight, ExternalLink, Search, Sparkles } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import {
   ArrowLeft, ChevronRight, ClipboardList, FileText, Loader2, MoreHorizontal,
   Receipt, RotateCcw, XCircle,

@@ -1,4 +1,4 @@
-import { matchPath } from 'react-router-dom';
+import { matchPath } from 'react-router';
 import type { TourDef, TourProgress, TourStep } from './types';
 
 /** Does `pathname` match the route pattern? A step without a route matches everywhere. */

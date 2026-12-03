@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router';
 import { ArrowLeft, ArrowRight, GraduationCap, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { tx } from '@/lib/i18n/tx';

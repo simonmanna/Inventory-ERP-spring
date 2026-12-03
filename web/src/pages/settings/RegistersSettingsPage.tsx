@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Banknote, ChevronDown, Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react';
 import { toast } from 'sonner';

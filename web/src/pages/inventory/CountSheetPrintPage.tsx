@@ -3,7 +3,7 @@
  * blind count shows no system quantity (the API hides it from counters). Print from the browser (Ctrl+P / Save as PDF).
  */
 import { useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';

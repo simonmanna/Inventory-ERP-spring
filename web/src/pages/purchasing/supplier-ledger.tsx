@@ -1,4 +1,4 @@
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { useSupplierLedger } from '@/features/invoicing/api';
 import { money, date } from '@/lib/format';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { tx } from '@/lib/i18n/tx';
 
 export function SupplierLedgerPage() {

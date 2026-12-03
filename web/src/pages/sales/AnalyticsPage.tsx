@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { PERMISSIONS } from '@erp/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, Info, LineChart, Lightbulb } from 'lucide-react';
 import { Input } from '@/components/ui/input';

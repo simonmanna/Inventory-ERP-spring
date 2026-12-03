@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { SupersetDashboard } from '@/components/bi/SupersetDashboard';
 import { useBiDashboards } from '@/components/bi/use-bi-dashboards';
 import { useDashboardView } from '@/components/bi/use-dashboard-view';

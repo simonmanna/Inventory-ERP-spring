@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import { LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';

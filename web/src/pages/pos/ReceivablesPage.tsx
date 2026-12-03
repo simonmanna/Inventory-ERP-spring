@@ -6,7 +6,7 @@
  * invoice, its receipts and the customer statement stay in step.
  */
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Search, Wallet, Users, Clock, HandCoins } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';

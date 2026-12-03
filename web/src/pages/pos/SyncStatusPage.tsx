@@ -3,7 +3,7 @@
  * browser's own queue, and the post-restore reconciliation (C2) with its report.
  */
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Building2, CheckCircle2, Inbox, Loader2, Play, RefreshCw, ShieldAlert } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

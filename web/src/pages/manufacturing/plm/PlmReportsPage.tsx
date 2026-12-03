@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import {
   AlertTriangle, BarChart3, CheckCircle2, Clock, GitMerge, Layers, Lock, Microscope, PackageX, ShoppingCart, XCircle,
 } from 'lucide-react';

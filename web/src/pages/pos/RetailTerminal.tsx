@@ -4,7 +4,7 @@ import { useSaleQuote } from '@/features/pos/use-sale-quote';
 import { cartLinePayload, cartSignature, draftPricing, draftRestore, serverLineToCart } from '@/features/pos/cart-payload';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { ShoppingBag, Lock as LockIcon, Undo2, FileBarChart } from 'lucide-react';
 

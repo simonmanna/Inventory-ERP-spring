@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { CalendarClock, Link2, Milestone as MilestoneIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { money } from '@/lib/format';

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ClipboardCheck, ShieldCheck } from 'lucide-react';
 import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
 import { dateTime } from '@/lib/format';

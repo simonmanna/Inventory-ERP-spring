@@ -19,7 +19,7 @@ import { fmtQty } from '@/features/inventory/stock-levels';
 /** IPR S-2: a cost the server hides (null) without inventory_valuation:read shows as a dash, never as zero. */
 const costCurrency = (v: number | string | null | undefined) => costText(v, true, formatCurrency);
 import { date, dateTime } from '@/lib/format';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { useInventoryItemDetail, type InventoryItemDetail } from '@/features/inventory/api';
 import { ProductUnitEquivalents } from '@/features/products/unit-profile-card';
 import { tx } from '@/lib/i18n/tx';

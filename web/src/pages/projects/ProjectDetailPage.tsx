@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft, BarChart3, CalendarRange, Coins, Copy, FileSignature, KanbanSquare, List, Lock, MessageSquare, Milestone as MilestoneIcon,
   Settings2, Star, TrendingUp,

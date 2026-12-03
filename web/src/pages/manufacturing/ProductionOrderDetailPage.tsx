@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link } from 'react-router';
 import { OrderAdvancedPanel } from './OrderAdvancedPanel';
 import { OrderStagesPanel } from './OrderStagesPanel';
 import { useOrderStages } from '@/features/manufacturing/api-stages';

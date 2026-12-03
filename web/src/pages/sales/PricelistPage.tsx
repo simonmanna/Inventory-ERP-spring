@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
 import { Plus, Trash2 } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

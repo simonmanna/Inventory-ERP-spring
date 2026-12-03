@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronRight, Plus, Lock, Unlock, RotateCcw } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { format } from 'date-fns';
 import { PERMISSIONS } from '@erp/shared';
 import { useAuthStore } from '@/stores/auth.store';

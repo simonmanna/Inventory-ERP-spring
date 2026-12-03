@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { ChevronRight, ArrowLeft, ScrollText, FileText, RotateCcw, ExternalLink, CheckCircle2, Trash2, ShieldAlert } from 'lucide-react';
 import { isGenericReversalSource, PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';

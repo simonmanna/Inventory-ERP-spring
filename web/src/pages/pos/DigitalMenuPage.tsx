@@ -12,7 +12,7 @@ const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR'
  * all just work.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { Coffee, ShoppingBag, Trash2, Check, Loader2, MapPin, Receipt, Sparkles } from 'lucide-react';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';

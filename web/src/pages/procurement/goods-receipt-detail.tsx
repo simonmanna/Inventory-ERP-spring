@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { CheckCircle2, ChevronDown, Layers, ShoppingBag, Undo2 } from 'lucide-react';
 import { idempotentPatch } from '@/lib/idempotent-request';
 import { notifyApiError } from '@/lib/api-error';

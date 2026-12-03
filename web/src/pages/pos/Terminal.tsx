@@ -29,7 +29,7 @@ import { useAuthStore } from '@/stores/auth.store';
  * buttons are hidden.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { Coffee, LayoutGrid, ArrowLeft, Printer, Clock, User } from 'lucide-react';

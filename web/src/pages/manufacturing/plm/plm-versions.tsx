@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ArrowRight, Factory, GitCompare, History, Minus, Plus } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { StatusPill } from '@/components/list/list-page';

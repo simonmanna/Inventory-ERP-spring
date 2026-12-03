@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, CheckCircle2, DraftingCompass, GitBranch, Rocket, XCircle } from 'lucide-react';
 import { MfgPageHeader } from './mfg-ui';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';

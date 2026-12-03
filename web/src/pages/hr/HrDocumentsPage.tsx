@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import {
   useCreateDocument,

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Boxes, Coins, GitBranch, History, Layers, Lock, Network, Package, Plus, Replace, Save, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { EmptyState, MfgCard, MfgPageHeader, MfgStatus, PageSkeleton, TonePill } from './mfg-ui';

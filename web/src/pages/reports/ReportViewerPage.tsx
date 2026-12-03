@@ -4,7 +4,7 @@
  * export (CSV / XLSX / PDF), print, saved views, schedules and the reproducibility check of a run.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Download, Play, Printer, Save, ShieldCheck,
   Trash2, XCircle,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
   Coffee, Edit, PlusCircle, Trash2, Search, Eye,
   Tag, FolderOpen, List, Layers, RotateCcw,

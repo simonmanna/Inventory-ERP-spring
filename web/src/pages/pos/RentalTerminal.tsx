@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { Package, Search, User, X, ArrowRight, CheckCircle2 } from 'lucide-react';
 

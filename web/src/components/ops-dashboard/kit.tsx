@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { AlertCircle, AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, type LucideIcon } from 'lucide-react';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';

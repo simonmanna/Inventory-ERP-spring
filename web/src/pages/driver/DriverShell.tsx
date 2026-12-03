@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import { ClipboardCheck, Fuel, Home, Truck } from 'lucide-react';
 import { cn } from '@/lib/utils';

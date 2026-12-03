@@ -18,7 +18,7 @@ const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR'
  *   - Daily reconciliation report
  */
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import {
   ArrowLeftRight, ArrowRight, Banknote, Calculator,
   CircleDollarSign, ClipboardList, Coins, Eye, ThumbsUp, ThumbsDown,

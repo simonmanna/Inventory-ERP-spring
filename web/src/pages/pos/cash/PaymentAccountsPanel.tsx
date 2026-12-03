@@ -14,7 +14,7 @@
  * reconciliation so the two screens never disagree.
  */
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Check, Minus, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { useCashAccounts } from '@/features/accounting/api';
 import { usePaymentAccounts } from '@/features/pos/payment-accounts';

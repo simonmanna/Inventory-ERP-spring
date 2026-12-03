@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink } from 'react-router';
 import { Check, ExternalLink, Paperclip, type LucideIcon } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { StatusPill } from '@/components/list/list-page';

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type DragEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { AlertTriangle, CalendarDays, CalendarOff, GripVertical } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';

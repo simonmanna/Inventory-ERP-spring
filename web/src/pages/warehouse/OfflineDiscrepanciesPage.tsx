@@ -4,7 +4,7 @@
  * resolve in the Posting Monitor (an open one in a period blocks its close).
  */
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';

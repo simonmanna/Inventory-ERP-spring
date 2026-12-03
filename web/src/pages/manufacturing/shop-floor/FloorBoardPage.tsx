@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Clock, Maximize2, Minimize2, Radio, RefreshCw, Tablet, Users, Wifi, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { dateTime, relativeTime } from '@/lib/format';

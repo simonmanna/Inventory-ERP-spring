@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { MapPin } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';

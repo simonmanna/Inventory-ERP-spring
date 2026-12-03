@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { CalendarDays, Plus } from 'lucide-react';
 import { useDepositClassificationReview, useRentalAgreements } from '@/features/rental/api';
 import { PERMISSIONS } from '@erp/shared';

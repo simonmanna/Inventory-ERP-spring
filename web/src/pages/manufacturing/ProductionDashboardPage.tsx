@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { AlertOctagon, AlertTriangle, CalendarClock, CheckCircle2, CirclePause, ClipboardList, Coins, Factory, Gauge as GaugeIcon, Layers, Loader, Moon, Percent, Play, Recycle, Tablet } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { date, money, useOrgCurrency } from '@/lib/format';

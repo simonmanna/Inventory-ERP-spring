@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Bomb, ClipboardList, Mountain, Plus, Truck } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { money, useOrgCurrency } from '@/lib/format';

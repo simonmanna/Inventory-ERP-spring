@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { AlertTriangle, ArrowRight, CalendarClock, CheckSquare, Clock, Inbox, Mail, PhoneCall, RotateCw, StickyNote, Star, Users, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';

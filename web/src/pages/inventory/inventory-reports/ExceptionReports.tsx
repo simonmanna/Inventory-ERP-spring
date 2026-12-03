@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { api } from '@/lib/api';
 import { date } from '@/lib/format';

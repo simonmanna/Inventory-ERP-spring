@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { BarChart3 } from 'lucide-react';
 import { useCanViewReport } from '@/features/reports/access-api';
 import { tx } from '@/lib/i18n/tx';

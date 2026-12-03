@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router';
 import { ChevronLeft, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { ListPageHeader } from '@/components/list';

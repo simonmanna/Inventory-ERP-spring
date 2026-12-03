@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import type { ReactNode } from 'react';
 import { BarChart3, Download } from 'lucide-react';
 import {

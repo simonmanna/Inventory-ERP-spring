@@ -62,6 +62,8 @@ The wire contract (paths, JSON, status codes, error messages) is the NestJS POS-
 ### Changed
 - Patched dependencies over the Spring Boot BOM: Tomcat 11.0.25, Jackson 3.1.7 / 2.21.7, jose4j 0.9.6; the unused
   AsyncHttpClient (via web-push) is excluded.
+- Web: React Router 6.30.6 → 7.18.6 (`react-router`; `react-router-dom` dropped, imports moved) for
+  CVE-2026-139998 (route-matching ReDoS, no 6.x fix). No route or URL changes.
 
 ### Earlier phases (P1–P5)
 Kernel, core, accounting, inventory, invoicing, expenses, CRM, tasks, documents, procurement and the full POS

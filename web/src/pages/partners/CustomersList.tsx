@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle, Ban, Building2, Eye, Lock, Mail, MoreHorizontal, Pencil, Phone, Plus, Search, Trash2, User, Users, Wallet, X,
