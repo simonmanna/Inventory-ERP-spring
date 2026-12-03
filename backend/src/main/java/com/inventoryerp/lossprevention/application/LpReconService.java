@@ -702,7 +702,12 @@ public class LpReconService {
             stored.add(d.get("fingerprint") + "|" + (delta == null ? "" : delta.stripTrailingZeros().toPlainString()));
         }
         boolean sameInput = hash(events).equals(run.get("inputHash"));
+        // A run recorded by an earlier engine version is repeated with today's engine: a difference is then expected
+        // and the answer says so instead of looking like a broken ledger.
+        String recordedVersion = (String) run.get("engineVersion");
         return Obj.of("runId", id, "identical", sameInput && reproduced.equals(stored), "inputUnchanged", sameInput,
-                "stored", stored.size(), "reproduced", reproduced.size());
+                "stored", stored.size(), "reproduced", reproduced.size(), "engineVersion", recordedVersion,
+                "currentEngineVersion", engine.version(), "sameEngineVersion",
+                engine.version().equals(recordedVersion));
     }
 }

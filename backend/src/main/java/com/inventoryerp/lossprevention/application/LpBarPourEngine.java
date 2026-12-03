@@ -19,6 +19,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +42,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class LpBarPourEngine implements LpEngine {
 
-    public static final String VERSION = "1";
+    /** 2: AI-0 (ADR-S102) fixes; runs of version 1 do not verify as identical under version 2. */
+    public static final String VERSION = "2";
     static final String BAR_COUNTER = "bar_counter";
 
     private static final Set<String> TYPES = Set.of(POUR_MEASURED, MEASUREMENT_GAP, VISION_HANDLING, VISION_GAP,
@@ -231,7 +233,8 @@ public class LpBarPourEngine implements LpEngine {
         int before = seconds(rule, "windowBeforeSeconds", 120);
         int after = seconds(rule, "windowAfterSeconds", 600);
         BigDecimal min = confidence(rule, "0.6");
-        List<LedgerEvent> drinkSales = sales(in, day).stream().filter(LpBarPourEngine::drinkSale).toList();
+        Set<String> barProducts = barProducts(in, day);
+        List<LedgerEvent> drinkSales = sales(in, day).stream().filter(s -> drinkSale(s, barProducts)).toList();
         for (LedgerEvent e : tilts(in, day, rule, min)) {
             Zone zone = day.zones.get(e.deviceId());
             Instant at = e.occurredAt();
@@ -242,7 +245,8 @@ public class LpBarPourEngine implements LpEngine {
             }
             out.add(new Finding("V-B1", e.id(), "Bottle poured at the bar counter with no drink sale near it", "zone",
                     zone.id(), BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE.negate(), "count", null, null,
-                    detail(e, zone, Obj.of("windowBeforeSeconds", before, "windowAfterSeconds", after)),
+                    detail(e, zone, Obj.of("windowBeforeSeconds", before, "windowAfterSeconds", after,
+                            "barProductsKnown", !barProducts.isEmpty())),
                     List.of(e.id())));
         }
     }
@@ -303,14 +307,45 @@ public class LpBarPourEngine implements LpEngine {
                 .toList();
     }
 
-    /** A sale with a line that drew an ingredient; a sale without the recipe snapshot may be one, so it counts. */
-    static boolean drinkSale(LedgerEvent sale) {
+    /**
+     * The bar's own products: those of the pour meters of the branch and those measured by a pour on the day. Empty
+     * when the bar has no meter: then any sale that drew an ingredient counts as a drink sale.
+     */
+    static Set<String> barProducts(Input in, LpObservedDay day) {
+        Set<String> out = new HashSet<>();
+        for (Device d : day.devices.values()) {
+            if (d.productId() != null && !d.productId().isBlank()) {
+                out.add(d.productId());
+            }
+        }
+        for (LedgerEvent e : in.events()) {
+            if (POUR_MEASURED.equals(e.type())) {
+                String product = productOf(e, day);
+                if (product != null) {
+                    out.add(product);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A sale with a line that drew one of the bar's products. A coffee or a plate also draws ingredients, so with
+     * bar products known only those count (AI-0: V-B1 otherwise fired only when nothing at all sold). With none
+     * known, any line that drew an ingredient counts. A sale without the recipe snapshot may be one, so it counts.
+     */
+    static boolean drinkSale(LedgerEvent sale, Set<String> barProducts) {
         List<Map<String, Object>> lines = maps(sale.payload().get("lines"));
         if (lines.isEmpty()) {
             return true;
         }
         for (Map<String, Object> line : lines) {
-            if (!line.containsKey("ingredients") || !maps(line.get("ingredients")).isEmpty()) {
+            if (!line.containsKey("ingredients")) {
+                return true;
+            }
+            List<Map<String, Object>> ingredients = maps(line.get("ingredients"));
+            if (barProducts.isEmpty() ? !ingredients.isEmpty() : ingredients.stream()
+                    .anyMatch(i -> barProducts.contains(LpObservedDay.str(i.get("productId"))))) {
                 return true;
             }
         }

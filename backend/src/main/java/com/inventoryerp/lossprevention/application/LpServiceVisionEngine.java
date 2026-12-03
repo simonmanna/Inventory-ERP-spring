@@ -44,7 +44,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class LpServiceVisionEngine implements LpEngine {
 
-    public static final String VERSION = "1";
+    /** 2: AI-0 (ADR-S102) fixes; runs of version 1 do not verify as identical under version 2. */
+    public static final String VERSION = "2";
     static final String KITCHEN_PASS = "kitchen_pass";
     static final String CAFE_COUNTER = "cafe_counter";
     static final String DINING = "dining";
@@ -71,8 +72,9 @@ public class LpServiceVisionEngine implements LpEngine {
 
     @Override
     public Map<String, Integer> lookbackDays() {
-        // The size and station of a ticket created before the day.
-        return Map.of(KITCHEN_TICKET_CREATED, 1);
+        // The size and station of a ticket created before the day, and the sale or cancellation that closed it: without
+        // them an order opened and paid the day before looks open all day and V-K3 is silent for its table (AI-0).
+        return Map.of(KITCHEN_TICKET_CREATED, 1, SALE_COMPLETED, 1, ORDER_CANCELLED, 1);
     }
 
     @Override
@@ -143,7 +145,9 @@ public class LpServiceVisionEngine implements LpEngine {
         if (f1 != null) {
             List<LedgerEvent> sales = in.events().stream().filter(e -> SALE_COMPLETED.equals(e.type())).toList();
             for (Zone zone : day.zones.values()) {
-                if (CAFE_COUNTER.equals(zone.type())) {
+                // A counter linked to a station is judged against what that station prepared (V-F2). Against all the
+                // branch's sales it fires on normal trade: dine-in guests get their coffee before they pay (AI-0).
+                if (CAFE_COUNTER.equals(zone.type()) && !stationLinked(zone)) {
                     periods(day, zone, "V-F1", f1, gaps, (from, to, slackFrom, slackTo) -> {
                         BigDecimal qty = BigDecimal.ZERO;
                         BigDecimal amount = BigDecimal.ZERO;
@@ -178,8 +182,7 @@ public class LpServiceVisionEngine implements LpEngine {
         RuleConfig f2 = in.active("V-F2");
         if (f2 != null) {
             for (Zone zone : day.zones.values()) {
-                if (CAFE_COUNTER.equals(zone.type()) && "station".equals(zone.linkedType())
-                        && zone.linkedId() != null) {
+                if (CAFE_COUNTER.equals(zone.type()) && stationLinked(zone)) {
                     preparedNotHandedOver(in, day, zone, f2, gaps, out);
                 }
             }
@@ -456,6 +459,10 @@ public class LpServiceVisionEngine implements LpEngine {
                             "tolerancePercent", tolerance, "minShortfall", minShortfall),
                     evidence));
         }
+    }
+
+    private static boolean stationLinked(Zone zone) {
+        return "station".equals(zone.linkedType()) && zone.linkedId() != null;
     }
 
     /** A sale at the till the zone is linked to; a zone linked to a counter, or not linked, takes every sale. */

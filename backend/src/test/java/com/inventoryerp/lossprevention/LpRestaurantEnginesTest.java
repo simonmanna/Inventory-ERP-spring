@@ -290,6 +290,31 @@ class LpRestaurantEnginesTest {
     }
 
     @Test
+    @DisplayName("V-K3 (AI-0): an order opened and paid the day before does not keep the table open all day")
+    void yesterdaysPaidOrderIsClosed() {
+        LocalDate before = DAY.minusDays(1);
+        List<LedgerEvent> events = new ArrayList<>(List.of(
+                ticket("kitchen.ticket_created", "20:00:00", before, "y1", "oy", Obj.of("station", "Hot", "itemCount",
+                        2, "tableId", "T1")),
+                crossedAt("10:00:00", "zd", "plate", 2, "in")));
+        // Without the sale that closed it, the order is open until it closes: nothing is found.
+        assertThat(only(service.evaluate(input(events, false, SEEN_4B)), "V-K3")).isEmpty();
+        // The sale of the day before (now read back with the ticket) closes it: the plates at 10:00 had no order.
+        events.add(sale("21:00:00", before, "oy", "till-1", 2, 20));
+        assertThat(only(service.evaluate(input(events, false, SEEN_4B)), "V-K3")).hasSize(1);
+        assertThat(service.lookbackDays()).containsEntry("sale.completed", 1).containsEntry("order.cancelled", 1);
+    }
+
+    @Test
+    @DisplayName("V-F1 (AI-0): a counter linked to a station is judged by V-F2 only, not against all the branch's sales")
+    void stationCounterNotJudgedBySales() {
+        List<LedgerEvent> events = List.of(
+                sale("08:10:00", DAY, null, "till-1", 1, 3),
+                crossedAt("08:15:00", "zc", "cup", 6, "out"), crossedAt("08:40:00", "zc", "cup", 6, "out"));
+        assertThat(only(service.evaluate(input(events, false, SEEN_4B)), "V-F1")).isEmpty();
+    }
+
+    @Test
     @DisplayName("V-F2: fewer cups handed over than the Bar station prepared is found; within tolerance or another"
             + " station it is not")
     void preparedNotHandedOver() {
