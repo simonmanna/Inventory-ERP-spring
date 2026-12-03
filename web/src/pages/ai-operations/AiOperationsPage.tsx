@@ -23,6 +23,7 @@ import { ResearchTab } from '@/pages/loss-prevention/ResearchTab';
 import { RiskTab, RulePerformancePanel } from '@/pages/loss-prevention/RiskTab';
 import { useLpLiveUpdates } from '@/features/loss-prevention/api';
 import { ComplianceCard } from '@/pages/loss-prevention/ComplianceCard';
+import { ReplayCard } from '@/pages/loss-prevention/ReplayCard';
 import { OperationsTab } from '@/pages/loss-prevention/OperationsTab';
 import { AssistantSettingsPanel } from '@/pages/loss-prevention/AssistantPanel';
 import { AI_OPS_ALERTS_ENABLED, AI_OPS_LP_ENABLED } from './access';
@@ -131,6 +132,7 @@ export function AiOperationsPage() {
           {insights && (
             <TabsContent value="insights" className="mt-4 space-y-4">
               {vision && <ComplianceCard />}
+              {vision && <ReplayCard canConfigure={canConfigure} />}
               <InsightsTab canConfigure={canConfigure} canInvestigate={canInvestigate} vision={vision} />
             </TabsContent>
           )}

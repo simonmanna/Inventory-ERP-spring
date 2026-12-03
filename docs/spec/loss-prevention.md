@@ -1077,6 +1077,18 @@ coverage** = sales at tills with a checkout camera whose moment the camera fully
 such sales. Below 0.80 coverage (or nothing eligible) the status is `insufficient_coverage` and the figure is null.
 Web: card on Insights (vision licence). A visual observation alone never opens a theft case.
 
+**Replay regression** (`LpReplayRun`, V816, RLS, append-only). `POST /loss-prevention/correlation/replay`
+`{ from?, to?, branchId? }` (`lp:configure`, 201; dates default to the last 30 days, at most 92 days, else 400 "A
+replay covers at most 92 days"). For every branch and day with a cashier-vision window in the caller's scope it
+compares, by `rule|keyEventId`, the engine's V-C1/V-C2/V-C3 findings, the findings the correlations imply when
+recomputed now (an `unmatched` correlation of a rule that is switched on), and those the stored correlations imply. A
+day is `identical` when all three agree, `not_correlated` when it has observations but nothing stored, else `differs`
+(with `onlyEngine`, `onlyCorrelation`, `storedDrift`). Verdict: `fail` when any day is not identical, `no_data` when
+nothing was observed, else `pass`. `GET /correlation/replay` (`lp:view`, the latest 20 runs, summary) and `GET
+/correlation/replay/{id}` (`lp:view`, with the per-day result; 404 outside the organization). A pass is evidence for
+the switch-over; it changes nothing: engines still do not read correlations until the owner approves the switch-over
+(a separate change). Web: "Replay regression" card on Insights beside the compliance card.
+
 ## Operations (AI-5, ADR-S102)
 
 Read-only figures computed on request from `LpEvent` and `LpCase` (no new table, no migration). Licence
