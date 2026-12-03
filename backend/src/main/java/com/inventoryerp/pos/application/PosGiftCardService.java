@@ -116,7 +116,8 @@ public class PosGiftCardService {
             } else {
                 String amt = in.amount().stripTrailingZeros().toPlainString();
                 Map<String, Object> entry = posting.post(new PostingRequest(tender.journalCode() == null ? "BANK"
-                        : tender.journalCode(), Instant.now(), reason, null, null, "pos_gift_card", id, null,
+                        : tender.journalCode(), sessions.businessPostingDate(in.cashSessionId()), reason, null, null,
+                        "pos_gift_card", id, null,
                         "pos_gift_card:" + id, null, null, null, List.of(PostingRequest.Line.debit(tender.accountId(), amt,
                                 null), PostingRequest.Line.credit(liability, amt, null))));
                 entryId = (String) entry.get("id");

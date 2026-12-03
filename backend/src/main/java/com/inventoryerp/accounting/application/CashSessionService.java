@@ -924,12 +924,24 @@ public class CashSessionService {
         }
         assertMovementCounterpart(s, movementType, counterpartAccountId);
         String id = UUID.randomUUID().toString();
+        // Wave C: the entry is posted first so the (append-only) movement row carries its journal link; the gift-card
+        // and tip records read it from here.
+        String entryId = postMovementGl(s, movementType, amount, id, reason, counterpartAccountId);
         jdbc.sql("INSERT INTO \"CashMovement\" (id, \"organizationId\", \"cashSessionId\", \"movementType\", amount, reason,"
-                        + " \"counterpartAccountId\", \"performedBy\") VALUES (?, ?, ?, ?::\"CashMovementType\", ?, ?, ?, ?)")
-                .params(id, org(), sessionId, movementType, amount, reason, counterpartAccountId, TenantContext.userId())
+                        + " \"counterpartAccountId\", \"performedBy\", \"journalEntryId\")"
+                        + " VALUES (?, ?, ?, ?::\"CashMovementType\", ?, ?, ?, ?, ?)")
+                .params(id, org(), sessionId, movementType, amount, reason, counterpartAccountId, TenantContext.userId(),
+                        entryId)
                 .update();
-        postMovementGl(s, movementType, amount, id, reason, counterpartAccountId);
         return movement(id);
+    }
+
+    /**
+     * Wave C: the posting date of a non-cash leg taken on a shift (a card tip, a gift card paid by card, a no-receipt
+     * return): the shift's business date, as its cash legs use, so both halves of one shift land on the same day.
+     */
+    public Instant businessPostingDate(String sessionId) {
+        return shiftPostingDate(sessionId == null ? null : session(sessionId));
     }
 
     // ------------------------------------------------------------------ reads
@@ -1616,7 +1628,7 @@ public class CashSessionService {
                 "movementType", direction, "amount", plain(amount), "autoAdjustment", true)));
     }
 
-    private void postMovementGl(Map<String, Object> session, String movementType, BigDecimal amount, String movementId,
+    private String postMovementGl(Map<String, Object> session, String movementType, BigDecimal amount, String movementId,
             String reason, String counterpartAccountId) {
         String cash = registerCashAccount(session);
         String branchId = (String) session.get("branchId");
@@ -1648,9 +1660,9 @@ public class CashSessionService {
                     ? List.of(PostingRequest.Line.debit(cash, abs, null), PostingRequest.Line.credit(shortOver, abs, null))
                     : List.of(PostingRequest.Line.debit(shortOver, abs, null), PostingRequest.Line.credit(cash, abs, null));
         }
-        posting.post(new PostingRequest("CASH", shiftPostingDate(session), description, null, null, "cash_movement",
-                movementId, null,
-                "cash_movement:" + movementId, branchId, null, null, lines));
+        return (String) posting.post(new PostingRequest("CASH", shiftPostingDate(session), description, null, null,
+                "cash_movement", movementId, null,
+                "cash_movement:" + movementId, branchId, null, null, lines)).get("id");
     }
 
     private void postBankDepositGl(Map<String, Object> session, BigDecimal amount, String movementId, String bankName,

@@ -826,46 +826,8 @@ public class PosInvoiceService {
      * remainder on the last. Withholding and reverse-charge taxes post nothing here, as on back-office invoices.
      */
     Map<String, BigDecimal> taxSplit(String taxId, BigDecimal tax) {
-        Map<String, BigDecimal> out = new LinkedHashMap<>();
-        if (taxId == null || tax == null || tax.signum() == 0) {
-            return out;
-        }
-        Map<String, Object> t = SqlRows.one(jdbc.sql("SELECT \"accountId\", type::text AS type, \"isGroup\" FROM \"Tax\""
-                + " WHERE id = ? AND \"organizationId\" = ?").params(taxId, org()));
-        if (t == null || "withholding".equals(t.get("type"))) {
-            return out;
-        }
-        if (!Boolean.TRUE.equals(t.get("isGroup"))) {
-            out.put(determination.taxAccount((String) t.get("accountId"), "tax_payable"), tax);
-            return out;
-        }
-        List<String> accounts = new ArrayList<>();
-        List<BigDecimal> weights = new ArrayList<>();
-        BigDecimal running = BigDecimal.ZERO;
-        for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT t.rate, t.\"accountId\", t.\"isCompound\" FROM"
-                + " \"TaxGroupMember\" m JOIN \"Tax\" t ON t.id = m.\"childTaxId\" WHERE m.\"groupTaxId\" = ? AND"
-                + " m.\"organizationId\" = ? AND t.\"deletedAt\" IS NULL AND t.type::text <> 'withholding' AND NOT"
-                + " t.\"reverseCharge\" ORDER BY m.sequence").params(taxId, org()))) {
-            BigDecimal base = Boolean.TRUE.equals(c.get("isCompound")) ? BigDecimal.ONE.add(running) : BigDecimal.ONE;
-            BigDecimal w = base.multiply(SqlRows.dec(c, "rate")).divide(BigDecimal.valueOf(100), 10, RoundingMode.HALF_UP);
-            running = running.add(w);
-            accounts.add(determination.taxAccount((String) c.get("accountId"), "tax_payable"));
-            weights.add(w);
-        }
-        if (running.signum() == 0) {
-            out.put(determination.taxAccount((String) t.get("accountId"), "tax_payable"), tax);
-            return out;
-        }
-        BigDecimal left = tax;
-        for (int i = 0; i < accounts.size(); i++) {
-            BigDecimal part = i == accounts.size() - 1 ? left
-                    : tax.multiply(weights.get(i)).divide(running, 6, RoundingMode.HALF_UP);
-            left = left.subtract(part);
-            if (part.signum() != 0) {
-                out.merge(accounts.get(i), part, BigDecimal::add);
-            }
-        }
-        return out;
+        // Wave C: shares at the money scale (was 6 dp: fractional UGX on child VAT accounts until the last refund)
+        return PosTaxSplit.split(jdbc, determination, org(), taxId, tax, builder.moneyScale());
     }
 
     // ─── payments ───
@@ -1189,7 +1151,8 @@ public class PosInvoiceService {
             }
             String amt = JsNumbers.dec(residual);
             posting.post(new PostingRequest("GEN", Instant.now(), "Write-off " + invoice.get("invoiceNumber") + " — " + reason,
-                    null, null, "pos_invoice_writeoff", invoiceId, null, null, (String) invoice.get("branchId"), null, null,
+                    null, null, "pos_invoice_writeoff", invoiceId, null, "pos_writeoff:" + invoiceId, (String) invoice.get("branchId"),
+                    null, null,
                     List.of(new PostingRequest.Line(badDebt, amt, null, null, null, null, null, null),
                             new PostingRequest.Line(ar, null, amt, (String) invoice.get("partnerId"), null, null, null, null))));
             db.update(Invoice.class, Obj.of("settlementStatus", "written_off", "amountResidual", 0,

@@ -1103,3 +1103,38 @@ each organisation with journal entries.
   - a period close racing a posting into the same period;
   - concurrent tax settlements, revaluations and allocation runs;
   - replay of the recurring run, deferral release and bank import routes.
+
+## Accounting readiness Wave C (audit 2026-12-03, owner-approved)
+
+Audit of `main` 1c15bc3d: the engine is sound; the gaps were in how other modules post. Wave C fixes them step by
+step (C1…C8). Behaviour that differs from the NestJS reference is approved by the owner (2026-12-03).
+
+### C1 — posting correctness in the modules that post
+- **Delivery loss** (`FleetDispatchService.syncDeliveryLoss`): the posting key names the revision of the line's loss
+  (`delivery-loss:<line>:r<n>:<value>`), the line is locked, the value is rounded to the base currency's decimals. A
+  key built from the value alone could repeat (0 → 5 → 0 → 5) and the replay would drop the posting. Today's routes
+  only lower a line's loss after the first proof of delivery, so the collision was not reachable; the fix is defensive.
+- **Loyalty redemption** (`PosLoyaltyService.redeemPoints`): the points deduction and the store credit with its journal
+  are one transaction; the value is a decimal at the base scale (was a `double` product).
+- **Gift cards and no-receipt returns**: `POST /pos/gift-cards` and `POST /pos/returns/no-receipt` require an
+  `Idempotency-Key` (the web client always sends one); their non-cash journals are dated on the shift's business date.
+- **No-receipt return accounts**: the return reverses revenue on the account a POS sale of the product credits (the
+  category income account; the product income override is not used by sales) and output tax over a group tax's child
+  accounts (`PosTaxSplit`, shared with sales and refunds). Group shares are rounded to the money scale (was 6 dp).
+- **Tips** (ADR-S100): `POST /pos/tips/{id}/reverse` (Spring-only, `cash_session:cash_out`, Idempotency-Key required)
+  reverses a tip on its open shift: a card / mobile tip mirrors its journal, a cash tip is paid back out of the drawer.
+  Only outstanding tips can be reversed. V800 adds `PosTip.kind = 'reversal'` and `reversalOfId`. A goods refund does
+  not reverse the tip (the gratuity is not part of the bill).
+- **Cash system movements** (`CashSessionService.recordSystemMovement`) carry their `journalEntryId` (gift cards and
+  tips read it; it was always null).
+- **Rebate accrual** (`SalesRebateService`): dated on the day measured (period end or as-of day) while open, else today
+  (was always today); rounded to the base currency's decimals (was 2); keyed `rebate_accrual:<id>:r<n>`.
+- **Revenue deferral FX** (`SalesRevenueDeferralService`): the invoice's rate comes from its journal's rate snapshot,
+  then from a line in the invoice currency (the lowest line rate could be the engine's rounding line at 1).
+- **`ensureByCode`** refuses to adopt an existing account of another classification (a custom chart's 2190 expense
+  account no longer receives tips payable).
+- **WIP**: production consume / output refuse when `wip` is not mapped (stock valuation was used, so production netted
+  to zero).
+- **Posting keys**: `invoice:<id>`, `credit_note:<id>`, `pos_writeoff:<invoiceId>`, `store_credit:<source>:<document>`
+  (a refund or return already turned into store credit is not credited twice).
+- **Rental checkout**: a line total that does not divide by its quantity is billed as one unit at the exact total.

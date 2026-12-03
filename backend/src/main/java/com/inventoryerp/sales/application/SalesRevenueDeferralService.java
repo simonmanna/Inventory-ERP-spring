@@ -359,10 +359,16 @@ public class SalesRevenueDeferralService {
         for (Map<String, Object> r : raw("""
                 SELECT k."documentId", k."documentLineId", k.quantity AS linked, dl.subtotal, dl.quantity AS "docQty",
                        dl."accountId", dl.dimensions::text AS dims, c."incomeAccountId",
-                       COALESCE(d."exchangeRate", (SELECT jl."exchangeRate" FROM "JournalLine" jl
-                                                    WHERE jl."journalEntryId" = d."journalEntryId"
-                                                      AND jl."exchangeRate" IS NOT NULL
-                                                    ORDER BY jl."exchangeRate" LIMIT 1), 1) AS rate,
+                       COALESCE(d."exchangeRate",
+                                -- Wave C: the rate the invoice posted at, from its entry's rate snapshot; the lowest line
+                                -- rate could be the engine's base-currency rounding line (rate 1)
+                                (SELECT fx.rate FROM "JournalEntryFxRate" fx
+                                  WHERE fx."journalEntryId" = d."journalEntryId" AND fx."fromCode" = d."currencyId"
+                                  ORDER BY fx."createdAt" LIMIT 1),
+                                (SELECT jl."exchangeRate" FROM "JournalLine" jl
+                                  WHERE jl."journalEntryId" = d."journalEntryId" AND jl."exchangeRate" IS NOT NULL
+                                    AND jl."currencyId" = d."currencyId"
+                                  ORDER BY jl."lineNumber" LIMIT 1), 1) AS rate,
                        COALESCE((SELECT sum(ck.quantity) FROM "SalesInvoiceLink" ck JOIN "Document" cn ON cn.id = ck."documentId"
                                   WHERE ck."orderLineId" = k."orderLineId" AND ck.kind = 'credit_note'
                                     AND cn.status::text IN ('posted', 'paid') AND cn."reversedDocumentId" = k."documentId"), 0)

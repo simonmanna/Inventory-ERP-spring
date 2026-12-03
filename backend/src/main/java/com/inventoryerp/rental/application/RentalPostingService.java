@@ -203,10 +203,20 @@ public class RentalPostingService {
         for (Map<String, Object> l : lines) {
             double qty = RentalRows.num(l.get("quantity"));
             double divisor = qty == 0 || Double.isNaN(qty) ? 1 : qty;
-            fees.add(new FeeLine(feeProductId,
-                    "Rental " + l.get("ratePeriod") + " — " + agreement.get("agreementNumber"),
-                    l.get("quantity") == null ? 1 : qty,
-                    RentalRows.num(l.get("lineTotal")) / divisor, "rental"));
+            String description = "Rental " + l.get("ratePeriod") + " — " + agreement.get("agreementNumber");
+            // Wave C: a line total that does not divide evenly by its quantity (100,000 over 3 days) is billed as one
+            // unit at the exact total; a double unit price of 33,333.33… made the invoice differ from the agreement
+            java.math.BigDecimal total = com.inventoryerp.kernel.common.Money.dec(l.get("lineTotal"));
+            java.math.BigDecimal q = java.math.BigDecimal.valueOf(divisor);
+            java.math.BigDecimal unit = total.divide(q, 10, java.math.RoundingMode.HALF_UP).stripTrailingZeros();
+            if (l.get("quantity") != null && unit.multiply(q).compareTo(total) == 0 && unit.scale() <= 6) {
+                fees.add(new FeeLine(feeProductId, description, qty, unit.doubleValue(), "rental"));
+            } else if (l.get("quantity") == null) {
+                fees.add(new FeeLine(feeProductId, description, 1, total.doubleValue(), "rental"));
+            } else {
+                fees.add(new FeeLine(feeProductId, description + " × " + q.stripTrailingZeros().toPlainString(), 1,
+                        total.doubleValue(), "rental"));
+            }
         }
         return createFeeInvoice((String) agreement.get("id"), (String) agreement.get("partnerId"),
                 (String) agreement.get("branchId"), "rental", fees, null);

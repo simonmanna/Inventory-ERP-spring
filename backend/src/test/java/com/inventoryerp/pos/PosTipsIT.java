@@ -304,6 +304,59 @@ class PosTipsIT extends ApiTestSupport {
     }
 
     @Test
+    @Order(7)
+    @DisplayName("Wave C: reverse a tip — card mirrors its entry, cash leaves the drawer; once only; not after pay-out")
+    void reverseTip() {
+        String till = ok(201, "POST", "/cash-registers", Map.of("code", "TIPR-" + sfx, "name", "Reverse till " + sfx))
+                .get("id").asString();
+        String shift = money(200, "POST", "/cash-sessions/open", Map.of("cashRegisterId", till, "openingFloat", 0))
+                .get("id").asString();
+        try {
+            Map<String, Object> card = checkoutBody("card", Map.of("amount", 3000, "method", "card", "accountId",
+                    cardAccount()), null);
+            card.put("cashSessionId", shift);
+            String cardInv = checkout(card, UUID.randomUUID().toString()).get("invoiceId").asString();
+            Map<String, Object> cash = checkoutBody("cash", Map.of("amount", 2000, "method", "cash"), 120000);
+            cash.put("cashSessionId", shift);
+            String cashInv = checkout(cash, UUID.randomUUID().toString()).get("invoiceId").asString();
+            Map<String, Object> cardTip = tipRows(cardInv).getFirst();
+            Map<String, Object> cashTip = tipRows(cashInv).getFirst();
+
+            JsonNode r1 = money(200, "POST", "/pos/tips/" + cardTip.get("id") + "/reverse", Map.of("reason", "Charge-back"));
+            assertThat(dec(r1.get("collected"))).isEqualByComparingTo("2000");
+            String status = jdbc.sql("SELECT status::text FROM \"JournalEntry\" WHERE id = ?")
+                    .param(cardTip.get("journalEntryId")).query(String.class).single();
+            assertThat(status).isEqualTo("reversed");
+            Res twice = keyed("POST", "/pos/tips/" + cardTip.get("id") + "/reverse", Map.of(),
+                    UUID.randomUUID().toString());
+            assertThat(twice.status()).isEqualTo(400);
+            assertThat(twice.body().get("message").asString()).isEqualTo("This tip is already reversed");
+
+            BigDecimal drawer = new BigDecimal(ok(200, "GET", "/cash-sessions/" + shift + "/expected", null)
+                    .get("expectedCash").asString());
+            JsonNode r2 = money(200, "POST", "/pos/tips/" + cashTip.get("id") + "/reverse", Map.of());
+            assertThat(dec(r2.get("outstanding"))).isEqualByComparingTo("0");
+            BigDecimal after = new BigDecimal(ok(200, "GET", "/cash-sessions/" + shift + "/expected", null)
+                    .get("expectedCash").asString());
+            assertThat(drawer.subtract(after)).isEqualByComparingTo("2000");
+            BigDecimal payable = jdbc.sql("SELECT coalesce(sum(l.credit - l.debit), 0) FROM \"JournalLine\" l JOIN"
+                    + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" JOIN \"Account\" a ON a.id = l.\"accountId\""
+                    + " WHERE a.code = '2190' AND (e.id IN (?, ?) OR e.\"reversalOfId\" = ? OR e.\"sourceId\" IN"
+                    + " (SELECT \"cashMovementId\" FROM \"PosTip\" WHERE \"cashSessionId\" = ?))")
+                    .params(cardTip.get("journalEntryId"), "-", cardTip.get("journalEntryId"), shift)
+                    .query(BigDecimal.class).single();
+            assertThat(payable).isEqualByComparingTo("0");
+            Res noKey = call("POST", "/pos/tips/" + cashTip.get("id") + "/reverse", Map.of(), adminToken);
+            assertThat(noKey.status()).isEqualTo(400);
+            Res other = call("POST", "/pos/tips/" + cashTip.get("id") + "/reverse", Map.of(),
+                    Map.of("Authorization", "Bearer " + otherToken, "Idempotency-Key", UUID.randomUUID().toString()));
+            assertThat(other.status()).isEqualTo(404);
+        } finally {
+            forceCloseSessions(List.of(till));
+        }
+    }
+
+    @Test
     @Order(8)
     @DisplayName("Z-report frozen at close shows tips collected and paid out on their own")
     void zReport() {

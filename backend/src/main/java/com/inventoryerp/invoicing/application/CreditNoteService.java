@@ -648,8 +648,8 @@ public class CreditNoteService {
                 .query(String.class).optional().orElse(null);
         String journalCode = journals == null ? "SALES" : journals.resolveSalesJournal(creditedJournal).getCode();
         Map<String, Object> entry = posting.post(new PostingRequest(journalCode, issueDate, "Credit note " + cn.get("documentNumber"),
-                (String) cn.get("currencyId"), Money.dec(cn.get("exchangeRate")), "credit_note", id, null, null, null,
-                null, null, post));
+                (String) cn.get("currencyId"), Money.dec(cn.get("exchangeRate")), "credit_note", id, null, "credit_note:" + id,
+                null, null, null, post));
         jdbc.sql("UPDATE \"Document\" SET status = 'posted', \"postedAt\" = " + NOW + ", \"postedBy\" = ?,"
                         + " \"journalEntryId\" = ?, \"amountResidual\" = 0, \"updatedAt\" = " + NOW + " WHERE id = ?")
                 .params(TenantContext.userId(), entry.get("id"), id).update();

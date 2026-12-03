@@ -1001,12 +1001,13 @@ public class StockPostingService {
         posting.post(PostingRequest.of(journal, date, description, sourceType, sourceId, postingKey, lines));
     }
 
+    /**
+     * Wave C (audit 2026-12-03): work in progress is its own account. Falling back to stock valuation made consume and
+     * output post Dr SV / Cr SV, so production netted to zero and WIP never showed; an unmapped {@code wip} now refuses
+     * the posting with the mapping's own message. {@code fallback} is kept for the callers' signatures only.
+     */
     private String wipOr(String fallback) {
-        try {
-            return determination.mapped("wip");
-        } catch (RuntimeException e) {
-            return fallback;
-        }
+        return determination.mapped("wip");
     }
 
     private Map<String, Object> product(String productId) {

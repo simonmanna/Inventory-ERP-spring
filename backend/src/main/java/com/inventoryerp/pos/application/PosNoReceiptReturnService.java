@@ -184,14 +184,16 @@ public class PosNoReceiptReturnService {
                     net = gross;
                     lineTax = net.multiply(rate).divide(BigDecimal.valueOf(100), scale, RoundingMode.HALF_UP);
                 }
-                Map<String, Object> product = SqlRows.one(jdbc.sql("SELECT p.\"incomeAccountOverrideId\" AS own,"
-                        + " c.\"incomeAccountId\" AS cat, p.\"salesUomId\" FROM \"Product\" p LEFT JOIN \"ProductCategory\" c"
+                Map<String, Object> product = SqlRows.one(jdbc.sql("SELECT c.\"incomeAccountId\" AS cat,"
+                        + " p.\"salesUomId\" FROM \"Product\" p LEFT JOIN \"ProductCategory\" c"
                         + " ON c.id = p.\"categoryId\" WHERE p.id = ?").param(r.productId()));
-                String income = determination.incomeAccount((String) product.get("own"), (String) product.get("cat"));
+                // Wave C: the revenue and tax accounts a POS sale of this product credits (category income, a group
+                // tax split over its children), so the return reverses exactly what the sale posted
+                String income = determination.incomeAccount(null, (String) product.get("cat"));
                 revenue.merge(income, net, BigDecimal::add);
                 if (lineTax.signum() > 0) {
-                    taxes.merge(determination.taxAccount((String) tax.get("accountId"), "tax_payable"), lineTax,
-                            BigDecimal::add);
+                    PosTaxSplit.split(jdbc, determination, orgId, r.taxId(), lineTax, scale)
+                            .forEach((acct, v) -> taxes.merge(acct, v, BigDecimal::add));
                 }
                 subtotal = subtotal.add(net);
                 taxTotal = taxTotal.add(lineTax);
@@ -217,7 +219,8 @@ public class PosNoReceiptReturnService {
             });
             taxes.forEach((acct, v) -> gl.add(PostingRequest.Line.debit(acct, v.toPlainString(), "Output tax reversed")));
             gl.add(PostingRequest.Line.credit(clearing, amount.toPlainString(), description));
-            Map<String, Object> entry = posting.post(new PostingRequest("GEN", Instant.now(), description, null, null,
+            Map<String, Object> entry = posting.post(new PostingRequest("GEN",
+                    sessions.businessPostingDate(in.cashSessionId()), description, null, null,
                     "pos_no_receipt_return", id, null, "pos_no_receipt_return:" + id, null, null, null, gl));
             String movementId = null;
             Object storeCreditBalance = null;

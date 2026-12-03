@@ -673,6 +673,17 @@ public class PostingService {
     }
 
     /**
+     * Decimal places of the organisation's base currency (UGX 0, USD 2; 2 when the currency row is missing). Wave C:
+     * callers that compute amounts themselves round to this, not to a hard-coded 2.
+     */
+    public int baseScale() {
+        String code = baseCurrency();
+        Integer dp = ReadMemo.get(() -> jdbc.sql("SELECT \"decimalPlaces\" FROM \"Currency\" WHERE code = ?").param(code)
+                .query(Integer.class).optional().orElse(null), "currency.decimalPlaces", code);
+        return dp == null ? 2 : dp;
+    }
+
+    /**
      * Rate of a posting, resolved before anything is written (owner decision D-PC1, ADR-S054): base currency keeps the
      * caller's rate or 1 (unchanged); a foreign currency takes the explicit document rate, else the rate table, else
      * the posting is refused and nothing is written.

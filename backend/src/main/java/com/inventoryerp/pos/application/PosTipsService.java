@@ -131,7 +131,8 @@ public class PosTipsService {
         } else {
             String amt = tip.amount().stripTrailingZeros().toPlainString();
             Map<String, Object> entry = posting.post(new PostingRequest(tender.journalCode() == null ? "CASH"
-                    : tender.journalCode(), Instant.now(), reason, null, null, "pos_tip", id, null, "pos_tip:" + id,
+                    : tender.journalCode(), sessions.businessPostingDate(cashSessionId), reason, null, null, "pos_tip", id,
+                    null, "pos_tip:" + id,
                     branchId, null, null, List.of(PostingRequest.Line.debit(tender.accountId(), amt, null),
                             PostingRequest.Line.credit(payable, amt, null))));
             entryId = (String) entry.get("id");
@@ -210,6 +211,65 @@ public class PosTipsService {
         });
     }
 
+    /**
+     * Wave C: reverse a tip taken by mistake or charged back, on its shift while the shift is open. A card / mobile tip
+     * reverses its journal entry (Dr Tips Payable / Cr tender); a cash tip goes back out of the drawer (Dr Tips Payable
+     * / Cr drawer). Only tips still outstanding on the shift can be reversed: what staff were already paid stays paid.
+     */
+    public Map<String, Object> reverse(String tipId, String reasonIn) {
+        String orgId = org();
+        String reason = reasonIn == null || reasonIn.isBlank() ? "Tip reversed" : reasonIn.trim();
+        return tx.execute(st -> {
+            Map<String, Object> tip = SqlRows.one(jdbc.sql("SELECT * FROM \"PosTip\" WHERE id = ? AND \"organizationId\" = ?"
+                    + " AND kind = 'tip' FOR UPDATE").params(tipId, orgId));
+            if (tip == null) {
+                throw ApiException.notFound("Tip not found");
+            }
+            String cashSessionId = (String) tip.get("cashSessionId");
+            Map<String, Object> s = SqlRows.one(jdbc.sql("SELECT id, status::text AS status, \"branchId\" FROM"
+                    + " \"CashSession\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(cashSessionId, orgId));
+            if (s == null || !"open".equals(s.get("status"))) {
+                throw ApiException.badRequest("A tip can only be reversed while its shift is open");
+            }
+            long done = jdbc.sql("SELECT count(*) FROM \"PosTip\" WHERE \"organizationId\" = ? AND \"reversalOfId\" = ?")
+                    .params(orgId, tipId).query(Long.class).single();
+            if (done > 0) {
+                throw ApiException.badRequest("This tip is already reversed");
+            }
+            BigDecimal amount = SqlRows.dec(tip, "amount");
+            BigDecimal outstanding = outstanding(orgId, cashSessionId);
+            if (amount.compareTo(outstanding) > 0) {
+                throw ApiException.badRequest("Tips already paid out cannot be reversed; the shift's outstanding tips are "
+                        + outstanding.stripTrailingZeros().toPlainString());
+            }
+            String movementId = null;
+            String entryId = null;
+            if ("cash".equals(tip.get("paymentMethod"))) {
+                movementId = (String) sessions.recordSystemMovement(cashSessionId, "pay_out", amount, reason + " · "
+                        + tip.get("reason"), tipsPayableAccount()).get("id");
+            } else if (tip.get("journalEntryId") != null) {
+                entryId = (String) posting.reverse((String) tip.get("journalEntryId"), null, reason + " · "
+                        + tip.get("reason")).get("id");
+            }
+            String id = UUID.randomUUID().toString();
+            jdbc.sql("INSERT INTO \"PosTip\" (id, \"organizationId\", \"cashSessionId\", \"branchId\", kind, \"invoiceId\","
+                            + " \"paymentMethod\", \"accountId\", amount, \"staffUserId\", reason, \"cashMovementId\","
+                            + " \"journalEntryId\", \"createdBy\", \"reversalOfId\")"
+                            + " VALUES (?, ?, ?, ?, 'reversal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    .params(id, orgId, cashSessionId, tip.get("branchId"), tip.get("invoiceId"), tip.get("paymentMethod"),
+                            tip.get("accountId"), amount, tip.get("staffUserId"), reason, movementId, entryId, user(),
+                            tipId)
+                    .update();
+            audit.recordInTx(AuditInput.of("PosTip", tipId, "cancel", null, Obj.of("reversalId", id, "amount",
+                    PosSql.js(amount), "method", tip.get("paymentMethod"), "reason", reason)));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("reversalId", id);
+            out.putAll(summaryOf(orgId, cashSessionId));
+            BusinessOutcome.record(jdbc, out, true);
+            return out;
+        });
+    }
+
     private BigDecimal outstanding(String orgId, String cashSessionId) {
         return jdbc.sql("SELECT coalesce(sum(CASE WHEN kind = 'tip' THEN amount ELSE -amount END), 0) FROM \"PosTip\""
                 + " WHERE \"organizationId\" = ? AND \"cashSessionId\" = ?").params(orgId, cashSessionId)
@@ -241,6 +301,10 @@ public class PosTipsService {
             if ("tip".equals(r.get("kind"))) {
                 collected = collected.add(amount);
                 byMethod.merge(String.valueOf(r.get("paymentMethod")), amount, BigDecimal::add);
+            } else if ("reversal".equals(r.get("kind"))) {
+                // Wave C: a reversed tip leaves the collected figures
+                collected = collected.subtract(amount);
+                byMethod.merge(String.valueOf(r.get("paymentMethod")), amount.negate(), BigDecimal::add);
             } else {
                 paidOut = paidOut.add(amount);
             }
