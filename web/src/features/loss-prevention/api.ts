@@ -401,3 +401,34 @@ export const useLpCorrelationComparison = (filters: Filters, enabled = true) => 
   enabled,
   queryFn: async () => (await api.get<CorrelationComparison>(`${BASE}/correlation/compare`, { params: filters })).data,
 });
+
+// ------------------------------------------------------------------ AI-5 (ADR-S102), operations
+
+export interface ServiceTimeRow {
+  station: string; hour: number | null; tickets: number;
+  prepP50Seconds: string | null; prepP90Seconds: string | null; serveP50Seconds: string | null; serveP90Seconds: string | null;
+}
+export interface BranchRow {
+  branchId: string; name: string | null; sales: number; total: string; averageTicket: string | null;
+  voidsPer100: string | null; refundsPer100: string | null; noSalesPer100: string | null;
+  openCases: number; slaBreaches: number; confirmedLoss: string | null;
+}
+export interface StaffingRow { hour: number; peopleIn: string; staffHours: number; sales: number; peoplePerStaff: string | null; advice: string | null }
+export interface AbandonmentRow {
+  zoneId: string; name: string; tillId: string; waits: number; served: number; abandoned: number;
+  incomplete: number; duplicates: number; abandonmentRate: string | null; coverage: string | null;
+}
+export interface BriefingItem { kind: string; severity: 'info' | 'warning' | 'critical'; text: string; link: string }
+
+const opsQuery = <T,>(path: string, filters: Filters) => ({
+  queryKey: [...KEY, 'operations', path, filters],
+  queryFn: async () => (await api.get<T>(`${BASE}/operations/${path}`, { params: filters })).data,
+});
+
+export const useLpServiceTimes = (f: Filters) => useQuery(opsQuery<{ rows: ServiceTimeRow[] }>('service-times', f));
+export const useLpBranches = (f: Filters) => useQuery(opsQuery<{ rows: BranchRow[] }>('branches', f));
+export const useLpStaffing = (f: Filters) =>
+  useQuery(opsQuery<{ rows: StaffingRow[]; status: 'ok' | 'insufficient_data'; days: number; note: string }>('staffing', f));
+export const useLpAbandonment = (f: Filters) => useQuery(opsQuery<{ rows: AbandonmentRow[]; note: string }>('abandonment', f));
+export const useLpBriefing = (f: Filters) =>
+  useQuery(opsQuery<{ businessDate: string; items: BriefingItem[]; note: string }>('briefing', f));

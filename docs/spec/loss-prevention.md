@@ -1077,6 +1077,22 @@ coverage** = sales at tills with a checkout camera whose moment the camera fully
 such sales. Below 0.80 coverage (or nothing eligible) the status is `insufficient_coverage` and the figure is null.
 Web: card on Insights (vision licence). A visual observation alone never opens a theft case.
 
+## Operations (AI-5, ADR-S102)
+
+Read-only figures computed on request from `LpEvent` and `LpCase` (no new table, no migration). Licence
+`LP_INSIGHTS`, permission `lp:view`, branch scope applied; figures per station, zone, hour or branch, never per
+person. Routes under `/loss-prevention/operations` (`from`, `to`, `branchId`, last 30 days by default):
+
+| Route | What |
+|---|---|
+| `GET /service-times` | Kitchen tickets per station and local hour (plus a whole-period row with `hour: null`): count, P50/P90 seconds from `kitchen.ticket_created` to the first `prepared` and `dispatched` stage. Negative times (sender clock) left out. |
+| `GET /abandonment` | Per `queue` zone linked to a till. A wait (person `vision.dwell`) is **served** when a `sale.completed` at that till falls between the start of the wait and 5 minutes after it ends; **each sale serves one wait** (earliest-ending wait first), and a sale sent twice under one `transactionId` counts once. A wait sent twice (same zone and same start/end, or the same `trackId`) counts once (`duplicates`; a track keeps its longest extent). A wait that is not `observed`, or overlaps a `vision.gap` of the zone, is **incomplete**: counted, left out of the rate, and shown as `coverage` = waits ÷ (waits + incomplete). Ordered by observed times, so arrival order does not matter; the ledger itself refuses a dwell without an end or ending before it starts. Fields: `waits`, `served`, `abandoned`, `incomplete`, `duplicates`, `abandonmentRate`, `coverage`. A trend, not a count of lost customers. Tested on ledger rows by `LpAbandonmentIT` (owner review 2026-12-01) and `LpOperationsMatchingTest`. |
+| `GET /staffing` | Per local hour: people in (entrance line crossings), staff-hours on the POS (distinct people recording sales), people per staff, and an advisory suggestion when an hour is above 1.5× or below 0.5× the median ratio. Withheld (`insufficient_data`) before 7 days of sales. Never applied to a rota. |
+| `GET /branches` | Per branch: sales, total, average ticket, voids / refunds / no-sales per 100 sales, open cases, SLA breaches and confirmed loss in the period. |
+| `GET /briefing?date&branchId` | The manager's daily briefing (default yesterday): rule-built sentences — sales against the same weekday of the 4 weeks before, voids at ≥ 5 per 100 sales, cases waiting / past due / critical, kitchen P90, offline edge agents — each with a link into AI Operations. No model writes it and it names no one. |
+
+Table turns stay on `GET /insights/tables` and `/insights/occupancy` (LP6b). Web: tab "Operations".
+
 ## Known limits (by design)
 
 - A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it
