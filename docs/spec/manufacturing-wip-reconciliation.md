@@ -91,7 +91,7 @@ sourceId = `"<processCode>:<periodId>"`. Date = period end 12:00 UTC, or now if 
 | Material issue (`skipGl`) | WIP | Stock | actual issue value (6 dp) | `process_costing` | `:261-276` |
 | Added cost with a credit account | WIP (`wipAccount()`) | given account | amount | `process_costing` | `:296-322` |
 | Added cost, record only | – | – | must cite an existing JE that put it in WIP | – | `:303-345` |
-| Abnormal loss | 5970 `abnormal_process_loss` | WIP | calculator | `process_costing` (key `manufacturing:process_abnormal:<org>:<periodId>`) | `:387-397` |
+| Abnormal loss | 5971 `abnormal_process_loss` (5970 before V828) | WIP | calculator | `process_costing` (key `manufacturing:process_abnormal:<org>:<periodId>`) | `:387-397` |
 | Transfer to the next process | – | – | **no journal**: WIP stays in the same account, moves between process sub-ledgers | – | `:400-417` |
 | Last-process output | Stock | WIP | standard × units, else completed cost | `process_costing` | `:420-433` |
 | Variance | variance accounts | WIP | completed − standard value | **`production_variance` / processCode** (key `inventory:production_variance:<org>:<periodId>`) | `:434-440`; `StandardCostService.java:263-264` |

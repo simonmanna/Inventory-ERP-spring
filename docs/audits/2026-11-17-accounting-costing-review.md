@@ -128,7 +128,7 @@ Numbers are the production reviewer's own. All were confirmed by reading the cod
 | 12 | Legacy STANDARD products without an active standard leave the production variance in the stock account |
 | 14 | Subcontract and resource labour are credited to the overhead-absorbed pool at an estimate and never matched to the supplier bill |
 | 15 | Rate changes ratchet absorbed cost upward (rates have no effective dates) |
-| 16 | Account 5970 carries both abnormal process loss and unabsorbed overhead |
+| 16 | Account 5970 carries both abnormal process loss and unabsorbed overhead — **fixed 2026-12-03 (V828: abnormal process loss → 5971)** |
 | 17 | The variance register double-counts an output shortfall (report only; the GL is right) |
 
 ### Known limitations of the fixes
