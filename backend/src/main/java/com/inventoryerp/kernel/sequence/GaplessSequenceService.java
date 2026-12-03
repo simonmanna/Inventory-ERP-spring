@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Gap-free document numbers (sales readiness INV-11): the counter row of {@code (organization, key)} is locked and
  * advanced inside the caller's transaction, so a number is used only when the caller commits, and concurrent callers
  * of one key queue on the row lock. On first use the counter starts after the highest number already carrying
- * {@code prefix} in {@code "Document"}, so numbering continues from what the PostgreSQL sequence issued before.
+ * {@code prefix} in {@code "Document"} or (POS, SF-02) {@code "Invoice"}, so numbering continues from what the PostgreSQL sequence issued before.
  */
 @Service
 public class GaplessSequenceService {
@@ -30,10 +30,14 @@ public class GaplessSequenceService {
         if (last == null) {
             // First use of the key: serialise the seeding, then insert the counter after the highest issued number.
             jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?))").param("gapless:" + org + ":" + key).query().listOfRows();
-            long seed = jdbc.sql("SELECT COALESCE(max(substring(\"documentNumber\" FROM ?)::bigint), 0) FROM \"Document\""
-                    + " WHERE \"organizationId\" = ? AND \"documentNumber\" LIKE ? AND substring(\"documentNumber\" FROM ?)"
-                    + " ~ '^[0-9]+$'").params(prefix.length() + 1, org, like(prefix) + "%", prefix.length() + 1)
-                    .query(Long.class).single();
+            // SF-02: POS invoices ("Invoice") share the INV series with sales invoices ("Document").
+            long seed = jdbc.sql("SELECT COALESCE(max(n), 0) FROM (SELECT substring(\"documentNumber\" FROM ?)::bigint AS n"
+                    + " FROM \"Document\" WHERE \"organizationId\" = ? AND \"documentNumber\" LIKE ? AND"
+                    + " substring(\"documentNumber\" FROM ?) ~ '^[0-9]+$' UNION ALL SELECT substring(\"invoiceNumber\" FROM ?)"
+                    + "::bigint FROM \"Invoice\" WHERE \"organizationId\" = ? AND \"invoiceNumber\" LIKE ? AND"
+                    + " substring(\"invoiceNumber\" FROM ?) ~ '^[0-9]+$') x").params(prefix.length() + 1, org,
+                            like(prefix) + "%", prefix.length() + 1, prefix.length() + 1, org, like(prefix) + "%",
+                            prefix.length() + 1).query(Long.class).single();
             last = jdbc.sql("INSERT INTO \"GaplessCounter\" (\"organizationId\", key, last) VALUES (?, ?, ?) ON CONFLICT"
                     + " (\"organizationId\", key) DO UPDATE SET last = \"GaplessCounter\".last + 1, \"updatedAt\" = now()"
                     + " RETURNING last").params(org, key, seed + 1).query(Long.class).single();

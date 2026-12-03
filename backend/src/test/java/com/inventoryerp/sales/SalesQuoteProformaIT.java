@@ -64,8 +64,9 @@ class SalesQuoteProformaIT extends ApiTestSupport {
     @Test
     @DisplayName("a quotation converts to an order keeping branch, terms, address, rate, UoM and variant fields")
     void convertKeepsFields() {
-        Map<String, Object> extra = new LinkedHashMap<>(Map.of("branchId", branch, "deliveryAddress", "Plot 9", "exchangeRate", 3,
-                "internalNotes", "secret margin note"));
+        // SF-14: the stated rate of a foreign-currency quote carries over (a company-currency order is always at rate 1)
+        Map<String, Object> extra = new LinkedHashMap<>(Map.of("branchId", branch, "deliveryAddress", "Plot 9", "currencyCode",
+                "USD", "exchangeRate", 3, "internalNotes", "secret margin note"));
         if (term != null) {
             extra.put("paymentTermId", term);
         }
@@ -77,6 +78,7 @@ class SalesQuoteProformaIT extends ApiTestSupport {
         JsonNode o = ok(200, "GET", "/sales/orders/" + so, null);
         assertThat(o.get("branchId").asString()).isEqualTo(branch);
         assertThat(o.get("deliveryAddress").asString()).isEqualTo("Plot 9");
+        assertThat(o.get("currencyCode").asString()).isEqualTo("USD");
         assertThat(o.get("exchangeRate").asDouble()).isEqualTo(3);
         assertThat(o.get("lines").size()).as("the charge is a service line").isEqualTo(2);
         if (term != null) {

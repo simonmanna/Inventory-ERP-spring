@@ -367,6 +367,7 @@ public class OrganizationsService {
                         + " VALUES (?, ?, 'Administrator', 'Full platform access', true, ?, now())")
                 .params(UUID.randomUUID().toString(), orgId, Permissions.ALL.toArray(String[]::new))
                 .update();
+        RoleTemplates.seed(jdbc, orgId); // SF-13
         UomSeed.seedUomCategories(jdbc, orgId);
         jdbc.sql("INSERT INTO \"Tax\" (id, \"organizationId\", name, code, type, rate, \"updatedAt\")"
                         + " VALUES (?, ?, 'No Tax', 'NONE', 'vat', 0, now())")

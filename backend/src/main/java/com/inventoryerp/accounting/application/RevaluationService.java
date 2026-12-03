@@ -89,6 +89,14 @@ public class RevaluationService {
     static final List<String> MONETARY_CATEGORIES = List.of("cash", "bank", "mobile_money", "petty_cash", "receivable",
             "payable", "tax", "current_liability", "non_current_liability");
 
+    /**
+     * The line's currency as an ISO code. Sales invoices, credit notes and POS refunds posted before V797 (2026-12-03)
+     * carry the Currency row id; their amounts and rates are right, only the label differs, and posted lines cannot
+     * be changed, so the code is resolved here.
+     */
+    static final String LINE_CCY = "COALESCE((SELECT cx.code FROM \"Currency\" cx WHERE cx.id = l.\"currencyId\"),"
+            + " l.\"currencyId\")";
+
     static final String MONETARY = "(a.\"fxRevaluation\" = 'monetary' OR (a.\"fxRevaluation\" = 'inherit' AND"
             + " c.key IN ('" + String.join("', '", MONETARY_CATEGORIES) + "') AND NOT EXISTS (SELECT 1 FROM \"AccountMapping\" m WHERE m.\"accountId\" = a.id"
             + " AND m.key IN ('" + String.join("', '", NON_MONETARY_MAPPINGS) + "') AND m.\"deletedAt\" IS NULL)))";
@@ -123,7 +131,7 @@ public class RevaluationService {
                         + " l.\"journalEntryId\" JOIN \"Account\" a ON a.id = l.\"accountId\" JOIN \"AccountCategory\" c"
                         + " ON c.id = a.\"categoryId\" WHERE l.\"organizationId\" = ? AND e.status::text IN ('posted',"
                         + " 'reversed') AND e.\"postingDate\" <= ? AND c.key IN ('receivable', 'payable') AND "
-                        + MONETARY + " AND l.\"currencyId\" IS NOT NULL AND upper(l.\"currencyId\") <> upper(?) AND"
+                        + MONETARY + " AND l.\"currencyId\" IS NOT NULL AND upper(" + LINE_CCY + ") <> upper(?) AND"
                         + " l.\"partnerId\" IS NULL GROUP BY a.id, a.code ORDER BY a.code")
                 .params(org, FiscalPeriodControl.ts(asOf), base)
                 .query((rs, n) -> out.add(new Warning("partnerless_foreign_lines", rs.getLong("n") + " foreign-currency"
@@ -139,7 +147,7 @@ public class RevaluationService {
                         + " deposit(s) are not yet classified as advance or refundable", null, null)));
         jdbc.sql("SELECT a.id, a.code FROM \"Account\" a WHERE a.\"organizationId\" = ? AND a.\"fxRevaluation\" ="
                         + " 'monetary' AND a.\"deletedAt\" IS NULL AND NOT EXISTS (SELECT 1 FROM \"JournalLine\" l WHERE"
-                        + " l.\"accountId\" = a.id AND l.\"currencyId\" IS NOT NULL AND upper(l.\"currencyId\") <> upper(?))"
+                        + " l.\"accountId\" = a.id AND l.\"currencyId\" IS NOT NULL AND upper(" + LINE_CCY + ") <> upper(?))"
                         + " ORDER BY a.code")
                 .params(org, base)
                 .query((rs, n) -> out.add(new Warning("monetary_without_foreign_lines", "Account " + rs.getString("code")
@@ -296,7 +304,7 @@ public class RevaluationService {
         // reversals post in base (no currency) and so never enter the basis.
         Map<String, BigDecimal> rates = new LinkedHashMap<>();
         List<Line> out = new ArrayList<>();
-        for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", a.code, l.\"currencyId\","
+        for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", a.code, " + LINE_CCY + " AS \"currencyId\","
                         + " l.\"partnerId\", p.name AS \"partnerName\","
                         + " sum(l.debit - l.credit) AS foreign, sum(l.\"baseDebit\" - l.\"baseCredit\") AS base"
                         + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
@@ -304,8 +312,8 @@ public class RevaluationService {
                         + " LEFT JOIN \"Partner\" p ON p.id = l.\"partnerId\""
                         + " WHERE l.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed')"
                         + " AND e.\"postingDate\" <= ? AND " + MONETARY + " AND l.\"currencyId\" IS NOT"
-                        + " NULL AND l.\"currencyId\" <> ? GROUP BY l.\"accountId\", a.code, l.\"currencyId\","
-                        + " l.\"partnerId\", p.name ORDER BY a.code, l.\"currencyId\", p.name NULLS FIRST")
+                        + " NULL AND " + LINE_CCY + " <> ? GROUP BY l.\"accountId\", a.code, 3,"
+                        + " l.\"partnerId\", p.name ORDER BY a.code, 3, p.name NULLS FIRST")
                 .params(organizationId, FiscalPeriodControl.ts(asOf), baseCode))) {
             BigDecimal foreign = SqlRows.dec(l, "foreign");
             BigDecimal base = SqlRows.dec(l, "base");

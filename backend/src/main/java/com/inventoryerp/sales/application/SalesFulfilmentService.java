@@ -63,7 +63,7 @@ public class SalesFulfilmentService {
                 : str(in.get("siteId")), blank(str(in.get("locationId"))) ? null : str(in.get("locationId")), date, null,
                 null, blank(str(in.get("priority"))) ? null : str(in.get("priority")), null, null, null,
                 str(in.get("notes"))));
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("deliveryOrder", d.get("code"))));
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("deliveryOrder", d.get("code"))));
         return d;
     }
 
@@ -93,6 +93,9 @@ public class SalesFulfilmentService {
         for (Map<String, Object> l : db.rows("SELECT l.*, p.\"billingBasis\" FROM \"SalesOrderLine\" l LEFT JOIN"
                 + " \"Product\" p ON p.id = l.\"productId\" WHERE l.\"orderId\" = ? FOR UPDATE OF l", orderId)) {
             String lineId = str(l.get("id"));
+            if (l.get("productId") == null) {
+                continue; // SF-10: a free-text line is fulfilled on the ordered quantity by the order itself
+            }
             Map<String, Object> f = fromFleet.getOrDefault(lineId, Map.of());
             BigDecimal loaded = dec(f.get("loaded"));
             BigDecimal dispatched = dec(f.get("dispatched")).max(BigDecimal.ZERO);
@@ -303,6 +306,12 @@ public class SalesFulfilmentService {
         if (qty.signum() < 0) {
             throw ApiException.badRequest("quantity must not be less than 0");
         }
+        // SF-23: never above what was ordered (less cancelled) or, for an accepted over-delivery, what was accepted.
+        BigDecimal cap = dec(l.get("quantity")).subtract(dec(l.get("qtyCancelled"))).max(dec(l.get("qtyAccepted")));
+        if (qty.compareTo(cap) > 0) {
+            throw ApiException.badRequest("Billable quantity cannot exceed " + cap.stripTrailingZeros().toPlainString()
+                    + " (ordered less cancelled, or accepted)");
+        }
         BigDecimal net = dec(l.get("qtyInvoiced")).subtract(dec(l.get("qtyCredited")));
         if (qty.compareTo(net) < 0) {
             throw ApiException.badRequest("Billable quantity cannot go below the net invoiced quantity ("
@@ -311,7 +320,7 @@ public class SalesFulfilmentService {
         decide(orderId, lineId, "manual", qty, dec(l.get("qtyBillable")), reason);
         db.update("UPDATE \"SalesOrderLine\" SET \"qtyBillable\" = ? WHERE id = ?"
                 + " AND \"organizationId\" = ?", qty, lineId, org());
-        audit.record(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("lineId", lineId, "billable", qty,
+        audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("lineId", lineId, "billable", qty,
                 "reason", reason)));
         orders.refreshStatus(orderId);
         return fulfilment(orderId);

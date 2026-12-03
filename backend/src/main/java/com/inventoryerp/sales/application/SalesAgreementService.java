@@ -166,7 +166,7 @@ public class SalesAgreementService {
         Map<String, Object> row = db.insert("SalesAgreement", d);
         String id = str(row.get("id"));
         writeLines(id, in.get("lines"));
-        audit.record(AuditInput.of("SalesAgreement", id, "create", null, Obj.of("number", row.get("number"))));
+        audit.recordWithCommand(AuditInput.of("SalesAgreement", id, "create", null, Obj.of("number", row.get("number"))));
         return get(id);
     }
 
@@ -199,7 +199,7 @@ public class SalesAgreementService {
         if (in.containsKey("lines")) {
             writeLines(id, in.get("lines"));
         }
-        audit.record(AuditInput.of("SalesAgreement", id, "update", null, Obj.of("fields", d.keySet())));
+        audit.recordWithCommand(AuditInput.of("SalesAgreement", id, "update", null, Obj.of("fields", d.keySet())));
         return get(id);
     }
 
@@ -295,7 +295,7 @@ public class SalesAgreementService {
         }
         db.patch("SalesAgreement", id, Obj.of("status", "active", "approvedById", user(), "approvedAt", Instant.now()),
                 true);
-        audit.record(AuditInput.of("SalesAgreement", id, "approve", null, Obj.of("status", "active")));
+        audit.recordWithCommand(AuditInput.of("SalesAgreement", id, "approve", null, Obj.of("status", "active")));
         return get(id);
     }
 
@@ -321,7 +321,7 @@ public class SalesAgreementService {
             throw ApiException.badRequest(message);
         }
         db.patch("SalesAgreement", id, Obj.of("status", to), true);
-        audit.record(AuditInput.of("SalesAgreement", id, "update", null, Obj.of("status", to)));
+        audit.recordWithCommand(AuditInput.of("SalesAgreement", id, "update", null, Obj.of("status", to)));
         return get(id);
     }
 

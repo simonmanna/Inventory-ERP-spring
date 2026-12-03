@@ -1183,3 +1183,112 @@ kernel approval engine, not a direct check. A4 now has **no deviations**.
 - Tests: `SalesOrderDocumentIT` (PDF + workbook content, 403 without `sales:order:read`, 404 for an unknown order).
 - Later the same day: *Warehouse* moved from the header to the Delivery & fulfilment tab; the header fields split
   evenly over its two columns; the Billing tab is named *Billing and Payments*; the *Confirmed* date left the header.
+
+## Sales flow readiness fixes (2026-12-01, V790–V791, owner request "fix & enhance")
+
+Fixes from the order-to-cash readiness review of 2026-12-01. Each is covered by `SalesFlowReadinessIT` unless noted.
+
+Deviations (behaviour changes):
+
+- **One INV series (SF-02, V790).** POS invoices take their number from the same gap-free counter `invoice:<year>` as
+  sales invoices (before: a separate PostgreSQL sequence with the same `INV-YYYY-` prefix, so a number could repeat).
+  V790 starts each counter after the highest INV number already issued in `Invoice` or `Document`.
+- **Partial invoices in a 0-decimal currency (SF-01).** The invoice link stores the invoice line's own total; the post
+  guard allows one minor unit of the invoice currency for links written before.
+- **Price source decided by the server (SF-03).** `priceSource` and `listPrice` from a request are ignored; a line is
+  `quotation`-priced only when its quotation line exists for the same product, at the same price, with no more discount.
+  An order discount on top makes an agreement-priced line `manual`.
+- **Change requests and the commercial rules (SF-04).** Approving a change request evaluates the approval reasons on the
+  amended order; a reason the confirmed order did not have needs `sales:order:approve` too ("This change needs a sales
+  order approver: …").
+- **Done orders reopen (SF-05).** A done order billed through Sales whose net invoiced quantity no longer equals what it
+  may bill (an invoice cancelled, a credit reversed) goes back to confirmed.
+- **Order outcome after voids and reversals (SF-06).** `payment.voided` carries `documentIds`; a credit-note reversal
+  publishes `creditnote.reversed`; the nightly job also revisits settled orders whose documents changed and recomputes
+  invoiced quantities first.
+- **Gate pass limited to issued goods (SF-07).** A pass for a sales order (or its invoices and deliveries) goes out only
+  while it and the used passes of the order stay within what the order's deliveries dispatched, per stock-tracked
+  product (`exceeds_issued`). Passes can still be prepared in advance. Covered by `GatePassIT`.
+- **Return receive location (SF-08).** Without a location the goods come back to the warehouse their last delivery
+  left from; the return screen has a location picker.
+- **Return credit per invoice (SF-09).** A return is credited with one credit note per invoice the quantity was billed
+  on (newest first); refunds are paid per note. `SalesReturn.creditNoteId` keeps the first note.
+- **Free-text lines (SF-10).** Lines without a product (transport, installation and other charges) are fulfilled on
+  the ordered quantity when the order is confirmed (delivered and billable) and do not block a cancel. Service
+  *products* keep the delivery flow, because aggregates delivered by truck are set up as service products.
+- **Down-payment deposits (SF-11).** Only what the customer paid on the down-payment invoice can be refunded in money;
+  a deposit applied before its invoice was paid keeps that much outstanding on the sale.
+- **Role templates (SF-13, V791).** Salesperson, Sales Manager, Dispatcher, AR Clerk, Credit Controller in every
+  organization (editable, not system roles; new organizations get them too). Covered by `RoleTemplatesTest`.
+- **Invoice PDF (SF-15).** `/exports/invoice` prints a tax invoice: seller and buyer TIN, currency, unit, discount,
+  net / tax / total per line, tax breakdown, amounts in the currency's decimals, due date on its own calendar day
+  (it printed a day early). Differs from the Nest layout.
+- **Billable override capped (SF-23)** at ordered less cancelled (or accepted, for an accepted over-delivery).
+- **Cancel takes untouched delivery orders (SF-25)** with it instead of asking to cancel them in Fleet first.
+- **No future receipts (SF-31).** Receipts and deposits dated after today (organization zone) are refused.
+- **Customer and size checks (SF-32).** A supplier that is not a customer cannot be sold to; quantity above 10^9 or a
+  line above 10^13 is a 400 instead of a 500.
+- **Screens.** The order form sends a discount only when one was typed (SF-12: it sent 0 and overrode customer,
+  pricelist, promotion and agreement discounts), prices a picked product at once through the price engine, hides the
+  currency field unless the order already has one (SF-14, until foreign-currency orders work end to end) and no longer
+  offers the sales quarantine as an order warehouse.
+
+Second round (same request, V792):
+
+- **Stock check per product (SF-33).** With stock policy "block", lines of the same product and warehouse draw on the
+  same free stock (two lines of 60 against 100 free are short by 20). The ATP lines carry `variantId` and `locationId`.
+- **Holds and drafts (SF-33).** A manual hold on an order already on credit / customer hold is refused ("Order is already
+  on credit hold"), so releasing it can no longer skip the credit override. A draft with an open advance cannot be
+  deleted ("Refund or apply the deposits of this order first").
+- **Discount precision (SF-29).** Derived discount percents (amount → percent, line and order discount combined) are
+  rounded to the stored 4 decimals before they price the line (7.5 % + 2.25 % = 9.5813 %).
+- **Invoice header (SF-30).** An invoice of an order without a payment term is due on its issue date; the invoice takes
+  the order's branch; order lines are taxed through the customer's default fiscal position, as the invoice is.
+- **Return attachments (SF-27).** `sales_return` is a DMS record type.
+- **Credit-note refunds (SF-28, V792).** Each refund of a credit note is recorded in `CreditNoteRefund`; voiding the
+  refund payment gives the credit back to the note and refreshes its sale.
+- **Line warehouse at dispatch (SF-24).** A trip whose lines all name one warehouse on the sales order line leaves (and
+  issues stock) from it; mixed lines keep the delivery order's location.
+- **Jobs (SF-35).** Each recurring schedule runs in its own transaction (a failing one is retried next run and its owner
+  alerted); dunning runs of one organization are serialised.
+- **Screens (SF-34).** The order form keeps unsaved edits across background refetches and warns before leaving; a
+  rejected order with new edits is saved before it is resubmitted; credit-note Post / Allocate keep one idempotency key
+  per action and cannot be clicked twice; the order product picker reads the whole catalogue.
+
+Third round (same programme, V793–V797, owner request "fix all of the above and make it production ready"):
+
+- **Events that survive a crash (SF-18, V793).** `invoice.posted` / `invoice.cancelled`, `creditnote.issued` /
+  `creditnote.reversed` and `payment.allocated` / `payment.voided` are written to the outbox in the posting transaction
+  (`EventBus.publishFact`), not after commit. A sales projection that fails is logged `failed` in
+  `SalesProcessedEvent`; `SalesEventRetryJob` (every `SALES_EVENT_RETRY_MS`, default 5 min, ShedLock) re-runs it up to 8
+  times within 7 days (`attempts`, `retriedAt`), then leaves it for the nightly reconciliation.
+- **Audit in the transaction (SF-19, V794).** Sales and invoicing services write their audit row in the command's
+  transaction (`AuditService.recordWithCommand`), so a committed change always has its audit row. `AuditLog` is
+  append-only (trigger `AuditLog_append_only`; only the evidence-purge escape hatch may delete).
+  `GET /sales/orders/{id}/timeline` (order read) lists the audited changes of the order, its invoices / credit notes,
+  returns and advances, and the events the order received; the order's "Other" tab shows it as "Activity".
+- **Cash before dispatch (SF-20, V795).** Sales setting `cashPaidBeforeDelivery` (default off = previous behaviour). On:
+  a trip carrying a cash order cannot be dispatched until the order is paid ("Sales order N is a cash sale and must be
+  paid before its goods leave (x of y received)").
+- **Second person on returns and credits (SF-21/22).** New SoD pair `sales_return` (off until activated): the requester
+  of a return cannot approve it, and whoever raised or posted a credit note cannot refund it. Approval workflow types
+  `credit_note` (band on the functional amount) and `sales_credit_refund`: a covered sales credit note is saved as a
+  draft with `needsApproval` / `approvalRequestId` and posted later with `POST /sales/credit-notes/{id}/post`; a covered
+  refund is refused 403 "Credit refund requires approval. Request ID: …" until approved. No workflow = previous behaviour.
+- **Send again and rejected goods (SF-26, V796).** `GET /sales/orders/{id}/redeliverable` and
+  `POST /sales/orders/{id}/redeliver` put units lost on finished trips (damaged, short) and not credited back on the
+  order's delivery plan (`SalesOrderLine.qtyRedeliver`). `GET /sales/quarantine`, `POST /sales/quarantine/release` (back to
+  a stock location) and `POST /sales/quarantine/scrap` (waste issue, reason required) clear goods rejected at delivery;
+  screen Sales → Rejected goods. Fix: re-syncing a delivery order after a rejection no longer plans the rejected units
+  twice (`FleetDeliveryOrderService.resyncFromSource` counts dispatched − returned).
+- **Reversed credit on the return (SF-28).** `GET /sales/returns/{id}` carries `creditNoteNumber`, `creditNoteStatus`,
+  `creditNoteResidual`, `creditReversed` and `creditReversedAt`; the return page shows "Credit note reversed".
+- **Foreign currency (SF-14, V797).** Customer documents store the ISO currency code in `Document.currencyId` (V797
+  converts rows that held the Currency id; reports join on either). A foreign order takes its rate from the rate table
+  (sales policy) when none is entered, and is refused without one ("There is no exchange rate for X to Y: enter the rate
+  on the order"); an order in the company currency is always at rate 1; list prices are converted into the order currency. Credit exposure and collection aging are in the
+  company currency. The invoice page shows and receives in the invoice currency. Journal lines posted before V797
+  keep the Currency id as their label (posted lines are immutable; amounts and rates are right); FX revaluation reads
+  that label as its code, so those lines are revalued instead of refusing the run.
+
+Operations (SF-17): `docs/runbooks/sales-go-live.md`.

@@ -19,6 +19,8 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.approvals.ApprovalsService;
+import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -28,7 +30,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Credit as its own flow (SG-7): a credit note with or without a return, allocating open credit to invoices, refunding
@@ -65,6 +70,21 @@ public class SalesCreditFlowService {
 
     private SalesOutcomeService outcome;
     private SalesBillingService billing;
+    private ApprovalsService approvals;
+    private SegregationOfDutiesService sod;
+    private TransactionTemplate newTx;
+
+    /** Approval type of paying a credit note's credit back to the customer (SF-21; inactive until configured). */
+    public static final String REFUND_APPROVAL = "sales_credit_refund";
+
+    /** SF-21 / SF-22: the approval engine, separation of duties and a new transaction for refused requests. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setControls(ApprovalsService approvals, SegregationOfDutiesService sod, PlatformTransactionManager txm) {
+        this.approvals = approvals;
+        this.sod = sod;
+        this.newTx = new TransactionTemplate(txm);
+        this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
 
     /** ADR-S094 §7.3: a credit posted from a sales command refreshes the sale it touches, in the same transaction. */
     @org.springframework.beans.factory.annotation.Autowired
@@ -137,9 +157,46 @@ public class SalesCreditFlowService {
         Map<String, Object> cn = creditNotes.create(new CreditNoteInput(partner, LocalDate.now(BusinessZone.get()).toString(), null, null, reason,
                 blank(invoiceId) ? null : invoiceId, lines), new SourceRef.CreditFor(blank(invoiceId) ? null : invoiceId, "sales"));
         String id = str(cn.get("id"));
-        creditNotes.post(id, "none");
         markType(id, type);
-        audit.record(AuditInput.of("Document", id, "create", null, Obj.of("creditType", type, "reason", reason)));
+        audit.recordWithCommand(AuditInput.of("Document", id, "create", null, Obj.of("creditType", type, "reason", reason)));
+        // SF-21 / SF-22: when a credit_note approval workflow covers this credit (type, amount), it is kept as a draft
+        // with its approval request, both committed; it is posted once approved (postDraft).
+        Map<String, Object> draft = creditNotes.findOne(id);
+        Map<String, Object> snapshot = Obj.of("amount", JsNumbers.js(functional(draft)), "partnerId", partner,
+                "creditType", type, "document", "credit note " + draft.get("documentNumber"));
+        if (approvals != null && approvals.wouldRequireApproval("credit_note", snapshot)) {
+            Map<String, Object> gate = approvals.checkOrRequestApproval("credit_note", id, snapshot);
+            draft.put("needsApproval", true);
+            draft.put("approvalRequestId", gate == null ? null : gate.get("requestId"));
+            return draft;
+        }
+        creditNotes.post(id, "none");
+        refreshSales(id);
+        return creditNotes.findOne(id);
+    }
+
+    private static BigDecimal functional(Map<String, Object> doc) {
+        BigDecimal rate = doc.get("exchangeRate") == null ? BigDecimal.ONE : dec(doc.get("exchangeRate"));
+        return dec(doc.get("totalAmount")).multiply(rate.signum() > 0 ? rate : BigDecimal.ONE);
+    }
+
+    /**
+     * SF-22: post a sales credit kept as a draft for approval (refused with the request id while it is pending). Posts
+     * without restocking, as the credit was raised: goods come back through a sales return.
+     */
+    @Transactional
+    public Map<String, Object> postDraft(String id) {
+        Map<String, Object> cn = db.row("SELECT status::text AS status, data->>'creditType' AS \"creditType\" FROM"
+                + " \"Document\" WHERE id = ? AND \"organizationId\" = ? AND \"documentType\"::text = 'credit_note' FOR"
+                + " UPDATE", id, org());
+        if (cn == null || blank(str(cn.get("creditType")))) {
+            throw ApiException.notFound("Credit note not found");
+        }
+        if (!"draft".equals(cn.get("status"))) {
+            throw ApiException.badRequest("Only a draft credit note can be posted");
+        }
+        creditNotes.post(id, "none");
+        audit.recordWithCommand(AuditInput.of("Document", id, "approve", null, Obj.of("posted", true)));
         refreshSales(id);
         return creditNotes.findOne(id);
     }
@@ -163,15 +220,47 @@ public class SalesCreditFlowService {
     @Transactional
     public Map<String, Object> refund(String id, Map<String, Object> in) {
         Map<String, Object> cn = creditNotes.findOne(id);
+        // SF-21: whoever raised the credit does not also pay it out (when the sales_return pair is on), and a refund
+        // workflow, when configured, approves each refund once.
+        Map<String, Object> maker = db.row("SELECT \"createdBy\", \"postedBy\" FROM \"Document\" WHERE id = ? AND"
+                + " \"organizationId\" = ?", id, org());
+        if (sod != null && maker != null) {
+            sod.assertSeparated(SegregationOfDutiesService.SALES_RETURN, "Document", id,
+                    java.util.Arrays.asList(str(maker.get("createdBy")), str(maker.get("postedBy"))));
+        }
+        String approvalId = refundApproval(id, cn, dec(cn.get("amountResidual")), str(in.get("paymentMethod")));
         BigDecimal open = creditNotes.takeOpenCredit(id).setScale(2, RoundingMode.HALF_UP);
         if (open.signum() <= 0) {
             throw ApiException.badRequest("This credit note has no credit left to refund");
         }
+        if (approvalId != null) {
+            approvals.consumeApproval(approvalId, "credit-refund:" + id);
+        }
         Map<String, Object> p = payOut(id, str(cn.get("partnerId")), open, str(in.get("paymentMethod")),
                 str(in.get("accountId")), decimal(in.get("exchangeRate")), "Refund of credit note " + cn.get("documentNumber"));
-        audit.record(AuditInput.of("Document", id, "update", null, Obj.of("refund", JsNumbers.js(open), "paymentId", p.get("id"))));
+        audit.recordWithCommand(AuditInput.of("Document", id, "update", null, Obj.of("refund", JsNumbers.js(open), "paymentId", p.get("id"))));
         refreshSales(id);
         return Obj.of("creditNoteId", id, "refunded", JsNumbers.js(open), "paymentId", p.get("id"));
+    }
+
+    /** The approved refund request to consume, null when no workflow applies; 403 with the request id while pending. */
+    private String refundApproval(String id, Map<String, Object> cn, BigDecimal amount, String method) {
+        if (approvals == null) {
+            return null;
+        }
+        BigDecimal rate = cn.get("exchangeRate") == null ? BigDecimal.ONE : dec(cn.get("exchangeRate"));
+        Map<String, Object> snapshot = Obj.of("amount", JsNumbers.js(amount.multiply(rate.signum() > 0 ? rate
+                : BigDecimal.ONE)), "partnerId", cn.get("partnerId"), "paymentMethod", blank(method) ? "bank" : method,
+                "document", "credit note " + cn.get("documentNumber"));
+        Map<String, Object> gate = newTx.execute(s -> approvals.checkOrRequestApproval(REFUND_APPROVAL, id, snapshot));
+        if (gate == null) {
+            return null;
+        }
+        if (Boolean.TRUE.equals(gate.get("needsApproval"))) {
+            throw ApiException.forbidden("Credit refund requires approval. Request ID: " + gate.get("requestId")
+                    + ". Please have an authorized person approve it via the approvals endpoint.");
+        }
+        return str(gate.get("requestId"));
     }
 
     /**
@@ -183,13 +272,16 @@ public class SalesCreditFlowService {
             String accountId, BigDecimal exchangeRate, String reference) {
         String m = blank(method) ? "bank" : method;
         CreditNoteService.ForeignCredit fc = creditNotes.foreignCredit(creditNoteId);
-        if (fc == null) {
-            return payments.createCustomerRefund(new PaymentInput(partnerId, LocalDate.now(BusinessZone.get()).toString(), amount, m,
-                    accountId, reference, null, List.of(), null, true, null, null), true, true);
-        }
-        return payments.createForeignCreditRefund(new PaymentInput(partnerId, LocalDate.now(BusinessZone.get()).toString(), amount, m,
-                accountId, reference, null, List.of(), null, true, null, null, fc.currency(), exchangeRate),
-                fc.carryingRate());
+        Map<String, Object> p = fc == null
+                ? payments.createCustomerRefund(new PaymentInput(partnerId, LocalDate.now(BusinessZone.get()).toString(),
+                        amount, m, accountId, reference, null, List.of(), null, true, null, null), true, true)
+                : payments.createForeignCreditRefund(new PaymentInput(partnerId, LocalDate.now(BusinessZone.get())
+                        .toString(), amount, m, accountId, reference, null, List.of(), null, true, null, null,
+                        fc.currency(), exchangeRate), fc.carryingRate());
+        // SF-28: a void of this refund gives the credit back to the note.
+        db.update("INSERT INTO \"CreditNoteRefund\" (\"paymentId\", \"organizationId\", \"creditNoteId\", amount) VALUES (?,"
+                + " ?, ?, ?)", p.get("id"), org(), creditNoteId, amount);
+        return p;
     }
 
     private static BigDecimal decimal(Object v) {

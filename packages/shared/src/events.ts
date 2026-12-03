@@ -25,6 +25,7 @@ export const EVENTS = {
   InvoicePaid: 'invoice.paid',
   InvoiceCancelled: 'invoice.cancelled',
   CreditNoteIssued: 'creditnote.issued',
+  CreditNoteReversed: 'creditnote.reversed',
   PaymentReceived: 'payment.received',
   PaymentAllocated: 'payment.allocated',
   // purchasing / AP
@@ -528,6 +529,7 @@ export interface DomainEventMap {
   'invoice.paid': DocumentEventPayload;
   'invoice.cancelled': DocumentEventPayload;
   'creditnote.issued': DocumentEventPayload;
+  'creditnote.reversed': DocumentEventPayload;
   'payment.received': PaymentEventPayload;
   'payment.allocated': PaymentAllocatedPayload;
   'bill.posted': DocumentEventPayload;

@@ -82,7 +82,12 @@ export function InvoiceDetailPage() {
   const receivePosPayment = useReceivePayment();
   const { data: openSession } = useOpenSession();
   const has = useAuthStore((s) => s.hasPermission);
-  const currency = useAuthStore((s) => s.organization?.currencyCode ?? 'IDR');
+  const orgCurrency = useAuthStore((s) => s.organization?.currencyCode ?? 'IDR');
+  // SF-14: a foreign-currency invoice is shown, and received, in its own currency (its ISO code; a legacy row id is
+  // not a code, so it falls back to the company currency)
+  const docCurrency = typeof inv?.currencyId === 'string' && /^[A-Za-z]{3}$/.test(inv.currencyId.trim()) ? inv.currencyId.trim().toUpperCase() : null;
+  const currency = docCurrency ?? orgCurrency;
+  const foreignDoc = !!docCurrency && docCurrency !== orgCurrency.toUpperCase();
 
   const [activeTab, setActiveTab] = useState<'lines' | 'delivery' | 'journal' | 'info' | 'payments' | 'attachments'>('lines');
   const [payOpen, setPayOpen] = useState(false);
@@ -206,6 +211,7 @@ export function InvoiceDetailPage() {
           reference: reference.trim() || undefined,
           accountId: accountId || undefined,
           allocations: [{ documentId: inv.id, amount: amt }],
+          ...(foreignDoc ? { currencyCode: currency } : {}),
         }) as { id?: string; paymentNumber?: string } | undefined;
         if (payFiles.length && payment?.id) {
           const paymentId = payment.id;

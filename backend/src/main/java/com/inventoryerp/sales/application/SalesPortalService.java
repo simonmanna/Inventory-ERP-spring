@@ -118,7 +118,7 @@ public class SalesPortalService {
                     + " and statement, and to pay online:\n\n" + url + "\n\nThe link is personal and valid until "
                     + LocalDate.ofInstant(expires, java.time.ZoneOffset.UTC) + ".\n", null);
         }
-        audit.record(AuditInput.of("CustomerPortalAccess", str(row.get("id")), "create", null, Obj.of("partnerId",
+        audit.recordWithCommand(AuditInput.of("CustomerPortalAccess", str(row.get("id")), "create", null, Obj.of("partnerId",
                 partnerId, "email", email, "expiresAt", expires, "emailed", emailed)));
         Map<String, Object> out = access(str(row.get("id")));
         out.put("token", token);
@@ -153,7 +153,7 @@ public class SalesPortalService {
         db.require("CustomerPortalAccess", id, "Portal access not found");
         db.update("UPDATE \"CustomerPortalAccess\" SET \"revokedAt\" = " + SalesDb.NOW + " WHERE id = ? AND"
                 + " \"organizationId\" = ? AND \"revokedAt\" IS NULL", id, org());
-        audit.record(AuditInput.of("CustomerPortalAccess", id, "update", null, Obj.of("revoked", true)));
+        audit.recordWithCommand(AuditInput.of("CustomerPortalAccess", id, "update", null, Obj.of("revoked", true)));
         return access(id);
     }
 
@@ -254,7 +254,7 @@ public class SalesPortalService {
     public Map<String, Object> acceptQuotation(String id) {
         ownQuotation(id);
         quotations.accept(id);
-        audit.record(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("via", "customer_portal")));
+        audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("via", "customer_portal")));
         return quotation(id);
     }
 

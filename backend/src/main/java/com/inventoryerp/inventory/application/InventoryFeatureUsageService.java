@@ -153,7 +153,7 @@ public class InventoryFeatureUsageService {
             new Def("process_costing", "Process-costing periods",
                     "SELECT 1 FROM \"ProcessCostPeriod\" WHERE \"organizationId\" = :org"),
             new Def("multi_currency_bills", "Vendor bills in a foreign currency",
-                    "SELECT 1 FROM \"Document\" d JOIN \"Currency\" c ON c.id = d.\"currencyId\" JOIN \"Organization\" o"
+                    "SELECT 1 FROM \"Document\" d JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") JOIN \"Organization\" o"
                             + " ON o.id = d.\"organizationId\" WHERE d.\"organizationId\" = :org AND d.\"documentType\""
                             + " = 'vendor_bill' AND c.code <> o.\"currencyCode\""),
             new Def("vendor_bills", "Vendor bills",

@@ -97,6 +97,8 @@ public class SalesAtpService {
             Map<String, Object> a = atp(str(l.get("productId")), str(l.get("variantId")), open, str(l.get("uomId")),
                     location(l, o), str(l.get("id")));
             a.put("lineId", l.get("id"));
+            a.put("variantId", l.get("variantId"));
+            a.put("locationId", location(l, o));
             a.put("reserved", JsNumbers.js(dec(l.get("qtyReserved"))));
             a.put("promisedDate", l.get("promisedDate"));
             a.put("promiseAtRisk", l.get("promiseAtRisk"));
@@ -336,7 +338,22 @@ public class SalesAtpService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> shortages(String orderId) {
         List<Map<String, Object>> out = new ArrayList<>();
+        // SF-33: lines of the same product draw on the same free stock; each line saw all of it, so two lines of 60
+        // against 100 free both passed. Consume the free stock line by line (base units) per product and warehouse.
+        Map<String, BigDecimal> used = new java.util.HashMap<>();
         for (Map<String, Object> a : castLines(forOrder(orderId).get("lines"))) {
+            String productId = str(a.get("productId"));
+            String uomId = str(a.get("uomId"));
+            BigDecimal factor = blank(uomId) ? BigDecimal.ONE : uoms.factorToBase(productId, uomId);
+            String key = productId + "|" + a.get("variantId") + "|" + a.get("locationId");
+            BigDecimal need = dec(a.get("quantity")).multiply(factor);
+            BigDecimal free = dec(a.get("availableNow")).multiply(factor);
+            BigDecimal before = used.getOrDefault(key, BigDecimal.ZERO);
+            used.put(key, before.add(need));
+            BigDecimal shortBase = before.add(need).subtract(free).max(BigDecimal.ZERO).min(need);
+            if (shortBase.compareTo(dec(a.get("shortage")).multiply(factor)) > 0) {
+                a.put("shortage", unit(shortBase, factor));
+            }
             if (dec(a.get("shortage")).signum() > 0) {
                 out.add(Obj.of("lineId", a.get("lineId"), "productId", a.get("productId"), "shortage", a.get("shortage"),
                         "available", a.get("availableNow"), "fullFillLocation", a.get("fullFillLocation"),

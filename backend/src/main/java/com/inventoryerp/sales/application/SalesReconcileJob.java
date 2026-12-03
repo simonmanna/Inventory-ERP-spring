@@ -110,23 +110,31 @@ public class SalesReconcileJob {
     }
 
     /**
+     * The sales whose stored outcome may be stale (alias {@code o}): not settled, never computed, or (SF-06) settled but
+     * one of their invoices or credit notes changed after the outcome was stored (a receipt voided, a credit reversed,
+     * an invoice cancelled).
+     */
+    static final String STALE = "o.status <> 'draft' AND o.\"deletedAt\" IS NULL AND (o.\"outcomeAt\" IS NULL OR"
+            + " o.\"settlementStatus\" = 'open' OR EXISTS (SELECT 1 FROM \"SalesInvoiceLink\" k JOIN \"Document\" d ON"
+            + " d.id = k.\"documentId\" WHERE k.\"orderId\" = o.id AND d.\"updatedAt\" > o.\"outcomeAt\"))";
+
+    /**
      * ADR-S094 §4.4: recompute the stored outcome of every sale not settled yet (or never computed), one transaction
      * per sale, so a receipt, allocation or credit that raised no event (or whose event was lost) is caught up.
      */
     void refreshOutcomes() {
-        List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"SalesOrder\" WHERE status <> 'draft' AND"
-                + " \"deletedAt\" IS NULL AND (\"outcomeAt\" IS NULL OR \"settlementStatus\" = 'open')").query(String.class)
-                .list();
+        List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"SalesOrder\" o WHERE " + STALE)
+                .query(String.class).list();
         for (String orgId : orgs) {
             try {
                 int n = TenantContext.run(TenantContext.TenantStore.organization(orgId), () -> {
-                    List<String> ids = jdbc.sql("SELECT id FROM \"SalesOrder\" WHERE \"organizationId\" = ? AND status <>"
-                            + " 'draft' AND \"deletedAt\" IS NULL AND (\"outcomeAt\" IS NULL OR \"settlementStatus\" ="
-                            + " 'open')").param(orgId).query(String.class).list();
+                    List<String> ids = jdbc.sql("SELECT id FROM \"SalesOrder\" o WHERE o.\"organizationId\" = ? AND "
+                            + STALE).param(orgId).query(String.class).list();
                     int done = 0;
                     for (String id : ids) {
                         try {
-                            perOrder.executeWithoutResult(t -> orders.refreshStatus(id));
+                            // SF-06 / SF-18: invoiced quantities first (a lost invoice or credit event), then status
+                            perOrder.executeWithoutResult(t -> billing.recomputeInvoiced(id));
                             done++;
                         } catch (RuntimeException e) {
                             // one sale that cannot be recomputed must not hold back the others

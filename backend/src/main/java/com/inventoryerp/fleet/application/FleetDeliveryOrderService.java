@@ -746,7 +746,10 @@ public class FleetDeliveryOrderService {
         int next = bySource.values().stream().mapToInt(l -> ((Number) l.get("lineNumber")).intValue()).max().orElse(0);
         for (DeliverySourcePort.SourceLine sl : src.lines()) {
             Map<String, Object> l = bySource.remove(sl.sourceLineId());
-            BigDecimal dispatched = l == null ? BigDecimal.ZERO : SqlRows.dec(l, "dispatchedQty");
+            // what left on trips and stayed out: units returned or rejected went back on the plan (plannedQty) and the
+            // source reopened them too, so counting them here as well would put them on the plan twice
+            BigDecimal dispatched = l == null ? BigDecimal.ZERO
+                    : SqlRows.dec(l, "dispatchedQty").subtract(SqlRows.dec(l, "returnedQty")).max(BigDecimal.ZERO);
             BigDecimal target = sl.quantity().add(dispatched).setScale(3, RoundingMode.HALF_UP);
             if (l == null) {
                 if (target.signum() <= 0) {

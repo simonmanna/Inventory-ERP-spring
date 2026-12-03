@@ -188,7 +188,7 @@ public class SalesSettingsService {
         }
         for (String k : List.of("creditCheck", "autoWinOnConversion", "marginCheck", "dunningAutoRun",
                 "monthlyStatements", "allowAlternativeWarehouse", "notifyOnHold", "notifyOnShortage",
-                "orderApprovalAlways", "deliveryPostingApproval", "requireLineTax", "cashBypassesCredit",
+                "orderApprovalAlways", "deliveryPostingApproval", "requireLineTax", "cashBypassesCredit", "cashPaidBeforeDelivery",
                 "quoteLineImages", "deliveryLossPosting", "rejectedToQuarantine", "confirmOnApproval",
                 "allowSelfApproval")) {
             if (in.containsKey(k)) {
@@ -346,7 +346,7 @@ public class SalesSettingsService {
             params.add(org());
             db.jdbc().sql("UPDATE \"SalesSettings\" SET " + String.join(", ", sets) + ", \"updatedAt\" = " + NOW
                     + " WHERE \"organizationId\" = ?").params(params.stream().map(SalesDb::param).toList()).update();
-            audit.record(AuditInput.of("SalesSettings", org(), "update", before, in));
+            audit.recordWithCommand(AuditInput.of("SalesSettings", org(), "update", before, in));
         }
         Map<String, Object> saved = settings();
         if (!Boolean.FALSE.equals(saved.get("rejectedToQuarantine")) && saved.get("rejectedQuarantineLocationId") == null) {

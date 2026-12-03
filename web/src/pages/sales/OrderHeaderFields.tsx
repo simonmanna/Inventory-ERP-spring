@@ -44,13 +44,14 @@ export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCu
   const rows: Record<OrderHeaderKey, ReactNode> = {
     customerRef: <InlineField label={tx('Customer PO')}><Input disabled={disabled} value={customerRef} onChange={(e) => onCustomerRef(e.target.value)} /></InlineField>,
     branch: <InlineField label={tx('Branch')}><HeaderSelect value={value.branchId} options={o.branches} disabled={disabled} none={tx('From my scope')} onChange={(branchId) => set({ branchId })} /></InlineField>,
-    warehouse: <InlineField label={tx('Warehouse')}><HeaderSelect value={value.locationId} options={o.locations} disabled={disabled} none={tx('Best available')} onChange={(locationId) => set({ locationId })} /></InlineField>,
+    warehouse: <InlineField label={tx('Warehouse')}><HeaderSelect value={value.locationId} options={o.locations.filter((x) => x.code !== 'SALES-QUARANTINE')} disabled={disabled} none={tx('Best available')} onChange={(locationId) => set({ locationId })} /></InlineField>,
     terms: <InlineField label={tx('Payment terms')}><HeaderSelect value={value.paymentTermId} options={o.terms} disabled={disabled} none={tx('Customer default')} onChange={(paymentTermId) => set({ paymentTermId })} /></InlineField>,
     currency: (
       <InlineField label={tx('Currency')}>
         <div className="flex gap-2">
-          <HeaderSelect value={value.currencyCode} options={currencies} disabled={disabled} none={tx('Base currency')} onChange={(currencyCode) => set({ currencyCode })} />
-          <Input aria-label={tx('Exchange rate')} title={tx('Exchange rate')} disabled={disabled || !value.currencyCode} type="number" min={0} step="any" className="w-28" value={value.exchangeRate} onChange={(e) => set({ exchangeRate: Number(e.target.value) })} />
+          <HeaderSelect value={value.currencyCode} options={currencies} disabled={disabled} none={tx('Base currency')} onChange={(currencyCode) => set({ currencyCode, exchangeRate: 0 })} />
+          {/* SF-14: a new currency takes the rate table's rate unless one is typed here */}
+          <Input aria-label={tx('Exchange rate')} title={tx('Exchange rate')} placeholder={tx('Rate table')} disabled={disabled || !value.currencyCode} type="number" min={0} step="any" className="w-28" value={value.exchangeRate > 0 ? value.exchangeRate : ''} onChange={(e) => set({ exchangeRate: Number(e.target.value) })} />
         </div>
       </InlineField>
     ),

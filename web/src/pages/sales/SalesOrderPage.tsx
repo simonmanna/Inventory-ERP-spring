@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { OrderTimeline, SendAgainPanel } from './OrderRecoveryPanels';
 import { RecordChatter } from '@/features/communication/record-chatter';
 import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -24,7 +25,7 @@ import { date, money } from '@/lib/format';
 import { useAsk } from '@/components/ask-dialog';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
-import { useProductOptions, useTaxOptions } from '@/features/crm/suite-api';
+import { crmApi, useProductOptions, useTaxOptions } from '@/features/crm/suite-api';
 import { UnitSelect } from '@/components/unit-select';
 import { LineColumnsPicker, useLineColumns, type LineColumn } from '@/components/line-columns';
 import { defaultUnitId, unitPrice as priceForUnit, unitPriceUnknown, withVariantPrices } from '@/features/products/units';
@@ -108,14 +109,29 @@ export function SalesOrderPage() {
   const [tab, setTab] = useState('lines');
   const { cols, show, toggle } = useLineColumns<LineCol>('sales-order-lines.columns', LINE_COLS, ['description', 'uom', 'discount', 'taxes']);
 
+  // SF-34: a background refetch (window focus, an invalidation) reset the form and silently dropped unsaved edits. The
+  // form loads an order once, and again only when it was saved or there is nothing unsaved.
+  const loaded = useRef<{ id: string; version: unknown } | null>(null);
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   useEffect(() => {
     if (o) {
+      const version = (o as { version?: unknown; updatedAt?: unknown }).version ?? (o as { updatedAt?: unknown }).updatedAt;
+      if (dirty && loaded.current?.id === o.id) return;
+      if (loaded.current?.id === o.id && loaded.current.version === version && version !== undefined) return;
+      loaded.current = { id: o.id, version };
       setPartnerId(o.partnerId); setPartnerName(o.partnerName); setCustomerRef(o.customerRef ?? ''); setAgreementId(o.agreementId ?? '');
       setRequestedDate(o.requestedDate?.slice(0, 10) ?? '');
       setOrderDiscount(Number(o.orderDiscountPercent ?? 0));
       setHeader({ branchId: o.branchId ?? '', locationId: o.locationId ?? '', paymentTermId: o.paymentTermId ?? '', currencyCode: o.currencyCode ?? '', exchangeRate: Number(o.exchangeRate ?? 1), priority: Number(o.priority ?? 0), paymentMode: o.paymentMode ?? 'credit' });
       setNotes(o.notes ?? ''); setLines(o.lines?.length ? o.lines.map((l) => ({ ...l, size: sizeOf(l as Parameters<typeof sizeOf>[0]) })) : [blankLine()]); setDirty(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reloads on a new order payload only; `dirty` is read, not watched
   }, [o]);
 
   // ADR-S094 §4.2: a draft waiting for approval keeps its content until it is withdrawn
@@ -136,6 +152,22 @@ export function SalesOrderPage() {
   });
   const productOpts = useMemo(() => (products.data ?? []).map((p) => ({ value: p.id, label: p.name, code: p.code ?? undefined })), [products.data]);
   const patchLine = (i: number, p: Partial<DraftOrderLine>) => { setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l))); setDirty(true); };
+  /**
+   * Audit 2026-12-01 (enhancement): the price engine's price and discount for a picked product (customer, branch,
+   * currency, agreement), shown at once instead of 0 until Save. Best effort: the server prices the line on save anyway.
+   */
+  const livePrice = (i: number, productId: string, quantity: number, uomId?: string | null) => {
+    if (!has(PERMISSIONS.sales.quotationWrite)) return;
+    crmApi.resolveQuotePrices({ partnerId: partnerId || undefined, branchId: header.branchId || undefined, currencyCode: header.currencyCode || undefined,
+      agreementId: agreementId || undefined, lines: [{ productId, quantity: quantity || 1, uomId: uomId || undefined }] })
+      .then((r) => {
+        const p = r.lines?.[0];
+        if (!p) return;
+        setLines((ls) => ls.map((l, j) => (j === i && l.productId === productId && l.priceSource !== 'manual'
+          ? { ...l, unitPrice: Number(p.unitPrice), discountPercent: Number(p.discountPercent), priceUnknown: false } : l)));
+      })
+      .catch(() => undefined);
+  };
   const qc = useQueryClient();
   /**
    * D1 on-screen estimate (the server prices the line on save): the variant's effective price when one is set, else the
@@ -157,13 +189,17 @@ export function SalesOrderPage() {
       // Review M-12: a unit this screen cannot convert is priced by the server (it knows every conversion).
       unitPrice: l.productId && l.priceUnknown ? undefined
         : (l.id && l.priceSource !== undefined) || l.priceSource === 'manual' || !l.productId ? n(l.unitPrice) : undefined,
-      discountPercent: n(l.discountPercent), taxId: l.taxId || null, promisedDate: l.promisedDate || undefined,
+      // SF-12: a line the server prices keeps the engine's discount (customer, pricelist, promotion, agreement) unless
+      // a discount was typed; sending 0 overrode it and saved the line at list price as "manual".
+      discountPercent: l.productId && l.priceUnknown ? (n(l.discountPercent) ? n(l.discountPercent) : undefined)
+        : (l.id && l.priceSource !== undefined) || l.priceSource === 'manual' || !l.productId || n(l.discountPercent) ? n(l.discountPercent) : undefined,
+      taxId: l.taxId || null, promisedDate: l.promisedDate || undefined,
     }));
     const body = {
       partnerId, customerRef, requestedDate: requestedDate || undefined, notes,
       branchId: header.branchId || null, locationId: header.locationId || null, paymentTermId: header.paymentTermId || null,
       orderDiscountPercent: orderDiscount || null, paymentMode: header.paymentMode,
-      ...(header.currencyCode ? { currencyCode: header.currencyCode, exchangeRate: header.exchangeRate || 1 } : {}), priority: header.priority,
+      ...(header.currencyCode ? { currencyCode: header.currencyCode, ...(header.exchangeRate > 0 ? { exchangeRate: header.exchangeRate } : {}) } : {}), priority: header.priority,
       ...(isNew ? { deliveryMethod: handover.method === 'pickup' ? 'collect' : 'delivery', deliveryAddress: handover.method === 'delivery' || handover.method === 'courier' ? handover.address : undefined } : {}),
       agreementId: agreementId || (isNew ? undefined : null),
       lines: lineBody,
@@ -222,6 +258,9 @@ export function SalesOrderPage() {
   const allowed = (a: SalesOrderAction) => !!o && o.status === 'draft' && (o.actions ? o.actions.includes(a) : a === 'confirm' && has(P.orderConfirm));
   const submitForApproval = async () => {
     if (!o) return;
+    // SF-34: edits made after a rejection were dropped (the justification path skipped the save); save them first —
+    // changed content is a new request and needs no justification.
+    if (o.approvalStatus === 'rejected' && dirty) { doSave(() => run('submit-approval')); return; }
     if (o.approvalStatus === 'rejected') {
       const justification = await ask({ title: tx('Submit again for approval'), description: tx('This order was rejected and has not changed since. Say why it should be approved now.'), label: tx('Justification'), input: 'textarea', confirmLabel: tx('Submit for approval') });
       if (justification) run('submit-approval', { justification });
@@ -348,6 +387,7 @@ export function SalesOrderPage() {
     )] as [string, ReactNode]] : []),
     ['branch', <OrderHeaderFields key="branch" only={['branch']} {...headerProps} />],
     ['terms', <OrderHeaderFields key="terms" only={['terms']} {...headerProps} />],
+    // SF-14: foreign-currency orders work end to end (invoice in the order currency, receipt in it, rate from the table)
     ['currency', <OrderHeaderFields key="currency" only={['currency']} {...headerProps} />],
     ...((agreementId || (agreements.data?.length ?? 0) > 0) ? [['agreement', (
       <InlineField key="agreement" label={tx('Agreement')}>
@@ -458,7 +498,7 @@ export function SalesOrderPage() {
                   <tr key={l.id ?? i} className={cn('border-b align-top', l.closedShort && 'text-muted-foreground')}>
                     <td className="py-1.5 pr-2">
                       {editable
-                        ? <SearchableSelect value={l.productId ?? ''} onValueChange={(v) => patchLine(i, { productId: v || null, variantId: null, size: EMPTY_SIZE, uomId: defaultUnitId(products.data?.find((p) => p.id === v), 'sales') ?? null, description: l.description || productOpts.find((p) => p.value === v)?.label || '', priceSource: undefined, priceUnknown: false })} options={productOpts} placeholder={tx('Product…')} className="w-72" contentClassName={PRODUCT_PICKER_PANEL} wrap />
+                        ? <SearchableSelect value={l.productId ?? ''} onValueChange={(v) => { const uomId = defaultUnitId(products.data?.find((p) => p.id === v), 'sales') ?? null; patchLine(i, { productId: v || null, variantId: null, size: EMPTY_SIZE, uomId, description: l.description || productOpts.find((p) => p.value === v)?.label || '', priceSource: undefined, priceUnknown: false, discountPercent: 0, ...(v ? estimatePatch(v, null, uomId) : {}) }); if (v) livePrice(i, v, n(l.quantity), uomId); }} options={productOpts} placeholder={tx('Product…')} className="w-72" contentClassName={PRODUCT_PICKER_PANEL} wrap />
                         : <span className="font-medium">{l.productName ?? '—'}</span>}
                       <VariantSelect productId={l.productId} value={l.variantId} disabled={!editable} label={l.variantName} className="w-72"
                         onChange={(v, opt) => patchLine(i, { variantId: v, priceSource: undefined, ...(opt ? estimatePatch(l.productId, opt, l.uomId) : {}), ...(opt && (!l.description || l.description === (productOpts.find((p) => p.value === l.productId)?.label ?? '') || l.description.startsWith(`${opt.productName} (`)) ? { description: opt.description || opt.displayName } : {}) })} />
@@ -525,8 +565,11 @@ export function SalesOrderPage() {
                 </Field>
               </div>
             ) : (
-              <OrderDeliveryTab order={o}
-                footer={<AvailabilityPanel order={o} />} />
+              <>
+                <OrderDeliveryTab order={o}
+                  footer={<AvailabilityPanel order={o} />} />
+                {o.status !== 'draft' && <SendAgainPanel orderId={o.id} canWrite={has(P.deliveryWrite)} />}
+              </>
             )}
           </TabsContent>
 
@@ -558,6 +601,7 @@ export function SalesOrderPage() {
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <ChangeRequestsPanel orderId={o.id} /><AmendmentHistory orderId={o.id} />
                 <AttachmentPanel resType="sales_order" resId={o.id} />
+                <OrderTimeline orderId={o.id} />
               </div>
             ) : <p className="text-sm text-muted-foreground">{tx('Save the order to add attachments and change requests.')}</p>}
           </TabsContent>

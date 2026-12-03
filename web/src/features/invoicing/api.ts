@@ -274,6 +274,9 @@ export interface CreatePaymentInput {
   allocations?: { documentId: string; amount: number }[];
   /** Purchase readiness H7: the supplier's verified bank account a bank transfer goes to (supplier payments). */
   supplierBankAccountId?: string;
+  /** SF-14: a receipt in the invoice's foreign currency (ISO code); the rate is optional (blank = rate table). */
+  currencyCode?: string;
+  exchangeRate?: number;
 }
 
 export function useCreatePayment() {

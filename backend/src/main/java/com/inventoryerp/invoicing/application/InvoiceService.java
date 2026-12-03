@@ -139,7 +139,7 @@ public class InvoiceService {
         payload.put("organizationId", org());
         payload.put("documentId", doc.get("id"));
         payload.put("documentNumber", doc.get("documentNumber"));
-        events.publishOnCommit(event, payload);
+        events.publishFact(event, payload); // SF-18: written with the invoice
     }
 
     // ------------------------------------------------------------------ list

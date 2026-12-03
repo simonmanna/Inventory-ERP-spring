@@ -8,6 +8,7 @@ import com.inventoryerp.sales.application.SalesAtpService;
 import com.inventoryerp.sales.application.SaleFiscalService;
 import com.inventoryerp.sales.application.SalesBillingService;
 import com.inventoryerp.sales.application.SalesFulfilmentService;
+import com.inventoryerp.sales.application.SalesTimelineService;
 import com.inventoryerp.sales.application.SalesOrderChangeService;
 import com.inventoryerp.sales.application.SalesOrderDocumentService;
 import com.inventoryerp.sales.application.SalesOrderService;
@@ -227,10 +228,13 @@ public final class SalesController {
         private final SaleFiscalService fiscal;
         private final SalesSettingsService settings;
         private final SalesOrderDocumentService documents;
+        private final SalesTimelineService timeline;
 
         public OrderController(SalesOrderService svc, SalesOrderChangeService changes, SalesAtpService atp,
                 SalesFulfilmentService fulfilment, SalesBillingService billing, CustomerDepositService deposits,
-                SaleFiscalService fiscal, SalesSettingsService settings, SalesOrderDocumentService documents) {
+                SaleFiscalService fiscal, SalesSettingsService settings, SalesOrderDocumentService documents,
+                SalesTimelineService timeline) {
+            this.timeline = timeline;
             this.settings = settings;
             this.documents = documents;
             this.billing = billing;
@@ -253,6 +257,13 @@ public final class SalesController {
         @RequirePermissions(value = {Permissions.SALES__ORDER_READ, Permissions.PARTNER__READ}, anyOf = true)
         public List<Map<String, Object>> paymentModes() {
             return settings.paymentModes();
+        }
+
+        /** SF-19: every audited change and event of the order and its documents, newest first. */
+        @GetMapping("/{id}/timeline")
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
+        public List<Map<String, Object>> timeline(@PathVariable String id) {
+            return timeline.timeline(id);
         }
 
         @GetMapping("/{id}")

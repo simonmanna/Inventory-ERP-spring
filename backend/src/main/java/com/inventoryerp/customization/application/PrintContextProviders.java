@@ -58,7 +58,7 @@ public class PrintContextProviders {
         switch (kind) {
             case "sales_invoice", "credit_note", "vendor_bill" -> {
                 Map<String, Object> d = SqlRows.one(jdbc.sql("SELECT d.*, c.code AS \"currencyCode\" FROM \"Document\" d"
-                        + " LEFT JOIN \"Currency\" c ON c.id = d.\"currencyId\" WHERE d.id = ? AND d.\"organizationId\" = ?"
+                        + " LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") WHERE d.id = ? AND d.\"organizationId\" = ?"
                         + " AND d.\"documentType\"::text = ?").params(id, org, kind));
                 if (d == null) {
                     throw ApiException.notFound("Record not found");

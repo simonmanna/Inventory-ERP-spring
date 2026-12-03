@@ -90,7 +90,7 @@ public class SalesComplaintService {
                 + " \"deliveryOrderId\", \"discrepancyId\", category, description, \"createdById\") VALUES (?, ?, ?, ?, ?, ?, ?,"
                 + " ?, ?, ?) ON CONFLICT DO NOTHING", id, org(), number, partnerId, orderId, deliveryOrderId, discrepancyId,
                 category, description, user());
-        audit.record(AuditInput.of("CustomerComplaint", id, "create", null, Obj.of("number", number, "category",
+        audit.recordWithCommand(AuditInput.of("CustomerComplaint", id, "create", null, Obj.of("number", number, "category",
                 category)));
         return db.row("SELECT * FROM \"CustomerComplaint\" WHERE id = ? AND \"organizationId\" = ?", id, org());
     }
@@ -121,7 +121,7 @@ public class SalesComplaintService {
         }
         db.update("UPDATE \"CustomerComplaint\" SET \"updatedAt\" = now() WHERE id = ?"
                 + " AND \"organizationId\" = ?", id, org());
-        audit.record(AuditInput.of("CustomerComplaint", id, "update", c, in));
+        audit.recordWithCommand(AuditInput.of("CustomerComplaint", id, "update", c, in));
         return db.row("SELECT * FROM \"CustomerComplaint\" WHERE id = ? AND \"organizationId\" = ?", id, org());
     }
 
@@ -166,7 +166,7 @@ public class SalesComplaintService {
                 str(in.get("orderId")), str(in.get("deliveryOrderId")), productId, str(in.get("batchNumber")),
                 str(in.get("certificateNumber")), SalesDb.toJson(in.get("results") == null ? Map.of() : in.get("results")),
                 str(in.get("fileId")), SalesDb.date(str(in.get("issuedAt"))), user());
-        audit.record(AuditInput.of("SalesQualityCertificate", id, "create", null, Obj.of("certificateNumber",
+        audit.recordWithCommand(AuditInput.of("SalesQualityCertificate", id, "create", null, Obj.of("certificateNumber",
                 in.get("certificateNumber"))));
         return db.row("SELECT * FROM \"SalesQualityCertificate\" WHERE id = ? AND \"organizationId\" = ?", id, org());
     }

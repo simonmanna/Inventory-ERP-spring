@@ -40,6 +40,7 @@ public class SalesOutcomeSubscriber {
         events.subscribe("payment.allocated", p -> on("payment.allocated", p));
         events.subscribe("payment.voided", p -> on("payment.voided", p));
         events.subscribe("creditnote.issued", p -> on("creditnote.issued", p));
+        events.subscribe("creditnote.reversed", p -> on("creditnote.reversed", p)); // SF-06
     }
 
     void on(String name, JsonNode p) {
@@ -51,14 +52,7 @@ public class SalesOutcomeSubscriber {
         }
         TenantContext.run(TenantStore.organization(org), () -> {
             try {
-                Set<String> orders = new LinkedHashSet<>();
-                if (!doc.isEmpty()) {
-                    orders.addAll(outcome.ordersOf(doc));
-                } else {
-                    outcome.documentsOfPayment(payment).forEach(d -> orders.addAll(outcome.ordersOf(d)));
-                }
-                // gross invoiced and credited quantities first (a credit note may carry sale-line links), then status
-                orders.forEach(billing::recomputeInvoiced);
+                apply(name, p);
             } catch (RuntimeException e) {
                 log.warn("Sales outcome projection failed for {} on {}: {}", doc.isEmpty() ? payment : doc, name,
                         e.toString());
@@ -66,5 +60,21 @@ public class SalesOutcomeSubscriber {
                         p.toString(), "failed", e.toString());
             }
         });
+    }
+
+    /** SF-18: the projection itself, throwing on failure; {@link SalesEventRetryService} re-runs a failed one. */
+    void apply(String name, JsonNode p) {
+        String doc = p.path("documentId").asString("");
+        String payment = p.path("paymentId").asString("");
+        Set<String> orders = new LinkedHashSet<>();
+        if (!doc.isEmpty()) {
+            orders.addAll(outcome.ordersOf(doc));
+        } else {
+            outcome.documentsOfPayment(payment).forEach(d -> orders.addAll(outcome.ordersOf(d)));
+        }
+        // SF-06: the documents the event names (a voided receipt's invoices, a reversed credit's invoices)
+        p.path("documentIds").forEach(d -> orders.addAll(outcome.ordersOf(d.asString())));
+        // gross invoiced and credited quantities first (a credit note may carry sale-line links), then status
+        orders.forEach(billing::recomputeInvoiced);
     }
 }

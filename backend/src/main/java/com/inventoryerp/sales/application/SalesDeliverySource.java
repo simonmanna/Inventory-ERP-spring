@@ -15,12 +15,47 @@ import org.springframework.stereotype.Component;
 
 /**
  * Sales orders as a fleet delivery source (ADR-S011 S5): only confirmed, released orders are deliverable; each line
- * offers its open quantity (ordered − closed short − dispatched) in the order's unit.
+ * offers its open quantity (ordered − closed short − dispatched + to send again) in the order's unit.
  */
 @Component
 public class SalesDeliverySource implements DeliverySourcePort {
 
     private final SalesDb db;
+
+    private SalesOutcomeService outcome;
+    private SalesSettingsService settings;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setPaymentCheck(@org.springframework.context.annotation.Lazy SalesOutcomeService outcome,
+            @org.springframework.context.annotation.Lazy SalesSettingsService settings) {
+        this.outcome = outcome;
+        this.settings = settings;
+    }
+
+    /**
+     * SF-20: with "cash orders are paid before delivery" on, a cash order's goods leave only once what was received
+     * for it (receipts allocated to its invoices and deposits still held for it) covers its total less credits.
+     */
+    @Override
+    public void assertReleasable(String sourceId) {
+        Map<String, Object> rules = settings == null ? null : settings.stored();
+        if (rules == null || !Boolean.TRUE.equals(rules.get("cashPaidBeforeDelivery"))) {
+            return;
+        }
+        Map<String, Object> o = db.row("SELECT number, total, \"paymentMode\" FROM \"SalesOrder\" WHERE id = ? AND"
+                + " \"organizationId\" = ?", sourceId, org());
+        if (o == null || !"cash".equals(o.get("paymentMode"))) {
+            return;
+        }
+        SalesOutcomeService.Outcome r = outcome.compute(sourceId);
+        java.math.BigDecimal due = SalesDb.dec(o.get("total")).subtract(r.credited()).subtract(r.writtenOff());
+        java.math.BigDecimal paid = r.received().add(r.advanceHeld()).subtract(r.refunded());
+        if (paid.compareTo(due.subtract(new java.math.BigDecimal("0.005"))) < 0) {
+            throw ApiException.badRequest("Sales order " + o.get("number") + " is a cash sale and must be paid before"
+                    + " its goods leave (" + paid.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + " of "
+                    + due.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + " received)");
+        }
+    }
 
     public SalesDeliverySource(SalesDb db) {
         this.db = db;
@@ -106,6 +141,13 @@ public class SalesDeliverySource implements DeliverySourcePort {
         }
     }
 
+    /** SF-24: the line's own warehouse (picked on the order line), if any. */
+    @Override
+    public String lineLocation(String sourceLineId) {
+        return sourceLineId == null ? null : db.jdbc().sql("SELECT \"sourceLocationId\" FROM \"SalesOrderLine\" WHERE id = ?"
+                + " AND \"organizationId\" = ?").params(sourceLineId, org()).query(String.class).optional().orElse(null);
+    }
+
     /** DEL-9b: code of the default quarantine location for rejected goods. */
     public static final String DEFAULT_QUARANTINE_CODE = "SALES-QUARANTINE";
     /** DEL-9b: name of the default quarantine location for rejected goods. */
@@ -150,8 +192,9 @@ public class SalesDeliverySource implements DeliverySourcePort {
         List<SourceLine> lines = new ArrayList<>();
         for (Map<String, Object> l : db.rows("SELECT * FROM \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"productId\" IS"
                 + " NOT NULL ORDER BY \"sortOrder\"", sourceId)) {
+            // SF-26: units lost on a delivery (damaged, short) that the business decided to send again are open again
             BigDecimal open = dec(l.get("quantity")).subtract(dec(l.get("qtyCancelled"))).subtract(dec(l.get(
-                    "qtyDispatched"))).max(BigDecimal.ZERO);
+                    "qtyDispatched"))).add(dec(l.get("qtyRedeliver"))).max(BigDecimal.ZERO);
             lines.add(new SourceLine(str(l.get("id")), str(l.get("productId")), str(l.get("description")),
                     str(l.get("uomId")), dec(l.get("uomFactor")), open, dec(l.get("unitPrice")), dec(l.get(
                     "discountPercent")), str(l.get("taxId")), str(l.get("variantId"))));

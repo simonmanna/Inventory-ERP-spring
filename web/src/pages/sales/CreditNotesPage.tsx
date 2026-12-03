@@ -15,9 +15,9 @@ import { tx } from '@/lib/i18n/tx';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { useAuthStore } from '@/stores/auth.store';
+import { useIdempotencyKey } from '@/lib/idempotency';
 
 interface Row { id: string; documentNumber: string; status: string; issueDate: string; totalAmount: number; amountResidual: number; partnerId: string; partnerName: string | null; creditType: string | null }
-const key = () => ({ headers: { 'Idempotency-Key': crypto.randomUUID() } });
 const th = 'px-3 py-2';
 
 /** Credit notes: raise one without a return, allocate open credit to invoices, refund it, print it. */
@@ -39,6 +39,15 @@ export function CreditNotesPage() {
     } catch (e) { fail(e); }
   };
   const refund = (r: Row) => setRefunding(r);
+  // SF-22: a credit kept as a draft for approval is posted here once approved (refused while the request is pending).
+  const [posting, setPosting] = useState<string | null>(null);
+  const postDraft = (r: Row) => {
+    setPosting(r.id);
+    idempotentPost(`/sales/credit-notes/${r.id}/post`, {})
+      .then(() => { toast.success(tx('Credit note posted')); refresh(); })
+      .catch(fail)
+      .finally(() => setPosting(null));
+  };
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Receipt} title={tx('Credit Notes')} description={tx('Credit for returns, price changes and goodwill. Open credit can be allocated to invoices or refunded.')} actions={canWrite && <Button onClick={() => setCreate(true)}><Plus className="mr-1 h-4 w-4" />{tx('New credit note')}</Button>} />
@@ -47,9 +56,10 @@ export function CreditNotesPage() {
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr><th className={th}>{tx('Number')}</th><th className={th}>{tx('Customer')}</th><th className={th}>{tx('Type')}</th><th className={th}>{tx('Date')}</th><th className={`${th} text-right`}>{tx('Total')}</th><th className={`${th} text-right`}>{tx('Open credit')}</th><th /></tr></thead>
           <tbody>
             {(data ?? []).map((r) => (
-              <tr key={r.id} className="border-t"><td className={`${th} font-medium`}>{r.documentNumber}</td><td className={th}>{r.partnerName}</td><td className={th}>{tx(r.creditType ?? 'return')}</td><td className={th}>{date(r.issueDate)}</td><td className={`${th} text-right tabular-nums`}>{money(r.totalAmount)}</td><td className={`${th} text-right tabular-nums`}>{money(r.amountResidual)}</td>
+              <tr key={r.id} className="border-t"><td className={`${th} font-medium`}>{r.documentNumber}</td><td className={th}>{r.partnerName}</td><td className={th}>{tx(r.creditType ?? 'return')}{r.status === 'draft' && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{tx('Awaiting approval')}</span>}</td><td className={th}>{date(r.issueDate)}</td><td className={`${th} text-right tabular-nums`}>{money(r.totalAmount)}</td><td className={`${th} text-right tabular-nums`}>{money(r.amountResidual)}</td>
                 <td className={`${th} whitespace-nowrap text-right`}>
                   <Button size="sm" variant="ghost" onClick={() => pdf(r)}><FileText className="h-4 w-4" /></Button>
+                  {canWrite && r.status === 'draft' && r.creditType && <Button size="sm" variant="outline" disabled={posting === r.id} onClick={() => postDraft(r)}>{tx('Post')}</Button>}
                   {canWrite && Number(r.amountResidual) > 0 && r.status === 'posted' && <><Button size="sm" variant="outline" onClick={() => setAlloc(r)}>{tx('Allocate')}</Button> <Button size="sm" variant="outline" onClick={() => refund(r)}><Undo2 className="mr-1 h-3 w-3" />{tx('Refund')}</Button></>}
                 </td></tr>
             ))}
@@ -70,7 +80,20 @@ function NewCreditNote({ onClose, onDone }: { onClose: () => void; onDone: () =>
   const [type, setType] = useState('price_adjustment');
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
-  const submit = () => api.post('/sales/credit-notes', { partnerId, type, reason, lines: [{ description: reason, quantity: 1, unitPrice: Number(amount) }] }, key()).then(() => { onDone(); onClose(); }).catch((e) => toast.error(apiErrorMessage(e, tx('Could not create the credit note'))));
+  // SF-34: one key per action (kept across a retry after a lost answer), and no second click while it runs.
+  const idem = useIdempotencyKey();
+  const [busy, setBusy] = useState(false);
+  const submit = () => {
+    setBusy(true);
+    api.post('/sales/credit-notes', { partnerId, type, reason, lines: [{ description: reason, quantity: 1, unitPrice: Number(amount) }] }, idem.config())
+      .then((res) => {
+        idem.settle();
+        if ((res.data as { needsApproval?: boolean })?.needsApproval) toast.info(tx('Saved as a draft and sent for approval; post it once approved'));
+        onDone(); onClose();
+      })
+      .catch((e) => { idem.settle(e); toast.error(apiErrorMessage(e, tx('Could not create the credit note'))); })
+      .finally(() => setBusy(false));
+  };
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-md">
@@ -79,7 +102,7 @@ function NewCreditNote({ onClose, onDone }: { onClose: () => void; onDone: () =>
         <Field label={tx('Type')}><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={type} onChange={(e) => setType(e.target.value)}><option value="price_adjustment">{tx('Price adjustment')}</option><option value="billing_error">{tx('Billing error')}</option><option value="goodwill">{tx('Goodwill')}</option><option value="return">{tx('Return')}</option></select></Field>
         <Field label={tx('Reason')}><Input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         <Field label={tx('Amount')}><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
-        <DialogFooter><Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button><Button disabled={!partnerId || !reason.trim() || !Number(amount)} onClick={submit}>{tx('Post')}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button><Button disabled={busy || !partnerId || !reason.trim() || !Number(amount)} onClick={submit}>{tx('Post')}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -90,14 +113,22 @@ function AllocateDialog({ note, onClose, onDone }: { note: Row; onClose: () => v
   const open = (data ?? []).filter((i) => i.status === 'posted' && Number(i.amountResidual) > 0);
   const [documentId, setDocumentId] = useState('');
   const [amount, setAmount] = useState(String(note.amountResidual));
-  const submit = () => api.post(`/sales/credit-notes/${note.id}/allocate`, { documentId, amount: Number(amount) }, key()).then(() => { onDone(); onClose(); }).catch((e) => toast.error(apiErrorMessage(e, tx('Could not allocate'))));
+  const idem = useIdempotencyKey();
+  const [busy, setBusy] = useState(false);
+  const submit = () => {
+    setBusy(true);
+    api.post(`/sales/credit-notes/${note.id}/allocate`, { documentId, amount: Number(amount) }, idem.config())
+      .then(() => { idem.settle(); onDone(); onClose(); })
+      .catch((e) => { idem.settle(e); toast.error(apiErrorMessage(e, tx('Could not allocate'))); })
+      .finally(() => setBusy(false));
+  };
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader><DialogTitle>{tx('Allocate')} {note.documentNumber}</DialogTitle></DialogHeader>
         <Field label={tx('Invoice')}><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={documentId} onChange={(e) => setDocumentId(e.target.value)}><option value="">{tx('Choose…')}</option>{open.map((i) => <option key={i.id} value={i.id}>{i.documentNumber} · {money(i.amountResidual)}</option>)}</select></Field>
         <Field label={tx('Amount')}><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
-        <DialogFooter><Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button><Button disabled={!documentId || !Number(amount)} onClick={submit}>{tx('Allocate')}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button><Button disabled={busy || !documentId || !Number(amount)} onClick={submit}>{tx('Allocate')}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

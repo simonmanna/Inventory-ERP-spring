@@ -536,10 +536,39 @@ public class CreditNoteService {
         }
     }
 
+    /**
+     * SF-22: the {@code credit_note} approval gate, by the credit's functional amount (so workflow amount bands apply).
+     * A request is only written (in its own transaction, so it survives the 403) for a credit note that is already
+     * committed; a credit note created in this same request would roll back with the refusal and leave a request for
+     * nothing, so it is refused without one: save it as a draft first.
+     */
+    private Map<String, Object> approvalGate(String id) {
+        Map<String, Object> head = SqlRows.one(jdbc.sql("SELECT \"totalAmount\", \"exchangeRate\", \"partnerId\","
+                + " \"documentNumber\", data->>'creditType' AS \"creditType\" FROM \"Document\" WHERE id = ? AND"
+                + " \"organizationId\" = ? AND \"documentType\"::text = 'credit_note'").params(id, org()));
+        if (head == null) {
+            return null; // not found is reported by the caller
+        }
+        BigDecimal rate = head.get("exchangeRate") == null ? BigDecimal.ONE : Money.dec(head.get("exchangeRate"));
+        BigDecimal functional = Money.dec(head.get("totalAmount")).multiply(rate.signum() > 0 ? rate : BigDecimal.ONE);
+        Map<String, Object> snapshot = Obj.of("amount", JsNumbers.js(functional), "partnerId", head.get("partnerId"),
+                "creditType", head.get("creditType"), "document", "credit note " + head.get("documentNumber"));
+        Long committed = newTx.execute(s -> jdbc.sql("SELECT count(*) FROM \"Document\" WHERE id = ? AND"
+                + " \"organizationId\" = ?").params(id, org()).query(Long.class).single());
+        if (committed != null && committed > 0) {
+            return newTx.execute(s -> approvals.checkOrRequestApproval("credit_note", id, snapshot));
+        }
+        if (approvals.wouldRequireApproval("credit_note", snapshot)) {
+            throw ApiException.forbidden("Credit note posting requires approval: save the credit note as a draft, then"
+                    + " post it once it is approved");
+        }
+        return null;
+    }
+
     /** Post a credit note; {@code disposition} restock (default) or scrap. */
     @Transactional
     public Map<String, Object> post(String id, String disposition) {
-        Map<String, Object> approval = newTx.execute(s -> approvals.checkOrRequestApproval("credit_note", id, Map.of()));
+        Map<String, Object> approval = approvalGate(id);
         if (approval != null && Boolean.TRUE.equals(approval.get("needsApproval"))) {
             throw ApiException.forbidden("Credit note posting requires approval. Request ID: " + approval.get("requestId")
                     + ". Please have an authorized person approve it via the approvals endpoint.");
@@ -692,7 +721,7 @@ public class CreditNoteService {
         payload.put("organizationId", org());
         payload.put("documentId", id);
         payload.put("documentNumber", cn.get("documentNumber"));
-        events.publishOnCommit("creditnote.issued", payload);
+        events.publishFact("creditnote.issued", payload); // SF-18
         Map<String, Object> out = builder.document(id);
         out.put("lines", builder.lines(id, false));
         out.put("partner", builder.partner(out.get("partnerId")));
@@ -839,6 +868,14 @@ public class CreditNoteService {
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("credit_note", id,
                 number, (String) cn.get("partnerId"), reason, "Document", List.of("credit_note", "credit_note_fx"),
                 List.of("credit_note_cancel"), unwound));
+        // SF-06: the sales of the note and of the invoices it was applied to follow the reversal.
+        Map<String, Object> reversed = new HashMap<>();
+        reversed.put("organizationId", org());
+        reversed.put("documentId", id);
+        reversed.put("documentNumber", number);
+        reversed.put("documentIds", unwound.stream().map(u -> u.get("documentId")).filter(java.util.Objects::nonNull)
+                .distinct().toList());
+        events.publishFact("creditnote.reversed", reversed); // SF-18
         return reversedView(id);
     }
 

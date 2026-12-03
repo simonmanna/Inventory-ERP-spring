@@ -84,7 +84,7 @@ public final class ApOpenItemsSql {
             + " d.\"issueDate\", " + currencyOf("d") + " AS currency, d.\"amountResidual\" AS residual, "
             + carryingRate("d") + " AS rate, round(d.\"amountResidual\" * " + carryingRate("d") + ", 2) AS base FROM"
             + " \"Document\" d JOIN \"Organization\" org ON org.id = d.\"organizationId\" LEFT JOIN \"Partner\" pt ON"
-            + " pt.id = d.\"partnerId\" LEFT JOIN \"Currency\" c ON c.id = d.\"currencyId\" WHERE d.\"organizationId\" = ?"
+            + " pt.id = d.\"partnerId\" LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") WHERE d.\"organizationId\" = ?"
             + " AND d.\"documentType\"::text = 'vendor_bill' AND d.status::text IN ('posted', 'paid') AND"
             + " d.\"amountResidual\" > 0";
 

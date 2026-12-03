@@ -361,7 +361,7 @@ public class SalesHandoverService {
                     next.get("address"), id, org());
         }
         if (!changed.isEmpty()) {
-            audit.record(AuditInput.of(SALES_ORDER.equals(type) ? "SalesOrder" : "Document", id, "update", null,
+            audit.recordWithCommand(AuditInput.of(SALES_ORDER.equals(type) ? "SalesOrder" : "Document", id, "update", null,
                     Map.of("handover", changed)));
         }
         return view(s, stored(s));

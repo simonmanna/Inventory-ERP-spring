@@ -207,6 +207,7 @@ public class CustomerDepositService {
         String cur = in.currencyCode() == null || in.currencyCode().isBlank() ? base
                 : in.currencyCode().trim().toUpperCase();
         boolean foreign = !cur.equals(base);
+        PaymentService.notInFuture(in.receivedDate(), "A deposit"); // SF-31
         LocalDate date = in.receivedDate() == null ? LocalDate.now(BusinessZone.get()) : LocalDate.parse(in.receivedDate().substring(0, 10));
         TenderAccount.Resolved tender = TenderAccount.resolve(jdbc, determination, org, method, in.accountId(), null,
                 foreign ? cur : null);
@@ -243,7 +244,7 @@ public class CustomerDepositService {
                         java.sql.Date.valueOf(date), entry.get("id"), in.reference(), in.notes(), TenantContext.userId(),
                         foreign ? cur : null, rate, rateSource, kind)
                 .update();
-        audit.record(AuditInput.of("CustomerDeposit", id, "create", null, Obj.of("number", number, "amount", amount,
+        audit.recordWithCommand(AuditInput.of("CustomerDeposit", id, "create", null, Obj.of("number", number, "amount", amount,
                 "currencyCode", cur, "exchangeRate", rate, "salesOrderId", in.salesOrderId(), "kind", kind)));
         changed(id);
         return get(id);
@@ -285,7 +286,7 @@ public class CustomerDepositService {
                 .params(id, org, number, doc.get("partnerId"), doc.get("orderId"), documentId, net,
                         java.sql.Date.valueOf(date), doc.get("documentNumber"), TenantContext.userId(), foreign ? cur : null,
                         rate, foreign ? "document" : null).update();
-        audit.record(AuditInput.of("CustomerDeposit", id, "create", null, Obj.of("number", number, "downPaymentInvoice",
+        audit.recordWithCommand(AuditInput.of("CustomerDeposit", id, "create", null, Obj.of("number", number, "downPaymentInvoice",
                 doc.get("documentNumber"))));
         return get(id);
     }
@@ -365,7 +366,7 @@ public class CustomerDepositService {
                 + " amount, kind, \"createdById\") VALUES (?, ?, ?, ?, ?, ?, 'application', ?)").params(UUID.randomUUID()
                         .toString(), org(), depositId, documentId, pay.get("id"), amount, TenantContext.userId()).update();
         settle(depositId, amount, BigDecimal.ZERO);
-        audit.record(AuditInput.of("CustomerDeposit", depositId, "update", null, Obj.of("applied", amount, "documentId",
+        audit.recordWithCommand(AuditInput.of("CustomerDeposit", depositId, "update", null, Obj.of("applied", amount, "documentId",
                 documentId)));
         changed(depositId);
         return get(depositId);
@@ -391,6 +392,22 @@ public class CustomerDepositService {
                     + " with a credit note on its down-payment invoice " + d.get("reference"));
         }
         BigDecimal available = available(d);
+        if ("down_payment_invoice".equals(d.get("source")) && d.get("documentId") != null) {
+            // SF-11: the deposit of a down-payment invoice exists from posting, but only what the customer paid on
+            // that invoice can be refunded in money.
+            BigDecimal collected = jdbc.sql("SELECT \"totalAmount\" - \"amountResidual\" FROM \"Document\" WHERE id = ? AND"
+                    + " \"organizationId\" = ?").params(d.get("documentId"), org()).query(BigDecimal.class).optional()
+                    .orElse(BigDecimal.ZERO);
+            BigDecimal paidIn = collected.subtract(SqlRows.dec(d, "appliedAmount")).subtract(SqlRows.dec(d,
+                    "refundedAmount")).max(BigDecimal.ZERO);
+            if (paidIn.compareTo(available) < 0) {
+                if (paidIn.signum() <= 0) {
+                    throw ApiException.badRequest("Deposit " + d.get("number") + " comes from down-payment invoice "
+                            + d.get("reference") + ", which the customer has not paid; nothing can be refunded");
+                }
+                available = paidIn;
+            }
+        }
         BigDecimal amount = amountIn == null ? available : amountIn.setScale(6, RoundingMode.HALF_UP);
         if (amount.signum() <= 0 || amount.compareTo(available) > 0) {
             throw ApiException.badRequest("Refund must be between 0 and the available " + JsNumbers.dec(available));
@@ -423,7 +440,7 @@ public class CustomerDepositService {
                         .toString(), org(), depositId, depositId, entry.get("id"), amount, TenantContext.userId()).update();
         approvals.consume(approvalId, "customer_deposit_refund:" + entry.get("id"));
         settle(depositId, BigDecimal.ZERO, amount);
-        audit.record(AuditInput.of("CustomerDeposit", depositId, "update", null, Obj.of("refunded", amount, "reason",
+        audit.recordWithCommand(AuditInput.of("CustomerDeposit", depositId, "update", null, Obj.of("refunded", amount, "reason",
                 reason)));
         changed(depositId);
         return get(depositId);
@@ -500,7 +517,7 @@ public class CustomerDepositService {
                 ? "" : ": " + reason));
         jdbc.sql("UPDATE \"CustomerDeposit\" SET status = 'void', notes = ?, \"updatedAt\" = " + NOW + " WHERE id = ?")
                 .params(reason, depositId).update();
-        audit.record(AuditInput.of("CustomerDeposit", depositId, "cancel", null, Obj.of("reason", reason)));
+        audit.recordWithCommand(AuditInput.of("CustomerDeposit", depositId, "cancel", null, Obj.of("reason", reason)));
         changed(depositId);
         return get(depositId);
     }
@@ -676,7 +693,7 @@ public class CustomerDepositService {
         jdbc.sql("UPDATE \"CustomerDeposit\" SET kind = ?, \"classifiedAt\" = now(), \"classifiedById\" = ?,"
                 + " \"classificationReason\" = ?, \"updatedAt\" = now() WHERE id = ?")
                 .params(kind, TenantContext.userId(), reason.trim(), depositId).update();
-        audit.record(AuditInput.of("CustomerDeposit", depositId, "update", Obj.of("kind", current), Obj.of("kind", kind,
+        audit.recordWithCommand(AuditInput.of("CustomerDeposit", depositId, "update", Obj.of("kind", current), Obj.of("kind", kind,
                 "reason", reason.trim(), "transferEntryId", entryId)));
         return get(depositId);
     }

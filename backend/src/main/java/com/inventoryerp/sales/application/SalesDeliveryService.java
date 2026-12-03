@@ -569,7 +569,7 @@ public class SalesDeliveryService {
                 + " \"manualTare\" = ?, \"approvalRequired\" = ?, \"rescheduledFromId\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ?"
                 + " AND \"organizationId\" = ?", plate, driver, gross, tare, approval, rescheduledFrom, id, org());
         writeLogistics(id, logistics);
-        audit.record(AuditInput.of("FleetLoad", id, "create", null, Obj.of("orderId", orderId, "plate", plate, "net", net,
+        audit.recordWithCommand(AuditInput.of("FleetLoad", id, "create", null, Obj.of("orderId", orderId, "plate", plate, "net", net,
                 "method", method, "plannedDate", planned.toString(), "rescheduledFromId", rescheduledFrom)));
         qcSync(id);
         return get(id);
@@ -789,7 +789,7 @@ public class SalesDeliveryService {
                     + " \"organizationId\" = ?", id, org());
         }
         if (!changes.isEmpty()) {
-            audit.record(AuditInput.of("FleetLoad", id, "update", before, changes));
+            audit.recordWithCommand(AuditInput.of("FleetLoad", id, "update", before, changes));
         }
         return get(id);
     }
@@ -869,7 +869,7 @@ public class SalesDeliveryService {
         db.update("UPDATE \"FleetLoad\" SET \"approvedAt\" = " + NOW + ", \"approvedById\" = ? WHERE id = ?"
                 + " AND \"organizationId\" = ?", user(),
                 id, org());
-        audit.record(AuditInput.of("FleetLoad", id, "approve"));
+        audit.recordWithCommand(AuditInput.of("FleetLoad", id, "approve"));
         return get(id);
     }
 
@@ -966,7 +966,7 @@ public class SalesDeliveryService {
         if (failed) {
             db.update("UPDATE \"FleetLoad\" SET \"attemptFailed\" = true, \"updatedAt\" = " + NOW + " WHERE id = ? AND"
                     + " \"organizationId\" = ?", id, org());
-            audit.record(AuditInput.of("FleetLoad", id, "update", Obj.of("status", t.get("status")), Obj.of("status", "failed",
+            audit.recordWithCommand(AuditInput.of("FleetLoad", id, "update", Obj.of("status", t.get("status")), Obj.of("status", "failed",
                     "reason", reason.trim())));
         }
         fulfilment.rebuild(str(t.get("orderId")));

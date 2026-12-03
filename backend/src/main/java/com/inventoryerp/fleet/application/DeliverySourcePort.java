@@ -21,6 +21,12 @@ public interface DeliverySourcePort {
     void assertDeliverable(String sourceId);
 
     /**
+     * SF-20: refuse to let the goods leave (dispatch) while the source must be paid first and is not. Called in the
+     * dispatching transaction. Default: no condition.
+     */
+    default void assertReleasable(String sourceId) {}
+
+    /**
      * Sales readiness R4d (DEL-7): how far (percent) a dispatch may go over a source line's quantity (weighed or
      * loaded goods). Default none.
      */
@@ -44,6 +50,14 @@ public interface DeliverySourcePort {
      * goods sold), or null to leave it in cost of goods sold.
      */
     default String deliveryLossAccount() {
+        return null;
+    }
+
+    /**
+     * SF-24: the warehouse a source line is to be issued from, when it differs from the delivery order's; null to use
+     * the delivery order's location.
+     */
+    default String lineLocation(String sourceLineId) {
         return null;
     }
 

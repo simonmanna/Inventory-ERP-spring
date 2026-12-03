@@ -63,6 +63,16 @@ public class EventBus {
         });
     }
 
+    /**
+     * SF-18: a recorded fact that other modules' state depends on (an invoice posted, a receipt allocated or voided, a
+     * credit note issued or reversed). The outbox row is written in the caller's transaction, so it commits with the
+     * fact or not at all: a crash between the commit and a detached write can no longer lose it. A failure here fails
+     * the caller.
+     */
+    public void publishFact(String eventName, Map<String, Object> payload) {
+        outbox.publish(eventName, payload);
+    }
+
     /** Subscribe an in-process handler, dispatched by the outbox worker (at-least-once). */
     public void subscribe(String eventName, Consumer<JsonNode> handler) {
         handlers.subscribe(eventName, handler);

@@ -54,17 +54,22 @@ public class SalesFulfilmentSubscriber {
                 return;
             }
             try {
-                fulfilment.rebuild(orderId);
-                // Phase A A4 (plan §13): a claim confirmed after invoicing gets a draft credit note (once).
-                if (DomainEvents.FLEET_DELIVERY_DISCREPANCY_DECIDED.equals(name)
-                        && "confirmed".equals(p.path("claimDecision").asString(""))) {
-                    billing.lateDisputeCredit(orderId, p.path("discrepancyId").asString(""));
-                }
+                apply(name, p, orderId);
                 fulfilment.logEvent(name, "fleet", sourceId, orderId, p.toString(), "applied", null);
             } catch (RuntimeException e) {
                 log.warn("Sales projection rebuild failed for order {} on {}: {}", orderId, name, e.toString());
                 fulfilment.logEvent(name, "fleet", sourceId, orderId, p.toString(), "failed", e.toString());
             }
         });
+    }
+
+    /** SF-18: the projection itself, throwing on failure; {@link SalesEventRetryService} re-runs a failed one. */
+    void apply(String name, JsonNode p, String orderId) {
+        fulfilment.rebuild(orderId);
+        // Phase A A4 (plan §13): a claim confirmed after invoicing gets a draft credit note (once).
+        if (DomainEvents.FLEET_DELIVERY_DISCREPANCY_DECIDED.equals(name)
+                && "confirmed".equals(p.path("claimDecision").asString(""))) {
+            billing.lateDisputeCredit(orderId, p.path("discrepancyId").asString(""));
+        }
     }
 }

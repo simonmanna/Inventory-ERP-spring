@@ -112,6 +112,13 @@ public class PosInvoiceService {
     private final EventBus events;
     private final DocumentBuilderService builder;
     private final SequenceService sequence;
+
+    private com.inventoryerp.kernel.sequence.GaplessSequenceService gapless;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setGapless(com.inventoryerp.kernel.sequence.GaplessSequenceService gapless) {
+        this.gapless = gapless;
+    }
     private final PaymentService payments;
     private final PostingService posting;
     private final AccountDeterminationService determination;
@@ -547,7 +554,10 @@ public class PosInvoiceService {
                     throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
                 }
             }
-            String invoiceNumber = sequence.next("invoice:" + year, "INV-" + year + "-", 6);
+            // SF-02: POS and sales invoices share one gap-free INV series per organization and year, so a number is
+            // never issued twice (the POS used its own counter with the same prefix).
+            String invoiceNumber = gapless != null ? gapless.next("invoice:" + year, "INV-" + year + "-", 6)
+                    : sequence.next("invoice:" + year, "INV-" + year + "-", 6);
             Instant issueDate = occurredAt != null ? occurredAt : Instant.now();
             ZoneId zone;
             try {

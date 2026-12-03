@@ -16,6 +16,7 @@ import com.inventoryerp.invoicing.application.DocumentBuilderService.LineInput;
 import com.inventoryerp.invoicing.application.PaymentService;
 import com.inventoryerp.invoicing.application.PaymentService.PaymentInput;
 import com.inventoryerp.kernel.common.BusinessZone;
+import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.JsNumbers;
@@ -70,6 +71,12 @@ public class SalesReturnService {
     private SalesCreditFlowService creditFlow;
 
     private SalesFulfilmentService fulfilment;
+    private SegregationOfDutiesService sod;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSod(SegregationOfDutiesService sod) {
+        this.sod = sod;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setCollaborators(SalesAccess access, SalesSettingsService settings,
@@ -113,9 +120,14 @@ public class SalesReturnService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> get(String id) {
-        Map<String, Object> r = db.row("SELECT r.*, o.number AS \"orderNumber\", pa.name AS \"partnerName\" FROM"
-                + " \"SalesReturn\" r JOIN \"SalesOrder\" o ON o.id = r.\"orderId\" LEFT JOIN \"Partner\" pa ON pa.id ="
-                + " r.\"partnerId\" WHERE r.id = ? AND r.\"organizationId\" = ?", id, org());
+        // SF-28: the return shows its credit note's state, so a reversed credit is visible on the return
+        Map<String, Object> r = db.row("SELECT r.*, o.number AS \"orderNumber\", pa.name AS \"partnerName\","
+                + " cn.\"documentNumber\" AS \"creditNoteNumber\", cn.status::text AS \"creditNoteStatus\","
+                + " cn.\"amountResidual\" AS \"creditNoteResidual\", (cn.status::text = 'cancelled') AS \"creditReversed\","
+                + " cn.\"cancelledAt\" AS \"creditReversedAt\" FROM \"SalesReturn\" r JOIN \"SalesOrder\" o ON o.id ="
+                + " r.\"orderId\" LEFT JOIN \"Partner\" pa ON pa.id = r.\"partnerId\" LEFT JOIN \"Document\" cn ON cn.id ="
+                + " r.\"creditNoteId\" AND cn.\"organizationId\" = r.\"organizationId\" WHERE r.id = ? AND"
+                + " r.\"organizationId\" = ?", id, org());
         if (r == null) {
             throw ApiException.notFound("Return not found");
         }
@@ -226,7 +238,7 @@ public class SalesReturnService {
             db.update("UPDATE \"CustomerComplaint\" SET \"returnId\" = ?, status = 'investigating', \"updatedAt\" = now()"
                     + " WHERE id = ? AND \"organizationId\" = ?", id, str(in.get("complaintId")), org());
         }
-        audit.record(AuditInput.of("SalesReturn", id, "create", null, Obj.of("number", number, "orderId", orderId)));
+        audit.recordWithCommand(AuditInput.of("SalesReturn", id, "create", null, Obj.of("number", number, "orderId", orderId)));
         return get(id);
     }
 
@@ -313,9 +325,12 @@ public class SalesReturnService {
                 throw ApiException.forbidden("You cannot approve your own claim");
             }
         }
+        // SF-21: with the sales_return pair on, nobody approves a return they requested (physical or claim)
+        sod.assertSeparated(SegregationOfDutiesService.SALES_RETURN, "SalesReturn", id,
+                java.util.Collections.singletonList(str(r.get("requestedById"))));
         db.update("UPDATE \"SalesReturn\" SET status = 'approved', \"approvedById\" = ?, \"approvedAt\" = now(),"
                 + " \"updatedAt\" = now() WHERE id = ? AND \"organizationId\" = ?", user(), id, org());
-        audit.record(AuditInput.of("SalesReturn", id, "approve", null, Obj.of("number", r.get("number"))));
+        audit.recordWithCommand(AuditInput.of("SalesReturn", id, "approve", null, Obj.of("number", r.get("number"))));
         return get(id);
     }
 
@@ -327,7 +342,7 @@ public class SalesReturnService {
         }
         db.update("UPDATE \"SalesReturn\" SET status = 'rejected', \"rejectionReason\" = ?, \"updatedAt\" = now() WHERE"
                 + " id = ?", blank(reason) ? "Rejected" : reason, id);
-        audit.record(AuditInput.of("SalesReturn", id, "reject", null, Obj.of("reason", reason)));
+        audit.recordWithCommand(AuditInput.of("SalesReturn", id, "reject", null, Obj.of("reason", reason)));
         orders.refreshStatus(str(r.get("orderId"))); // ADR-S094 §4.5: no longer holds the order open
         return get(id);
     }
@@ -349,6 +364,14 @@ public class SalesReturnService {
             throw ApiException.badRequest("This return is a claim without goods; close it directly");
         }
         String location = blank(str(in.get("locationId"))) ? str(r.get("receiveLocationId")) : str(in.get("locationId"));
+        if (location == null) {
+            // SF-08: an order on "Best available" has no warehouse; the goods come back where their delivery left from.
+            location = db.rows("SELECT t.\"locationId\" FROM \"FleetLoad\" t JOIN \"FleetDeliveryOrder\" d ON d.id ="
+                    + " t.\"deliveryOrderId\" WHERE d.\"organizationId\" = ? AND d.\"sourceType\" = 'sales_order' AND"
+                    + " d.\"sourceId\" = ? AND t.\"stockIssuedAt\" IS NOT NULL AND t.\"locationId\" IS NOT NULL ORDER BY"
+                    + " t.\"stockIssuedAt\" DESC LIMIT 1", org(), r.get("orderId")).stream().map(x -> str(x.get(
+                            "locationId"))).findFirst().orElse(null);
+        }
         if (location == null) {
             throw ApiException.badRequest("Choose the location the goods are received into");
         }
@@ -409,7 +432,7 @@ public class SalesReturnService {
         deferrals.resync(str(r.get("orderId")), "sales_return");
         events.publishOnCommit(DomainEvents.SALES_RETURN_RECEIVED, Obj.of("v", 1, "organizationId", org(), "returnId", id,
                 "number", r.get("number"), "orderId", r.get("orderId")));
-        audit.record(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "received", "location", location)));
+        audit.recordWithCommand(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "received", "location", location)));
         return get(id);
     }
 
@@ -643,7 +666,7 @@ public class SalesReturnService {
                 + " id = ?", id);
         returnedProjection(str(r.get("orderId")));
         deferrals.resync(str(r.get("orderId")), "sales_return"); // a rejected quantity is no longer back
-        audit.record(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "inspected")));
+        audit.recordWithCommand(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "inspected")));
         return get(id);
     }
 
@@ -783,9 +806,10 @@ public class SalesReturnService {
         // IPR LK-3: the sales order before its lines (they are updated below), as every other sales path.
         Map<String, Object> o = db.row("SELECT * FROM \"SalesOrder\" WHERE id = ?"
                 + " AND \"organizationId\" = ? FOR UPDATE", orderId, org());
-        List<LineInput> cnLines = new ArrayList<>();
-        List<Map<String, Object>> cnLinks = new ArrayList<>();
-        String invoiceId = null;
+        // SF-09: one credit note per invoice the returned quantity was billed on (newest first), as creditUndelivered
+        // does; a line billed over two invoices was refused when everything was credited against one of them.
+        Map<String, List<LineInput>> cnLinesBy = new LinkedHashMap<>();
+        Map<String, List<Map<String, Object>>> cnLinksBy = new LinkedHashMap<>();
         List<Map<String, Object>> replacement = new ArrayList<>();
         Set<String> settledLines = new java.util.LinkedHashSet<>();
         for (Map<String, Object> l : db.rows("SELECT rl.*, ol.* , rl.id AS \"returnLineId\", rl.quantity AS \"claimQty\","
@@ -806,13 +830,36 @@ public class SalesReturnService {
             BigDecimal net = dec(l.get("qtyInvoiced")).subtract(dec(l.get("qtyCredited")));
             BigDecimal credit = qty.min(net).max(BigDecimal.ZERO);
             if (credit.signum() > 0) {
-                cnLines.add(creditLine(l, credit, "Return " + r.get("number")));
-                cnLinks.add(Obj.of("lineId", l.get("lineId"), "qty", credit));
-                if (invoiceId == null) {
-                    Map<String, Object> inv = db.row("SELECT k.\"documentId\" FROM \"SalesInvoiceLink\" k JOIN \"Document\" d"
-                            + " ON d.id = k.\"documentId\" WHERE k.\"orderLineId\" = ? AND k.kind = 'regular' AND"
-                            + " d.status::text IN ('posted', 'paid') ORDER BY d.\"createdAt\" DESC LIMIT 1", l.get("lineId"));
-                    invoiceId = inv == null ? null : str(inv.get("documentId"));
+                BigDecimal left = credit;
+                for (Map<String, Object> inv : db.rows("""
+                        SELECT d.id, k.quantity - COALESCE((SELECT sum(ck.quantity) FROM "SalesInvoiceLink" ck
+                                 JOIN "Document" cn ON cn.id = ck."documentId"
+                                WHERE ck."orderLineId" = k."orderLineId" AND ck.kind = 'credit_note'
+                                  AND cn.status::text IN ('posted', 'paid') AND cn."reversedDocumentId" = d.id), 0) AS open
+                          FROM "SalesInvoiceLink" k JOIN "Document" d ON d.id = k."documentId"
+                         WHERE k."orderLineId" = ? AND k."organizationId" = ? AND k.kind = 'regular'
+                           AND d.status::text IN ('posted', 'paid')
+                         ORDER BY d."postedAt" DESC NULLS LAST, d."createdAt" DESC""", l.get("lineId"), org())) {
+                    BigDecimal here = left.min(dec(inv.get("open")));
+                    if (here.signum() <= 0) {
+                        continue;
+                    }
+                    String invoice = str(inv.get("id"));
+                    cnLinesBy.computeIfAbsent(invoice, k -> new ArrayList<>()).add(creditLine(l, here, "Return "
+                            + r.get("number")));
+                    cnLinksBy.computeIfAbsent(invoice, k -> new ArrayList<>()).add(Obj.of("lineId", l.get("lineId"),
+                            "qty", here));
+                    left = left.subtract(here);
+                    if (left.signum() <= 0) {
+                        break;
+                    }
+                }
+                if (left.signum() > 0) {
+                    // billed on invoices no longer traceable per line: credited without an invoice reference
+                    cnLinesBy.computeIfAbsent("", k -> new ArrayList<>()).add(creditLine(l, left, "Return "
+                            + r.get("number")));
+                    cnLinksBy.computeIfAbsent("", k -> new ArrayList<>()).add(Obj.of("lineId", l.get("lineId"),
+                            "qty", left));
                 }
                 db.update("UPDATE \"SalesReturnLine\" SET \"creditQty\" = ? WHERE id = ?"
                         + " AND \"organizationId\" = ?", credit, l.get("returnLineId"), org());
@@ -824,21 +871,24 @@ public class SalesReturnService {
         String creditNoteId = null;
         String refundId = null;
         String replacementId = null;
-        if (!cnLines.isEmpty()) {
+        for (Map.Entry<String, List<LineInput>> group : cnLinesBy.entrySet()) {
+            String invoiceId = group.getKey().isEmpty() ? null : group.getKey();
             Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(r.get("partnerId")), LocalDate.now(
                     BusinessZone.get()).toString(), null, str(r.get("number")), "Return " + r.get("number")
-                            + " of sales order " + o.get("number"), invoiceId, cnLines), new SourceRef.CreditFor(invoiceId, "sales"));
-            creditNoteId = str(cn.get("id"));
-            creditNotes.post(creditNoteId, "none");
-            creditFlow.markType(creditNoteId, "return");
-            for (Map<String, Object> k : cnLinks) {
+                            + " of sales order " + o.get("number"), invoiceId, group.getValue()), new SourceRef.CreditFor(
+                                    invoiceId, "sales"));
+            String noteId = str(cn.get("id"));
+            creditNoteId = creditNoteId == null ? noteId : creditNoteId;
+            creditNotes.post(noteId, "none");
+            creditFlow.markType(noteId, "return");
+            for (Map<String, Object> k : cnLinksBy.get(group.getKey())) {
                 db.update("INSERT INTO \"SalesInvoiceLink\" (id, \"organizationId\", \"orderId\", \"orderLineId\","
                         + " \"documentId\", kind, quantity, amount) VALUES (?, ?, ?, ?, ?, 'credit_note', ?, 0)",
-                        SalesDb.newId(), org(), orderId, k.get("lineId"), creditNoteId, k.get("qty"));
+                        SalesDb.newId(), org(), orderId, k.get("lineId"), noteId, k.get("qty"));
             }
             if ("refund".equals(outcome)) {
                 // Posting already applied the credit to the invoice's open balance; only what is left is paid in cash.
-                BigDecimal refundable = creditNotes.takeOpenCredit(creditNoteId).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal refundable = creditNotes.takeOpenCredit(noteId).setScale(2, RoundingMode.HALF_UP);
                 if (refundable.signum() > 0) {
                     // AD-9: over the tender the invoice was paid with, unless one is chosen
                     String method = str(in.get("paymentMethod"));
@@ -855,10 +905,11 @@ public class SalesReturnService {
                         }
                     }
                     // FX-3: a foreign credit is refunded in its own currency at its carrying rate
-                    refundId = str(creditFlow.payOut(creditNoteId, str(r.get("partnerId")), refundable,
+                    String payout = str(creditFlow.payOut(noteId, str(r.get("partnerId")), refundable,
                             method, account, in.get("exchangeRate") == null ? null
                                     : new BigDecimal(in.get("exchangeRate").toString()), "Refund " + r.get("number"))
                             .get("id"));
+                    refundId = refundId == null ? payout : refundId;
                 }
             }
         }
@@ -894,7 +945,7 @@ public class SalesReturnService {
         orders.refreshStatus(orderId);
         events.publishOnCommit(DomainEvents.SALES_RETURN_CLOSED, Obj.of("v", 1, "organizationId", org(), "returnId", id, "number",
                 r.get("number"), "orderId", orderId, "outcome", outcome));
-        audit.record(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "closed", "outcome", outcome,
+        audit.recordWithCommand(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "closed", "outcome", outcome,
                 "creditNoteId", creditNoteId)));
         Map<String, Object> out = get(id);
         out.put("creditAmount", creditNoteId == null ? 0 : JsNumbers.js(dec(creditNotes.findOne(creditNoteId).get(
@@ -927,7 +978,7 @@ public class SalesReturnService {
         }
         db.update("UPDATE \"SalesReturn\" SET status = 'cancelled', \"updatedAt\" = now() WHERE id = ?"
                 + " AND \"organizationId\" = ?", id, org());
-        audit.record(AuditInput.of("SalesReturn", id, "cancel"));
+        audit.recordWithCommand(AuditInput.of("SalesReturn", id, "cancel"));
         orders.refreshStatus(str(r.get("orderId"))); // ADR-S094 §4.5: no longer holds the order open
         return get(id);
     }

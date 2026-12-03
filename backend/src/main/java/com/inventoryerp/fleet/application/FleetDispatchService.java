@@ -485,6 +485,27 @@ public class FleetDispatchService {
         return new Planning(LoadPlanner.plan(items, cap, in.maxLoads()), cap, byId);
     }
 
+    /**
+     * SF-24: stock was always issued from the delivery order's location, ignoring the warehouse picked (and reserved)
+     * on the sales order line. A trip whose lines all name one warehouse leaves from it; mixed lines keep the order's.
+     */
+    private String tripLocation(Map<String, Object> order, List<PlannedQty> qtys) {
+        String fallback = (String) order.get("locationId");
+        if (order.get("sourceType") == null) {
+            return fallback;
+        }
+        DeliverySourcePort port = orders.sourcePort((String) order.get("sourceType"), (String) order.get("sourceId"));
+        if (port == null) {
+            return fallback;
+        }
+        java.util.Set<String> picked = new java.util.HashSet<>();
+        for (PlannedQty q : qtys) {
+            String loc = port.lineLocation((String) q.line().get("sourceLineId"));
+            picked.add(loc == null ? fallback : loc);
+        }
+        return picked.size() == 1 && picked.iterator().next() != null ? picked.iterator().next() : fallback;
+    }
+
     private Map<String, Object> createLoad(Map<String, Object> order, LocalDate date, List<PlannedQty> qtys,
             LoadPlanner.Capacity cap, String purpose, String notes) {
         String orderId = (String) order.get("id");
@@ -515,7 +536,7 @@ public class FleetDispatchService {
         data.put("capacityM3", cap == null ? null : cap.volumeM3());
         data.put("plannedTonnes", knownT ? tonnes.setScale(3, RoundingMode.HALF_UP) : null);
         data.put("plannedM3", knownM ? m3.setScale(3, RoundingMode.HALF_UP) : null);
-        data.put("locationId", order.get("locationId"));
+        data.put("locationId", tripLocation(order, qtys));
         data.put("costCenterId", order.get("costCenterId"));
         data.put("purpose", FleetVehicleService.trim(purpose) != null ? purpose.trim()
                 : "Delivery " + order.get("code"));
@@ -1090,6 +1111,7 @@ public class FleetDispatchService {
             DeliverySourcePort port = orders.sourcePort("sales_order", (String) order.get("sourceId"));
             if (port != null) {
                 port.assertDeliverable((String) order.get("sourceId"));
+                port.assertReleasable((String) order.get("sourceId")); // SF-20
                 assertWithinSource(port, id, code);
             }
         }
