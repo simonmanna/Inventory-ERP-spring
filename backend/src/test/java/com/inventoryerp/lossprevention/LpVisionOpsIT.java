@@ -420,7 +420,7 @@ class LpVisionOpsIT extends LpVisionSupport {
                 () -> healthAlerts.collect(new AlertScan(demoOrg, LocalDate.now(), BigDecimal.ZERO)));
         AlertItem alert = now.stream().filter(i -> subject.equals(i.subjectKey())).findFirst().orElseThrow();
         assertThat(alert.severity()).isEqualTo(AlertItem.CRITICAL);
-        assertThat(alert.link()).isEqualTo("/loss-prevention");
+        assertThat(alert.link()).isEqualTo("/ai-operations?tab=cameras");
         List<AlertItem> dayLater = TenantContext.run(TenantContext.TenantStore.organization(demoOrg),
                 () -> healthAlerts.collect(new AlertScan(demoOrg, LocalDate.now(), new BigDecimal("24"))));
         assertThat(dayLater).noneMatch(i -> subject.equals(i.subjectKey()));

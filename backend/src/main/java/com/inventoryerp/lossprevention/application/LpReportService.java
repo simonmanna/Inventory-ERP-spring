@@ -5,10 +5,17 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.lossprevention.application.LpCommands.ReportQuery;
 import com.inventoryerp.shared.web.ApiException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,12 +31,27 @@ public class LpReportService {
             + " differ. It is not a finding of financial loss or of misconduct. Exposure figures are estimates; each"
             + " is shown with the method used to calculate it.";
 
+    /** How far back the freshness block looks for events, agents' heartbeats aside. */
+    static final Duration FRESHNESS_LOOKBACK = Duration.ofDays(90);
+    /** An event stored this long after it happened was back-filled (replayed or sent late), not seen live. */
+    static final Duration BACKFILL_LAG = Duration.ofHours(6);
+    /** A source whose stored events are mostly back-filled is treated as a replay (needs this many events). */
+    static final int BACKFILL_MIN_EVENTS = 20;
+    static final double BACKFILL_SHARE = 0.8;
+    /** Last event less than this ago: live; less than {@link #RECENT}: recent; otherwise stale. */
+    static final Duration LIVE = Duration.ofHours(1);
+    static final Duration RECENT = Duration.ofHours(24);
+
     private final JdbcClient jdbc;
     private final LpScope scope;
+    private final Set<String> replaySources;
 
-    public LpReportService(JdbcClient jdbc, LpScope scope) {
+    public LpReportService(JdbcClient jdbc, LpScope scope,
+            @Value("${app.lossprevention.replay-sources:demo-pilot,krd-edge}") String replaySources) {
         this.jdbc = jdbc;
         this.scope = scope;
+        this.replaySources = Arrays.stream(replaySources.split(",")).map(String::trim).filter(v -> !v.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /** A period of business dates, both ends included. */
@@ -95,7 +117,91 @@ public class LpReportService {
                 "trend", group("c.\"businessDate\" AS day, count(*) AS cases, count(*) FILTER (WHERE c.outcome ="
                         + " 'confirmed_variance') AS confirmed", trendWhere, trendParams,
                         "GROUP BY c.\"businessDate\" ORDER BY c.\"businessDate\""),
+                "freshness", freshness(),
                 "disclaimer", DISCLAIMER);
+    }
+
+    /**
+     * Where the figures come from and how fresh they are (AI-0, ADR-S102): per ledger source the last event, how many
+     * arrived in the last 24 hours and whether the source is a replay (a configured demo source, or one whose events
+     * were mostly stored long after they happened); the edge agents' last heartbeat; the last reconciliation run. The
+     * overview shows it so that a replayed demo or a silent till is never presented as live monitoring.
+     */
+    Map<String, Object> freshness() {
+        Instant now = Instant.now();
+        List<Object> params = new ArrayList<>();
+        params.add(SqlRows.ts(now.minus(RECENT)));
+        params.add(BACKFILL_LAG.toSeconds());
+        String w = scope.where("e", params) + " AND e.\"occurredAt\" >= ?";
+        params.add(SqlRows.ts(now.minus(FRESHNESS_LOOKBACK)));
+        List<Map<String, Object>> sources = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT e.source, max(e.\"occurredAt\") AS"
+                + " \"lastOccurredAt\", max(e.\"ingestedAt\") AS \"lastIngestedAt\", count(*) AS events, count(*)"
+                + " FILTER (WHERE e.\"ingestedAt\" >= ?) AS \"ingested24h\", count(*) FILTER (WHERE"
+                + " extract(epoch FROM (e.\"ingestedAt\" - e.\"occurredAt\")) > ?) AS backfilled FROM \"LpEvent\" e" + w
+                + " GROUP BY e.source ORDER BY max(e.\"occurredAt\") DESC").params(params))) {
+            String source = (String) r.get("source");
+            long events = ((Number) r.get("events")).longValue();
+            long backfilled = ((Number) r.get("backfilled")).longValue();
+            boolean replay = replaySources.contains(source)
+                    || (events >= BACKFILL_MIN_EVENTS && backfilled >= BACKFILL_SHARE * events);
+            Instant last = (Instant) r.get("lastOccurredAt");
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("source", source);
+            row.put("kind", kind(source));
+            row.put("replay", replay);
+            row.put("status", replay ? "replay" : status(last, now));
+            row.put("lastOccurredAt", last);
+            row.put("lastIngestedAt", (Instant) r.get("lastIngestedAt"));
+            row.put("events", events);
+            row.put("ingested24h", ((Number) r.get("ingested24h")).longValue());
+            row.put("backfilled", backfilled);
+            sources.add(row);
+        }
+        List<Object> agentParams = new ArrayList<>();
+        Map<String, Object> agents = SqlRows.one(jdbc.sql("SELECT count(*) FILTER (WHERE a.status = 'active') AS"
+                + " active, count(*) FILTER (WHERE a.status = 'active' AND a.health = 'online') AS online, max(a.\"lastHeartbeatAt\")"
+                + " FILTER (WHERE a.status = 'active') AS \"lastHeartbeatAt\" FROM \"LpAgent\" a"
+                + scope.where("a", agentParams)).params(agentParams));
+        List<Object> runParams = new ArrayList<>();
+        Map<String, Object> run = SqlRows.one(jdbc.sql("SELECT max(r.\"createdAt\") AS \"lastRunAt\" FROM \"LpReconRun\" r"
+                + scope.where("r", runParams)).params(runParams));
+        boolean anyLive = sources.stream().anyMatch(s -> !(Boolean) s.get("replay")
+                && !"stale".equals(s.get("status")));
+        boolean onlyReplay = !sources.isEmpty() && sources.stream().allMatch(s -> (Boolean) s.get("replay"));
+        String state = sources.isEmpty() ? "no_data" : onlyReplay ? "replay_only" : anyLive ? "live" : "stale";
+        return Obj.of("state", state, "message", message(state), "checkedAt", now,
+                "sources", sources,
+                "agents", Obj.of("active", ((Number) agents.get("active")).longValue(),
+                        "online", ((Number) agents.get("online")).longValue(),
+                        "lastHeartbeatAt", (Instant) agents.get("lastHeartbeatAt")),
+                "lastRunAt", (Instant) run.get("lastRunAt"));
+    }
+
+    private static String kind(String source) {
+        if (LpProjectionService.SOURCE.equals(source)) {
+            return "pos";
+        }
+        return "edge-agent".equals(source) ? "edge" : "external";
+    }
+
+    static String status(Instant last, Instant now) {
+        if (last == null) {
+            return "stale";
+        }
+        Duration age = Duration.between(last, now);
+        return age.compareTo(LIVE) <= 0 ? "live" : age.compareTo(RECENT) <= 0 ? "recent" : "stale";
+    }
+
+    private static String message(String state) {
+        return switch (state) {
+            case "no_data" -> "No events in the last 90 days: nothing is being recorded or observed yet.";
+            case "replay_only" -> "Every event shown comes from a replay or demo source. Nothing here is from live"
+                    + " trading or live cameras.";
+            case "stale" -> "No source has reported in the last 24 hours. Check that tills and edge agents are"
+                    + " online before relying on these figures.";
+            default -> "At least one live source reported in the last 24 hours.";
+        };
     }
 
     private List<Map<String, Object>> branches(String where, List<Object> params) {

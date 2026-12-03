@@ -1943,6 +1943,16 @@ channels per event. The actor is never told.
   `PurchaseReadinessReceiptsIT` (full build not run)
 - [ ] Read-only data checks in the audit, run on each database before deploy
 
+## AI Operations (ADR-S102, extends ADR-S077; no Nest counterpart)
+
+[ADR-S102](adr/ADR-S102-ai-operations-hybrid-intelligence.md). Phases AI-0 … AI-6; AI-0 approved 2026-12-01.
+
+- [x] AI-0 PR-01 dashboard `freshness` (sources, agents, last run, replay detection) and an honest overview (state pill,
+  freshness strip, no decorative AI ticks or detection brackets); agent-health alert links to `/ai-operations`.
+  Tests: `LpFreshnessIT`, `freshness.test.ts`.
+- [ ] AI-0 PR-02 pilot engine fixes
+- [ ] AI-0 PR-03 Android line removals and drawer kick (`PosCartLineRemoval`, V810)
+
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 
 [Spec](spec/loss-prevention.md) · [LP0 brief](phases/LP0-exception-intelligence.md). Behind `ENABLE_LOSS_PREVENTION`.

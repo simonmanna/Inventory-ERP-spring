@@ -186,6 +186,9 @@ app:
     vision-housekeeping-cron: ${LP_VISION_HOUSEKEEPING_CRON:0 17 3 * * *}
     # Ledger retention (LP0 §8): nightly, deletes events older than each organization's retentionMonths.
     ledger-retention-cron: ${LP_LEDGER_RETENTION_CRON:0 47 3 * * *}
+    # Ledger sources the dashboard labels as replay/demo data (AI-0, ADR-S102), comma separated. A source whose
+    # events were mostly stored long after they happened is labelled a replay as well.
+    replay-sources: ${LP_REPLAY_SOURCES:demo-pilot,krd-edge}
     # Live view and stills: memory (one API instance, or sticky routing) or database (shared by every instance, V577).
     live:
       store: ${LP_LIVE_STORE:memory}

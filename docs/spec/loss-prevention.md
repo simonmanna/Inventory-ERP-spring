@@ -4,7 +4,7 @@
 |---|---|
 | Phase | LP0 built; LP1 (camera platform), LP2 (cashier vision), LP3 (bar intelligence), LP4 (restaurant and cafe), LP5 (retail checkout and store room), LP6a (camera-free metrics), LP6b (camera metrics) and LP7 (activity research) coded, not yet built or tested by the owner |
 | Nest source | none, new module |
-| Design | [ADR-S077](../adr/ADR-S077-loss-prevention.md), [LP0 brief](../phases/LP0-exception-intelligence.md), [LP1 brief](../phases/LP1-camera-platform.md), [LP2 brief](../phases/LP2-cashier-vision.md), [LP3 brief](../phases/LP3-bar-intelligence.md), [LP4 brief](../phases/LP4-restaurant-cafe.md), [LP5 brief](../phases/LP5-retail-checkout.md), [LP6a brief](../phases/LP6a-camera-free-metrics.md), [LP6b brief](../phases/LP6b-camera-metrics.md), [LP7 brief](../phases/LP7-activity-research.md) |
+| Design | [ADR-S077](../adr/ADR-S077-loss-prevention.md), [ADR-S102](../adr/ADR-S102-ai-operations-hybrid-intelligence.md) (AI Operations extension), [LP0 brief](../phases/LP0-exception-intelligence.md), [LP1 brief](../phases/LP1-camera-platform.md), [LP2 brief](../phases/LP2-cashier-vision.md), [LP3 brief](../phases/LP3-bar-intelligence.md), [LP4 brief](../phases/LP4-restaurant-cafe.md), [LP5 brief](../phases/LP5-retail-checkout.md), [LP6a brief](../phases/LP6a-camera-free-metrics.md), [LP6b brief](../phases/LP6b-camera-metrics.md), [LP7 brief](../phases/LP7-activity-research.md) |
 | Routes | 83, under `/loss-prevention`: 27 from LP0, 38 from LP1, 5 from LP3, 7 from LP6a, 3 from LP6b, 3 from LP7 |
 | Feature flag | `ENABLE_LOSS_PREVENTION` → `app.modules.lossprevention`; `VITE_ENABLE_LOSS_PREVENTION` shows its tabs on the **AI Operations Intelligence** page (`/ai-operations`, shared with alerts; `/loss-prevention` redirects there) |
 | Module name | `loss-prevention` (`@RequiresModule`); licence features `lossPrevention`, for cameras `lpVision`, for operations metrics `lpInsights` |
@@ -54,6 +54,22 @@ the organization's zone) or an ISO-8601 instant.
 
 A user with a restricted data scope (ADR-S017) sees only events of their branches. An event without a branch is
 outside a restricted scope.
+
+### Dashboard freshness (AI-0, ADR-S102)
+
+`GET /loss-prevention/dashboard` also returns `freshness`, so the overview never presents a replay or a silent source
+as live monitoring:
+
+| Field | Meaning |
+|---|---|
+| `state` | `live` (a non-replay source reported in the last 24 h), `stale` (none did), `replay_only` (every source in the last 90 days is a replay), `no_data` |
+| `message` | The plain sentence the overview shows when `state` is not `live` |
+| `sources[]` | Per ledger `source` with events in the last 90 days (branch scope applies): `kind` (`pos` = `erp-pos`, `edge` = `edge-agent`, else `external`), `status` (`live` last event ≤ 1 h, `recent` ≤ 24 h, `stale`, or `replay`), `replay`, `lastOccurredAt`, `lastIngestedAt`, `events`, `ingested24h`, `backfilled` (stored more than 6 h after they happened) |
+| `agents` | Active edge agents, how many are online, the last heartbeat |
+| `lastRunAt` | The last reconciliation run |
+
+A source is a replay when it is listed in `app.lossprevention.replay-sources` (`LP_REPLAY_SOURCES`, default
+`demo-pilot,krd-edge`) or when at least 80 % of at least 20 of its events were back-filled.
 
 ## Ingest
 

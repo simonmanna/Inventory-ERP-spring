@@ -148,7 +148,25 @@ export interface Dashboard {
   byRule: { ruleCode: string; title: string; cases: number }[];
   byBranch: { branchId: string; branchName: string | null; cases: number }[];
   trend: { day: string; cases: number; confirmed: number }[];
+  /** Optional so an older API still type-checks; AI-0 (ADR-S102) always sends it. */
+  freshness?: Freshness;
   disclaimer: string;
+}
+
+export type FreshnessState = 'no_data' | 'replay_only' | 'stale' | 'live';
+export type SourceStatus = 'live' | 'recent' | 'stale' | 'replay';
+
+/** Where the dashboard's figures come from and how fresh each source is (AI-0, ADR-S102). */
+export interface Freshness {
+  state: FreshnessState;
+  message: string;
+  checkedAt: string;
+  sources: {
+    source: string; kind: 'pos' | 'edge' | 'external'; replay: boolean; status: SourceStatus;
+    lastOccurredAt: string | null; lastIngestedAt: string | null; events: number; ingested24h: number; backfilled: number;
+  }[];
+  agents: { active: number; online: number; lastHeartbeatAt: string | null };
+  lastRunAt: string | null;
 }
 
 export interface Summary {
