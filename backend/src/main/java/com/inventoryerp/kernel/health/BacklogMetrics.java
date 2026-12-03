@@ -56,6 +56,9 @@ public class BacklogMetrics implements MeterBinder {
                 () -> count("SELECT count(*) FROM \"EventOutbox\" WHERE status IN ('pending', 'claimed')"));
         gauge(registry, "erp.outbox.dead", "EventOutbox rows that failed every attempt and need an operator",
                 () -> count("SELECT count(*) FROM \"EventOutbox\" WHERE status = 'dead'"));
+        // Wave C (C3): open ledger integrity findings (nightly LedgerIntegrityMonitor), all organisations
+        gauge(registry, "erp.ledger.integrity.open", "Open ledger integrity findings (a GL check or sub-ledger tie-out"
+                + " failing)", () -> count("SELECT count(*) FROM \"LedgerIntegrityFinding\" WHERE status = 'open'"));
         MultiGauge integrity = MultiGauge.builder(INTEGRITY_OPEN)
                 .description("Open inventory integrity findings (integrity_* InventoryException rows)")
                 .register(registry);

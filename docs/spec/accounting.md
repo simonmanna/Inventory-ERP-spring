@@ -1146,3 +1146,47 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   account). A foreign-currency bank's file defaults to that bank's currency.
 - V801 moves lines already imported under a `BankAccount` id to its GL account (a line that would duplicate one already
   there is left in place).
+
+### C3 — sub-ledger tie-outs, alerting and the close gate (P1-5)
+- New ledger integrity checks (Spring-only, `GET /reports/accounting/integrity`, in report order after
+  `cash_drawers`). Each compares a GL account with its sub-ledger and reports one row with `subledger`, `gl`,
+  `difference` when they differ by more than 0.01. A check whose account was never mapped is `skipped`.
+  - `tips_payable`: `pos_tips_payable` = tips − pay-outs − reversals (`PosTip`).
+  - `gift_cards`: `gift_card` = the balance of every `PosGiftCard`. An expired card keeps its balance as a liability
+    until it is written off.
+  - `store_credit`: `store_credit` = Σ `StoreCredit.balance`.
+  - `deferred_revenue`: each sales deferral liability account = its open `SalesRevenueDeferral` layers + unreleased
+    revenue `DeferralSchedule`s that release from it.
+  - `unbilled_revenue`: `unbilled_receivable` up to today = posted `SalesUnbilledAccrual`s whose `reverseOn` is still
+    ahead.
+  - `bank_statements`: each bank account's ledger balance through its latest locked reconciliation's day (org-local,
+    own currency for a designated foreign account) = the `ledgerBalance` that reconciliation recorded.
+- Not built as checks (a sub-ledger with no single balance to compare): customer deposits, VAT payable against
+  unsettled tax, petty cash, payroll liabilities, GRNI, landed-cost clearing, intercompany. They stay on their own
+  reports.
+- Alerting: when no active user holds `report:accounting`, the alert goes to the holders of `role:update`
+  (administrators) instead of nobody. A gauge `erp.ledger.integrity.open` (open findings, all organisations) feeds
+  the critical alert `LedgerIntegrityFindingsOpen` in `infra/monitoring/alerts.yml`. A check that could not be
+  computed counts as a job failure (`erp.job.failures{task="ledger-integrity-check"}`). Deleted organisations are no
+  longer checked.
+- Close (owner decision 2026-12-03, deviation): an open `LedgerIntegrityFinding` holds `POST
+  /fiscal-periods/{id}/close` with "Cannot close '<period>': the ledger integrity check has open findings: …". The
+  checklist has the matching blocking item `ledger_integrity`. The close may override it with a body
+  `{"integrityOverrideReason": "…"}` (≤ 500 characters). That needs the new permission `fiscal_period:close_override`
+  (V802: Administrator and every role holding `fiscal_period:reopen`). The override is audited on the `FiscalPeriod`
+  with the findings it overrode. A year close closes its periods with no profit and loss through the same gate, with
+  no override. Close such a period on its own, with the override, before the year close.
+- New Spring-only routes, all under `report:accounting`:
+  - `GET /reports/accounting/integrity/findings`: open findings, and those resolved in the last 30 days.
+  - `POST /reports/accounting/integrity/run`: also needs `fiscal_period:update`. It runs the nightly monitor now and
+    returns `{ok, opened, resolved, checkedAt}`.
+  - `GET /reports/accounting/integrity/posting-key-conflicts`: unresolved posting-key conflicts (I13).
+  - `POST /reports/accounting/integrity/posting-key-conflicts/{id}/resolve` with `{resolution}`: also needs
+    `journal_entry:post`. It is audited. A blank resolution returns 400, and an already-resolved conflict returns 400.
+- Web: Accounting → Reconciliation → **Ledger Integrity** (`/ledger-integrity`, report `accounting.ledger-integrity`)
+  shows the open findings with sample rows, the posting-key conflicts to resolve, resolved findings, a "Check now"
+  action and the live checks.
+- Tests: `AcctC3IT`, covering:
+  - gift-card and bank tie-out and drift;
+  - the close gate, a 403 without the override permission, and the audited override;
+  - conflict listing and resolution, a cross-org 404, and 403 without `report:accounting`.

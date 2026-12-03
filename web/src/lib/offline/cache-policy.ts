@@ -59,7 +59,7 @@ export const RULES: readonly Rule[] = [
   ['cache-strict', [
     /report/, /^balance-sheet/, 'pnl', 'trial-balance', 'general-ledger', /^cash-flow(?!-operation-types)/, 'ap-aging', 'ar-aging',
     'budget-vs-actual', 'consolidated', 'cost-center-pnl', 'cost-center-matrix', 'profitability', 'tax-summary',
-    'tax-pack', /^fx-/, 'inventory-valuation', 'inventory-gl-tieout', 'inventory-integrity',
+    'tax-pack', /^fx-/, 'inventory-valuation', 'inventory-gl-tieout', 'inventory-integrity', /^ledger-integrity/, 'posting-key-conflicts',
     'inventory-feature-usage', 'tieout', /^journal/, 'account-ledger',
     'supplier-ledger', 'supplier-stats', 'supplier-balances', 'money-overview', 'money-activity', /^dashboard-/, 'sales-analysis', 'sales', 'bi',
     'bi-datasets', 'analytics', 'crm-analytics', 'procurement-analytics', /reconciliation$/, 'year-closing-balances',

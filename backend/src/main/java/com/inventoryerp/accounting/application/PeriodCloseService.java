@@ -5,6 +5,8 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.crud.AfterCommit;
 import com.inventoryerp.kernel.events.EventBus;
+import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -135,11 +137,37 @@ public class PeriodCloseService {
      */
     @Transactional
     public Map<String, Object> close(String periodId) {
+        return close(periodId, null);
+    }
+
+    /**
+     * As {@link #close(String)}. Wave C (C3, owner decision 2026-12-03): an open ledger integrity finding holds the
+     * close; {@code integrityOverrideReason} (from a holder of {@code fiscal_period:close_override}) closes anyway and
+     * is recorded in the audit log with the findings it overrode.
+     */
+    @Transactional
+    public Map<String, Object> close(String periodId, String integrityOverrideReason) {
         String organizationId = TenantContext.organizationId();
         Period period = lockPeriod(periodId, organizationId);
         if (!"open".equals(period.status())) {
             throw ApiException.badRequest("Fiscal period '" + period.name() + "' is " + period.status()
                     + "; only open periods can be closed");
+        }
+        List<String> openFindings = jdbc.sql("SELECT \"checkKey\" || ' (' || failures || ')' FROM \"LedgerIntegrityFinding\""
+                + " WHERE \"organizationId\" = ? AND status = 'open' ORDER BY \"checkKey\"").param(organizationId)
+                .query(String.class).list();
+        if (!openFindings.isEmpty()) {
+            String reason = integrityOverrideReason == null ? null : integrityOverrideReason.trim();
+            if (reason == null || reason.isEmpty()) {
+                throw ApiException.badRequest("Cannot close '" + period.name() + "': the ledger integrity check has open"
+                        + " findings: " + String.join(", ", openFindings) + ". Resolve them (Accounting → Ledger"
+                        + " integrity), or close with an override reason (permission fiscal_period:close_override).");
+            }
+            if (!TenantContext.has(Permissions.FISCAL_PERIOD__CLOSE_OVERRIDE)) {
+                throw ApiException.forbidden("Missing required permission(s): fiscal_period:close_override");
+            }
+            audit.recordInTx(AuditInput.of("FiscalPeriod", periodId, "update", null, Obj.of("action",
+                    "close_integrity_override", "reason", reason, "openFindings", openFindings)));
         }
         long unresolvedShifts = count("SELECT count(*) FROM \"CashSession\" WHERE \"organizationId\" = ?"
                 + " AND \"openedAt\" <= ? AND status::text <> 'reconciled'", organizationId, period.endDate());

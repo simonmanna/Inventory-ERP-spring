@@ -47,11 +47,17 @@ public class PeriodCloseController {
         return checklist.signOff(id, key, dto.signed(), dto.note());
     }
 
+    /** Wave C (C3): an override of open ledger integrity findings, with its reason. */
+    public record CloseRequest(
+            @jakarta.validation.constraints.Size(max = 500, message = "integrityOverrideReason must be shorter than or"
+                    + " equal to 500 characters") String integrityOverrideReason) {}
+
     @PostMapping("/{id}/close")
     @Idempotent
     @RequirePermissions(Permissions.FISCAL_PERIOD__UPDATE)
-    public Map<String, Object> close(@PathVariable String id) {
-        return periodClose.close(id);
+    public Map<String, Object> close(@PathVariable String id,
+            @Valid @RequestBody(required = false) CloseRequest dto) {
+        return periodClose.close(id, dto == null ? null : dto.integrityOverrideReason());
     }
 
     @PostMapping("/{id}/lock")

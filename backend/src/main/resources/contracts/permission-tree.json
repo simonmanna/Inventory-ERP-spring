@@ -78,7 +78,8 @@
     "read": "fiscal_period:read",
     "update": "fiscal_period:update",
     "delete": "fiscal_period:delete",
-    "reopen": "fiscal_period:reopen"
+    "reopen": "fiscal_period:reopen",
+    "closeOverride": "fiscal_period:close_override"
   },
   "setting": {
     "read": "setting:read",

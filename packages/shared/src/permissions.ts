@@ -97,6 +97,9 @@ export const PERMISSIONS = {
     // N-2: reopen is a distinct control from ordinary period updates — it
     // reverses a closing journal and reopens posted books.
     reopen: 'fiscal_period:reopen',
+    // Wave C (C3): close a period while ledger integrity findings are open,
+    // with a recorded reason.
+    closeOverride: 'fiscal_period:close_override',
   },
   setting: {
     read: 'setting:read',

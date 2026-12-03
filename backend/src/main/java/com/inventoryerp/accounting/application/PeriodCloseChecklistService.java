@@ -159,6 +159,11 @@ public class PeriodCloseChecklistService {
                 count("SELECT count(*) FROM \"InventoryException\" WHERE \"organizationId\" = ? AND kind = ? AND"
                         + " status::text = 'open' AND \"createdAt\" >= ?", org, InventoryTieOutMonitor.KIND, startAt)));
         checks.add(arApTieOut);
+        // Wave C (C3): as the close gate, an open ledger integrity finding (a GL check or a sub-ledger tie-out of the
+        // nightly ledger check) holds the close unless it is overridden with a reason
+        checks.add(check("ledger_integrity", "Ledger integrity check clean (no open finding)", true,
+                count("SELECT count(*) FROM \"LedgerIntegrityFinding\" WHERE \"organizationId\" = ? AND status = 'open'",
+                        org)));
         // FX-7 (ADR-S082): foreign-currency monetary balances open at period end should be revalued for the period
         // (advisory: the run is a period-end step, not a lock). Found = open (account, currency) balances when no
         // revaluation was recorded for this period.

@@ -569,6 +569,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/tieout', label: tx('Tie-Out'), icon: ShieldCheck, permission: PERMISSIONS.report.accounting, reportId: 'accounting.tieout', group: 'Reconciliation' },
       { to: '/pos-gl-reconciliation', label: tx('POS → GL Recon'), icon: Package, permission: PERMISSIONS.report.accounting, reportId: 'accounting.pos-gl-recon', group: 'Reconciliation' },
       { to: '/inventory-gl-tieout', label: tx('Inventory ↔ GL'), icon: ShieldCheck, permission: PERMISSIONS.report.accounting, reportId: 'accounting.inventory-gl-tieout', group: 'Reconciliation' },
+      { to: '/ledger-integrity', label: tx('Ledger Integrity'), icon: ShieldCheck, permission: PERMISSIONS.report.accounting, reportId: 'accounting.ledger-integrity', group: 'Reconciliation' },
       { to: '/inventory-valuation', label: tx('Inventory Valuation'), icon: Package, permission: PERMISSIONS.report.accounting, reportId: 'accounting.inventory-valuation', group: 'Reconciliation' },
       { to: '/budgets', label: tx('Budgets'), icon: Target, permission: PERMISSIONS.budget.read, group: 'Management' },
       { to: '/cost-center-accounting', label: tx('Cost Centre Accounting'), icon: Network, permission: PERMISSIONS.costCenter.read, group: 'Management' },

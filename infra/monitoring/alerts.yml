@@ -92,6 +92,14 @@ groups:
           summary: "Stock value does not reconcile ({{ $labels.kind }})"
           description: "A valuation integrity finding is open: the period close is held until it is resolved. Compare GET /api/v1/inventory/reports/integrity with GET /api/v1/reports/inventory/gl-tieout."
 
+      - alert: LedgerIntegrityFindingsOpen
+        expr: max(erp_ledger_integrity_open{job="inventory-erp-api"}) > 0
+        for: 1h
+        labels: { severity: critical }
+        annotations:
+          summary: "The general ledger does not tie out (ledger integrity finding open)"
+          description: "The nightly ledger check found an unbalanced entry, a broken period, or a sub-ledger (AR/AP, tips, gift cards, store credit, deferred or unbilled revenue, bank, fixed assets) that no longer matches its GL account. Accounting → Ledger integrity lists it; the period close is held until it is resolved or overridden. Nothing was corrected."
+
       - alert: OfflineSyncDeadLetters
         expr: max(erp_sync_dead_letters_open{job="inventory-erp-api"}) > 0
         for: 30m

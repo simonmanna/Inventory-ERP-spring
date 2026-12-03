@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * RBAC permission catalog, format {@code resource:action}. Mirrors packages/shared/src/permissions.ts
- * exactly (737 permissions). Constant name = GROUP__ACTION.
+ * exactly (738 permissions). Constant name = GROUP__ACTION.
  */
 public final class Permissions {
 
@@ -66,6 +66,7 @@ public final class Permissions {
     public static final String FISCAL_PERIOD__UPDATE = "fiscal_period:update";
     public static final String FISCAL_PERIOD__DELETE = "fiscal_period:delete";
     public static final String FISCAL_PERIOD__REOPEN = "fiscal_period:reopen";
+    public static final String FISCAL_PERIOD__CLOSE_OVERRIDE = "fiscal_period:close_override";
     public static final String SETTING__READ = "setting:read";
     public static final String SETTING__UPDATE = "setting:update";
     public static final String AUDIT_LOG__READ = "audit_log:read";
@@ -806,6 +807,7 @@ public final class Permissions {
             "fiscal_period:update",
             "fiscal_period:delete",
             "fiscal_period:reopen",
+            "fiscal_period:close_override",
             "setting:read",
             "setting:update",
             "audit_log:read",
