@@ -15,7 +15,7 @@ interface TimelineRow {
 
 const ENTITY: Record<string, string> = {
   SalesOrder: 'Order', Document: 'Invoice / credit note', SalesReturn: 'Return', CustomerDeposit: 'Advance payment',
-  invoice: 'Invoice', document: 'Document', payment: 'Receipt', fleet: 'Delivery',
+  Invoice: 'Invoice', invoice: 'Invoice', document: 'Document', Payment: 'Receipt', payment: 'Receipt', fleet: 'Delivery',
 };
 
 /** SF-19: every audited change of the order and of its documents, and the events it received, newest first. */
