@@ -193,6 +193,12 @@ IPR Phase 4 (2026-11-27, awaiting owner approval; evidence `docs/audits/ipr-evid
   request not yet consumed (`consumedAt IS NULL`); an approval used by an earlier action no longer clears the pair.
 - **`inventory.maxBackdateDays` text (finding 1).** The setting description states that till and device times (sync
   ops, POS sales and payments, cash sessions, cash drawer) are accepted and flagged, never refused.
+- **Document permissions in roles (2026-12-03, owner request).** Nest validates role permissions against the fixed
+  catalog only, yet seeded roles hold the document-engine keys the engine checks (`document:<type>:<action>`), so such a
+  role could not be saved from the role editor. `POST/PATCH /roles` also accept `<base>:<type|category>:<action>` and
+  `<base>:<action>` for every active `DocumentTypeDef` and engine action (`DocumentPermissionKeys`, implemented by
+  `documents.DocumentPermissionCatalog`). `GET /auth/permissions` appends groups `document_<type>`,
+  `documents_<category>_category` and `documents_any_type` (school types accepted but not offered).
 
 ## Status
 

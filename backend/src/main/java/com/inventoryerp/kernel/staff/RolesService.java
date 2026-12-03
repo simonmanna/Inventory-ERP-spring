@@ -4,6 +4,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.domain.Role;
 import com.inventoryerp.kernel.events.EventBus;
+import com.inventoryerp.kernel.security.DocumentPermissionKeys;
 import com.inventoryerp.kernel.security.PermissionService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -17,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,12 +42,15 @@ public class RolesService {
     private final AuditService audit;
     private final EventBus events;
     private final PermissionService permissionCache;
+    private final ObjectProvider<DocumentPermissionKeys> documentKeys;
 
-    public RolesService(EntityManager em, AuditService audit, EventBus events, PermissionService permissionCache) {
+    public RolesService(EntityManager em, AuditService audit, EventBus events, PermissionService permissionCache,
+            ObjectProvider<DocumentPermissionKeys> documentKeys) {
         this.em = em;
         this.audit = audit;
         this.events = events;
         this.permissionCache = permissionCache;
+        this.documentKeys = documentKeys;
     }
 
     @Transactional(readOnly = true)
@@ -179,8 +184,19 @@ public class RolesService {
                 .getSingleResult()).longValue();
     }
 
-    private static void validatePermissions(List<String> perms) {
+    /**
+     * Keys must come from the fixed catalog or be document-engine keys of a registered document type (the engine
+     * checks {@code document:<type>:<action>}; seeded roles hold them, so rejecting them made those roles uneditable).
+     */
+    private void validatePermissions(List<String> perms) {
         List<String> unknown = perms.stream().filter(p -> !PERMISSION_SET.contains(p)).toList();
+        if (!unknown.isEmpty()) {
+            DocumentPermissionKeys docs = documentKeys.getIfAvailable();
+            if (docs != null) {
+                Set<String> known = docs.all();
+                unknown = unknown.stream().filter(p -> !known.contains(p)).toList();
+            }
+        }
         if (!unknown.isEmpty()) {
             throw ApiException.badRequest("Unknown permission(s): " + String.join(", ", unknown)
                     + ". Use keys from the permission catalog.");
