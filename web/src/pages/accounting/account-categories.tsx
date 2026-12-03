@@ -94,7 +94,7 @@ export function AccountCategoriesPage() {
   const updateCategory = useUpdateAccountCategory();
   const deleteCategory = useDeleteAccountCategory();
 
-  const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: DEFAULTS });
+  const form = useForm<z.input<typeof schema>, unknown, FormValues>({ resolver: zodResolver(schema), defaultValues: DEFAULTS });
 
   const rows = useMemo(() => {
     const all = categories.data ?? [];

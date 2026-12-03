@@ -64,6 +64,10 @@ The wire contract (paths, JSON, status codes, error messages) is the NestJS POS-
   AsyncHttpClient (via web-push) is excluded.
 - Web: React Router 6.30.6 → 7.18.6 (`react-router`; `react-router-dom` dropped, imports moved) for
   CVE-2026-139998 (route-matching ReDoS, no 6.x fix). No route or URL changes.
+- Web dependency security upgrade (`pnpm audit`: 28 advisories → 0): zod 3 → 4.6 with @hookform/resolvers 5, i18next
+  23 → 26 with react-i18next 17, vite 5 → 6.4, vitest 2 → 4.1, vite-plugin-pwa 0.20 → 1.3, plus pnpm overrides for
+  transitive fixes (cross-spawn, fast-uri, serialize-javascript, terser, postcss-selector-parser, glob, minimatch).
+  Zod's built-in default messages are worded differently in v4; custom messages are unchanged.
 
 ### Earlier phases (P1–P5)
 Kernel, core, accounting, inventory, invoicing, expenses, CRM, tasks, documents, procurement and the full POS
