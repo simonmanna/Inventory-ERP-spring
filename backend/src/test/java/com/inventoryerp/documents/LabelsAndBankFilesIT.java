@@ -30,12 +30,16 @@ class LabelsAndBankFilesIT extends ApiTestSupport {
 
     final String sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
     String bankAccount;
+    String glAccount;
     String product;
 
     @BeforeAll
     void fixtures() {
-        String glAccount = jdbc.sql("SELECT id FROM \"Account\" WHERE \"organizationId\" = ? LIMIT 1").param(demoOrg)
-                .query(String.class).single();
+        // Wave C (C2): a fresh bank GL account, so the reconciliation screen's view of it is this test's alone
+        String bankCategory = jdbc.sql("SELECT id FROM \"AccountCategory\" WHERE key = 'bank'").query(String.class)
+                .single();
+        glAccount = ok(201, "POST", "/accounts", Map.of("code", "B" + sfx, "name", "Stanbic GL " + sfx, "categoryId",
+                bankCategory)).get("id").asString();
         bankAccount = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"BankAccount\" (id, \"organizationId\", \"accountId\", name, \"updatedAt\")"
                 + " VALUES (?, ?, ?, ?, now())").params(bankAccount, demoOrg, glAccount, "Stanbic " + sfx).update();
@@ -67,7 +71,7 @@ class LabelsAndBankFilesIT extends ApiTestSupport {
     }
 
     long statementLines() {
-        return jdbc.sql("SELECT count(*) FROM \"BankStatementLine\" WHERE \"bankAccountId\" = ?").param(bankAccount)
+        return jdbc.sql("SELECT count(*) FROM \"BankStatementLine\" WHERE \"bankAccountId\" = ?").param(glAccount)
                 .query(Long.class).single();
     }
 
@@ -86,6 +90,14 @@ class LabelsAndBankFilesIT extends ApiTestSupport {
         assertThat(again.get("imported").asInt()).isZero();
         assertThat(again.get("skipped").asInt()).isEqualTo(3);
         assertThat(statementLines()).isEqualTo(3);
+        // Wave C (C2, audit P1-4): the lines are on the bank's GL account, where the reconciliation screen reads them
+        assertThat(first.get("bankAccountId").asString()).isEqualTo(glAccount);
+        JsonNode onScreen = ok(200, "GET", "/bank-reconciliation/lines?bankAccountId=" + glAccount, null);
+        assertThat(onScreen.get("data")).hasSize(3);
+        assertThat(ok(200, "GET", "/bank-reconciliation/summary?bankAccountId=" + glAccount, null)).isNotNull();
+        // the GL account id itself is accepted too (same lines, nothing imported twice)
+        JsonNode byGl = upload("bankAccountId=" + glAccount, adminToken).body();
+        assertThat(byGl.get("imported").asInt()).isZero();
     }
 
     @Test

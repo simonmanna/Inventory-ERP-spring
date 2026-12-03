@@ -40,14 +40,26 @@ public class BankStatementFileService {
     public Map<String, Object> importFile(String bankAccountId, String currencyCode, String format, boolean dryRun,
             byte[] content) {
         String org = TenantContext.organizationId();
-        long account = jdbc.sql("SELECT count(*) FROM \"BankAccount\" WHERE id = ? AND \"organizationId\" = ?"
-                + " AND \"deletedAt\" IS NULL").params(bankAccountId, org).query(Long.class).single();
-        if (account == 0) {
-            throw ApiException.notFound("Bank account not found");
+        // Wave C (C2, audit P1-4): statement lines, their locks and matching are keyed on the bank's GL account (as the
+        // reconciliation screen and BankReconciliationService use). The Money → Bank import page sends a BankAccount
+        // row id: it is resolved to that bank's GL account here; a GL bank / cash account id is accepted as it is.
+        String glAccountId = jdbc.sql("SELECT \"accountId\" FROM \"BankAccount\" WHERE id = ? AND \"organizationId\" = ?"
+                + " AND \"deletedAt\" IS NULL").params(bankAccountId, org).query(String.class).optional().orElse(null);
+        if (glAccountId == null) {
+            long gl = jdbc.sql("SELECT count(*) FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                    + " WHERE a.id = ? AND a.\"organizationId\" = ? AND a.\"deletedAt\" IS NULL AND (c.\"isCashEquivalent\""
+                    + " OR c.\"allowReconciliation\")").params(bankAccountId, org).query(Long.class).single();
+            if (gl == 0) {
+                throw ApiException.notFound("Bank account not found");
+            }
+            glAccountId = bankAccountId;
         }
-        String currency = currencyCode != null && !currencyCode.isBlank() ? currencyCode : jdbc.sql("SELECT"
-                + " COALESCE(\"currencyCode\", 'UGX') FROM \"Organization\" WHERE id = ?").param(org)
-                .query(String.class).single();
+        // a foreign-currency bank account's statement is in its own currency (R-8), else the company's
+        ForeignCash.Denomination foreign = ForeignCash.of(jdbc, org, glAccountId);
+        String currency = currencyCode != null && !currencyCode.isBlank() ? currencyCode
+                : foreign != null ? foreign.currency()
+                : jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(org)
+                        .query(String.class).single();
         Parsed parsed = BankStatementParser.parse(content, format);
         BigDecimal in = BigDecimal.ZERO;
         BigDecimal out = BigDecimal.ZERO;
@@ -70,7 +82,8 @@ public class BankStatementFileService {
             result.put("preview", lines.stream().limit(50).toList());
             return result;
         }
-        result.putAll(reconciliation.importStatement(bankAccountId, lines, currency));
+        result.putAll(reconciliation.importStatement(glAccountId, lines, currency));
+        result.put("bankAccountId", glAccountId);
         return result;
     }
 

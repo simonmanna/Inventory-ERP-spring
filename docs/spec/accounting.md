@@ -1138,3 +1138,11 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
 - **Posting keys**: `invoice:<id>`, `credit_note:<id>`, `pos_writeoff:<invoiceId>`, `store_credit:<source>:<document>`
   (a refund or return already turned into store credit is not credited twice).
 - **Rental checkout**: a line total that does not divide by its quantity is billed as one unit at the exact total.
+
+### C2 — bank statement files land where reconciliation reads them
+- `POST /bank-reconciliation/import-file` resolves a `BankAccount` row id (what the Money → Bank import page sends) to
+  the bank's GL account and stores, locks and dedupes the lines there, as `BankReconciliationService` and the
+  reconciliation screen do; a GL bank / cash account id is accepted as is. The response adds `bankAccountId` (the GL
+  account). A foreign-currency bank's file defaults to that bank's currency.
+- V801 moves lines already imported under a `BankAccount` id to its GL account (a line that would duplicate one already
+  there is left in place).
