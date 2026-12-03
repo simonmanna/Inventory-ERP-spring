@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft, ArrowRight, ClipboardList, Factory, FileText, GitCompare, GitPullRequest, History, Inbox, ListTree, Network, Pencil, Plus,
   Route as RouteIcon, ShieldBan, Star, Tag,

@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import {
   ArrowDown, ArrowUp, BarChart3, ChevronRight, Columns2, Download, FileSpreadsheet, FileText, Info, Loader2, Printer, RotateCcw,
   Search, Table2,

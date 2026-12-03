@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Loader2, Route as RouteIcon } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { tx } from '@/lib/i18n/tx';
 

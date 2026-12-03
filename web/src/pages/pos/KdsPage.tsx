@@ -2,7 +2,7 @@
 // expo), tap + drag to advance, queue numbers, priority, timers, recall, batch.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { PERMISSIONS } from '@erp/shared';
 import {
   ChefHat, ArrowLeft, Volume2, VolumeX, Check, RotateCcw, Truck, Flame, Star,

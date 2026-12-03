@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ArrowRight, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
 import type { MoneyActivity } from '@/features/money/api';
 import { cn } from '@/lib/utils';

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { ExternalLink, Info, Landmark, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PERMISSIONS } from '@erp/shared';

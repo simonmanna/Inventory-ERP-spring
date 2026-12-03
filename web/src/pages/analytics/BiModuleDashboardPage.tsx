@@ -1,5 +1,5 @@
 import { Factory, Handshake, Receipt, Store, Users, type LucideIcon } from 'lucide-react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SupersetDashboard } from '@/components/bi/SupersetDashboard';
 import { useBiDashboards } from '@/components/bi/use-bi-dashboards';

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import {
   Activity, AlertTriangle, ArrowLeft, ArrowRight, Ban, CalendarClock, Check, CheckCircle2, Clock, Coins, ExternalLink,
   FileText, GitCompare, Inbox, MessageSquare, Minus, Paperclip, Pencil, Plus, Rocket, Save, ShieldCheck, Trash2, XCircle,

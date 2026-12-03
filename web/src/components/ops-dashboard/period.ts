@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { tx } from '@/lib/i18n/tx';
 
 /** The period filter shared by the operations dashboards; kept in the URL so a view can be linked. */

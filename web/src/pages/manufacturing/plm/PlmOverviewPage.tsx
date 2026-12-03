@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import {
   Activity, ArrowRight, CheckCircle2, ClipboardPen, Clock, FileText, GitBranch, GitPullRequest, Hourglass, Inbox,
   MessageSquare, Package, Plus, ShieldCheck, Stamp,

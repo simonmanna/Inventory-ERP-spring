@@ -3,7 +3,7 @@
  * viewer; reports with their own screen open that screen.
  */
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { BookOpenCheck, ChevronRight, ExternalLink, Search, Sparkles } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';

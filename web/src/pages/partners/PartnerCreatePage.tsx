@@ -1,6 +1,6 @@
 import { api } from '@/lib/api';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
   ChevronRight, Users, Building2, Save, FileText, MapPin, SlidersHorizontal, Landmark, Plus, Trash2,
 } from 'lucide-react';

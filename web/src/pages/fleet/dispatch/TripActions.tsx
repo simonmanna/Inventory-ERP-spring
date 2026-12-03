@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Ban, ClipboardCheck, Flag, Gauge, PackageOpen, Printer, Scale, Send, Truck, Undo2, UserCheck } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';

@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { PackageX } from 'lucide-react';
 import { ListPageHeader } from '@/components/list';
 import { date } from '@/lib/format';

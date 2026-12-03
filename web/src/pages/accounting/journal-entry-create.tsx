@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

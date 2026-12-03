@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { useAuthStore } from '@/stores/auth.store';
 import { Eye, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';

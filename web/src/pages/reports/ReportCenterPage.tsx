@@ -5,7 +5,7 @@
  * Permission-gated via `report:accounting` (all accounting reports share this).
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
   BarChart3, ArrowLeft, Download, FileText,
   TrendingUp, TrendingDown, Wallet, Receipt, ShoppingCart, DollarSign,

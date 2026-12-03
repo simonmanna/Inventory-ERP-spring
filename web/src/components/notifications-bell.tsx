@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Bell, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';

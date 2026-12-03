@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useDashboardView } from '@/components/bi/use-dashboard-view';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SupersetDashboard } from '@/components/bi/SupersetDashboard';

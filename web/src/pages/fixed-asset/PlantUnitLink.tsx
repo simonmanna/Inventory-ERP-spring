@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Wrench } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Card, CardContent } from '@/components/ui/card';

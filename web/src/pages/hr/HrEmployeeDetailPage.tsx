@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 import { useHrEmployee } from '@/features/hr/api';
 import {

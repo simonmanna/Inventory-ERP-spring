@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Layers, Plus, Trash2, CheckCircle2 } from 'lucide-react';
 import { MfgPageHeader, MfgStatus } from './mfg-ui';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

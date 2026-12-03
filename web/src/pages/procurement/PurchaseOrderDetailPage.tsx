@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router';
 import { RecordChatter } from '@/features/communication/record-chatter';
 import { useState, type ReactNode } from 'react';
 import {

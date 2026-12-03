@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
 import {
   ArrowRightLeft, CalendarPlus, Check, FileText, Mail, Merge, Pencil, Phone, RotateCcw, Send, Trash2, Trophy, X,

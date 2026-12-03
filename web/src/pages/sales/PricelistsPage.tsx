@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { Calculator, Plus, Tags } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

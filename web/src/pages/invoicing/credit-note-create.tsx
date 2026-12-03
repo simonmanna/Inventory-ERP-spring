@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { apiErrorMessage } from '@/lib/api-error';
 import { useFieldArray, useForm } from 'react-hook-form';

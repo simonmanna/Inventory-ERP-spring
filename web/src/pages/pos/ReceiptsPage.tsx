@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Eye, ReceiptText } from 'lucide-react';
 import type { PaginatedResult } from '@erp/shared';
 import { Button } from '@/components/ui/button';

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import {
   AlertTriangle, ArrowLeft, CheckCircle2, Contrast, Gauge, LogIn, LogOut, PackageMinus, Pause, Play, Plus, Square, Timer, Users, Wrench,
 } from 'lucide-react';

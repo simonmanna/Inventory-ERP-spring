@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { RecordChatter } from '@/features/communication/record-chatter';
 import { ArrowLeft, BookOpen, ChevronDown, FileDown, Mail, Wallet, XCircle } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Wrench, CheckCircle2, Clock, FileText } from 'lucide-react';
 import { useRepairDashboard, useRepairOrders } from '@/features/repair/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';

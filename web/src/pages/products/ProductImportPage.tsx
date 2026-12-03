@@ -1,6 +1,6 @@
 /** IIP E3 — product-master import: upload CSV or .xlsx, preview row by row, then apply all rows at once. */
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Download, FileUp } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

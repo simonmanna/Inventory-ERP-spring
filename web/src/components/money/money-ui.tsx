@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink } from 'react-router';
 import {
   AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BriefcaseBusiness, ChevronLeft, ChevronRight, CircleDashed, CreditCard,
   HandCoins, Landmark, Receipt, RotateCcw, ScrollText, ShoppingBag, Smartphone, SlidersHorizontal,

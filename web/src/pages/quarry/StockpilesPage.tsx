@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Mountain } from 'lucide-react';
 import { ListPageHeader, StatusPill } from '@/components/list';
 import { Skeleton } from '@/components/ui/skeleton';

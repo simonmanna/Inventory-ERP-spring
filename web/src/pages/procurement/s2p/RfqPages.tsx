@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Award, FileQuestion, Plus, Send, Trophy, XCircle } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

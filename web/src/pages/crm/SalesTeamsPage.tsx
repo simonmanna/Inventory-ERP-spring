@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { AlertTriangle, Building2, Crown, MapPin, Pencil, Plus, Search, Target, Trash2, UsersRound, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';

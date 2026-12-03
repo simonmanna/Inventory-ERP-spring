@@ -1,4 +1,4 @@
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router';
 import { AI_OPS_PATH } from './access';
 
 /** Sends an old /alerts or /loss-prevention address to its tab of AI Operations Intelligence, keeping the query. */

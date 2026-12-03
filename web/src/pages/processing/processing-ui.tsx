@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ArrowRight, CornerDownRight } from 'lucide-react';
 import { StatusPill, type Tone } from '@/components/list';
 import { Input } from '@/components/ui/input';

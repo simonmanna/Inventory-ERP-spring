@@ -1,7 +1,7 @@
 import { useHrDashboard } from '@/features/hr/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Users, Clock, CalendarCheck, CalendarX2, Wallet, Building2 } from 'lucide-react';
 import { tx } from '@/lib/i18n/tx';
 

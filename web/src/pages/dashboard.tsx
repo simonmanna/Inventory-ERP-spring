@@ -5,7 +5,7 @@ import {
   FileText, Flame, HandCoins, Package, Plus, Receipt, RefreshCw, ShoppingCart, Store, TrendingUp, Truck,
   UserPlus, Users, Wallet, Activity as ActivityIcon, type LucideIcon,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer,
   Tooltip as RTooltip, XAxis, YAxis,

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { idempotentPost } from '@/lib/idempotent-request';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { FileText, Printer, Wallet } from 'lucide-react';

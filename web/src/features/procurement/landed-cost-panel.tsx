@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ExternalLink, Plus, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { idempotentPost } from '@/lib/idempotent-request';

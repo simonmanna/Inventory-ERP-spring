@@ -12,7 +12,7 @@ import { tx } from '@/lib/i18n/tx';
 import {
   FORECAST_LABEL, crmApi, useCrmLookups, useCrmMutation, useDuplicates, usePartnerOptions, type DealKind, type Opportunity, type PlannedType,
 } from '@/features/crm/suite-api';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { AlertTriangle } from 'lucide-react';
 import { Field, Stars, TYPE_ICON, typeLabel } from './crm-ui';
 import { cn } from '@/lib/utils';

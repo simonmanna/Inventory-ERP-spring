@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { ChevronDown, Filter, Layers, Search, Star, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';

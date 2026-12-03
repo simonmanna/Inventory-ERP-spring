@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Plus, Wrench } from 'lucide-react';
 import { useRepairOrders } from '@/features/repair/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';

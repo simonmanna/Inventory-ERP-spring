@@ -1,5 +1,5 @@
 import { AlertTriangle, BadgeCheck, ShieldAlert } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import { licenseSeverity, useLicense, type LicenseStatus } from '@/features/license/api';

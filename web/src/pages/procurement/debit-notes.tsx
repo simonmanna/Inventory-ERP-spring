@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { api } from '@/lib/api';
 import { notifyApiError } from '@/lib/api-error';
 import { idempotentPatch } from '@/lib/idempotent-request';

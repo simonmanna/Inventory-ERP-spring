@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Eye, RefreshCw } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Card } from '@/components/ui/card';

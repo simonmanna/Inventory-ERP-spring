@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Card, CardContent } from '@/components/ui/card';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';

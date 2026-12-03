@@ -1,6 +1,6 @@
 // POS fiscal (EFRIS) queue: open and failed operations, with retry / resolve (pos:override).
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';

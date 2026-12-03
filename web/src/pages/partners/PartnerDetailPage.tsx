@@ -17,7 +17,7 @@ import {
 import { money, date, dateTime } from '@/lib/format';
 import { api } from '@/lib/api';
 import type { PaginatedResult } from '@erp/shared';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { CustomFieldsPanel } from '@/features/customization/CustomFieldInputs';
 import { useAuthStore } from '@/stores/auth.store';
 import { SupplierComplianceTab } from '@/pages/projects/compliance/ComplianceUi';

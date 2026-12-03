@@ -3,7 +3,7 @@
  * received, allocated as asked, allocated in fact, left on account, and payments refused (dead letters).
  */
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';

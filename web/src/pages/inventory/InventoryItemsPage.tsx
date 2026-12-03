@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
   Package, Search, AlertTriangle, TrendingDown,
   Boxes, RefreshCw, MapPin, XCircle,

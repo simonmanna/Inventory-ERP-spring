@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Scale } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { PERMISSIONS } from '@erp/shared';
