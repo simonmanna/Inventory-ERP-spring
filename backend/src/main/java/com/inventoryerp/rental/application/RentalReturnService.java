@@ -348,6 +348,18 @@ public class RentalReturnService {
         double available = deposit.availableFor(agreementId);
         double cap = dto.get("depositApplied") != null ? RentalRows.num(dto, "depositApplied") : available;
         double apply = Double.isNaN(cap) ? Double.NaN : Math.min(available, Math.min(settlementTotal, cap));
+        String depositId = deposit.depositIdFor(agreementId);
+        if (depositId != null && deposit.onGl(depositId) && settlementTotal > 0) {
+            // Wave C (C7, deviation from Nest approved 2026-12-03): the charges are always invoiced in full (on account
+            // when the deposit covers them), and the deposit is applied to that invoice as a payment
+            // (Dr deposits / Cr receivable), so the receivable, the invoice and the deposit agree.
+            Map<String, Object> billed = billSettlement(agreementId, agreement, returnNumber, lateFeeTotal, damageTotal,
+                    settlementTotal, apply >= settlementTotal ? "credit" : RentalRows.str(dto, "paymentMode"));
+            if (apply > 0) {
+                deposit.apply(agreementId, apply, "Settlement of " + returnNumber, (String) billed.get("invoiceId"),
+                        (String) agreement.get("branchId"));
+            }
+        } else {
         if (apply > 0) {
             deposit.apply(agreementId, apply, "Settlement of " + returnNumber);
         }
@@ -365,6 +377,7 @@ public class RentalReturnService {
             posting.createFeeInvoice(agreementId, (String) agreement.get("partnerId"),
                     (String) agreement.get("branchId"), settlementTotal == lateFeeTotal ? "late" : "damage", fees,
                     RentalRows.str(dto, "paymentMode"));
+        }
         }
         double afterApply = deposit.availableFor(agreementId);
         if (afterApply > 0) {
@@ -385,6 +398,23 @@ public class RentalReturnService {
                 orgId, agreementId);
         score.recompute((String) agreement.get("partnerId"));
         return get(returnId);
+    }
+
+    /** The settlement invoice: one line per charge kind, billed through the POS invoice spine (C7). */
+    private Map<String, Object> billSettlement(String agreementId, Map<String, Object> agreement, String returnNumber,
+            double lateFeeTotal, double damageTotal, double settlementTotal, String paymentMode) {
+        List<RentalPostingService.FeeLine> fees = new ArrayList<>();
+        if (lateFeeTotal > 0) {
+            fees.add(new RentalPostingService.FeeLine(posting.requireFeeProduct("RENT-LATE"),
+                    "Late fees — " + returnNumber, 1, lateFeeTotal, "late"));
+        }
+        if (damageTotal > 0) {
+            fees.add(new RentalPostingService.FeeLine(posting.requireFeeProduct("RENT-DAMAGE"),
+                    "Damage charges — " + returnNumber, 1, damageTotal, "damage"));
+        }
+        return posting.createFeeInvoice(agreementId, (String) agreement.get("partnerId"),
+                (String) agreement.get("branchId"), settlementTotal == lateFeeTotal ? "late" : "damage", fees,
+                paymentMode);
     }
 
     /** Waive a damage record (the controller requires {@code rental:waive}). */

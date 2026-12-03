@@ -87,6 +87,7 @@ public class LedgerIntegrityService {
     public static final String TIPS_PAYABLE = "tips_payable";
     public static final String GIFT_CARDS = "gift_cards";
     public static final String STORE_CREDIT = "store_credit";
+    public static final String RENTAL_DEPOSITS = "rental_deposits";
     public static final String DEFERRED_REVENUE = "deferred_revenue";
     public static final String UNBILLED_REVENUE = "unbilled_revenue";
     public static final String BANK_STATEMENTS = "bank_statements";
@@ -94,7 +95,7 @@ public class LedgerIntegrityService {
     /** Every check, in report order. */
     public static final List<String> CHECKS = List.of(ENTRY_BALANCED, ENTRY_CURRENCY_BALANCED, FX_LINES, TRIAL_BALANCE,
             ACCOUNT_CLASSIFICATION, PERIOD_COVERAGE, CLOSED_PERIODS, REVERSAL_LINKS, TAX_LOCK, POSTING_KEY_REUSE,
-            CASH_DRAWERS, TIPS_PAYABLE, GIFT_CARDS, STORE_CREDIT, DEFERRED_REVENUE, UNBILLED_REVENUE, BANK_STATEMENTS,
+            CASH_DRAWERS, TIPS_PAYABLE, GIFT_CARDS, STORE_CREDIT, RENTAL_DEPOSITS, DEFERRED_REVENUE, UNBILLED_REVENUE, BANK_STATEMENTS,
             AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
 
     /** Report sections of profit-and-loss accounts (the ones a period close carries to retained earnings). */
@@ -168,7 +169,7 @@ public class LedgerIntegrityService {
         ZoneId zone = AccountingDay.zone(jdbc, org());
         return List.of(entryBalanced(), entryCurrencyBalanced(base), fxLines(base), trialBalance(),
                 accountClassification(), periodCoverage(zone), closedPeriods(zone), reversalLinks(), taxLock(zone),
-                postingKeyReuse(), cashDrawers(), tipsPayable(), giftCards(), storeCredit(), deferredRevenue(),
+                postingKeyReuse(), cashDrawers(), tipsPayable(), giftCards(), storeCredit(), rentalDeposits(), deferredRevenue(),
                 unbilledRevenue(zone), bankStatements(zone));
     }
 
@@ -228,6 +229,19 @@ public class LedgerIntegrityService {
         return tie(STORE_CREDIT, "store-credit liability (store_credit) = the customers' store-credit balances",
                 mappedAccount("store_credit"), sum("SELECT coalesce(sum(balance), 0) FROM \"StoreCredit\" WHERE"
                         + " \"organizationId\" = ?", org()), null);
+    }
+
+    /**
+     * I20 (Wave C, C7): Rental Deposits Held = the open balance of every rental deposit on the GL. A deposit collected
+     * before C7 (a collection with no journal entry) never reached the GL and is left out.
+     */
+    private IntegrityCheck rentalDeposits() {
+        return tie(RENTAL_DEPOSITS, "Rental Deposits Held (rental_deposit) = the open balance of the rental deposits"
+                + " posted to the GL", mappedAccount("rental_deposit"), sum("SELECT coalesce(sum(d.\"totalCollected\""
+                + " - d.\"totalApplied\" - d.\"totalRefunded\" - d.\"totalForfeited\"), 0) FROM \"RentalDeposit\" d"
+                + " WHERE d.\"organizationId\" = ? AND NOT EXISTS (SELECT 1 FROM \"RentalDepositMovement\" m WHERE"
+                + " m.\"depositId\" = d.id AND m.type = 'collected' AND m.\"journalEntryId\" IS NULL)", org()),
+                "deposits collected before Wave C C7 stay off the GL and are not counted");
     }
 
     /**

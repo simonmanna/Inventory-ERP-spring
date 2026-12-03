@@ -81,7 +81,7 @@ Error messages are copied verbatim from the generated spec.
 - Stock moves are `StockService.transfer` between the five virtual rental locations (source types
   `rental_checkout`, `rental_return`, `rental_inspect`).
 - Deposits post **nothing** to the GL in Nest (`RentalDepositMovement.journalEntryId` is never set although the COA
-  template maps `customer_deposit` 2175). Kept for parity — see "Same as Nest".
+  template maps `customer_deposit` 2175). **Since Wave C C7 they do** — see Deviations, "Rental deposits on the GL".
 
 ## Events
 
@@ -181,11 +181,30 @@ when `app.jobs.enabled` and `app.modules.rental`). Per org in its tenant scope: 
   (400 "Serial number(s) not available at the source location: <serial>") instead of moving another unit's serial.
 
 
+- **Rental deposits on the GL** (Wave C C7, accounting readiness 2026-12-03; owner approved "Post to GL" the same
+  day). Nest kept deposits as a sub-ledger only, so a cash deposit sat in the drawer with no entry, a forfeit was never
+  income, and a damage fee covered by the deposit was never invoiced. Each movement now posts and links its entry
+  (`RentalDepositMovement.journalEntryId`, source type `rental_deposit`, key `rental_deposit:<movementId>`):
+
+  | Movement | Entry |
+  |---|---|
+  | collect (checkout or `POST …/deposit/collect`) | Dr tender (`TenderAccount`: cash → the cash mapping, card → card clearing, …) / Cr **Rental Deposits Held** (2177, mapping `rental_deposit`, created on first use) |
+  | refund (route, or the settlement remainder) | Dr Rental Deposits Held / Cr tender |
+  | forfeit (route, or the 14-day auto-forfeit) | Dr Rental Deposits Held / Cr **Forfeited Deposit Income** (4296, `deposit_forfeit_income`, other income) |
+  | apply (settlement) | the late and damage charges are invoiced **in full** through the POS invoice spine (on account when the deposit covers them; before C7 a fully covered settlement issued no invoice), then the deposit pays that invoice as a deposit application (`Payment.paymentMethod = customer_deposit`, Dr Rental Deposits Held / Cr receivable) |
+
+  A deposit whose collection has no journal entry was collected before C7. Its cash never reached the GL, so it stays
+  sub-ledger only and keeps the Nest behaviour. No repair entry is made without the owner's OK. A card deposit now
+  needs a card clearing account mapped, like a card sale; the 400 says which. Integrity check I20 `rental_deposits`
+  ties Rental Deposits Held to the open balance of the deposits on the GL. A rental deposit entry cannot be reversed
+  through the generic journal reversal: refund or forfeit the deposit instead. Test: `RentalIT.depositsPostToTheGl`
+  (the lifecycle test now expects every movement to carry its entry).
+
 ## Same as Nest, kept on purpose (owner may want these fixed after parity)
 
-- Deposits are a sub-ledger only: collection, refund, forfeit and application post no journal entry.
 - Settlement bills the **full** late + damage charges whenever the deposit did not cover everything, although the
-  applied deposit already covered part of them. Damages waived with `POST /rental/damages/:id/waive` still count;
+  applied deposit already covered part of them. (Since C7 this is correct for a deposit on the GL: the applied part
+  pays that invoice. A deposit collected before C7 keeps the Nest behaviour.) Damages waived with `POST /rental/damages/:id/waive` still count;
   only `waiveDamageIds` in the settle body exclude a damage. The score counts waived damages too.
 - `createReturn` never sets `RentalAgreement.returnedAt`, so the 14-day auto-forfeit only sees agreements whose
   `returnedAt` was set by other means. (Its stock move changed: Deviations, IPR M-7.)

@@ -1307,3 +1307,14 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   `-Dgl.volume.assert=true`, `-Dgl.volume.p95.ms`). It seeds a large ledger and times the trial balance, P&L, balance
   sheet, the paged account ledger and the integrity check. It is not part of the build. The incremental snapshot
   (B3) is built only if a budget fails on production-like hardware.
+
+### C7 — rental deposits on the GL (P1 owner decision)
+- Rental deposit collect, refund, forfeit and settlement application post to the GL, on Rental Deposits Held (2177,
+  `rental_deposit`) and Forfeited Deposit Income (4296, `deposit_forfeit_income`). The settlement charges are always
+  invoiced, and the deposit pays that invoice. Deposits collected before C7 stay sub-ledger only. This is a deviation
+  from Nest, recorded with its posting table in `docs/spec/rental.md` → Deviations.
+- New integrity check I20 `rental_deposits`. New `SubledgerSources` kind `rental_deposit` (generic reversal refused,
+  pointing to refund or forfeit).
+- Found on the way, fix in C8: `CustomerDepositService.depositAccount()` asks for category `current_liabilities`, which
+  does not exist (the key is `current_liability`). An organisation with no `customer_deposit` mapping and no account
+  2350 would get a 400 on its first customer deposit.

@@ -63,6 +63,21 @@ class RentalIT extends ApiTestSupport {
             locs.put(role, boot.get(role).asString());
         }
         customer = partner();
+        // Wave C (C7): a card deposit posts to the card clearing account, so the organisation maps one
+        if (jdbc.sql("SELECT count(*) FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key = 'card_clearing'"
+                + " AND \"deletedAt\" IS NULL").param(demoOrg).query(Long.class).single() == 0) {
+            String clearing = jdbc.sql("SELECT id FROM \"Account\" WHERE \"organizationId\" = ? AND code = '1145'")
+                    .param(demoOrg).query(String.class).optional().orElseGet(() -> {
+                        String id = UUID.randomUUID().toString();
+                        jdbc.sql("INSERT INTO \"Account\" (id, \"organizationId\", code, name, \"categoryId\","
+                                + " \"normalBalance\", \"isPostable\", \"isActive\", \"updatedAt\") SELECT ?, ?, '1145',"
+                                + " 'Card Clearing', c.id, c.\"normalBalance\", true, true, now() FROM \"AccountCategory\" c"
+                                + " WHERE c.key = 'current_asset'").params(id, demoOrg).update();
+                        return id;
+                    });
+            Res mapped = as("PUT", "/account-mappings/card_clearing", Map.of("accountId", clearing));
+            assertThat(mapped.status()).as(mapped.raw().body()).isBetween(200, 201);
+        }
     }
 
     // ------------------------------------------------------------------ fixtures
@@ -668,9 +683,9 @@ class RentalIT extends ApiTestSupport {
         List<String> types = new ArrayList<>();
         ok(200, "GET", dep, null).get("movements").forEach(m -> types.add(m.get("type").asString()));
         assertThat(types).containsExactly("collected", "collected", "refunded", "forfeited");
-        // the deposit is a sub-ledger only, like Nest: no journal entry is ever linked to a movement
+        // Wave C (C7, deviation from Nest, which posts nothing): every movement is linked to its journal entry
         assertThat(jdbc.sql("SELECT count(*) FROM \"RentalDepositMovement\" WHERE \"depositId\" = ? AND"
-                + " \"journalEntryId\" IS NOT NULL").param(depositId).query(Long.class).single()).isZero();
+                + " \"journalEntryId\" IS NULL").param(depositId).query(Long.class).single()).isZero();
 
         // extension of line A by one day: fee billed through RENT-EXTEND
         Instant newDue = dueAt.plus(Duration.ofDays(1));
@@ -877,6 +892,117 @@ class RentalIT extends ApiTestSupport {
             assertThat(f.has("agreementLines")).isTrue();
         }
         assertThat(seen).isTrue();
+    }
+
+    // ------------------------------------------------------------------ Wave C (C7): deposits on the GL
+
+    BigDecimal glCredit(String mappingKey) {
+        return jdbc.sql("SELECT coalesce(sum(l.\"baseCredit\" - l.\"baseDebit\"), 0) FROM \"JournalLine\" l JOIN"
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" JOIN \"AccountMapping\" m ON m.\"accountId\" ="
+                + " l.\"accountId\" AND m.\"organizationId\" = l.\"organizationId\" AND m.key = ? WHERE l.\"organizationId\""
+                + " = ? AND e.status::text IN ('posted', 'reversed')").params(mappingKey, demoOrg)
+                .query(BigDecimal.class).single();
+    }
+
+    BigDecimal openDeposits() {
+        return jdbc.sql("SELECT coalesce(sum(d.\"totalCollected\" - d.\"totalApplied\" - d.\"totalRefunded\" -"
+                + " d.\"totalForfeited\"), 0) FROM \"RentalDeposit\" d WHERE d.\"organizationId\" = ? AND NOT EXISTS"
+                + " (SELECT 1 FROM \"RentalDepositMovement\" m WHERE m.\"depositId\" = d.id AND m.type = 'collected'"
+                + " AND m.\"journalEntryId\" IS NULL)").param(demoOrg).query(BigDecimal.class).single();
+    }
+
+    @Test
+    @DisplayName("C7 (deviation from Nest): deposit collect, settlement application, refund and forfeit post to the GL;"
+            + " the settlement is invoiced in full and paid from the deposit; Rental Deposits Held ties out")
+    void depositsPostToTheGl() {
+        String renter = partner();
+        String p = product("Projector C7", false);
+        List<String> u = units(p, 3);
+        stockIn(p, 4);
+        Instant now = Instant.now();
+        String s = iso(now.minus(Duration.ofHours(2)));
+        String e = iso(now.plus(Duration.ofDays(2)));
+        JsonNode ag = ok(201, "POST", "/rental/agreements", Map.of("partnerId", renter, "startAt", s, "dueAt", e,
+                "lines", List.of(Map.of("productId", p, "unitId", u.get(0), "unitRate", 30))));
+        String id = ag.get("id").asString();
+        ok(201, "POST", "/rental/agreements/" + id + "/confirm", null);
+        paid("/rental/agreements/" + id + "/checkout", Map.of("depositAmount", 100));
+        String dep = "/rental/agreements/" + id + "/deposit";
+        JsonNode collected = ok(200, "GET", dep, null);
+        String depositId = collected.get("id").asString();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"RentalDepositMovement\" WHERE \"depositId\" = ? AND"
+                + " \"journalEntryId\" IS NULL").param(depositId).query(Long.class).single()).isZero();
+        assertThat(glCredit("rental_deposit")).isEqualByComparingTo(openDeposits());
+
+        // return with one damage of 60, settled from the deposit: invoice 60 on account, deposit pays it, 40 refunded
+        JsonNode ret = ok(201, "POST", "/rental/returns", Map.of("agreementId", id, "items", List.of(Map.of(
+                "agreementLineId", ag.get("lines").get(0).get("id").asString()))));
+        String retId = ret.get("id").asString();
+        String retLine = ok(200, "GET", "/rental/returns/" + retId, null).get("lines").get(0).get("id").asString();
+        ok(201, "POST", "/rental/returns/" + retId + "/inspect", Map.of("items", List.of(Map.of("returnLineId",
+                retLine, "conditionGrade", "poor", "damages", List.of(Map.of("damageType", "crack", "chargeAmount",
+                        60))))));
+        Res settled = money("POST", "/rental/returns/" + retId + "/settle", Map.of(), UUID.randomUUID().toString());
+        assertThat(settled.status()).as(settled.raw().body()).isEqualTo(200);
+        JsonNode after = ok(200, "GET", dep, null);
+        assertThat(dec(after.get("totalApplied"))).isEqualByComparingTo("60");
+        assertThat(dec(after.get("totalRefunded"))).isEqualByComparingTo("40");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"RentalDepositMovement\" WHERE \"depositId\" = ? AND"
+                + " \"journalEntryId\" IS NULL").param(depositId).query(Long.class).single()).isZero();
+        List<Map<String, Object>> orders = feeOrders(id);
+        Map<String, Object> settleOrder = orders.get(orders.size() - 1);
+        String invoiceId = (String) settleOrder.get("invoiceId");
+        assertBalanced(invoiceId);
+        assertThat(jdbc.sql("SELECT coalesce(sum(a.amount), 0) FROM \"PaymentAllocation\" a JOIN \"Payment\" p ON"
+                + " p.id = a.\"paymentId\" WHERE a.\"invoiceId\" = ? AND p.\"paymentMethod\" = 'customer_deposit'")
+                .param(invoiceId).query(BigDecimal.class).single()).isEqualByComparingTo("60");
+        assertThat(glCredit("rental_deposit")).isEqualByComparingTo(openDeposits());
+
+        // forfeit part of a second deposit: Dr deposits / Cr forfeited-deposit income
+        JsonNode ag2 = ok(201, "POST", "/rental/agreements", Map.of("partnerId", renter, "startAt", s, "dueAt", e,
+                "lines", List.of(Map.of("productId", p, "unitId", u.get(1), "unitRate", 30))));
+        String id2 = ag2.get("id").asString();
+        ok(201, "POST", "/rental/agreements/" + id2 + "/confirm", null);
+        paid("/rental/agreements/" + id2 + "/checkout", Map.of("depositAmount", 50));
+        BigDecimal incomeBefore = glCredit("deposit_forfeit_income");
+        Res forfeit = money("POST", "/rental/agreements/" + id2 + "/deposit/forfeit", Map.of("amount", 20, "note",
+                "no-show"), UUID.randomUUID().toString());
+        assertThat(forfeit.status()).as(forfeit.raw().body()).isBetween(200, 201);
+        assertThat(glCredit("deposit_forfeit_income").subtract(incomeBefore)).isEqualByComparingTo("20");
+        assertThat(glCredit("rental_deposit")).isEqualByComparingTo(openDeposits());
+        JsonNode integrity = ok(200, "GET", "/reports/accounting/integrity", null);
+        for (JsonNode c : integrity.get("checks")) {
+            if ("rental_deposits".equals(c.get("key").asString())) {
+                assertThat(c.get("ok").asBoolean()).as(c.toString()).isTrue();
+                assertThat(c.get("skipped").asBoolean()).isFalse();
+            }
+        }
+
+        // a deposit collected before C7 (its collection has no entry) stays off the GL: its refund posts nothing
+        String p3 = product("Screen C7", false);
+        String u3 = units(p3, 1).getFirst();
+        stockIn(p3, 2);
+        JsonNode ag3 = ok(201, "POST", "/rental/agreements", Map.of("partnerId", renter, "startAt", s, "dueAt", e,
+                "lines", List.of(Map.of("productId", p3, "unitId", u3, "unitRate", 30))));
+        String id3 = ag3.get("id").asString();
+        ok(201, "POST", "/rental/agreements/" + id3 + "/confirm", null);
+        paid("/rental/agreements/" + id3 + "/checkout", Map.of("depositAmount", 0));
+        String legacy = jdbc.sql("SELECT id FROM \"RentalDeposit\" WHERE \"agreementId\" = ?").param(id3)
+                .query(String.class).single();
+        jdbc.sql("INSERT INTO \"RentalDepositMovement\" (id, \"organizationId\", \"depositId\", type, method, amount)"
+                + " VALUES (?, ?, ?, 'collected', 'cash', 30)").params(UUID.randomUUID().toString(), demoOrg, legacy)
+                .update();
+        jdbc.sql("UPDATE \"RentalDeposit\" SET \"totalCollected\" = 30, status = 'held' WHERE id = ?").param(legacy)
+                .update();
+        BigDecimal held = glCredit("rental_deposit");
+        Res legacyRefund = money("POST", "/rental/agreements/" + id3 + "/deposit/refund", Map.of("method", "cash",
+                "amount", 10), UUID.randomUUID().toString());
+        assertThat(legacyRefund.status()).as(legacyRefund.raw().body()).isBetween(200, 201);
+        assertThat(jdbc.sql("SELECT count(*) FROM \"RentalDepositMovement\" WHERE \"depositId\" = ? AND"
+                + " type = 'refunded' AND \"journalEntryId\" IS NULL").param(legacy).query(Long.class).single())
+                .isEqualTo(1);
+        assertThat(glCredit("rental_deposit")).isEqualByComparingTo(held);
+        assertThat(glCredit("rental_deposit")).isEqualByComparingTo(openDeposits());
     }
 
     // ------------------------------------------------------------------ cron, partial returns, low score gate
