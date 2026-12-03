@@ -236,7 +236,50 @@ public class LpEvidenceService {
                 (String) e.get("contentType"), clip);
     }
 
-    private byte[] readStored(Map<String, Object> e) {
+    /** AI-3: a byte range of a clip (HTTP 206). {@code total} is the clip's plain length. */
+    public record RangeContent(String filename, String contentType, byte[] bytes, long from, long to, long total) {}
+
+    /**
+     * AI-3: bytes {@code from}..{@code to} of the clip; {@code to} null = to the end, {@code from} negative = the last
+     * {@code -from} bytes. Only the chunks covered are decrypted ({@code LPE2}). The access trail records the first
+     * range of a viewing (the one that starts at 0), not every range a player asks for. 416 when the range lies
+     * outside the clip.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public RangeContent contentRange(String id, long from, Long to) {
+        Map<String, Object> e = load(id);
+        byte[] stored = readStoredBytes(e);
+        try {
+            long total = cipher.plainLength(stored);
+            long a = from < 0 ? Math.max(0, total + from) : from;
+            long b = from < 0 || to == null ? total - 1 : Math.min(to, total - 1);
+            if (total == 0 || a >= total || b < a) {
+                throw new ApiException(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "The requested range lies outside the clip",
+                        Obj.of("total", total));
+            }
+            byte[] bytes = cipher.decryptRange(id, stored, a, b);
+            if (a == 0) {
+                access.record(id, (String) e.get("cameraId"), null, LpAccessLog.VIEW, Obj.of("sha256",
+                        e.get("sha256"), "range", a + "-" + b));
+            }
+            return new RangeContent("evidence-" + id + "." + extension((String) e.get("contentType")),
+                    (String) e.get("contentType"), bytes, a, b, total);
+        } catch (IntegrityException ex) {
+            integrityFailed(e, ex);
+            throw ApiException.conflict("The clip does not match its checksum; it may have been altered");
+        }
+    }
+
+    private void integrityFailed(Map<String, Object> e, IntegrityException ex) {
+        String id = (String) e.get("id");
+        jdbc.sql("UPDATE \"LpEvidence\" SET state = 'integrity_failed', \"updatedAt\" = CURRENT_TIMESTAMP WHERE id"
+                + " = ?").param(id).update();
+        access.record(id, (String) e.get("cameraId"), null, LpAccessLog.INTEGRITY_FAILED, Obj.of("at", "read",
+                "reason", ex.getMessage()));
+    }
+
+    /** The stored (encrypted) bytes after the state and key checks. */
+    private byte[] readStoredBytes(Map<String, Object> e) {
         String state = (String) e.get("state");
         if ("deleted".equals(state)) {
             throw new ApiException(HttpStatus.GONE, "The clip was deleted under the retention rules");
@@ -247,29 +290,28 @@ public class LpEvidenceService {
         if (!"uploaded".equals(state) || e.get("storageKey") == null) {
             throw ApiException.conflict("The clip is not uploaded yet");
         }
-        String id = (String) e.get("id");
         String encryption = (String) e.get("encryption");
         if (encryption != null && !encryption.endsWith(";key=" + cipher.keyId())) {
             throw ApiException.conflict("The clip was stored under another evidence key; set LP_EVIDENCE_KEY back to"
                     + " the key it was stored with to read it");
         }
-        byte[] stored;
         try (InputStream in = storage.get((String) e.get("storageKey"))) {
-            stored = in.readAllBytes();
+            return in.readAllBytes();
         } catch (IOException | RuntimeException ex) {
             throw ApiException.conflict("The stored clip could not be read");
         }
+    }
+
+    private byte[] readStored(Map<String, Object> e) {
+        byte[] stored = readStoredBytes(e);
         try {
-            byte[] clip = cipher.decrypt(id, stored);
+            byte[] clip = cipher.decrypt((String) e.get("id"), stored);
             if (!LpEvidenceCipher.sha256(clip).equals(e.get("sha256"))) {
                 throw new IntegrityException("SHA-256 differs from the one registered at capture");
             }
             return clip;
         } catch (IntegrityException ex) {
-            jdbc.sql("UPDATE \"LpEvidence\" SET state = 'integrity_failed', \"updatedAt\" = CURRENT_TIMESTAMP WHERE id"
-                    + " = ?").param(id).update();
-            access.record(id, (String) e.get("cameraId"), null, LpAccessLog.INTEGRITY_FAILED, Obj.of("at", "read",
-                    "reason", ex.getMessage()));
+            integrityFailed(e, ex);
             throw ApiException.conflict("The clip does not match its checksum; it may have been altered");
         }
     }
@@ -533,7 +575,7 @@ public class LpEvidenceService {
         String id = UUID.randomUUID().toString();
         String sha = LpEvidenceCipher.sha256(image);
         String key = "lp-evidence/" + LpScope.org() + "/" + id;
-        storage.put(key, cipher.encrypt(id, image), "application/octet-stream");
+        storage.put(key, cipher.encryptChunked(id, image), "application/octet-stream");
         jdbc.sql("INSERT INTO \"LpEvidence\" (id, \"organizationId\", \"branchId\", \"agentId\", \"cameraId\","
                 + " \"zoneId\", kind, origin, \"startedAt\", \"endedAt\", sha256, \"byteSize\", \"contentType\", state,"
                 + " \"observationEventIds\", \"requestedAt\", \"requestedBy\", \"requestReason\", \"receivedBytes\","
@@ -543,7 +585,7 @@ public class LpEvidenceService {
                 + " \"LpEvidence\" WHERE id = ?")
                 .params(java.util.Arrays.asList(id, LpScope.org(), SqlRows.ts(at), SqlRows.ts(at), sha,
                         (long) image.length, type, TenantContext.userId(), reason, (long) image.length, key,
-                        LpEvidenceCipher.FORMAT + ";key=" + cipher.keyId(), offsetMs, sourceId))
+                        LpEvidenceCipher.FORMAT_V2 + ";key=" + cipher.keyId(), offsetMs, sourceId))
                 .update();
         for (String caseId : jdbc.sql("SELECT \"caseId\" FROM \"LpEvidenceCase\" WHERE \"evidenceId\" = ? ORDER BY"
                 + " \"linkedAt\"").param(sourceId).query(String.class).list()) {
@@ -992,10 +1034,10 @@ public class LpEvidenceService {
             throw ApiException.conflict("The clip does not match its checksum; it may have been altered");
         }
         String key = "lp-evidence/" + LpScope.org() + "/" + id;
-        storage.put(key, cipher.encrypt(id, clip), "application/octet-stream");
+        storage.put(key, cipher.encryptChunked(id, clip), "application/octet-stream");
         jdbc.sql("UPDATE \"LpEvidence\" SET state = 'uploaded', \"uploadedAt\" = CURRENT_TIMESTAMP, \"storageKey\" = ?,"
                 + " encryption = ?, \"updatedAt\" = CURRENT_TIMESTAMP WHERE id = ?")
-                .params(key, LpEvidenceCipher.FORMAT + ";key=" + cipher.keyId(), id).update();
+                .params(key, LpEvidenceCipher.FORMAT_V2 + ";key=" + cipher.keyId(), id).update();
         commands.finishUploads(id);
         retain(id);
         access.record(id, (String) e.get("cameraId"), null, LpAccessLog.UPLOADED, Obj.of("sha256", e.get("sha256"),

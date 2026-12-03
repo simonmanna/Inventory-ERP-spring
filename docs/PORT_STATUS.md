@@ -1970,6 +1970,11 @@ channels per event. The actor is never told.
   (`/loss-prevention/stream-ticket`, `/loss-prevention/stream`), web SLA badge + deep link + acknowledge / assign to me
   / loss, Android "Loss cases" inbox. Tests: `LpCaseWorkflowIT`, `LpReconIT` (matrix 26 + 5), `case-sla.test.ts`,
   `LpInboxParsersTest`.
+- [x] AI-3 vision readiness (simulated devices only): model registry `LpVisionModel` (V813, evaluate / approve by a
+  second person at precision ≥ 0.90 / retire, enforced on agent assignment and config), model version on vision
+  events, LPE2 chunked evidence encryption + HTTP Range (206/416), edge allow-list, ONVIF discovery, NVR adapters,
+  encrypted NVR credentials + CLI, local alert page. Tests: `LpEvidenceCipherTest`, `LpEvidenceStillsIT`,
+  `LpVisionModelIT`, `LpVisionIT`, `LpVisionOpsIT`, edge pytest (214).
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 

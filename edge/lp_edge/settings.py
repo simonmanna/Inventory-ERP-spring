@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from lp_edge.network import AllowList, Resolver, parse_subnets
+
 DEFAULT_DATA_DIR = "/var/lib/lp-edge"
 DEFAULT_TMP_DIR = "/run/lp-edge"
 
@@ -70,6 +72,9 @@ class Settings:
     log_format: str = "text"
     ort_providers: tuple[str, ...] = ()
     measurement_adapters: Path | None = None
+    camera_subnets: tuple[str, ...] = ()
+    alerts_port: int = 0
+    alerts_bind: str = "127.0.0.1"
 
     @property
     def credentials_file(self) -> Path:
@@ -99,6 +104,22 @@ class Settings:
     def key_file(self) -> Path:
         return self.data_dir / "keys" / "buffer.key"
 
+    @property
+    def nvr_file(self) -> Path:
+        return self.data_dir / "nvr.yaml"
+
+    @property
+    def nvr_key_file(self) -> Path:
+        return self.data_dir / "keys" / "nvr.key"
+
+    @property
+    def alerts_token_file(self) -> Path:
+        return self.data_dir / "keys" / "alerts.token"
+
+    def allow_list(self, resolver: Resolver | None = None) -> AllowList:
+        """The camera subnets as an :class:`~lp_edge.network.AllowList`."""
+        return AllowList(self.camera_subnets, resolver)
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
         env = os.environ if env is None else env
@@ -110,6 +131,11 @@ class Settings:
         log_format = (_str(env, "LP_EDGE_LOG_FORMAT") or "text").lower()
         if log_format not in ("text", "json"):
             raise ValueError("LP_EDGE_LOG_FORMAT must be text or json")
+        subnets = tuple(s.strip() for s in (_str(env, "LP_EDGE_CAMERA_SUBNETS") or "").split(",") if s.strip())
+        try:
+            parse_subnets(subnets)
+        except ValueError as exc:
+            raise ValueError(f"LP_EDGE_CAMERA_SUBNETS: {exc}") from exc
         return cls(
             data_dir=data_dir,
             streams_file=Path(_str(env, "LP_EDGE_STREAMS_FILE") or str(data_dir / "streams.yaml")),
@@ -132,6 +158,9 @@ class Settings:
             log_format=log_format,
             ort_providers=providers,
             measurement_adapters=_path(env, "LP_MEASUREMENT_ADAPTERS"),
+            camera_subnets=subnets,
+            alerts_port=_int(env, "LP_EDGE_ALERTS_PORT", 0, 0, 65535),
+            alerts_bind=_str(env, "LP_EDGE_ALERTS_BIND") or "127.0.0.1",
         )
 
     @property

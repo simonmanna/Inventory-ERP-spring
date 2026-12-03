@@ -74,6 +74,7 @@ public class LpAgentService {
     private final LpSettingsService settings;
     private final LpAgentCommandService commands;
     private final LpModelCatalog models;
+    private final LpVisionModelService registry;
     private final LpReconService recon;
     private final LpVisionDirectory directory;
     private final LpLiveService live;
@@ -86,8 +87,9 @@ public class LpAgentService {
     public LpAgentService(JdbcClient jdbc, LpScope scope, BranchScopeService branches, ApiClientService apiClients,
             LpSettingsService settings, LpAgentCommandService commands, LpModelCatalog models, LpReconService recon,
             LpVisionDirectory directory, LpLiveService live, AuditService audit, EventBus events,
-            AccessGuardInterceptor moduleGate) {
+            AccessGuardInterceptor moduleGate, LpVisionModelService registry) {
         this.jdbc = jdbc;
+        this.registry = registry;
         this.moduleGate = moduleGate;
         this.scope = scope;
         this.branches = branches;
@@ -245,6 +247,10 @@ public class LpAgentService {
         String release = LpScope.has(dto.desiredAgentVersion()) ? dto.desiredAgentVersion().trim() : null;
         if (model != null && models.model(model) == null) {
             throw ApiException.badRequest("Unknown model version '" + model + "'");
+        }
+        String refused = registry.refusal(model);
+        if (refused != null) {
+            throw ApiException.badRequest(refused);
         }
         if (release != null && models.release(release) == null) {
             throw ApiException.badRequest("Unknown agent release '" + release + "'");
@@ -514,9 +520,14 @@ public class LpAgentService {
                 "evidence", Obj.of("bufferDays", s.get(LpSettingsService.EVIDENCE_BUFFER_DAYS), "maxClipSeconds",
                         LpVisionCatalog.MAX_CLIP_SECONDS, "maxClipBytes", LpVisionCatalog.MAX_CLIP_BYTES,
                         "chunkBytes", LpVisionCatalog.MAX_CHUNK_BYTES),
-                "model", models.modelFor((String) a.get("desiredModelVersion")),
+                "model", runnable(models.modelFor((String) a.get("desiredModelVersion"))),
                 "release", models.releaseFor((String) a.get("desiredAgentVersion")),
                 "cameras", cameras, "measurementDevices", measurementDevices(agent.id()));
+    }
+
+    /** AI-3: the model the agent is set to, unless this organization's registry has it as a draft or retired. */
+    private Map<String, Object> runnable(Map<String, Object> model) {
+        return model == null || registry.refusal((String) model.get("version")) != null ? null : model;
     }
 
     /** A timestamp column as an ISO-8601 instant, so the agent can compare it with its own clock. */

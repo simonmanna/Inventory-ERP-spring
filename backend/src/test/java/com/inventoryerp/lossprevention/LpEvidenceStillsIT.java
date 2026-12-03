@@ -137,6 +137,18 @@ class LpEvidenceStillsIT extends LpVisionSupport {
         assertThat(content.statusCode()).isEqualTo(200);
         assertThat(content.body()).isEqualTo(jpeg());
         assertThat(content.headers().firstValue("Content-Type").orElse("")).startsWith("image/jpeg");
+        // AI-3: a byte range decrypts only what it covers (LPE2) and answers 206; a range past the end, 416.
+        assertThat(content.headers().firstValue("Accept-Ranges").orElse("")).isEqualTo("bytes");
+        HttpResponse<byte[]> part = ranged("/loss-prevention/evidence/" + stillId + "/content", "bytes=2-9");
+        assertThat(part.statusCode()).isEqualTo(206);
+        assertThat(part.body()).isEqualTo(java.util.Arrays.copyOfRange(jpeg(), 2, 10));
+        assertThat(part.headers().firstValue("Content-Range").orElse("")).isEqualTo("bytes 2-9/" + jpeg().length);
+        HttpResponse<byte[]> tail = ranged("/loss-prevention/evidence/" + stillId + "/content", "bytes=-4");
+        assertThat(tail.body()).isEqualTo(java.util.Arrays.copyOfRange(jpeg(), jpeg().length - 4, jpeg().length));
+        assertThat(ranged("/loss-prevention/evidence/" + stillId + "/content", "bytes=99999999-").statusCode())
+                .isEqualTo(416);
+        assertThat(jdbc.sql("SELECT encryption FROM \"LpEvidence\" WHERE id = ?").param(stillId).query(String.class)
+                .single()).startsWith("aes-256-gcm/LPE2;key=");
 
         JsonNode stills = ok(200, "GET", "/loss-prevention/evidence?kind=snapshot&cameraId=" + cameraId, null);
         assertThat(stills.get("meta").get("total").asInt()).isEqualTo(1);
@@ -252,5 +264,15 @@ class LpEvidenceStillsIT extends LpVisionSupport {
         }
         assertThat(message(as("GET", "/loss-prevention/footage?invoiceId=no-such-sale", null), 404))
                 .isEqualTo("Sale not found");
+    }
+
+    HttpResponse<byte[]> ranged(String path, String range) {
+        try {
+            return http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port
+                    + "/api/v1" + path)).header("Authorization", "Bearer " + adminToken).header("Range", range).GET()
+                    .build(), HttpResponse.BodyHandlers.ofByteArray());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

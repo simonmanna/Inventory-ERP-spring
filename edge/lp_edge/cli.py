@@ -1,6 +1,8 @@
-"""Command line: ``lp-edge enrol | run | status | streams | clock | version``.
+"""Command line: ``lp-edge enrol | run | status | streams | nvr | discover | clock | version``.
 
-Stream addresses are typed at a hidden prompt (or piped in with ``-``) and are never printed, logged or sent.
+Stream addresses and NVR passwords are typed at a hidden prompt (or piped in on standard input) and are never
+printed, logged or sent. Stream addresses, NVR hosts and discovery targets must lie inside the camera subnets
+(``LP_EDGE_CAMERA_SUBNETS``; RFC 1918 when unset).
 """
 
 from __future__ import annotations
@@ -56,6 +58,34 @@ def _parser() -> argparse.ArgumentParser:
     test.add_argument("alias")
     test.add_argument("--timeout", type=float, default=15.0)
 
+    nvr = sub.add_parser("nvr", help="NVRs for evidence playback (passwords sealed on this box)")
+    nvr_sub = nvr.add_subparsers(dest="nvr_command", required=True)
+    nvr_add = nvr_sub.add_parser("add", help="add or replace an NVR")
+    nvr_add.add_argument("alias")
+    nvr_add.add_argument("--kind", required=True, choices=("hikvision", "dahua", "generic"))
+    nvr_add.add_argument("--host", required=True, help="an IP address or host name inside the camera subnets")
+    nvr_add.add_argument("--user", help="the NVR user (a viewer account is enough)")
+    nvr_add.add_argument("--password-stdin", action="store_true",
+                         help="read the password from standard input (else it is asked for without echo)")
+    nvr_add.add_argument("--template", help="generic: rtsp://{host}:554/...{channel}...{start}...{end}")
+    nvr_add.add_argument("--time-format", help="generic: strftime of {start}/{end} (UTC), default %%Y%%m%%dT%%H%%M%%SZ")
+    nvr_add.add_argument("--rtsp-port", type=int, default=554)
+    nvr_add.add_argument("--http-port", type=int, default=None)
+    nvr_add.add_argument("--https", action="store_true", help="check the NVR over HTTPS")
+    nvr_sub.add_parser("list", help="aliases, kinds and hosts (never a user name or password)")
+    nvr_check = nvr_sub.add_parser("check", help="ask the NVR for its model with the stored credentials")
+    nvr_check.add_argument("alias")
+    nvr_check.add_argument("--timeout", type=float, default=10.0)
+    nvr_rotate = nvr_sub.add_parser("rotate-password", help="replace the stored password of an NVR")
+    nvr_rotate.add_argument("alias")
+    nvr_rotate.add_argument("--password-stdin", action="store_true")
+    nvr_remove = nvr_sub.add_parser("remove", help="forget an NVR and its credentials")
+    nvr_remove.add_argument("alias")
+
+    discover = sub.add_parser("discover", help="list ONVIF cameras and recorders on the camera subnets")
+    discover.add_argument("--timeout", type=float, default=3.0)
+    discover.add_argument("--target", help="probe one host (unicast) instead of the multicast group")
+
     clock = sub.add_parser("clock", help="how far this box's clock is from the time server's")
     clock.add_argument("--ntp", default=None, help="an NTP server (default LP_EDGE_NTP_SERVER)")
 
@@ -79,6 +109,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "run": _run,
         "status": _status,
         "streams": _streams,
+        "nvr": _nvr,
+        "discover": _discover,
         "clock": _clock,
     }
     return handlers[args.command](args, settings)
@@ -101,6 +133,9 @@ def _enrol(args: argparse.Namespace, settings: Settings) -> int:
     except EnrolmentError as exc:
         print(f"lp-edge enrol: {exc}", file=sys.stderr)
         return 1
+    from lp_edge.local_alerts import load_or_create_token  # noqa: PLC0415
+
+    load_or_create_token(settings.alerts_token_file)
     print(f"Enrolled as agent {creds.agent_id} for branch {creds.branch_id}.")
     print(f"Credentials saved to {settings.credentials_file} (readable by this user only).")
     return 0
@@ -163,6 +198,7 @@ def _streams(args: argparse.Namespace, settings: Settings) -> int:
                 url = sys.stdin.readline()
             elif url is None:
                 url = getpass.getpass(f"Stream address for {alias} (not shown): ")
+            settings.allow_list().check_url(check_url(url), "the stream address")
             registry.set(alias, check_url(url))
             print(f"{alias} saved ({describe(url.strip())}). The agent picks it up within a few seconds.")
             return 0
@@ -178,6 +214,85 @@ def _streams(args: argparse.Namespace, settings: Settings) -> int:
         print(f"lp-edge streams: {exc}", file=sys.stderr)
         return 2
     return 2
+
+
+def _read_password(args: argparse.Namespace, alias: str) -> str:
+    if args.password_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    return getpass.getpass(f"Password for NVR {alias} (not shown): ")
+
+
+def _http_session() -> object:
+    """The HTTP session NVR checks use (replaced in tests)."""
+    import requests  # noqa: PLC0415
+
+    return requests.Session()
+
+
+def _nvr(args: argparse.Namespace, settings: Settings) -> int:
+    from lp_edge.nvr import NvrEntry, NvrError, NvrRegistry, describe as describe_nvr  # noqa: PLC0415
+
+    registry = NvrRegistry(settings.nvr_file, settings.nvr_key_file, settings.allow_list())
+    command = args.nvr_command
+    try:
+        if command == "list":
+            entries = registry.entries()
+            if not entries:
+                print(f"No NVRs yet. Add one with: lp-edge nvr add <alias> --kind ... --host ...  "
+                      f"({settings.nvr_file})")
+            for entry in entries:
+                print(describe_nvr(entry))
+            return 0
+        alias = check_alias(args.alias)
+        if command == "add":
+            entry = NvrEntry(alias=alias, kind=args.kind, host=args.host.strip(), username=args.user or None,
+                             template=args.template, time_format=args.time_format, rtsp_port=args.rtsp_port,
+                             http_port=args.http_port, https=args.https)
+            password = _read_password(args, alias) if (args.user or args.password_stdin) else None
+            registry.add(entry, password or None)
+            print(f"{alias} saved ({args.kind}). The password is sealed in {settings.nvr_file}.")
+            return 0
+        if command == "rotate-password":
+            registry.rotate_password(alias, _read_password(args, alias))
+            print(f"{alias}: password replaced.")
+            return 0
+        if command == "remove":
+            if registry.remove(alias):
+                print(f"{alias} removed.")
+                return 0
+            print(f"lp-edge nvr: no NVR {alias}", file=sys.stderr)
+            return 1
+        if command == "check":
+            status = registry.adapter(alias).check(_http_session(), timeout=args.timeout)
+            if status.ok:
+                details = ", ".join(f"{k} {v}" for k, v in (("model", status.model), ("serial", status.serial),
+                                                             ("firmware", status.firmware)) if v)
+                print(f"{alias}: ok" + (f" ({details})" if details else ""))
+                return 0
+            print(f"{alias}: {status.reason}")
+            return 1
+    except (NvrError, ValueError) as exc:
+        print(f"lp-edge nvr: {exc}", file=sys.stderr)
+        return 2
+    return 2
+
+
+def _discover(args: argparse.Namespace, settings: Settings) -> int:
+    from lp_edge.onvif_discovery import discover  # noqa: PLC0415
+
+    try:
+        devices = discover(settings.allow_list(), timeout=args.timeout, target=args.target)
+    except ValueError as exc:
+        print(f"lp-edge discover: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"lp-edge discover: the probe could not be sent ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    if not devices:
+        print("No ONVIF device answered inside the camera subnets.")
+    for device in devices:
+        print(f"{device.name or '-'}\t{device.hardware or '-'}\t{' '.join(device.xaddrs)}\t{device.address}")
+    return 0
 
 
 def _test_stream(registry: StreamRegistry, alias: str, timeout: float) -> int:

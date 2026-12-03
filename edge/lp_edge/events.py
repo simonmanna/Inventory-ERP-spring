@@ -43,6 +43,9 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 ACTIVITY_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_TRACK_IDS = 50
 
+#: The fields of ``payload.model`` (AI-3): which detector model produced the observation.
+MODEL_FIELDS = frozenset({"version", "detector"})
+
 GAP_REASONS = ("stream_lost", "agent_down", "clock_drift", "disabled", "config_pending")
 
 POUR_MEASURED = "pour.measured"
@@ -128,9 +131,22 @@ def validate(event_type: str, payload: dict[str, Any]) -> None:
             raise ValueError("to is before from")
     elif event_type == ACTIVITY:
         _validate_activity(payload)
+    if payload.get("model") is not None:
+        _validate_model(payload["model"])
     size = len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     if size > MAX_PAYLOAD_BYTES:
         raise ValueError(f"payload is larger than {MAX_PAYLOAD_BYTES} bytes")
+
+
+def _validate_model(model: Any) -> None:
+    """``payload.model`` (AI-3): the detector model that produced the observation, ``{version, detector}``."""
+    if not isinstance(model, dict) or not set(model) <= MODEL_FIELDS:
+        raise ValueError("model must be an object with version and detector")
+    for name, value in model.items():
+        if value is not None and (not isinstance(value, str) or not 1 <= len(value) <= MAX_ID_LENGTH):
+            raise ValueError(f"model.{name} must hold 1 to {MAX_ID_LENGTH} characters")
+    if not model.get("version"):
+        raise ValueError("model.version is required")
 
 
 def _validate_activity(payload: dict[str, Any]) -> None:
@@ -152,10 +168,23 @@ def _validate_activity(payload: dict[str, Any]) -> None:
         raise ValueError(f"trackIds must be a list of at most {MAX_TRACK_IDS} track numbers")
 
 
-def envelope(observation: Observation, *, agent_id: str, branch_id: str, event_id: str | None = None) -> dict:
-    """The ledger event for ``observation``. ``sourceEventId`` is the agent id and the event id: stable on resend."""
+def envelope(
+    observation: Observation,
+    *,
+    agent_id: str,
+    branch_id: str,
+    event_id: str | None = None,
+    model: dict[str, str] | None = None,
+) -> dict:
+    """The ledger event for ``observation``. ``sourceEventId`` is the agent id and the event id: stable on resend.
+
+    ``model`` (AI-3) is the loaded detector model, ``{"version": ..., "detector": ...}``; it goes in
+    ``payload.model`` so every vision event says which model saw it.
+    """
     payload = dict(observation.payload)
     payload["cameraId"] = observation.camera_id
+    if model is not None and "model" not in payload:
+        payload["model"] = {key: value for key, value in model.items() if value}
     if observation.clip is not None:
         payload["clipId"] = observation.clip.clip_id
     validate(observation.type, payload)

@@ -1010,6 +1010,43 @@ and Record loss after (`lp:close`). **Android:** dashboard tile "Loss cases" (`l
 unacknowledged open cases, critical and overdue first, Acknowledge and Assign to me with the account session. Stills
 are not shown on the phone yet.
 
+## Vision production readiness (AI-3, ADR-S102)
+
+**Model registry** (`LpVisionModel`, V813, RLS). The installation catalog (`LP_VISION_MODELS`, signed) says which
+models exist; the registry says whether this organization may run one. Routes, all `lp:configure`:
+`GET /loss-prevention/vision/models` (catalog models with `state` `unregistered|draft|approved|retired`);
+`POST /vision/models/{version}/evaluation` `{ report: { precision, recall, samples, f1?, perClass?, dataset?, tool? },
+notes? }` (registers a draft; errors "Unknown model version '<v>'", "report.precision and report.recall must be
+numbers from 0 to 1", "report.samples must be the number of labelled samples evaluated", "Only a draft model takes an
+evaluation"); `POST /{version}/approve` (needs an evaluation, precision ≥ 0.90, and another person than the one who
+recorded it: "A model is approved only with an evaluated precision of 0.90 or more", "The person who recorded the
+evaluation cannot approve it"); `POST /{version}/retire` `{ reason? }`. Setting an agent to a registered draft or
+retired model is refused ("Model '<v>' is not approved yet" / "is retired") and such a model is withheld from the
+agent's configuration; an **unregistered** catalog model keeps working as before (compatibility). No model is
+trained here: evaluation reports come from `lp-edge-eval` on labelled pilot footage.
+
+**Model version on events.** The edge adds `payload.model { version, detector }` to every vision event (and gap)
+while a detector model is loaded.
+
+**Evidence: LPE2 and HTTP Range.** New clips and stills are stored as `aes-256-gcm/LPE2`: 256 KiB chunks, each with
+its own random 96-bit IV and tag; each chunk's associated data is the evidence id, the full header (chunk size, count,
+plain length, SHA-256 of the clip), its index and a last-chunk flag, so moved, reordered, dropped or altered chunks
+and header edits fail; a full read also checks the SHA-256. `LPE1` clips remain readable (whole or by range).
+`GET /evidence/{id}/content` answers `Accept-Ranges: bytes`; one `Range: bytes=a-b | a- | -n` gets 206 with
+`Content-Range` and only the covered chunks decrypted (each chunk authenticated; the whole-clip hash is checked on full
+reads and downloads); a range outside the clip: 416 "The requested range lies outside the clip". Several ranges or a
+download send the whole clip. The access trail records the range starting at 0, not every range a player asks for.
+Storage still returns the stored object whole; streaming reads from storage are a later step.
+
+**Edge camera ingestion** (`edge/README.md`, "AI-3 camera ingestion"). Subnet allow-list (`LP_EDGE_CAMERA_SUBNETS`,
+private ranges only, default RFC 1918) on discovery, NVR adapters and stream URLs set through the CLI; ONVIF
+WS-Discovery (`lp-edge discover`, XXE-safe parsing); NVR playback adapters for Hikvision ISAPI, Dahua and a generic
+RTSP template, configured locally by alias only (`lp-edge nvr add|list|check|rotate-password|remove`, passwords
+AES-GCM-encrypted at rest, key 0600); an authenticated local alert page (off by default, `LP_EDGE_ALERTS_PORT`, bound
+to localhost or an allowed address, token from enrolment). **Tested only against simulated devices**: real NVR and
+camera validation waits for the pilot site (deferred by the owner, 2026-12-01). Stream addresses already in
+`streams.yaml` are not re-checked at connect time.
+
 ## Known limits (by design)
 
 - A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it
