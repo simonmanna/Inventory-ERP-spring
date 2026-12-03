@@ -34,6 +34,7 @@ from lp_edge.health import HealthServer
 from lp_edge.live import MAX_FRAME_BYTES, LiveManager, LiveSession
 from lp_edge.measurements import ConfigError, MeasurementRunner, load_adapters_file
 from lp_edge.measurements.runner import OUTBOX_PREFIX as METER_PREFIX
+from lp_edge.local_alerts import AlertRing, LocalAlertServer, is_alert, load_or_create_token
 from lp_edge.models import ModelManager
 from lp_edge.outbox import Outbox, OutboxSender
 from lp_edge.profiles import ProfileEnv
@@ -114,10 +115,13 @@ class Agent:
         self.live = LiveManager()
         self.sender = OutboxSender(self.outbox, self.api.send_events, can_send=lambda: not self.drift.drifting)
         self.health = HealthServer(settings.health_port, self.health_status, self.desired_release)
+        self.alerts = AlertRing()
+        self.alert_page: LocalAlertServer | None = None
         self._open_source = open_source or self._capture_source
         self._stream_digests: dict[str, str] = {}  # alias -> SHA-256 of the address in use (never the address)
         self.config: AgentConfig | None = None
         self.detector: Detector | None = None
+        self._detector_kind: str | None = None
         self.workers: dict[str, CameraWorker] = {}
         self.observers: dict[str, CameraObserver] = {}
         self.frozen: dict[str, Unobserved] = {}
@@ -156,6 +160,7 @@ class Agent:
             self.health.start()
         except OSError as exc:
             log.error("the health endpoint could not start on 127.0.0.1:%d: %s", self.settings.health_port, exc)
+        self._start_alert_page()
         cached = self.store.get_meta("config")
         if cached:
             try:
@@ -174,6 +179,25 @@ class Agent:
         finally:
             self._shutdown()
         return self.exit_code
+
+    def _start_alert_page(self) -> None:
+        """The local alert page (AI-3), when ``LP_EDGE_ALERTS_PORT`` is set."""
+        if not self.settings.alerts_port:
+            return
+        try:
+            page = LocalAlertServer(
+                self.settings.alerts_port,
+                load_or_create_token(self.settings.alerts_token_file),
+                self.alerts.items,
+                allow=self.settings.allow_list(),
+                bind=self.settings.alerts_bind,
+                status=lambda: {"unsentObservations": self.outbox.length(), "agentId": self.credentials.agent_id},
+            )
+            page.start()
+        except (OSError, ValueError) as exc:
+            log.error("the local alert page did not start: %s", exc)
+            return
+        self.alert_page = page
 
     def stop(self, exit_code: int | None = None) -> None:
         if exit_code is not None:
@@ -231,6 +255,8 @@ class Agent:
         self.ring.close()
         self.commands.shutdown()
         self.health.stop()
+        if self.alert_page is not None:
+            self.alert_page.stop()
         for thread in self._threads:
             thread.join(5.0)
         self.store.close()
@@ -337,20 +363,32 @@ class Agent:
                 return
             if self._model_spec == spec:
                 self._model_error = None
-                self._set_detector(detector)
+                self._set_detector(detector, spec.detector)
 
         thread = threading.Thread(target=load, name="model", daemon=True)
         self._model_thread = thread
         thread.start()
 
-    def _set_detector(self, detector: Detector | None) -> None:
+    def _set_detector(self, detector: Detector | None, kind: str | None = None) -> None:
         with self._lock:
             if detector is None and self.detector is None:
                 return
             self.detector = detector
+            self._detector_kind = (getattr(detector, "name", None) or kind) if detector is not None else None
             classes = self._detector_classes()
             for observer in self.observers.values():
                 observer.configure(observer.camera, classes)
+
+    def model_identity(self) -> dict[str, str] | None:
+        """The loaded detector model as ``{"version", "detector"}`` (AI-3), or None while no model is loaded."""
+        with self._lock:
+            detector, kind = self.detector, self._detector_kind
+        if detector is None or not getattr(detector, "version", None):
+            return None
+        identity = {"version": str(detector.version)}
+        if kind:
+            identity["detector"] = str(kind)
+        return identity
 
     def _detector_classes(self) -> frozenset[str] | None:
         return frozenset(self.detector.classes) if self.detector is not None else None
@@ -510,16 +548,21 @@ class Agent:
             log.debug("%d observations dropped: the clock is off", len(observations))
             return
         branch_id = (self.config.branch_id if self.config else "") or self.credentials.branch_id
+        model = self.model_identity()
         with self.store.transaction() as conn:
             for observation in observations:
                 try:
-                    event = envelope(observation, agent_id=self.credentials.agent_id, branch_id=branch_id)
+                    event = envelope(
+                        observation, agent_id=self.credentials.agent_id, branch_id=branch_id, model=model
+                    )
                 except ValueError as exc:
                     log.error("an observation of zone %s was dropped: %s", observation.zone_id, exc)
                     continue
                 if observation.clip is not None:
                     self.clips.plan(camera_id, observation.zone_id, observation.clip, event["eventId"], conn=conn)
                 self.outbox.add(event, camera_id, conn=conn)
+                if is_alert(observation):
+                    self.alerts.add(event)
         self._wake_sender.set()
 
     # -- pour meters ---------------------------------------------------------------------------------------------------

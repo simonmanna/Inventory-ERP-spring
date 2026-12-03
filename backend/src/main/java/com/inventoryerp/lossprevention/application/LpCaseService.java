@@ -8,6 +8,7 @@ import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.lossprevention.application.LpCommands.CaseQuery;
 import com.inventoryerp.lossprevention.application.LpCommands.CloseInput;
+import com.inventoryerp.lossprevention.application.LpCommands.LossInput;
 import com.inventoryerp.lossprevention.application.LpEngine.Finding;
 import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
@@ -52,12 +53,15 @@ public class LpCaseService {
     private final LpScope scope;
     private final AuditService audit;
     private final EventBus events;
+    private final LpSettingsService settings;
 
-    public LpCaseService(JdbcClient jdbc, LpScope scope, AuditService audit, EventBus events) {
+    public LpCaseService(JdbcClient jdbc, LpScope scope, AuditService audit, EventBus events,
+            LpSettingsService settings) {
         this.jdbc = jdbc;
         this.scope = scope;
         this.audit = audit;
         this.events = events;
+        this.settings = settings;
     }
 
     private void timeline(String caseId, String kind, String actorId, String note, Map<String, Object> data) {
@@ -152,19 +156,32 @@ public class LpCaseService {
                     .params(finding.subjectId(), org).query(String.class).optional().orElse(null);
         }
         String id = UUID.randomUUID().toString();
+        java.time.Instant due = dueAt(f.branchId(), f.severity(), java.time.Instant.now());
         jdbc.sql("INSERT INTO \"LpCase\" (id, \"organizationId\", \"caseSeq\", \"caseNumber\", fingerprint, engine,"
                 + " \"ruleCode\", \"branchId\", \"businessDate\", title, severity, \"subjectType\", \"subjectId\","
-                + " \"subjectUserId\", \"currentDiscrepancyId\", \"exposureAmount\", \"exposureMethod\") VALUES (?, ?,"
-                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                + " \"subjectUserId\", \"currentDiscrepancyId\", \"exposureAmount\", \"exposureMethod\", \"dueAt\")"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(java.util.Arrays.asList(id, org, seq, number, f.fingerprint(), f.engine(), finding.ruleCode(),
                         f.branchId(), java.sql.Date.valueOf(f.businessDate()), finding.title(), f.severity(),
                         finding.subjectType(), finding.subjectId(), subjectUser, f.discrepancyId(),
-                        finding.exposureAmount(), finding.exposureMethod()))
+                        finding.exposureAmount(), finding.exposureMethod(), due == null ? null : SqlRows.ts(due)))
                 .update();
         timeline(id, "opened", null, null, Obj.of("runId", runId, "discrepancyId", f.discrepancyId()));
         events.publishOnCommit(DomainEvents.LP_CASE_OPENED, Obj.of("organizationId", org, "caseId", id,
                 "caseNumber", number, "ruleCode", finding.ruleCode(), "severity", f.severity(), "branchId",
                 f.branchId().isEmpty() ? null : f.branchId(), "title", finding.title()));
+    }
+
+    /** Opened + the SLA hours of the severity (branch setting over organization over default); null when 0. */
+    java.time.Instant dueAt(String branchId, String severity, java.time.Instant openedAt) {
+        Map<String, Integer> s = settings.effective(branchId == null || branchId.isEmpty() ? null : branchId);
+        String key = switch (severity == null ? "" : severity) {
+            case "critical" -> LpSettingsService.SLA_CRITICAL_HOURS;
+            case "warning" -> LpSettingsService.SLA_WARNING_HOURS;
+            default -> LpSettingsService.SLA_INFO_HOURS;
+        };
+        int hours = s.getOrDefault(key, 0);
+        return hours <= 0 ? null : openedAt.plus(java.time.Duration.ofHours(hours));
     }
 
     // ------------------------------------------------------------------ reads
@@ -193,6 +210,20 @@ public class LpCaseService {
                 w.append(" AND c.\"").append(f[0]).append("\" = ?");
                 params.add(f[1]);
             }
+        }
+        if (q.acknowledged() != null) {
+            w.append(q.acknowledged() ? " AND c.\"acknowledgedAt\" IS NOT NULL" : " AND c.\"acknowledgedAt\" IS NULL");
+        }
+        if (Boolean.TRUE.equals(q.overdue())) {
+            w.append(" AND c.state <> 'closed' AND c.\"acknowledgedAt\" IS NULL AND c.\"dueAt\" < CURRENT_TIMESTAMP");
+        }
+        if (LpScope.has(q.q())) {
+            String like = "%" + q.q().trim().toLowerCase(java.util.Locale.ROOT).replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            w.append(" AND (lower(c.\"caseNumber\") LIKE ? OR lower(c.title) LIKE ? OR lower(c.\"ruleCode\") LIKE ?)");
+            params.add(like);
+            params.add(like);
+            params.add(like);
         }
         if (LpScope.has(q.from())) {
             w.append(" AND c.\"businessDate\" >= ?");
@@ -269,6 +300,23 @@ public class LpCaseService {
             if (assignee.equals(c.get("subjectUserId"))) {
                 throw ApiException.badRequest("The subject of a case cannot be assigned to it");
             }
+            if (jdbc.sql("SELECT count(*) FROM \"User\" u JOIN \"_UserRoles\" ur ON ur.\"B\" = u.id JOIN \"Role\" r ON"
+                    + " r.id = ur.\"A\" WHERE u.id = ? AND u.\"isActive\" AND 'lp:investigate' = ANY(r.permissions)")
+                    .param(assignee).query(Long.class).single() == 0) {
+                throw ApiException.badRequest("The assignee must hold the lp:investigate permission");
+            }
+            String branch = (String) c.get("branchId");
+            if (branch != null && !branch.isEmpty()) {
+                List<String> scoped = jdbc.sql("SELECT DISTINCT coalesce(s.\"branchId\", l.\"branchId\") FROM"
+                        + " \"UserDataScope\" s LEFT JOIN \"InventoryLocation\" l ON l.id = s.\"locationId\" WHERE"
+                        + " s.\"organizationId\" = ? AND s.\"userId\" = ?").params(LpScope.org(), assignee)
+                        .query(String.class).list();
+                boolean restricted = jdbc.sql("SELECT count(*) FROM \"UserDataScope\" WHERE \"organizationId\" = ? AND"
+                        + " \"userId\" = ?").params(LpScope.org(), assignee).query(Long.class).single() > 0;
+                if (restricted && !scoped.contains(branch)) {
+                    throw ApiException.badRequest("The case's branch is outside the assignee's data scope");
+                }
+            }
         }
         jdbc.sql("UPDATE \"LpCase\" SET \"assigneeId\" = ?, \"updatedAt\" = CURRENT_TIMESTAMP WHERE id = ?")
                 .params(java.util.Arrays.asList(assignee, id)).update();
@@ -276,7 +324,98 @@ public class LpCaseService {
                 c.get("assigneeId")));
         audit.recordInTx(AuditInput.of("LpCase", id, "assign", Obj.of("assigneeId", c.get("assigneeId")),
                 Obj.of("assigneeId", assignee)));
+        events.publishOnCommit(DomainEvents.LP_CASE_ASSIGNED, Obj.of("organizationId", LpScope.org(), "caseId", id,
+                "caseNumber", c.get("caseNumber"), "assigneeId", assignee, "branchId", blankToNull(c.get("branchId")),
+                "severity", c.get("severity"), "title", c.get("title")));
         return load(id);
+    }
+
+    private static Object blankToNull(Object v) {
+        return v == null || v.toString().isEmpty() ? null : v;
+    }
+
+    /**
+     * AI-2: someone has seen the case and owns its next step. Stops the SLA clock; a second acknowledgement is refused.
+     * A closed case needs no acknowledgement.
+     */
+    @Transactional
+    public Map<String, Object> acknowledge(String id) {
+        Map<String, Object> c = open(id);
+        if (c.get("acknowledgedAt") != null) {
+            throw ApiException.badRequest("The case is already acknowledged");
+        }
+        String user = TenantContext.userId();
+        jdbc.sql("UPDATE \"LpCase\" SET \"acknowledgedAt\" = CURRENT_TIMESTAMP, \"acknowledgedBy\" = ?, \"updatedAt\" ="
+                + " CURRENT_TIMESTAMP WHERE id = ?").params(java.util.Arrays.asList(user, id)).update();
+        timeline(id, "acknowledged", user, null, Obj.of("dueAt", c.get("dueAt") == null ? null
+                : c.get("dueAt").toString(), "late", c.get("slaBreachedAt") != null));
+        events.publishOnCommit(DomainEvents.LP_CASE_ACKNOWLEDGED, Obj.of("organizationId", LpScope.org(), "caseId", id,
+                "caseNumber", c.get("caseNumber"), "userId", user));
+        return load(id);
+    }
+
+    /**
+     * AI-2: the loss the investigation confirmed and what was recovered. Allowed on a closed case too (recovery often
+     * comes later). Recovered may not exceed the confirmed loss.
+     */
+    @Transactional
+    public Map<String, Object> recordLoss(String id, LossInput dto) {
+        Map<String, Object> c = load(id);
+        writeLoss(id, c, dto.confirmedLoss(), dto.recoveredAmount(), dto.note());
+        return load(id);
+    }
+
+    private void writeLoss(String id, Map<String, Object> c, BigDecimal confirmed, BigDecimal recovered, String note) {
+        if (confirmed == null && recovered == null) {
+            return;
+        }
+        BigDecimal newConfirmed = confirmed != null ? confirmed : LpNumbers.decimal(c.get("confirmedLoss"));
+        BigDecimal newRecovered = recovered != null ? recovered : LpNumbers.decimal(c.get("recoveredAmount"));
+        if (newRecovered != null && newRecovered.signum() > 0
+                && (newConfirmed == null || newRecovered.compareTo(newConfirmed) > 0)) {
+            throw ApiException.badRequest("recoveredAmount cannot exceed confirmedLoss");
+        }
+        String currency = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(LpScope.org())
+                .query(String.class).optional().orElse(null);
+        jdbc.sql("UPDATE \"LpCase\" SET \"confirmedLoss\" = ?, \"recoveredAmount\" = ?, currency = ?, \"updatedAt\" ="
+                + " CURRENT_TIMESTAMP WHERE id = ?").params(java.util.Arrays.asList(newConfirmed, newRecovered,
+                        currency != null && currency.matches("[A-Z]{3}") ? currency : null, id)).update();
+        timeline(id, "loss_recorded", TenantContext.userId(), note, Obj.of("confirmedLoss", newConfirmed,
+                "recoveredAmount", newRecovered, "previousConfirmedLoss", c.get("confirmedLoss"),
+                "previousRecoveredAmount", c.get("recoveredAmount"), "currency", currency));
+        audit.recordInTx(AuditInput.of("LpCase", id, "update", Obj.of("confirmedLoss", c.get("confirmedLoss"),
+                "recoveredAmount", c.get("recoveredAmount")), Obj.of("confirmedLoss", newConfirmed,
+                "recoveredAmount", newRecovered)));
+    }
+
+    /**
+     * AI-2: marks open cases nobody acknowledged by their due time, once each, and announces them. Runs per
+     * organization from {@link LpCaseSlaJob}. Returns the number marked.
+     */
+    @Transactional
+    public int markSlaBreaches() {
+        List<Map<String, Object>> due = SqlRows.list(jdbc.sql("SELECT id, \"caseNumber\", \"branchId\", severity,"
+                + " \"assigneeId\", title, \"dueAt\" FROM \"LpCase\" WHERE \"organizationId\" = ? AND state <> 'closed'"
+                + " AND \"acknowledgedAt\" IS NULL AND \"slaBreachedAt\" IS NULL AND \"dueAt\" < CURRENT_TIMESTAMP"
+                + " ORDER BY \"dueAt\" LIMIT 500 FOR UPDATE SKIP LOCKED").param(LpScope.org()));
+        for (Map<String, Object> c : due) {
+            String id = (String) c.get("id");
+            jdbc.sql("UPDATE \"LpCase\" SET \"slaBreachedAt\" = CURRENT_TIMESTAMP, \"updatedAt\" = CURRENT_TIMESTAMP"
+                    + " WHERE id = ?").param(id).update();
+            timeline(id, "sla_breached", null, "Not acknowledged by its due time.", Obj.of("dueAt",
+                    c.get("dueAt").toString()));
+            events.publishOnCommit(DomainEvents.LP_CASE_SLA_BREACHED, Obj.of("organizationId", LpScope.org(),
+                    "caseId", id, "caseNumber", c.get("caseNumber"), "branchId", blankToNull(c.get("branchId")),
+                    "severity", c.get("severity"), "assigneeId", c.get("assigneeId"), "title", c.get("title")));
+        }
+        return due.size();
+    }
+
+    /** AI-2: the timeline records who was told about a case, and on which channels (never the message text). */
+    @Transactional
+    public void notified(String caseId, String event, List<String> userIds, List<String> channels, int written) {
+        timeline(caseId, "notified", null, null, Obj.of("event", event, "recipients", userIds, "channels", channels,
+                "written", written));
     }
 
     @Transactional
@@ -308,6 +447,9 @@ public class LpCaseService {
         jdbc.sql("UPDATE \"LpCase\" SET state = 'escalated', \"reviewStartedAt\" = coalesce(\"reviewStartedAt\","
                 + " CURRENT_TIMESTAMP), \"updatedAt\" = CURRENT_TIMESTAMP WHERE id = ?").param(id).update();
         timeline(id, "escalated", TenantContext.userId(), reason, Obj.of("from", c.get("state")));
+        events.publishOnCommit(DomainEvents.LP_CASE_ESCALATED, Obj.of("organizationId", LpScope.org(), "caseId", id,
+                "caseNumber", c.get("caseNumber"), "branchId", blankToNull(c.get("branchId")), "severity",
+                c.get("severity"), "reason", reason, "title", c.get("title")));
         return load(id);
     }
 
@@ -336,6 +478,9 @@ public class LpCaseService {
                 c.get("state")));
         audit.recordInTx(AuditInput.of("LpCase", id, "update", Obj.of("state", c.get("state")), Obj.of("state",
                 "closed", "outcome", dto.outcome(), "causeCode", cause)));
+        writeLoss(id, c, dto.confirmedLoss(), dto.recoveredAmount(), null);
+        events.publishOnCommit(DomainEvents.LP_CASE_CLOSED, Obj.of("organizationId", LpScope.org(), "caseId", id,
+                "caseNumber", c.get("caseNumber"), "outcome", dto.outcome()));
         return load(id);
     }
 

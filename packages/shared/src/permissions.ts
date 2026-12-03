@@ -348,6 +348,10 @@ export const PERMISSIONS = {
   lossPrevention: {
     view: 'lp:view',
     investigate: 'lp:investigate',
+    /// AI-2 (ADR-S102): assign and reassign cases; close a case (reopen stays `configure`). Granted at migration to
+    /// every role holding `investigate`. An assignee must hold `investigate` and the case's branch in data scope.
+    assign: 'lp:assign',
+    close: 'lp:close',
     configure: 'lp:configure',
     ingest: 'lp:ingest',
     evidence: 'lp:evidence',

@@ -528,6 +528,18 @@ class KernelIT {
         assertThat(call("POST", "/roles", Map.of("name", name + "x", "permissions", List.of("nope:x")), adminToken).body().get("message").asString())
                 .isEqualTo("Unknown permission(s): nope:x. Use keys from the permission catalog.");
         String roleId = created.body().get("id").asString();
+        // document-engine keys of registered document types are valid role permissions and are offered in the catalog
+        Res docKeys = call("PATCH", "/roles/" + roleId, Map.of("permissions", List.of("user:read",
+                "document:sales_invoice:post", "document:retail:cancel", "document:post",
+                "document:school_fee_invoice:post")), adminToken);
+        assertThat(docKeys.status()).as(docKeys.raw().body()).isEqualTo(200);
+        assertThat(call("PATCH", "/roles/" + roleId, Map.of("permissions", List.of("document:no_such_type:post")),
+                adminToken).body().get("message").asString())
+                .isEqualTo("Unknown permission(s): document:no_such_type:post. Use keys from the permission catalog.");
+        JsonNode catalog = call("GET", "/auth/permissions", null, adminToken).body();
+        List<String> catalogKeys = catalog.findValuesAsString("key");
+        assertThat(catalogKeys).contains("document:sales_invoice:post", "document:retail:post", "document:post")
+                .doesNotContain("document:school_fee_invoice:post").doesNotHaveDuplicates();
         Res user = call("POST", "/users", Map.of("email", "staff-" + UUID.randomUUID() + "@demo.test", "password", "Staff@123456",
                 "firstName", "S", "roleIds", List.of(roleId)), adminToken);
         assertThat(user.status()).as(user.raw().body()).isEqualTo(201);

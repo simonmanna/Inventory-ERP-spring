@@ -393,7 +393,7 @@ class CloseProcessIT extends AccountingFixtures {
         LedgerInvariants.entriesBalanced(jdbc, b.org(), null);
         // The ledger integrity check (A0, I11) holds undone settlements to their reversal, not to a posted entry.
         assertThat(taxLockCheck(b).get("ok").asBoolean()).as(taxLockCheck(b).toString()).isTrue();
-        // Wave C (C5): settlements are evidence (V806); the tampering needs the operator purge escape
+        // Wave C (C5): settlements are evidence (V826); the tampering needs the operator purge escape
         new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(st -> {
             jdbc.sql("SET LOCAL app.evidence_purge = 'on'").update();
             jdbc.sql("UPDATE \"TaxSettlement\" SET \"reversalJournalEntryId\" = NULL WHERE id = ?").param(settlementA)

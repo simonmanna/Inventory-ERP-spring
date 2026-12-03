@@ -65,7 +65,7 @@ public final class RoleTemplates {
      * Wave C (C5, accounting readiness 2026-12-03): finance role templates that split the record-to-report steps. The
      * bookkeeper prepares (drafts journals, enters documents, matches bank lines); the accountant posts, reverses,
      * settles VAT and signs off bank reconciliations; the finance manager closes and locks periods and years and may
-     * override the integrity gate. V807 created the same templates for the organizations that existed then.
+     * override the integrity gate. V827 created the same templates for the organizations that existed then.
      */
     public static final List<Template> FINANCE = List.of(
             new Template("Bookkeeper",

@@ -14,6 +14,28 @@ public final class LpEventTypes {
 
     public static final String SALE_COMPLETED = "sale.completed";
     public static final String SALE_LINE_VOIDED = "sale.line_voided";
+    /**
+     * A cart line removed or reduced before it was sent to the kitchen (AI-0, ADR-S102): {@code action} removed,
+     * reduced or cleared, {@code stage} before_send, quantities before and after. No rule opens a case on it alone.
+     */
+    public static final String SALE_LINE_REMOVED = "sale.line_removed";
+    // AI-1 (ADR-S102): more of what a till does, so cashier rules judge it in context.
+    /** A sale with a discount: the lines, what they would have cost, who applied and approved it. */
+    public static final String DISCOUNT_APPLIED = "discount.applied";
+    /** A bill (pro-forma) printed for a table or order. */
+    public static final String BILL_PRINTED = "bill.printed";
+    /** A receipt printed for a paid sale. */
+    public static final String RECEIPT_PRINTED = "receipt.printed";
+    /** A bill or receipt printed again (manager only, with a reason). */
+    public static final String RECEIPT_REPRINTED = "receipt.reprinted";
+    /** An order split into several bills (or splits merged, removed or cancelled). */
+    public static final String BILL_SPLIT = "bill.split";
+    /** An order or some of its items moved to another table. */
+    public static final String ORDER_TRANSFERRED = "order.transferred";
+    /** A tip taken with a sale. */
+    public static final String TIP_RECORDED = "tip.recorded";
+    /** Tips paid out to staff from the drawer. */
+    public static final String TIP_PAID_OUT = "tip.paid_out";
     public static final String ORDER_CANCELLED = "order.cancelled";
     public static final String REFUND_ISSUED = "refund.issued";
     public static final String OVERRIDE_APPROVED = "override.approved";
@@ -25,7 +47,7 @@ public final class LpEventTypes {
     public static final String KITCHEN_STAGE = "kitchen.stage";
     public static final String STOCK_COUNT_LINE = "stock_count.line";
     public static final String STAFF_SESSION = "staff.session";
-    /** A cash drawer opened, as the POS saw it (LP2). This ERP's POS does not record drawer openings. */
+    /** A cash drawer opened, as the POS saw it (LP2). Recorded by this ERP's POS since LP2b. */
     public static final String CASH_DRAWER_OPENED = "cash_drawer.opened";
     /** A line of a stock ledger at one stock location (LP5): what V-S1 compares a store room's carry-outs with. */
     public static final String STOCK_MOVEMENT = "stock.movement";
@@ -48,6 +70,15 @@ public final class LpEventTypes {
     public static final Map<String, Integer> SCHEMA_VERSIONS = Map.ofEntries(
             Map.entry(SALE_COMPLETED, 1),
             Map.entry(SALE_LINE_VOIDED, 1),
+            Map.entry(SALE_LINE_REMOVED, 1),
+            Map.entry(DISCOUNT_APPLIED, 1),
+            Map.entry(BILL_PRINTED, 1),
+            Map.entry(RECEIPT_PRINTED, 1),
+            Map.entry(RECEIPT_REPRINTED, 1),
+            Map.entry(BILL_SPLIT, 1),
+            Map.entry(ORDER_TRANSFERRED, 1),
+            Map.entry(TIP_RECORDED, 1),
+            Map.entry(TIP_PAID_OUT, 1),
             Map.entry(ORDER_CANCELLED, 1),
             Map.entry(REFUND_ISSUED, 1),
             Map.entry(OVERRIDE_APPROVED, 1),
@@ -84,6 +115,9 @@ public final class LpEventTypes {
 
     /** The largest single pour a meter may report, in millilitres. */
     public static final int MAX_POUR_ML = 5000;
+
+    /** What happened to a cart line ({@link #SALE_LINE_REMOVED}). */
+    public static final List<String> LINE_REMOVAL_ACTIONS = List.of("removed", "reduced", "cleared");
 
     /** Why a drawer opened ({@link #CASH_DRAWER_OPENED}). */
     public static final List<String> DRAWER_REASONS = List.of("sale", "refund", "cash_movement", "no_sale", "float",

@@ -4,7 +4,7 @@
 |---|---|
 | Phase | LP0 built; LP1 (camera platform), LP2 (cashier vision), LP3 (bar intelligence), LP4 (restaurant and cafe), LP5 (retail checkout and store room), LP6a (camera-free metrics), LP6b (camera metrics) and LP7 (activity research) coded, not yet built or tested by the owner |
 | Nest source | none, new module |
-| Design | [ADR-S077](../adr/ADR-S077-loss-prevention.md), [LP0 brief](../phases/LP0-exception-intelligence.md), [LP1 brief](../phases/LP1-camera-platform.md), [LP2 brief](../phases/LP2-cashier-vision.md), [LP3 brief](../phases/LP3-bar-intelligence.md), [LP4 brief](../phases/LP4-restaurant-cafe.md), [LP5 brief](../phases/LP5-retail-checkout.md), [LP6a brief](../phases/LP6a-camera-free-metrics.md), [LP6b brief](../phases/LP6b-camera-metrics.md), [LP7 brief](../phases/LP7-activity-research.md) |
+| Design | [ADR-S077](../adr/ADR-S077-loss-prevention.md), [ADR-S102](../adr/ADR-S102-ai-operations-hybrid-intelligence.md) (AI Operations extension), [LP0 brief](../phases/LP0-exception-intelligence.md), [LP1 brief](../phases/LP1-camera-platform.md), [LP2 brief](../phases/LP2-cashier-vision.md), [LP3 brief](../phases/LP3-bar-intelligence.md), [LP4 brief](../phases/LP4-restaurant-cafe.md), [LP5 brief](../phases/LP5-retail-checkout.md), [LP6a brief](../phases/LP6a-camera-free-metrics.md), [LP6b brief](../phases/LP6b-camera-metrics.md), [LP7 brief](../phases/LP7-activity-research.md) |
 | Routes | 83, under `/loss-prevention`: 27 from LP0, 38 from LP1, 5 from LP3, 7 from LP6a, 3 from LP6b, 3 from LP7 |
 | Feature flag | `ENABLE_LOSS_PREVENTION` → `app.modules.lossprevention`; `VITE_ENABLE_LOSS_PREVENTION` shows its tabs on the **AI Operations Intelligence** page (`/ai-operations`, shared with alerts; `/loss-prevention` redirects there) |
 | Module name | `loss-prevention` (`@RequiresModule`); licence features `lossPrevention`, for cameras `lpVision`, for operations metrics `lpInsights` |
@@ -54,6 +54,22 @@ the organization's zone) or an ISO-8601 instant.
 
 A user with a restricted data scope (ADR-S017) sees only events of their branches. An event without a branch is
 outside a restricted scope.
+
+### Dashboard freshness (AI-0, ADR-S102)
+
+`GET /loss-prevention/dashboard` also returns `freshness`, so the overview never presents a replay or a silent source
+as live monitoring:
+
+| Field | Meaning |
+|---|---|
+| `state` | `live` (a non-replay source reported in the last 24 h), `stale` (none did), `replay_only` (every source in the last 90 days is a replay), `no_data` |
+| `message` | The plain sentence the overview shows when `state` is not `live` |
+| `sources[]` | Per ledger `source` with events in the last 90 days (branch scope applies): `kind` (`pos` = `erp-pos`, `edge` = `edge-agent`, else `external`), `status` (`live` last event ≤ 1 h, `recent` ≤ 24 h, `stale`, or `replay`), `replay`, `lastOccurredAt`, `lastIngestedAt`, `events`, `ingested24h`, `backfilled` (stored more than 6 h after they happened) |
+| `agents` | Active edge agents, how many are online, the last heartbeat |
+| `lastRunAt` | The last reconciliation run |
+
+A source is a replay when it is listed in `app.lossprevention.replay-sources` (`LP_REPLAY_SOURCES`, default
+`demo-pilot,krd-edge`) or when at least 80 % of at least 20 of its events were back-filled.
 
 ## Ingest
 
@@ -577,6 +593,13 @@ opened it, `sessionId` its shift, `payload.reason`, `payload.tillId` (the `CashR
 is not skipped; `pos.cash_drawer.opened` sweeps it at once. C11 counts the `no_sale` ones per cashier, and V-C1 takes
 any of them as the explanation of a drawer seen open at that till.
 
+AI-0 (ADR-S102): new POS type `sale.line_removed` (level `item`): a cart line removed or reduced before it was sent to
+the kitchen; `payload.action` (`removed`, `reduced`, `cleared`; enforced at ingest), `stage` (`before_send`),
+`billPrinted`, `cartRef`, `productId`, `menuItemId`, `description`, `previousQuantity`, `newQuantity`, `unitPrice`,
+`amount`, `tillId`. The projection reads `PosCartLineRemoval` (source `cart_removals`, 12 sources in all) by when the
+row was written; `pos.cart.line_removed` sweeps it at once. No rule reads it yet: a removal alone is often legitimate
+and opens no case. AI-1 rules judge it in context (for example a removal after the bill was printed).
+
 ## Bar intelligence (LP3)
 
 Brief: [LP3](../phases/LP3-bar-intelligence.md). Nothing here is measured on a real bar; meter readings and camera
@@ -635,7 +658,10 @@ measurement device, settles with `visionSettleMinutes`, and records the branch's
 - The product of a reading is `payload.productId`, else the device's. Sold volume is Σ `lines[].ingredients[].quantity`
   of the product on the day's sales. B04 does not run on a day with a sale line without `ingredients`.
 - V-B1 and V-B2 read `vision.handling` with `action` `tilted` on a `bar_counter` zone. A drink sale has a line that drew
-  an ingredient; a sale without the recipe data counts as one.
+  one of the bar's products (the products of the branch's pour meters and of the day's `pour.measured` readings); when
+  the bar has no such product known, any line that drew an ingredient counts. A sale without the recipe data counts as
+  one. The finding's detail says `barProductsKnown`. (AI-0, ADR-S102: before, a coffee explained a pour, so in a cafe
+  V-B1 could only fire when nothing at all sold.)
 - V-B2 needs the zone linked to a `station` and a live meter with the same station (compared without case). It is
   skipped, never found, inside a `measurement.gap` of one of those meters or past the watermark of the agent that
   reads one; a meter posted by an outside system has no watermark.
@@ -669,7 +695,11 @@ Brief: [LP4](../phases/LP4-restaurant-cafe.md).
 - V-K1 compares with Σ `itemCount` of the tickets of the zone's station (all, when the zone has no station link)
   first `prepared` or `dispatched` in the period widened by `slackMinutes`. V-F1 compares with Σ line quantities of
   the sales at the zone's till (a zone linked to a `counter`, or not linked: all sales of the branch); its exposure
-  is the excess × the average price of the items sold in the period.
+  is the excess × the average price of the items sold in the period. V-F1 does not run on a `cafe_counter` linked to a
+  `station`: that zone is judged against what its station prepared (V-F2). (AI-0, ADR-S102: against all the branch's
+  sales it fired on normal dine-in trade, where guests get their coffee before they pay.)
+- `service_vision` reads `kitchen.ticket_created`, `sale.completed` and `order.cancelled` from the day before as well,
+  so an order opened and closed the day before does not keep its table open all day (V-K3; AI-0).
 - A period is skipped, never found, when a ticket in it has no `itemCount`, when the zone has a `vision.gap` in it,
   or when it ends after the camera's watermark; the run is then marked `observationGap`.
 - LP4b, the rest of the design's restaurant and cafe rules (the engine now also reads `order.cancelled` and `dining`
@@ -884,6 +914,260 @@ default to the last 30 days. `pageSize` defaults to 50, at most 200.
 trigger refuses any update. Deleting is left to retention: the ledger's (`retentionMonths`, V577) and evidence's. Evidence
 retention (LP1) deletes the stored clip, marks its row `deleted` and records the deletion in the access trail.
 `seq` is the ledger order, which is arrival order and not event-time order.
+
+## POS depth, cashier rules in context and investigation priority (AI-1, ADR-S102)
+
+**Projection.** Sales now carry `orderType`, `serviceCharge` (Σ `service_charge` lines, ADR-S099), `payments`
+(`[{ method, amount }]` from the invoice's payment allocations) and per line `lineKind`. Refunds carry `methods` (from
+`PosRefund.payments`). New types, all level `order` unless said, read from new sources (15 in all):
+
+| Type | Source | From | Payload |
+|---|---|---|---|
+| `discount.applied` | `sales` | a sale with a discount | `discountTotal`, `reason`, `source`, `appliedById`, `approvedById`, `lines[]` (`originalAmount`, `discountAmount`, `finalAmount`, `discountPercent`, `reason`, `source`, `appliedById`, `approvedById`) |
+| `bill.printed`, `receipt.printed`, `receipt.reprinted` | `prints` | `DocumentPrintLog` of POS invoices (BILL, RECEIPT; REPRINT) | `document`, `copies`, `reason`, `total`, `paid` |
+| `bill.split` | `pos_audit` | audit `SplitBill` create, merge, delete, cancel | `action`, `tableId`, `bills`, `detail` |
+| `order.transferred` | `pos_audit` | audit `Order` / `PosTable` transfer | `kind`, `fromTableId`, `toTableId`, `detail` |
+| `staff.session` (existing type) | `pos_audit` | audit `User` login with `posLogin` (PIN sign-in), level `session` | `kind` login, `via` pin |
+| `tip.recorded`, `tip.paid_out` | `tips` | `PosTip` (ADR-S100), level `session` | `amount`, `method`, `staffUserId`, `reason` |
+
+Payment-method change and comps are **excluded**: the POS has no such features, so no events are invented for them.
+Discount changes on a saved order are not recorded by the POS as separate facts; `discount.applied` reflects what the
+sale finally carried.
+
+**Engine `cashier_context`** (version 1, no camera; V811 adds it to `LpWindow`). An action a manager approved
+(`approvedById`) is never a finding. Rules:
+
+| Code | Finding | Defaults |
+|---|---|---|
+| C12 | Refund by the cashier who took the payment, same shift, within the window | `windowMinutes` 60 |
+| C13 | Cart line removed with `billPrinted`, or order line voided after a `bill.printed` of that order | — |
+| C14 | `receipt.reprinted`, then a refund or void of the same sale or order within the window | `windowMinutes` 30 |
+| C15 | Refund paid back in cash for a sale paid without any cash | — |
+| C16 | Voids and removals in a shift's last minutes before it closed | `windowMinutes` 30, `minCount` 4 |
+| C17 | A shift's tip pay-outs above its tips taken (final day) | `tolerance` 0 |
+| C18 | Discount line at or above the limit with no approver | `maxPercent` 20 |
+| C19 | Dine-in sale without a service charge (**off by default**: ADR-S099 makes the charge optional) | `minTotal` 0 |
+
+**Investigation priority** (`LpRiskAssessment`, V811, append-only, RLS). `POST /loss-prevention/risk/compute`
+(`lp:investigate`, 201; body `{ from?, to?, branchId?, minOpportunities? }`, default the last 30 days, minimum 30
+sales) and a nightly job (`app.lossprevention.risk-cron`, 03:30) assess every person with sales in the period. Per
+metric (voids, removals ×0.5, refunds, no-sale openings, discounted sales, reprints ×0.5), unapproved only, the rate
+per sale handled is compared with peers of the same branch and role (the whole branch when fewer than 3 such peers)
+by a robust z-score (1.4826 × MAD; 0 at or below the median; capped at 6). Score = 100 × Σ weight × z ÷ 6, at most 100;
+level high ≥ 50, medium ≥ 25, else low. Fewer sales than the minimum: `insufficient_data`, no score. Every
+contribution lists up to 50 ledger event ids. `GET /loss-prevention/risk?from&to&branchId` (`lp:investigate`; 403
+otherwise) returns the latest assessment per person for exactly that period, never the caller's own, with the note
+that it is an investigation priority and not proof of wrongdoing. Web: tab "Investigation priority".
+
+**Rule performance.** `GET /loss-prevention/rules/performance?from&to&branchId` (`lp:view`): per rule, cases by
+outcome, open, unreviewed (open, review not started), adjudicated = confirmed + false alarm, precision = confirmed ÷
+adjudicated (null without any). A rule with at least 10 adjudicated cases and precision below 30 % is marked `noisy`
+with advice; thresholds are never changed automatically. Web: "Rule performance" under Rules & settings.
+
+## Case workflow, notifications and live updates (AI-2, ADR-S102)
+
+**Permissions.** `lp:assign` assigns and reassigns (`POST /cases/{id}/assign`, was `lp:investigate`); `lp:close`
+closes (`POST /cases/{id}/close`, was `lp:investigate`) and records loss. Reopen stays `lp:configure`. V812 grants
+both to every role that held `lp:investigate`, so existing roles keep working. An assignee must be an active user
+holding `lp:investigate` whose data scope reaches the case's branch (no `UserDataScope` rows = every branch); errors
+"The assignee must hold the lp:investigate permission", "The case's branch is outside the assignee's data scope".
+
+**Acknowledgement and SLA** (V812). A new case gets `dueAt` = opened + the hours of its severity: settings
+`slaCriticalHours` 4, `slaWarningHours` 24, `slaInfoHours` 72 (0 = no due time; per organization or branch). Cases
+opened before V812 have none. `POST /cases/{id}/acknowledge` (`lp:investigate`, 201) stamps `acknowledgedAt/By`; a
+second time: 400 "The case is already acknowledged"; a closed case: 400 as for every action on it. Every 5 minutes
+(`app.lossprevention.sla-cron`, ShedLock `loss-prevention-sla`) open cases past `dueAt` and not acknowledged get
+`slaBreachedAt`, a `sla_breached` timeline entry and `lp.case.sla_breached`, once each. The blueprint's
+"pending review" is `state = open AND acknowledgedAt IS NULL`; "dismissed" is closed with `false_alarm`.
+
+**Loss.** Close accepts `confirmedLoss` and `recoveredAmount` (≥ 0); `POST /cases/{id}/loss` (`lp:close`, also on a
+closed case) changes them later. Recovered may not exceed confirmed: 400 "recoveredAmount cannot exceed
+confirmedLoss". `currency` is the organization's. Each change is a `loss_recorded` timeline entry and an audit row.
+
+**List filters.** `GET /cases` adds `acknowledged=true|false`, `overdue=true` and `q` (case number, title, rule code).
+
+**Notifications** (after commit, from the outbox). Never to the case's subject; the text names the rule title only.
+
+| Event | Who | Channels |
+|---|---|---|
+| `lp.case.opened`, critical only | `lp:investigate` holders with the branch in scope | in-app, push |
+| `lp.case.assigned` | the assignee | in-app, push, e-mail |
+| `lp.case.escalated` | `lp:assign` holders with the branch in scope | in-app, push, e-mail |
+| `lp.case.sla_breached` | the assignee, else `lp:assign` holders in scope | in-app, push; + SMS when critical |
+
+At most 50 recipients; the timeline records `notified` (event, recipient ids, channels). Users' notification
+preferences (category `loss_prevention`) apply. New events: `lp.case.assigned`, `.acknowledged`, `.escalated`,
+`.closed`, `.sla_breached`.
+
+**Live updates.** `POST /loss-prevention/stream-ticket` (`lp:view`, 201) then `GET /loss-prevention/stream?ticket=`
+(ADR-S097). The stream carries `{"type":"changed"}` only — on connect, after every case event and agent health change —
+and the client refetches through its permission-checked routes. Signals reach the clients of the replica whose outbox
+worker handled the event; the web keeps its 30 s poll as fallback.
+
+**Web.** Case list: SLA badge, "Not acknowledged / Overdue / Assigned to me" filter, search, `?tab=cases&case=<id>`
+deep link (notifications use it). Case dialog: Acknowledge, Assign to me / Unassign (`lp:assign`), loss fields on close
+and Record loss after (`lp:close`). **Android:** dashboard tile "Loss cases" (`lp:investigate`, not standalone):
+unacknowledged open cases, critical and overdue first, Acknowledge and Assign to me with the account session. Stills
+are not shown on the phone yet.
+
+## Vision production readiness (AI-3, ADR-S102)
+
+**Model registry** (`LpVisionModel`, V813, RLS). The installation catalog (`LP_VISION_MODELS`, signed) says which
+models exist; the registry says whether this organization may run one. Routes, all `lp:configure`:
+`GET /loss-prevention/vision/models` (catalog models with `state` `unregistered|draft|approved|retired`);
+`POST /vision/models/{version}/evaluation` `{ report: { precision, recall, samples, f1?, perClass?, dataset?, tool? },
+notes? }` (registers a draft; errors "Unknown model version '<v>'", "report.precision and report.recall must be
+numbers from 0 to 1", "report.samples must be the number of labelled samples evaluated", "Only a draft model takes an
+evaluation"); `POST /{version}/approve` (needs an evaluation, precision ≥ 0.90, and another person than the one who
+recorded it: "A model is approved only with an evaluated precision of 0.90 or more", "The person who recorded the
+evaluation cannot approve it"); `POST /{version}/retire` `{ reason? }`. Setting an agent to a registered draft or
+retired model is refused ("Model '<v>' is not approved yet" / "is retired") and such a model is withheld from the
+agent's configuration; an **unregistered** catalog model keeps working as before (compatibility). No model is
+trained here: evaluation reports come from `lp-edge-eval` on labelled pilot footage.
+
+**Model version on events.** The edge adds `payload.model { version, detector }` to every vision event (and gap)
+while a detector model is loaded.
+
+**Evidence: LPE2 and HTTP Range.** New clips and stills are stored as `aes-256-gcm/LPE2`: 256 KiB chunks, each with
+its own random 96-bit IV and tag; each chunk's associated data is the evidence id, the full header (chunk size, count,
+plain length, SHA-256 of the clip), its index and a last-chunk flag, so moved, reordered, dropped or altered chunks
+and header edits fail; a full read also checks the SHA-256. `LPE1` clips remain readable (whole or by range).
+`GET /evidence/{id}/content` answers `Accept-Ranges: bytes`; one `Range: bytes=a-b | a- | -n` gets 206 with
+`Content-Range` and only the covered chunks decrypted (each chunk authenticated; the whole-clip hash is checked on full
+reads and downloads); a range outside the clip: 416 "The requested range lies outside the clip". Several ranges or a
+download send the whole clip. The access trail records the range starting at 0, not every range a player asks for.
+Storage still returns the stored object whole; streaming reads from storage are a later step.
+
+**Edge camera ingestion** (`edge/README.md`, "AI-3 camera ingestion"). Subnet allow-list (`LP_EDGE_CAMERA_SUBNETS`,
+private ranges only, default RFC 1918) on discovery, NVR adapters and stream URLs set through the CLI; ONVIF
+WS-Discovery (`lp-edge discover`, XXE-safe parsing); NVR playback adapters for Hikvision ISAPI, Dahua and a generic
+RTSP template, configured locally by alias only (`lp-edge nvr add|list|check|rotate-password|remove`, passwords
+AES-GCM-encrypted at rest, key 0600); an authenticated local alert page (off by default, `LP_EDGE_ALERTS_PORT`, bound
+to localhost or an allowed address, token from enrolment). **Tested only against simulated devices**: real NVR and
+camera validation waits for the pilot site (deferred by the owner, 2026-12-01). Stream addresses already in
+`streams.yaml` are not re-checked at connect time.
+
+## Correlation engine, shadow mode (AI-4, ADR-S102)
+
+**Envelope.** Events take optional `correlationId` and `causationId` (≤ the id length limit), stored on `LpEvent`
+(V814). Neither is required; nothing on the wire changes for existing senders.
+
+**Correlations** (`LpCorrelation` + `LpCorrelationItem`, V814, RLS). For a branch and day, the cashier-vision input
+(exactly what V-C1–V-C3 read) is correlated with policy version 1:
+
+| Type | Observation | Outcome |
+|---|---|---|
+| `drawer_open` | drawer seen open (V-C1 window and confidence) | `matched` by sale / refund / cash movement / session change; `partially_matched` (0.5) by a recorded drawer opening only (e.g. no-sale); else `unmatched` |
+| `service` | customer dwell at a checkout at an open till (V-C3 thresholds) | `matched` by a sale or refund in the window, else `unmatched` |
+| `reversal_presence` | refund / void / cancel at a till whose checkout camera saw the whole window (V-C2) | `matched` with a customer present, else `unmatched` |
+
+A rule's configured parameters are used when present, else its defaults. Items link the observation, the records
+and explanations. A rerun marks the day's previous correlations `superseded`. Statuses `pending`, `requires_review`,
+`expired` are reserved. **Shadow mode:** no engine reads correlations; switching engines over needs the replay
+regression (fingerprints unchanged) and the owner's approval.
+
+Routes: `POST /loss-prevention/correlation/run` `{ branchId, businessDate }` (`lp:configure`, 201); `GET
+/correlation?from&to&branchId&status&type` (`lp:investigate`, ≤ 500 current rows with items); `GET
+/correlation/compare` (`lp:view`): unmatched correlations against active V-C1/V-C2/V-C3 findings by key event —
+`agree`, `onlyCorrelation`, `onlyEngine`; `GET /correlation/compliance` (`lp:view`). Nightly job 04:00
+(`app.lossprevention.correlation-cron`) for days with cashier-vision windows in the last 2 days.
+
+**POS-to-Service compliance** = matched ÷ eligible `service` correlations, always returned with **observation
+coverage** = sales at tills with a checkout camera whose moment the camera fully saw (watermark past it, no gap) ÷ all
+such sales. Below 0.80 coverage (or nothing eligible) the status is `insufficient_coverage` and the figure is null.
+Web: card on Insights (vision licence). A visual observation alone never opens a theft case.
+
+**Replay regression** (`LpReplayRun`, V816, RLS, append-only). `POST /loss-prevention/correlation/replay`
+`{ from?, to?, branchId? }` (`lp:configure`, 201; dates default to the last 30 days, at most 92 days, else 400 "A
+replay covers at most 92 days"). For every branch and day with a cashier-vision window in the caller's scope it
+compares, by `rule|keyEventId`, the engine's V-C1/V-C2/V-C3 findings, the findings the correlations imply when
+recomputed now (an `unmatched` correlation of a rule that is switched on), and those the stored correlations imply. A
+day is `identical` when all three agree, `not_correlated` when it has observations but nothing stored, else `differs`
+(with `onlyEngine`, `onlyCorrelation`, `storedDrift`). Verdict: `fail` when any day is not identical, `no_data` when
+nothing was observed, else `pass`. `GET /correlation/replay` (`lp:view`, the latest 20 runs, summary) and `GET
+/correlation/replay/{id}` (`lp:view`, with the per-day result; 404 outside the organization). A pass is evidence for
+the switch-over; it changes nothing: engines still do not read correlations until the owner approves the switch-over
+(a separate change). Web: "Replay regression" card on Insights beside the compliance card.
+
+## Operations (AI-5, ADR-S102)
+
+Read-only figures computed on request from `LpEvent` and `LpCase` (no new table, no migration). Licence
+`LP_INSIGHTS`, permission `lp:view`, branch scope applied; figures per station, zone, hour or branch, never per
+person. Routes under `/loss-prevention/operations` (`from`, `to`, `branchId`, last 30 days by default):
+
+| Route | What |
+|---|---|
+| `GET /service-times` | Kitchen tickets per station and local hour (plus a whole-period row with `hour: null`): count, P50/P90 seconds from `kitchen.ticket_created` to the first `prepared` and `dispatched` stage. Negative times (sender clock) left out. |
+| `GET /abandonment` | Per `queue` zone linked to a till. A wait (person `vision.dwell`) is **served** when a `sale.completed` at that till falls between the start of the wait and 5 minutes after it ends; **each sale serves one wait** (earliest-ending wait first), and a sale sent twice under one `transactionId` counts once. A wait sent twice (same zone and same start/end, or the same `trackId`) counts once (`duplicates`; a track keeps its longest extent). A wait that is not `observed`, or overlaps a `vision.gap` of the zone, is **incomplete**: counted, left out of the rate, and shown as `coverage` = waits ÷ (waits + incomplete). Ordered by observed times, so arrival order does not matter; the ledger itself refuses a dwell without an end or ending before it starts. Fields: `waits`, `served`, `abandoned`, `incomplete`, `duplicates`, `abandonmentRate`, `coverage`. A trend, not a count of lost customers. Tested on ledger rows by `LpAbandonmentIT` (owner review 2026-12-01) and `LpOperationsMatchingTest`. |
+| `GET /staffing` | Per local hour: people in (entrance line crossings), staff-hours on the POS (distinct people recording sales), people per staff, and an advisory suggestion when an hour is above 1.5× or below 0.5× the median ratio. Withheld (`insufficient_data`) before 7 days of sales. Never applied to a rota. |
+| `GET /branches` | Per branch: sales, total, average ticket, voids / refunds / no-sales per 100 sales, open cases, SLA breaches and confirmed loss in the period. |
+| `GET /briefing?date&branchId` | The manager's daily briefing (default yesterday): rule-built sentences — sales against the same weekday of the 4 weeks before, voids at ≥ 5 per 100 sales, cases waiting / past due / critical, kitchen P90, offline edge agents — each with a link into AI Operations. No model writes it and it names no one. |
+
+Table turns stay on `GET /insights/tables` and `/insights/occupancy` (LP6b). Web: tab "Operations".
+
+## Read-only AI assistant (AI-6, ADR-S102)
+
+**Off by default, per organization.** `LpAssistantSetting` (V815, RLS): `enabled`, `provider` (`anthropic` |
+`openai_compatible`), `baseUrl` (https only, OpenAI-compatible only), `model` (default `claude-opus-5-5` for
+Anthropic; required for OpenAI-compatible), and the API key encrypted with the kernel `EncryptionService` (never
+returned; `keyConfigured` only). Switching on needs a stored key. Every settings change is audited (without the key).
+
+**Key handling (owner review 2026-12-01).** The key is encrypted together with the organization id and refused by
+any other organization ("The stored API key does not belong to this organization; store the key again"), so a
+ciphertext copied between rows is useless. Rotation = `PUT` a new `apiKey`: the ciphertext is replaced, the old key
+is never sent again, the audit row records `keyChanged: true`. `apiKey: ""` removes the key and switches the assistant
+off. A ciphertext that no longer decrypts (tampered, or `JWT_ACCESS_SECRET`/`ENCRYPTION_KEY` changed, from which the
+kernel derives its key) is refused with "The stored API key can no longer be read …; store the key again". The key
+travels only in the provider's auth header: never in a prompt, the log, the audit trail, an answer or an error reason
+(provider error bodies are not kept). Tested in `LpAssistantIT.keys` and `.assistant`.
+
+**What it does.** Drafts a **case narrative** (`POST /loss-prevention/assistant/cases/{id}/narrative`,
+`lp:investigate`; the case is read through `LpCaseService.get`, so scope and the hide-own-case rule apply) and a
+**daily summary** (`POST /assistant/summary {date?, branchId?}`, `lp:view`; from the AI-5 briefing and branch
+comparison). The server gathers the read-only context itself: the model gets **no tools and no SQL**. People are
+pseudonymised (`staff-n`, consistent within a call, including inside payloads) before anything leaves the server.
+
+**Output checks** — a draft is shown only when it is non-empty, every `[ref:<id>]` citation names a record of the
+context (a narrative must cite at least one), it uses no word of guilt or crime (stole, theft, fraud, guilty, …),
+and **every claim is supported by the records it cites** (`LpClaimCheck`, owner review 2026-12-01): the draft is cut
+into statements, and each figure (after dropping grouping commas and trailing zeros; a percentage may match a share),
+date, time, `staff-n` alias and rule code a statement names must appear in the records that statement cites; a
+statement naming any of these without a citation fails. Digits inside ids are not figures. Words are not judged (tone
+is the guilt check's job), and a figure the model derived (a duration, a total) fails unless the records hold it.
+Otherwise `status: rejected` with the reason (e.g. "states '7' that the records it cites do not show"), and the text
+is withheld. A provider refusal is `refused` and **final**: not retried, and no other model is asked.
+
+**Failures and limits.** Only transient failures are tried again — a timeout or dropped connection, HTTP 408, 429,
+500, 502, 503, 504, 529 — at most 3 attempts in all, waiting 1 s then 4 s. A refusal, a bad key or any other 4xx is
+final. A failure answers `status: error` ("The AI provider did not answer; nothing was changed.") and is logged with
+"(attempt n of 3)". At most `app.lossprevention.assistant.daily-limit` (default 100) drafts per organization per UTC
+day, every logged call counting; beyond it, HTTP 429. The records are sent inside `<records>` with the instruction
+that text in them is data, never an instruction.
+Nothing is written to the case: the assistant cannot note, assign, approve or close anything.
+
+**Audit.** Every call, shown or not, is appended to `LpAssistantLog` (V815, RLS, append-only): user, kind, subject,
+provider, model, full prompt (pseudonymised), response, citations, status, reason, token counts. `GET
+/assistant/log?limit` (`lp:configure`) lists it without prompts. Settings: `GET|PUT /assistant/settings`
+(`lp:configure`).
+
+**Providers.** `AiProvider` with two adapters over JDK `HttpClient` (`AiHttp`, 10 s connect / 120 s answer, no
+redirects): Claude Messages API (`anthropic-version: 2026-10-21`, effort `medium`, no fallback model) and
+OpenAI-compatible `/chat/completions`. Web: settings under Rules & settings, "Draft a
+narrative (AI)" on a case, "Draft the day's summary (AI)" on Operations.
+
+**Deviations from the AI-6 plan (owner to approve).** (1) Raw HTTPS instead of the official Anthropic Java SDK:
+AGENTS.md §3 admits no new library without an ADR; switching to the SDK is a one-class change once approved.
+(2) The key is encrypted with the kernel `EncryptionService`, not `CommSecretService`: the communication providers
+package is not an exposed module interface. Both accepted provisionally by the owner on 2026-12-01, subject to the
+tenant-isolation, key-management, rotation and handling checks above. (3) The limit is per organization, not per
+user. (4) The provider and the external-LLM decision remain the owner's; no provider is selected and the assistant
+is off for every organization (owner, 2026-12-01).
+
+## Known limits (by design)
+
+- A zone or meter judges only time after its `createdAt` (and before `retiredAt`), so it never reports on a period it
+  did not watch. A replayed pilot must therefore backdate them (the demo's `backdate` step). Reviewed in AI-0
+  (ADR-S102) and kept: changing it would let a newly drawn zone judge the past.
 
 ## Deviations
 

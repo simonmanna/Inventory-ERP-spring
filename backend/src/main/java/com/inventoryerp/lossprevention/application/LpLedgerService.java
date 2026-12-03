@@ -39,8 +39,9 @@ public class LpLedgerService {
     private static final String INSERT = "INSERT INTO \"LpEvent\" (id, \"organizationId\", \"branchId\", \"eventId\","
             + " source, \"sourceEventId\", type, \"schemaVersion\", \"deviceId\", \"actorId\", \"transactionId\","
             + " \"orderId\", \"ticketId\", \"lineId\", \"sessionId\", \"businessDate\", \"occurredAt\","
-            + " \"evidenceLevel\", \"evidenceSource\", \"observationStatus\", confidence, payload)"
-            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)"
+            + " \"evidenceLevel\", \"evidenceSource\", \"observationStatus\", confidence, payload,"
+            + " \"correlationId\", \"causationId\")"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)"
             + " ON CONFLICT DO NOTHING RETURNING seq";
 
     private final JdbcClient jdbc;
@@ -219,7 +220,8 @@ public class LpLedgerService {
                         e.source(), e.sourceEventId(), e.type(), e.schemaVersion(), e.deviceId(), e.actorId(),
                         e.transactionId(), e.orderId(), e.ticketId(), e.lineId(), e.sessionId(),
                         java.sql.Date.valueOf(businessDate), SqlRows.ts(occurredAt), e.evidenceLevel(),
-                        e.evidenceSource(), e.observationStatus(), e.confidence(), e.payload().toString()))
+                        e.evidenceSource(), e.observationStatus(), e.confidence(), e.payload().toString(),
+                        e.correlationId(), e.causationId()))
                 .query(Long.class).optional();
     }
 

@@ -79,10 +79,52 @@ public class LossPreventionEvidenceController {
     @GetMapping("/evidence/{id}/content")
     @RequirePermissions(Permissions.LOSS_PREVENTION__EVIDENCE)
     public ResponseEntity<byte[]> content(@PathVariable String id,
-            @RequestParam(required = false) Boolean download) {
+            @RequestParam(required = false) Boolean download,
+            @org.springframework.web.bind.annotation.RequestHeader(value = HttpHeaders.RANGE, required = false)
+            String range) {
         boolean attachment = Boolean.TRUE.equals(download);
+        long[] r = attachment ? null : parseRange(range);
+        if (r != null) {
+            LpEvidenceService.RangeContent c = evidence.contentRange(id, r[0], r[1] < 0 ? null : r[1]);
+            return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
+                    .contentType(MediaType.parseMediaType(c.contentType()))
+                    .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                    .header(HttpHeaders.CONTENT_RANGE, "bytes " + c.from() + "-" + c.to() + "/" + c.total())
+                    .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(c.filename()).build()
+                            .toString())
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .body(c.bytes());
+        }
         LpEvidenceService.Content c = evidence.content(id, attachment);
         return file(c, attachment);
+    }
+
+    /**
+     * AI-3: one {@code bytes=a-b}, {@code bytes=a-} or {@code bytes=-n} range as {from, to} (to -1 = to the end; from
+     * negative = suffix length). Null for no header, several ranges or anything else: the whole clip is sent.
+     */
+    static long[] parseRange(String header) {
+        if (header == null || !header.startsWith("bytes=") || header.contains(",")) {
+            return null;
+        }
+        String spec = header.substring(6).trim();
+        int dash = spec.indexOf('-');
+        if (dash < 0) {
+            return null;
+        }
+        try {
+            String a = spec.substring(0, dash).trim();
+            String b = spec.substring(dash + 1).trim();
+            if (a.isEmpty()) {
+                long n = Long.parseLong(b);
+                return n <= 0 ? null : new long[] {-n, -1};
+            }
+            long from = Long.parseLong(a);
+            long to = b.isEmpty() ? -1 : Long.parseLong(b);
+            return from < 0 || (to >= 0 && to < from) ? null : new long[] {from, to};
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     @GetMapping("/evidence/{id}/export")
@@ -137,6 +179,7 @@ public class LossPreventionEvidenceController {
         ContentDisposition disposition = (attachment ? ContentDisposition.attachment() : ContentDisposition.inline())
                 .filename(c.filename()).build();
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(c.contentType()))
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .header("X-Content-Type-Options", "nosniff").cacheControl(CacheControl.noStore()).body(c.bytes());
     }

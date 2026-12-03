@@ -101,6 +101,7 @@ public final class DomainEvents {
     public static final String POS_HOLD_DELETED = "pos.hold.deleted";
     public static final String POS_OVERRIDE_APPROVED = "pos.override.approved";
     public static final String POS_CASH_DRAWER_OPENED = "pos.cash_drawer.opened";
+    public static final String POS_CART_LINE_REMOVED = "pos.cart.line_removed";
     public static final String POS_VOID_COMPLETED = "pos.void.completed";
     public static final String POS_REPORT_GENERATED = "pos.report.generated";
     public static final String POS_PIN_LOGIN = "pos.pin.login";
@@ -189,6 +190,11 @@ public final class DomainEvents {
     public static final String FLEET_FINE_DEDUCTION_CANCELLED = "fleet.fine.deduction_cancelled";
     public static final String FLEET_TELEMATICS_ALERT_RAISED = "fleet.telematics.alert_raised";
     public static final String LP_CASE_OPENED = "lp.case.opened";
+    public static final String LP_CASE_ASSIGNED = "lp.case.assigned";
+    public static final String LP_CASE_ACKNOWLEDGED = "lp.case.acknowledged";
+    public static final String LP_CASE_ESCALATED = "lp.case.escalated";
+    public static final String LP_CASE_CLOSED = "lp.case.closed";
+    public static final String LP_CASE_SLA_BREACHED = "lp.case.sla_breached";
     public static final String LP_AGENT_HEALTH_CHANGED = "lp.agent.health_changed";
     public static final String FLEET_TRIP_DISPATCHED = "fleet.trip.dispatched";
     public static final String FLEET_TRIP_DELIVERED = "fleet.trip.delivered";

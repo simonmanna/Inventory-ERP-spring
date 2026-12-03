@@ -20,6 +20,12 @@ import {
 } from '@/pages/loss-prevention/LossPreventionTabs';
 import { MetersTab } from '@/pages/loss-prevention/MetersTab';
 import { ResearchTab } from '@/pages/loss-prevention/ResearchTab';
+import { RiskTab, RulePerformancePanel } from '@/pages/loss-prevention/RiskTab';
+import { useLpLiveUpdates } from '@/features/loss-prevention/api';
+import { ComplianceCard } from '@/pages/loss-prevention/ComplianceCard';
+import { ReplayCard } from '@/pages/loss-prevention/ReplayCard';
+import { OperationsTab } from '@/pages/loss-prevention/OperationsTab';
+import { AssistantSettingsPanel } from '@/pages/loss-prevention/AssistantPanel';
 import { AI_OPS_ALERTS_ENABLED, AI_OPS_LP_ENABLED } from './access';
 
 /**
@@ -35,6 +41,9 @@ export function AiOperationsPage() {
   const canConfigure = lp && can(PERMISSIONS.lossPrevention.configure);
   const canInvestigate = lp && can(PERMISSIONS.lossPrevention.investigate);
   const canEvidence = lp && can(PERMISSIONS.lossPrevention.evidence);
+  const canAssign = lp && can(PERMISSIONS.lossPrevention.assign);
+  const canClose = lp && can(PERMISSIONS.lossPrevention.close);
+  useLpLiveUpdates(lp);
   const licence = useLpLicence();
   const vision = lp && licence.vision;
   const insights = lp && licence.insights;
@@ -45,6 +54,8 @@ export function AiOperationsPage() {
     { value: 'cases', label: tx('Cases'), show: lp },
     { value: 'reports', label: tx('Reports'), show: alerts || lp },
     { value: 'insights', label: tx('Insights'), show: insights },
+    { value: 'operations', label: tx('Operations'), show: insights },
+    { value: 'priority', label: tx('Investigation priority'), show: canInvestigate },
     { value: 'runs', label: tx('Reconciliation runs'), show: lp },
     { value: 'rules', label: tx('Rules & settings'), show: alerts || lp },
     { value: 'cameras', label: tx('Cameras'), show: vision && canConfigure },
@@ -110,7 +121,8 @@ export function AiOperationsPage() {
           {alerts && <TabsContent value="alerts" className="mt-4 space-y-4"><AlertEventsTab /></TabsContent>}
           {lp && (
             <TabsContent value="cases" className="mt-4 space-y-4">
-              <CasesTab canInvestigate={canInvestigate} canConfigure={canConfigure} vision={vision} canEvidence={canEvidence} />
+              <CasesTab canInvestigate={canInvestigate} canConfigure={canConfigure} vision={vision} canEvidence={canEvidence}
+                canAssign={canAssign} canClose={canClose} />
             </TabsContent>
           )}
           <TabsContent value="reports" className="mt-4 space-y-6">
@@ -119,12 +131,18 @@ export function AiOperationsPage() {
           </TabsContent>
           {insights && (
             <TabsContent value="insights" className="mt-4 space-y-4">
+              {vision && <ComplianceCard />}
+              {vision && <ReplayCard canConfigure={canConfigure} />}
               <InsightsTab canConfigure={canConfigure} canInvestigate={canInvestigate} vision={vision} />
             </TabsContent>
           )}
+          {insights && <TabsContent value="operations" className="mt-4 space-y-4"><OperationsTab /></TabsContent>}
+          {canInvestigate && <TabsContent value="priority" className="mt-4 space-y-4"><RiskTab /></TabsContent>}
           {lp && <TabsContent value="runs" className="mt-4 space-y-4"><RunsTab canConfigure={canConfigure} vision={vision} /></TabsContent>}
           <TabsContent value="rules" className="mt-4 space-y-6">
             {lp && <Part show={alerts} icon={ShieldAlert} title={tx('Loss-prevention rules')}><RulesTab canConfigure={canConfigure} /></Part>}
+            {lp && <Part show icon={ShieldAlert} title={tx('Rule performance')}><RulePerformancePanel /></Part>}
+            {lp && canConfigure && <Part show icon={ShieldAlert} title={tx('AI assistant (read-only)')}><AssistantSettingsPanel /></Part>}
             {alerts && <Part show={lp} icon={BellRing} title={tx('Alert settings')}><AlertSettingsTab canManage={canManageAlerts} /></Part>}
           </TabsContent>
           {vision && canConfigure && (

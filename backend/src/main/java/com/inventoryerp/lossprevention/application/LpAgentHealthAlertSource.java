@@ -58,7 +58,7 @@ public class LpAgentHealthAlertSource implements AlertSource {
                     offline ? "No heartbeat: check the edge box's power and network. No camera observation is"
                             + " recorded while it is offline." : "Check the reasons on the agent screen: camera"
                                     + " streams, disk space, clock or the observation queue.",
-                    "/loss-prevention",
+                    "/ai-operations?tab=cameras",
                     Obj.of("agentId", a.get("id"), "health", a.get("health"), "reasons", reasons, "since",
                             a.get("healthSince") == null ? null : a.get("healthSince").toString(),
                             "lastHeartbeatAt", a.get("lastHeartbeatAt") == null ? null

@@ -1123,7 +1123,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   accounts (`PosTaxSplit`, shared with sales and refunds). Group shares are rounded to the money scale (was 6 dp).
 - **Tips** (ADR-S100): `POST /pos/tips/{id}/reverse` (Spring-only, `cash_session:cash_out`, Idempotency-Key required)
   reverses a tip on its open shift: a card / mobile tip mirrors its journal, a cash tip is paid back out of the drawer.
-  Only outstanding tips can be reversed. V800 adds `PosTip.kind = 'reversal'` and `reversalOfId`. A goods refund does
+  Only outstanding tips can be reversed. V820 adds `PosTip.kind = 'reversal'` and `reversalOfId`. A goods refund does
   not reverse the tip (the gratuity is not part of the bill).
 - **Cash system movements** (`CashSessionService.recordSystemMovement`) carry their `journalEntryId` (gift cards and
   tips read it; it was always null).
@@ -1144,7 +1144,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   the bank's GL account and stores, locks and dedupes the lines there, as `BankReconciliationService` and the
   reconciliation screen do; a GL bank / cash account id is accepted as is. The response adds `bankAccountId` (the GL
   account). A foreign-currency bank's file defaults to that bank's currency.
-- V801 moves lines already imported under a `BankAccount` id to its GL account (a line that would duplicate one already
+- V821 moves lines already imported under a `BankAccount` id to its GL account (a line that would duplicate one already
   there is left in place).
 
 ### C3 — sub-ledger tie-outs, alerting and the close gate (P1-5)
@@ -1173,7 +1173,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   /fiscal-periods/{id}/close` with "Cannot close '<period>': the ledger integrity check has open findings: …". The
   checklist has the matching blocking item `ledger_integrity`. The close may override it with a body
   `{"integrityOverrideReason": "…"}` (≤ 500 characters). That needs the new permission `fiscal_period:close_override`
-  (V802: Administrator and every role holding `fiscal_period:reopen`). The override is audited on the `FiscalPeriod`
+  (V822: Administrator and every role holding `fiscal_period:reopen`). The override is audited on the `FiscalPeriod`
   with the findings it overrode. A year close closes its periods with no profit and loss through the same gate, with
   no override. Close such a period on its own, with the override, before the year close.
 - New Spring-only routes, all under `report:accounting`:
@@ -1195,7 +1195,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
 - **Deferral releases** (`DeferralService`) post on the last moment of the slice's period-end day in the org's zone.
   Before, they posted at 00:00 UTC of that day. A slice whose day is in a closed period posts today instead (as the
   other automated postings do). Before, it failed every night with only a WARN log line.
-  - A slice that still fails keeps the reason in `DeferralRelease.lastError` / `lastFailedAt` (V803); a post clears
+  - A slice that still fails keeps the reason in `DeferralRelease.lastError` / `lastFailedAt` (V823); a post clears
     them.
   - The close checklist has an advisory item, `deferral_releases`: slices due by the period end that have not posted.
 - **Refused offline sales hold the close.** Some money ops recorded offline can be refused on sync:
@@ -1227,7 +1227,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
     `accounting.postingKeyReuse = refuse`;
   - the property `erp.accounting.new-org-strict-posting` (default `true`) controls this; the integration suite turns
     it off, because its tests were written against the earlier defaults;
-  - V804 sets both for an existing DEMO (live). A DEMO the seed creates later (a fresh install, CI) keeps the seed's
+  - V824 sets both for an existing DEMO (live). A DEMO the seed creates later (a fresh install, CI) keeps the seed's
     settings;
   - other existing organisations keep their settings.
 - **Tests:** `AcctC4IT`. It covers:
@@ -1248,7 +1248,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   | `fiscal_year:close` | `POST /fiscal-years/{id}/close` |
   | `bank_reconciliation:approve` | `POST /bank-reconciliation/statement`: signing off (locking) a reconciliation |
 
-  Matching stays `bank_account:update`. V805 grants the period permissions to every role holding
+  Matching stays `bank_account:update`. V825 grants the period permissions to every role holding
   `fiscal_period:update`, and `bank_reconciliation:approve` to every role holding `bank_account:update`, so nothing
   changes for an existing role until it is edited. The web Close / Lock / Close the year / Lock reconciliation buttons
   follow the new permissions. The SoD conflict report also flags `bank_account:update` + `bank_reconciliation:approve`.
@@ -1270,15 +1270,15 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - currency rate create (every source, including the rate feed), approve and reject;
   - FX rate policy saves;
   - stated rates let through beyond tolerance by a `currency:rate_override` (entity `FxRateOverride`).
-- **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V807
+- **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V827
   for existing ones; existing roles with those names are untouched).
-- **Evidence guards** (V806):
+- **Evidence guards** (V826):
   - `TaxSettlement` cannot be updated or deleted, except being reversed once (`reversedAt`, `reversedBy` and
     `reversalJournalEntryId` set while empty);
   - `DocumentReversal` is append-only; `FxRevaluation` is never deleted, and is re-stated by a revaluation run only
     while its period is open;
   - all of them keep the operator purge escape (`app.evidence_purge`).
-- **CurrencyRate RLS** (V806): the single V320 policy let a company update and delete the shared rates
+- **CurrencyRate RLS** (V826): the single V320 policy let a company update and delete the shared rates
   (`organizationId` NULL). Now `currency_rate_read` keeps the shared rows readable, and `currency_rate_write` limits
   insert, update and delete to the company's own rows, or a system context.
 - **Not built:** a database-level closed-period guard and same-org account checks on journal lines. The engine checks
@@ -1309,7 +1309,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   (B3) is built only if a budget fails on production-like hardware.
 
 ### C7 — rental deposits on the GL (P1 owner decision)
-- Rental deposit collect, refund, forfeit and settlement application post to the GL, on Rental Deposits Held (2177,
+- Rental deposit collect, refund, forfeit and settlement application post to the GL, on Rental Deposits Held (2178,
   `rental_deposit`) and Forfeited Deposit Income (4296, `deposit_forfeit_income`). The settlement charges are always
   invoiced, and the deposit pays that invoice. Deposits collected before C7 stay sub-ledger only. This is a deviation
   from Nest, recorded with its posting table in `docs/spec/rental.md` → Deviations.

@@ -34,7 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code FOR UPDATE} lock on the deposit row. Every public method joins the caller's transaction (checkout, settle).
  *
  * <p>Wave C (C7, deviation from Nest approved 2026-12-03): every movement also posts to the GL on the rental deposit
- * liability (mapping {@code rental_deposit}, 2177): collect Dr tender / Cr deposits; refund Dr deposits / Cr tender;
+ * liability (mapping {@code rental_deposit}, 2178): collect Dr tender / Cr deposits; refund Dr deposits / Cr tender;
  * forfeit Dr deposits / Cr forfeited-deposit income ({@code deposit_forfeit_income}, 4296); apply (settlement) a deposit
  * application on the settlement invoice, Dr deposits / Cr receivable. A deposit collected before C7 (a collection with
  * no journal entry) stays a sub-ledger-only deposit, as it was: its cash never reached the GL.
@@ -71,7 +71,7 @@ public class RentalDepositService {
 
     /** The rental deposit liability (created on first use, mapping {@code rental_deposit}). */
     public String liabilityAccount() {
-        return accounts.ensureByCode("2177", "Rental Deposits Held", "current_liability", "rental_deposit");
+        return accounts.ensureByCode("2178", "Rental Deposits Held", "current_liability", "rental_deposit");
     }
 
     /** Where a forfeited deposit is recognised (created on first use, mapping {@code deposit_forfeit_income}). */

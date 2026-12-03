@@ -33,6 +33,10 @@ public class LpSettingsService {
     public static final String EVIDENCE_CASE_DAYS = "evidenceCaseDays";
     public static final String EVIDENCE_CLOSED_CASE_DAYS = "evidenceClosedCaseDays";
     public static final String HEARTBEAT_RETENTION_DAYS = "heartbeatRetentionDays";
+    /** AI-2: hours from opening by which a case of that severity should be acknowledged; 0 = no due time. */
+    public static final String SLA_CRITICAL_HOURS = "slaCriticalHours";
+    public static final String SLA_WARNING_HOURS = "slaWarningHours";
+    public static final String SLA_INFO_HOURS = "slaInfoHours";
 
     /** Minutes after the last change before an engine runs; minutes after the day ends before it is final. */
     public static final Map<String, Integer> DEFAULTS = defaults();
@@ -51,6 +55,9 @@ public class LpSettingsService {
         d.put(EVIDENCE_CASE_DAYS, 365);
         d.put(EVIDENCE_CLOSED_CASE_DAYS, 90);
         d.put(HEARTBEAT_RETENTION_DAYS, 14);
+        d.put(SLA_CRITICAL_HOURS, 4);
+        d.put(SLA_WARNING_HOURS, 24);
+        d.put(SLA_INFO_HOURS, 72);
         return java.util.Collections.unmodifiableMap(d);
     }
 

@@ -285,6 +285,163 @@ public class LpCashierVisionEngine implements LpEngine {
         }
     }
 
+    // ---------------------------------------------------------------- AI-4 correlation (shadow)
+
+    /** Policy of {@link #correlate}; stored with each correlation. */
+    public static final String CORRELATION_POLICY = "1";
+
+    /** One correlation item: a ledger event and the part it plays. */
+    public record CorrelationItem(String eventId, String role, BigDecimal contribution) {}
+
+    /**
+     * AI-4: one observation (or POS reversal) and what it was matched with. {@code status}: matched,
+     * partially_matched, unmatched or pending (the camera has not yet reported the whole window).
+     */
+    public record Correlation(String type, String status, BigDecimal matchScore, String keyEventId, String tillId,
+            Instant occurredAt, String explanation, Map<String, Object> detail, List<CorrelationItem> items) {}
+
+    /** AI-4: correlations plus the observation coverage of the day's sales at tills with a checkout camera. */
+    public record CorrelationResult(List<Correlation> correlations, int salesAtCameraTills, int salesCovered) {}
+
+    /**
+     * AI-4 (ADR-S102), shadow mode: every observation the cashier rules look at, with what explains it — not only the
+     * ones that become findings. Same windows and thresholds as V-C1, V-C2 and V-C3 (their configured parameters
+     * when present, else their defaults), and every one recorded with its outcome, so a comparison with the engine's
+     * findings is like for like. A visual observation alone never states a cause.
+     */
+    public static CorrelationResult correlate(Input in) {
+        Day day = new Day(in);
+        List<Correlation> out = new ArrayList<>();
+        RuleConfig c1 = in.rules().get("V-C1");
+        int before1 = c1 == null ? 60 : seconds(c1, "windowBeforeSeconds", 60);
+        int after1 = c1 == null ? 120 : seconds(c1, "windowAfterSeconds", 120);
+        BigDecimal min1 = c1 == null ? new BigDecimal("0.6") : confidence(c1, "0.6");
+        for (LedgerEvent e : in.events()) {
+            if (!VISION_STATE_CHANGED.equals(e.type()) || !day.owns(e.occurredAt()) || !"open".equals(e.text("to"))
+                    || !observed(e, min1)) {
+                continue;
+            }
+            Zone zone = day.zones.get(e.deviceId());
+            if (zone == null || !zone.tillZone(CASH_DRAWER)) {
+                continue;
+            }
+            String till = zone.linkedId();
+            Instant at = e.occurredAt();
+            Instant from = at.minusSeconds(before1);
+            Instant to = at.plusSeconds(after1);
+            List<LedgerEvent> pos = day.posByTill.getOrDefault(till, List.of()).stream()
+                    .filter(p -> DRAWER_EXPLAINED_BY.contains(p.type()) && within(p, from, to)).toList();
+            List<LedgerEvent> strong = pos.stream().filter(p -> !CASH_DRAWER_OPENED.equals(p.type())).toList();
+            List<CorrelationItem> items = new ArrayList<>(List.of(new CorrelationItem(e.id(), "observation",
+                    BigDecimal.ONE)));
+            String status;
+            BigDecimal score;
+            String why;
+            if (!strong.isEmpty()) {
+                strong.forEach(p -> items.add(new CorrelationItem(p.id(), "record", BigDecimal.ONE)));
+                status = "matched";
+                score = BigDecimal.ONE;
+                why = "Drawer opening explained by " + strong.getFirst().type();
+            } else if (!pos.isEmpty()) {
+                pos.forEach(p -> items.add(new CorrelationItem(p.id(), "explanation", new BigDecimal("0.5"))));
+                status = "partially_matched";
+                score = new BigDecimal("0.5");
+                why = "Only a drawer opening was recorded (" + (pos.getFirst().text("reason") == null ? "no reason"
+                        : pos.getFirst().text("reason")) + "), no sale, refund or cash movement";
+            } else {
+                status = "unmatched";
+                score = BigDecimal.ZERO;
+                why = "Drawer seen open with nothing recorded near it";
+            }
+            out.add(new Correlation("drawer_open", status, score, e.id(), till, at, why, Obj.of("zoneId", zone.id(),
+                    "cameraId", zone.cameraId(), "windowBeforeSeconds", before1, "windowAfterSeconds", after1),
+                    items));
+        }
+        RuleConfig c3 = in.rules().get("V-C3");
+        long minDwell = c3 == null ? 90 : Math.max(0, c3.intValue("minDwellSeconds", 90));
+        int before3 = c3 == null ? 0 : seconds(c3, "windowBeforeSeconds", 0);
+        int after3 = c3 == null ? 300 : seconds(c3, "windowAfterSeconds", 300);
+        BigDecimal min3 = c3 == null ? new BigDecimal("0.6") : confidence(c3, "0.6");
+        for (LedgerEvent e : in.events()) {
+            if (!VISION_DWELL.equals(e.type()) || !day.owns(e.occurredAt()) || !person(e) || !observed(e, min3)) {
+                continue;
+            }
+            Zone zone = day.zones.get(e.deviceId());
+            if (zone == null || !zone.tillZone(CHECKOUT)) {
+                continue;
+            }
+            Instant started = instant(e.text("startedAt"));
+            Instant ended = instant(e.text("endedAt"));
+            if (started == null || ended == null || Duration.between(started, ended).toSeconds() < minDwell) {
+                continue;
+            }
+            String till = zone.linkedId();
+            if (day.tillsWithSessions.contains(till) && !day.sessionDuring(till, started, ended)) {
+                continue;
+            }
+            Instant from = started.minusSeconds(before3);
+            Instant to = ended.plusSeconds(after3);
+            List<LedgerEvent> recorded = day.posByTill.getOrDefault(till, List.of()).stream()
+                    .filter(p -> RECORDED.contains(p.type()) && within(p, from, to)).toList();
+            List<CorrelationItem> items = new ArrayList<>(List.of(new CorrelationItem(e.id(), "observation",
+                    BigDecimal.ONE)));
+            recorded.forEach(p -> items.add(new CorrelationItem(p.id(), "record", BigDecimal.ONE)));
+            out.add(new Correlation("service", recorded.isEmpty() ? "unmatched" : "matched",
+                    recorded.isEmpty() ? BigDecimal.ZERO : BigDecimal.ONE, e.id(), till, ended,
+                    recorded.isEmpty() ? "Customer seen served with no sale or refund recorded at the till"
+                            : "Service matched to " + recorded.size() + " POS record(s)",
+                    Obj.of("zoneId", zone.id(), "dwellSeconds", Duration.between(started, ended).toSeconds(),
+                            "windowAfterSeconds", after3),
+                    items));
+        }
+        RuleConfig c2 = in.rules().get("V-C2");
+        int before2 = c2 == null ? 120 : seconds(c2, "windowBeforeSeconds", 120);
+        int after2 = c2 == null ? 60 : seconds(c2, "windowAfterSeconds", 60);
+        long minPresence = c2 == null ? 5 : Math.max(0, c2.intValue("minPresenceSeconds", 5));
+        BigDecimal min2 = c2 == null ? new BigDecimal("0.5") : confidence(c2, "0.5");
+        int salesAtCameraTills = 0;
+        int salesCovered = 0;
+        for (LedgerEvent e : in.events()) {
+            boolean reversal = REVERSALS.contains(e.type());
+            if (!(reversal || SALE_COMPLETED.equals(e.type())) || !day.owns(e.occurredAt())) {
+                continue;
+            }
+            String till = day.tillOf(e);
+            if (till == null) {
+                continue;
+            }
+            Instant at = e.occurredAt();
+            Instant from = at.minusSeconds(reversal ? before2 : 0);
+            Instant to = at.plusSeconds(reversal ? after2 : 0);
+            List<Zone> zones = day.tillZones(till, CHECKOUT, from, to);
+            if (zones.isEmpty()) {
+                continue;
+            }
+            boolean covered = zones.stream().allMatch(z -> {
+                Instant mark = day.watermark(z);
+                return mark != null && !mark.isBefore(to) && !day.gapDuring(z.id(), from, to);
+            });
+            if (!reversal) {
+                salesAtCameraTills++;
+                if (covered) {
+                    salesCovered++;
+                }
+                continue;
+            }
+            if (!covered) {
+                continue;
+            }
+            boolean present = zones.stream().anyMatch(z -> day.present(z.id(), from, to, minPresence, min2));
+            out.add(new Correlation("reversal_presence", present ? "matched" : "unmatched",
+                    present ? BigDecimal.ONE : BigDecimal.ZERO, e.id(), till, at,
+                    present ? "A customer was at the till for the " + e.type()
+                            : "No customer seen at the till for the " + e.type(),
+                    Obj.of("zoneIds", zones.stream().map(Zone::id).toList(), "type", e.type()),
+                    List.of(new CorrelationItem(e.id(), "record", BigDecimal.ONE))));
+        }
+        return new CorrelationResult(out, salesAtCameraTills, salesCovered);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static int seconds(RuleConfig rule, String key, int fallback) {

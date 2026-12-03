@@ -45,7 +45,20 @@ public final class LpCommands {
             String evidenceLevel,
             String evidenceSource,
             String observationStatus,
-            BigDecimal confidence) {}
+            BigDecimal confidence,
+            /** AI-4 (ADR-S102), optional: the correlation this event belongs to, and the event that caused it. */
+            String correlationId,
+            String causationId) {
+
+        public EventInput(String eventId, String source, String sourceEventId, String branchId, String deviceId,
+                String actorId, String transactionId, String orderId, String ticketId, String lineId, String sessionId,
+                String businessDate, String occurredAt, Integer schemaVersion, String type, JsonNode payload,
+                String evidenceLevel, String evidenceSource, String observationStatus, BigDecimal confidence) {
+            this(eventId, source, sourceEventId, branchId, deviceId, actorId, transactionId, orderId, ticketId, lineId,
+                    sessionId, businessDate, occurredAt, schemaVersion, type, payload, evidenceLevel, evidenceSource,
+                    observationStatus, confidence, null, null);
+        }
+    }
 
     /** {@code PUT /loss-prevention/rules/:code}: the whole rule. A parameter left out keeps its default. */
     public record RuleInput(
@@ -70,7 +83,15 @@ public final class LpCommands {
     /** Filters of the case list. */
     public record CaseQuery(String state, String outcome, String engine, String ruleCode, String branchId,
             String subjectId, String assigneeId, String severity, String from, String to, Integer page,
-            Integer pageSize) {}
+            Integer pageSize, Boolean acknowledged, Boolean overdue, String q) {
+
+        public CaseQuery(String state, String outcome, String engine, String ruleCode, String branchId,
+                String subjectId, String assigneeId, String severity, String from, String to, Integer page,
+                Integer pageSize) {
+            this(state, outcome, engine, ruleCode, branchId, subjectId, assigneeId, severity, from, to, page,
+                    pageSize, null, null, null);
+        }
+    }
 
     public record AssignInput(@Size(max = 100) String assigneeId) {}
 
@@ -85,6 +106,23 @@ public final class LpCommands {
     public record CloseInput(
             @NotNull(message = "outcome is required") String outcome,
             String causeCode,
+            @Size(max = 4000) String note,
+            @jakarta.validation.constraints.DecimalMin(value = "0", message = "confirmedLoss must be 0 or more")
+            java.math.BigDecimal confirmedLoss,
+            @jakarta.validation.constraints.DecimalMin(value = "0", message = "recoveredAmount must be 0 or more")
+            java.math.BigDecimal recoveredAmount) {
+
+        public CloseInput(String outcome, String causeCode, String note) {
+            this(outcome, causeCode, note, null, null);
+        }
+    }
+
+    /** AI-2: what the investigation confirmed was lost and what was got back, in the organization's currency. */
+    public record LossInput(
+            @jakarta.validation.constraints.DecimalMin(value = "0", message = "confirmedLoss must be 0 or more")
+            java.math.BigDecimal confirmedLoss,
+            @jakarta.validation.constraints.DecimalMin(value = "0", message = "recoveredAmount must be 0 or more")
+            java.math.BigDecimal recoveredAmount,
             @Size(max = 4000) String note) {}
 
     /** {@code POST /loss-prevention/insights/recompute}: the days to compute again (LP6a). */

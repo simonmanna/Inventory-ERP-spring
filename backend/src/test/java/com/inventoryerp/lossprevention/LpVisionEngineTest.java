@@ -243,4 +243,40 @@ class LpVisionEngineTest {
         assertThat(f.stream().filter(x -> x.ruleCode().equals("C11")).findFirst().orElseThrow().subjectId())
                 .isEqualTo("u1");
     }
+
+    @Test
+    @DisplayName("AI-4 correlation (shadow): every observation with its outcome, agreeing with V-C1/V-C2/V-C3")
+    void correlationShadow() {
+        List<LedgerEvent> events = new ArrayList<>(List.of(
+                sessionOpened("08:00:00", "cashier-1"),
+                seen("vision.state_changed", "10:00:00", "zd", "0.9", drawerOpen("clip-1")),
+                seen("vision.state_changed", "11:00:00", "zd", "0.9", drawerOpen("clip-2")),
+                pos("sale.completed", "11:00:30", "cashier-1", "s1", Obj.of("total", 12, "tillId", TILL)),
+                seen("vision.state_changed", "13:00:00", "zd", "0.9", drawerOpen(null)),
+                pos("cash_drawer.opened", "13:00:10", "cashier-1", "s1", Obj.of("reason", "no_sale", "tillId", TILL)),
+                pos("refund.issued", "15:00:00", "cashier-1", null, Obj.of("amount", "25.00", "tillId", TILL)),
+                seen("vision.dwell", "15:00:30", "zc", "0.8", Obj.of("cameraId", "c1", "class", "person",
+                        "startedAt", "2026-11-10T14:58:30Z", "endedAt", "2026-11-10T15:00:30Z")),
+                pos("refund.issued", "16:00:00", "cashier-1", null, Obj.of("amount", "40.00", "tillId", TILL))));
+        var r = LpCashierVisionEngine.correlate(input(events, SEEN_ALL_DAY));
+        Map<String, String> byKey = new java.util.HashMap<>();
+        r.correlations().forEach(c -> byKey.put(c.type() + "@" + c.occurredAt().toString().substring(11, 16),
+                c.status()));
+        assertThat(byKey).containsEntry("drawer_open@10:00", "unmatched").containsEntry("drawer_open@11:00", "matched")
+                .containsEntry("drawer_open@13:00", "partially_matched")
+                .containsEntry("reversal_presence@15:00", "matched").containsEntry("reversal_presence@16:00",
+                        "unmatched");
+        // The service dwell lasted 120 s, a refund was recorded inside it: matched.
+        assertThat(byKey).containsEntry("service@15:00", "matched");
+        // Every unmatched correlation is a finding of the engine, by the same key event.
+        java.util.Set<String> findingKeys = new java.util.HashSet<>();
+        engine.evaluate(input(events, SEEN_ALL_DAY)).forEach(f -> findingKeys.add(f.evidenceEventIds().getFirst()));
+        r.correlations().stream().filter(c -> "unmatched".equals(c.status()))
+                .forEach(c -> assertThat(findingKeys).contains(c.keyEventId()));
+        assertThat(r.salesAtCameraTills()).isEqualTo(1);
+        assertThat(r.salesCovered()).isEqualTo(1);
+        // Not observed far enough: the sale's moment is outside coverage.
+        var early = LpCashierVisionEngine.correlate(input(events, context("2026-11-10T09:00:00Z")));
+        assertThat(early.salesCovered()).isZero();
+    }
 }

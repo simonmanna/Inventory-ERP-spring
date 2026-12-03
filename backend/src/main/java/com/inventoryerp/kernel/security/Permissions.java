@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * RBAC permission catalog, format {@code resource:action}. Mirrors packages/shared/src/permissions.ts
- * exactly (742 permissions). Constant name = GROUP__ACTION.
+ * exactly (744 permissions). Constant name = GROUP__ACTION.
  */
 public final class Permissions {
 
@@ -198,6 +198,8 @@ public final class Permissions {
     public static final String ALERTS__MANAGE = "alerts:manage";
     public static final String LOSS_PREVENTION__VIEW = "lp:view";
     public static final String LOSS_PREVENTION__INVESTIGATE = "lp:investigate";
+    public static final String LOSS_PREVENTION__ASSIGN = "lp:assign";
+    public static final String LOSS_PREVENTION__CLOSE = "lp:close";
     public static final String LOSS_PREVENTION__CONFIGURE = "lp:configure";
     public static final String LOSS_PREVENTION__INGEST = "lp:ingest";
     public static final String LOSS_PREVENTION__EVIDENCE = "lp:evidence";
@@ -943,6 +945,8 @@ public final class Permissions {
             "alerts:manage",
             "lp:view",
             "lp:investigate",
+            "lp:assign",
+            "lp:close",
             "lp:configure",
             "lp:ingest",
             "lp:evidence",

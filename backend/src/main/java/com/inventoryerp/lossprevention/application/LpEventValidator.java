@@ -95,6 +95,12 @@ public final class LpEventValidator {
                 return "payload.stage must be one of: " + String.join(", ", LpEventTypes.KITCHEN_STAGES);
             }
         }
+        if (LpEventTypes.SALE_LINE_REMOVED.equals(e.type())) {
+            String action = oneOf(payload, "action", LpEventTypes.LINE_REMOVAL_ACTIONS);
+            if (action != null) {
+                return action;
+            }
+        }
         if (LpEventTypes.CASH_DRAWER_OPENED.equals(e.type())) {
             String reason = oneOf(payload, "reason", LpEventTypes.DRAWER_REASONS);
             if (reason != null) {
@@ -289,9 +295,9 @@ public final class LpEventValidator {
     /** The name of the first correlation id that is empty or too long, or {@code null}. */
     private static String badId(EventInput e) {
         List<String> names = List.of("branchId", "deviceId", "actorId", "transactionId", "orderId", "ticketId",
-                "lineId", "sessionId");
+                "lineId", "sessionId", "correlationId", "causationId");
         List<String> values = java.util.Arrays.asList(e.branchId(), e.deviceId(), e.actorId(), e.transactionId(),
-                e.orderId(), e.ticketId(), e.lineId(), e.sessionId());
+                e.orderId(), e.ticketId(), e.lineId(), e.sessionId(), e.correlationId(), e.causationId());
         for (int i = 0; i < names.size(); i++) {
             String v = values.get(i);
             if (v != null && (v.isBlank() || v.length() > MAX_ID_LENGTH)) {

@@ -58,4 +58,46 @@ class LpEvidenceCipherTest {
         assertThat(LpEvidenceCipher.sha256("abc".getBytes(StandardCharsets.UTF_8)))
                 .isEqualTo("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
+
+    @Test
+    @DisplayName("LPE2: chunked, ranges decrypt alone, and a moved, reordered, dropped or altered chunk is refused")
+    void chunked() throws Exception {
+        byte[] video = new byte[10_000];
+        new java.util.Random(7).nextBytes(video);
+        LpEvidenceCipher c = cipher;
+        java.lang.reflect.Method m = LpEvidenceCipher.class.getDeclaredMethod("encryptChunked", String.class,
+                byte[].class, int.class);
+        m.setAccessible(true);
+        byte[] stored = (byte[]) m.invoke(c, "ev-9", video, 1024);
+        assertThat(Arrays.copyOfRange(stored, 0, 4)).isEqualTo("LPE2".getBytes(StandardCharsets.US_ASCII));
+        assertThat(c.decrypt("ev-9", stored)).isEqualTo(video);
+        assertThat(c.plainLength(stored)).isEqualTo(10_000);
+        assertThat(c.decryptRange("ev-9", stored, 1000, 3100)).isEqualTo(Arrays.copyOfRange(video, 1000, 3101));
+        assertThat(c.decryptRange("ev-9", stored, 9990, 9999)).isEqualTo(Arrays.copyOfRange(video, 9990, 10_000));
+        assertThatThrownBy(() -> c.decrypt("ev-8", stored)).isInstanceOf(IntegrityException.class);
+        // Swap chunks 1 and 2 (same length): the index in the associated data refuses them.
+        int per = 12 + 1024 + 16;
+        int head = 52;
+        byte[] swapped = stored.clone();
+        System.arraycopy(stored, head + per, swapped, head + 2 * per, per);
+        System.arraycopy(stored, head + 2 * per, swapped, head + per, per);
+        assertThatThrownBy(() -> c.decrypt("ev-9", swapped)).isInstanceOf(IntegrityException.class);
+        assertThatThrownBy(() -> c.decryptRange("ev-9", swapped, 1100, 1200)).isInstanceOf(IntegrityException.class);
+        // Truncated by the last chunk, or the header's length changed to match: refused.
+        byte[] cut = Arrays.copyOf(stored, stored.length - (12 + 10_000 % 1024 + 16));
+        assertThatThrownBy(() -> c.decrypt("ev-9", cut)).isInstanceOf(IntegrityException.class);
+        byte[] header = stored.clone();
+        header[13] ^= 0x01;
+        assertThatThrownBy(() -> c.decrypt("ev-9", header)).isInstanceOf(IntegrityException.class);
+        byte[] flipped = stored.clone();
+        flipped[head + per + 20] ^= 0x01;
+        assertThatThrownBy(() -> c.decryptRange("ev-9", flipped, 1024, 1030)).isInstanceOf(IntegrityException.class);
+        // Old LPE1 clips still read, whole or by range.
+        byte[] old = c.encrypt("ev-1", clip);
+        assertThat(c.decrypt("ev-1", old)).isEqualTo(clip);
+        assertThat(c.decryptRange("ev-1", old, 4, 9)).isEqualTo(Arrays.copyOfRange(clip, 4, 10));
+        assertThat(c.plainLength(old)).isEqualTo(clip.length);
+        // An empty clip is one empty chunk.
+        assertThat(c.decrypt("ev-0", c.encryptChunked("ev-0", new byte[0]))).isEmpty();
+    }
 }

@@ -188,7 +188,7 @@ when `app.jobs.enabled` and `app.modules.rental`). Per org in its tenant scope: 
 
   | Movement | Entry |
   |---|---|
-  | collect (checkout or `POST …/deposit/collect`) | Dr tender (`TenderAccount`: cash → the cash mapping, card → card clearing, …) / Cr **Rental Deposits Held** (2177, mapping `rental_deposit`, created on first use) |
+  | collect (checkout or `POST …/deposit/collect`) | Dr tender (`TenderAccount`: cash → the cash mapping, card → card clearing, …) / Cr **Rental Deposits Held** (2178, mapping `rental_deposit`, created on first use) |
   | refund (route, or the settlement remainder) | Dr Rental Deposits Held / Cr tender |
   | forfeit (route, or the 14-day auto-forfeit) | Dr Rental Deposits Held / Cr **Forfeited Deposit Income** (4296, `deposit_forfeit_income`, other income) |
   | apply (settlement) | the late and damage charges are invoiced **in full** through the POS invoice spine (on account when the deposit covers them; before C7 a fully covered settlement issued no invoice), then the deposit pays that invoice as a deposit application (`Payment.paymentMethod = customer_deposit`, Dr Rental Deposits Held / Cr receivable) |

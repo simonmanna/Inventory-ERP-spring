@@ -239,8 +239,11 @@ public class LpInsightsService {
         rows += insert(tableOccupancySql(), day, date, date, day);
         rows += insert(seatingsSql(), day, date, date, new Object[] {org}, day);
         rows += insert(cameraGapSql(), day, day);
-        Long maxSeq = jdbc.sql("SELECT max(seq) FROM \"LpEvent\" WHERE \"organizationId\" = ? AND"
-                + " coalesce(\"branchId\", '') = ? AND \"businessDate\" = ?").params(day).query(Long.class).single();
+        // A day marked only by the next day's kitchen stage (a ticket closed after midnight) has no event of its own:
+        // max(seq) is null, and reading it as a required value failed that day forever (AI-0).
+        Object max = SqlRows.one(jdbc.sql("SELECT max(seq) AS m FROM \"LpEvent\" WHERE \"organizationId\" = ? AND"
+                + " coalesce(\"branchId\", '') = ? AND \"businessDate\" = ?").params(day)).get("m");
+        Long maxSeq = max == null ? null : ((Number) max).longValue();
         Timestamp now = SqlRows.ts(clock.instant());
         jdbc.sql("UPDATE \"LpMetricDay\" SET state = CASE WHEN version = ? THEN 'computed' ELSE 'dirty' END,"
                 + " \"computedAt\" = ?, \"maxSeq\" = ?, \"rowCount\" = ?, \"lastError\" = NULL, attempts = 0 WHERE"

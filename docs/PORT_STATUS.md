@@ -1943,6 +1943,57 @@ channels per event. The actor is never told.
   `PurchaseReadinessReceiptsIT` (full build not run)
 - [ ] Read-only data checks in the audit, run on each database before deploy
 
+## AI Operations (ADR-S102, extends ADR-S077; no Nest counterpart)
+
+[ADR-S102](adr/ADR-S102-ai-operations-hybrid-intelligence.md). Phases AI-0 … AI-6; AI-0 approved 2026-12-01.
+
+- [x] AI-0 PR-01 dashboard `freshness` (sources, agents, last run, replay detection) and an honest overview (state pill,
+  freshness strip, no decorative AI ticks or detection brackets); agent-health alert links to `/ai-operations`.
+  Tests: `LpFreshnessIT`, `freshness.test.ts`.
+- [x] AI-0 PR-02 pilot engine fixes: service_vision reads the day before's sales and cancellations (V-K3); V-F1 skips
+  station-linked counters; V-B1 counts only sales that drew a bar product when the bar's products are known; an
+  insights day without events of its own is computed, not failed. Zones judging only after `createdAt` is kept (by
+  design). Tests: `LpRestaurantEnginesTest`, `LpBarPourEngineTest`, `LpInsightsIT`.
+- [x] AI-0 PR-03 Android line removals and drawer kick: sync op `sale.line_removed` → append-only
+  `PosCartLineRemoval` (V810, RLS, unique per op + line) → `pos.cart.line_removed` → LP type `sale.line_removed`
+  (source `cart_removals`; opens no case alone). Android queues it from remove / reduce / clear of unfired lines and
+  pulses the drawer after a no-sale and with a cash receipt. Tests: `PosCartLineRemovalIT`, `SyncOpCatalogTest`,
+  `PosCashDrawerIT`, Android `CartRemovalTest`.
+- [x] AI-0 pilot runbook: `docs/runbooks/lp-pilot-single-site.md`.
+- [x] AI-1 POS depth: projection of discounts, bill prints and reprints, split bills, transfers, PIN sign-ins, tips,
+  payment methods and service charge (15 sources); engine `cashier_context` C12–C19; investigation priority
+  (`LpRiskAssessment`, V811, nightly job, `/risk`, `/risk/compute`); rule performance (`/rules/performance`); web tab
+  "Investigation priority" and "Rule performance". Tests: `LpCashierContextEngineTest`, `LpPosDepthIT`, `LpReconIT`,
+  `risk.test.ts`.
+- [x] AI-2 case workflow: `lp:assign` / `lp:close` (V812 grants), acknowledgement + SLA by severity + 5-minute job,
+  confirmed loss / recovered, list filters, notifications on open (critical) / assign / escalate / SLA breach, LP SSE
+  (`/loss-prevention/stream-ticket`, `/loss-prevention/stream`), web SLA badge + deep link + acknowledge / assign to me
+  / loss, Android "Loss cases" inbox. Tests: `LpCaseWorkflowIT`, `LpReconIT` (matrix 26 + 5), `case-sla.test.ts`,
+  `LpInboxParsersTest`.
+- [x] AI-3 vision readiness (simulated devices only): model registry `LpVisionModel` (V813, evaluate / approve by a
+  second person at precision ≥ 0.90 / retire, enforced on agent assignment and config), model version on vision
+  events, LPE2 chunked evidence encryption + HTTP Range (206/416), edge allow-list, ONVIF discovery, NVR adapters,
+  encrypted NVR credentials + CLI, local alert page. Tests: `LpEvidenceCipherTest`, `LpEvidenceStillsIT`,
+  `LpVisionModelIT`, `LpVisionIT`, `LpVisionOpsIT`, edge pytest (214).
+- [x] AI-4 correlation (shadow mode): `correlationId` / `causationId` on the envelope, `LpCorrelation` /
+  `LpCorrelationItem` (V814), correlator over the cashier-vision input, run / list / compare / compliance routes,
+  nightly job, POS-to-Service compliance with coverage (withheld below 0.80), web card. Engines unchanged. Tests:
+  `LpVisionEngineTest.correlationShadow`, `LpCorrelationIT`, `LpReconIT`, `LpLedgerIT`, `LpEventValidatorTest`.
+- [x] AI-4 replay regression (2026-12-03): `POST /loss-prevention/correlation/replay` (`lp:configure`), `GET
+  /correlation/replay` and `/correlation/replay/{id}` (`lp:view`), `LpReplayRun` (V816, RLS, append-only), web card
+  "Replay regression". Read-only evidence for the switch-over; engines still do not read correlations. Tests:
+  `LpCorrelationReplayTest`, `LpCorrelationReplayIT`.
+- [x] AI-5 operations: `/loss-prevention/operations/{service-times,abandonment,staffing,branches,briefing}` (read only,
+  no migration), web tab "Operations". Tests: `LpOperationsIT`, `LpReconIT`, web `risk.test.ts`. Owner review 2026-12-01:
+  abandonment matches one sale to one wait, counts duplicates once and leaves inferred / camera-gap waits out with a
+  coverage figure — `LpAbandonmentIT` (served, abandoned, duplicate, out-of-order, incomplete), `LpOperationsMatchingTest`.
+- [x] AI-6 read-only assistant (off by default): `LpAssistantSetting` / `LpAssistantLog` (V815), Claude and
+  OpenAI-compatible adapters, case narrative + daily summary with citation and no-guilt checks, pseudonymised
+  context, settings / log routes, web settings + draft buttons. Tests: `LpAssistantProvidersTest`, `LpAssistantIT`,
+  `LpReconIT`, `ModularityTests`, `ArchitectureTests`. Owner review 2026-12-01: no fallback after a refusal, transient
+  retries only, claims checked against the records cited (`LpClaimCheck`), key bound to its organization, rotation,
+  daily limit, errors answered and logged — `LpClaimCheckTest`, `LpAssistantIT.{retries,keys,dailyLimit}`.
+
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 
 [Spec](spec/loss-prevention.md) · [LP0 brief](phases/LP0-exception-intelligence.md). Behind `ENABLE_LOSS_PREVENTION`.

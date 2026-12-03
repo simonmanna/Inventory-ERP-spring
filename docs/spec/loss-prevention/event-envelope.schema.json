@@ -4,44 +4,174 @@
   "title": "Loss prevention ingest batch, contract version 1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["events"],
+  "required": [
+    "events"
+  ],
   "properties": {
-    "events": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "#/$defs/event" } }
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    },
+    "correlationId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200,
+      "description": "AI-4: optional correlation this event belongs to"
+    },
+    "causationId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200,
+      "description": "AI-4: optional event that caused this one"
+    }
   },
   "$defs": {
-    "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
     "event": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["eventId", "source", "sourceEventId", "type", "schemaVersion", "occurredAt", "evidenceLevel",
-        "evidenceSource", "observationStatus", "payload"],
+      "required": [
+        "eventId",
+        "source",
+        "sourceEventId",
+        "type",
+        "schemaVersion",
+        "occurredAt",
+        "evidenceLevel",
+        "evidenceSource",
+        "observationStatus",
+        "payload"
+      ],
       "properties": {
-        "eventId": { "type": "string", "format": "uuid" },
-        "source": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$" },
-        "sourceEventId": { "$ref": "#/$defs/id" },
-        "branchId": { "$ref": "#/$defs/id" },
-        "deviceId": { "$ref": "#/$defs/id" },
-        "actorId": { "$ref": "#/$defs/id" },
-        "transactionId": { "$ref": "#/$defs/id" },
-        "orderId": { "$ref": "#/$defs/id" },
-        "ticketId": { "$ref": "#/$defs/id" },
-        "lineId": { "$ref": "#/$defs/id" },
-        "sessionId": { "$ref": "#/$defs/id" },
-        "businessDate": { "type": "string", "format": "date" },
-        "occurredAt": { "type": "string", "format": "date-time" },
-        "schemaVersion": { "const": 1 },
-        "type": {
-          "enum": ["sale.completed", "sale.line_voided", "order.cancelled", "refund.issued", "override.approved",
-            "cash_session.opened", "cash_session.closed", "cash_session.reconciled", "cash.movement",
-            "kitchen.ticket_created", "kitchen.stage", "stock_count.line", "staff.session", "cash_drawer.opened",
-            "vision.line_crossed", "vision.dwell", "vision.state_changed", "vision.handling", "vision.occupancy",
-            "vision.gap", "vision.activity", "pour.measured", "measurement.gap", "stock.movement"]
+        "eventId": {
+          "type": "string",
+          "format": "uuid"
         },
-        "evidenceLevel": { "enum": ["item", "ticket", "order", "session", "zone"] },
-        "evidenceSource": { "enum": ["pos", "kds", "stock", "camera", "sensor", "manual"] },
-        "observationStatus": { "enum": ["observed", "inferred", "unavailable"] },
-        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "payload": { "type": "object" }
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+        },
+        "sourceEventId": {
+          "$ref": "#/$defs/id"
+        },
+        "branchId": {
+          "$ref": "#/$defs/id"
+        },
+        "deviceId": {
+          "$ref": "#/$defs/id"
+        },
+        "actorId": {
+          "$ref": "#/$defs/id"
+        },
+        "transactionId": {
+          "$ref": "#/$defs/id"
+        },
+        "orderId": {
+          "$ref": "#/$defs/id"
+        },
+        "ticketId": {
+          "$ref": "#/$defs/id"
+        },
+        "lineId": {
+          "$ref": "#/$defs/id"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/id"
+        },
+        "businessDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "sale.completed",
+            "sale.line_voided",
+            "sale.line_removed",
+            "discount.applied",
+            "bill.printed",
+            "receipt.printed",
+            "receipt.reprinted",
+            "bill.split",
+            "order.transferred",
+            "tip.recorded",
+            "tip.paid_out",
+            "order.cancelled",
+            "refund.issued",
+            "override.approved",
+            "cash_session.opened",
+            "cash_session.closed",
+            "cash_session.reconciled",
+            "cash.movement",
+            "kitchen.ticket_created",
+            "kitchen.stage",
+            "stock_count.line",
+            "staff.session",
+            "cash_drawer.opened",
+            "vision.line_crossed",
+            "vision.dwell",
+            "vision.state_changed",
+            "vision.handling",
+            "vision.occupancy",
+            "vision.gap",
+            "vision.activity",
+            "pour.measured",
+            "measurement.gap",
+            "stock.movement"
+          ]
+        },
+        "evidenceLevel": {
+          "enum": [
+            "item",
+            "ticket",
+            "order",
+            "session",
+            "zone"
+          ]
+        },
+        "evidenceSource": {
+          "enum": [
+            "pos",
+            "kds",
+            "stock",
+            "camera",
+            "sensor",
+            "manual"
+          ]
+        },
+        "observationStatus": {
+          "enum": [
+            "observed",
+            "inferred",
+            "unavailable"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "payload": {
+          "type": "object"
+        }
       }
     }
   }

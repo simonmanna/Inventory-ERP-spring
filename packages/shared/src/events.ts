@@ -116,6 +116,9 @@ export const EVENTS = {
   /// The cash drawer was opened at a till (LP2b, owner decision 2026-11-19): a no-sale opening or one tied to a
   /// sale, refund or cash movement. Loss prevention projects it as `cash_drawer.opened`.
   PosCashDrawerOpened: 'pos.cash_drawer.opened',
+  /// AI-0 (ADR-S102): cart lines removed or reduced at a till before they were sent to the kitchen (Android offline
+  /// carts). Loss prevention projects each line as `sale.line_removed`.
+  PosCartLineRemoved: 'pos.cart.line_removed',
   PosVoidCompleted: 'pos.void.completed',
   PosReportGenerated: 'pos.report.generated',
   /// A cashier signed in at a terminal with their PIN. HR listens for this to
@@ -242,6 +245,12 @@ export const EVENTS = {
   FleetTelematicsAlertRaised: 'fleet.telematics.alert_raised',
   // Loss prevention (ADR-S077): a reconciliation run found a variance nobody has reviewed yet.
   LpCaseOpened: 'lp.case.opened',
+  /// AI-2 (ADR-S102): the case workflow, for notifications and the live stream.
+  LpCaseAssigned: 'lp.case.assigned',
+  LpCaseAcknowledged: 'lp.case.acknowledged',
+  LpCaseEscalated: 'lp.case.escalated',
+  LpCaseClosed: 'lp.case.closed',
+  LpCaseSlaBreached: 'lp.case.sla_breached',
   // Loss prevention vision (ADR-S077, LP1): an edge agent went online, degraded (lost stream, low disk, clock drift) or
   // offline (no heartbeat).
   LpAgentHealthChanged: 'lp.agent.health_changed',
@@ -608,6 +617,7 @@ export interface DomainEventMap {
   'pos.hold.recalled': { organizationId: string; holdId: string; recalledById: string };
   'pos.hold.deleted': { organizationId: string; holdId: string };
   'pos.cash_drawer.opened': { organizationId: string; openingId: string; cashRegisterId: string; cashSessionId: string | null; userId: string; reason: 'sale' | 'refund' | 'cash_movement' | 'no_sale' | 'float' | 'other' };
+  'pos.cart.line_removed': { organizationId: string; removalIds: string[]; cashSessionId: string | null; cashRegisterId: string; userId: string };
   'pos.override.approved': { organizationId: string; approverId: string; overrideKind: 'discount' | 'price_change' | 'void' | 'manual_refund' | 'write_off' | 'shift_handover'; referenceId?: string; amount?: string };
   'pos.void.completed': { organizationId: string; invoiceId?: string; documentLineId?: string; voidedById: string; reason?: string };
   'pos.report.generated': { organizationId: string; reportKind: 'x' | 'z' | 'hourly' | 'top_items' | 'variance'; cashSessionId?: string; asOf: string };
