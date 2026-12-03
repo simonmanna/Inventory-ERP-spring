@@ -52,7 +52,7 @@ production order, and had no support. The ERP keeps these as separate, configura
 - `ProcessCostCalculator` (pure, unit-tested): physical-unit balance check, equivalent units per element
   (transferred-in, material, conversion) for weighted average and FIFO, cost per EU, completed cost, closing WIP and
   abnormal loss; normal loss has no EU (absorbed); closing WIP takes the rounding so totals tie exactly.
-- Close: abnormal loss Dr **5970 Abnormal Process Loss** / Cr WIP; completed cost → next process as transferred-in
+- Close: abnormal loss Dr **5971 Abnormal Process Loss** / Cr WIP; completed cost → next process as transferred-in (5970 until V828, 2026-12-03: it clashed with ADR-S034 unabsorbed overhead)
   (sub-ledger move, same WIP account) or, for the last process, into stock of the output product (Dr stock / Cr
   WIP — at standard with a yield variance when the product is standard-governed); the next period opens with the
   closing WIP (units, %, cost by element).

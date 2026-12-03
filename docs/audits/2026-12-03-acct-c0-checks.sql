@@ -120,5 +120,5 @@ SELECT a.code, a.name, c.key AS category, string_agg(m.key, ', ') AS mapped_as
   FROM "Account" a LEFT JOIN "AccountCategory" c ON c.id = a."categoryId"
   LEFT JOIN "AccountMapping" m ON m."accountId" = a.id AND m."deletedAt" IS NULL
  WHERE a."organizationId" = (SELECT id FROM c0_org) AND a."deletedAt" IS NULL
-   AND a.code IN ('2190', '2195', '1215', '4150', '5190', '6410', '2165', '5970', '2178', '4296', '2350', '2176')
+   AND a.code IN ('2190', '2195', '1215', '4150', '5190', '6410', '2165', '5970', '5971', '2178', '4296', '2350', '2176')
  GROUP BY a.code, a.name, c.key ORDER BY a.code;

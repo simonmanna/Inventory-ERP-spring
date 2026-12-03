@@ -385,7 +385,7 @@ public class ProcessCostingService {
         String wip = stockPosting.wipAccount();
 
         if (r.abnormalLossCost().signum() > 0) {
-            String loss = accounts.ensureByCode("5970", "Abnormal Process Loss", "cost_of_goods_sold",
+            String loss = accounts.ensureByCode("5971", "Abnormal Process Loss", "cost_of_goods_sold",
                     "abnormal_process_loss");
             String label = "Process " + code + " · abnormal loss";
             Map<String, Object> je = posting.post(PostingRequest.of("INV", date, label, "process_costing", source,

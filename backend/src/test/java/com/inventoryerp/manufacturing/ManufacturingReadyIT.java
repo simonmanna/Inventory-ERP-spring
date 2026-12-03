@@ -306,6 +306,38 @@ class ManufacturingReadyIT extends MfgTestSupport {
         assertThat((BigDecimal) rows.getFirst().get("amount")).isEqualByComparingTo("500");
     }
 
+    @Test
+    @DisplayName("V828: abnormal process loss posts to its own account 5971, never to 5970 (unabsorbed overhead)")
+    void abnormalProcessLossAccount() {
+        String ore = product("APL-OR");
+        String brick = product("APL-BR");
+        stockIn(bakery, ore, 100, 10);
+        String proc = ok(201, "POST", "/manufacturing/process-costing/processes", Map.of("code", "APL-" + suffix(),
+                "name", "Kiln", "sequence", 1, "outputProductId", brick, "outputLocationId", warehouse)).get("id")
+                .asString();
+        String period = ok(201, "POST", "/manufacturing/process-costing/processes/" + proc + "/periods", Map.of(
+                "periodFrom", LocalDate.now().withDayOfMonth(1).toString(), "periodTo", LocalDate.now().toString()))
+                .get("id").asString();
+        keyed("/manufacturing/process-costing/periods/" + period + "/materials", Map.of("productId", ore,
+                "locationId", bakery, "quantity", 100));
+        ok(200, "PATCH", "/manufacturing/process-costing/periods/" + period + "/units", Map.of("unitsStarted", 100,
+                "unitsCompleted", 90, "abnormalLossUnits", 10));
+        keyed("/manufacturing/process-costing/periods/" + period + "/close", null);
+
+        String mapped = jdbc.sql("SELECT a.code FROM \"AccountMapping\" m JOIN \"Account\" a ON a.id = m.\"accountId\""
+                + " WHERE m.\"organizationId\" = ? AND m.key = 'abnormal_process_loss'").param(demoOrg)
+                .query(String.class).single();
+        assertThat(mapped).isEqualTo("5971");
+        BigDecimal posted = jdbc.sql("SELECT coalesce(sum(l.\"baseDebit\" - l.\"baseCredit\"), 0) FROM \"JournalLine\" l"
+                + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" JOIN \"Account\" a ON a.id = l.\"accountId\""
+                + " WHERE e.\"organizationId\" = ? AND e.\"sourceId\" LIKE ? AND a.code = '5971'").params(demoOrg, "%:" + period)
+                .query(BigDecimal.class).single();
+        assertThat(posted).isEqualByComparingTo("100");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
+                + " JOIN \"Account\" a ON a.id = l.\"accountId\" WHERE e.\"sourceId\" LIKE ? AND a.code = '5970'")
+                .param("%:" + period).query(Long.class).single()).isZero();
+    }
+
     // ------------------------------------------------------------------ MR-4
 
     @Test
