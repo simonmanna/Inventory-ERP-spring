@@ -289,3 +289,69 @@ export const useLpBarVariance = (filters: Filters) => useQuery({
   queryKey: [...KEY, 'bar-variance', filters],
   queryFn: async () => (await api.get<{ rows: BarRow[] }>(`${BASE}/reports/bar-variance`, { params: filters })).data,
 });
+
+// ------------------------------------------------------------------ AI-1 (ADR-S102)
+
+export type RiskLevel = 'insufficient_data' | 'low' | 'medium' | 'high';
+export interface RiskContribution {
+  metric: string;
+  incidents: number;
+  rate?: string;
+  peerMedian?: string;
+  z?: string;
+  weight?: string;
+  contribution?: string;
+  eventIds: string[];
+}
+export interface RiskRow {
+  id: string;
+  branchId: string;
+  subjectId: string;
+  subjectName: string | null;
+  peerGroup: string;
+  opportunities: number;
+  score: string | null;
+  level: RiskLevel;
+  contributions: RiskContribution[];
+  policyVersion: string;
+  computedAt: string;
+}
+export interface RiskList { from: string; to: string; rows: RiskRow[]; computedAt: string | null; policyVersion: string; note: string }
+
+export const useLpRisk = (filters: Filters, enabled = true) => useQuery({
+  queryKey: [...KEY, 'risk', filters],
+  enabled,
+  queryFn: async () => (await api.get<RiskList>(`${BASE}/risk`, { params: filters })).data,
+});
+
+export const useComputeLpRisk = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { from?: string; to?: string; branchId?: string; minOpportunities?: number }) =>
+      (await api.post<{ assessed: number }>(`${BASE}/risk/compute`, body)).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...KEY, 'risk'] }),
+  });
+};
+
+export interface RulePerformanceRow {
+  ruleCode: string;
+  title: string;
+  engine: string | null;
+  total: number;
+  confirmed: number;
+  falseAlarm: number;
+  explained: number;
+  inconclusive: number;
+  open: number;
+  unreviewed: number;
+  adjudicated: number;
+  precision: string | null;
+  noisy: boolean;
+  advice: string | null;
+}
+
+export const useLpRulePerformance = (filters: Filters) => useQuery({
+  queryKey: [...KEY, 'rule-performance', filters],
+  queryFn: async () => (await api.get<{ rows: RulePerformanceRow[]; note: string; minAdjudicated: number }>(
+    `${BASE}/rules/performance`, { params: filters })).data,
+});

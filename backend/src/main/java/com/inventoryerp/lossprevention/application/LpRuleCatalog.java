@@ -26,6 +26,8 @@ public final class LpRuleCatalog {
     public static final String SERVICE_VISION = "service_vision";
     /** LP5: items over a checkout's scanner against its sales, and store-room carry-outs against stock movements. */
     public static final String RETAIL_VISION = "retail_vision";
+    /** AI-1 (ADR-S102): cashier actions judged in their context (C12–C19). Needs no camera. */
+    public static final String CASHIER_CONTEXT = "cashier_context";
 
     /**
      * @param finalOnly the rule compares a whole business day, so it runs only once the day is over
@@ -60,6 +62,22 @@ public final class LpRuleCatalog {
         add("C10", CASHIER, "Kitchen ticket recalled or cancelled after it was ready", "info", true, false, Obj.of());
         add("C11", CASHIER, "No-sale drawer opens by one cashier well above the branch", "warning", true, true,
                 Obj.of("multiplier", 3, "minCount", 5));
+        // AI-1 (ADR-S102). An action a manager approved is never a finding of these rules.
+        add("C12", CASHIER_CONTEXT, "Refund soon after the same cashier took the payment", "warning", true, false,
+                Obj.of("windowMinutes", 60));
+        add("C13", CASHIER_CONTEXT, "Line removed after the bill was printed", "warning", true, false, Obj.of());
+        add("C14", CASHIER_CONTEXT, "Reprint followed by a refund or void", "warning", true, false,
+                Obj.of("windowMinutes", 30));
+        add("C15", CASHIER_CONTEXT, "Cash refund of a sale paid without cash", "warning", true, false, Obj.of());
+        add("C16", CASHIER_CONTEXT, "Voids and removals clustered before the shift closed", "warning", true, false,
+                Obj.of("windowMinutes", 30, "minCount", 4));
+        add("C17", CASHIER_CONTEXT, "Tips paid out above the tips taken", "warning", true, true,
+                Obj.of("tolerance", 0));
+        add("C18", CASHIER_CONTEXT, "Large discount with no approver", "warning", true, false,
+                Obj.of("maxPercent", 20));
+        // Off until the organization charges a service charge on every dine-in bill (ADR-S099 makes it optional).
+        add("C19", CASHIER_CONTEXT, "Dine-in sale without the service charge", "info", false, false,
+                Obj.of("minTotal", 0));
         add("B01", BAR, "Unexplained bottle variance above tolerance", "warning", true, false,
                 Obj.of("toleranceMl", 30));
         add("B02", BAR, "Same cause given for one product in consecutive counts", "info", true, false,

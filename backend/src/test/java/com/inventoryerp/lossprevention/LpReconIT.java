@@ -92,8 +92,8 @@ class LpReconIT extends ApiTestSupport {
     void rules() {
         JsonNode list = ok(200, "GET", "/loss-prevention/rules", null);
         // C01–C11, B01–B03, V-C1–V-C3 (LP2), B04, B05, V-B1, V-B2 (LP3), K01, K02, V-K1, V-F1 (LP4),
-        // V-K2, V-K3, V-F2 (LP4b), V-R1, V-R2, V-S1 (LP5).
-        assertThat(list.size()).isEqualTo(31);
+        // V-K2, V-K3, V-F2 (LP4b), V-R1, V-R2, V-S1 (LP5), C12–C19 (AI-1).
+        assertThat(list.size()).isEqualTo(39);
         assertThat(as("PUT", "/loss-prevention/rules/NOPE", Map.of("enabled", true, "severity", "info")).status())
                 .isEqualTo(404);
         assertThat(as("PUT", "/loss-prevention/rules/C08", Map.of("enabled", true, "severity", "loud")).status())
@@ -268,7 +268,8 @@ class LpReconIT extends ApiTestSupport {
     void projection() {
         JsonNode r = ok(201, "POST", "/loss-prevention/projection/run", null);
         JsonNode sources = r.get("projection");
-        assertThat(sources.size()).isEqualTo(12);
+        // 11 (LP0–LP5) + cart_removals (AI-0) + prints, pos_audit, tips (AI-1).
+        assertThat(sources.size()).isEqualTo(15);
         sources.forEach(s -> {
             assertThat(s.get("error").isNull()).as(s.toString()).isTrue();
             assertThat(s.get("rejected").asInt()).as(s.toString()).isZero();

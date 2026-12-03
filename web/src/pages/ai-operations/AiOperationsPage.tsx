@@ -20,6 +20,7 @@ import {
 } from '@/pages/loss-prevention/LossPreventionTabs';
 import { MetersTab } from '@/pages/loss-prevention/MetersTab';
 import { ResearchTab } from '@/pages/loss-prevention/ResearchTab';
+import { RiskTab, RulePerformancePanel } from '@/pages/loss-prevention/RiskTab';
 import { AI_OPS_ALERTS_ENABLED, AI_OPS_LP_ENABLED } from './access';
 
 /**
@@ -45,6 +46,7 @@ export function AiOperationsPage() {
     { value: 'cases', label: tx('Cases'), show: lp },
     { value: 'reports', label: tx('Reports'), show: alerts || lp },
     { value: 'insights', label: tx('Insights'), show: insights },
+    { value: 'priority', label: tx('Investigation priority'), show: canInvestigate },
     { value: 'runs', label: tx('Reconciliation runs'), show: lp },
     { value: 'rules', label: tx('Rules & settings'), show: alerts || lp },
     { value: 'cameras', label: tx('Cameras'), show: vision && canConfigure },
@@ -122,9 +124,11 @@ export function AiOperationsPage() {
               <InsightsTab canConfigure={canConfigure} canInvestigate={canInvestigate} vision={vision} />
             </TabsContent>
           )}
+          {canInvestigate && <TabsContent value="priority" className="mt-4 space-y-4"><RiskTab /></TabsContent>}
           {lp && <TabsContent value="runs" className="mt-4 space-y-4"><RunsTab canConfigure={canConfigure} vision={vision} /></TabsContent>}
           <TabsContent value="rules" className="mt-4 space-y-6">
             {lp && <Part show={alerts} icon={ShieldAlert} title={tx('Loss-prevention rules')}><RulesTab canConfigure={canConfigure} /></Part>}
+            {lp && <Part show icon={ShieldAlert} title={tx('Rule performance')}><RulePerformancePanel /></Part>}
             {alerts && <Part show={lp} icon={BellRing} title={tx('Alert settings')}><AlertSettingsTab canManage={canManageAlerts} /></Part>}
           </TabsContent>
           {vision && canConfigure && (

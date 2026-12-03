@@ -31,7 +31,7 @@
         "occurredAt": { "type": "string", "format": "date-time" },
         "schemaVersion": { "const": 1 },
         "type": {
-          "enum": ["sale.completed", "sale.line_voided", "sale.line_removed", "order.cancelled", "refund.issued", "override.approved",
+          "enum": ["sale.completed", "sale.line_voided", "sale.line_removed", "discount.applied", "bill.printed", "receipt.printed", "receipt.reprinted", "bill.split", "order.transferred", "tip.recorded", "tip.paid_out", "order.cancelled", "refund.issued", "override.approved",
             "cash_session.opened", "cash_session.closed", "cash_session.reconciled", "cash.movement",
             "kitchen.ticket_created", "kitchen.stage", "stock_count.line", "staff.session", "cash_drawer.opened",
             "vision.line_crossed", "vision.dwell", "vision.state_changed", "vision.handling", "vision.occupancy",

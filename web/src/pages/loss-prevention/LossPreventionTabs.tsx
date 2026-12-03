@@ -42,6 +42,7 @@ const OUTCOME_LABELS: Record<string, string> = {
 };
 export const ENGINE_LABELS: Record<string, string> = {
   cashier: tx('Cashier & kitchen'), bar: tx('Bar'), cashier_vision: tx('Cashier, cameras'),
+  cashier_context: tx('Cashier, in context'),
   bar_pour: tx('Bar, meters and cameras'), kitchen_flow: tx('Kitchen flow'), service_vision: tx('Service, cameras'),
   retail_vision: tx('Retail checkout and store room, cameras'),
 };
