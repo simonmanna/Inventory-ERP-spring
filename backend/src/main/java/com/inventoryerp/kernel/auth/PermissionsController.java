@@ -1,10 +1,12 @@
 package com.inventoryerp.kernel.auth;
 
 import com.inventoryerp.kernel.common.ContractCatalogs;
+import com.inventoryerp.kernel.security.DocumentPermissionKeys;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,6 +20,12 @@ import tools.jackson.databind.JsonNode;
 @RestController
 @RequestMapping("/auth/permissions")
 public class PermissionsController {
+
+    private final ObjectProvider<DocumentPermissionKeys> documentKeys;
+
+    public PermissionsController(ObjectProvider<DocumentPermissionKeys> documentKeys) {
+        this.documentKeys = documentKeys;
+    }
 
     @GetMapping
     public Map<String, Object> catalog() {
@@ -41,7 +49,24 @@ public class PermissionsController {
                 groups.add(group);
             }
         });
+        // document-engine keys of the registered document types (per type, per category, any type)
+        DocumentPermissionKeys docs = documentKeys.getIfAvailable();
+        if (docs != null) {
+            for (DocumentPermissionKeys.Group g : docs.groups()) {
+                Map<String, Object> group = new LinkedHashMap<>();
+                group.put("resource", g.resource());
+                group.put("permissions", g.keys().stream().map(PermissionsController::documentPermission).toList());
+                groups.add(group);
+            }
+        }
         return Map.of("groups", groups);
+    }
+
+    private static Map<String, Object> documentPermission(String key) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("action", key.substring(key.lastIndexOf(':') + 1));
+        p.put("key", key);
+        return p;
     }
 
     private static Map<String, Object> permission(String key) {
