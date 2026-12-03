@@ -196,7 +196,11 @@ class PosCartLineRemovalIT extends ApiTestSupport {
     @Order(5)
     @DisplayName("each line becomes one sale.line_removed ledger event; a second sweep adds none; no case opens")
     void projection() {
-        long casesBefore = jdbc.sql("SELECT count(*) FROM \"LpCase\" WHERE \"organizationId\" = ?").param(demoOrg)
+        // Only cases about this test's own cashier, till or shift: the sweep reads the whole DEMO org, so it can open
+        // cases for records other test classes wrote meanwhile.
+        String casesSql = "SELECT count(*) FROM \"LpCase\" WHERE \"organizationId\" = ? AND (\"subjectUserId\" = ?"
+                + " OR \"subjectId\" IN (?, ?, ?))";
+        long casesBefore = jdbc.sql(casesSql).params(demoOrg, cashierId, cashierId, registerId, sessionId)
                 .query(Long.class).single();
         drainOutboxFully();
         ok(201, "POST", "/loss-prevention/projection/run", null);
@@ -215,7 +219,7 @@ class PosCartLineRemovalIT extends ApiTestSupport {
         assertThat(e.get("stage")).isEqualTo("before_send");
         ok(201, "POST", "/loss-prevention/projection/run", null);
         assertThat(jdbc.sql(countSql).params(demoOrg, cashierId).query(Long.class).single()).isEqualTo(7);
-        assertThat(jdbc.sql("SELECT count(*) FROM \"LpCase\" WHERE \"organizationId\" = ?").param(demoOrg)
-                .query(Long.class).single()).as("a removal alone opens no case").isEqualTo(casesBefore);
+        assertThat(jdbc.sql(casesSql).params(demoOrg, cashierId, cashierId, registerId, sessionId).query(Long.class)
+                .single()).as("a removal alone opens no case").isEqualTo(casesBefore);
     }
 }
