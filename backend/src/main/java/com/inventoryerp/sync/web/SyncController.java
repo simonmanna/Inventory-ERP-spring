@@ -217,6 +217,14 @@ public class SyncController {
         return deadLetters.retry(id, dto.note());
     }
 
+    /** Wave C (C4), Spring-only: re-run a refused offline sale / payment dated now (its period is closed). */
+    @PostMapping("/dead-letters/{id}/redate")
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequirePermissions(Permissions.POS__OVERRIDE)
+    public Map<String, Object> redateDeadLetter(@PathVariable String id, @Valid @RequestBody DeadLetterNoteRequest dto) {
+        return deadLetters.redate(id, dto.note());
+    }
+
     @PostMapping("/dead-letters/{id}/recover")
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.POS__OVERRIDE)

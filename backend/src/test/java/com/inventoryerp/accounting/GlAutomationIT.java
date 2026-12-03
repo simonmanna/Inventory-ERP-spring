@@ -299,7 +299,7 @@ class GlAutomationIT extends AccountingFixtures {
     }
 
     @Test
-    @DisplayName("[ADR-S073] prepaid expense schedule: daily method, closed period refused")
+    @DisplayName("[ADR-S073] prepaid expense schedule: daily method; a closed month's slice posts in the open period")
     void prepaidScheduleAndClosedPeriod() {
         Books b = freshBooks();
         LocalDate[] months = lastAndThisMonth();
@@ -316,10 +316,15 @@ class GlAutomationIT extends AccountingFixtures {
         }
         assertThat(total).isEqualByComparingTo("600");
         approveAsChecker(b, "/deferrals/" + s.get("id").asString());
-        Res refused = as(b, "POST", "/deferrals/" + s.get("id").asString() + "/release",
+        // Wave C (C4): a slice of the closed month is no longer refused; it posts today, in the open period.
+        Res released = as(b, "POST", "/deferrals/" + s.get("id").asString() + "/release",
                 Map.of("asOf", months[0].plusMonths(1).minusDays(1).toString()));
-        assertThat(refused.status()).isEqualTo(400);
-        assertThat(refused.body().get("message").asString()).contains("closed");
+        assertThat(released.status()).as(released.raw().body()).isEqualTo(200);
+        assertThat(jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
+                + " 'deferral_release' AND \"postingDate\" < ?::timestamp").params(b.org(), months[1] + " 00:00:00")
+                .query(Long.class).single()).as("nothing posted into the closed month").isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
+                + " 'deferral_release'").param(b.org()).query(Long.class).single()).isPositive();
         Res wrongTarget = as(b, "POST", "/deferrals", Map.of("name", "Bad", "kind", "expense", "targetAccountId",
                 account(b.org(), mappedCode(b.org(), "default_bank")), "totalAmount", 10, "startDate",
                 months[1].toString(), "months", 1));

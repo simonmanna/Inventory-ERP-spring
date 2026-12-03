@@ -1190,3 +1190,50 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - gift-card and bank tie-out and drift;
   - the close gate, a 403 without the override permission, and the audited override;
   - conflict listing and resolution, a cross-org 404, and 403 without `report:accounting`.
+
+### C4 — close and periods
+- **Deferral releases** (`DeferralService`) post on the last moment of the slice's period-end day in the org's zone.
+  Before, they posted at 00:00 UTC of that day. A slice whose day is in a closed period posts today instead (as the
+  other automated postings do). Before, it failed every night with only a WARN log line.
+  - A slice that still fails keeps the reason in `DeferralRelease.lastError` / `lastFailedAt` (V803); a post clears
+    them.
+  - The close checklist has an advisory item, `deferral_releases`: slices due by the period end that have not posted.
+- **Refused offline sales hold the close.** Some money ops recorded offline can be refused on sync:
+  - the ops are `sale.checkout`, `tab.settle`, `sale.refund`, `sale.void`, `payment.receive`, `expense.create` and
+    `cash_session.movement`;
+  - while their dead letter is open or under investigation, and dated up to the period end, they hold `POST
+    /fiscal-periods/{id}/close`. The message is "Cannot close '<period>': n sale(s) or payment(s) recorded offline up
+    to the period end were refused and are still open in Sync dead letters. Re-date, correct or discard them before
+    closing.";
+  - the checklist has the matching blocking item, `sync_money_dead_letters`.
+  Before, only stock ops held the close, so revenue could be missing from a period that was already closed.
+- **`POST /sync/dead-letters/{id}/redate`** (Spring-only, `pos:override`, note required, audited with the original
+  time):
+  - it runs a refused `sale.checkout` / `tab.settle` once under its original opId, dated now. These are the ops dated by
+    `occurredAt`, so the new date moves them into the open period;
+  - it only accepts a refusal caused by a closed or locked fiscal period (400 otherwise);
+  - other money ops carry their date in the payload and are corrected from the device;
+  - web: the Sync dead letters page shows a "Post dated today" button for such sales.
+- **Time zones** (deviation: Nest stored any string):
+  - `PATCH /organizations/me/settings` and the bootstrap accept only an IANA zone name ("timezone must be an IANA time
+    zone name such as Africa/Kampala"). A fixed offset or an unknown name was stored and silently read as UTC, and
+    `+03:00` broke the year close.
+  - An offset already stored reads as its `Etc/GMT` region when it is a whole number of hours (`+03:00` →
+    `Etc/GMT-3`), so SQL that inlines the zone id gets a name Postgres reads correctly.
+  - Other offsets go through interval arithmetic in `AccountingDay.sqlFromWallClock`, like the integrity check's
+    `wallToUtc`.
+- **Strict defaults** (owner decision 2026-12-03):
+  - an organisation created by `POST /organizations/bootstrap` has `requireFiscalPeriod = true` and
+    `accounting.postingKeyReuse = refuse`;
+  - the property `erp.accounting.new-org-strict-posting` (default `true`) controls this; the integration suite turns
+    it off, because its tests were written against the earlier defaults;
+  - V804 sets both for an existing DEMO (live). A DEMO the seed creates later (a fresh install, CI) keeps the seed's
+    settings;
+  - other existing organisations keep their settings.
+- **Tests:** `AcctC4IT`. It covers:
+  - deferral dating and the stored failure;
+  - the dead-letter close gate and the re-date refusals;
+  - time zone validation, normalisation and the offset SQL;
+  - the defaults.
+  The successful re-date path, a sale actually posting, is not covered by an IT. It needs a device, a cash session
+  and a closed DEMO period; it runs through the same `push.retry` as `/retry`.

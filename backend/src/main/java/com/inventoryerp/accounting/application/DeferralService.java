@@ -15,7 +15,6 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -336,6 +335,11 @@ public class DeferralService {
                     released++;
                 } catch (RuntimeException e) {
                     log.warn("[deferrals] schedule {} slice {} failed: {}", id, releaseId, e.getMessage());
+                    // Wave C (C4): the failure is kept on the slice (Deferrals screen, close checklist), not only logged
+                    String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    isolated.executeWithoutResult(st -> jdbc.sql("UPDATE \"DeferralRelease\" SET \"lastError\" = ?,"
+                            + " \"lastFailedAt\" = now() WHERE id = ? AND status = 'planned'")
+                            .params(why.length() > 500 ? why.substring(0, 500) : why, releaseId).update());
                     Map<String, Object> f = new LinkedHashMap<>();
                     f.put("scheduleId", id);
                     f.put("releaseId", releaseId);
@@ -401,12 +405,16 @@ public class DeferralService {
                         new Line(target, null, value, partner, "Revenue recognised", null, null, null))
                 : List.of(new Line(target, value, null, partner, "Prepaid expense recognised", null, null, null),
                         new Line(source, null, value, partner, "Prepaid released", null, null, null));
+        // Wave C (C4): the last moment of the period-end day in the org's zone (was 00:00 UTC of it), moved to today
+        // when that day is in a closed period, so a slice of a closed month posts instead of failing every night
+        java.time.Instant on = posting.openDateOrToday(AccountingDay.endInclusive(end, AccountingDay.zone(jdbc)));
         Map<String, Object> entry = posting.post(new PostingRequest((String) s.get("journalCode"),
-                end.atStartOfDay(ZoneOffset.UTC).toInstant(), "Deferral release " + label, null, null,
+                on, "Deferral release " + label, null, null,
                 "deferral_release", id, null, "deferral:" + id + ":" + index, (String) s.get("branchId"),
                 (String) s.get("costCenterId"), null, lines));
-        jdbc.sql("UPDATE \"DeferralRelease\" SET status = 'posted', \"journalEntryId\" = ?, \"postedAt\" = now() WHERE"
-                + " id = ?").params(entry.get("id"), releaseId).update();
+        jdbc.sql("UPDATE \"DeferralRelease\" SET status = 'posted', \"journalEntryId\" = ?, \"postedAt\" = now(),"
+                + " \"lastError\" = NULL, \"lastFailedAt\" = NULL WHERE id = ?").params(entry.get("id"), releaseId)
+                .update();
         jdbc.sql("UPDATE \"DeferralSchedule\" SET \"releasedAmount\" = \"releasedAmount\" + ?, \"updatedAt\" = now()"
                 + " WHERE id = ?").params(amount, id).update();
     }

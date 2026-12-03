@@ -11,6 +11,11 @@ import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 
+/** Wave C (C4): an offline sale refused because its fiscal period is closed or locked can be posted dated today. */
+const REDATABLE = ['sale.checkout', 'tab.settle'];
+const periodClosed = (dl: { opType: string; error: string }) =>
+  REDATABLE.includes(dl.opType) && /' is (closed; reopen or post to a different period|locked; cannot post on)/.test(dl.error);
+
 interface DeadLetter {
   id: string;
   opId: string;
@@ -57,7 +62,7 @@ const LIFECYCLE_BLOCKED = 'LIFECYCLE_BLOCKED';
 export function DeadLettersPage() {
   const qc = useQueryClient();
   const [status, setStatus] = useState<'open' | 'all'>('open');
-  const [resolving, setResolving] = useState<{ dl: DeadLetter; action: 'resolved' | 'discarded' | 'retry' } | null>(null);
+  const [resolving, setResolving] = useState<{ dl: DeadLetter; action: 'resolved' | 'discarded' | 'retry' | 'redate' } | null>(null);
   const [note, setNote] = useState('');
 
   const q = useQuery({
@@ -71,6 +76,9 @@ export function DeadLettersPage() {
       if (!resolving) return null;
       if (resolving.action === 'retry') {
         return (await api.post(`/sync/dead-letters/${resolving.dl.id}/retry`, { note: note.trim() })).data;
+      }
+      if (resolving.action === 'redate') {
+        return (await api.post(`/sync/dead-letters/${resolving.dl.id}/redate`, { note: note.trim() })).data;
       }
       return (await api.post(`/sync/dead-letters/${resolving.dl.id}/resolve`, {
         status: resolving.action,
@@ -160,6 +168,11 @@ export function DeadLettersPage() {
                           <RotateCcw className="h-3.5 w-3.5" /> {tx('Retry sale')}
                         </Button>
                       )}
+                      {periodClosed(dl) && (
+                        <Button size="sm" onClick={() => { setResolving({ dl, action: 'redate' }); setNote(''); }}>
+                          <RotateCcw className="h-3.5 w-3.5" /> {tx('Post dated today')}
+                        </Button>
+                      )}
                       <Button size="sm" variant="outline" onClick={() => { setResolving({ dl, action: 'resolved' }); setNote(''); }}>
                         <CheckCircle2 className="h-3.5 w-3.5" /> {tx('Mark handled')}
                       </Button>
@@ -185,13 +198,17 @@ export function DeadLettersPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {resolving?.action === 'retry'
+              {resolving?.action === 'redate'
+                ? tx('Post this dated today')
+                : resolving?.action === 'retry'
                 ? tx('Retry this sale')
                 : resolving?.action === 'resolved' ? tx('Mark as handled') : tx('Discard this operation')}
             </DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            {resolving?.action === 'retry'
+            {resolving?.action === 'redate'
+              ? tx('Its day is in a closed accounting period. It runs once under its original operation, dated now, so it lands in the open period; the original time stays on record. Every other rule is checked again.')
+              : resolving?.action === 'retry'
               ? tx('Use this once the product has been released for sale or a point-of-sale exception was granted. The sale runs once under its original operation; if the product still cannot be sold it is refused again.')
               : resolving?.action === 'resolved'
               ? tx('Use this once the sale has been re-entered manually, or you confirmed it was already recorded.')
@@ -203,7 +220,9 @@ export function DeadLettersPage() {
               id="dl-note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder={resolving?.action === 'retry'
+              placeholder={resolving?.action === 'redate'
+                ? tx('March was closed before the tablet synced')
+                : resolving?.action === 'retry'
                 ? tx('Released in ECO-00012')
                 : resolving?.action === 'resolved' ? tx('Re-rang as INV-2026-000123') : tx('Duplicate of INV-2026-000123')}
             />
