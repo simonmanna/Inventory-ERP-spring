@@ -51,8 +51,10 @@ public class LpProjectionService {
     public static final String STOCK_MOVEMENTS = "stock_movements";
     /** Drawer openings the POS recorded ({@code CashDrawerOpening}, LP2b): what C11 counts and V-C1 accepts. */
     public static final String DRAWER_OPENINGS = "drawer_openings";
+    /** Cart lines removed before they reached the kitchen ({@code PosCartLineRemoval}, AI-0 / ADR-S102). */
+    public static final String CART_REMOVALS = "cart_removals";
     public static final List<String> SOURCES = List.of(SALES, VOIDS, CANCELLATIONS, REFUNDS, OVERRIDES,
-            CASH_SESSIONS, KITCHEN, STOCK_COUNTS, CASH_MOVEMENTS, STOCK_MOVEMENTS, DRAWER_OPENINGS);
+            CASH_SESSIONS, KITCHEN, STOCK_COUNTS, CASH_MOVEMENTS, STOCK_MOVEMENTS, DRAWER_OPENINGS, CART_REMOVALS);
     /** The till of a cash session is its {@code CashRegister}; it is sent as {@code payload.tillId} (LP2). */
     private static final String TILL_JOIN = " LEFT JOIN \"CashSession\" cs ON cs.id = %s.\"cashSessionId\"";
 
@@ -211,6 +213,14 @@ public class LpProjectionService {
                     + " d.\"createdAt\" AS ts, d.\"branchId\", cs.\"deviceId\", cs.\"businessDate\" FROM"
                     + " \"CashDrawerOpening\" d" + TILL_JOIN.formatted("d") + " WHERE d.\"organizationId\" = ? AND"
                     + " d.\"createdAt\" >= ? ORDER BY d.\"createdAt\", d.id";
+            // Read by when the row was written, so a removal synced late with an earlier occurredAt is not skipped.
+            case CART_REMOVALS -> "SELECT c.id, c.\"cashSessionId\", c.\"cashRegisterId\" AS \"tillId\", c.\"userId\","
+                    + " c.\"cartRef\", c.\"productId\", c.\"menuItemId\", c.description, c.action, c.stage,"
+                    + " c.\"billPrinted\", c.\"previousQuantity\", c.\"newQuantity\", c.\"unitPrice\", c.amount,"
+                    + " c.\"occurredAt\", c.\"createdAt\" AS ts, coalesce(c.\"branchId\", cs.\"branchId\") AS \"branchId\","
+                    + " coalesce(cs.\"deviceId\", c.\"deviceId\") AS \"deviceId\", cs.\"businessDate\" FROM"
+                    + " \"PosCartLineRemoval\" c" + TILL_JOIN.formatted("c") + " WHERE c.\"organizationId\" = ? AND"
+                    + " c.\"createdAt\" >= ? ORDER BY c.\"createdAt\", c.id";
             default -> throw new IllegalArgumentException("Unknown projection source " + source);
         };
         return SqlRows.list(jdbc.sql(sql + " LIMIT " + PAGE).params(org, SqlRows.ts(start)));
@@ -231,6 +241,7 @@ public class LpProjectionService {
             case CASH_MOVEMENTS -> map(rows, this::cashMovement);
             case STOCK_MOVEMENTS -> map(rows, this::stockMovement);
             case DRAWER_OPENINGS -> map(rows, this::drawerOpening);
+            case CART_REMOVALS -> map(rows, this::cartRemoval);
             default -> stockCounts(org, rows);
         };
     }
@@ -382,6 +393,18 @@ public class LpProjectionService {
                 s(r, "cashSessionId")), (Instant) r.get("occurredAt"), (LocalDate) r.get("businessDate"), "session",
                 "pos", "observed", Obj.of("reason", r.get("reason"), "tillId", s(r, "tillId"), "note", r.get("note"),
                         "referenceType", r.get("referenceType"), "referenceId", r.get("referenceId")));
+    }
+
+    /** AI-0: a cart line removed or reduced before it was sent to the kitchen. Opens no case on its own. */
+    private EventInput cartRemoval(Map<String, Object> r) {
+        return event(LpEventTypes.SALE_LINE_REMOVED, "cart-line-removal:" + s(r, "id"), Obj.of("branchId",
+                s(r, "branchId"), "deviceId", s(r, "deviceId"), "actorId", s(r, "userId"), "sessionId",
+                s(r, "cashSessionId")), (Instant) r.get("occurredAt"), (LocalDate) r.get("businessDate"), "item",
+                "pos", "observed", Obj.of("tillId", s(r, "tillId"), "action", r.get("action"), "stage",
+                        r.get("stage"), "billPrinted", r.get("billPrinted"), "cartRef", r.get("cartRef"), "productId",
+                        r.get("productId"), "menuItemId", r.get("menuItemId"), "description", r.get("description"),
+                        "previousQuantity", r.get("previousQuantity"), "newQuantity", r.get("newQuantity"),
+                        "unitPrice", r.get("unitPrice"), "amount", r.get("amount")));
     }
 
     private List<EventInput> cashSession(Map<String, Object> r) {

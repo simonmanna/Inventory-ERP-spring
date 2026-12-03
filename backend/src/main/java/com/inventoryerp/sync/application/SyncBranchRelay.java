@@ -47,7 +47,7 @@ public class SyncBranchRelay {
     private static final Logger log = LoggerFactory.getLogger(SyncBranchRelay.class);
     static final int BATCH = 100;
     static final Set<String> MONEY_OPS = Set.of("sale.checkout", "tab.settle", "sale.refund", "sale.void",
-            "cash_session.movement", "expense.create", "payment.receive", "cash_drawer.open");
+            "cash_session.movement", "expense.create", "payment.receive", "cash_drawer.open", "sale.line_removed");
 
     private final SyncBranch branch;
     private final SyncBranchMirror mirror;

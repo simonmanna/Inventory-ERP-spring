@@ -757,6 +757,29 @@ class TerminalViewModel @Inject constructor(
         }
     }
 
+    /**
+     * AI-0 (ADR-S102): the cart's own reference, sent with removals so the lines taken off one cart read together.
+     * A new one starts when the cart empties (checkout or clear).
+     */
+    private var cartRef = UUID.randomUUID().toString()
+
+    /** Queues the removal of unfired lines (`sale.line_removed`); never blocks or fails the cart edit. */
+    private fun recordRemoval(lines: List<RemovedLine>) {
+        val user = auth.current ?: return
+        if (lines.isEmpty()) return
+        val ref = cartRef
+        viewModelScope.launch { runCatching { sessions.recordCartRemoval(user.userId, ref, lines) } }
+    }
+
+    private fun removed(line: CartEngine.CartLine, action: String, newQuantity: Double) = RemovedLine(
+        description = line.name + (line.variantName?.let { " ($it)" } ?: ""),
+        action = action,
+        previousQuantity = line.quantity,
+        newQuantity = newQuantity,
+        unitPrice = line.baseUnitPrice,
+        menuItemId = line.menuItemId,
+    )
+
     fun changeQty(lineId: String, delta: Double) {
         val line = cart.find { it.lineId == lineId } ?: return
         if (delta < 0 && lineId in firedLineIds) {
@@ -765,9 +788,11 @@ class TerminalViewModel @Inject constructor(
             voidRequest = VoidRequest(line, minOf(-delta, line.quantity))
             return
         }
+        val q = line.quantity + delta
+        if (delta < 0) recordRemoval(listOf(removed(line, if (q <= 0) "removed" else "reduced", maxOf(q, 0.0))))
         cart = cart.mapNotNull {
             if (it.lineId != lineId) it
-            else (it.quantity + delta).let { q -> if (q <= 0) null else it.copy(quantity = q) }
+            else if (q <= 0) null else it.copy(quantity = q)
         }
     }
 
@@ -778,6 +803,7 @@ class TerminalViewModel @Inject constructor(
             voidRequest = VoidRequest(line, line.quantity)
             return
         }
+        recordRemoval(listOf(removed(line, "removed", 0.0)))
         cart = cart.filterNot { it.lineId == lineId }
     }
 
@@ -801,7 +827,9 @@ class TerminalViewModel @Inject constructor(
             error = "Items already sent to the kitchen must be voided one by one (manager PIN)."
             return
         }
+        recordRemoval(cart.map { removed(it, "cleared", 0.0) })
         cart = emptyList()
+        cartRef = UUID.randomUUID().toString()
         orderDiscountPercent = 0.0
         orderDiscountReason = null
     }
@@ -863,6 +891,7 @@ class TerminalViewModel @Inject constructor(
                 if (remaining.isEmpty()) {
                     table?.let { tabRepo.clear(it.id) }
                     cart = emptyList()
+                    cartRef = UUID.randomUUID().toString()
                     orderDiscountPercent = 0.0
                     orderDiscountReason = null
                     selectedTable.value = null

@@ -33,6 +33,7 @@ public class LpProjectionSubscribers {
             Map.entry(DomainEvents.CASH_SESSION_RECONCILED, LpProjectionService.CASH_SESSIONS),
             Map.entry(DomainEvents.CASH_MOVEMENT_RECORDED, LpProjectionService.CASH_MOVEMENTS),
             Map.entry(DomainEvents.POS_CASH_DRAWER_OPENED, LpProjectionService.DRAWER_OPENINGS),
+            Map.entry(DomainEvents.POS_CART_LINE_REMOVED, LpProjectionService.CART_REMOVALS),
             Map.entry("pos.kds.ticket_created", LpProjectionService.KITCHEN),
             Map.entry("pos.kds.ticket_updated", LpProjectionService.KITCHEN));
 

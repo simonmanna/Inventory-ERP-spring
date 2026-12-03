@@ -1954,7 +1954,12 @@ channels per event. The actor is never told.
   station-linked counters; V-B1 counts only sales that drew a bar product when the bar's products are known; an
   insights day without events of its own is computed, not failed. Zones judging only after `createdAt` is kept (by
   design). Tests: `LpRestaurantEnginesTest`, `LpBarPourEngineTest`, `LpInsightsIT`.
-- [ ] AI-0 PR-03 Android line removals and drawer kick (`PosCartLineRemoval`, V810)
+- [x] AI-0 PR-03 Android line removals and drawer kick: sync op `sale.line_removed` → append-only
+  `PosCartLineRemoval` (V810, RLS, unique per op + line) → `pos.cart.line_removed` → LP type `sale.line_removed`
+  (source `cart_removals`; opens no case alone). Android queues it from remove / reduce / clear of unfired lines and
+  pulses the drawer after a no-sale and with a cash receipt. Tests: `PosCartLineRemovalIT`, `SyncOpCatalogTest`,
+  `PosCashDrawerIT`, Android `CartRemovalTest`.
+- [x] AI-0 pilot runbook: `docs/runbooks/lp-pilot-single-site.md`.
 
 ## Loss prevention (ADR-S077, extension: no Nest counterpart)
 

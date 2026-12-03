@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -258,6 +259,28 @@ class CashSessionRepository @Inject constructor(
         enqueue(opId, "cash_drawer.open", actorUserId, Instant.now(), noSalePayload(session.id, note))
     }
 
+    /**
+     * AI-0 (ADR-S102): cart lines taken off or reduced before they were sent to the
+     * kitchen. The cart lives on this till until checkout, so without this op the
+     * removal left no trace anywhere. Queued as one `sale.line_removed` op on the
+     * open shift (one op per user action; a cleared cart carries all its lines).
+     * Without an open shift there is nothing to attach it to and nothing is queued.
+     * Returns whether an op was queued.
+     */
+    suspend fun recordCartRemoval(
+        actorUserId: String,
+        cartRef: String,
+        lines: List<RemovedLine>,
+        billPrinted: Boolean = false,
+        opId: String = UUID.randomUUID().toString(),
+        at: Instant = Instant.now(),
+    ): Boolean {
+        if (lines.isEmpty()) return false
+        val session = dao.open() ?: return false
+        enqueue(opId, "sale.line_removed", actorUserId, at, cartRemovalPayload(session.id, cartRef, lines, billPrinted))
+        return true
+    }
+
     // ------------------------------------------------------------------ close
 
     /** Manager approval: a cash-out, or a close with not-counted tenders / wallet or large cash variance. */
@@ -466,7 +489,54 @@ class CashSessionRepository @Inject constructor(
             }
         }
 
+        /** Server limit: PosCartLineRemoval.cartRef / description. */
+        const val CART_REF_MAX = 100
+        const val DESCRIPTION_MAX = 200
+
+        /**
+         * The `sale.line_removed` payload. [sessionId] is the local shift id, resolved
+         * to the server's id on push like a no-sale's. Lines whose quantity did not go
+         * down are dropped (the server refuses them).
+         */
+        fun cartRemovalPayload(
+            sessionId: String,
+            cartRef: String,
+            lines: List<RemovedLine>,
+            billPrinted: Boolean = false,
+        ): JsonObject = buildJsonObject {
+            put("sessionId", sessionId)
+            put("cartRef", cartRef.take(CART_REF_MAX))
+            put("billPrinted", billPrinted)
+            put("lines", buildJsonArray {
+                lines.filter { it.newQuantity >= 0 && it.newQuantity < it.previousQuantity }.forEach { l ->
+                    add(buildJsonObject {
+                        l.menuItemId?.let { put("menuItemId", it) }
+                        l.productId?.let { put("productId", it) }
+                        put("description", l.description.take(DESCRIPTION_MAX))
+                        put("action", l.action)
+                        put("previousQuantity", l.previousQuantity)
+                        put("newQuantity", l.newQuantity)
+                        l.unitPrice?.let { put("unitPrice", it) }
+                    })
+                }
+            })
+        }
+
         /** Server default CASH_VARIANCE_APPROVAL_THRESHOLD: at/over this a manager must approve. */
         const val LARGE_VARIANCE = 20_000.0
     }
 }
+
+/**
+ * One cart line taken off or reduced before it reached the kitchen (AI-0).
+ * [action] is `removed`, `reduced` (quantity still above 0) or `cleared` (the whole cart).
+ */
+data class RemovedLine(
+    val description: String,
+    val action: String,
+    val previousQuantity: Double,
+    val newQuantity: Double,
+    val unitPrice: Double?,
+    val menuItemId: String? = null,
+    val productId: String? = null,
+)

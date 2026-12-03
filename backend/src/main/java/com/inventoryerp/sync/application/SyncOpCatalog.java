@@ -39,6 +39,7 @@ public final class SyncOpCatalog {
         svc(m, "cash_session.close", false, "stock-posting drain before close (claimed, idempotent per job/line)");
         svc(m, "cash_session.movement", true, "");
         svc(m, "cash_drawer.open", false, "");
+        svc(m, "sale.line_removed", false, ""); // AI-0: append-only rows keyed by op id + line (resend-safe)
         svc(m, "sale.checkout", true, "domain events via the outbox; deviceId stamp after commit (idempotent)");
         svc(m, "tab.settle", true, "domain events via the outbox; deviceId stamp after commit (idempotent)");
         svc(m, "sale.refund", true, "domain events via the outbox");

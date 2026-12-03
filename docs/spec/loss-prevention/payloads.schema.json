@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "loss-prevention/payloads/1",
   "title": "Payload of each canonical event type, schema version 1",
-  "description": "Amounts and quantities are decimal numbers or decimal strings. A field not listed is kept and ignored. Enforced at ingest: kitchen.stage.stage, cash_drawer.opened, the vision.* observations (LP1, LP2, LP5, LP7), the measurement events (LP3) and stock.movement (LP5). Otherwise a rule skips an event that lacks a field it needs.",
+  "description": "Amounts and quantities are decimal numbers or decimal strings. A field not listed is kept and ignored. Enforced at ingest: kitchen.stage.stage, sale.line_removed.action, cash_drawer.opened, the vision.* observations (LP1, LP2, LP5, LP7), the measurement events (LP3) and stock.movement (LP5). Otherwise a rule skips an event that lacks a field it needs.",
   "$defs": {
     "decimal": { "type": ["number", "string"] },
     "tillId": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The till (a CashRegister id in this ERP). The cashier vision rules match POS events to the cameras of a till with it; an event without it takes the till of its cash session, else its deviceId." },
@@ -143,6 +143,23 @@
       }
     },
     "staff.session": { "type": "object", "properties": { "kind": { "enum": ["login", "logoff"] } } },
+    "sale.line_removed": {
+      "type": "object",
+      "description": "AI-0 (ADR-S102). evidenceLevel item. A cart line removed or reduced before it was sent to the kitchen (Android offline carts, PosCartLineRemoval). Lines already sent are voided as sale.line_voided. No rule opens a case on a removal alone. Enforced at ingest: action.",
+      "required": ["action"],
+      "properties": {
+        "action": { "enum": ["removed", "reduced", "cleared"] },
+        "stage": { "enum": ["before_send"] },
+        "billPrinted": { "type": "boolean" },
+        "cartRef": { "type": ["string", "null"] },
+        "productId": { "type": ["string", "null"] }, "menuItemId": { "type": ["string", "null"] },
+        "description": { "type": ["string", "null"] },
+        "previousQuantity": { "$ref": "#/$defs/decimal" }, "newQuantity": { "$ref": "#/$defs/decimal" },
+        "unitPrice": { "$ref": "#/$defs/decimal" },
+        "amount": { "$ref": "#/$defs/decimal", "description": "(previousQuantity − newQuantity) × unitPrice, when the price is known." },
+        "tillId": { "$ref": "#/$defs/tillId" }
+      }
+    },
     "cash_drawer.opened": {
       "type": "object",
       "description": "evidenceLevel session. A POS that records drawer openings sends one per opening; no_sale feeds C11 and every reason explains a V-C1 opening.",

@@ -369,6 +369,24 @@ Post-parity additions (no Nest counterpart, explicitly labelled):
   prevention projects every row as `cash_drawer.opened` (`docs/spec/loss-prevention.md`). Web: "No sale" on the cash
   register page while a shift is open; Android: "No sale (open drawer)" on the More screen. Test `PosCashDrawerIT`.
   The `PosSaleIT` authorization matrix counts 226 routes.
+  AI-0 (ADR-S102): the Android till also pulses the drawer (`EscPos.openDrawer`, ESC p) on its receipt printer after a
+  no-sale is recorded and with the receipt of a sale that has a cash leg. The record comes first; a printer that does
+  not answer never undoes it.
+- **Cart line removals** (AI-0, ADR-S102; no Nest counterpart, no route). An Android till keeps its cart on the device
+  until checkout, so a line taken off before it reached the kitchen left no record. Removing a line, lowering its
+  quantity and clearing the cart now queue the sync op `sale.line_removed` (one op per action; a cleared cart carries
+  every line) on the open shift; with no open shift nothing is queued. Payload `{ sessionId?, cashRegisterId?, cartRef?,
+  billPrinted?, lines: [{ action, previousQuantity, newQuantity, unitPrice?, menuItemId?, productId?, description? }] }`
+  (at most 200 lines; `action` `removed`, `reduced` or `cleared`; a reduced line keeps a quantity above 0, the others
+  keep 0). Refusals: "sale.line_removed requires lines", "Each line's action must be removed, reduced or cleared",
+  "Each line needs a positive previousQuantity", "newQuantity must be at least 0 and below previousQuantity", "A reduced
+  line keeps a quantity above 0; a removed or cleared line keeps 0", "unitPrice must not be negative", "Cash session
+  not found" (404, also another organization's shift), "Cash register not found" (404). The till is the session's
+  register (a shift closed since is still linked: the op may arrive late), else `cashRegisterId` with the shift open on
+  it, else the caller's one open shift. Each line is one append-only `PosCartLineRemoval` row (V810, tenant policy),
+  unique per device op and line number, so a resent op records nothing new; `amount` is (previous − new) × unit price.
+  Announced on commit as `pos.cart.line_removed`. Lines already sent to the kitchen still go through `kitchen.void`.
+  Loss prevention projects each row as `sale.line_removed`. Tests `PosCartLineRemovalIT`, Android `CartRemovalTest`.
 
 Post-parity fixes (found in the 2026-10-24 web walkthrough, explicitly labelled):
 
