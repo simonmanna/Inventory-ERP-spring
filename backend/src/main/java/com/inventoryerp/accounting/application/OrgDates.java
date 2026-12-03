@@ -33,11 +33,31 @@ public final class OrgDates {
             return ZoneOffset.UTC;
         }
         try {
-            return ZoneId.of(tz);
+            return region(ZoneId.of(tz));
         } catch (DateTimeException e) {
             return ZoneOffset.UTC;
         }
     }
+
+    /**
+     * Wave C (C4): a whole-hour fixed offset stored before time zones were validated (e.g. {@code +03:00}) as the
+     * equivalent {@code Etc/GMT} region (sign inverted by IANA convention: +03:00 is Etc/GMT-3), so SQL that inlines the
+     * zone id gets a name Postgres reads correctly. Any other zone is returned as is.
+     */
+    public static ZoneId region(ZoneId zone) {
+        if (zone.normalized() instanceof ZoneOffset offset) {
+            int seconds = offset.getTotalSeconds();
+            if (seconds == 0) {
+                return ZoneOffset.UTC;
+            }
+            if (seconds % 3600 == 0 && seconds >= -12 * 3600 && seconds <= 14 * 3600) {
+                int hours = seconds / 3600;
+                return ZoneId.of("Etc/GMT" + (hours > 0 ? "-" : "+") + Math.abs(hours));
+            }
+        }
+        return zone;
+    }
+
 
     /** Today's date (YYYY-MM-DD) in the zone. */
     public static String orgToday(ZoneId zone, Instant now) {

@@ -84,11 +84,19 @@ public class LedgerIntegrityService {
     public static final String CASH_DRAWERS = "cash_drawers";
     public static final String FIXED_ASSETS = "fixed_assets";
     public static final String INVENTORY_GL = "inventory_gl";
+    public static final String TIPS_PAYABLE = "tips_payable";
+    public static final String GIFT_CARDS = "gift_cards";
+    public static final String STORE_CREDIT = "store_credit";
+    public static final String RENTAL_DEPOSITS = "rental_deposits";
+    public static final String DEFERRED_REVENUE = "deferred_revenue";
+    public static final String UNBILLED_REVENUE = "unbilled_revenue";
+    public static final String BANK_STATEMENTS = "bank_statements";
 
     /** Every check, in report order. */
     public static final List<String> CHECKS = List.of(ENTRY_BALANCED, ENTRY_CURRENCY_BALANCED, FX_LINES, TRIAL_BALANCE,
             ACCOUNT_CLASSIFICATION, PERIOD_COVERAGE, CLOSED_PERIODS, REVERSAL_LINKS, TAX_LOCK, POSTING_KEY_REUSE,
-            CASH_DRAWERS, AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
+            CASH_DRAWERS, TIPS_PAYABLE, GIFT_CARDS, STORE_CREDIT, RENTAL_DEPOSITS, DEFERRED_REVENUE, UNBILLED_REVENUE, BANK_STATEMENTS,
+            AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
 
     /** Report sections of profit-and-loss accounts (the ones a period close carries to retained earnings). */
     static final String PNL_SECTIONS = "('revenue', 'contra_revenue', 'cogs', 'operating_expense', 'other_income',"
@@ -161,7 +169,176 @@ public class LedgerIntegrityService {
         ZoneId zone = AccountingDay.zone(jdbc, org());
         return List.of(entryBalanced(), entryCurrencyBalanced(base), fxLines(base), trialBalance(),
                 accountClassification(), periodCoverage(zone), closedPeriods(zone), reversalLinks(), taxLock(zone),
-                postingKeyReuse(), cashDrawers());
+                postingKeyReuse(), cashDrawers(), tipsPayable(), giftCards(), storeCredit(), rentalDeposits(), deferredRevenue(),
+                unbilledRevenue(zone), bankStatements(zone));
+    }
+
+    // ------------------------------------------------------------------ I14–I19: liability / asset sub-ledgers (Wave C)
+
+    /** The account a mapping key points at, or {@code null} (the feature was never used). */
+    private String mappedAccount(String key) {
+        return jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key = ?"
+                + " AND \"deletedAt\" IS NULL").params(org(), key).query(String.class).optional().orElse(null);
+    }
+
+    /** Credit − debit (base) on {@code accountId} over posted and reversed entries. */
+    private BigDecimal glCredit(String accountId) {
+        return jdbc.sql("SELECT coalesce(sum(l.\"baseCredit\" - l.\"baseDebit\"), 0) FROM \"JournalLine\" l JOIN"
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND l.\"accountId\" = ?"
+                + " AND " + POSTED).params(org(), accountId).query(BigDecimal.class).single();
+    }
+
+    /** One account against its sub-ledger total: a row when they differ by more than the tolerance. */
+    private IntegrityCheck tie(String key, String invariant, String accountId, BigDecimal subledger, String note) {
+        if (accountId == null) {
+            return skipped(key, invariant, TOLERANCE, "no account is mapped (the feature has not been used)");
+        }
+        BigDecimal gl = glCredit(accountId);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (gl.subtract(subledger).abs().compareTo(TOLERANCE) > 0) {
+            String code = jdbc.sql("SELECT code FROM \"Account\" WHERE id = ?").param(accountId).query(String.class)
+                    .optional().orElse(null);
+            rows.add(render(row("accountId", accountId, "accountCode", code, "subledger", subledger, "gl", gl,
+                    "difference", subledger.subtract(gl))));
+        }
+        return check(key, invariant, TOLERANCE, new Found(rows.size(), false, rows), note);
+    }
+
+    private BigDecimal sum(String sql, Object... params) {
+        return jdbc.sql(sql).params(java.util.Arrays.asList(params)).query(BigDecimal.class).optional()
+                .orElse(BigDecimal.ZERO);
+    }
+
+    /** I14 (ADR-S100): Tips Payable = tips collected − paid out − reversed. */
+    private IntegrityCheck tipsPayable() {
+        return tie(TIPS_PAYABLE, "Tips Payable (pos_tips_payable) = tips taken − tips paid out − tips reversed",
+                mappedAccount("pos_tips_payable"), sum("SELECT coalesce(sum(CASE WHEN kind = 'tip' THEN amount ELSE"
+                        + " -amount END), 0) FROM \"PosTip\" WHERE \"organizationId\" = ?", org()), null);
+    }
+
+    /** I15: Gift Cards Outstanding = the balance left on every card. */
+    private IntegrityCheck giftCards() {
+        return tie(GIFT_CARDS, "Gift Cards Outstanding (gift_card) = the balances of all gift cards",
+                mappedAccount("gift_card"), sum("SELECT coalesce(sum(balance), 0) FROM \"PosGiftCard\" WHERE"
+                        + " \"organizationId\" = ?", org()),
+                "expired cards keep their balance as a liability until written off");
+    }
+
+    /** I16: the store-credit liability = the customers' store-credit balances. */
+    private IntegrityCheck storeCredit() {
+        return tie(STORE_CREDIT, "store-credit liability (store_credit) = the customers' store-credit balances",
+                mappedAccount("store_credit"), sum("SELECT coalesce(sum(balance), 0) FROM \"StoreCredit\" WHERE"
+                        + " \"organizationId\" = ?", org()), null);
+    }
+
+    /**
+     * I20 (Wave C, C7): Rental Deposits Held = the open balance of every rental deposit on the GL. A deposit collected
+     * before C7 (a collection with no journal entry) never reached the GL and is left out.
+     */
+    private IntegrityCheck rentalDeposits() {
+        return tie(RENTAL_DEPOSITS, "Rental Deposits Held (rental_deposit) = the open balance of the rental deposits"
+                + " posted to the GL", mappedAccount("rental_deposit"), sum("SELECT coalesce(sum(d.\"totalCollected\""
+                + " - d.\"totalApplied\" - d.\"totalRefunded\" - d.\"totalForfeited\"), 0) FROM \"RentalDeposit\" d"
+                + " WHERE d.\"organizationId\" = ? AND NOT EXISTS (SELECT 1 FROM \"RentalDepositMovement\" m WHERE"
+                + " m.\"depositId\" = d.id AND m.type = 'collected' AND m.\"journalEntryId\" IS NULL)", org()),
+                "deposits collected before Wave C C7 stay off the GL and are not counted");
+    }
+
+    /**
+     * I17 (ADR-S094 C2b): each deferred-revenue account = the open sales deferral layers on it + the unreleased part of
+     * the GL-automation revenue deferral schedules that release from it.
+     */
+    private IntegrityCheck deferredRevenue() {
+        String invariant = "each deferred-revenue account = open sales revenue deferral layers + unreleased revenue"
+                + " deferral schedules releasing from it";
+        Found f = find("""
+                WITH sub AS (
+                    SELECT "liabilityAccountId" AS account, sum(amount) AS amount
+                      FROM "SalesRevenueDeferral" WHERE "organizationId" = :org GROUP BY 1
+                    UNION ALL
+                    SELECT "sourceAccountId", sum("totalAmount" - "releasedAmount")
+                      FROM "DeferralSchedule"
+                     WHERE "organizationId" = :org AND kind = 'revenue' AND status NOT IN ('cancelled', 'draft')
+                       AND "sourceAccountId" IN (SELECT "liabilityAccountId" FROM "SalesRevenueDeferral"
+                                                  WHERE "organizationId" = :org)
+                     GROUP BY 1
+                ), s AS (SELECT account, sum(amount) AS subledger FROM sub GROUP BY account),
+                gl AS (
+                    SELECT l."accountId" AS account, sum(l."baseCredit" - l."baseDebit") AS gl
+                      FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                     WHERE l."organizationId" = :org AND l."accountId" IN (SELECT account FROM s) AND %s
+                     GROUP BY 1
+                )
+                SELECT s.account AS "accountId", a.code AS "accountCode", s.subledger, coalesce(gl.gl, 0) AS gl,
+                       s.subledger - coalesce(gl.gl, 0) AS difference, count(*) OVER () AS rows_total
+                  FROM s LEFT JOIN gl ON gl.account = s.account LEFT JOIN "Account" a ON a.id = s.account
+                 WHERE abs(s.subledger - coalesce(gl.gl, 0)) > :tol
+                 ORDER BY a.code""".formatted(POSTED), params(TOLERANCE));
+        return check(DEFERRED_REVENUE, invariant, TOLERANCE, f, null);
+    }
+
+    /**
+     * I18 (ADR-S094 C7b): Unbilled Receivables, as of today, = the posted period-end accruals not yet reversed (an accrual
+     * reverses on the day after its period end).
+     */
+    private IntegrityCheck unbilledRevenue(ZoneId zone) {
+        String account = mappedAccount("unbilled_receivable");
+        String invariant = "Unbilled Receivables (unbilled_receivable) up to today = posted unbilled-revenue accruals"
+                + " whose reversal day is still ahead";
+        if (account == null) {
+            return skipped(UNBILLED_REVENUE, invariant, TOLERANCE, "no account is mapped (the feature has not been used)");
+        }
+        LocalDate today = LocalDate.now(zone);
+        java.sql.Timestamp end = FiscalPeriodControl.ts(AccountingDay.endInclusive(today, zone));
+        BigDecimal gl = sum("SELECT coalesce(sum(l.\"baseDebit\" - l.\"baseCredit\"), 0) FROM \"JournalLine\" l JOIN"
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND l.\"accountId\" = ?"
+                + " AND " + POSTED + " AND e.\"postingDate\" <= ?", org(), account, end);
+        BigDecimal open = sum("SELECT coalesce(sum(amount), 0) FROM \"SalesUnbilledAccrual\" WHERE \"organizationId\" = ?"
+                + " AND status = 'posted' AND \"reverseOn\" > ?", org(), java.sql.Date.valueOf(today));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (gl.subtract(open).abs().compareTo(TOLERANCE) > 0) {
+            rows.add(render(row("accountId", account, "subledger", open, "gl", gl, "difference", open.subtract(gl))));
+        }
+        return check(UNBILLED_REVENUE, invariant, TOLERANCE, new Found(rows.size(), false, rows), "as of " + today);
+    }
+
+    /**
+     * I19: a locked bank reconciliation froze its bank account's ledger through the statement day (B5), so the ledger
+     * balance at that day is still the one the statement recorded. Checked on each account's latest statement.
+     */
+    private IntegrityCheck bankStatements(ZoneId zone) {
+        String invariant = "bank account ledger balance through its latest locked reconciliation's day = the ledger"
+                + " balance that reconciliation recorded";
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> st : SqlRows.list(jdbc.sql("""
+                SELECT DISTINCT ON (s."bankAccountId") s.id, s."bankAccountId", s."statementDate", s."ledgerBalance",
+                       a.code
+                  FROM "BankReconciliationStatement" s JOIN "Account" a ON a.id = s."bankAccountId"
+                 WHERE s."organizationId" = ?
+                 ORDER BY s."bankAccountId", s."statementDate" DESC""").param(org()))) {
+            String accountId = (String) st.get("bankAccountId");
+            ForeignCash.Denomination fx = ForeignCash.of(jdbc, org(), accountId);
+            boolean own = fx != null && fx.designated();
+            Object d = st.get("statementDate");
+            Instant wall = d instanceof java.sql.Timestamp t ? t.toLocalDateTime().toInstant(ZoneOffset.UTC) : (Instant) d;
+            java.sql.Timestamp cutoff = FiscalPeriodControl.ts(AccountingDay.fromWallClock(wall, zone));
+            List<Object> p = new ArrayList<>(List.of(org(), accountId, cutoff));
+            String sql = "SELECT coalesce(sum(" + (own ? "l.debit - l.credit" : "l.\"baseDebit\" - l.\"baseCredit\"")
+                    + "), 0) FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE"
+                    + " l.\"organizationId\" = ? AND l.\"accountId\" = ? AND " + POSTED + " AND e.\"postingDate\" <= ?";
+            if (own) {
+                sql += " AND upper(l.\"currencyId\") = ?";
+                p.add(fx.currency());
+            }
+            BigDecimal now = jdbc.sql(sql).params(p).query(BigDecimal.class).single();
+            BigDecimal recorded = SqlRows.dec(st, "ledgerBalance");
+            if (now.subtract(recorded).abs().compareTo(TOLERANCE) > 0) {
+                rows.add(render(row("statementId", st.get("id"), "accountId", accountId, "accountCode", st.get("code"),
+                        "statementDate", st.get("statementDate"), "recorded", recorded, "ledgerNow", now,
+                        "difference", now.subtract(recorded))));
+            }
+        }
+        return check(BANK_STATEMENTS, invariant, TOLERANCE, new Found(rows.size(), false, rows), null);
     }
 
     // ------------------------------------------------------------------ I1–I4: entries and the trial balance
@@ -228,8 +405,8 @@ public class LedgerIntegrityService {
                    AND (abs(l.debit * l."exchangeRate" - l."baseDebit") > :tol + l.debit * :slack
                      OR abs(l.credit * l."exchangeRate" - l."baseCredit") > :tol + l.credit * :slack)
                  ORDER BY e."postingDate", e."entryNumber", l."lineNumber\"""".formatted(POSTED), p);
-        // Information only: approved drafts and reversals never store a rate snapshot (audit P3), so a missing one is
-        // not a ledger defect.
+        // Information only: before Wave C C8, approved drafts and reversals stored no rate snapshot (audit P3), so a
+        // missing one on an older entry is not a ledger defect.
         long unsnapshotted = jdbc.sql("""
                 SELECT count(*) FROM "JournalEntry" e
                  WHERE e."organizationId" = :org AND %s AND e."postingType" <> 'reversal'
@@ -238,7 +415,7 @@ public class LedgerIntegrityService {
                 .formatted(POSTED)).params(p).query(Long.class).single();
         return check(FX_LINES, invariant, TOLERANCE, drift, unsnapshotted == 0 ? null : unsnapshotted
                 + " foreign-currency entr" + (unsnapshotted == 1 ? "y has" : "ies have") + " no rate snapshot"
-                + " (approved drafts never store one)");
+                + " (approved drafts stored none before Wave C C8)");
     }
 
     private IntegrityCheck trialBalance() {

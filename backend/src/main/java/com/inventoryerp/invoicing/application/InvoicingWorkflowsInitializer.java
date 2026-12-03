@@ -209,7 +209,7 @@ public class InvoicingWorkflowsInitializer {
             var journal = journals.resolveSalesJournal((String) full.get("invoicingJournalId"));
             entry = posting.post(new PostingRequest(journal.getCode(), instant(full.get("issueDate")),
                     "Invoice " + full.get("documentNumber"), (String) full.get("currencyId"),
-                    d(full.get("exchangeRate")), "invoice", id, null, null, null, null, null, post));
+                    d(full.get("exchangeRate")), "invoice", id, null, "invoice:" + id, null, null, null, post));
         }
         jdbc.sql("UPDATE \"Document\" SET \"journalEntryId\" = ?, \"amountResidual\" = ?, \"paymentStatus\" ="
                         + " ?::\"PaymentStatus\", \"updatedAt\" = " + NOW + " WHERE id = ?")

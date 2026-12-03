@@ -302,4 +302,51 @@ class PosRetailExtrasIT extends ApiTestSupport {
         assertThat(jdbc.sql("SELECT \"totalAmount\" FROM \"Invoice\" WHERE id = ?").param(sold.get("invoiceId")
                 .asString()).query(BigDecimal.class).single()).isEqualByComparingTo("2000");
     }
+
+    @Test
+    @Order(6)
+    @DisplayName("Wave C: gift cards and no-receipt returns need an Idempotency-Key; a cash gift card links its entry;"
+            + " a group-VAT return reverses tax on each child account, as the sale credits it")
+    void waveCRetailPostings() {
+        Res noKey = call("POST", "/pos/gift-cards", Map.of("amount", 1000, "cashSessionId", sessionId, "method", "cash"),
+                adminToken);
+        assertThat(noKey.status()).isEqualTo(400);
+        assertThat(noKey.raw().body()).contains("An Idempotency-Key header is required");
+        JsonNode card = money(200, "POST", "/pos/gift-cards", Map.of("code", "GCW-" + suffix, "amount", 5000,
+                "cashSessionId", sessionId, "method", "cash"));
+        String entry = jdbc.sql("SELECT \"journalEntryId\" FROM \"PosGiftCard\" WHERE code = ?").param("GCW-" + suffix)
+                .query(String.class).single();
+        assertThat(entry).as("cash gift card keeps its journal link").isNotNull();
+        assertBalanced(entry);
+        assertThat(card.get("balance").decimalValue()).isEqualByComparingTo("5000");
+
+        String liability = jdbc.sql("SELECT a.id FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                + " WHERE a.\"organizationId\" = ? AND c.key = 'current_liability' AND a.\"isPostable\" AND a.\"isActive\""
+                + " AND a.\"deletedAt\" IS NULL AND a.id NOT IN (SELECT \"accountId\" FROM \"AccountMapping\" WHERE"
+                + " \"organizationId\" = ? AND key = 'tax_payable') ORDER BY a.code LIMIT 1").params(demoOrg, demoOrg)
+                .query(String.class).single();
+        String excise = ok(201, "POST", "/taxes", Map.of("name", "WC excise " + suffix, "rate", 10, "type", "sales_tax",
+                "vatCategory", "standard", "accountId", liability)).get("id").asString();
+        String vat = ok(201, "POST", "/taxes", Map.of("name", "WC vat " + suffix, "rate", 8, "type", "vat",
+                "vatCategory", "standard")).get("id").asString();
+        String group = ok(201, "POST", "/taxes", Map.of("name", "WC group " + suffix, "type", "vat", "isGroup", true,
+                "children", List.of(excise, vat))).get("id").asString();
+        jdbc.sql("UPDATE \"Tax\" SET rate = 18 WHERE id = ? AND rate = 0").param(group).update();
+        String taxed = ok(201, "POST", "/products", Map.of("code", "RXG-" + suffix, "name", "Group taxed " + suffix,
+                "productType", "service", "salesPrice", 10000, "taxId", group)).get("id").asString();
+        ok(200, "PATCH", "/pos/settings", Map.of("retail", Map.of("noReceiptReturns", "any")));
+        JsonNode ret = money(200, "POST", "/pos/returns/no-receipt", Map.of("cashSessionId", sessionId, "reason",
+                "Group VAT", "lines", List.of(Map.of("productId", taxed, "quantity", 1)), "refundTo", "store_credit",
+                "partnerId", customerId, "stockDisposition", "no_return", "overrideById", adminId, "overridePin", PIN));
+        String je = jdbc.sql("SELECT \"journalEntryId\" FROM \"PosNoReceiptReturn\" WHERE id = ?")
+                .param(ret.get("id").asString()).query(String.class).single();
+        assertBalanced(je);
+        List<String> taxAccounts = jdbc.sql("SELECT DISTINCT \"accountId\" FROM \"JournalLine\" WHERE \"journalEntryId\" = ?"
+                + " AND description = 'Output tax reversed' AND debit > 0").param(je).query(String.class).list();
+        assertThat(taxAccounts).as("one debit per child tax account").hasSize(2).contains(liability);
+        Res replayless = call("POST", "/pos/returns/no-receipt", Map.of("cashSessionId", sessionId, "reason", "x",
+                "lines", List.of(Map.of("productId", taxed, "quantity", 1)), "refundTo", "store_credit", "partnerId",
+                customerId, "stockDisposition", "no_return", "overrideById", adminId, "overridePin", PIN), adminToken);
+        assertThat(replayless.status()).isEqualTo(400);
+    }
 }

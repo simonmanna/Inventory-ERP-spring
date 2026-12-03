@@ -13,7 +13,6 @@ import com.inventoryerp.shared.web.EntityJson;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -361,7 +360,8 @@ public class RecurringJournalService {
         // R3: post() below runs in system context, which lets control accounts through; a template may not.
         posting.assertManualPostingAllowed(accountIds(lines));
         PostingRequest request = new PostingRequest((String) t.get("journalCode"),
-                date.atStartOfDay(ZoneOffset.UTC).toInstant(), description(t, date), (String) t.get("currencyId"),
+                // Wave C (C8): the run day is an organisation-local day (UTC midnight is the day before west of UTC)
+                AccountingDay.start(date, AccountingDay.zone(jdbc)), description(t, date), (String) t.get("currencyId"),
                 null, "recurring_entry", id, null, key, (String) t.get("branchId"), (String) t.get("costCenterId"),
                 null, lines);
         // An unapproved post-mode template stages drafts until a second user approves it (R3).

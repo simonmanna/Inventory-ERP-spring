@@ -88,7 +88,7 @@ public class FiscalYearController {
 
     @PostMapping("/{id}/close")
     @Idempotent
-    @RequirePermissions(Permissions.FISCAL_PERIOD__UPDATE)
+    @RequirePermissions(Permissions.FISCAL_YEAR__CLOSE)
     public Map<String, Object> close(@PathVariable String id, @RequestBody(required = false) CloseFiscalYearRequest dto) {
         return years.close(id, dto == null || dto.lockPeriods() == null || dto.lockPeriods());
     }

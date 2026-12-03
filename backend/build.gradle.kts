@@ -126,7 +126,8 @@ val perfTest by tasks.registering(Test::class) {
     testLogging { showStandardStreams = true }
     listOf("pos.checkout.assert", "pos.checkout.dumpSql", "pos.checkout.dumpTail", "pos.checkout.traceSql",
         "pos.checkout.p95.ms", "pos.checkout.prodRttMs",
-        "pos.checkout.runs", "pos.checkout.warmup").forEach { key ->
+        "pos.checkout.runs", "pos.checkout.warmup", "gl.volume.entries", "gl.volume.assert",
+        "gl.volume.p95.ms").forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
     System.getProperty("perf.jfr")?.let { jvmArgs("-XX:StartFlightRecording=filename=$it,settings=profile") }

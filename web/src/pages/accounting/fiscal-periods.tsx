@@ -50,7 +50,9 @@ function FiscalPeriodsPage() {
   // Same permissions the backend enforces (FiscalPeriodController / PeriodCloseController).
   const has = useAuthStore((s) => s.hasPermission);
   const canCreate = has(PERMISSIONS.fiscalPeriod.create);
-  const canUpdate = has(PERMISSIONS.fiscalPeriod.update);
+  // Wave C (C5): closing and locking have their own permissions
+  const canClose = has(PERMISSIONS.fiscalPeriod.close);
+  const canLock = has(PERMISSIONS.fiscalPeriod.lock);
   const canReopen = has(PERMISSIONS.fiscalPeriod.reopen);
   const [page, setPage] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
@@ -212,7 +214,7 @@ function FiscalPeriodsPage() {
                           >
                             {tx('Checklist')}
                           </Button>
-                          {p.status === 'open' && canUpdate && (
+                          {p.status === 'open' && canClose && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -236,7 +238,7 @@ function FiscalPeriodsPage() {
                                 <RotateCcw className="h-3 w-3" /> {tx('Reopen')}
                               </Button>
                               )}
-                              {canUpdate && (
+                              {canLock && (
                               <Button
                                 variant="outline"
                                 size="sm"

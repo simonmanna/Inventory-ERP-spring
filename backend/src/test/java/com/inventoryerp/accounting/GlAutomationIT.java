@@ -120,6 +120,23 @@ class GlAutomationIT extends AccountingFixtures {
     }
 
     @Test
+    @DisplayName("Wave C (C8): a recurring entry is dated on the organisation's day, also west of UTC")
+    void recurringDateIsOrgLocal() {
+        Books b = freshBooks();
+        jdbc.sql("UPDATE \"Organization\" SET timezone = 'America/New_York' WHERE id = ?").param(b.org()).update();
+        monthlyPeriods(b, lastAndThisMonth());
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("America/New_York"));
+        String id = okAs(b, 201, "POST", "/recurring-entries", template(b, "monthly", today, "post", 30)).get("id")
+                .asString();
+        approveAsChecker(b, "/recurring-entries/" + id);
+        JsonNode run = okAs(b, 200, "POST", "/recurring-entries/" + id + "/run", Map.of("date", today.toString()));
+        String entry = run.get("journalEntryId").asString();
+        assertThat(jdbc.sql("SELECT ((\"postingDate\" AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York')::date::text"
+                + " FROM \"JournalEntry\" WHERE id = ?").param(entry).query(String.class).single())
+                .isEqualTo(today.toString());
+    }
+
+    @Test
     @DisplayName("[ADR-S073] recurring: draft mode stages a draft the template author cannot approve")
     void recurringDraftIsMakerChecker() {
         Books b = freshBooks();
@@ -299,7 +316,7 @@ class GlAutomationIT extends AccountingFixtures {
     }
 
     @Test
-    @DisplayName("[ADR-S073] prepaid expense schedule: daily method, closed period refused")
+    @DisplayName("[ADR-S073] prepaid expense schedule: daily method; a closed month's slice posts in the open period")
     void prepaidScheduleAndClosedPeriod() {
         Books b = freshBooks();
         LocalDate[] months = lastAndThisMonth();
@@ -316,10 +333,15 @@ class GlAutomationIT extends AccountingFixtures {
         }
         assertThat(total).isEqualByComparingTo("600");
         approveAsChecker(b, "/deferrals/" + s.get("id").asString());
-        Res refused = as(b, "POST", "/deferrals/" + s.get("id").asString() + "/release",
+        // Wave C (C4): a slice of the closed month is no longer refused; it posts today, in the open period.
+        Res released = as(b, "POST", "/deferrals/" + s.get("id").asString() + "/release",
                 Map.of("asOf", months[0].plusMonths(1).minusDays(1).toString()));
-        assertThat(refused.status()).isEqualTo(400);
-        assertThat(refused.body().get("message").asString()).contains("closed");
+        assertThat(released.status()).as(released.raw().body()).isEqualTo(200);
+        assertThat(jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
+                + " 'deferral_release' AND \"postingDate\" < ?::timestamp").params(b.org(), months[1] + " 00:00:00")
+                .query(Long.class).single()).as("nothing posted into the closed month").isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
+                + " 'deferral_release'").param(b.org()).query(Long.class).single()).isPositive();
         Res wrongTarget = as(b, "POST", "/deferrals", Map.of("name", "Bad", "kind", "expense", "targetAccountId",
                 account(b.org(), mappedCode(b.org(), "default_bank")), "totalAmount", 10, "startDate",
                 months[1].toString(), "months", 1));

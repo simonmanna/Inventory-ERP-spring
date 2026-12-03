@@ -25,8 +25,9 @@ import {
   useGroupMenuItems,
 } from '@/pages/pos/pos-features-api';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number) => `UGX ${n.toLocaleString()}`;
+const fmt = (n: number) => formatCurrency(n);
 const selectCls = 'w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-sm';
 
 export default function ModifiersPage() {

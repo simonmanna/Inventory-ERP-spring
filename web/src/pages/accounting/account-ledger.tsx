@@ -20,8 +20,17 @@ export function AccountLedgerPage() {
 
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 200;
 
-  const { data, isLoading, isError, error } = useAccountLedger(id, { from: from || undefined, to: to || undefined });
+  const { data, isLoading, isError, error } = useAccountLedger(id, {
+    from: from || undefined,
+    to: to || undefined,
+    page,
+    pageSize,
+  });
+  const total = data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   const money = useAccountingMoney();
 
   const account = data?.account;
@@ -30,7 +39,8 @@ export function AccountLedgerPage() {
 
   const rows = data?.lines ?? [];
   const creditNormal = data?.normalBalance === 'credit';
-  const hasOpening = data?.openingBalance !== undefined && data?.openingBalance !== null && !!from;
+  const hasOpening = data?.openingBalance !== undefined && data?.openingBalance !== null && !!from && page === 1;
+  const broughtForward = page > 1 ? data?.pageOpeningBalance : undefined;
 
   /**
    * Balances arrive as debit-minus-credit. Show the amount with its side (Dr / Cr),
@@ -73,14 +83,20 @@ export function AccountLedgerPage() {
       <div className="flex flex-wrap items-end gap-3 p-3 bg-white border rounded-lg shadow-sm">
         <div className="space-y-1 min-w-[150px]">
           <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">{tx('From')}</Label>
-          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9 text-xs" />
+          <Input type="date" value={from} onChange={(e) => {
+              setFrom(e.target.value);
+              setPage(1);
+            }} className="h-9 text-xs" />
         </div>
         <div className="space-y-1 min-w-[150px]">
           <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">{tx('To')}</Label>
-          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9 text-xs" />
+          <Input type="date" value={to} onChange={(e) => {
+              setTo(e.target.value);
+              setPage(1);
+            }} className="h-9 text-xs" />
         </div>
         {isActiveFilter && (
-          <Button variant="ghost" size="sm" onClick={() => { setFrom(''); setTo(''); }}
+          <Button variant="ghost" size="sm" onClick={() => { setFrom(''); setTo(''); setPage(1); }}
             className="h-9 text-xs">{tx('Clear')}</Button>
         )}
       </div>
@@ -134,6 +150,13 @@ export function AccountLedgerPage() {
                     <TableCell className="text-right text-xs font-bold pr-5">{balanceCell(data?.openingBalance)}</TableCell>
                   </TableRow>
                 )}
+                {broughtForward !== undefined && (
+                  <TableRow className="bg-muted/10">
+                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap" />
+                    <TableCell colSpan={4} className="text-xs font-semibold">{tx('Brought forward')}</TableCell>
+                    <TableCell className="text-right text-xs font-bold pr-5">{balanceCell(broughtForward)}</TableCell>
+                  </TableRow>
+                )}
                 {rows.map((r) => (
                   <TableRow key={r.id} className="hover:bg-muted/20 cursor-pointer"
                     onClick={() => navigate(`/journal-entries/${r.journalEntryId}`)}>
@@ -157,6 +180,25 @@ export function AccountLedgerPage() {
               )}
             </TableBody>
           </Table>
+          {pages > 1 && (
+            <div className="flex items-center justify-between border-t px-4 py-2 text-xs text-muted-foreground">
+              <span>
+                {tx('Lines {{a}}–{{b}} of {{n}}', {
+                  a: (page - 1) * pageSize + 1,
+                  b: Math.min(page * pageSize, total),
+                  n: total,
+                })}
+              </span>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                  {tx('Previous')}
+                </Button>
+                <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+                  {tx('Next')}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

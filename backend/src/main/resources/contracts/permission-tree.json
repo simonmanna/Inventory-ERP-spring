@@ -78,7 +78,16 @@
     "read": "fiscal_period:read",
     "update": "fiscal_period:update",
     "delete": "fiscal_period:delete",
-    "reopen": "fiscal_period:reopen"
+    "reopen": "fiscal_period:reopen",
+    "closeOverride": "fiscal_period:close_override",
+    "close": "fiscal_period:close",
+    "lock": "fiscal_period:lock"
+  },
+  "fiscalYear": {
+    "close": "fiscal_year:close"
+  },
+  "bankReconciliation": {
+    "approve": "bank_reconciliation:approve"
   },
   "setting": {
     "read": "setting:read",

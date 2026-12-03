@@ -899,8 +899,7 @@ public class BackupService {
             log.warn("Restoring {} into NEW database \"{}\"", file.getFileName(), target);
             execPg("createdb", List.of("--no-password", "--template=template0", target), pg.env(), 0);
             created = target;
-            execPg("pg_restore", List.of("--no-owner", "--no-password", "--exit-on-error", "--dbname=" + target,
-                    prepared[0].toString()), pg.env(), timeoutMs(2));
+            execPg("pg_restore", restoreArgs(target, prepared[0].toString()), pg.env(), timeoutMs(2));
             Map<String, Object> checks = new LinkedHashMap<>();
             checks.put("tocEntries", toc);
             checks.put("checksum", checksum);
@@ -1584,6 +1583,17 @@ public class BackupService {
 
     /** Connection for the client tools: always the database the API writes to; PGUSER may override the role. */
     record PgConnection(Map<String, String> env, String database) {}
+
+    /**
+     * The pg_restore arguments of a restore into a new database. Wave C (C6): {@code --no-privileges} /
+     * {@code --no-acl}, so the dump's GRANTs and {@code ALTER DEFAULT PRIVILEGES FOR ROLE <owner>} (which a restoring
+     * role that is not the owner may not run) do not abort the restore; the restored database gets its grants from the
+     * Flyway afterMigrate callback when the API is pointed at it.
+     */
+    static List<String> restoreArgs(String target, String dumpFile) {
+        return List.of("--no-owner", "--no-privileges", "--no-acl", "--no-password", "--exit-on-error",
+                "--dbname=" + target, dumpFile);
+    }
 
     PgConnection pgConnection() throws IOException {
         Map<String, String> pgEnv = new LinkedHashMap<>(System.getenv());

@@ -141,6 +141,11 @@ public class PeriodCloseChecklistService {
         checks.add(check("stock_posting", "Stock postings finished", true,
                 count(PeriodCloseService.UNPOSTED_STOCK_JOBS, org, startAt, endAt, startAt, endAt)));
         checks.add(check("inventory_mutations", "No pending stock documents", true, mutations));
+        // Wave C (C4): as the close gate, refused offline sales / payments up to the period end
+        checks.add(check("sync_money_dead_letters", "No refused offline sales or payments (Sync dead letters)", true,
+                count("SELECT count(*) FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ? AND status IN ('open',"
+                        + " 'investigating') AND \"opType\" = ANY(?::text[]) AND coalesce(\"occurredAt\", \"createdAt\")"
+                        + " <= ?", org, PeriodCloseService.SYNC_MONEY_OP_TYPES.toArray(String[]::new), endAt)));
         checks.add(check("inventory_exceptions", "No open inventory exceptions", true,
                 count(PeriodCloseService.OPEN_SALE_LINE_EXCEPTIONS, org, InventoryTieOutMonitor.KIND,
                         InventoryTieOutMonitor.INTEGRITY_KIND_PREFIX, startAt, endAt, startAt, endAt)));
@@ -159,6 +164,11 @@ public class PeriodCloseChecklistService {
                 count("SELECT count(*) FROM \"InventoryException\" WHERE \"organizationId\" = ? AND kind = ? AND"
                         + " status::text = 'open' AND \"createdAt\" >= ?", org, InventoryTieOutMonitor.KIND, startAt)));
         checks.add(arApTieOut);
+        // Wave C (C3): as the close gate, an open ledger integrity finding (a GL check or a sub-ledger tie-out of the
+        // nightly ledger check) holds the close unless it is overridden with a reason
+        checks.add(check("ledger_integrity", "Ledger integrity check clean (no open finding)", true,
+                count("SELECT count(*) FROM \"LedgerIntegrityFinding\" WHERE \"organizationId\" = ? AND status = 'open'",
+                        org)));
         // FX-7 (ADR-S082): foreign-currency monetary balances open at period end should be revalued for the period
         // (advisory: the run is a period-end step, not a lock). Found = open (account, currency) balances when no
         // revaluation was recorded for this period.
@@ -172,6 +182,12 @@ public class PeriodCloseChecklistService {
                 + RevaluationService.MONETARY + " GROUP BY l.\"accountId\", upper(l.\"currencyId\") HAVING"
                 + " sum(l.debit - l.credit) <> 0) x", org, endAt);
         checks.add(check("fx_revaluation", "Foreign-currency balances revalued for the period", false, foreignOpen));
+        // Wave C (C4): deferral slices due by the period end that have not posted (a failed run keeps its reason on
+        // the slice, Accounting → Deferrals). Advisory: the next nightly run posts them, into an open day if needed.
+        checks.add(check("deferral_releases", "Deferral releases due in the period posted", false,
+                count("SELECT count(*) FROM \"DeferralRelease\" r JOIN \"DeferralSchedule\" s ON s.id = r.\"scheduleId\""
+                        + " WHERE r.\"organizationId\" = ? AND r.status = 'planned' AND s.status = 'active' AND"
+                        + " s.\"approvedAt\" IS NOT NULL AND r.\"periodEnd\" <= CAST(? AS date)", org, end)));
         checks.add(check("draft_journals", "No draft journal entries", false,
                 count("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND status::text = 'draft'"
                         + " AND \"postingDate\" >= ? AND \"postingDate\" <= ?", org, startAt, endAt)));

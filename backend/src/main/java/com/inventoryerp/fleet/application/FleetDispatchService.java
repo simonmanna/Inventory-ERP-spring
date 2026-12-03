@@ -1850,21 +1850,39 @@ public class FleetDispatchService {
             return;
         }
         String lineId = (String) l.get("id");
+        // Wave C (C1): the line row is locked so two corrections of one line cannot both book the same difference
         BigDecimal booked = db.jdbc().sql("SELECT \"lossValue\" FROM \"FleetLoadLine\" WHERE id = ? AND \"organizationId\""
-                + " = ?").params(lineId, FleetDb.org()).query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);
+                + " = ? FOR UPDATE").params(lineId, FleetDb.org()).query(BigDecimal.class).optional()
+                .orElse(BigDecimal.ZERO);
+        int scale = posting == null ? 2 : posting.baseScale();
         BigDecimal target = SqlRows.dec(l, "stockValue").multiply(lossQty.min(dispatched))
-                .divide(dispatched, 2, RoundingMode.HALF_UP);
+                .divide(dispatched, scale, RoundingMode.HALF_UP);
         BigDecimal diff = target.subtract(booked);
         if (diff.signum() == 0) {
             return;
         }
+        // Wave C (C1, audit P1-1): the key names the revision of this line's loss, not its target value. A loss that
+        // goes 0 -> 5 -> 0 -> 5 used to reuse "...:5", the replay returned the first entry and the third change was
+        // never posted while lossValue said 5.
+        String prefix = "delivery-loss:" + lineId + ":";
+        long revision = db.jdbc().sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
+                + " AND \"postingKey\" LIKE ? AND \"reversalOfId\" IS NULL").params(FleetDb.org(), prefix + "%")
+                .query(Long.class).single();
         stockPosting.postDeliveryLoss((String) l.get("productId"), diff, Instant.now(), "fleet_trip", tripId,
-                "delivery-loss:" + lineId + ":" + target.toPlainString(), account, "Delivery loss · trip " + code);
+                prefix + "r" + (revision + 1) + ":" + target.toPlainString(), account, "Delivery loss · trip " + code);
         db.jdbc().sql("UPDATE \"FleetLoadLine\" SET \"lossValue\" = ? WHERE id = ? AND \"organizationId\" = ?")
                 .params(target, lineId, FleetDb.org()).update();
     }
 
     private com.inventoryerp.inventory.application.StockPostingService stockPosting;
+
+    private com.inventoryerp.accounting.application.PostingService posting;
+
+    /** Wave C: the base currency's decimal places for the loss value. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPosting(com.inventoryerp.accounting.application.PostingService posting) {
+        this.posting = posting;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setStockPosting(com.inventoryerp.inventory.application.StockPostingService stockPosting) {

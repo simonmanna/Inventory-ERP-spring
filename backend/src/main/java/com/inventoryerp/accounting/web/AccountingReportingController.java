@@ -2,6 +2,7 @@ package com.inventoryerp.accounting.web;
 
 import com.inventoryerp.accounting.application.DetailedReportService;
 import com.inventoryerp.accounting.application.FinancialReportsService;
+import com.inventoryerp.accounting.application.LedgerIntegrityMonitor;
 import com.inventoryerp.accounting.application.LedgerIntegrityService;
 import com.inventoryerp.accounting.application.LedgerIntegrityService.IntegrityReport;
 import com.inventoryerp.accounting.application.PosGlReconciliationService;
@@ -11,11 +12,13 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -32,9 +35,14 @@ public class AccountingReportingController {
     private final PosGlReconciliationService posGlRecon;
     private final ReportSnapshotService snapshots;
     private final LedgerIntegrityService integrity;
+    private final com.inventoryerp.accounting.application.LedgerFindingsService findings;
+    private final LedgerIntegrityMonitor monitor;
 
     public AccountingReportingController(FinancialReportsService reports, DetailedReportService detailed,
-            PosGlReconciliationService posGlRecon, ReportSnapshotService snapshots, LedgerIntegrityService integrity) {
+            PosGlReconciliationService posGlRecon, ReportSnapshotService snapshots, LedgerIntegrityService integrity,
+            com.inventoryerp.accounting.application.LedgerFindingsService findings, LedgerIntegrityMonitor monitor) {
+        this.findings = findings;
+        this.monitor = monitor;
         this.reports = reports;
         this.detailed = detailed;
         this.posGlRecon = posGlRecon;
@@ -63,8 +71,9 @@ public class AccountingReportingController {
 
     @GetMapping("/account-ledger/{accountId}")
     public Map<String, Object> accountLedger(@PathVariable String accountId, @RequestParam(required = false) String from,
-            @RequestParam(required = false) String to) {
-        return reports.accountLedger(accountId, from, to);
+            @RequestParam(required = false) String to, @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer pageSize) {
+        return reports.accountLedger(accountId, from, to, page, pageSize);
     }
 
     @GetMapping("/general-ledger")
@@ -119,6 +128,45 @@ public class AccountingReportingController {
     @GetMapping("/integrity")
     public IntegrityReport integrity() {
         return integrity.run();
+    }
+
+    /** Wave C (C3), Spring-only: the nightly check's findings (open, and resolved in the last 30 days). */
+    @GetMapping("/integrity/findings")
+    public List<Map<String, Object>> integrityFindings() {
+        return findings.findings();
+    }
+
+    /**
+     * Wave C (C3), Spring-only: run the checks now and record the findings, as the nightly job does (after a correction,
+     * to clear a finding without waiting a day). A heavy read of the whole ledger, so it needs the period-end
+     * permission too.
+     */
+    @PostMapping("/integrity/run")
+    @RequirePermissions(Permissions.FISCAL_PERIOD__UPDATE)
+    public Map<String, Object> runIntegrity() {
+        LedgerIntegrityMonitor.Outcome out = monitor.check();
+        return Map.of("ok", out.report().ok(), "opened", out.opened(), "resolved", out.resolved(), "checkedAt",
+                out.report().checkedAt());
+    }
+
+    /** Wave C (C3), Spring-only: posting keys replayed with other lines (I13), not yet reviewed. */
+    @GetMapping("/integrity/posting-key-conflicts")
+    public List<Map<String, Object>> postingKeyConflicts() {
+        return findings.conflicts();
+    }
+
+    /** Wave C (C3): the resolution of one posting-key conflict. */
+    public record ResolveConflictRequest(
+            @jakarta.validation.constraints.NotBlank(message = "resolution should not be empty")
+            @jakarta.validation.constraints.Size(max = 500, message = "resolution must be shorter than or equal to 500"
+                    + " characters") String resolution) {}
+
+    /** Wave C (C3), Spring-only: mark a posting-key conflict reviewed (posting permission; audited). */
+    @PostMapping("/integrity/posting-key-conflicts/{id}/resolve")
+    @RequirePermissions(Permissions.JOURNAL_ENTRY__POST)
+    public Map<String, Object> resolveConflict(@PathVariable String id,
+            @jakarta.validation.Valid @RequestBody ResolveConflictRequest dto) {
+        return findings.resolveConflict(id, dto.resolution());
     }
 
     /**

@@ -24,6 +24,13 @@ import org.springframework.stereotype.Service;
 public class SyncDeadLetterService {
 
     /** ADR-S083 S5 statuses. */
+    /**
+     * Wave C (C4): offline sales dated by the op's {@code occurredAt} (the invoice issue date, its journal and payment
+     * dates), so re-running them dated now moves them into the open period. Other money ops carry their own date in the
+     * payload and are corrected from the device.
+     */
+    public static final List<String> REDATABLE_OP_TYPES = List.of("sale.checkout", "tab.settle");
+
     public static final List<String> STATUSES = List.of("open", "investigating", "resolved", "retried", "discarded");
 
     /** Failure code of dead letters written before V593 (no failure code recorded): legacy / unknown. */
@@ -170,6 +177,37 @@ public class SyncDeadLetterService {
         SyncPushService.Op op = storedOp(row);
         audit.record(AuditInput.of("SyncOpDeadLetter", id, "update", null, Obj.of("action", "retry", "note", note,
                 "opType", row.get("opType"), "opId", row.get("opId"))));
+        Map<String, Object> result = push.retry(pushDevice(row, device), op);
+        Map<String, Object> after = db.first(SyncOpDeadLetter.class, "id = ?", id);
+        return Obj.of("id", id, "status", after == null ? null : after.get("status"), "result", result);
+    }
+
+    /**
+     * Wave C (C4): run an offline sale, refund, payment or expense the server refused because its day is in a closed or
+     * locked fiscal period again, dated now (the open period). Nothing of it committed, so it runs once under its
+     * original opId; the server re-checks every other rule. The original time stays on the dead letter and in the
+     * audit log with the supervisor's note.
+     */
+    public Map<String, Object> redate(String id, String noteIn) {
+        String note = requireNote(noteIn);
+        Map<String, Object> row = active(id);
+        if (!REDATABLE_OP_TYPES.contains((String) row.get("opType"))) {
+            throw ApiException.badRequest("Only an offline sale (checkout or tab settlement) can be re-dated");
+        }
+        String error = String.valueOf(row.get("error"));
+        if (!error.contains("' is closed; reopen or post to a different period") && !error.contains("' is locked;"
+                + " cannot post on")) {
+            throw ApiException.badRequest("Only an operation refused because its fiscal period is closed or locked can"
+                    + " be re-dated; correct and resubmit it from the device");
+        }
+        Map<String, Object> device = deviceOf(row);
+        SyncPushService.Op stored = storedOp(row);
+        String now = com.inventoryerp.kernel.web.JsonConfig.toJsIso(java.time.Instant.now());
+        SyncPushService.Op op = new SyncPushService.Op(stored.opId(), stored.deviceSeq(), stored.type(),
+                stored.actorUserId(), now, stored.payload());
+        audit.record(AuditInput.of("SyncOpDeadLetter", id, "update", null, Obj.of("action", "redate", "note", note,
+                "opType", row.get("opType"), "opId", row.get("opId"), "originalOccurredAt", stored.occurredAt(),
+                "occurredAt", now)));
         Map<String, Object> result = push.retry(pushDevice(row, device), op);
         Map<String, Object> after = db.first(SyncOpDeadLetter.class, "id = ?", id);
         return Obj.of("id", id, "status", after == null ? null : after.get("status"), "result", result);

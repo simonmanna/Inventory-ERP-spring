@@ -159,10 +159,33 @@ public class FinancialReportsService {
         return s;
     }
 
+    /** Lines an unpaged account ledger may return (Wave C, C6); past it the caller narrows the range or pages. */
+    public static final int ACCOUNT_LEDGER_UNPAGED_MAX = 20_000;
+
+    /** Largest page of the account ledger (Wave C, C6). */
+    public static final int ACCOUNT_LEDGER_PAGE_MAX = 1_000;
+
     @Transactional(readOnly = true)
     public Map<String, Object> accountLedger(String accountId, String from, String to) {
+        return accountLedger(accountId, from, to, null, null);
+    }
+
+    /**
+     * One account's posted lines with a running balance. Wave C (C6): optionally paged ({@code page} from 1,
+     * {@code pageSize} up to {@value #ACCOUNT_LEDGER_PAGE_MAX}); the running balance of a page starts from everything
+     * before it, and {@code closingBalance} is always the balance at the end of the range. An unpaged request over
+     * {@value #ACCOUNT_LEDGER_UNPAGED_MAX} lines is refused instead of loading them all.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> accountLedger(String accountId, String from, String to, Integer page, Integer pageSize) {
         Map<String, Object> account = SqlRows.one(jdbc.sql("SELECT * FROM \"Account\" WHERE id = ? AND \"organizationId\" = ?"
                 + " AND \"deletedAt\" IS NULL").params(accountId, org()));
+        if (page != null && page < 1) {
+            throw ApiException.badRequest("page must not be less than 1");
+        }
+        if (pageSize != null && (pageSize < 1 || pageSize > ACCOUNT_LEDGER_PAGE_MAX)) {
+            throw ApiException.badRequest("pageSize must be between 1 and " + ACCOUNT_LEDGER_PAGE_MAX);
+        }
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("org", org());
         params.put("acct", accountId);
@@ -176,12 +199,42 @@ public class FinancialReportsService {
                     + " AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" < ?")
                     .params(org(), accountId, FiscalPeriodControl.ts(start)).query(BigDecimal.class).single();
         }
+        String inRange = " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
+                + " WHERE l.\"organizationId\" = :org AND l.\"accountId\" = :acct AND e.status::text IN ('posted', 'reversed')"
+                + range;
+        // a stable order, so pages neither repeat nor skip lines posted on the same instant
+        String order = " ORDER BY e.\"postingDate\" ASC, e.\"entryNumber\" ASC, l.\"lineNumber\" ASC, l.id ASC";
+        Map<String, Object> totals = SqlRows.one(spec("SELECT count(*) AS n, coalesce(sum(l.\"baseDebit\" -"
+                + " l.\"baseCredit\"), 0) AS net" + inRange, params));
+        long total = ((Number) totals.get("n")).longValue();
+        BigDecimal closing = opening.add(SqlRows.dec(totals, "net"));
+        boolean paged = page != null || pageSize != null;
+        if (!paged && total > ACCOUNT_LEDGER_UNPAGED_MAX) {
+            throw ApiException.badRequest("This account has " + total + " ledger lines in the range: narrow the date"
+                    + " range or page through it (page, pageSize)");
+        }
+        int size = pageSize == null ? 200 : pageSize;
+        int pageNo = page == null ? 1 : page;
+        long offset = paged ? (long) (pageNo - 1) * size : 0;
         BigDecimal running = opening;
+        if (paged && offset > 0) {
+            Map<String, Object> before = new LinkedHashMap<>(params);
+            before.put("skip", offset);
+            running = running.add(spec("SELECT coalesce(sum(d), 0) FROM (SELECT l.\"baseDebit\" - l.\"baseCredit\" AS d"
+                    + inRange + order + " LIMIT :skip) x", before).query(BigDecimal.class).single());
+        }
+        BigDecimal pageOpening = running;
+        Map<String, Object> rowParams = new LinkedHashMap<>(params);
+        String window = "";
+        if (paged) {
+            rowParams.put("lim", size);
+            rowParams.put("off", offset);
+            window = " LIMIT :lim OFFSET :off";
+        }
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> l : SqlRows.list(spec("SELECT l.id, l.\"journalEntryId\", e.\"postingDate\", e.\"entryNumber\", l.description,"
-                + " l.\"baseDebit\", l.\"baseCredit\" FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
-                + " WHERE l.\"organizationId\" = :org AND l.\"accountId\" = :acct AND e.status::text IN ('posted', 'reversed')" + range
-                + " ORDER BY e.\"postingDate\" ASC, l.\"lineNumber\" ASC", params))) {
+        for (Map<String, Object> l : SqlRows.list(spec("SELECT l.id, l.\"journalEntryId\", e.\"postingDate\","
+                + " e.\"entryNumber\", l.description, l.\"baseDebit\", l.\"baseCredit\"" + inRange + order + window,
+                rowParams))) {
             running = running.add(SqlRows.dec(l, "baseDebit")).subtract(SqlRows.dec(l, "baseCredit"));
             rows.add(body("id", l.get("id"), "journalEntryId", l.get("journalEntryId"), "date", l.get("postingDate"),
                     "entryNumber", l.get("entryNumber"), "description", l.get("description"),
@@ -189,8 +242,15 @@ public class FinancialReportsService {
                     "balance", plain(running)));
         }
         AccountMeta meta = account == null ? null : accounts.meta(java.util.Set.of(accountId)).get(accountId);
-        return body("account", account, "normalBalance", meta == null ? "debit" : meta.normalBalance(),
-                "openingBalance", plain(opening), "lines", rows, "closingBalance", plain(running));
+        Map<String, Object> out = body("account", account, "normalBalance", meta == null ? "debit" : meta.normalBalance(),
+                "openingBalance", plain(opening), "lines", rows, "closingBalance", plain(closing));
+        if (paged) {
+            out.put("page", pageNo);
+            out.put("pageSize", size);
+            out.put("total", total);
+            out.put("pageOpeningBalance", plain(pageOpening));
+        }
+        return out;
     }
 
     @Transactional(readOnly = true)

@@ -191,6 +191,13 @@ export const REPORT_CATALOG: readonly ReportDescriptor[] = [
     route: '/inventory-gl-tieout',
   },
   {
+    id: 'accounting.ledger-integrity',
+    label: 'Ledger Integrity',
+    group: 'Accounting',
+    permission: 'report:accounting',
+    route: '/ledger-integrity',
+  },
+  {
     id: 'money.reports',
     label: 'Money Reports',
     group: 'Money',

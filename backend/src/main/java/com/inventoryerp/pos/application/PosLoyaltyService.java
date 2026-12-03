@@ -24,6 +24,7 @@ import com.inventoryerp.pos.domain.StoreCredit;
 import com.inventoryerp.pos.domain.StoreCreditLedger;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
+import com.inventoryerp.kernel.common.Money;
 import java.math.BigDecimal;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -179,19 +180,22 @@ public class PosLoyaltyService {
         if (pts < min) {
             throw ApiException.badRequest("Minimum redemption is " + min + " points");
         }
-        Map<String, Object> out = pointsTx(() -> {
+        // Wave C (C1, audit P1-2): the points deduction and the store credit (with its journal) are one unit. Before,
+        // the deduction committed first and a failed credit (no store-credit mapping, a locked period) lost the points.
+        return pointsTx(() -> {
             lockCustomer("points", partnerId);
-            return redeemLocked(program, partnerId, pts, documentId);
+            Map<String, Object> out = redeemLocked(program, partnerId, pts, documentId);
+            // R-series (audit P1-6): the points' value becomes store credit the till takes as a store_credit tender;
+            // Wave C: valued in decimals at the base currency's scale, never through a double product.
+            BigDecimal value = BigDecimal.valueOf(pts).multiply(Money.dec(program.get("currencyPerPoint")))
+                    .setScale(posting.baseScale(), java.math.RoundingMode.HALF_UP);
+            if (value.signum() > 0) {
+                Map<String, Object> credited = creditFromLoyalty(partnerId, value, pts);
+                out = new java.util.LinkedHashMap<>(out);
+                out.put("storeCreditBalance", credited.get("balance"));
+            }
+            return out;
         });
-        // R-series (audit P1-6): the points' value becomes store credit the till takes as a store_credit tender; before,
-        // the points were deducted and the sale never got cheaper.
-        double value = num(out.get("ugxValue"));
-        if (value > 0) {
-            Map<String, Object> credited = creditFromLoyalty(partnerId, value, pts);
-            out = new java.util.LinkedHashMap<>(out);
-            out.put("storeCreditBalance", credited.get("balance"));
-        }
-        return out;
     }
 
     /** Loyalty Rewards expense ({@code LOYALTY-REWARDS}), created with its mapping on first use. */
@@ -200,8 +204,8 @@ public class PosLoyaltyService {
     }
 
     /** Store credit funded by the loyalty-rewards expense (Dr Loyalty Rewards, Cr store-credit liability). */
-    private Map<String, Object> creditFromLoyalty(String partnerId, double amount, double pts) {
-        return creditFunded(partnerId, BigDecimal.valueOf(amount), loyaltyExpenseAccount(), null,
+    private Map<String, Object> creditFromLoyalty(String partnerId, BigDecimal amount, double pts) {
+        return creditFunded(partnerId, amount, loyaltyExpenseAccount(), null,
                 "Loyalty points redeemed · " + JsFormat.str(pts) + " points", "loyalty_redemption", null);
     }
 
@@ -235,14 +239,22 @@ public class PosLoyaltyService {
             Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?",
                     orgId, partnerId);
             boolean reactivate = row != null && !Boolean.TRUE.equals(row.get("isActive"));
+            if (row != null && documentId != null && jdbc.sql("SELECT count(*) FROM \"StoreCreditLedger\" WHERE"
+                    + " \"organizationId\" = ? AND \"storeCreditId\" = ? AND reason = ? AND \"documentId\" = ?")
+                    .params(orgId, row.get("id"), source, documentId).query(Long.class).single() > 0) {
+                // Wave C: this refund / return already became store credit (a replay): nothing is issued twice
+                return Obj.of("balance", PosSql.js(SqlRows.dec(row, "balance")));
+            }
             if (row == null) {
                 row = db.insert(StoreCredit.class, Obj.of("organizationId", orgId, "partnerId", partnerId,
                         "source", source));
             }
             String liability = TenderAccount.resolve(jdbc, determination, orgId, "store_credit", null, null).accountId();
             String amt = amount.stripTrailingZeros().toPlainString();
+            // Wave C: a credit from a refund or return is keyed on that document, so a replay cannot issue it twice
+            String key = documentId == null ? null : "store_credit:" + source + ":" + documentId;
             posting.post(new PostingRequest("GEN", Instant.now(), description, null, null, "store_credit_issue",
-                    (String) row.get("id"), "primary", null, null, null, null, List.of(
+                    (String) row.get("id"), "primary", key, null, null, null, List.of(
                             new PostingRequest.Line(debitAccountId, amt, null, debitPartnerId, description, null, null,
                                     null),
                             new PostingRequest.Line(liability, null, amt, null, "Store credit issued", null, null, null))));

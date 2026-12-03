@@ -118,6 +118,14 @@ public class TaxSettlementService {
         return out;
     }
 
+    /** Wave C (C5): separation of duties (optional, so unit tests may build the service without it). */
+    private com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSod(com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod) {
+        this.sod = sod;
+    }
+
     /**
      * Undo the latest settlement in force (finance audit A3, P2-4): reverse its offset entry, mark the row reversed, and
      * so lift the VAT lock back to the settlement before it. The period can then be corrected and settled again.
@@ -135,6 +143,11 @@ public class TaxSettlementService {
                 .optional().orElseThrow(() -> ApiException.notFound("VAT settlement not found"));
         if (row.reversed()) {
             throw ApiException.badRequest("This VAT settlement is already reversed");
+        }
+        if (sod != null) {
+            sod.assertSeparated(com.inventoryerp.kernel.approvals.SegregationOfDutiesService.VAT_SETTLEMENT,
+                    "TaxSettlement", id, jdbc.sql("SELECT \"settledBy\" FROM \"TaxSettlement\" WHERE id = ?").param(id)
+                            .query(String.class).list());
         }
         Instant last = lastSettled();
         if (last != null && row.to().isBefore(last)) {

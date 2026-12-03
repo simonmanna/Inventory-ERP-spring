@@ -542,9 +542,18 @@ export interface AccountLedgerResult {
   openingBalance?: string;
   lines: AccountLedgerLine[];
   closingBalance: string;
+  /** Wave C (C6): set when the request was paged. */
+  page?: number;
+  pageSize?: number;
+  total?: number;
+  /** Running balance before the first line of this page. */
+  pageOpeningBalance?: string;
 }
 
-export function useAccountLedger(accountId: string | undefined, params: { from?: string; to?: string }) {
+export function useAccountLedger(
+  accountId: string | undefined,
+  params: { from?: string; to?: string; page?: number; pageSize?: number },
+) {
   return useQuery({
     queryKey: ['account-ledger', accountId, params],
     queryFn: async () =>
@@ -2404,5 +2413,92 @@ export function useDesignateFxAccount() {
       qc.invalidateQueries({ queryKey: ['cash-accounts'] });
       qc.invalidateQueries({ queryKey: ['cash-account-transactions'] });
     },
+  });
+}
+
+/* ── Ledger integrity (Wave C, C3): nightly findings, run-now, posting-key conflicts ── */
+
+export interface IntegrityCheck {
+  key: string;
+  ok: boolean;
+  skipped: boolean;
+  invariant: string;
+  tolerance: string | null;
+  failures: number;
+  truncated: boolean;
+  rows: Record<string, unknown>[];
+  note: string | null;
+}
+
+export interface IntegrityReport {
+  ok: boolean;
+  checkedAt: string;
+  checks: IntegrityCheck[];
+}
+
+export interface LedgerFinding {
+  id: string;
+  checkKey: string;
+  status: 'open' | 'resolved';
+  failures: number;
+  invariant: string;
+  sample: Record<string, unknown>[] | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+}
+
+export interface PostingKeyConflict {
+  id: string;
+  postingKey: string;
+  journalEntryId: string;
+  entryNumber: string | null;
+  sourceType: string | null;
+  sourceId: string | null;
+  pairCount: number;
+  createdAt: string;
+}
+
+export function useLedgerIntegrityReport(enabled: boolean) {
+  return useQuery({
+    queryKey: ['ledger-integrity-report'],
+    queryFn: async () => (await api.get<IntegrityReport>('/reports/accounting/integrity')).data,
+    enabled,
+  });
+}
+
+export function useLedgerFindings() {
+  return useQuery({
+    queryKey: ['ledger-integrity-findings'],
+    queryFn: async () => (await api.get<LedgerFinding[]>('/reports/accounting/integrity/findings')).data,
+  });
+}
+
+export function usePostingKeyConflicts() {
+  return useQuery({
+    queryKey: ['posting-key-conflicts'],
+    queryFn: async () =>
+      (await api.get<PostingKeyConflict[]>('/reports/accounting/integrity/posting-key-conflicts')).data,
+  });
+}
+
+export function useRunLedgerIntegrity() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      (await api.post<{ ok: boolean; opened: string[]; resolved: string[] }>('/reports/accounting/integrity/run')).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['ledger-integrity-findings'] });
+      qc.invalidateQueries({ queryKey: ['ledger-integrity-report'] });
+    },
+  });
+}
+
+export function useResolvePostingKeyConflict() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, resolution }: { id: string; resolution: string }) =>
+      (await api.post(`/reports/accounting/integrity/posting-key-conflicts/${id}/resolve`, { resolution })).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['posting-key-conflicts'] }),
   });
 }

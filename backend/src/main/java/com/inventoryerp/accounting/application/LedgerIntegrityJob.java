@@ -35,8 +35,9 @@ public class LedgerIntegrityJob {
     @Scheduled(cron = "0 10 3 * * *", zone = "UTC")
     @SchedulerLock(name = JOB, lockAtMostFor = "PT2H")
     public void tick() {
-        List<String> orgs = jdbc.sql("SELECT o.id FROM \"Organization\" o WHERE EXISTS (SELECT 1 FROM \"JournalEntry\" e"
-                + " WHERE e.\"organizationId\" = o.id)").query(String.class).list();
+        // Wave C (C3): deleted organisations are not checked
+        List<String> orgs = jdbc.sql("SELECT o.id FROM \"Organization\" o WHERE o.\"deletedAt\" IS NULL AND EXISTS"
+                + " (SELECT 1 FROM \"JournalEntry\" e WHERE e.\"organizationId\" = o.id)").query(String.class).list();
         for (String orgId : orgs) {
             try {
                 LedgerIntegrityMonitor.Outcome out = TenantContext.run(TenantContext.TenantStore.organization(orgId),
@@ -45,6 +46,9 @@ public class LedgerIntegrityJob {
                     log.warn("Ledger integrity check failed for {}: {}", orgId, out.report().failing().stream()
                             .map(IntegrityCheck::key).collect(Collectors.joining(", ")));
                 }
+                // Wave C (C3): a check that could not be computed counts as a job failure (it was only logged)
+                out.report().checks().stream().filter(c -> !c.ok() && c.failures() == 0 && c.note() != null
+                        && c.note().startsWith("the tie-out could not be computed")).forEach(c -> metrics.jobFailed(JOB));
             } catch (RuntimeException e) {
                 log.warn("Ledger integrity check could not run for {}: {}", orgId, e.toString());
                 metrics.jobFailed(JOB);

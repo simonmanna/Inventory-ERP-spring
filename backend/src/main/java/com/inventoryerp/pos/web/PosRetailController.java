@@ -72,7 +72,7 @@ public class PosRetailController {
 
     // idempotent POSTs answer 200 (the idempotency interceptor), as every POS money route
     @PostMapping("/gift-cards")
-    @Idempotent
+    @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__CHECKOUT)
     public Map<String, Object> issue(@Valid @RequestBody IssueGiftCardRequest dto) {
         return giftCards.issue(new PosGiftCardService.IssueInput(dto.code(), dto.amount(), dto.cashSessionId(),
@@ -86,7 +86,7 @@ public class PosRetailController {
     }
 
     @PostMapping("/returns/no-receipt")
-    @Idempotent
+    @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__REFUND)
     public Map<String, Object> noReceiptReturn(@Valid @RequestBody NoReceiptReturnRequest dto) {
         return returns.create(new PosNoReceiptReturnService.Input(dto.cashSessionId(), dto.reason(),

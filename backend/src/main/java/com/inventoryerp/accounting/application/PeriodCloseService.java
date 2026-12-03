@@ -5,6 +5,8 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.crud.AfterCommit;
 import com.inventoryerp.kernel.events.EventBus;
+import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -101,6 +103,14 @@ public class PeriodCloseService {
             "kitchen.void", "transfer.dispatch", "transfer.receive", "stock.adjust", "grn.receive");
 
     /**
+     * Wave C (C4): offline ops that post money to the ledger. One the server refused (typically because its day was in
+     * a closed period) is revenue, cash or expense missing from the books until a supervisor re-dates, corrects or
+     * discards it.
+     */
+    public static final List<String> SYNC_MONEY_OP_TYPES = List.of("sale.checkout", "tab.settle", "sale.refund",
+            "sale.void", "payment.receive", "expense.create", "cash_session.movement");
+
+    /**
      * Unposted stock-posting jobs of a period (finance audit A3, P2-13). A job belongs to the period of its sale: the
      * invoice's issue date, else the order's time, which is the date its stock and COGS post at
      * ({@code PosInvoiceService.datedForStock}). An offline sale of the 31st synced on the 2nd queues its job in the next
@@ -135,11 +145,37 @@ public class PeriodCloseService {
      */
     @Transactional
     public Map<String, Object> close(String periodId) {
+        return close(periodId, null);
+    }
+
+    /**
+     * As {@link #close(String)}. Wave C (C3, owner decision 2026-12-03): an open ledger integrity finding holds the
+     * close; {@code integrityOverrideReason} (from a holder of {@code fiscal_period:close_override}) closes anyway and
+     * is recorded in the audit log with the findings it overrode.
+     */
+    @Transactional
+    public Map<String, Object> close(String periodId, String integrityOverrideReason) {
         String organizationId = TenantContext.organizationId();
         Period period = lockPeriod(periodId, organizationId);
         if (!"open".equals(period.status())) {
             throw ApiException.badRequest("Fiscal period '" + period.name() + "' is " + period.status()
                     + "; only open periods can be closed");
+        }
+        List<String> openFindings = jdbc.sql("SELECT \"checkKey\" || ' (' || failures || ')' FROM \"LedgerIntegrityFinding\""
+                + " WHERE \"organizationId\" = ? AND status = 'open' ORDER BY \"checkKey\"").param(organizationId)
+                .query(String.class).list();
+        if (!openFindings.isEmpty()) {
+            String reason = integrityOverrideReason == null ? null : integrityOverrideReason.trim();
+            if (reason == null || reason.isEmpty()) {
+                throw ApiException.badRequest("Cannot close '" + period.name() + "': the ledger integrity check has open"
+                        + " findings: " + String.join(", ", openFindings) + ". Resolve them (Accounting → Ledger"
+                        + " integrity), or close with an override reason (permission fiscal_period:close_override).");
+            }
+            if (!TenantContext.has(Permissions.FISCAL_PERIOD__CLOSE_OVERRIDE)) {
+                throw ApiException.forbidden("Missing required permission(s): fiscal_period:close_override");
+            }
+            audit.recordInTx(AuditInput.of("FiscalPeriod", periodId, "update", null, Obj.of("action",
+                    "close_integrity_override", "reason", reason, "openFindings", openFindings)));
         }
         long unresolvedShifts = count("SELECT count(*) FROM \"CashSession\" WHERE \"organizationId\" = ?"
                 + " AND \"openedAt\" <= ? AND status::text <> 'reconciled'", organizationId, period.endDate());
@@ -185,6 +221,15 @@ public class PeriodCloseService {
             throw ApiException.badRequest("Cannot close '" + period.name() + "': stock work recorded offline was refused"
                     + " and is still open in Sync dead letters for " + String.join(", ", where)
                     + ". Correct or discard it before closing.");
+        }
+        // Wave C (C4): the same for money recorded offline (sales, refunds, voids, payments, expenses, cash movements)
+        long moneyDeadLetters = count("SELECT count(*) FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ? AND status"
+                + " IN ('open', 'investigating') AND \"opType\" = ANY(?::text[]) AND coalesce(\"occurredAt\","
+                + " \"createdAt\") <= ?", organizationId, SYNC_MONEY_OP_TYPES.toArray(String[]::new), period.endDate());
+        if (moneyDeadLetters > 0) {
+            throw ApiException.badRequest("Cannot close '" + period.name() + "': " + moneyDeadLetters + " sale(s) or"
+                    + " payment(s) recorded offline up to the period end were refused and are still open in Sync dead"
+                    + " letters. Re-date, correct or discard them before closing.");
         }
         // A GL tie-out variance (daily tie-out job) is not a sale line: it shows on the close checklist as its own
         // advisory item and does not block the close. Inventory integrity findings (R0) are not sale lines either:

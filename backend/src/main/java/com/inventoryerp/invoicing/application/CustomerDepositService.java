@@ -125,7 +125,7 @@ public class CustomerDepositService {
 
     /** The customer-deposit liability account (created on first use, mapping {@code customer_deposit}). */
     public String depositAccount() {
-        return accounts.ensureByCode("2350", "Customer Deposits", "current_liabilities", "customer_deposit");
+        return accounts.ensureByCode("2350", "Customer Deposits", "current_liability", "customer_deposit");
     }
 
     /** FX-2 D: the refundable-deposit liability account (created on first use, mapping customer_refundable_deposit). */

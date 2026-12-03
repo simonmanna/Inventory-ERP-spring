@@ -1103,3 +1103,243 @@ each organisation with journal entries.
   - a period close racing a posting into the same period;
   - concurrent tax settlements, revaluations and allocation runs;
   - replay of the recurring run, deferral release and bank import routes.
+
+## Accounting readiness Wave C (audit 2026-12-03, owner-approved)
+
+Audit of `main` 1c15bc3d: the engine is sound; the gaps were in how other modules post. Wave C fixes them step by
+step (C1…C8). Behaviour that differs from the NestJS reference is approved by the owner (2026-12-03).
+
+### C1 — posting correctness in the modules that post
+- **Delivery loss** (`FleetDispatchService.syncDeliveryLoss`): the posting key names the revision of the line's loss
+  (`delivery-loss:<line>:r<n>:<value>`), the line is locked, the value is rounded to the base currency's decimals. A
+  key built from the value alone could repeat (0 → 5 → 0 → 5) and the replay would drop the posting. Today's routes
+  only lower a line's loss after the first proof of delivery, so the collision was not reachable; the fix is defensive.
+- **Loyalty redemption** (`PosLoyaltyService.redeemPoints`): the points deduction and the store credit with its journal
+  are one transaction; the value is a decimal at the base scale (was a `double` product).
+- **Gift cards and no-receipt returns**: `POST /pos/gift-cards` and `POST /pos/returns/no-receipt` require an
+  `Idempotency-Key` (the web client always sends one); their non-cash journals are dated on the shift's business date.
+- **No-receipt return accounts**: the return reverses revenue on the account a POS sale of the product credits (the
+  category income account; the product income override is not used by sales) and output tax over a group tax's child
+  accounts (`PosTaxSplit`, shared with sales and refunds). Group shares are rounded to the money scale (was 6 dp).
+- **Tips** (ADR-S100): `POST /pos/tips/{id}/reverse` (Spring-only, `cash_session:cash_out`, Idempotency-Key required)
+  reverses a tip on its open shift: a card / mobile tip mirrors its journal, a cash tip is paid back out of the drawer.
+  Only outstanding tips can be reversed. V820 adds `PosTip.kind = 'reversal'` and `reversalOfId`. A goods refund does
+  not reverse the tip (the gratuity is not part of the bill).
+- **Cash system movements** (`CashSessionService.recordSystemMovement`) carry their `journalEntryId` (gift cards and
+  tips read it; it was always null).
+- **Rebate accrual** (`SalesRebateService`): dated on the day measured (period end or as-of day) while open, else today
+  (was always today); rounded to the base currency's decimals (was 2); keyed `rebate_accrual:<id>:r<n>`.
+- **Revenue deferral FX** (`SalesRevenueDeferralService`): the invoice's rate comes from its journal's rate snapshot,
+  then from a line in the invoice currency (the lowest line rate could be the engine's rounding line at 1).
+- **`ensureByCode`** refuses to adopt an existing account of another classification (a custom chart's 2190 expense
+  account no longer receives tips payable).
+- **WIP**: production consume / output refuse when `wip` is not mapped (stock valuation was used, so production netted
+  to zero).
+- **Posting keys**: `invoice:<id>`, `credit_note:<id>`, `pos_writeoff:<invoiceId>`, `store_credit:<source>:<document>`
+  (a refund or return already turned into store credit is not credited twice).
+- **Rental checkout**: a line total that does not divide by its quantity is billed as one unit at the exact total.
+
+### C2 — bank statement files land where reconciliation reads them
+- `POST /bank-reconciliation/import-file` resolves a `BankAccount` row id (what the Money → Bank import page sends) to
+  the bank's GL account and stores, locks and dedupes the lines there, as `BankReconciliationService` and the
+  reconciliation screen do; a GL bank / cash account id is accepted as is. The response adds `bankAccountId` (the GL
+  account). A foreign-currency bank's file defaults to that bank's currency.
+- V821 moves lines already imported under a `BankAccount` id to its GL account (a line that would duplicate one already
+  there is left in place).
+
+### C3 — sub-ledger tie-outs, alerting and the close gate (P1-5)
+- New ledger integrity checks (Spring-only, `GET /reports/accounting/integrity`, in report order after
+  `cash_drawers`). Each compares a GL account with its sub-ledger and reports one row with `subledger`, `gl`,
+  `difference` when they differ by more than 0.01. A check whose account was never mapped is `skipped`.
+  - `tips_payable`: `pos_tips_payable` = tips − pay-outs − reversals (`PosTip`).
+  - `gift_cards`: `gift_card` = the balance of every `PosGiftCard`. An expired card keeps its balance as a liability
+    until it is written off.
+  - `store_credit`: `store_credit` = Σ `StoreCredit.balance`.
+  - `deferred_revenue`: each sales deferral liability account = its open `SalesRevenueDeferral` layers + unreleased
+    revenue `DeferralSchedule`s that release from it.
+  - `unbilled_revenue`: `unbilled_receivable` up to today = posted `SalesUnbilledAccrual`s whose `reverseOn` is still
+    ahead.
+  - `bank_statements`: each bank account's ledger balance through its latest locked reconciliation's day (org-local,
+    own currency for a designated foreign account) = the `ledgerBalance` that reconciliation recorded.
+- Not built as checks (a sub-ledger with no single balance to compare): customer deposits, VAT payable against
+  unsettled tax, petty cash, payroll liabilities, GRNI, landed-cost clearing, intercompany. They stay on their own
+  reports.
+- Alerting: when no active user holds `report:accounting`, the alert goes to the holders of `role:update`
+  (administrators) instead of nobody. A gauge `erp.ledger.integrity.open` (open findings, all organisations) feeds
+  the critical alert `LedgerIntegrityFindingsOpen` in `infra/monitoring/alerts.yml`. A check that could not be
+  computed counts as a job failure (`erp.job.failures{task="ledger-integrity-check"}`). Deleted organisations are no
+  longer checked.
+- Close (owner decision 2026-12-03, deviation): an open `LedgerIntegrityFinding` holds `POST
+  /fiscal-periods/{id}/close` with "Cannot close '<period>': the ledger integrity check has open findings: …". The
+  checklist has the matching blocking item `ledger_integrity`. The close may override it with a body
+  `{"integrityOverrideReason": "…"}` (≤ 500 characters). That needs the new permission `fiscal_period:close_override`
+  (V822: Administrator and every role holding `fiscal_period:reopen`). The override is audited on the `FiscalPeriod`
+  with the findings it overrode. A year close closes its periods with no profit and loss through the same gate, with
+  no override. Close such a period on its own, with the override, before the year close.
+- New Spring-only routes, all under `report:accounting`:
+  - `GET /reports/accounting/integrity/findings`: open findings, and those resolved in the last 30 days.
+  - `POST /reports/accounting/integrity/run`: also needs `fiscal_period:update`. It runs the nightly monitor now and
+    returns `{ok, opened, resolved, checkedAt}`.
+  - `GET /reports/accounting/integrity/posting-key-conflicts`: unresolved posting-key conflicts (I13).
+  - `POST /reports/accounting/integrity/posting-key-conflicts/{id}/resolve` with `{resolution}`: also needs
+    `journal_entry:post`. It is audited. A blank resolution returns 400, and an already-resolved conflict returns 400.
+- Web: Accounting → Reconciliation → **Ledger Integrity** (`/ledger-integrity`, report `accounting.ledger-integrity`)
+  shows the open findings with sample rows, the posting-key conflicts to resolve, resolved findings, a "Check now"
+  action and the live checks.
+- Tests: `AcctC3IT`, covering:
+  - gift-card and bank tie-out and drift;
+  - the close gate, a 403 without the override permission, and the audited override;
+  - conflict listing and resolution, a cross-org 404, and 403 without `report:accounting`.
+
+### C4 — close and periods
+- **Deferral releases** (`DeferralService`) post on the last moment of the slice's period-end day in the org's zone.
+  Before, they posted at 00:00 UTC of that day. A slice whose day is in a closed period posts today instead (as the
+  other automated postings do). Before, it failed every night with only a WARN log line.
+  - A slice that still fails keeps the reason in `DeferralRelease.lastError` / `lastFailedAt` (V823); a post clears
+    them.
+  - The close checklist has an advisory item, `deferral_releases`: slices due by the period end that have not posted.
+- **Refused offline sales hold the close.** Some money ops recorded offline can be refused on sync:
+  - the ops are `sale.checkout`, `tab.settle`, `sale.refund`, `sale.void`, `payment.receive`, `expense.create` and
+    `cash_session.movement`;
+  - while their dead letter is open or under investigation, and dated up to the period end, they hold `POST
+    /fiscal-periods/{id}/close`. The message is "Cannot close '<period>': n sale(s) or payment(s) recorded offline up
+    to the period end were refused and are still open in Sync dead letters. Re-date, correct or discard them before
+    closing.";
+  - the checklist has the matching blocking item, `sync_money_dead_letters`.
+  Before, only stock ops held the close, so revenue could be missing from a period that was already closed.
+- **`POST /sync/dead-letters/{id}/redate`** (Spring-only, `pos:override`, note required, audited with the original
+  time):
+  - it runs a refused `sale.checkout` / `tab.settle` once under its original opId, dated now. These are the ops dated by
+    `occurredAt`, so the new date moves them into the open period;
+  - it only accepts a refusal caused by a closed or locked fiscal period (400 otherwise);
+  - other money ops carry their date in the payload and are corrected from the device;
+  - web: the Sync dead letters page shows a "Post dated today" button for such sales.
+- **Time zones** (deviation: Nest stored any string):
+  - `PATCH /organizations/me/settings` and the bootstrap accept only an IANA zone name ("timezone must be an IANA time
+    zone name such as Africa/Kampala"). A fixed offset or an unknown name was stored and silently read as UTC, and
+    `+03:00` broke the year close.
+  - An offset already stored reads as its `Etc/GMT` region when it is a whole number of hours (`+03:00` →
+    `Etc/GMT-3`), so SQL that inlines the zone id gets a name Postgres reads correctly.
+  - Other offsets go through interval arithmetic in `AccountingDay.sqlFromWallClock`, like the integrity check's
+    `wallToUtc`.
+- **Strict defaults** (owner decision 2026-12-03):
+  - an organisation created by `POST /organizations/bootstrap` has `requireFiscalPeriod = true` and
+    `accounting.postingKeyReuse = refuse`;
+  - the property `erp.accounting.new-org-strict-posting` (default `true`) controls this; the integration suite turns
+    it off, because its tests were written against the earlier defaults;
+  - V824 sets both for an existing DEMO (live). A DEMO the seed creates later (a fresh install, CI) keeps the seed's
+    settings;
+  - other existing organisations keep their settings.
+- **Tests:** `AcctC4IT`. It covers:
+  - deferral dating and the stored failure;
+  - the dead-letter close gate and the re-date refusals;
+  - time zone validation, normalisation and the offset SQL;
+  - the defaults.
+  The successful re-date path, a sale actually posting, is not covered by an IT. It needs a device, a cash session
+  and a closed DEMO period; it runs through the same `push.retry` as `/retry`.
+
+### C5 — controls and audit trail (P1-6)
+- **New permissions** (deviation: Nest gated these with `fiscal_period:update` / `bank_account:update`):
+
+  | Permission | Route |
+  |---|---|
+  | `fiscal_period:close` | `POST /fiscal-periods/{id}/close` |
+  | `fiscal_period:lock` | `POST /fiscal-periods/{id}/lock`, which cannot be undone |
+  | `fiscal_year:close` | `POST /fiscal-years/{id}/close` |
+  | `bank_reconciliation:approve` | `POST /bank-reconciliation/statement`: signing off (locking) a reconciliation |
+
+  Matching stays `bank_account:update`. V825 grants the period permissions to every role holding
+  `fiscal_period:update`, and `bank_reconciliation:approve` to every role holding `bank_account:update`, so nothing
+  changes for an existing role until it is edited. The web Close / Lock / Close the year / Lock reconciliation buttons
+  follow the new permissions. The SoD conflict report also flags `bank_account:update` + `bank_reconciliation:approve`.
+- **Separation of duties.** Three new pairs:
+  - `journal_reversal`: whoever created or posted a journal entry cannot reverse it through `POST
+    /journal-entries/{id}/reverse`;
+  - `vat_settlement`: whoever settled a VAT period cannot reverse the settlement;
+  - `bank_statement_signoff`: whoever matched or excluded the account's statement lines up to the statement day (from
+    the audit trail) cannot lock the reconciliation.
+
+  A new organisation starts with these three and `document_reversal` switched on, next to the inventory pairs
+  (`erp.sod.new-org-active-pairs`; owner decision 2026-12-03). Existing organisations switch them on under Settings →
+  Separation of duties. Settling VAT itself stays one step, gated by `tax:settle`: there is no prepared return to hold
+  a maker against. The integration suite keeps the earlier defaults in its config; `AcctC5IT` turns the production
+  defaults on.
+- **Audit trail.** These are now audited (the AuditLog itself has been append-only since V794):
+  - manual journal post (`POST /journal-entries/{id}/post`, action `post`);
+  - generic reversal (action `cancel` with `{action: reverse, reversalId}`);
+  - currency rate create (every source, including the rate feed), approve and reject;
+  - FX rate policy saves;
+  - stated rates let through beyond tolerance by a `currency:rate_override` (entity `FxRateOverride`).
+- **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V827
+  for existing ones; existing roles with those names are untouched).
+- **Evidence guards** (V826):
+  - `TaxSettlement` cannot be updated or deleted, except being reversed once (`reversedAt`, `reversedBy` and
+    `reversalJournalEntryId` set while empty);
+  - `DocumentReversal` is append-only; `FxRevaluation` is never deleted, and is re-stated by a revaluation run only
+    while its period is open;
+  - all of them keep the operator purge escape (`app.evidence_purge`).
+- **CurrencyRate RLS** (V826): the single V320 policy let a company update and delete the shared rates
+  (`organizationId` NULL). Now `currency_rate_read` keeps the shared rows readable, and `tenant_isolation` (now own rows only) limits
+  insert, update and delete to the company's own rows, or a system context.
+- **Not built:** a database-level closed-period guard and same-org account checks on journal lines. The engine checks
+  both on every path, and the integrity check reports them.
+- **Tests:** `AcctC5IT`, plus updated `GlControlPermissionsIT` (permission matrix) and `CloseProcessIT` (its tampering
+  step now uses the purge escape).
+
+### C6 — operations and performance (P1-7, P2-8)
+- **Restore.** `POST /backups/restore` restores with `--no-owner --no-privileges --no-acl` (`BackupService.restoreArgs`),
+  and so does `scripts/rollback.sh`. A restoring role that is not the dump's owner used to stop at the dump's
+  `ALTER DEFAULT PRIVILEGES FOR ROLE <owner>`. The restored database gets the API role's grants from the afterMigrate
+  callback. `RestorePrivilegesIT` restores a dump with default privileges as a non-owner role with the service's
+  arguments, and shows the old arguments still fail. It needs local client tools of the server's major version.
+- **WAL archiving and point-in-time recovery:** runbook `docs/runbooks/wal-pitr.md`. Turning it on for live is an ops
+  step that needs the owner's OK.
+- **API role timeouts.** The afterMigrate callback sets `statement_timeout = 10min` and
+  `idle_in_transaction_session_timeout = 5min` on the API role (`DB_USER`), only when the operator has not set them.
+  Nothing changes when the API and Flyway use the same role.
+- **Account ledger.** `GET /reports/accounting/account-ledger/{id}` takes optional `page` and `pageSize` (≤ 1000).
+  A paged answer adds `page`, `pageSize`, `total` and `pageOpeningBalance`; `closingBalance` stays the range's closing
+  balance. Lines come in a stable order (date, entry number, line number, id). An unpaged request over 20 000 lines is
+  refused with 400. Otherwise the unpaged answer is unchanged. The web page shows 200 lines a page.
+- **Integrity report.** The Ledger Integrity page (C3) reads the stored findings of the nightly run. The live check
+  runs only on **Check now** or **Show every check**.
+- **Volume:** `GlVolumePerfIT` (`./gradlew perfTest --tests '*GlVolumePerfIT'`, `-Dgl.volume.entries`,
+  `-Dgl.volume.assert=true`, `-Dgl.volume.p95.ms`). It seeds a large ledger and times the trial balance, P&L, balance
+  sheet, the paged account ledger and the integrity check. It is not part of the build. The incremental snapshot
+  (B3) is built only if a budget fails on production-like hardware.
+
+### C7 — rental deposits on the GL (P1 owner decision)
+- Rental deposit collect, refund, forfeit and settlement application post to the GL, on Rental Deposits Held (2178,
+  `rental_deposit`) and Forfeited Deposit Income (4296, `deposit_forfeit_income`). The settlement charges are always
+  invoiced, and the deposit pays that invoice. Deposits collected before C7 stay sub-ledger only. This is a deviation
+  from Nest, recorded with its posting table in `docs/spec/rental.md` → Deviations.
+- New integrity check I20 `rental_deposits`. New `SubledgerSources` kind `rental_deposit` (generic reversal refused,
+  pointing to refund or forfeit).
+- Found on the way, fix in C8: `CustomerDepositService.depositAccount()` asks for category `current_liabilities`, which
+  does not exist (the key is `current_liability`). An organisation with no `customer_deposit` mapping and no account
+  2350 would get a 400 on its first customer deposit.
+
+### C8 — hygiene (P3)
+- **Rate snapshots.** An approved foreign-currency draft records a rate snapshot when it is posted (source `document`,
+  the rate stated on its lines), and a reversal copies its original's snapshot. Before this, both stored none. The
+  `fx_lines` note now names only the older entries.
+- **Draft discard.** A draft with no author (staged by the system) is discarded only by a holder of
+  `journal_entry:post`. The author of a draft can still discard their own.
+- **Recurring journals** are dated at the start of the organisation's day (`AccountingDay.start`), not UTC midnight,
+  which lands on the day before west of UTC. Test: `GlAutomationIT.recurringDateIsOrgLocal`.
+- **Customer deposits.** `CustomerDepositService.depositAccount()` asked for category `current_liabilities`, a key
+  that does not exist. It now asks for `current_liability`, so the first customer deposit no longer fails with 400 when
+  the account is missing.
+- **Web:** no hard-coded UGX on the Report Centre, menu modifiers, accompaniment groups and item dialog. They use
+  `formatCurrency` (the organisation's currency and its decimals), and the labels name the organisation's currency.
+- **`LedgerInvariantsCheck`** now also runs the entry invariants after every POS, invoicing, sales, procurement and
+  rental test class. The register tie-outs stay with the accounting classes.
+- **Not done in C8:**
+  - the two seed contributors still insert journals directly (demo data only);
+  - replay tests for treasury and bank import, a close-vs-post race test, and a cross-tenant test for FX revaluation
+    are still to add.
+- **Tests:** `AcctC8IT`, `GlAutomationIT.recurringDateIsOrgLocal`.
+
+### C0 — read-only data checks
+`docs/audits/2026-12-03-acct-c0-checks.sql` sizes each finding on a restored copy of live: `psql -v org_code=DEMO -f …`.
+Every statement is a SELECT. Run it on the copy before any repair; repairs need the owner's OK.

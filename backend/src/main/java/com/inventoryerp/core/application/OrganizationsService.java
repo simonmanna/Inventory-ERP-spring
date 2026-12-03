@@ -63,14 +63,22 @@ public class OrganizationsService {
     private final ObjectProvider<AccountingBootstrap> accountingBootstrap;
     private final TransactionTemplate tx;
     private final SegregationOfDutiesService sod;
-    private final List<String> sodDefaults;
+    private List<String> sodDefaults; // not final: AcctC5IT switches the production defaults on
+
+    /**
+     * Wave C (C4, owner decision 2026-12-03): a new organisation requires a fiscal period to post and refuses a posting
+     * key replayed with other lines (property {@code erp.accounting.new-org-strict-posting}, default on).
+     */
+    private boolean strictPosting;
 
     public OrganizationsService(JdbcClient jdbc, jakarta.persistence.EntityManager em, PasswordService passwords, OneTimeTokenService tokens,
             NotificationsService notifications, ObjectProvider<AccountingBootstrap> accountingBootstrap,
             PlatformTransactionManager txm, SegregationOfDutiesService sod,
             @Value("${erp.sod.new-org-active-pairs:" + SegregationOfDutiesService.NEW_ORG_DEFAULTS + "}")
-            String sodDefaults) {
+            String sodDefaults,
+            @Value("${erp.accounting.new-org-strict-posting:true}") boolean strictPosting) {
         this.sod = sod;
+        this.strictPosting = strictPosting;
         this.sodDefaults = java.util.Arrays.stream(sodDefaults.split(",")).map(String::trim)
                 .filter(s -> !s.isEmpty()).toList();
         this.jdbc = jdbc;
@@ -106,10 +114,11 @@ public class OrganizationsService {
                 throw ApiException.badRequest("Unknown currency '" + currency + "'");
             }
             String orgId = UUID.randomUUID().toString();
-            jdbc.sql("INSERT INTO \"Organization\" (id, code, name, \"currencyCode\", timezone, \"updatedAt\")"
-                            + " VALUES (?, ?, ?, ?, ?, now())")
+            // Wave C (C4): strict posting defaults (requireFiscalPeriod here, postingKeyReuse below)
+            jdbc.sql("INSERT INTO \"Organization\" (id, code, name, \"currencyCode\", timezone, \"requireFiscalPeriod\","
+                            + " \"updatedAt\") VALUES (?, ?, ?, ?, ?, ?, now())")
                     .params(orgId, p.organizationCode(), p.organizationName(), currency,
-                            p.timezone() == null ? "UTC" : p.timezone())
+                            p.timezone() == null ? "UTC" : requireRegion(p.timezone()), strictPosting)
                     .update();
             AccountingBootstrap accounting = accountingBootstrap.getIfAvailable();
             if (accounting != null) {
@@ -117,6 +126,12 @@ public class OrganizationsService {
             }
             seedAdminRoleAndMappings(orgId);
             seedPostingRules(orgId);
+            if (strictPosting) {
+                jdbc.sql("INSERT INTO \"Setting\" (id, \"organizationId\", scope, \"scopeType\", \"scopeId\", key,"
+                        + " value, \"createdAt\", \"updatedAt\") VALUES (?, ?, 'organization', 'organization', '',"
+                        + " 'accounting.postingKeyReuse', to_jsonb('refuse'::text), now(), now()) ON CONFLICT DO NOTHING")
+                        .params(UUID.randomUUID().toString(), orgId).update();
+            }
             // IPR S2 (owner decision P15-6): the inventory separation-of-duties pairs start switched on.
             sod.seedNewOrganization(orgId, sodDefaults);
 
@@ -198,6 +213,9 @@ public class OrganizationsService {
             jdbc.sql("UPDATE \"Organization\" SET name = ?, \"updatedAt\" = now() WHERE id = ?").params(name, orgId).update();
         }
         if (hasTimezone) {
+            if (timezone != null) {
+                requireRegion(timezone);
+            }
             jdbc.sql("UPDATE \"Organization\" SET timezone = ?, \"updatedAt\" = now() WHERE id = ?").params(timezone, orgId).update();
         }
         if (hasCurrency) {
@@ -407,5 +425,17 @@ public class OrganizationsService {
         byte[] bytes = new byte[18];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /**
+     * Wave C (C4, accounting readiness, deviation): an organisation time zone must be an IANA zone name (e.g.
+     * {@code Africa/Kampala}). A fixed offset or an unknown name was stored as is and silently read as UTC, or broke the
+     * year close.
+     */
+    static String requireRegion(String timezone) {
+        if (timezone == null || !java.time.ZoneId.getAvailableZoneIds().contains(timezone)) {
+            throw ApiException.badRequest("timezone must be an IANA time zone name such as Africa/Kampala");
+        }
+        return timezone;
     }
 }

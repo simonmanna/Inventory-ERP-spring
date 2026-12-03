@@ -134,6 +134,11 @@ public final class AccountingDay {
         if (isUtc(zone)) {
             return column;
         }
+        // Wave C (C4): a fixed offset (e.g. +05:30, which has no Etc/GMT region) by interval arithmetic: Postgres reads
+        // a text offset in AT TIME ZONE as a POSIX zone, sign inverted, and the id check below refused it outright
+        if (zone.normalized() instanceof ZoneOffset offset) {
+            return "(" + column + " - interval '" + offset.getTotalSeconds() + " seconds')";
+        }
         String id = zone.getId();
         if (!id.matches("[A-Za-z0-9/_+\\-]+")) {
             throw new IllegalArgumentException("Unexpected zone id: " + id);

@@ -38,10 +38,11 @@ class GlControlPermissionsIT extends ApiTestSupport {
         c.put("POST /recurring-entries/{id}/approve", List.of("journal_entry:post"));
         c.put("POST /deferrals/{id}/approve", List.of("journal_entry:post"));
         // period and year end
-        c.put("POST /fiscal-periods/{id}/close", List.of("fiscal_period:update"));
-        c.put("POST /fiscal-periods/{id}/lock", List.of("fiscal_period:update"));
+        c.put("POST /fiscal-periods/{id}/close", List.of("fiscal_period:close")); // Wave C (C5)
+        c.put("POST /fiscal-periods/{id}/lock", List.of("fiscal_period:lock")); // Wave C (C5)
         c.put("POST /fiscal-periods/{id}/reopen", List.of("fiscal_period:reopen"));
-        c.put("POST /fiscal-years/{id}/close", List.of("fiscal_period:update"));
+        c.put("POST /fiscal-years/{id}/close", List.of("fiscal_year:close")); // Wave C (C5)
+        c.put("POST /bank-reconciliation/statement", List.of("bank_reconciliation:approve")); // Wave C (C5)
         c.put("POST /fiscal-years/{id}/reopen", List.of("fiscal_period:reopen"));
         // VAT settlement and its undo (A4: were journal_entry:create)
         c.put("POST /tax-settlements", List.of("tax:settle"));

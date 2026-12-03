@@ -127,6 +127,7 @@ const DeferralsPage = lazy(() => import('@/pages/accounting/deferrals'));
 const CostCentersPage = lazy(() => import('@/pages/accounting/cost-centers').then((m) => ({ default: m.CostCentersPage })));
 const CurrencyPage = lazy(() => import('@/pages/accounting/currency').then((m) => ({ default: m.CurrencyPage })));
 const InventoryValuationPage = lazy(() => import('@/pages/accounting/inventory-valuation').then((m) => ({ default: m.InventoryValuationPage })));
+const LedgerIntegrityPage = lazy(() => import('@/pages/accounting/ledger-integrity').then((m) => ({ default: m.LedgerIntegrityPage })));
 const InventoryGlTieOutPage = lazy(() => import('@/pages/accounting/inventory-gl-tieout').then((m) => ({ default: m.InventoryGlTieOutPage })));
 const YearEndClosePage = lazy(() => import('@/pages/accounting/year-end-close').then((m) => ({ default: m.YearEndClosePage })));
 const PeriodEndPage = lazy(() => import('@/pages/accounting/period-end').then((m) => ({ default: m.PeriodEndPage })));
@@ -511,6 +512,7 @@ export function App() {
             <Route path="/currency" element={<RequirePermission permission={PERMISSIONS.currency.read}><CurrencyPage /></RequirePermission>} />
             <Route path="/inventory-valuation" element={<RequireReport reportId="accounting.inventory-valuation"><InventoryValuationPage /></RequireReport>} />
             <Route path="/inventory-gl-tieout" element={<RequireReport reportId="accounting.inventory-gl-tieout"><InventoryGlTieOutPage /></RequireReport>} />
+            <Route path="/ledger-integrity" element={<RequireReport reportId="accounting.ledger-integrity"><LedgerIntegrityPage /></RequireReport>} />
             <Route path="/year-end-close" element={<RequirePermission permission={PERMISSIONS.fiscalPeriod.update}><YearEndClosePage /></RequirePermission>} />
             <Route path="/period-end" element={<RequirePermission permission={[PERMISSIONS.currency.read, PERMISSIONS.report.accounting]}><PeriodEndPage /></RequirePermission>} />
             <Route path="/balance-sheet" element={<RequireReport reportId="accounting.balance-sheet"><BalanceSheetPage /></RequireReport>} />

@@ -95,6 +95,7 @@ export default function FiscalYearClosePage() {
   const y = year.data;
   const c = checklist.data;
   const editable = y.status === 'open' && has(PERMISSIONS.fiscalPeriod.update);
+  const canCloseYear = y.status === 'open' && has(PERMISSIONS.fiscalYear.close);
 
   return (
     <div className="space-y-4">
@@ -107,7 +108,7 @@ export default function FiscalYearClosePage() {
           <Badge variant={closed ? 'secondary' : c.readyToClose ? 'default' : 'destructive'}>
             {closed ? tx('Closed') : c.readyToClose ? tx('Ready to close') : tx('Blocked')}
           </Badge>
-          {!closed && editable && (
+          {!closed && canCloseYear && (
             <>
               <label className="flex items-center gap-1 text-sm">
                 <input type="checkbox" checked={lockPeriods} onChange={(e) => setLockPeriods(e.target.checked)} />

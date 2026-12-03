@@ -93,12 +93,19 @@ public class LedgerIntegrityMonitor {
             String list = report.checks().stream().filter(c -> opened.contains(c.key()))
                     .map(c -> c.key() + " (" + c.failures() + ")").collect(Collectors.joining(", "));
             try {
-                notifications.sendToPermission(orgId, Permissions.REPORT__ACCOUNTING, "accounting",
-                        "Ledger integrity check failed", "The nightly ledger check found problems: " + list
-                                + ". The ledger integrity report (/reports/accounting/integrity) lists the entries and"
-                                + " periods involved.",
-                        Obj.of("kind", KIND, "checks", List.copyOf(opened)),
-                        KIND + ":" + LocalDate.now(ZoneOffset.UTC) + ":" + String.join(",", opened));
+                String title = "Ledger integrity check failed";
+                String body = "The nightly ledger check found problems: " + list + ". Accounting → Ledger integrity lists"
+                        + " the entries, accounts and periods involved.";
+                String dedupe = KIND + ":" + LocalDate.now(ZoneOffset.UTC) + ":" + String.join(",", opened);
+                int reached = notifications.sendToPermission(orgId, Permissions.REPORT__ACCOUNTING, "accounting", title,
+                        body, Obj.of("kind", KIND, "checks", List.copyOf(opened)), dedupe);
+                if (reached == 0) {
+                    // Wave C (C3): nobody holds report:accounting — the company's administrators hear it instead of
+                    // nobody (a broken ledger must reach someone)
+                    notifications.sendToPermission(orgId, Permissions.ROLE__UPDATE, "accounting", title, body
+                            + " (Sent to administrators: no user holds report:accounting.)",
+                            Obj.of("kind", KIND, "checks", List.copyOf(opened)), dedupe + ":admins");
+                }
             } catch (RuntimeException e) {
                 log.error("[ledger-integrity] failed to send the alert: {}", e.toString());
             }

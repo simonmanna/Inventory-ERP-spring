@@ -250,7 +250,8 @@ public final class SettingRegistry {
         // Finance readiness audit A6 (P2-12): a posting key replayed with other lines.
         def("accounting.postingKeyReuse", "accounting", "enum", "Posting Key Reused With Other Lines",
                 "warn = the posted entry of the key is returned as before, the difference is logged and listed by the"
-                        + " ledger integrity check (default); refuse = the posting is refused with 409.",
+                        + " ledger integrity check; refuse = the posting is refused with 409 (set for organisations"
+                        + " created from Wave C on, and for DEMO).",
                 "warn", List.of("warn", "refuse"), false, ORG_ONLY);
         // Finance readiness audit B1 (P2-2): period coverage, set on the fiscal periods page (/fiscal-periods/controls).
         def("accounting.autoCreatePeriods", "accounting", "bool", "Create Next Year's Periods Automatically",

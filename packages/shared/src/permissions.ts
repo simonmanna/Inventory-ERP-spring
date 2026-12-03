@@ -97,6 +97,22 @@ export const PERMISSIONS = {
     // N-2: reopen is a distinct control from ordinary period updates — it
     // reverses a closing journal and reopens posted books.
     reopen: 'fiscal_period:reopen',
+    // Wave C (C3): close a period while ledger integrity findings are open,
+    // with a recorded reason.
+    closeOverride: 'fiscal_period:close_override',
+    // Wave C (C5): closing and locking a period were ordinary updates
+    // (fiscal_period:update); a lock cannot be undone.
+    close: 'fiscal_period:close',
+    lock: 'fiscal_period:lock',
+  },
+  // Wave C (C5): the year close (posts the closing balances, locks the year).
+  fiscalYear: {
+    close: 'fiscal_year:close',
+  },
+  // Wave C (C5): signing off (locking) a bank reconciliation statement; matching
+  // stays bank_account:update.
+  bankReconciliation: {
+    approve: 'bank_reconciliation:approve',
   },
   setting: {
     read: 'setting:read',

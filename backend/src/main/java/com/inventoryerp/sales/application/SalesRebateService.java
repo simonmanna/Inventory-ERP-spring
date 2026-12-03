@@ -22,7 +22,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -227,7 +226,7 @@ public class SalesRebateService {
             }
             List<Map<String, Object>> tiers = (List<Map<String, Object>>) (Object) parseTiers(p.get("tiers"));
             for (Map.Entry<String, BigDecimal[]> e : byPartner.entrySet()) {
-                Map<String, Object> r = accrueOne(p, tiers, e.getKey(), start, end, e.getValue()[0], e.getValue()[1]);
+                Map<String, Object> r = accrueOne(p, tiers, e.getKey(), start, end, e.getValue()[0], e.getValue()[1], on);
                 if (r != null) {
                     touched.add(r);
                     posted = posted.add(dec(r.get("delta")));
@@ -256,7 +255,7 @@ public class SalesRebateService {
     }
 
     private Map<String, Object> accrueOne(Map<String, Object> p, List<Map<String, Object>> tiers, String partnerId,
-            LocalDate start, LocalDate end, BigDecimal qty, BigDecimal value) {
+            LocalDate start, LocalDate end, BigDecimal qty, BigDecimal value, LocalDate on) {
         Map<String, Object> existing = db.row("SELECT * FROM \"RebateAccrual\" WHERE \"programId\" = ? AND \"partnerId\""
                 + " = ? AND \"periodStart\" = ? FOR UPDATE", p.get("id"), partnerId, start);
         if (existing != null && "settled".equals(existing.get("status"))) {
@@ -270,9 +269,11 @@ public class SalesRebateService {
             }
         }
         BigDecimal rate = tier == null ? BigDecimal.ZERO : dec(tier.get("rate"));
+        // Wave C: rounded to the base currency's decimals (UGX 0), not a fixed 2
+        int scale = posting.baseScale();
         BigDecimal amount = tier == null ? BigDecimal.ZERO : "percent".equals(tier.get("rateType"))
-                ? value.max(BigDecimal.ZERO).multiply(rate).divide(SalesPricingEngine.HUNDRED, 2, RoundingMode.HALF_UP)
-                : qty.max(BigDecimal.ZERO).multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                ? value.max(BigDecimal.ZERO).multiply(rate).divide(SalesPricingEngine.HUNDRED, scale, RoundingMode.HALF_UP)
+                : qty.max(BigDecimal.ZERO).multiply(rate).setScale(scale, RoundingMode.HALF_UP);
         BigDecimal before = existing == null ? BigDecimal.ZERO : dec(existing.get("amount"));
         BigDecimal delta = amount.subtract(before);
         String id;
@@ -298,8 +299,17 @@ public class SalesRebateService {
                             new Line(accrual, null, abs, partnerId, desc, null, null, null))
                     : List.of(new Line(accrual, abs, null, partnerId, desc, null, null, null),
                             new Line(rebates, null, abs, partnerId, desc, null, null, null));
-            posting.post(new PostingRequest("GEN", LocalDate.now(BusinessZone.get()).atStartOfDay().toInstant(ZoneOffset.UTC), desc, null,
-                    null, "rebate_accrual", id, null, null, null, null, null, lines));
+            // Wave C: dated on the day measured (the period end, or the as-of day inside the period) while that day is
+            // still open, else today; keyed per revision of this accrual so a retried run cannot post a change twice
+            LocalDate measured = on.isBefore(end) ? on : end;
+            java.time.ZoneId zone = com.inventoryerp.accounting.application.AccountingDay.zone(db.jdbc());
+            java.time.Instant date = posting.openDateOrToday(
+                    com.inventoryerp.accounting.application.AccountingDay.endInclusive(measured, zone));
+            long revision = db.jdbc().sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
+                    + " AND \"sourceType\" = 'rebate_accrual' AND \"sourceId\" = ? AND \"reversalOfId\" IS NULL")
+                    .params(org(), id).query(Long.class).single();
+            posting.post(new PostingRequest("GEN", date, desc, null, null, "rebate_accrual", id, null,
+                    "rebate_accrual:" + id + ":r" + (revision + 1), null, null, null, lines));
             audit.recordWithCommand(AuditInput.of("RebateAccrual", id, "update", null, Obj.of("amount", amount, "delta", delta)));
         }
         Map<String, Object> out = db.row("SELECT * FROM \"RebateAccrual\" WHERE id = ?"

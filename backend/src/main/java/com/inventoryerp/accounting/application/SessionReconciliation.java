@@ -146,12 +146,14 @@ public class SessionReconciliation {
         // ADR-S100: a card / mobile-money / bank tip lands on its tender account like a receipt (cash tips are drawer
         // movements and never reach a tracked non-drawer account).
         List<Map<String, Object>> withTips = new java.util.ArrayList<>(payments);
-        for (Map<String, Object> t : SqlRows.list(jdbc.sql("SELECT \"accountId\", amount FROM \"PosTip\" WHERE"
-                        + " \"organizationId\" = :org AND \"cashSessionId\" = :sid AND kind = 'tip'"
+        for (Map<String, Object> t : SqlRows.list(jdbc.sql("SELECT kind, \"accountId\", amount FROM \"PosTip\" WHERE"
+                        + " \"organizationId\" = :org AND \"cashSessionId\" = :sid AND kind IN ('tip', 'reversal')"
                         + " AND \"paymentMethod\" <> 'cash' AND \"accountId\" IN (:ids)")
                 .param("org", organizationId).param("sid", sessionId).param("ids", ids))) {
             Map<String, Object> receipt = new LinkedHashMap<>(t);
-            receipt.put("direction", "inbound");
+            // Wave C: a reversed card tip leaves its tender account again
+            receipt.put("direction", "reversal".equals(t.get("kind")) ? "outbound" : "inbound");
+            receipt.remove("kind");
             withTips.add(receipt);
         }
         return expectations(session, ids, withTips, settlements, movements);
@@ -174,9 +176,13 @@ public class SessionReconciliation {
         Map<String, Object> byMethod = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
             BigDecimal amount = SqlRows.dec(r, "amount");
-            if ("tip".equals(r.get("kind"))) {
-                collected = collected.add(amount);
-                byMethod.put(String.valueOf(r.get("paymentMethod")), plain(amount));
+            if ("tip".equals(r.get("kind")) || "reversal".equals(r.get("kind"))) {
+                // Wave C: a reversed tip is no longer collected
+                BigDecimal signed = "reversal".equals(r.get("kind")) ? amount.negate() : amount;
+                collected = collected.add(signed);
+                String method = String.valueOf(r.get("paymentMethod"));
+                Object had = byMethod.get(method);
+                byMethod.put(method, plain(signed.add(had == null ? BigDecimal.ZERO : new BigDecimal(had.toString()))));
             } else {
                 paidOut = paidOut.add(amount);
             }

@@ -165,6 +165,9 @@ public class AccountResolverService {
                     .setParameter("code", code).setParameter("org", organizationId)
                     .setMaxResults(1).getResultList().stream().findFirst().orElse(null);
         }
+        if (account != null && categoryKey != null) {
+            assertAdoptable(account, code, name, categoryKey, mappingKey);
+        }
         if (account == null) {
             AccountCategory category = em.createQuery("select c from AccountCategory c where c.key = :key",
                             AccountCategory.class)
@@ -200,6 +203,27 @@ public class AccountResolverService {
             ReadMemo.clear();
         }
         return account.getId();
+    }
+
+    /**
+     * Wave C (audit 2026-12-03): an account found by its literal code is adopted (and mapped for good) only when it is of
+     * the classification the caller needs. A custom chart that uses 2190 for an expense would otherwise receive tips
+     * payable, with no error, for ever.
+     */
+    private void assertAdoptable(Account account, String code, String name, String categoryKey, String mappingKey) {
+        AccountCategory want = em.createQuery("select c from AccountCategory c where c.key = :key", AccountCategory.class)
+                .setParameter("key", categoryKey).setMaxResults(1).getResultList().stream().findFirst().orElse(null);
+        AccountCategory have = account.getCategoryId() == null ? null : em.find(AccountCategory.class,
+                account.getCategoryId());
+        if (want == null || have == null || want.getClassification() == have.getClassification()) {
+            return;
+        }
+        throw ApiException.badRequest("Account " + code + " " + account.getName() + " is a "
+                + have.getClassification().value() + " account, but " + name + " needs a "
+                + want.getClassification().value() + " account. "
+                + (mappingKey == null ? "Renumber account " + code + "."
+                        : "Map '" + mappingKey + "' to a " + want.getClassification().value()
+                                + " account under Accounting → Account mappings, or renumber account " + code + "."));
     }
 
     // ------------------------------------------------------------------ metadata

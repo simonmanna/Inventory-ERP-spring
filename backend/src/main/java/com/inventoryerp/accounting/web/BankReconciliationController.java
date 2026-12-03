@@ -150,7 +150,7 @@ public class BankReconciliationController {
     /** ACC-6 extension: lock a reconciled statement; lines on or before {@code asOf} are frozen. */
     @PostMapping("/statement")
     @Idempotent
-    @RequirePermissions(Permissions.BANK_ACCOUNT__UPDATE)
+    @RequirePermissions(Permissions.BANK_RECONCILIATION__APPROVE)
     public Map<String, Object> lockStatement(@Valid @RequestBody LockStatementRequest dto) {
         return svc.lockStatement(dto.bankAccountId(), FxRevaluationController.endOfDay(dto.asOf()),
                 dto.closingBalance(), dto.notes());

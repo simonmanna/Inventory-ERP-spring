@@ -560,6 +560,8 @@ class PosSaleIT extends ApiTestSupport {
         // + 12 ADR-S096 print routes (4 /pos/printers, 8 /pos/print-jobs incl. 3 device-token relay routes)
         // + 2 ADR-S097 realtime routes + POST /pos/posting-monitor/exceptions/:id/retry (W1 review)
         // + 2 ADR-S100 tip routes (GET /pos/tips, POST /pos/tips/payout).
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(251); // R-series: line-voids, 4 fiscal recovery, 2 gift-card, no-receipt return
+        // R-series: line-voids, 4 fiscal recovery, 2 gift-card, no-receipt return;
+        // + Wave C C1: POST /pos/tips/{id}/reverse
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(252);
     }
 }

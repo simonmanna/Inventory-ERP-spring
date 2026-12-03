@@ -46,6 +46,8 @@ import {
   useUnassignAccompanimentGroup,
 } from '@/pages/pos/pos-features-api';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
+import { useAuthStore } from '@/stores/auth.store';
 
 interface Props {
   open: boolean;
@@ -66,7 +68,7 @@ const newIngredient = (): DraftIngredient => ({
   _key: Math.random().toString(36).slice(2, 10),
 });
 
-const fmt = (n: number) => `UGX ${Number(n || 0).toLocaleString()}`; 
+const fmt = (n: number) => formatCurrency(n);
 
 export function ItemDialog({ open, item, categories, onOpenChange, onSubmit }: Props) {
   const isEdit = Boolean(item);
@@ -502,7 +504,7 @@ export function ItemDialog({ open, item, categories, onOpenChange, onSubmit }: P
                     <Input value={variantName} onChange={(e) => setVariantName(e.target.value)} placeholder={tx('e.g. Large')} autoFocus />
                   </div>
                   <div className="w-32">
-                    <Label className="text-[11px]">{tx('Price (UGX)')}</Label>
+                    <Label className="text-[11px]">{tx('Price ({{c}})', { c: useAuthStore.getState().organization?.currencyCode ?? '' })}</Label>
                     <Input type="number" min="0" step="1" value={variantPrice} onChange={(e) => setVariantPrice(e.target.value)} placeholder="0" />
                   </div>
                   <Button size="sm" style={{ background: '#16a34a' }}
