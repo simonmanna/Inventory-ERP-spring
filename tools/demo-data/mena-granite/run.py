@@ -429,9 +429,47 @@ def step_documents():
         once(key, lambda: a.post(path, doc))
 
 
+# ---------------------------------------------------------------------------------------------------------- sales
+
+def step_sales():
+    """Posted invoices and customer payments (D.SALES), so the dashboard and reports show sales."""
+    a = admin()
+    par, acc = ids("partner"), ids("account")
+    done = ids("sale")
+    for key, offset, cust, mode, lines, payments in D.SALES:
+        if key in done and done[key].get("paid") == len(payments):
+            continue
+        rec = done.setdefault(key, {})
+        if "invoiceId" not in rec:
+            body = {"partnerId": par[cust], "issueDate": api.day(offset), "paymentMode": mode,
+                    "reference": f"DEMO-{key}",
+                    "lines": [dict(doc_line(a, code, qty if not isinstance(qty, dict) else None,
+                                            qty if isinstance(qty, dict) else None, uom,
+                                            **{k.replace(" ", "_"): v for k, v in want.items()}),
+                                   lineType="product") for code, qty, uom, want in lines]}
+            inv = a.call("POST", "/invoices", body, key=f"sale-{key}")
+            rec["invoiceId"] = inv["id"]
+            save()
+        if not rec.get("number"):
+            posted = a.call("POST", f"/invoices/{rec['invoiceId']}/post", {}, key=f"post-{key}")
+            rec["number"] = posted.get("documentNumber") or posted.get("number")
+            rec["total"] = float(posted.get("total") or posted.get("totalAmount"))
+            save()
+        for n, (poff, method, account, share) in enumerate(payments[rec.get("paid", 0):], rec.get("paid", 0)):
+            amount = round(rec["total"] * share)
+            a.call("POST", "/payments", {
+                "partnerId": par[cust], "paymentDate": api.day(poff), "amount": amount, "paymentMethod": method,
+                "accountId": acc[account], "reference": f"RCPT-{rec['number']}",
+                "allocations": [{"documentId": rec["invoiceId"], "amount": amount}]}, key=f"receipt-{key}-{n}")
+            rec["paid"] = n + 1
+            save()
+        log("  ", key, rec["number"], f"{rec['total']:,.0f}", "paid" if payments else "open",
+            f"{len(payments)} payment(s)")
+
+
 STEPS = {"org": step_org, "company": step_company, "staff": step_staff, "catalogue": step_catalogue,
          "opening": step_opening,
-         "documents": step_documents}
+         "documents": step_documents, "sales": step_sales}
 
 
 def main():
