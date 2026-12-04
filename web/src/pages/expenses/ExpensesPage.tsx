@@ -409,7 +409,8 @@ function ExpenseFormDialog({
         categoryId: data.categoryId,
         expenseDate: data.expenseDate,
         notes: data.notes || undefined,
-        supplierId: data.supplierId || undefined,
+        // EXP-R1: "none" is the select's "None (Internal)" option, not an id; on edit null clears the supplier
+        supplierId: data.supplierId && data.supplierId !== 'none' ? data.supplierId : expense ? null : undefined,
         paymentType: data.paymentType,
         ...extraToBody(extra, !!expense),
       };

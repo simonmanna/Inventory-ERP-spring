@@ -561,6 +561,15 @@ public class ExpensesService {
      * accrued, unless its category asks for a manual approval (EX-2) — then it stays DRAFT for {@link #approve}.
      */
     private void routeForApproval(String id, Map<String, Object> category, PostingTags tags, boolean resubmit) {
+        routeForApproval(id, category, tags, resubmit, false);
+    }
+
+    /**
+     * {@link #routeForApproval(String, Map, PostingTags, boolean)}; {@code replacing}: the caller has just reversed the
+     * live accrual in this transaction (EXP-R1 re-gating of an edited, approved expense).
+     */
+    private void routeForApproval(String id, Map<String, Object> category, PostingTags tags, boolean resubmit,
+            boolean replacing) {
         Map<String, Object> exp = expense(id);
         Map<String, Object> snapshot = approvalSnapshot(exp);
         Map<String, Object> gate = newTx.execute(s -> resubmit
@@ -570,7 +579,7 @@ public class ExpensesService {
         if (!pending && (gate != null || !needsManualApproval(category, Money.dec(exp.get("amount"))))) {
             jdbc.sql("UPDATE \"Expense\" SET status = 'APPROVED', \"approvedById\" = NULL, \"updatedAt\" = " + NOW
                     + " WHERE id = ?").param(id).update();
-            postAccrual(expense(id), category, tags, false);
+            postAccrual(expense(id), category, tags, replacing);
         } else if (resubmit) {
             jdbc.sql("UPDATE \"Expense\" SET status = 'DRAFT', \"updatedAt\" = " + NOW + " WHERE id = ?").param(id)
                     .update();
@@ -603,7 +612,7 @@ public class ExpensesService {
                 .params(id, org(), code, dto.title().trim(), dto.description(), dto.amount(), isCash ? "POSTED" : "DRAFT",
                         dto.paymentType(), SqlRows.ts(EntityPatch.toInstant(dto.expenseDate())), dto.notes(),
                         category == null ? null : category.get("id"), category == null ? null : category.get("name"),
-                        dto.supplierId() == null || dto.supplierId().isEmpty() ? null : dto.supplierId(), actorId,
+                        supplierOrNull(dto.supplierId()), actorId,
                         approvedById)
                 .update();
         audit.recordInTx(AuditInput.of("Expense", id, "create", null, Obj.of("expenseCode", code, "title",
@@ -683,6 +692,26 @@ public class ExpensesService {
         return loadDecorated(id);
     }
 
+    /**
+     * EXP-R1: the supplier of an expense must be a live partner of this organization (blank = none). The id was stored
+     * unchecked, so a stray value (the web's "none") ended up as the AP line's partner.
+     */
+    private String supplierOrNull(String supplierId) {
+        String id = blankToNull(supplierId);
+        if (id != null && jdbc.sql("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ?"
+                + " AND \"deletedAt\" IS NULL").params(id, org()).query(Long.class).single() == 0) {
+            throw ApiException.badRequest("Supplier not found");
+        }
+        return id;
+    }
+
+    /** EXP-R1: lock the expense row (like {@link #pay}), then read it; null when missing. */
+    private Map<String, Object> lockedExpense(String id) {
+        jdbc.sql("SELECT id FROM \"Expense\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
+                .query().listOfRows();
+        return expense(id);
+    }
+
     private Map<String, Object> expense(String id) {
         return SqlRows.one(jdbc.sql("SELECT * FROM \"Expense\" WHERE id = ? AND \"organizationId\" = ?"
                 + " AND \"deletedAt\" IS NULL").params(id, org()));
@@ -705,7 +734,7 @@ public class ExpensesService {
     @Transactional
     public Map<String, Object> update(String id, UpdateInput dto, Details details) {
         Details d = details == null ? Details.NONE : details;
-        Map<String, Object> exp = expense(id);
+        Map<String, Object> exp = lockedExpense(id);
         if (exp == null) {
             throw ApiException.notFound("Expense not found");
         }
@@ -733,7 +762,7 @@ public class ExpensesService {
             data.put("notes", dto.notes() == null || dto.notes().isEmpty() ? null : dto.notes());
         }
         if (EntityPatch.present("supplierId", dto.supplierId())) {
-            data.put("supplierId", dto.supplierId() == null || dto.supplierId().isEmpty() ? null : dto.supplierId());
+            data.put("supplierId", supplierOrNull(dto.supplierId()));
         }
         if (EntityPatch.present("paymentType", dto.paymentType())) {
             data.put("paymentType", dto.paymentType());
@@ -759,6 +788,12 @@ public class ExpensesService {
         String accrual = accrualEntry(id);
         boolean reAccrue = accrual != null && (touched(d) || data.keySet().stream()
                 .anyMatch(k -> List.of("amount", "expenseDate", "supplierId", "categoryId", "title").contains(k)));
+        // EXP-R1: an approval covers what was approved. A higher amount or another category / branch / department /
+        // cost centre / project / payer sends an approved expense back through approval, and withdraws a pending
+        // request so the approver decides on the edited figures.
+        String status0 = String.valueOf(exp.get("status"));
+        boolean regate = !"RETURNED".equals(status0) && approvalRelevantChange(exp, data, d);
+        String pendingBefore = regate && "DRAFT".equals(status0) ? pendingRequest(id) : null;
         if (reAccrue && prepayments.hasReleases(id)) {
             throw ApiException.badRequest("Prepaid releases are already posted for this expense: void it and enter it"
                     + " again");
@@ -775,7 +810,14 @@ public class ExpensesService {
                 || EntityPatch.present("branchId", d.branchId()) || EntityPatch.present("claimantId", d.claimantId())) {
             controls.checkLimits(afterEdit);
         }
-        if (reAccrue) {
+        if (regate && "APPROVED".equals(status0)) {
+            jdbc.sql("UPDATE \"Expense\" SET status = 'DRAFT', \"approvedById\" = NULL, \"updatedAt\" = " + NOW
+                    + " WHERE id = ?").param(id).update();
+            routeForApproval(id, editedCategory, tagsFor(id), true, reAccrue);
+        } else if (regate && pendingBefore != null) {
+            newTx.executeWithoutResult(s -> approvals.withdraw(pendingBefore, "Expense edited: approval requested again"));
+            routeForApproval(id, editedCategory, tagsFor(id), true, false);
+        } else if (reAccrue) {
             Map<String, Object> edited = expense(id);
             postAccrual(edited, categoryRow(edited.get("categoryId")), tagsFor(id), true);
         }
@@ -787,10 +829,28 @@ public class ExpensesService {
         return loadDecorated(id);
     }
 
+    /** EXP-R1: whether an edit changes what an approval was given for (a higher amount or a routing field). */
+    private static boolean approvalRelevantChange(Map<String, Object> exp, Map<String, Object> data, Details d) {
+        if (data.get("amount") instanceof BigDecimal a && a.compareTo(Money.dec(exp.get("amount"))) > 0) {
+            return true;
+        }
+        if (data.containsKey("categoryId") && !java.util.Objects.equals(data.get("categoryId"), exp.get("categoryId"))) {
+            return true;
+        }
+        String[][] fields = {{"branchId", d.branchId()}, {"departmentId", d.departmentId()},
+            {"costCenterId", d.costCenterId()}, {"projectId", d.projectId()}, {"claimantId", d.claimantId()}};
+        for (String[] f : fields) {
+            if (EntityPatch.present(f[0], f[1]) && !java.util.Objects.equals(blankToNull(f[1]), exp.get(f[0]))) {
+                return true;
+            }
+        }
+        return d.paidBy() != null && !d.paidBy().equals(exp.get("paidBy"));
+    }
+
     /** Approve a draft expense (decides the pending approval request when one exists). */
     @Transactional
     public Map<String, Object> approve(String id, String approvalNotes) {
-        Map<String, Object> exp = expense(id);
+        Map<String, Object> exp = lockedExpense(id);
         if (exp == null) {
             throw ApiException.notFound("Expense not found");
         }
@@ -814,6 +874,23 @@ public class ExpensesService {
             }
             return loadDecorated(id);
         }
+        // EXP-R1: no pending request. A rejected request is final (the inbox decision), and a workflow that applies now
+        // is asked first instead of being bypassed by a direct approval.
+        String latest = jdbc.sql("SELECT status::text FROM \"ApprovalRequest\" WHERE \"organizationId\" = ? AND"
+                + " \"entityType\" = 'expense' AND \"entityId\" = ? ORDER BY \"createdAt\" DESC LIMIT 1").params(org(), id)
+                .query(String.class).optional().orElse(null);
+        if ("rejected".equals(latest)) {
+            throw ApiException.badRequest("The approval request for this expense was rejected: reject the expense or"
+                    + " return it for correction");
+        }
+        if (!"approved".equals(latest)) {
+            Map<String, Object> snapshot = approvalSnapshot(exp);
+            Map<String, Object> gate = newTx.execute(s -> approvals.checkOrRequestApproval("expense", id, snapshot));
+            if (gate != null && Boolean.TRUE.equals(gate.get("needsApproval"))) {
+                throw ApiException.badRequest("Approval required before approving this expense. Pending approval"
+                        + " request " + gate.get("requestId") + ".");
+            }
+        }
         jdbc.sql("UPDATE \"Expense\" SET status = 'APPROVED', \"approvedById\" = ?, \"approvalNotes\" = ?, \"updatedAt\" = "
                 + NOW + " WHERE id = ?").params(approverId, approvalNotes, id).update();
         accrueOnApproval(id);
@@ -836,7 +913,7 @@ public class ExpensesService {
      */
     @Transactional
     public Map<String, Object> returnForCorrection(String id, String reason) {
-        Map<String, Object> exp = expense(id);
+        Map<String, Object> exp = lockedExpense(id);
         if (exp == null) {
             throw ApiException.notFound("Expense not found");
         }
@@ -866,7 +943,7 @@ public class ExpensesService {
     /** Resubmit a RETURNED expense to the approval engine (EX-2). */
     @Transactional
     public Map<String, Object> submit(String id) {
-        Map<String, Object> exp = expense(id);
+        Map<String, Object> exp = lockedExpense(id);
         if (exp == null) {
             throw ApiException.notFound("Expense not found");
         }
@@ -892,7 +969,7 @@ public class ExpensesService {
     /** Reject a draft expense. */
     @Transactional
     public Map<String, Object> reject(String id, String reason) {
-        Map<String, Object> exp = expense(id);
+        Map<String, Object> exp = lockedExpense(id);
         if (exp == null) {
             throw ApiException.notFound("Expense not found");
         }
@@ -981,6 +1058,7 @@ public class ExpensesService {
         if (exp == null) {
             throw ApiException.notFound("Expense not found");
         }
+        notClaimLine(exp);
         if (List.of("VOID", "CANCELLED").contains(String.valueOf(exp.get("status")))) {
             throw ApiException.badRequest("Expense is already void/cancelled");
         }
@@ -1011,12 +1089,17 @@ public class ExpensesService {
     /** Soft delete an unpaid or voided expense. */
     @Transactional
     public Map<String, Object> remove(String id) {
-        Map<String, Object> exp = expense(id);
+        Map<String, Object> exp = lockedExpense(id);
         if (exp == null) {
             throw ApiException.notFound("Expense not found");
         }
+        notClaimLine(exp);
         if (!"UNPAID".equals(String.valueOf(exp.get("paymentStatus"))) && !"VOID".equals(String.valueOf(exp.get("status")))) {
             throw ApiException.badRequest("Only unpaid or voided expenses can be deleted");
+        }
+        String pendingOnDelete = pendingRequest(id);
+        if (pendingOnDelete != null) {
+            approvals.withdraw(pendingOnDelete, "Expense deleted");
         }
         prepayments.cancelFor(id, "Deleted expense " + exp.get("expenseCode"));
         String accrual = accrualEntry(id);
@@ -1027,6 +1110,48 @@ public class ExpensesService {
                 .update();
         audit.recordInTx(AuditInput.of("Expense", id, "delete"));
         return Obj.of("id", id, "deleted", true);
+    }
+
+    /**
+     * EXP-R1: apply a decision taken in the approvals inbox ({@code approval.decided}, delivered at least once) to a
+     * DRAFT expense waiting on {@code requestId}. Approved → APPROVED and accrued; rejected → REJECTED. An expense no
+     * longer waiting on that request (decided through this service, edited, voided) is left alone, and so is an
+     * approval by the person who raised the expense (it stays DRAFT for a manual approval).
+     */
+    @Transactional
+    public void applyInboxDecision(String id, String requestId, boolean approved) {
+        Map<String, Object> exp = lockedExpense(id);
+        if (exp == null || exp.get("claimId") != null || !"DRAFT".equals(String.valueOf(exp.get("status")))) {
+            return;
+        }
+        String latest = jdbc.sql("SELECT id FROM \"ApprovalRequest\" WHERE \"organizationId\" = ? AND \"entityType\" ="
+                + " 'expense' AND \"entityId\" = ? ORDER BY \"createdAt\" DESC LIMIT 1").params(org(), id)
+                .query(String.class).optional().orElse(null);
+        if (!requestId.equals(latest)) {
+            return;
+        }
+        Map<String, Object> decision = SqlRows.one(jdbc.sql("SELECT \"approverId\", comment FROM \"ApprovalDecision\""
+                + " WHERE \"requestId\" = ? AND \"organizationId\" = ? ORDER BY \"decidedAt\" DESC LIMIT 1")
+                .params(requestId, org()));
+        String approverId = decision == null ? null : (String) decision.get("approverId");
+        String comment = decision == null ? null : (String) decision.get("comment");
+        if (approved) {
+            if (approverId != null && approverId.equals(exp.get("createdById"))) {
+                return;
+            }
+            jdbc.sql("UPDATE \"Expense\" SET status = 'APPROVED', \"approvedById\" = ?, \"approvalNotes\" = ?,"
+                    + " \"updatedAt\" = " + NOW + " WHERE id = ?").params(approverId, comment, id).update();
+            accrueOnApproval(id);
+            audit.recordInTx(AuditInput.of("Expense", id, "approve", null, Obj.of("approvedBy", approverId, "reason",
+                    comment, "approvalRequestId", requestId)));
+            notifyRaiser(exp, "notifyOnDecision", "approved", comment);
+        } else {
+            jdbc.sql("UPDATE \"Expense\" SET status = 'REJECTED', \"approvalNotes\" = ?, \"updatedAt\" = " + NOW
+                    + " WHERE id = ?").params(comment, id).update();
+            audit.recordInTx(AuditInput.of("Expense", id, "reject", null, Obj.of("reason", comment,
+                    "approvalRequestId", requestId)));
+            notifyRaiser(exp, "notifyOnDecision", "rejected", comment);
+        }
     }
 
     // ------------------------------------------------------------------ EX-3 claim lines (ExpenseClaimService)
