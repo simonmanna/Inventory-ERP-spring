@@ -35,10 +35,13 @@ public class PettyCashController {
 
     /** Create / update body. */
     public record FundRequest(String name, String accountId, String custodianId, String branchId,
-            @Positive BigDecimal floatAmount, @Positive BigDecimal maxPayment, Boolean isActive, String notes) {
+            @Positive BigDecimal floatAmount, @Positive BigDecimal maxPayment, Boolean isActive, String notes,
+            /* EXP-R2: a custodian's own count posts a difference up to this; above it an approver decides. */
+            @PositiveOrZero BigDecimal countTolerance) {
 
         FundInput input() {
-            return new FundInput(name, accountId, custodianId, branchId, floatAmount, maxPayment, isActive, notes);
+            return new FundInput(name, accountId, custodianId, branchId, floatAmount, maxPayment, isActive, notes,
+                    countTolerance);
         }
     }
 
@@ -47,6 +50,9 @@ public class PettyCashController {
             @Positive BigDecimal amount, String paymentMethod, String reference,
             /* FX-4: rate when the fund and the source differ in currency. */
             @Positive(message = "exchangeRate must be a positive number") BigDecimal exchangeRate) {}
+
+    /** Decision on a held count (EXP-R2). */
+    public record CountDecisionRequest(String notes) {}
 
     /** Cash count body. */
     public record CountRequest(@NotNull @PositiveOrZero BigDecimal countedAmount, Map<String, Object> denominations,
@@ -104,5 +110,22 @@ public class PettyCashController {
     @RequirePermissions(Permissions.EXPENSE__POST)
     public Map<String, Object> count(@PathVariable String id, @Valid @RequestBody CountRequest dto) {
         return funds.count(id, new CountInput(dto.countedAmount(), dto.denominations(), dto.notes()));
+    }
+
+    /** EXP-R2 (D2): approve a custodian's count held above the fund's tolerance; its difference posts. */
+    @PostMapping("/{id}/counts/{countId}/approve")
+    @Idempotent(required = true)
+    @RequirePermissions(Permissions.EXPENSE__APPROVE)
+    public Map<String, Object> approveCount(@PathVariable String id, @PathVariable String countId,
+            @Valid @RequestBody(required = false) CountDecisionRequest dto) {
+        return funds.decideCount(id, countId, true, dto == null ? null : dto.notes());
+    }
+
+    /** EXP-R2 (D2): reject a held count; nothing posts. */
+    @PostMapping("/{id}/counts/{countId}/reject")
+    @RequirePermissions(Permissions.EXPENSE__APPROVE)
+    public Map<String, Object> rejectCount(@PathVariable String id, @PathVariable String countId,
+            @Valid @RequestBody(required = false) CountDecisionRequest dto) {
+        return funds.decideCount(id, countId, false, dto == null ? null : dto.notes());
     }
 }

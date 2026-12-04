@@ -89,7 +89,7 @@ class ExpenseTreasuryIT extends ApiTestSupport {
         String fundAcc = ok(201, "POST", "/accounts", Map.of("code", "PC" + (int) (Math.random() * 90000 + 10000),
                 "name", "Site petty cash " + sfx(), "categoryId", pettyCategory)).get("id").asString();
         JsonNode fund = ok(201, "POST", "/petty-cash-funds", Map.of("name", "Site " + sfx(), "accountId", fundAcc,
-                "custodianId", adminId, "floatAmount", 500, "maxPayment", 200));
+                "custodianId", adminId, "floatAmount", 500, "maxPayment", 200, "countTolerance", 20));
         String id = fund.get("id").asString();
         assertThat(fund.get("replenishmentDue").asDouble()).isEqualTo(500);
         assertThat(as("POST", "/petty-cash-funds", Map.of("name", "dup", "accountId", fundAcc, "floatAmount", 1))

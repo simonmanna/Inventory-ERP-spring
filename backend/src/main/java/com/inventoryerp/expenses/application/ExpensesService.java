@@ -705,6 +705,28 @@ public class ExpensesService {
         return id;
     }
 
+    /**
+     * EXP-R2 (D1): expense tax is posted to {@code tax_receivable} and reported as input VAT, so it must name a
+     * recoverable VAT / GST / sales tax (not withholding, not a group, not non-recoverable).
+     */
+    private void assertInputTax(String taxId, BigDecimal tax) {
+        if (tax.signum() > 0 && taxId == null) {
+            throw ApiException.badRequest("Choose the tax (taxId) the tax amount is for");
+        }
+        if (taxId == null) {
+            return;
+        }
+        Map<String, Object> t = SqlRows.one(jdbc.sql("SELECT type::text AS type, \"isGroup\", recoverability FROM \"Tax\""
+                + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(taxId, org()));
+        if (t == null) {
+            throw ApiException.badRequest("Tax not found");
+        }
+        if ("withholding".equals(t.get("type")) || Boolean.TRUE.equals(t.get("isGroup"))
+                || "none".equals(t.get("recoverability"))) {
+            throw ApiException.badRequest("An expense can only carry a recoverable input tax (VAT, GST or sales tax)");
+        }
+    }
+
     /** EXP-R1: lock the expense row (like {@link #pay}), then read it; null when missing. */
     private Map<String, Object> lockedExpense(String id) {
         jdbc.sql("SELECT id FROM \"Expense\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
@@ -1062,8 +1084,22 @@ public class ExpensesService {
         if (List.of("VOID", "CANCELLED").contains(String.valueOf(exp.get("status")))) {
             throw ApiException.badRequest("Expense is already void/cancelled");
         }
-        List<Map<String, Object>> payments = SqlRows.list(jdbc.sql("SELECT id, \"journalEntryId\" FROM \"ExpensePayment\""
-                + " WHERE \"expenseId\" = ? AND \"organizationId\" = ? AND status = 'posted'").params(id, org()));
+        List<Map<String, Object>> payments = SqlRows.list(jdbc.sql("SELECT id, \"journalEntryId\", \"paidById\" FROM"
+                + " \"ExpensePayment\" WHERE \"expenseId\" = ? AND \"organizationId\" = ? AND status = 'posted'")
+                .params(id, org()));
+        // EXP-R2: with the document-reversal pair on, whoever raised, approved or paid the expense does not void it
+        List<String> makers = new ArrayList<>();
+        for (String k : List.of("createdById", "approvedById")) {
+            if (exp.get(k) != null) {
+                makers.add((String) exp.get(k));
+            }
+        }
+        payments.forEach(p -> {
+            if (p.get("paidById") != null) {
+                makers.add((String) p.get("paidById"));
+            }
+        });
+        sod.assertSeparated(SegregationOfDutiesService.DOCUMENT_REVERSAL, "Expense", id, makers);
         for (Map<String, Object> p : payments) {
             if (p.get("journalEntryId") != null) {
                 posting.reverse((String) p.get("journalEntryId"), null,
@@ -1348,8 +1384,7 @@ public class ExpensesService {
             lines.add(new Line(debit, value, null, (String) payable.get("partnerId"), title, null, null, null));
         } else {
             if (tags == null) {
-                controls.checkBudget(expense, category, debit, net(expense).multiply(amount)
-                        .divide(Money.dec(expense.get("amount")), 6, RoundingMode.HALF_UP));
+                checkBudgets(expense, category, amount);
             }
             lines.addAll(debitLines(expense, category, tags, amount));
         }
@@ -1503,7 +1538,7 @@ public class ExpensesService {
                     + " before approving expenses");
         }
         if (tags == null) {
-            controls.checkBudget(exp, category, debit, net(exp));
+            checkBudgets(exp, category, Money.dec(exp.get("amount")));
         }
         boolean employee = "EMPLOYEE".equals(exp.get("paidBy"));
         String supplierId = employee ? null : (String) exp.get("supplierId");
@@ -1649,6 +1684,7 @@ public class ExpensesService {
             if (tax.signum() < 0 || tax.compareTo(amount) >= 0) {
                 throw ApiException.badRequest("Tax amount must be at least 0 and less than the expense amount");
             }
+            assertInputTax(taxId, tax);
             set.put("taxId", taxId);
             set.put("taxAmount", tax);
         }
@@ -1859,6 +1895,33 @@ public class ExpensesService {
             lines.add(Line.debit(accounts.byMapping("tax_receivable"), JsNumbers.dec(tax), "Input tax: " + title));
         }
         return lines;
+    }
+
+    /**
+     * EXP-R2: the budget check runs per debit account, branch and cost centre with that line's share of the net, as the
+     * expense will actually post (allocation lines can debit other accounts and branches than the base account).
+     */
+    private void checkBudgets(Map<String, Object> exp, Map<String, Object> category, BigDecimal gross) {
+        String mode = category == null ? null : (String) category.get("budgetControl");
+        if (mode == null || "none".equals(mode)) {
+            return;
+        }
+        String taxAccount = Money.dec(exp.get("taxAmount")).signum() > 0 ? accounts.byMappingOptional("tax_receivable")
+                : null;
+        Map<List<String>, BigDecimal> shares = new LinkedHashMap<>();
+        for (Line l : debitLines(exp, category, null, gross)) {
+            if (l.debit() == null || l.accountId().equals(taxAccount)) {
+                continue;
+            }
+            shares.merge(java.util.Arrays.asList(l.accountId(), l.branchId(), l.costCenterId()),
+                    new BigDecimal(String.valueOf(l.debit())), BigDecimal::add);
+        }
+        shares.forEach((k, v) -> {
+            Map<String, Object> scoped = new HashMap<>(exp);
+            scoped.put("branchId", k.get(1));
+            scoped.put("costCenterId", k.get(2));
+            controls.checkBudget(scoped, category, k.get(0), v);
+        });
     }
 
     /**

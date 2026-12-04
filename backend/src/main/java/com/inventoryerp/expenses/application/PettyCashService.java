@@ -43,7 +43,14 @@ public class PettyCashService {
 
     /** Create / update body. */
     public record FundInput(String name, String accountId, String custodianId, String branchId, BigDecimal floatAmount,
-            BigDecimal maxPayment, Boolean isActive, String notes) {}
+            BigDecimal maxPayment, Boolean isActive, String notes, BigDecimal countTolerance) {
+
+        /** Without a count tolerance (EXP-R2). */
+        public FundInput(String name, String accountId, String custodianId, String branchId, BigDecimal floatAmount,
+                BigDecimal maxPayment, Boolean isActive, String notes) {
+            this(name, accountId, custodianId, branchId, floatAmount, maxPayment, isActive, notes, null);
+        }
+    }
 
     /** Replenishment body; {@code amount} null = top up to the float. */
     public record ReplenishInput(String sourceAccountId, BigDecimal amount, String paymentMethod, String reference,
@@ -126,13 +133,17 @@ public class PettyCashService {
         BigDecimal flt = Money.dec(r.get("floatAmount"));
         m.put("floatAmount", JsNumbers.js(flt));
         m.put("maxPayment", r.get("maxPayment") == null ? null : JsNumbers.js(Money.dec(r.get("maxPayment"))));
+        m.put("countTolerance", JsNumbers.js(r.get("countTolerance") == null ? BigDecimal.ZERO
+                : Money.dec(r.get("countTolerance"))));
         m.put("balance", JsNumbers.js(bal));
         m.put("replenishmentDue", JsNumbers.js(flt.subtract(bal).max(BigDecimal.ZERO)));
         m.put("account", SqlRows.one(jdbc.sql("SELECT id, code, name FROM \"Account\" WHERE id = ?").param(r.get("accountId"))));
         m.put("custodian", r.get("custodianId") == null ? null : SqlRows.one(jdbc.sql("SELECT id, \"firstName\","
                 + " \"lastName\", email FROM \"User\" WHERE id = ?").param(r.get("custodianId"))));
-        m.put("lastCount", SqlRows.one(jdbc.sql("SELECT \"countedAt\", \"countedAmount\", difference FROM"
+        m.put("lastCount", SqlRows.one(jdbc.sql("SELECT \"countedAt\", \"countedAmount\", difference, status FROM"
                 + " \"PettyCashCount\" WHERE \"fundId\" = ? ORDER BY \"countedAt\" DESC LIMIT 1").param(r.get("id"))));
+        m.put("pendingCountId", jdbc.sql("SELECT id FROM \"PettyCashCount\" WHERE \"fundId\" = ? AND status = 'pending'"
+                + " LIMIT 1").param(r.get("id")).query(String.class).optional().orElse(null));
         return m;
     }
 
@@ -198,11 +209,14 @@ public class PettyCashService {
             throw ApiException.conflict("That account already backs a petty cash fund");
         }
         assertUser(in.custodianId());
+        assertTolerance(in.countTolerance());
         String id = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"PettyCashFund\" (id, \"organizationId\", name, \"accountId\", \"custodianId\", \"branchId\","
-                        + " \"floatAmount\", \"maxPayment\", notes, \"createdBy\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                        + " \"floatAmount\", \"maxPayment\", notes, \"createdBy\", \"countTolerance\") VALUES (?, ?, ?, ?, ?, ?,"
+                        + " ?, ?, ?, ?, ?)")
                 .params(id, org(), in.name().trim(), in.accountId(), blank(in.custodianId()), blank(in.branchId()),
-                        in.floatAmount(), in.maxPayment(), in.notes(), actor())
+                        in.floatAmount(), in.maxPayment(), in.notes(), actor(),
+                        in.countTolerance() == null ? BigDecimal.ZERO : in.countTolerance())
                 .update();
         audit.recordInTx(AuditInput.of("PettyCashFund", id, "create", null, Obj.of("name", in.name(), "float",
                 JsNumbers.js(in.floatAmount()))));
@@ -213,8 +227,9 @@ public class PettyCashService {
     public Map<String, Object> update(String id, FundInput in) {
         Map<String, Object> before = require(id);
         assertUser(in.custodianId());
+        assertTolerance(in.countTolerance());
         jdbc.sql("UPDATE \"PettyCashFund\" SET name = ?, \"custodianId\" = ?, \"branchId\" = ?, \"floatAmount\" = ?,"
-                        + " \"maxPayment\" = ?, \"isActive\" = ?, notes = ?, \"updatedAt\" = " + NOW
+                        + " \"maxPayment\" = ?, \"isActive\" = ?, notes = ?, \"countTolerance\" = ?, \"updatedAt\" = " + NOW
                         + " WHERE id = ? AND \"organizationId\" = ?")
                 .params(in.name() == null ? before.get("name") : in.name().trim(),
                         EntityPatch.present("custodianId", in.custodianId()) ? blank(in.custodianId())
@@ -223,7 +238,8 @@ public class PettyCashService {
                         in.floatAmount() == null ? before.get("floatAmount") : in.floatAmount(),
                         EntityPatch.present("maxPayment", in.maxPayment()) ? in.maxPayment() : before.get("maxPayment"),
                         in.isActive() == null ? before.get("isActive") : in.isActive(),
-                        in.notes() == null ? before.get("notes") : in.notes(), id, org())
+                        in.notes() == null ? before.get("notes") : in.notes(),
+                        in.countTolerance() == null ? before.get("countTolerance") : in.countTolerance(), id, org())
                 .update();
         audit.recordInTx(AuditInput.of("PettyCashFund", id, "update", before, null));
         return findOne(id);
@@ -232,7 +248,8 @@ public class PettyCashService {
     /** Top the fund up from a bank / cash account: Dr fund account / Cr source. */
     @Transactional
     public Map<String, Object> replenish(String id, ReplenishInput in) {
-        Map<String, Object> f = require(id);
+        // EXP-R2: the fund row and both accounts are locked, so two top-ups cannot both see the fund short
+        Map<String, Object> f = lockFund(id);
         if (!Boolean.TRUE.equals(f.get("isActive"))) {
             throw ApiException.badRequest("Petty cash fund is inactive");
         }
@@ -241,10 +258,19 @@ public class PettyCashService {
         if (fundAcc.equals(in.sourceAccountId())) {
             throw ApiException.badRequest("Replenish the fund from another account");
         }
-        BigDecimal amount = in.amount() != null ? in.amount()
-                : Money.dec(f.get("floatAmount")).subtract(balance(fundAcc));
-        if (amount.signum() <= 0) {
+        if (jdbc.sql("SELECT count(*) FROM \"PettyCashFund\" WHERE \"organizationId\" = ? AND \"accountId\" = ?")
+                .params(org(), in.sourceAccountId()).query(Long.class).single() > 0) {
+            throw ApiException.badRequest("Replenish from a bank or cash account, not from another petty cash fund");
+        }
+        TreasuryGuards.lockAccounts(jdbc, org(), List.of(fundAcc, in.sourceAccountId()));
+        BigDecimal due = Money.dec(f.get("floatAmount")).subtract(balance(fundAcc));
+        if (due.signum() <= 0) {
             throw ApiException.badRequest("The fund is at or above its float: nothing to replenish");
+        }
+        BigDecimal amount = in.amount() != null ? in.amount() : due;
+        if (amount.compareTo(due) > 0) {
+            throw ApiException.badRequest("Petty cash fund " + f.get("name") + " is " + JsNumbers.dec(due)
+                    + " below its float: replenish at most that amount (raise the float to hold more)");
         }
         ForeignCash.Denomination fundCcy = ForeignCash.of(jdbc, org(), fundAcc);
         ForeignCash.Denomination srcCcy = ForeignCash.of(jdbc, org(), in.sourceAccountId());
@@ -331,24 +357,91 @@ public class PettyCashService {
         return out;
     }
 
-    /** Count the cash: a difference against the GL balance posts to cash short &amp; over. Custodian or approver. */
+    /**
+     * Count the cash: a difference against the GL balance posts to cash short &amp; over. Custodian or approver.
+     * EXP-R2 (D2): the fund row is locked, an inactive fund cannot be counted, and a custodian's own count whose
+     * difference is above the fund's count tolerance is held for an approver other than the custodian
+     * ({@link #decideCount}); while it waits, the fund cannot be counted again.
+     */
     @Transactional
     public Map<String, Object> count(String id, CountInput in) {
-        Map<String, Object> f = require(id);
+        Map<String, Object> f = lockFund(id);
         String actorId = actor();
         if (f.get("custodianId") != null && !actorId.equals(f.get("custodianId"))
                 && !TenantContext.has("expense:approve")) {
             throw ApiException.forbidden("Only the custodian or an expense approver can count this fund");
         }
+        if (!Boolean.TRUE.equals(f.get("isActive"))) {
+            throw ApiException.badRequest("Petty cash fund is inactive");
+        }
         if (in.countedAmount() == null || in.countedAmount().signum() < 0) {
             throw ApiException.badRequest("countedAmount must be zero or more");
+        }
+        if (jdbc.sql("SELECT count(*) FROM \"PettyCashCount\" WHERE \"fundId\" = ? AND \"organizationId\" = ? AND"
+                + " status = 'pending'").params(id, org()).query(Long.class).single() > 0) {
+            throw ApiException.badRequest("A count of petty cash fund " + f.get("name") + " is waiting for approval:"
+                    + " approve or reject it first");
         }
         String fundAcc = (String) f.get("accountId");
         BigDecimal expected = balance(fundAcc);
         BigDecimal diff = in.countedAmount().subtract(expected);
-        String entryId = null;
+        boolean selfCount = actorId.equals(f.get("custodianId"));
+        BigDecimal tolerance = f.get("countTolerance") == null ? BigDecimal.ZERO : Money.dec(f.get("countTolerance"));
+        boolean hold = selfCount && diff.abs().compareTo(tolerance) > 0;
+        String entryId = hold ? null : postVariance(id, f, diff);
+        String countId = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"PettyCashCount\" (id, \"organizationId\", \"fundId\", \"expectedBalance\", \"countedAmount\","
+                        + " difference, denominations, \"journalEntryId\", notes, \"countedById\", status) VALUES (?, ?, ?, ?,"
+                        + " ?, ?, ?::jsonb, ?, ?, ?, ?)")
+                .params(countId, org(), id, expected, in.countedAmount(), diff,
+                        in.denominations() == null ? null : EntityJson.toJson(in.denominations()), entryId, in.notes(),
+                        actorId, hold ? "pending" : "posted")
+                .update();
+        audit.recordInTx(AuditInput.of("PettyCashFund", id, "update", null, Obj.of("counted",
+                JsNumbers.js(in.countedAmount()), "expected", JsNumbers.js(expected), "difference", JsNumbers.js(diff),
+                "countId", countId, "status", hold ? "pending" : "posted")));
+        return findOne(id);
+    }
+
+    /**
+     * EXP-R2 (D2): decide a custodian's count held above the tolerance. Approved: the recorded difference posts to cash
+     * short &amp; over. Rejected: nothing posts. The approver is neither the custodian nor whoever counted.
+     */
+    @Transactional
+    public Map<String, Object> decideCount(String id, String countId, boolean approve, String notes) {
+        Map<String, Object> f = lockFund(id);
+        Map<String, Object> c = SqlRows.one(jdbc.sql("SELECT * FROM \"PettyCashCount\" WHERE id = ? AND \"fundId\" = ? AND"
+                + " \"organizationId\" = ? FOR UPDATE").params(countId, id, org()));
+        if (c == null) {
+            throw ApiException.notFound("Petty cash count not found");
+        }
+        if (!"pending".equals(c.get("status"))) {
+            throw ApiException.badRequest("This count is not waiting for approval");
+        }
+        String actorId = actor();
+        if (actorId.equals(c.get("countedById")) || actorId.equals(f.get("custodianId"))) {
+            throw ApiException.forbidden("The custodian's count must be decided by someone else");
+        }
+        String entryId = approve ? postVariance(id, f, Money.dec(c.get("difference"))) : null;
+        jdbc.sql("UPDATE \"PettyCashCount\" SET status = ?, \"journalEntryId\" = ?, \"decidedById\" = ?, \"decidedAt\" = "
+                + NOW + ", \"decisionNotes\" = ? WHERE id = ?").params(approve ? "posted" : "rejected", entryId, actorId,
+                        notes, countId).update();
+        audit.recordInTx(AuditInput.of("PettyCashFund", id, approve ? "approve" : "reject", null, Obj.of("countId",
+                countId, "difference", JsNumbers.js(Money.dec(c.get("difference"))), "journalEntryId", entryId,
+                "notes", notes)));
+        return findOne(id);
+    }
+
+    /** Post a count difference (counted − expected) against cash short &amp; over; null when there is none. */
+    private String postVariance(String id, Map<String, Object> f, BigDecimal diff) {
+        String fundAcc = (String) f.get("accountId");
+        if (diff.signum() == 0) {
+            return null;
+        }
         ForeignCash.Denomination held = ForeignCash.of(jdbc, org(), fundAcc);
-        if (diff.signum() != 0 && held != null) {
+        String overShort = accounts.byMapping("cash_short_over");
+        String label = "Petty cash count " + (diff.signum() < 0 ? "short" : "over") + " - " + f.get("name");
+        if (held != null) {
             // FX-4: a foreign fund's difference is in its currency, valued at the fund's carrying rate (no FX)
             ForeignCash.Balance bal = ForeignCash.balance(jdbc, org(), fundAcc, held.currency());
             BigDecimal carrying = bal.foreign().signum() == 0 ? BigDecimal.ZERO
@@ -359,36 +452,20 @@ public class PettyCashService {
             }
             String base = JsNumbers.dec(diff.abs().multiply(carrying).setScale(6, java.math.RoundingMode.HALF_UP));
             String units = JsNumbers.dec(diff.abs());
-            String overShort = accounts.byMapping("cash_short_over");
-            String label = "Petty cash count " + (diff.signum() < 0 ? "short" : "over") + " - " + f.get("name");
             Map<String, Object> entry = posting.post(PostingRequest.of("CASH", Instant.now(), label, "petty_cash_count",
                     id, "petty_cash_count:" + UUID.randomUUID(), diff.signum() < 0
                             ? List.of(Line.debit(overShort, base, label), Line.credit(fundAcc, base, label)
                                     .inCurrency(held.currency(), units))
                             : List.of(Line.debit(fundAcc, base, label).inCurrency(held.currency(), units),
                                     Line.credit(overShort, base, label))));
-            entryId = (String) entry.get("id");
-        } else if (diff.signum() != 0) {
-            String overShort = accounts.byMapping("cash_short_over");
-            String value = JsNumbers.dec(diff.abs());
-            String label = "Petty cash count " + (diff.signum() < 0 ? "short" : "over") + " - " + f.get("name");
-            Map<String, Object> entry = posting.post(PostingRequest.of("CASH", Instant.now(), label, "petty_cash_count",
-                    id, "petty_cash_count:" + UUID.randomUUID(), diff.signum() < 0
-                            ? List.of(Line.debit(overShort, value, label), Line.credit(fundAcc, value, label))
-                            : List.of(Line.debit(fundAcc, value, label), Line.credit(overShort, value, label))));
-            entryId = (String) entry.get("id");
+            return (String) entry.get("id");
         }
-        String countId = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"PettyCashCount\" (id, \"organizationId\", \"fundId\", \"expectedBalance\", \"countedAmount\","
-                        + " difference, denominations, \"journalEntryId\", notes, \"countedById\") VALUES (?, ?, ?, ?, ?, ?,"
-                        + " ?::jsonb, ?, ?, ?)")
-                .params(countId, org(), id, expected, in.countedAmount(), diff,
-                        in.denominations() == null ? null : EntityJson.toJson(in.denominations()), entryId, in.notes(),
-                        actorId)
-                .update();
-        audit.recordInTx(AuditInput.of("PettyCashFund", id, "update", null, Obj.of("counted",
-                JsNumbers.js(in.countedAmount()), "expected", JsNumbers.js(expected), "difference", JsNumbers.js(diff))));
-        return findOne(id);
+        String value = JsNumbers.dec(diff.abs());
+        Map<String, Object> entry = posting.post(PostingRequest.of("CASH", Instant.now(), label, "petty_cash_count",
+                id, "petty_cash_count:" + UUID.randomUUID(), diff.signum() < 0
+                        ? List.of(Line.debit(overShort, value, label), Line.credit(fundAcc, value, label))
+                        : List.of(Line.debit(fundAcc, value, label), Line.credit(overShort, value, label))));
+        return (String) entry.get("id");
     }
 
     /**
@@ -397,9 +474,13 @@ public class PettyCashService {
      */
     void assertCanSpend(String accountId, BigDecimal amount) {
         Map<String, Object> f = SqlRows.one(jdbc.sql("SELECT * FROM \"PettyCashFund\" WHERE \"organizationId\" = ? AND"
-                + " \"accountId\" = ? AND \"isActive\"").params(org(), accountId));
+                + " \"accountId\" = ?").params(org(), accountId));
         if (f == null) {
             return;
+        }
+        if (!Boolean.TRUE.equals(f.get("isActive"))) {
+            // EXP-R2: a deactivated fund's cash is not spent around its rules
+            throw ApiException.badRequest("Petty cash fund " + f.get("name") + " is inactive");
         }
         if (f.get("custodianId") != null && !f.get("custodianId").equals(TenantContext.userId())
                 && !TenantContext.has("expense:approve")) {
@@ -408,6 +489,22 @@ public class PettyCashService {
         if (f.get("maxPayment") != null && amount.compareTo(Money.dec(f.get("maxPayment"))) > 0) {
             throw ApiException.badRequest("Petty cash fund " + f.get("name") + " pays at most "
                     + JsNumbers.dec(Money.dec(f.get("maxPayment"))) + " per payment");
+        }
+    }
+
+    /** EXP-R2: the fund row, locked for the rest of the transaction. */
+    private Map<String, Object> lockFund(String id) {
+        Map<String, Object> f = SqlRows.one(jdbc.sql("SELECT * FROM \"PettyCashFund\" WHERE id = ? AND \"organizationId\" = ?"
+                + " FOR UPDATE").params(id, org()));
+        if (f == null) {
+            throw ApiException.notFound("Petty cash fund not found");
+        }
+        return f;
+    }
+
+    private static void assertTolerance(BigDecimal tolerance) {
+        if (tolerance != null && tolerance.signum() < 0) {
+            throw ApiException.badRequest("countTolerance must be zero or more");
         }
     }
 

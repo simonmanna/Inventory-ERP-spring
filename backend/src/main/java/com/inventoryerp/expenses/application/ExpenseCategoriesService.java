@@ -39,9 +39,11 @@ public class ExpenseCategoriesService {
     }
 
     private final JdbcClient jdbc;
+    private final com.inventoryerp.kernel.audit.AuditService audit;
 
-    public ExpenseCategoriesService(JdbcClient jdbc) {
+    public ExpenseCategoriesService(JdbcClient jdbc, com.inventoryerp.kernel.audit.AuditService audit) {
         this.jdbc = jdbc;
+        this.audit = audit;
     }
 
     private static String org() {
@@ -104,7 +106,7 @@ public class ExpenseCategoriesService {
         if (name == null || name.isEmpty()) {
             throw ApiException.badRequest("Name is required");
         }
-        assertLedgerValid(dto.ledgerAccountId());
+        assertLedgerValid(dto.ledgerAccountId(), "expense");
         String id = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"ExpenseCategory\" (id, \"organizationId\", name, icon, description, \"ledgerAccountId\","
                         + " \"createdBy\", \"updatedAt\") VALUES (?, ?, ?, ?, ?, ?, ?, now())")
@@ -127,7 +129,7 @@ public class ExpenseCategoriesService {
         }
         applyControls(id, c == null ? Controls.NONE : c);
         if (EntityPatch.present("ledgerAccountId", dto.ledgerAccountId())) {
-            assertLedgerValid(dto.ledgerAccountId());
+            assertLedgerValid(dto.ledgerAccountId(), "expense");
         }
         List<Object> params = new ArrayList<>();
         StringBuilder set = new StringBuilder("\"updatedAt\" = now()");
@@ -187,7 +189,7 @@ public class ExpenseCategoriesService {
             add(set, params, "defaultCostCenterId", cc);
         }
         if (EntityPatch.present("assetAccountId", c.assetAccountId())) {
-            assertLedgerValid(c.assetAccountId());
+            assertLedgerValid(c.assetAccountId(), "asset");
             add(set, params, "assetAccountId", emptyToNull(c.assetAccountId()));
         }
         if (c.budgetControl() != null) {
@@ -212,10 +214,13 @@ public class ExpenseCategoriesService {
         if (set.isEmpty()) {
             return;
         }
+        Map<String, Object> before = row(id);
         params.add(id);
         params.add(org());
         jdbc.sql("UPDATE \"ExpenseCategory\" SET " + set.substring(2) + " WHERE id = ? AND \"organizationId\" = ?")
                 .params(params).update();
+        // EXP-R2: approval, budget and capitalisation controls are audited
+        audit.recordInTx(com.inventoryerp.kernel.audit.AuditService.AuditInput.of("ExpenseCategory", id, "update", before, row(id)));
     }
 
     private static void add(StringBuilder set, List<Object> params, String column, Object value) {
@@ -233,22 +238,39 @@ public class ExpenseCategoriesService {
         if (row(id) == null) {
             throw ApiException.notFound("Expense category not found");
         }
+        // EXP-R2: in-flight expenses and live recurrences keep their category's approval and budget controls
+        long inFlight = jdbc.sql("SELECT count(*) FROM \"Expense\" WHERE \"organizationId\" = ? AND \"categoryId\" = ? AND"
+                + " \"deletedAt\" IS NULL AND (status::text IN ('DRAFT', 'RETURNED') OR (status::text IN ('APPROVED',"
+                + " 'POSTED') AND \"paymentStatus\"::text <> 'PAID'))").params(org(), id).query(Long.class).single();
+        long recurring = jdbc.sql("SELECT count(*) FROM \"ExpenseRecurrence\" WHERE \"organizationId\" = ? AND"
+                + " \"categoryId\" = ? AND status <> 'ended'").params(org(), id).query(Long.class).single();
+        if (inFlight > 0 || recurring > 0) {
+            throw ApiException.badRequest("This category is used by " + inFlight + " open expense(s) and " + recurring
+                    + " recurring expense(s): finish or move them first, or deactivate the category");
+        }
         jdbc.sql("UPDATE \"ExpenseCategory\" SET \"deletedAt\" = now(), \"isActive\" = false, \"updatedAt\" = now()"
                 + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(id, org()).update();
         return Obj.of("id", id, "deleted", true);
     }
 
-    private void assertLedgerValid(String ledgerAccountId) {
+    /** EXP-R2: {@code classification}: expense for a category ledger, asset for a capitalisation account. */
+    private void assertLedgerValid(String ledgerAccountId, String classification) {
         if (ledgerAccountId == null || ledgerAccountId.isEmpty()) {
             return;
         }
-        Map<String, Object> acc = SqlRows.one(jdbc.sql("SELECT \"isPostable\", \"isActive\" FROM \"Account\" WHERE id = ?"
-                + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(ledgerAccountId, org()));
+        Map<String, Object> acc = SqlRows.one(jdbc.sql("SELECT a.\"isPostable\", a.\"isActive\", c.classification::text AS"
+                + " cls FROM \"Account\" a LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.id = ? AND"
+                + " a.\"organizationId\" = ? AND a.\"deletedAt\" IS NULL").params(ledgerAccountId, org()));
         if (acc == null) {
             throw ApiException.badRequest("Ledger account not found");
         }
         if (!Boolean.TRUE.equals(acc.get("isPostable")) || !Boolean.TRUE.equals(acc.get("isActive"))) {
             throw ApiException.badRequest("Ledger account must be a postable (non-group, active) account");
+        }
+        if (!classification.equals(acc.get("cls"))) {
+            throw ApiException.badRequest("asset".equals(classification)
+                    ? "The capitalisation account must be an asset account"
+                    : "The category ledger account must be an expense account");
         }
         // Control-account policy (V518, "close now"): expenses of the category would debit it in system context.
         com.inventoryerp.accounting.application.ControlAccountGuards.assertNotControl(jdbc, org(),

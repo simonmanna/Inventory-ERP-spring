@@ -5,6 +5,7 @@ import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.notifications.NotificationsService.SendInput;
@@ -218,11 +219,22 @@ public class ExpenseControlService {
     @Transactional
     public Map<String, Object> updateLimit(String id, LimitInput in) {
         Map<String, Object> before = limit(id);
+        if (in.amount() != null && in.amount().signum() <= 0) {
+            throw ApiException.badRequest("amount must be a positive number");
+        }
+        if (in.name() != null && in.name().isBlank()) {
+            throw ApiException.badRequest("Name is required");
+        }
         jdbc.sql("UPDATE \"ExpenseLimit\" SET name = ?, \"userId\" = ?, \"categoryId\" = ?, \"branchId\" = ?, period = ?,"
                         + " amount = ?, action = ?, \"isActive\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ? AND"
                         + " \"organizationId\" = ?")
-                .params(in.name() == null ? before.get("name") : in.name().trim(), blank(in.userId()),
-                        blank(in.categoryId()), blank(in.branchId()),
+                // EXP-R2: PATCH semantics: a scope field not sent keeps its value (the web's on/off toggle sends only
+                // isActive, which made a scoped block limit org-wide)
+                .params(in.name() == null ? before.get("name") : in.name().trim(),
+                        EntityPatch.present("userId", in.userId()) ? blank(in.userId()) : before.get("userId"),
+                        EntityPatch.present("categoryId", in.categoryId()) ? blank(in.categoryId())
+                                : before.get("categoryId"),
+                        EntityPatch.present("branchId", in.branchId()) ? blank(in.branchId()) : before.get("branchId"),
                         in.period() == null ? before.get("period") : in.period(),
                         in.amount() == null ? Money.dec(before.get("amount")) : in.amount(),
                         in.action() == null ? before.get("action") : in.action(),
