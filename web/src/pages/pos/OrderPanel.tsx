@@ -111,6 +111,18 @@ interface Props {
   onPriceOverride?: (line: CartLine) => void;
   /** Retail (R-series): told before the numpad changes a line's quantity (a lowered quantity is recorded as a void). */
   onQuantityEdit?: (line: CartLine) => void;
+  /** Retail: till actions (No sale, Gift card, Returns, ...) shown in the More dialog, cart empty or not. */
+  moreActions?: MoreAction[];
+}
+
+/** An extra tile the host terminal adds to the More Actions dialog. */
+export interface MoreAction {
+  key: string;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  title?: string;
+  disabled?: boolean;
+  onClick: () => void;
 }
 
 // Use the organization currency like every sibling POS component — OrderPanel
@@ -180,6 +192,7 @@ export const OrderPanel: React.FC<Props> = ({
   onHeldOrders,
   onHandover,
   onCustomerProfile,
+  moreActions,
   onPriceOverride,
   onQuantityEdit,
   courses = false,
@@ -473,7 +486,7 @@ export const OrderPanel: React.FC<Props> = ({
             <DialogTrigger asChild>
               {/* Merge works on an empty table too (the items arrive from the
                   other table), so it must not be locked behind a non-empty cart. */}
-              <button type="button" className="pos-ctl-btn" disabled={noSel && empty && !onMergeTables} title={tx('More actions')}>
+              <button type="button" className="pos-ctl-btn" disabled={noSel && empty && !onMergeTables && !moreActions?.length} title={tx('More actions')}>
                 <MoreHorizontal className="h-4 w-4" /><span>{tx('More')}</span>
               </button>
             </DialogTrigger>
@@ -521,6 +534,11 @@ export const OrderPanel: React.FC<Props> = ({
                     )}
                   </>
                 )}
+                {/* Host till actions (retail) — available with an empty cart too. */}
+                {moreActions?.map((a) => (
+                  <MoreCard key={a.key} icon={a.icon} label={a.label} title={a.title} disabled={a.disabled}
+                    onClick={() => { setMoreOpen(false); a.onClick(); }} />
+                ))}
               </div>
             </DialogContent>
           </Dialog>

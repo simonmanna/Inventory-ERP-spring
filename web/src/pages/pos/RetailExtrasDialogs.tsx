@@ -42,8 +42,17 @@ ${card.expiresAt ? `<div>${esc(tx('Valid until'))}: ${esc(String(card.expiresAt)
 
 /* ------------------------------------------------------------------ gift card */
 
-export const GiftCardButton: React.FC<{ sessionId: string; partnerId?: string | null }> = ({ sessionId, partnerId }) => {
-  const [open, setOpen] = useState(false);
+export const GiftCardButton: React.FC<{
+  sessionId: string;
+  partnerId?: string | null;
+  /** Controlled mode (the retail till's More dialog): no trigger button is rendered. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}> = ({ sessionId, partnerId, open: openProp, onOpenChange }) => {
+  const [openState, setOpenState] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : openState;
+  const setOpen = (o: boolean) => (controlled ? onOpenChange?.(o) : setOpenState(o));
   const [amount, setAmount] = useState('');
   const [code, setCode] = useState('');
   const [method, setMethod] = useState<'cash' | 'card' | 'mobile_money'>('cash');
@@ -87,10 +96,12 @@ export const GiftCardButton: React.FC<{ sessionId: string; partnerId?: string | 
 
   return (
     <>
-      <button type="button" className={actionBtn} disabled={offline} title={offline ? tx('Gift cards need a connection to the server.') : undefined}
-        onClick={() => setOpen(true)} data-testid="gift-card-sell">
-        <Ticket className="h-4 w-4" /> {tx('Gift card')}
-      </button>
+      {controlled ? null : (
+        <button type="button" className={actionBtn} disabled={offline} title={offline ? tx('Gift cards need a connection to the server.') : undefined}
+          onClick={() => setOpen(true)} data-testid="gift-card-sell">
+          <Ticket className="h-4 w-4" /> {tx('Gift card')}
+        </button>
+      )}
       <Dialog open={open} onOpenChange={(o) => !o && close()}>
         <DialogContent className="sm:max-w-[440px]">
           <DialogHeader>
@@ -173,9 +184,15 @@ export const NoReceiptReturnButton: React.FC<{
   /** Collects the manager approval (`manual_refund`); null = cancelled. */
   requestApproval: () => Promise<{ managerId: string; pin: string } | null>;
   onDone?: (result: NoReceiptReturnResult) => void;
-}> = ({ sessionId, policy, requestApproval, onDone }) => {
+  /** Controlled mode (the retail till's More dialog): no trigger button is rendered. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}> = ({ sessionId, policy, requestApproval, onDone, open: openProp, onOpenChange }) => {
   const options = noReceiptRefundOptions(policy);
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : openState;
+  const setOpen = (o: boolean) => (controlled ? onOpenChange?.(o) : setOpenState(o));
   const [lines, setLines] = useState<NoReceiptLine[]>([]);
   const [search, setSearch] = useState('');
   const [reason, setReason] = useState('');
@@ -259,11 +276,13 @@ export const NoReceiptReturnButton: React.FC<{
 
   return (
     <>
-      <button type="button" className={actionBtn} disabled={offline}
-        title={offline ? tx('Returns without a receipt need a connection to the server.') : undefined}
-        onClick={() => setOpen(true)} data-testid="no-receipt-return">
-        <Undo2 className="h-4 w-4" /> {tx('Return (no receipt)')}
-      </button>
+      {controlled ? null : (
+        <button type="button" className={actionBtn} disabled={offline}
+          title={offline ? tx('Returns without a receipt need a connection to the server.') : undefined}
+          onClick={() => setOpen(true)} data-testid="no-receipt-return">
+          <Undo2 className="h-4 w-4" /> {tx('Return (no receipt)')}
+        </button>
+      )}
       <Dialog open={open} onOpenChange={(o) => !o && close()}>
         <DialogContent className="sm:max-w-[620px]">
           <DialogHeader>

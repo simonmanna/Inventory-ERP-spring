@@ -6,14 +6,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthStore } from '@/stores/auth.store';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { ShoppingBag, Lock as LockIcon, Undo2, FileBarChart } from 'lucide-react';
+import { ShoppingBag, Lock as LockIcon, Undo2, Banknote, Ticket } from 'lucide-react';
 
 import { Topbar } from './Topbar';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PosLogoffButton } from './PosLogoffButton';
 import { CategoryStrip } from './CategoryStrip';
 import { MenuGrid } from './MenuGrid';
-import { OrderPanel } from './OrderPanel';
+import { OrderPanel, type MoreAction } from './OrderPanel';
+import { noReceiptRefundOptions } from '@/features/pos/retail-extras';
 import { PaymentDialog } from './PaymentDialog';
 import { DiscountDialog } from './DiscountDialog';
 import { LineDiscountDialog } from './LineDiscountDialog';
@@ -224,13 +225,16 @@ const RetailTerminal: React.FC = () => {
   const canReprint = usePosAuthStore((s) => s.user?.permissions?.includes('pos:override') ?? false);
   const canRefund = usePosAuthStore((s) => s.user?.permissions?.includes('pos:refund') ?? false);
   const canCheckout = usePosAuthStore((s) => s.user?.permissions?.includes('pos:checkout') ?? false);
-  const canReports = usePosAuthStore((s) => s.user?.permissions?.includes('pos:reports') ?? false);
   const canDeleteItem = usePosAuthStore((s) => s.user?.permissions?.includes('pos:delete_item') ?? false);
   const canVoidItem = usePosAuthStore((s) => s.user?.permissions?.includes('pos:void') ?? false);
   const canDiscount = usePosAuthStore((s) => s.user?.permissions?.includes('pos:discount') ?? false);
   const [showReprint, setShowReprint] = useState<{ invoiceId: string; title: string } | null>(null);
   const [showOrders, setShowOrders] = useState(false);
   const [showHandover, setShowHandover] = useState(false);
+  // Till actions live in the order panel's More dialog; their own dialogs stay mounted here.
+  const [showNoSale, setShowNoSale] = useState(false);
+  const [showGiftCard, setShowGiftCard] = useState(false);
+  const [showNoReceiptReturn, setShowNoReceiptReturn] = useState(false);
   /** Gate the autosave while the first-item auto-create is in flight. */
   const pendingOrderCreate = useRef(false);
   /** Last-saved line signature so identical autosaves are skipped. */
@@ -1017,6 +1021,21 @@ const RetailTerminal: React.FC = () => {
     /* retail is always takeaway — no-op */
   }, []);
 
+  // Till actions shown in the order panel's More dialog (moved off the top bar).
+  const offlineNow = serverUnreachable();
+  const tillActions: MoreAction[] = session ? [
+    { key: 'no-sale', icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setShowNoSale(true) },
+    ...(canCheckout ? [{ key: 'gift-card', icon: Ticket, label: tx('Gift card'), disabled: offlineNow,
+      title: offlineNow ? tx('Gift cards need a connection to the server.') : tx('Gift card'),
+      onClick: () => setShowGiftCard(true) }] : []),
+    ...(canRefund && noReceiptRefundOptions(retail?.noReceiptReturns).length > 0
+      ? [{ key: 'no-receipt-return', icon: Undo2, label: tx('Return (no receipt)'), disabled: offlineNow,
+        title: offlineNow ? tx('Returns without a receipt need a connection to the server.') : tx('Return without a receipt'),
+        onClick: () => setShowNoReceiptReturn(true) }] : []),
+    ...(canRefund ? [{ key: 'returns', icon: Undo2, label: tx('Returns'),
+      onClick: () => { window.open('/returns/new', '_blank', 'noopener'); } }] : []),
+  ] : [];
+
   return (
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
       <PendingSaleRecovery />
@@ -1092,32 +1111,8 @@ const RetailTerminal: React.FC = () => {
             <div className="pos-menus-pro">
               {session ? (
                 <div className="flex flex-wrap items-center gap-2 px-3 pt-2" data-testid="till-actions">
-                  <NoSaleButton
-                    sessionId={session.id}
-                    requestApproval={retail?.noSaleRequiresApproval
-                      ? () => requestOverride('void', tx('Manager approval: open the drawer (no sale)'))
-                      : undefined}
-                  />
                   <CashInOutButton sessionId={session.id} direction="pay_in" onDone={() => refetchSession()} />
                   <CashInOutButton sessionId={session.id} direction="pay_out" onDone={() => refetchSession()} />
-                  {canCheckout ? <GiftCardButton sessionId={session.id} partnerId={customer?.id} /> : null}
-                  {canRefund ? (
-                    <NoReceiptReturnButton sessionId={session.id} policy={retail?.noReceiptReturns}
-                      requestApproval={() => requestOverride('manual_refund', tx('Manager approval: return without a receipt'))}
-                      onDone={() => refetchSession()} />
-                  ) : null}
-                  {canRefund ? (
-                    <button type="button" className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                      onClick={() => window.open('/returns/new', '_blank', 'noopener')}>
-                      <Undo2 className="h-4 w-4" /> {tx('Returns')}
-                    </button>
-                  ) : null}
-                  {canReports ? (
-                    <button type="button" className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                      onClick={() => window.open('/pos/reports?tab=x', '_blank', 'noopener')}>
-                      <FileBarChart className="h-4 w-4" /> {tx('X report')}
-                    </button>
-                  ) : null}
                 </div>
               ) : null}
               <CategoryStrip
@@ -1165,10 +1160,28 @@ const RetailTerminal: React.FC = () => {
             onHeldOrders={() => setShowOrders(true)}
             onHandover={() => setShowHandover(true)}
             onCustomerProfile={() => setShowCustomerProfile(true)}
+            moreActions={tillActions}
           />
         )}
       </div>
 
+      {session ? (
+        <>
+          <NoSaleButton sessionId={session.id} open={showNoSale} onOpenChange={setShowNoSale}
+            requestApproval={retail?.noSaleRequiresApproval
+              ? () => requestOverride('void', tx('Manager approval: open the drawer (no sale)'))
+              : undefined} />
+          {canCheckout ? (
+            <GiftCardButton sessionId={session.id} partnerId={customer?.id} open={showGiftCard} onOpenChange={setShowGiftCard} />
+          ) : null}
+          {canRefund ? (
+            <NoReceiptReturnButton sessionId={session.id} policy={retail?.noReceiptReturns}
+              open={showNoReceiptReturn} onOpenChange={setShowNoReceiptReturn}
+              requestApproval={() => requestOverride('manual_refund', tx('Manager approval: return without a receipt'))}
+              onDone={() => refetchSession()} />
+          ) : null}
+        </>
+      ) : null}
       <ShiftOpenDialog open={showOpenShift} onClose={() => setShowOpenShift(false)} onOpened={() => refetchSession()} />
       <ShiftCloseDialog open={showCloseShift} session={session ?? null} onClose={() => setShowCloseShift(false)}
         onClosed={() => { refetchSession(); setTimeout(() => navigate('/pos/reports'), 600); }} />
