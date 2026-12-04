@@ -386,8 +386,14 @@ export const CashInOutButton: React.FC<{
   sessionId: string;
   onDone: () => void;
   direction: 'pay_in' | 'pay_out';
-}> = ({ sessionId, onDone, direction }) => {
-  const [open, setOpen] = useState(false);
+  /** Controlled mode (the retail till's More dialog): no trigger button is rendered. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}> = ({ sessionId, onDone, direction, open: openProp, onOpenChange }) => {
+  const [openState, setOpenState] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : openState;
+  const setOpen = (o: boolean) => (controlled ? onOpenChange?.(o) : setOpenState(o));
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const { data: accountPage } = useAccounts();
@@ -423,14 +429,16 @@ export const CashInOutButton: React.FC<{
 
   return (
     <>
-      <Button
-        variant="outline"
-        className={isIn ? 'border-emerald-300 text-emerald-700' : 'border-amber-300 text-amber-700'}
-        onClick={() => setOpen(true)}
-      >
-        {isIn ? <Plus className="h-4 w-4 mr-1" /> : <Minus className="h-4 w-4 mr-1" />}
-        {isIn ? tx('Cash In') : tx('Cash Out')}
-      </Button>
+      {controlled ? null : (
+        <Button
+          variant="outline"
+          className={isIn ? 'border-emerald-300 text-emerald-700' : 'border-amber-300 text-amber-700'}
+          onClick={() => setOpen(true)}
+        >
+          {isIn ? <Plus className="h-4 w-4 mr-1" /> : <Minus className="h-4 w-4 mr-1" />}
+          {isIn ? tx('Cash In') : tx('Cash Out')}
+        </Button>
+      )}
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={close}>
