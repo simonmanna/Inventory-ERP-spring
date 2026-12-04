@@ -337,62 +337,63 @@ public class ExpensesService {
             where.append(" AND \"expenseDate\" <= ?");
             params.add(SqlRows.ts(EntityPatch.toInstant(dateTo + "T23:59:59.999Z")));
         }
-        double grand = 0;
-        double unpaid = 0;
+        // EXP-R5: money summed as BigDecimal (was double)
+        BigDecimal grand = BigDecimal.ZERO;
+        BigDecimal unpaid = BigDecimal.ZERO;
         long unpaidCount = 0;
-        double partial = 0;
+        BigDecimal partial = BigDecimal.ZERO;
         long partialCount = 0;
-        double totalPaid = 0;
+        BigDecimal totalPaid = BigDecimal.ZERO;
         long paidCount = 0;
-        double outstanding = 0;
+        BigDecimal outstanding = BigDecimal.ZERO;
         long outstandingCount = 0;
-        Map<String, double[]> byCat = new LinkedHashMap<>();
-        Map<String, double[]> bySup = new LinkedHashMap<>();
+        Map<String, BigDecimal> byCatSum = new LinkedHashMap<>();
+        Map<String, Long> byCatCount = new LinkedHashMap<>();
+        Map<String, BigDecimal> bySupSum = new LinkedHashMap<>();
+        Map<String, Long> bySupCount = new LinkedHashMap<>();
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT amount, \"amountPaid\", \"paymentStatus\"::text AS ps,"
                 + " \"categoryName\", \"supplierId\" FROM \"Expense\" WHERE" + where).params(params));
         for (Map<String, Object> e : rows) {
-            double amount = Money.dec(e.get("amount")).doubleValue();
-            double paid = Money.dec(e.get("amountPaid")).doubleValue();
-            grand += amount;
+            BigDecimal amount = Money.dec(e.get("amount"));
+            BigDecimal paid = Money.dec(e.get("amountPaid"));
+            grand = grand.add(amount);
             String ps = (String) e.get("ps");
             if ("UNPAID".equals(ps)) {
-                unpaid += amount;
+                unpaid = unpaid.add(amount);
                 unpaidCount++;
             } else if ("PARTIALLY_PAID".equals(ps)) {
-                partial += amount;
+                partial = partial.add(amount);
                 partialCount++;
             } else if ("PAID".equals(ps)) {
                 paidCount++;
             }
-            totalPaid += paid;
+            totalPaid = totalPaid.add(paid);
             if (!"PAID".equals(ps)) {
-                outstanding += amount - paid;
+                outstanding = outstanding.add(amount.subtract(paid));
                 outstandingCount++;
             }
             String catKey = e.get("categoryName") != null ? (String) e.get("categoryName") : "—";
-            double[] c = byCat.computeIfAbsent(catKey, k -> new double[2]);
-            c[0] += amount;
-            c[1] += 1;
+            byCatSum.merge(catKey, amount, BigDecimal::add);
+            byCatCount.merge(catKey, 1L, Long::sum);
             if (e.get("supplierId") != null) {
-                double[] s = bySup.computeIfAbsent((String) e.get("supplierId"), k -> new double[2]);
-                s[0] += amount;
-                s[1] += 1;
+                bySupSum.merge((String) e.get("supplierId"), amount, BigDecimal::add);
+                bySupCount.merge((String) e.get("supplierId"), 1L, Long::sum);
             }
         }
         Map<String, String> names = new HashMap<>();
-        if (!bySup.isEmpty()) {
+        if (!bySupSum.isEmpty()) {
             for (Map<String, Object> p : jdbc.sql("SELECT id, name FROM \"Partner\" WHERE id IN (:ids)"
-                    + " AND \"organizationId\" = :org AND \"deletedAt\" IS NULL").param("ids", List.copyOf(bySup.keySet()))
+                    + " AND \"organizationId\" = :org AND \"deletedAt\" IS NULL").param("ids", List.copyOf(bySupSum.keySet()))
                     .param("org", org()).query().listOfRows()) {
                 names.put((String) p.get("id"), (String) p.get("name"));
             }
         }
         List<Map<String, Object>> categories = new ArrayList<>();
-        byCat.forEach((k, v) -> categories.add(Obj.of("category", k, "_sum", Obj.of("amount", JsNumbers.js(v[0])),
-                "_count", Obj.of("id", (long) v[1]))));
+        byCatSum.forEach((k, v) -> categories.add(Obj.of("category", k, "_sum", Obj.of("amount", JsNumbers.js(v)),
+                "_count", Obj.of("id", byCatCount.get(k)))));
         List<Map<String, Object>> suppliers = new ArrayList<>();
-        bySup.forEach((k, v) -> suppliers.add(Obj.of("supplierName", names.getOrDefault(k, "Unspecified"), "_sum",
-                Obj.of("amount", JsNumbers.js(v[0])), "_count", Obj.of("id", (long) v[1]))));
+        bySupSum.forEach((k, v) -> suppliers.add(Obj.of("supplierName", names.getOrDefault(k, "Unspecified"), "_sum",
+                Obj.of("amount", JsNumbers.js(v)), "_count", Obj.of("id", bySupCount.get(k)))));
         return Obj.of("count", rows.size(), "grandTotal", JsNumbers.js(grand), "totalUnpaid", JsNumbers.js(unpaid),
                 "totalUnpaidCount", unpaidCount, "totalPartiallyPaid", JsNumbers.js(partial), "totalPartiallyPaidCount",
                 partialCount, "totalPaid", JsNumbers.js(totalPaid), "totalPaidCount", paidCount, "byCategory", categories,
@@ -449,21 +450,20 @@ public class ExpensesService {
         String currency = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(org())
                 .query(String.class).optional().orElse(null);
         String base = currency != null ? currency : "UGX";
-        Map<String, Double> balances = new HashMap<>();
+        Map<String, BigDecimal> balances = new HashMap<>();
         if (!accounts.isEmpty()) {
             for (Map<String, Object> b : jdbc.sql("SELECT l.\"accountId\", SUM(l.\"baseDebit\") AS d, SUM(l.\"baseCredit\") AS c"
                     + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" ="
                     + " :org AND l.\"accountId\" IN (:ids) AND e.status IN ('posted', 'reversed') GROUP BY l.\"accountId\"")
                     .param("org", org()).param("ids", accounts.stream().map(a -> (String) a.get("id")).toList())
                     .query().listOfRows()) {
-                balances.put((String) b.get("accountId"), Money.dec(b.get("d")).doubleValue()
-                        - Money.dec(b.get("c")).doubleValue());
+                balances.put((String) b.get("accountId"), Money.dec(b.get("d")).subtract(Money.dec(b.get("c"))));
             }
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> a : accounts) {
             out.add(Obj.of("id", a.get("id"), "name", a.get("name"), "currency", base, "currentBalance",
-                    JsNumbers.js(balances.getOrDefault((String) a.get("id"), 0.0))));
+                    JsNumbers.js(balances.getOrDefault((String) a.get("id"), BigDecimal.ZERO))));
         }
         return out;
     }

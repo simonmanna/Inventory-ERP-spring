@@ -22,7 +22,10 @@ Expense categories and expenses with approval, payment (from cash drawer, bank, 
 ## Business rules to reproduce exactly
 
 1. Status: draft → pending approval → approved → paid; rejected; void reverses GL and cash.
-2. Paying from a cash drawer creates a cash movement in the open session and cannot overdraw.
+2. A register's cash-drawer account cannot pay an expense (nor fund an advance or a petty cash fund): the payment is
+   refused with "<action> cannot use the drawer account of register <code>. Record it from that register's shift
+   (pay-in, pay-out or banking)." Cash leaves a drawer only through the shift's pay-out. Payments from bank / cash
+   accounts are refused when they would overdraw the account (treasury funds check).
 
 Error messages: copy verbatim from the "Error messages" table in the generated spec.
 
@@ -69,9 +72,45 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
   `/expense-prepayments`, `/expense-accruals`, `/expense-schedules/run`, `/expense-reports/*`. Nest has none of
   this; the 18 Nest routes keep their contract. Tests: `ExpenseControlsIT`, `ExpenseClaimsIT`, `ExpenseTreasuryIT`.
 
+- **EXP-R (expenses readiness audit 2026-12-03, owner approved the plan 2026-12-04; Claude took the recommended
+  default for D1–D4).** Audit: `docs/audits/2026-12-03-expenses-readiness-audit.md`.
+  - **D1 VAT.** Expense input tax is in the VAT return (`tax.vat-return` / `tax.vat-summary` / reconciliation) and in
+    `/reports/tax/summary|pack`, read from the `tax_receivable` lines the expense postings made (reversals net out),
+    on their posting date. An expense tax amount needs a `taxId`, and that tax must be a recoverable VAT / GST / sales
+    tax ("Choose the tax (taxId) the tax amount is for"; "An expense can only carry a recoverable input tax (VAT, GST
+    or sales tax)").
+  - **D2 petty cash counts.** `PettyCashFund.countTolerance` (V829, default 0). A custodian's own count whose
+    difference exceeds it is held (`PettyCashCount.status = pending`, nothing posts) until someone other than the
+    custodian approves (`POST /petty-cash-funds/:id/counts/:countId/approve`, posts the recorded difference) or
+    rejects (`…/reject`). One pending count per fund. An inactive fund cannot be counted, replenished or spent from.
+    Replenishment is capped at float − balance and refuses another fund as the source.
+  - **D3 SoD.** The `expense_payment` pair is on for new organisations (existing ones unchanged). Advance disburse
+    checks employee + requester + approver; refund checks the employee; void checks `document_reversal` (creator,
+    approver, payers).
+  - **D4 accruals.** `POST /expense-accruals` debits an active, postable expense account only; an unknown
+    `categoryId` → 400 "Expense category not found".
+  - Approvals: an approved expense whose amount rises or whose category / branch / department / cost centre /
+    project / claimant / payer changes goes back through approval (accrual reversed); an approvals-inbox decision
+    (`approval.decided`) applies to expenses and claims; after an inbox rejection `POST /expenses/:id/approve` is
+    refused. Claim lines cannot be voided or deleted through `/expenses`. `supplierId` must be a live partner of the
+    organisation.
+  - Category ledger account must be an expense account, the capitalisation account an asset; a category with open
+    expenses or live recurring templates cannot be deleted. `PATCH /expense-limits/:id` keeps scope fields not sent.
+    Budgets are checked per debit account / branch / cost centre share.
+  - Schedules: `/expense-recurrences/:id/run` and `/expense-schedules/run` require `Idempotency-Key`; the manual
+    run refuses a future `asOf`; templates are changed or run by their owner or an expense approver; V830 unique
+    `(recurrenceId, expenseDate)`; a prepaid release or accrual reversal whose date is in a closed period posts on
+    the next open date (label "(period closed)").
+  - Spend reports (`/expense-reports/summary`, `/trend`, `/capital-purchases`) count approved / posted expenses
+    only; `/expenses/stats` keeps the Nest filter.
+  - Tests: `ExpenseIntegrityIT`, `ExpenseControlsReadinessIT`, `ExpenseScheduleReadinessIT`,
+    `ExpenseReplayIsolationIT`.
+
 ## Status
 
-P3b: 18/18 routes. Tests: `InvoicingIT#expenses` (categories CRUD + ledger validation, CREDIT expense →
+P3b: 18/18 Nest routes, plus the Spring-native EX / EXP-R routes (75 expense routes in all, incl. the two
+EXP-R2 count decision routes). Readiness (EXP-R1…R5, PRs #149–#153): built and tested; production sign-off
+pending the release gates in the audit. Tests: `InvoicingIT#expenses` (categories CRUD + ledger validation, CREDIT expense →
 pay from bank 1200 → void, CASH expense paid on create, SoD 403 on self-approval, reject, soft delete,
 list / stats / meta / audit), `InvoicingIT#tenantIsolation`, authorization matrix = 18 routes. Money routes
 (`POST /expenses`, `/:id/pay`, `/:id/void`) require `Idempotency-Key`. Parity scenario:

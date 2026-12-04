@@ -33,6 +33,9 @@ public class ExpenseReportService {
     private static final String LIVE = " e.\"organizationId\" = ? AND e.\"deletedAt\" IS NULL AND e.status::text NOT IN"
             + " ('VOID', 'CANCELLED', 'REJECTED')";
 
+    /** EXP-R5: spend is what was approved (or posted): drafts and returned expenses are not spent yet. */
+    private static final String SPENT = LIVE + " AND e.status::text NOT IN ('DRAFT', 'RETURNED')";
+
     private static final Map<String, String> GROUPS = Map.of(
             "category", "COALESCE(e.\"categoryId\", '')",
             "branch", "COALESCE(a.\"branchId\", e.\"branchId\", '')",
@@ -76,7 +79,7 @@ public class ExpenseReportService {
                     List.of("category", "branch", "department", "costCenter", "project", "supplier", "claimant",
                             "paidBy", "month")));
         }
-        StringBuilder where = new StringBuilder(LIVE);
+        StringBuilder where = new StringBuilder(SPENT);
         List<Object> params = new ArrayList<>(List.of(org()));
         range(where, params, from, to);
         String share = "CASE WHEN a.id IS NULL THEN 1 ELSE a.amount / NULLIF(e.amount - e.\"taxAmount\", 0) END";
@@ -133,7 +136,7 @@ public class ExpenseReportService {
         int n = Math.max(1, Math.min(36, months));
         YearMonth last = YearMonth.now(BusinessZone.get());
         YearMonth first = last.minusMonths(n - 1L);
-        StringBuilder where = new StringBuilder(LIVE + " AND e.\"expenseDate\" >= ?");
+        StringBuilder where = new StringBuilder(SPENT + " AND e.\"expenseDate\" >= ?");
         List<Object> params = new ArrayList<>(List.of(org(), Timestamp.valueOf(first.atDay(1).atStartOfDay())));
         if (categoryId != null && !categoryId.isBlank()) {
             where.append(" AND e.\"categoryId\" = ?");
@@ -255,7 +258,7 @@ public class ExpenseReportService {
     /** Capitalised expenses (debited to an asset account), newest first. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> capitalPurchases(String from, String to) {
-        StringBuilder where = new StringBuilder(LIVE + " AND e.capitalize");
+        StringBuilder where = new StringBuilder(SPENT + " AND e.capitalize");
         List<Object> params = new ArrayList<>(List.of(org()));
         range(where, params, from, to);
         return SqlRows.list(jdbc.sql("SELECT e.id, e.\"expenseCode\", e.title, e.amount, e.\"taxAmount\", e.\"expenseDate\","
