@@ -309,8 +309,14 @@ export const NoSaleButton: React.FC<{
   /** R-series `retail.noSaleRequiresApproval`: a manager approves the opening first (sent as overrideById + PIN). */
   requestApproval?: () => Promise<{ managerId: string; pin?: string } | null>;
   onDone?: () => void;
-}> = ({ sessionId, requestApproval, onDone }) => {
-  const [open, setOpen] = useState(false);
+  /** Controlled mode (the retail till's More dialog): no trigger button is rendered. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}> = ({ sessionId, requestApproval, onDone, open: openProp, onOpenChange }) => {
+  const [openState, setOpenState] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : openState;
+  const setOpen = (o: boolean) => (controlled ? onOpenChange?.(o) : setOpenState(o));
   const [note, setNote] = useState('');
   const record = useRecordDrawerOpening();
 
@@ -338,9 +344,11 @@ export const NoSaleButton: React.FC<{
 
   return (
     <>
-      <Button variant="outline" className="border-slate-300 text-slate-700" onClick={() => setOpen(true)}>
-        <Banknote className="h-4 w-4 mr-1" /> {tx('No sale')}
-      </Button>
+      {controlled ? null : (
+        <Button variant="outline" className="border-slate-300 text-slate-700" onClick={() => setOpen(true)}>
+          <Banknote className="h-4 w-4 mr-1" /> {tx('No sale')}
+        </Button>
+      )}
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={close}>
