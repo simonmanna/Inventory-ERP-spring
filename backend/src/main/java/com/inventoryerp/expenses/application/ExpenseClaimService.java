@@ -322,7 +322,7 @@ public class ExpenseClaimService {
                     continue;
                 }
                 String entry = expenses.settleAgainst((String) l.get("id"), part, advanceAccount, "ADVANCE",
-                        (String) a.get("advanceNumber"), actor());
+                        (String) a.get("advanceNumber"), approverId != null ? approverId : actor());
                 advances.recordSettlement((String) a.get("id"), id, part, entry);
                 applied = applied.add(part);
                 left = left.subtract(part);
@@ -338,6 +338,46 @@ public class ExpenseClaimService {
         publish("expense.claim_approved", Obj.of("claimId", id));
         controls.notify("notifyOnDecision", (String) c.get("claimantId"), "Claim " + c.get("claimNumber") + " approved",
                 (String) c.get("title"), Obj.of("claimId", id));
+    }
+
+    /**
+     * EXP-R1: apply a decision taken in the approvals inbox ({@code approval.decided}, at least once) to a submitted
+     * claim waiting on {@code requestId}: approved → accrued, advance settled, approved / paid; rejected → rejected with
+     * its lines. A claim no longer waiting on that request is left alone, and so is an approval by the claimant or the
+     * raiser (the claim stays submitted for a manual approval).
+     */
+    @Transactional
+    public void applyInboxDecision(String id, String requestId, boolean approved) {
+        Map<String, Object> c = SqlRows.one(jdbc.sql("SELECT * FROM \"ExpenseClaim\" WHERE id = ? AND \"organizationId\""
+                + " = ? FOR UPDATE").params(id, org()));
+        if (c == null || !"submitted".equals(c.get("status"))) {
+            return;
+        }
+        String latest = jdbc.sql("SELECT id FROM \"ApprovalRequest\" WHERE \"organizationId\" = ? AND \"entityType\" = ?"
+                + " AND \"entityId\" = ? ORDER BY \"createdAt\" DESC LIMIT 1").params(org(), ENTITY, id)
+                .query(String.class).optional().orElse(null);
+        if (!requestId.equals(latest)) {
+            return;
+        }
+        Map<String, Object> decision = SqlRows.one(jdbc.sql("SELECT \"approverId\", comment FROM \"ApprovalDecision\""
+                + " WHERE \"requestId\" = ? AND \"organizationId\" = ? ORDER BY \"decidedAt\" DESC LIMIT 1")
+                .params(requestId, org()));
+        String approverId = decision == null ? null : (String) decision.get("approverId");
+        String comment = decision == null ? null : (String) decision.get("comment");
+        if (approved) {
+            if (approverId == null || approverId.equals(c.get("claimantId")) || approverId.equals(c.get("createdById"))) {
+                return;
+            }
+            finalizeApproval(id, approverId, comment);
+            return;
+        }
+        expenses.setClaimLinesStatus(id, "REJECTED", comment);
+        jdbc.sql("UPDATE \"ExpenseClaim\" SET status = 'rejected', \"decisionNotes\" = ?, \"updatedAt\" = " + NOW
+                + " WHERE id = ?").params(comment, id).update();
+        audit.recordInTx(AuditInput.of("ExpenseClaim", id, "reject", null, Obj.of("reason", comment, "status",
+                "rejected", "approvalRequestId", requestId)));
+        controls.notify("notifyOnDecision", (String) c.get("claimantId"), "Claim " + c.get("claimNumber") + " rejected",
+                comment, Obj.of("claimId", id));
     }
 
     @Transactional
