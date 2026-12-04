@@ -420,8 +420,8 @@ export function App() {
             <Route path="/returns/:id" element={<ReturnDetailPage />} />
             {/* Sales charged to a customer's account, awaiting payment. */}
             <Route path="/pos/receivables" element={<ReceivablesPage />} />
-            <Route path="/expenses" element={<ExpensesPage />} />
-            <Route path="/expenses/categories" element={<ExpenseCategoriesPage />} />
+            <Route path="/expenses" element={<RequirePermission permission={PERMISSIONS.expense.read}><ExpensesPage /></RequirePermission>} />
+            <Route path="/expenses/categories" element={<RequirePermission permission={PERMISSIONS.expense.read}><ExpenseCategoriesPage /></RequirePermission>} />
             <Route path="/expenses/claims" element={<RequirePermission permission={PERMISSIONS.expense.read}><ExpenseClaimsPage /></RequirePermission>} />
             <Route path="/expenses/petty-cash" element={<RequirePermission permission={PERMISSIONS.expense.read}><PettyCashPage /></RequirePermission>} />
             <Route path="/expenses/schedules" element={<RequirePermission permission={PERMISSIONS.expense.read}><ExpenseSchedulesPage /></RequirePermission>} />

@@ -239,10 +239,6 @@ function staffName(
   return user?.staff ? user.staff.firstName : "—";
 }
 
-function userDisplayName(u: User) {
-  return u.staff ? u.staff.firstName : u.email;
-}
-
 // ─── Status Badge ────────────────────────────────────────────────────────────
 function StatusBadge({ status }: { status: string }) {
   const c = STATUS_CONFIG[status] ?? STATUS_CONFIG.DRAFT;
@@ -347,7 +343,6 @@ function StatCard({
 // ─── Expense Form Dialog (AdminLTE Themed) ──────────────────────────────────
 function ExpenseFormDialog({
   expense,
-  users,
   suppliers,
   accounts,
   categories,
@@ -384,6 +379,7 @@ function ExpenseFormDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [extra, setExtra] = useState(() => extraFromExpense(expense as any));
+  const [originalExtra] = useState(() => extraFromExpense(expense as any));
   const isCash = form.watch("paymentType") === "CASH";
   const isEdit = !!expense;
 
@@ -391,8 +387,6 @@ function ExpenseFormDialog({
     if (!data.title.trim()) return setError(tx('Title is required'));
     if (!data.amount || +data.amount <= 0)
       return setError(tx('Enter a valid amount greater than 0'));
-    if (!isEdit && !data.createdBy)
-      return setError(tx('Select who is creating this expense'));
     if (isCash && !data.paymentMethod)
       return setError(tx('Select a payment method for cash expenses'));
     if (isCash && !data.accountId)
@@ -412,11 +406,10 @@ function ExpenseFormDialog({
         // EXP-R1: "none" is the select's "None (Internal)" option, not an id; on edit null clears the supplier
         supplierId: data.supplierId && data.supplierId !== 'none' ? data.supplierId : expense ? null : undefined,
         paymentType: data.paymentType,
-        ...extraToBody(extra, !!expense),
+        ...extraToBody(extra, !!expense, expense ? originalExtra : undefined),
       };
 
       if (!isEdit) {
-        body.createdBy = data.createdBy;
         if (isCash) {
           body.paymentMethod = data.paymentMethod;
           body.accountId = data.accountId;
@@ -762,37 +755,7 @@ function ExpenseFormDialog({
                   </h3>
                 </div>
                 <div className="p-4 space-y-4">
-                  {!isEdit && (
-                    <FormField
-                      control={form.control}
-                      name="createdBy"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className="text-xs font-bold uppercase text-gray-500">
-                            {tx('Created By *')}
-                          </FormLabel>
-                          <Select
-                            onValueChange={field.onChange}
-                            value={field.value}
-                          >
-                            <FormControl>
-                              <SelectTrigger className="rounded-none border-gray-300">
-                                <SelectValue placeholder={tx('Select staff member')} />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent>
-                              {users.map((u) => (
-                                <SelectItem key={u.id} value={u.id}>
-                                  {userDisplayName(u)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  )}
+                  {/* EXP-R4: the server records who created the expense (the signed-in user); no picker */}
                   <FormField
                     control={form.control}
                     name="notes"
@@ -1185,7 +1148,6 @@ function ExpenseDetailDialog({
 function PayExpenseDialog({
   expense,
   accounts,
-  users,
   onClose,
   onSaved,
 }: {
@@ -1198,7 +1160,6 @@ function PayExpenseDialog({
   const [form, setForm] = useState({
     paymentMethod: "",
     reference: "",
-    paidBy: "",
     accountId: accounts[0]?.id ?? "",
     paymentNotes: "",
     amount: "",
@@ -1213,17 +1174,29 @@ function PayExpenseDialog({
   const foreignExpense = !!expCcy && expCcy !== orgCcy;
 
   const selectedAccount = accounts.find((a) => a.id === form.accountId);
+  // EXP-R4: a partly paid expense owes only its balance
+  const outstanding = Math.max(
+    0,
+    Number(expense.amount) - Number((expense as any).amountPaid ?? 0),
+  );
+  const paying = form.amount ? parseFloat(form.amount) || 0 : outstanding;
 
   const handlePay = async () => {
-    if (!form.paidBy) return setError(tx('Select who is processing this payment'));
     if (!form.paymentMethod) return setError(tx('Select a payment method'));
     if (!form.accountId) return setError(tx('Select an account to debit'));
+    if (form.amount && !foreignExpense) {
+      const a = parseFloat(form.amount);
+      if (!(a > 0)) return setError(tx('Enter an amount greater than 0'));
+      if (a > outstanding + 0.005)
+        return setError(
+          tx('At most {{v1}} is still owed on this expense', { v1: formatCurrency(outstanding) }),
+        );
+    }
 
     setSaving(true);
     setError("");
     try {
       await expensesApi.pay(expense.id, {
-        paidBy: form.paidBy,
         paymentMethod: form.paymentMethod,
         reference: form.reference || undefined,
         ...(form.amount && !form.foreignAmount ? { amount: parseFloat(form.amount) } : {}),
@@ -1279,9 +1252,17 @@ function PayExpenseDialog({
                   </p>
                 )}
               </div>
-              <p className="text-2xl font-bold">
-                {formatCurrency(expense.amount)}
-              </p>
+              <div className="text-right">
+                <p className="text-2xl font-bold">{formatCurrency(outstanding)}</p>
+                {outstanding !== Number(expense.amount) && (
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {tx('of {{v1}} ({{v2}} paid)', {
+                      v1: formatCurrency(expense.amount),
+                      v2: formatCurrency((expense as any).amountPaid ?? 0),
+                    })}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1293,26 +1274,7 @@ function PayExpenseDialog({
           )}
 
           <div className="grid grid-cols-1 gap-4">
-            <div>
-              <label className="block text-xs font-bold uppercase text-gray-500 mb-1">
-                {tx('Paid By *')}
-              </label>
-              <select
-                value={form.paidBy}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, paidBy: e.target.value }))
-                }
-                className="w-full px-3 py-2 rounded-none border border-gray-300 focus:border-[#3c8dbc] bg-white text-sm"
-              >
-                <option value="">{tx('Select who is paying...')}</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {userDisplayName(u)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
+            {/* EXP-R4: the server records who paid (the signed-in user); no picker */}
             {foreignExpense && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1361,11 +1323,9 @@ function PayExpenseDialog({
                 <p className="text-xs text-slate-500 mt-1">
                   {tx('Balance after:')}{" "}
                   <span
-                    className={`font-semibold ${selectedAccount.currentBalance - expense.amount < 0 ? "text-red-600" : "text-emerald-600"}`}
+                    className={`font-semibold ${selectedAccount.currentBalance - paying < 0 ? "text-red-600" : "text-emerald-600"}`}
                   >
-                    {formatCurrency(
-                      selectedAccount.currentBalance - expense.amount,
-                    )}
+                    {formatCurrency(selectedAccount.currentBalance - paying)}
                   </span>
                 </p>
               )}
@@ -1436,7 +1396,7 @@ function PayExpenseDialog({
               className="bg-[#3c8dbc] hover:bg-[#367fa9] rounded-none px-8 font-bold shadow-md"
               onClick={handlePay}
               disabled={
-                saving || !form.paidBy || !form.accountId || !form.paymentMethod
+                saving || !form.accountId || !form.paymentMethod
               }
             >
               {saving ? (
@@ -1459,7 +1419,6 @@ function PayExpenseDialog({
 // ─── Approve Dialog (AdminLTE Themed) ───────────────────────────────────────
 function ApproveDialog({
   expense,
-  users,
   onClose,
   onSaved,
 }: {
@@ -1468,18 +1427,15 @@ function ApproveDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [approvedBy, setApprovedBy] = useState("");
   const [approvalNotes, setApprovalNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   const handleApprove = async () => {
-    if (!approvedBy) return setError(tx('Select who is approving this expense'));
     setSaving(true);
     setError("");
     try {
       await expensesApi.approve(expense.id, {
-        approvedBy,
         approvalNotes: approvalNotes || undefined,
       });
       onSaved();
@@ -1528,24 +1484,7 @@ function ApproveDialog({
             </p>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold uppercase text-gray-500 mb-1">
-              {tx('Approved By *')}
-            </label>
-            <select
-              value={approvedBy}
-              onChange={(e) => setApprovedBy(e.target.value)}
-              className="w-full px-3 py-2 rounded-none border border-gray-300 focus:border-[#3c8dbc] bg-white text-sm"
-            >
-              <option value="">{tx('Select approver...')}</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {userDisplayName(u)}
-                </option>
-              ))}
-            </select>
-          </div>
-
+          {/* EXP-R4: the server records the approver (the signed-in user); no picker */}
           <div>
             <label className="block text-xs font-bold uppercase text-gray-500 mb-1">
               {tx('Approval Notes')}
@@ -1572,7 +1511,7 @@ function ApproveDialog({
             <Button
               className="bg-[#3c8dbc] hover:bg-[#367fa9] rounded-none px-8 font-bold shadow-md"
               onClick={handleApprove}
-              disabled={saving || !approvedBy}
+              disabled={saving}
             >
               {saving ? (
                 <>
@@ -1601,14 +1540,18 @@ function RejectDialog({
 }) {
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const handleReject = async () => {
     setSaving(true);
+    setError("");
     try {
       await expensesApi.reject(expense.id, reason || undefined);
       onSaved();
     } catch (e: any) {
-      alert(e.message);
+      // EXP-R4: the server's message in the dialog, not a browser alert
+      const msg = e.response?.data?.message;
+      setError(Array.isArray(msg) ? msg.join(", ") : msg || e.message);
     } finally {
       setSaving(false);
     }
@@ -1630,6 +1573,12 @@ function RejectDialog({
         </div>
 
         <div className="bg-[#f4f6f9] p-4 space-y-4">
+          {error && (
+            <div className="flex items-start gap-2.5 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
           <div className="rounded-xl bg-gradient-to-br from-slate-800 to-slate-900 p-4 text-white">
             <p className="text-xs text-slate-400 uppercase tracking-wider">
               {tx('Rejecting')}
@@ -1721,11 +1670,38 @@ export function ExpensesPage() {
   }>({ open: false });
   const [detailDialog, setDetailDialog] = useState<Expense | null>(null);
   const [paymentTypeFilter, setPaymentTypeFilter] = useState("");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("");
+  const [pageError, setPageError] = useState("");
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const can = {
+    create: hasPermission("expense:create"),
+    update: hasPermission("expense:update"),
+    approve: hasPermission("expense:approve"),
+    pay: hasPermission("expense:post"),
+    cancel: hasPermission("expense:cancel"),
+  };
+  const showError = (e: any) => {
+    const msg = e?.response?.data?.message;
+    setPageError(Array.isArray(msg) ? msg.join(", ") : msg || e?.message || tx('Something went wrong'));
+  };
+
+  // EXP-R4: the user list (needs user.read) and the suppliers are optional extras: a failure there must not empty
+  // the expense list.
+  useEffect(() => {
+    usersApi
+      .getAll()
+      .then((d: any) => setUsers(Array.isArray(d) ? d : (d.data ?? [])))
+      .catch(() => setUsers([]));
+    suppliersApi
+      .getAll()
+      .then((d: any) => setSuppliers(Array.isArray(d) ? d : (d.data ?? [])))
+      .catch(() => setSuppliers([]));
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [expensesData, statsData, accountsData, usersData, suppliersData] =
+      const [expensesData, statsData, accountsData] =
         await Promise.all([
           expensesApi.getAll({
             page,
@@ -1736,11 +1712,10 @@ export function ExpensesPage() {
             dateTo: dateTo || undefined,
             search: search || undefined,
             paymentType: paymentTypeFilter || undefined,
+            paymentStatus: paymentStatusFilter || undefined,
           }),
           expensesApi.getStats(dateFrom || undefined, dateTo || undefined),
-          accountsApi.getAll(),
-          usersApi.getAll(),
-          suppliersApi.getAll(),
+          accountsApi.getAll().catch(() => []),
         ]);
       setExpenses(expensesData.data ?? []);
       setTotal(expensesData.total ?? 0);
@@ -1750,18 +1725,14 @@ export function ExpensesPage() {
           ? accountsData
           : (accountsData.accounts ?? []),
       );
-      setUsers(Array.isArray(usersData) ? usersData : (usersData.data ?? []));
-      setSuppliers(
-        Array.isArray(suppliersData)
-          ? suppliersData
-          : (suppliersData.data ?? []),
-      );
+      setPageError("");
     } catch (e: any) {
-      console.error("Failed to load:", e);
+      showError(e);
     } finally {
       setLoading(false);
     }
-  }, [page, categoryFilter, statusFilter, dateFrom, dateTo, search, paymentTypeFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, categoryFilter, statusFilter, dateFrom, dateTo, search, paymentTypeFilter, paymentStatusFilter]);
 
   useEffect(() => {
     load();
@@ -1786,7 +1757,7 @@ export function ExpensesPage() {
       await expensesApi.delete(expense.id);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.message || e.message);
+      showError(e);
     }
   };
 
@@ -1797,7 +1768,7 @@ export function ExpensesPage() {
       await expenseFlowApi.returnForCorrection(expense.id, reason.trim());
       load();
     } catch (e: any) {
-      alert(e.response?.data?.message || e.message);
+      showError(e);
     }
   };
 
@@ -1806,7 +1777,7 @@ export function ExpensesPage() {
       await expenseFlowApi.submit(expense.id);
       load();
     } catch (e: any) {
-      alert(e.response?.data?.message || e.message);
+      showError(e);
     }
   };
 
@@ -1819,7 +1790,7 @@ export function ExpensesPage() {
       await expensesApi.void(expense.id, { voidReason: reason.trim() });
       load();
     } catch (e: any) {
-      alert(e.response?.data?.message || e.message);
+      showError(e);
     }
   };
 
@@ -1830,6 +1801,7 @@ export function ExpensesPage() {
     dateFrom,
     dateTo,
     paymentTypeFilter,
+    paymentStatusFilter,
   ].filter(Boolean).length;
 
   if (loading && expenses.length === 0) {
@@ -1846,6 +1818,15 @@ export function ExpensesPage() {
   return (
     <div className="min-h-screen bg-[#f4f6f9]">
       <div className="px-1 py-1 space-y-1">
+        {pageError && (
+          <div className="flex items-start gap-2.5 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+            <span className="flex-1">{pageError}</span>
+            <button onClick={() => setPageError("")} aria-label={tx('Dismiss')}>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Page Header */}
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -1869,12 +1850,14 @@ export function ExpensesPage() {
             >
               <Filter className="w-3.5 h-3.5" /> {tx('Categories')}
             </Link>
-            <button
-              onClick={() => setExpenseDialog({ open: true })}
-              className="flex items-center gap-2 px-4 py-2 bg-[#3c8dbc] text-white text-sm font-semibold rounded-xl hover:bg-[#367fa9] shadow-md transition-colors"
-            >
-              <Plus className="w-4 h-4" /> {tx('New Expense')}
-            </button>
+            {can.create && (
+              <button
+                onClick={() => setExpenseDialog({ open: true })}
+                className="flex items-center gap-2 px-4 py-2 bg-[#3c8dbc] text-white text-sm font-semibold rounded-xl hover:bg-[#367fa9] shadow-md transition-colors"
+              >
+                <Plus className="w-4 h-4" /> {tx('New Expense')}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1960,6 +1943,7 @@ export function ExpensesPage() {
                 setDateTo("");
                 setPage(1);
                 setPaymentTypeFilter("");
+                setPaymentStatusFilter("");
               }}
               className="flex items-center gap-1 px-3 py-2.5 text-xs font-medium text-slate-500 hover:text-slate-700 rounded-xl border border-slate-200 bg-white"
             >
@@ -2009,6 +1993,20 @@ export function ExpensesPage() {
                   { value: "CREDIT", label: tx('💳 Credit') },
                 ],
                 placeholder: tx('All Types'),
+              },
+              {
+                label: tx('Payment Status'),
+                value: paymentStatusFilter,
+                onChange: (v: string) => {
+                  setPaymentStatusFilter(v);
+                  setPage(1);
+                },
+                options: [
+                  { value: "UNPAID", label: tx('Unpaid') },
+                  { value: "PARTIALLY_PAID", label: tx('Partly paid') },
+                  { value: "PAID", label: tx('Paid') },
+                ],
+                placeholder: tx('Any payment status'),
               },
             ].map(({ label, value, onChange, options, placeholder }) => (
               <div key={label}>
@@ -2178,7 +2176,14 @@ export function ExpensesPage() {
                             >
                               <Eye className="w-4 h-4" />
                             </button>
-                            {(exp.status === "DRAFT" ||
+                            {/* EXP-R4: a claim line is acted on through its claim */}
+                            {(exp as any).claimId && (
+                              <span className="px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500 bg-slate-100 rounded">
+                                {tx('Claim line')}
+                              </span>
+                            )}
+                            {can.update && !(exp as any).claimId &&
+                              (exp.status === "DRAFT" ||
                               exp.status === "APPROVED" ||
                               exp.status === "RETURNED") &&
                               ((exp as any).paymentStatus ?? "UNPAID") ===
@@ -2196,7 +2201,7 @@ export function ExpensesPage() {
                                   <Edit3 className="w-4 h-4" />
                                 </button>
                               )}
-                            {exp.status === "DRAFT" && (
+                            {can.approve && !(exp as any).claimId && exp.status === "DRAFT" && (
                               <>
                                 <button
                                   onClick={() =>
@@ -2231,7 +2236,7 @@ export function ExpensesPage() {
                                 </button>
                               </>
                             )}
-                            {exp.status === "RETURNED" && (
+                            {can.create && !(exp as any).claimId && exp.status === "RETURNED" && (
                               <button
                                 onClick={() => handleResubmit(exp)}
                                 className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-500 text-white text-xs font-semibold rounded-lg hover:bg-amber-600 transition-colors"
@@ -2240,7 +2245,8 @@ export function ExpensesPage() {
                                 {tx('Resubmit')}
                               </button>
                             )}
-                            {(exp.status === "APPROVED" ||
+                            {can.pay && !(exp as any).claimId &&
+                              (exp.status === "APPROVED" ||
                               exp.status === "POSTED") &&
                               ((exp as any).paymentStatus ?? "UNPAID") !==
                                 "PAID" && (
@@ -2257,7 +2263,8 @@ export function ExpensesPage() {
                                     : tx('Pay')}
                                 </button>
                               )}
-                            {exp.status !== "VOID" &&
+                            {can.cancel && !(exp as any).claimId &&
+                              exp.status !== "VOID" &&
                               exp.status !== "CANCELLED" && (
                                 <button
                                   onClick={() => handleVoid(exp)}
@@ -2267,8 +2274,10 @@ export function ExpensesPage() {
                                   <Ban className="w-4 h-4" />
                                 </button>
                               )}
-                            {(exp.status === "DRAFT" ||
+                            {can.cancel && !(exp as any).claimId &&
+                              (exp.status === "DRAFT" ||
                               exp.status === "APPROVED" ||
+                              exp.status === "RETURNED" ||
                               exp.status === "REJECTED" ||
                               exp.status === "CANCELLED" ||
                               exp.status === "VOID") &&

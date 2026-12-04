@@ -156,8 +156,10 @@ export const PAYMENT_METHODS: [string, string][] = [
 ];
 
 /** Payment method + cash account + optional amount; used for reimbursements, disbursements and refunds. */
-export function MoneyDialog({ title, maxAmount, currency, onClose, onSubmit }: {
+export function MoneyDialog({ title, maxAmount, currency, fixedAmount, onClose, onSubmit }: {
   title: string; maxAmount?: number;
+  /** EXP-R4: the whole amount always moves (an advance is paid out in full): no amount field. */
+  fixedAmount?: boolean;
   /** FX-4: the document's currency when it is foreign: shows an optional exchange-rate field. */
   currency?: string | null;
   onClose: () => void; onSubmit: (b: MoneyBody) => Promise<unknown>;
@@ -173,7 +175,7 @@ export function MoneyDialog({ title, maxAmount, currency, onClose, onSubmit }: {
   return (
     <FormDialog title={title} onClose={onClose} submitLabel={tx('Post')} onSubmit={() => onSubmit({
       paymentMethod: body.paymentMethod, accountId: body.accountId, reference: body.reference || undefined,
-      amount: body.amount ? Number(body.amount) : undefined,
+      amount: !fixedAmount && body.amount ? Number(body.amount) : undefined,
       exchangeRate: currency && Number(body.exchangeRate) > 0 ? Number(body.exchangeRate) : undefined,
     })}>
       <div className="grid grid-cols-2 gap-3">
@@ -189,11 +191,13 @@ export function MoneyDialog({ title, maxAmount, currency, onClose, onSubmit }: {
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </div>
-        <div>
-          <label className={fieldLabel}>{tx('Amount')}{maxAmount != null ? ` (≤ ${maxAmount})` : ''}</label>
-          <Input type="number" min={0} placeholder={tx('Full amount')} value={body.amount}
-            onChange={(e) => setBody({ ...body, amount: e.target.value })} />
-        </div>
+        {!fixedAmount && (
+          <div>
+            <label className={fieldLabel}>{tx('Amount')}{maxAmount != null ? ` (≤ ${maxAmount})` : ''}</label>
+            <Input type="number" min={0} max={maxAmount} placeholder={tx('Full amount')} value={body.amount}
+              onChange={(e) => setBody({ ...body, amount: e.target.value })} />
+          </div>
+        )}
         <div>
           <label className={fieldLabel}>{tx('Reference')}</label>
           <Input value={body.reference} onChange={(e) => setBody({ ...body, reference: e.target.value })} />

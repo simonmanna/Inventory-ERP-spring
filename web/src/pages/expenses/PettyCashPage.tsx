@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fmt, lookupsApi, pettyCashApi, userName, type Row } from '@/lib/api/expenseExtras';
 import { tx } from '@/lib/i18n/tx';
-import { DataTable, ErrorBox, fieldLabel, FormDialog, PageShell, selectCls, Spinner, useLoad } from './expense-ui';
+import { act, DataTable, ErrorBox, fieldLabel, FormDialog, PageShell, selectCls, Spinner, useLoad } from './expense-ui';
 
 function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: () => void; onSaved: () => void }) {
   const [accounts, setAccounts] = useState<Row[]>([]);
@@ -13,6 +13,7 @@ function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: ()
   const [f, setF] = useState({
     name: fund?.name ?? '', accountId: fund?.accountId ?? '', custodianId: fund?.custodianId ?? '',
     floatAmount: fund ? String(fund.floatAmount) : '', maxPayment: fund?.maxPayment != null ? String(fund.maxPayment) : '',
+    countTolerance: fund?.countTolerance != null ? String(fund.countTolerance) : '0',
   });
   useEffect(() => {
     lookupsApi.cashAccounts().then(setAccounts);
@@ -21,7 +22,7 @@ function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: ()
   return (
     <FormDialog title={fund ? tx('Edit fund') : tx('New petty cash fund')} onClose={onClose} onSubmit={async () => {
       const body = { name: f.name, custodianId: f.custodianId, floatAmount: Number(f.floatAmount),
-        maxPayment: f.maxPayment ? Number(f.maxPayment) : null };
+        maxPayment: f.maxPayment ? Number(f.maxPayment) : null, countTolerance: Number(f.countTolerance) || 0 };
       await (fund ? pettyCashApi.update(fund.id, body) : pettyCashApi.create({ ...body, accountId: f.accountId }));
       onSaved();
     }}>
@@ -52,6 +53,13 @@ function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: ()
           <label className={fieldLabel}>{tx('Max per payment')}</label>
           <Input type="number" min={0} placeholder={tx('No cap')} value={f.maxPayment} onChange={(e) => setF({ ...f, maxPayment: e.target.value })} />
         </div>
+        <div className="col-span-2">
+          <label className={fieldLabel}>{tx('Count tolerance')}</label>
+          <Input type="number" min={0} value={f.countTolerance} onChange={(e) => setF({ ...f, countTolerance: e.target.value })} />
+          <p className="mt-1 text-xs text-slate-500">
+            {tx("A custodian's own count posts a difference up to this amount; a larger one waits for an approver.")}
+          </p>
+        </div>
       </div>
     </FormDialog>
   );
@@ -77,6 +85,23 @@ function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
           <div><div className="text-xs text-slate-500">{tx('To replenish')}</div><b>{fmt(f.replenishmentDue)}</b></div>
           <div><div className="text-xs text-slate-500">{tx('Custodian')}</div><b>{userName(f.custodian) || '—'}</b></div>
         </div>
+        {f.pendingCountId && (() => {
+          const held = (f.counts ?? []).find((c: Row) => c.id === f.pendingCountId);
+          return (
+            <div className="flex flex-wrap items-center gap-2 p-2 rounded border border-amber-300 bg-amber-50 text-sm">
+              <span className="flex-1">
+                {tx('A count is waiting for approval: counted {{c}}, expected {{e}}, difference {{d}}.', {
+                  c: fmt(held?.countedAmount), e: fmt(held?.expectedBalance), d: fmt(held?.difference),
+                })}
+              </span>
+              <Button size="sm" onClick={() => act(() => pettyCashApi.approveCount(id, f.pendingCountId), refresh)}>{tx('Approve & post')}</Button>
+              <Button size="sm" variant="outline" onClick={() => {
+                const why = prompt(tx('Reason for rejecting the count'));
+                if (why) act(() => pettyCashApi.rejectCount(id, f.pendingCountId, why), refresh);
+              }}>{tx('Reject')}</Button>
+            </div>
+          );
+        })()}
         <div className="flex gap-2">
           <Button size="sm" onClick={() => setMode('replenish')}>{tx('Replenish')}</Button>
           <Button size="sm" variant="outline" onClick={() => setMode('count')}>{tx('Count cash')}</Button>
@@ -101,6 +126,7 @@ function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
           { key: 'expectedBalance', label: tx('Expected'), right: true, render: (r) => fmt(r.expectedBalance) },
           { key: 'countedAmount', label: tx('Counted'), right: true, render: (r) => fmt(r.countedAmount) },
           { key: 'difference', label: tx('Over / short'), right: true, render: (r) => fmt(r.difference) },
+          { key: 'status', label: tx('Status'), render: (r) => r.status ?? 'posted' },
           { key: 'notes', label: tx('Notes') },
         ]} />
       </>}
@@ -134,7 +160,9 @@ function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
           <Input type="number" min={0} value={form.counted} onChange={(e) => setForm({ ...form, counted: e.target.value })} />
           <label className={fieldLabel}>{tx('Notes')}</label>
           <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          <p className="text-xs text-slate-500">{tx('A difference is posted to Cash Short & Over.')}</p>
+          <p className="text-xs text-slate-500">
+            {tx("A difference is posted to Cash Short & Over. The custodian's own count above the fund's tolerance ({{t}}) waits for an approver.", { t: fmt(f.countTolerance) })}
+          </p>
         </FormDialog>
       )}
       {mode === 'edit' && f && <FundDialog fund={f} onClose={() => setMode(null)} onSaved={refresh} />}

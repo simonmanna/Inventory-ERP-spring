@@ -11,6 +11,7 @@ interface GetAllParams {
   dateTo?: string;
   search?: string;
   paymentType?: string;
+  paymentStatus?: string;
 }
 
 export const expensesApi = {
