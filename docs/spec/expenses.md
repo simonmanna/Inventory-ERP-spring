@@ -103,6 +103,8 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
     the next open date (label "(period closed)").
   - Spend reports (`/expense-reports/summary`, `/trend`, `/capital-purchases`) count approved / posted expenses
     only; `/expenses/stats` keeps the Nest filter.
+  - `GET /petty-cash-funds/:id/statement` of a foreign-currency fund is stated in the fund's currency, with base
+    columns and `currencyCode`; expense reports use the organization's timezone.
   - Tests: `ExpenseIntegrityIT`, `ExpenseControlsReadinessIT`, `ExpenseScheduleReadinessIT`,
     `ExpenseReplayIsolationIT`.
 

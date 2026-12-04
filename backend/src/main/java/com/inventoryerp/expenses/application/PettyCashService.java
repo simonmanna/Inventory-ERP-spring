@@ -163,34 +163,70 @@ public class PettyCashService {
     @Transactional(readOnly = true)
     public Map<String, Object> statement(String id, String from, String to) {
         Map<String, Object> f = require(id);
-        LocalDate start = from == null || from.isBlank() ? LocalDate.now().withDayOfMonth(1) : LocalDate.parse(from);
-        LocalDate end = to == null || to.isBlank() ? LocalDate.now() : LocalDate.parse(to);
+        LocalDate start = from == null || from.isBlank() ? LocalDate.now(AccountingDay.zone(jdbc)).withDayOfMonth(1) : LocalDate.parse(from);
+        LocalDate end = to == null || to.isBlank() ? LocalDate.now(AccountingDay.zone(jdbc)) : LocalDate.parse(to);
         Timestamp s = AccountingDay.startTs(start, AccountingDay.zone(jdbc));
         Timestamp e = AccountingDay.endExclusiveTs(end, AccountingDay.zone(jdbc));
         String acc = (String) f.get("accountId");
-        BigDecimal opening = jdbc.sql("SELECT COALESCE(SUM(l.\"baseDebit\" - l.\"baseCredit\"), 0) FROM \"JournalLine\" l"
-                + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND"
-                + " l.\"accountId\" = ? AND e.status IN ('posted', 'reversed') AND e.\"postingDate\" < ?")
-                .params(org(), acc, s).query(BigDecimal.class).single();
-        BigDecimal running = opening;
+        // EXP-R6: a fund held in a foreign currency states its lines in that currency (as its balance and counts
+        // are), with the functional value beside; a functional fund is unchanged. Base-only lines (revaluation)
+        // move the base value only.
+        ForeignCash.Denomination held = ForeignCash.of(jdbc, org(), acc);
+        String ccy = held != null ? held.currency() : null;
+        String units = ccy == null ? "l.\"baseDebit\" - l.\"baseCredit\""
+                : "CASE WHEN upper(l.\"currencyId\") = :ccy THEN l.debit - l.credit ELSE 0 END";
+        BigDecimal[] opening = jdbc.sql("SELECT COALESCE(SUM(" + units + "), 0) AS u, COALESCE(SUM(l.\"baseDebit\" -"
+                + " l.\"baseCredit\"), 0) AS b FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
+                + " WHERE l.\"organizationId\" = :org AND l.\"accountId\" = :acc AND e.status IN ('posted', 'reversed') AND"
+                + " e.\"postingDate\" < :s").param("org", org()).param("acc", acc).param("s", s)
+                .params(ccy == null ? Map.of() : Map.of("ccy", ccy))
+                .query((rs, n) -> new BigDecimal[] {rs.getBigDecimal("u"), rs.getBigDecimal("b")}).single();
+        BigDecimal running = opening[0];
+        BigDecimal runningBase = opening[1];
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT e.\"postingDate\", e.\"entryNumber\", e.description,"
-                + " e.\"sourceType\", e.\"sourceId\", l.\"baseDebit\" AS debit, l.\"baseCredit\" AS credit FROM"
-                + " \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ?"
-                + " AND l.\"accountId\" = ? AND e.status IN ('posted', 'reversed') AND e.\"postingDate\" >= ? AND"
-                + " e.\"postingDate\" < ? ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"")
-                .params(org(), acc, s, e))) {
-            BigDecimal d = Money.dec(l.get("debit"));
-            BigDecimal c = Money.dec(l.get("credit"));
+                + " e.\"sourceType\", e.\"sourceId\", l.debit, l.credit, l.\"baseDebit\", l.\"baseCredit\","
+                + " upper(l.\"currencyId\") AS ccy FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
+                + " l.\"journalEntryId\" WHERE l.\"organizationId\" = :org AND l.\"accountId\" = :acc AND e.status IN"
+                + " ('posted', 'reversed') AND e.\"postingDate\" >= :s AND e.\"postingDate\" < :e ORDER BY"
+                + " e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"").param("org", org()).param("acc", acc)
+                .param("s", s).param("e", e))) {
+            BigDecimal bd = Money.dec(l.get("baseDebit"));
+            BigDecimal bc = Money.dec(l.get("baseCredit"));
+            BigDecimal d;
+            BigDecimal c;
+            if (ccy == null) {
+                d = bd;
+                c = bc;
+            } else if (ccy.equals(l.get("ccy"))) {
+                d = Money.dec(l.get("debit"));
+                c = Money.dec(l.get("credit"));
+            } else {
+                d = BigDecimal.ZERO;
+                c = BigDecimal.ZERO;
+            }
             running = running.add(d).subtract(c);
-            Map<String, Object> m = new LinkedHashMap<>(l);
+            runningBase = runningBase.add(bd).subtract(bc);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("postingDate", l.get("postingDate"));
+            m.put("entryNumber", l.get("entryNumber"));
+            m.put("description", l.get("description"));
+            m.put("sourceType", l.get("sourceType"));
+            m.put("sourceId", l.get("sourceId"));
             m.put("debit", JsNumbers.js(d));
             m.put("credit", JsNumbers.js(c));
             m.put("balance", JsNumbers.js(running));
+            m.put("baseDebit", JsNumbers.js(bd));
+            m.put("baseCredit", JsNumbers.js(bc));
+            m.put("baseBalance", JsNumbers.js(runningBase));
             rows.add(m);
         }
-        return Obj.of("fundId", id, "name", f.get("name"), "from", start.toString(), "to", end.toString(),
-                "openingBalance", JsNumbers.js(opening), "lines", rows, "closingBalance", JsNumbers.js(running));
+        Map<String, Object> out = Obj.of("fundId", id, "name", f.get("name"), "from", start.toString(), "to",
+                end.toString(), "currencyCode", ccy != null ? ccy : posting.baseCurrency(), "openingBalance",
+                JsNumbers.js(opening[0]), "lines", rows, "closingBalance", JsNumbers.js(running));
+        out.put("openingBaseBalance", JsNumbers.js(opening[1]));
+        out.put("closingBaseBalance", JsNumbers.js(runningBase));
+        return out;
     }
 
     // ------------------------------------------------------------------ writes
