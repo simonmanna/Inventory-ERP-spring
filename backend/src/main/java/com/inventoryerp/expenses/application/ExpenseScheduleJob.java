@@ -1,6 +1,6 @@
 package com.inventoryerp.expenses.application;
 
-import com.inventoryerp.kernel.common.BusinessZone;
+import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.kernel.health.JobMetrics;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.time.LocalDate;
@@ -36,14 +36,15 @@ public class ExpenseScheduleJob {
     }
 
     @Scheduled(cron = "${app.expenses.schedule-cron:0 20 1 * * *}")
-    @SchedulerLock(name = "expense-schedules", lockAtMostFor = "PT1H")
+    @SchedulerLock(name = "expense-schedules", lockAtMostFor = "PT1H", lockAtLeastFor = "PT1M")
     public void run() {
         List<String> orgs = jdbc.sql("SELECT id FROM \"Organization\" WHERE \"deletedAt\" IS NULL AND status::text ="
                 + " 'active'").query(String.class).list();
         for (String orgId : orgs) {
             try {
                 Map<String, Object> result = TenantContext.run(TenantContext.TenantStore.organization(orgId),
-                        () -> schedules.runDue(LocalDate.now(BusinessZone.get())));
+                        // EXP-R3: each organization's own business day
+                        () -> schedules.runDue(LocalDate.now(AccountingDay.zone(jdbc, orgId))));
                 log.info("expense schedules org {}: {}", orgId, result);
             } catch (RuntimeException err) {
                 log.error("expense schedules failed for org {}: {}", orgId, err.toString());

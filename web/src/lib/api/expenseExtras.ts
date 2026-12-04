@@ -57,6 +57,11 @@ export const pettyCashApi = {
   count: (id: string, body: { countedAmount: number; notes?: string }) =>
     idempotentPost(`/petty-cash-funds/${id}/counts`, body) as Promise<Row>,
   statement: (id: string, from?: string, to?: string) => get<Row>(`/petty-cash-funds/${id}/statement`, { from, to }),
+  // EXP-R2/R4: a custodian's count above the fund's tolerance waits for another approver
+  approveCount: (id: string, countId: string, notes?: string) =>
+    idempotentPost(`/petty-cash-funds/${id}/counts/${countId}/approve`, { notes }) as Promise<Row>,
+  rejectCount: (id: string, countId: string, notes?: string) =>
+    post<Row>(`/petty-cash-funds/${id}/counts/${countId}/reject`, { notes }),
 };
 
 export const schedulesApi = {
@@ -69,7 +74,8 @@ export const schedulesApi = {
   accruals: () => get<Row[]>('/expense-accruals'),
   createAccrual: (body: Row) => idempotentPost('/expense-accruals', body) as Promise<Row>,
   reverseAccrual: (id: string) => idempotentPost(`/expense-accruals/${id}/reverse`, {}) as Promise<Row>,
-  runDue: (asOf?: string) => post<Row>('/expense-schedules/run', asOf ? { asOf } : {}),
+  // EXP-R3: the run is idempotent (a double click must not run it twice)
+  runDue: (asOf?: string) => idempotentPost('/expense-schedules/run', asOf ? { asOf } : {}) as Promise<Row>,
 };
 
 export const controlsApi = {
