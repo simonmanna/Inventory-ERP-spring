@@ -97,8 +97,9 @@ public class ExpensePrepaymentService {
 
     /** Reverse every release of an expense's schedule and cancel it (void / delete of the expense). */
     void cancelFor(String expenseId, String reason) {
+        // EXP-R3: locked, so a release running at the same time waits and then sees the schedule cancelled
         Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT * FROM \"ExpensePrepayment\" WHERE \"expenseId\" = ? AND"
-                + " \"organizationId\" = ?").params(expenseId, org()));
+                + " \"organizationId\" = ? FOR UPDATE").params(expenseId, org()));
         if (p == null) {
             return;
         }
@@ -164,14 +165,21 @@ public class ExpensePrepaymentService {
                 amount = amount.add(r[1]);
             } catch (RuntimeException err) {
                 log.warn("prepaid release failed for {}: {}", p.get("id"), err.toString());
-                errors.add(p.get("id") + ": " + err.getMessage());
+                errors.add(p.get("id") + ": " + ExpenseScheduleService.safeMessage(err));
             }
         }
         return Obj.of("released", released, "amount", JsNumbers.js(amount), "errors", errors);
     }
 
-    private BigDecimal[] releaseDue(Map<String, Object> p, LocalDate asOf) {
-        String id = (String) p.get("id");
+    private BigDecimal[] releaseDue(Map<String, Object> listed, LocalDate asOf) {
+        String id = (String) listed.get("id");
+        // EXP-R3: lock and re-read the schedule (an overlapping run or a void may have moved it on)
+        Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT p.* FROM \"ExpensePrepayment\" p JOIN \"Expense\" e ON e.id ="
+                + " p.\"expenseId\" WHERE p.id = ? AND p.status = 'active' AND e.\"deletedAt\" IS NULL AND e.status::text"
+                + " NOT IN ('VOID', 'CANCELLED', 'REJECTED') FOR UPDATE OF p").param(id));
+        if (p == null) {
+            return new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO};
+        }
         int months = ((Number) p.get("months")).intValue();
         YearMonth start = YearMonth.parse((String) p.get("startMonth"));
         BigDecimal total = Money.dec(p.get("totalAmount"));
@@ -193,9 +201,12 @@ public class ExpensePrepaymentService {
                 continue;
             }
             String value = JsNumbers.dec(part);
-            String label = "Prepaid release " + period;
-            Map<String, Object> entry = posting.post(PostingRequest.of("GEN",
-                    period.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC), label, RELEASE_SOURCE,
+            // EXP-R3: a month whose period is closed posts on the next open date (today) instead of blocking every
+            // later month; the label says so
+            java.time.Instant wanted = period.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+            java.time.Instant on = posting.openDateOrToday(wanted);
+            String label = "Prepaid release " + period + (on.equals(wanted) ? "" : " (period closed)");
+            Map<String, Object> entry = posting.post(PostingRequest.of("GEN", on, label, RELEASE_SOURCE,
                     (String) p.get("expenseId"), RELEASE_SOURCE + ":" + id + ":" + period, List.of(
                             new Line((String) p.get("expenseAccountId"), value, null, null, label,
                                     (String) p.get("branchId"), (String) p.get("costCenterId"), null),
@@ -208,9 +219,9 @@ public class ExpensePrepaymentService {
             count++;
         }
         if (count > 0) {
-            jdbc.sql("UPDATE \"ExpensePrepayment\" SET \"releasedAmount\" = ?, status = CASE WHEN ? >= \"totalAmount\" THEN"
-                    + " 'completed' ELSE status END, \"updatedAt\" = " + NOW + " WHERE id = ?").params(released, released, id)
-                    .update();
+            jdbc.sql("UPDATE \"ExpensePrepayment\" SET \"releasedAmount\" = \"releasedAmount\" + ?, status = CASE WHEN"
+                    + " \"releasedAmount\" + ? >= \"totalAmount\" THEN 'completed' ELSE status END, \"updatedAt\" = " + NOW
+                    + " WHERE id = ?").params(sum, sum, id).update();
             audit.recordInTx(AuditInput.of("ExpensePrepayment", id, "post", null, Obj.of("released", JsNumbers.js(sum),
                     "months", count)));
         }

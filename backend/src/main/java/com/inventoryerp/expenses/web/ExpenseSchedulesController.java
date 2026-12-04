@@ -114,7 +114,7 @@ public class ExpenseSchedulesController {
     }
 
     @PostMapping("/expense-recurrences/{id}/run")
-    @Idempotent
+    @Idempotent(required = true)
     @RequirePermissions(Permissions.EXPENSE__CREATE)
     public Map<String, Object> run(@PathVariable String id) {
         return schedules.runRecurrence(id);
@@ -157,10 +157,9 @@ public class ExpenseSchedulesController {
 
     /** Run everything due (reminders, recurring, accrual reversals, prepaid releases) — the daily job, by hand. */
     @PostMapping("/expense-schedules/run")
+    @Idempotent(required = true)
     @RequirePermissions(Permissions.EXPENSE__APPROVE)
     public Map<String, Object> runDue(@Valid @RequestBody(required = false) RunRequest dto) {
-        LocalDate asOf = dto == null || dto.asOf() == null ? LocalDate.now(BusinessZone.get())
-                : LocalDate.parse(dto.asOf());
-        return schedules.runDue(asOf);
+        return schedules.runDueByHand(dto == null ? null : dto.asOf());
     }
 }

@@ -1,5 +1,6 @@
 package com.inventoryerp.expenses.application;
 
+import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.accounting.application.ControlAccountGuards;
 import com.inventoryerp.accounting.application.PostingRequest;
@@ -21,6 +22,7 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -168,6 +170,7 @@ public class ExpenseScheduleService {
     @Transactional
     public Map<String, Object> updateRecurrence(String id, RecurrenceInput in) {
         Map<String, Object> before = requireRecurrence(id);
+        assertTemplateOwner(before);
         List<Object> params = new ArrayList<>();
         StringBuilder set = new StringBuilder("\"updatedAt\" = " + NOW);
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -209,7 +212,7 @@ public class ExpenseScheduleService {
 
     @Transactional
     public Map<String, Object> setRecurrenceStatus(String id, String status) {
-        requireRecurrence(id);
+        assertTemplateOwner(requireRecurrence(id));
         jdbc.sql("UPDATE \"ExpenseRecurrence\" SET status = ?, \"updatedAt\" = " + NOW + " WHERE id = ?").params(status, id)
                 .update();
         audit.recordInTx(AuditInput.of("ExpenseRecurrence", id, "update", null, Obj.of("status", status)));
@@ -219,12 +222,33 @@ public class ExpenseScheduleService {
     /** Raise the template's next expense now (whatever its date), then advance the schedule. */
     @Transactional
     public Map<String, Object> runRecurrence(String id) {
-        Map<String, Object> r = requireRecurrence(id);
+        Map<String, Object> r = lockRecurrence(id);
+        if (r == null) {
+            throw ApiException.notFound("Recurring expense not found");
+        }
+        assertTemplateOwner(r);
         if (!"active".equals(r.get("status"))) {
             throw ApiException.badRequest("Recurring expense is " + r.get("status"));
         }
         generate(r);
         return recurrence(id);
+    }
+
+    /**
+     * EXP-R3: a template raises expenses in its owner's name, so only the owner or an expense approver changes, pauses
+     * or runs it.
+     */
+    private static void assertTemplateOwner(Map<String, Object> r) {
+        String actor = TenantContext.userId();
+        if (actor != null && !actor.equals(r.get("createdById")) && !TenantContext.has("expense:approve")) {
+            throw ApiException.forbidden("Only the owner of this recurring expense or an expense approver can change it");
+        }
+    }
+
+    /** EXP-R3: the template row, locked (null when missing). */
+    private Map<String, Object> lockRecurrence(String id) {
+        return SqlRows.one(jdbc.sql("SELECT * FROM \"ExpenseRecurrence\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                .params(id, org()));
     }
 
     /** One run of a template: a CREDIT expense dated {@code nextRunDate}; the schedule moves on (or ends). */
@@ -341,20 +365,26 @@ public class ExpenseScheduleService {
     /** Reverse an accrual now (or on its reversal date when the job runs). */
     @Transactional
     public Map<String, Object> reverseAccrual(String id) {
-        Map<String, Object> a = requireAccrual(id);
+        requireAccrual(id);
+        Map<String, Object> a = SqlRows.one(jdbc.sql("SELECT * FROM \"ExpenseAccrual\" WHERE id = ? AND \"organizationId\""
+                + " = ? FOR UPDATE").params(id, org()));
         if (!"posted".equals(a.get("status"))) {
             throw ApiException.badRequest("Accrual is already reversed");
         }
         LocalDate due = LocalDate.parse(String.valueOf(a.get("reversalDate")));
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = LocalDate.now(AccountingDay.zone(jdbc));
         LocalDate date = due.isAfter(today) ? today : due;
         reverse(a, date);
         return amounts(requireAccrual(id));
     }
 
     private void reverse(Map<String, Object> a, LocalDate date) {
-        Map<String, Object> rev = posting.reverse((String) a.get("journalEntryId"),
-                date.atStartOfDay().toInstant(ZoneOffset.UTC), "Reversal of accrual " + a.get("accrualNumber"));
+        // EXP-R3: a reversal date in a closed period posts on the next open date (today) instead of failing every day
+        Instant wanted = date.atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant on = posting.openDateOrToday(wanted);
+        Map<String, Object> rev = posting.reverse((String) a.get("journalEntryId"), on,
+                "Reversal of accrual " + a.get("accrualNumber") + (on.equals(wanted) ? "" : " (period closed on " + date
+                        + ")"));
         jdbc.sql("UPDATE \"ExpenseAccrual\" SET status = 'reversed', \"reversalEntryId\" = ?, \"updatedAt\" = " + NOW
                 + " WHERE id = ?").params(rev == null ? null : rev.get("id"), a.get("id")).update();
         audit.recordInTx(AuditInput.of("ExpenseAccrual", (String) a.get("id"), "cancel", null, Obj.of("reversedOn",
@@ -381,13 +411,20 @@ public class ExpenseScheduleService {
             String owner = (String) r.get("createdById");
             try {
                 for (int i = 0; i < 12; i++) {
-                    Map<String, Object> cur = SqlRows.one(jdbc.sql("SELECT * FROM \"ExpenseRecurrence\" WHERE id = ?")
-                            .param(id));
-                    if (!"active".equals(cur.get("status"))
-                            || LocalDate.parse(String.valueOf(cur.get("nextRunDate"))).isAfter(asOf)) {
+                    // EXP-R3: the template is locked and re-read in the run's own transaction, so the job and a manual
+                    // run (or two job instances) never raise the same occurrence twice
+                    Boolean ran = TenantContext.run(TenantStore.user(orgId, owner), () -> newTx.execute(s -> {
+                        Map<String, Object> cur = lockRecurrence(id);
+                        if (cur == null || !"active".equals(cur.get("status"))
+                                || LocalDate.parse(String.valueOf(cur.get("nextRunDate"))).isAfter(asOf)) {
+                            return false;
+                        }
+                        generate(cur);
+                        return true;
+                    }));
+                    if (!Boolean.TRUE.equals(ran)) {
                         break;
                     }
-                    TenantContext.run(TenantStore.user(orgId, owner), () -> newTx.executeWithoutResult(s -> generate(cur)));
                     generated++;
                 }
                 Map<String, Object> cur = SqlRows.one(jdbc.sql("SELECT * FROM \"ExpenseRecurrence\" WHERE id = ?").param(id));
@@ -408,17 +445,28 @@ public class ExpenseScheduleService {
                 }
             } catch (RuntimeException err) {
                 log.warn("recurring expense {} failed: {}", id, err.toString());
-                errors.add(id + ": " + err.getMessage());
+                errors.add(id + ": " + safeMessage(err));
             }
         }
         for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT * FROM \"ExpenseAccrual\" WHERE \"organizationId\" = ?"
                 + " AND status = 'posted' AND \"reversalDate\" <= ?::date").params(orgId, asOf.toString()))) {
             try {
-                newTx.executeWithoutResult(s -> reverse(a, LocalDate.parse(String.valueOf(a.get("reversalDate")))));
-                reversed++;
+                Boolean done = newTx.execute(s -> {
+                    // EXP-R3: locked and re-checked, so an overlapping run does not reverse it twice
+                    Map<String, Object> cur = SqlRows.one(jdbc.sql("SELECT * FROM \"ExpenseAccrual\" WHERE id = ? FOR"
+                            + " UPDATE").param(a.get("id")));
+                    if (cur == null || !"posted".equals(cur.get("status"))) {
+                        return false;
+                    }
+                    reverse(cur, LocalDate.parse(String.valueOf(cur.get("reversalDate"))));
+                    return true;
+                });
+                if (Boolean.TRUE.equals(done)) {
+                    reversed++;
+                }
             } catch (RuntimeException err) {
                 log.warn("accrual reversal {} failed: {}", a.get("id"), err.toString());
-                errors.add(a.get("id") + ": " + err.getMessage());
+                errors.add(a.get("id") + ": " + safeMessage(err));
             }
         }
         Map<String, Object> released = prepayments.runDue(asOf);
@@ -428,6 +476,24 @@ public class ExpenseScheduleService {
         return Obj.of("asOf", asOf.toString(), "remindersSent", reminders, "expensesGenerated", generated,
                 "accrualsReversed", reversed, "prepaidReleased", released.get("released"), "prepaidAmount",
                 released.get("amount"), "errors", errors);
+    }
+
+    /**
+     * EXP-R3: the daily run by hand. {@code asOf} (default the organization's today) may not be in the future: that
+     * would raise recurring expenses, release prepaid months and reverse accruals ahead of time.
+     */
+    public Map<String, Object> runDueByHand(String asOf) {
+        LocalDate today = LocalDate.now(AccountingDay.zone(jdbc));
+        LocalDate day = asOf == null || asOf.isBlank() ? today : LocalDate.parse(asOf.substring(0, 10));
+        if (day.isAfter(today)) {
+            throw ApiException.badRequest("asOf cannot be after today (" + today + ")");
+        }
+        return runDue(day);
+    }
+
+    /** EXP-R3: a business error's message as is; anything unexpected is not echoed (it is in the server log). */
+    static String safeMessage(RuntimeException err) {
+        return err instanceof ApiException ? err.getMessage() : "unexpected error (see the server log)";
     }
 
     private static String blank(String s) {
