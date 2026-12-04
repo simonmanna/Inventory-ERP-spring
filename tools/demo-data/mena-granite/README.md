@@ -28,7 +28,8 @@ tokens are cached for 10 minutes in `.tokens.<ORG>.json`.
 | `staff` | 10 users (Administrator, Sales Manager, 2 Salespeople, Accountant, Finance Manager, AR Clerk, Storekeeper, Dispatcher, Production Supervisor; the last two are custom roles), 6 HR departments, 16 employees (users linked) |
 | `catalogue` | 19 products, 64 variants, photos (see below), product photos on quotations |
 | `opening` | opening stock import (admin prepares, Finance Manager approves: separation of duties), cash/bank + AR/AP opening balances |
-| `documents` | 3 draft quotations and 1 draft sales order (as the Sales Manager) |
+| `documents` | 3 draft quotations and 1 draft sales order (as the Sales Manager), VAT on every line |
+| `sales` | 15 posted invoices (29 days ago to today) and 11 customer payments (bank, MTN MoMo; two part-paid, four open). Stock goods are sold only on the seeding day, because the opening stock is dated that day; earlier sales are services and ready-mix |
 
 ## Products
 
@@ -54,5 +55,5 @@ blocks, pavement, ready-mix, sand and transport are drawn by `make_images.py`.
 ## Live server
 
 Seeded on 2026-12-03 (backup before: `/opt/inventory-erp/backups/pre-mena-demo-20261203-175531.dump`). Opening stock
-UGX 231,665,000; cash and bank UGX 112,500,000; receivables 25,650,000; payables 16,900,000. Sign-ins are in
+UGX 231,665,000; cash and bank UGX 112,500,000; receivables 25,650,000; payables 16,900,000. Sales step run the same day: revenue UGX 54.4M ex VAT, VAT 9.8M, cost of sales 10.55M. Sign-ins are in
 `/etc/inventory-erp/test-accounts.txt`; the state file sits next to this README on the server.
