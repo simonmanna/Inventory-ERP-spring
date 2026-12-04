@@ -33,6 +33,10 @@ import { OrdersListPanel } from './OrdersListPanel';
 import { HandoverDialog } from './HandoverDialog';
 import { CustomerProfileDialog } from './CustomerProfileDialog';
 import { ProductVariantDialog } from './ProductVariantDialog';
+import { CameraScanPanel } from './CameraScanPanel';
+import { ScannerMenu, type LastScan } from './ScannerMenu';
+import { useSerialScanner } from './use-serial-scanner';
+import { loadScannerSettings, saveScannerSettings, type ScanSource, type ScannerSettings } from '@/features/pos/hw-scanner';
 import { PendingCashOperations } from './PendingCashOperations';
 import { NoSaleButton, CashInOutButton } from './cash/CashRegistersPage';
 import { SerialCaptureDialog, PriceOverrideDialog } from './RetailLineDialogs';
@@ -52,7 +56,7 @@ import { isRecordedOffline, type RecordedOfflineError } from '@/features/pos/pos
 import { resolveCapabilities } from '@/features/pos/capabilities';
 import {
   WedgeBuffer, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
-  resolveBarcodeToHit, scanTargetBlocked, type ScanHit,
+  resolveBarcodeToHit, scanTargetBlocked, cameraScanAvailability, type ScanHit,
 } from '@/features/pos/retail-scan';
 import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { QtyDropTracker, checkoutLine, lineVoidLine, serialsNeeded, shouldFallbackToCheckout } from '@/features/pos/retail-sale';
@@ -68,6 +72,12 @@ import PosLoginScreen from './PosLoginScreen';
 import { api, resolveAssetUrl, serverUnreachable } from '@/lib/api';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+
+/** A window other than the Scanner menu is open (payment, variant pick, serials…): scans must not land behind it. */
+function blockingDialogOpen(): boolean {
+  return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
+    .some((el) => !el.closest('[data-scanner-menu]'));
+}
 
 /** Tiles rendered at once: a 5,000-product catalog stays fast; the cashier searches or scans for the rest. */
 const GRID_CAP = 120;
@@ -727,19 +737,65 @@ const RetailTerminal: React.FC = () => {
     if (c) void scanQueue.push(c);
   }, [scanQueue]);
 
+  /* ============== Scanner devices ==============
+   * Keyboard-mode (USB / Bluetooth HID), serial-mode (COM port, Web Serial) and the camera all end in `onDeviceScan`.
+   * While the Scanner menu is open a scan is a test: shown in the menu, not added. A serial scan that arrives while
+   * another window (payment, variant pick…) is open is refused, as the keyboard wedge does. */
+  const [scannerSettings, setScannerSettingsState] = useState<ScannerSettings>(() => loadScannerSettings());
+  const setScannerSettings = useCallback((next: ScannerSettings) => {
+    setScannerSettingsState(next);
+    saveScannerSettings(next);
+  }, []);
+  const [scannerMenuOpen, setScannerMenuOpen] = useState(false);
+  const scannerMenuOpenRef = useRef(false);
+  scannerMenuOpenRef.current = scannerMenuOpen;
+  const [lastScan, setLastScan] = useState<LastScan | null>(null);
+  const [scanFlash, setScanFlash] = useState(false);
+  const onDeviceScan = useCallback((code: string, source: ScanSource) => {
+    const c = code.trim();
+    if (!c) return;
+    const test = scannerMenuOpenRef.current;
+    setLastScan({ code: c, source, test, at: Date.now() });
+    setScanFlash(true);
+    setTimeout(() => setScanFlash(false), 400);
+    if (test) return;
+    if (source === 'serial' && blockingDialogOpen()) {
+      errorBeep();
+      toast.warning(tx('Scan ignored: close the open window first, then scan again.'));
+      return;
+    }
+    enqueueScan(c);
+  }, [enqueueScan]);
+  const onSerialCode = useCallback((code: string) => onDeviceScan(code, 'serial'), [onDeviceScan]);
+  const onCameraCode = useCallback((code: string) => onDeviceScan(code, 'camera'), [onDeviceScan]);
+  const serialScanner = useSerialScanner(onSerialCode, scannerSettings.baudRate);
+
+  /** Camera scanning (phones, tablets, laptops): the same queue as the keyboard wedge. */
+  const cameraScan = useMemo(() => cameraScanAvailability(), []);
+  const [showCamera, setShowCamera] = useState(false);
+  const toggleCamera = useCallback(() => {
+    if (cameraScan === 'insecure') {
+      toast.error(tx('Camera scanning needs a secure (HTTPS) connection to the POS.'));
+      return;
+    }
+    setShowCamera((v) => !v);
+  }, [cameraScan]);
+  const closeCamera = useCallback(() => setShowCamera(false), []);
+  useEffect(() => { if (locked) setShowCamera(false); }, [locked]);
+
   /** Enter (or a scanner's Tab suffix) in the search box: the box text is a scan; only that text is cleared. */
-  const boxWedge = useRef(new WedgeBuffer());
+  const boxWedge = useMemo(() => new WedgeBuffer(scannerSettings.keyGapMs), [scannerSettings.keyGapMs]);
   const onSearchKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     const now = performance.now();
-    const viaWedge = boxWedge.current.key(e.key, now);
+    const viaWedge = boxWedge.key(e.key, now);
     if (e.key !== 'Enter' && !(e.key === 'Tab' && viaWedge)) return;
     const value = e.currentTarget.value;
     if (!value.trim()) return;
     e.preventDefault();
     setSearch((prev) => (prev.startsWith(value) ? prev.slice(value.length) : prev));
     setNameQuery('');
-    enqueueScan(value);
-  }, [enqueueScan]);
+    onDeviceScan(value, viaWedge ? 'keyboard' : 'search');
+  }, [onDeviceScan, boxWedge]);
 
   /** Put the cursor back in the search box (scanner + typing target) unless a dialog or another field has it. */
   const focusSearch = useCallback(() => {
@@ -755,20 +811,28 @@ const RetailTerminal: React.FC = () => {
   // Global keyboard-wedge capture + the "/" hotkey. Ignored while a dialog or another field has focus.
   useEffect(() => {
     if (locked) return;
-    const wedge = new WedgeBuffer();
+    const wedge = new WedgeBuffer(scannerSettings.keyGapMs);
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) { wedge.reset(); return; }
       const target = e.target as Element | null;
       const box = searchRef.current;
+      // Scanner menu open: a fast burst anywhere but a field of the menu is a test scan.
+      if (scannerMenuOpenRef.current && !blockingDialogOpen()) {
+        const tag = target?.tagName;
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { wedge.reset(); return; }
+        const code = wedge.key(e.key, performance.now());
+        if (code) { e.preventDefault(); onDeviceScan(code, 'keyboard'); }
+        return;
+      }
       if (document.querySelector('[role="dialog"], [role="alertdialog"]') || scanTargetBlocked(target, box)) { wedge.reset(); return; }
       if (target === box) return; // the box handles its own Enter
       if (e.key === '/' && !wedge.collecting) { e.preventDefault(); box?.focus(); return; }
       const code = wedge.key(e.key, performance.now());
-      if (code) { e.preventDefault(); enqueueScan(code); }
+      if (code) { e.preventDefault(); onDeviceScan(code, 'keyboard'); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [locked, enqueueScan]);
+  }, [locked, onDeviceScan, scannerSettings.keyGapMs]);
 
   // After a tile / numpad / button click, the scanner target is the search box again.
   useEffect(() => {
@@ -1104,6 +1168,7 @@ const RetailTerminal: React.FC = () => {
   return (
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
       <PendingSaleRecovery />
+      {showCamera && <CameraScanPanel onCode={onCameraCode} onClose={closeCamera} />}
       <PendingCashOperations />
       {showPosLogin && !posUser ? (
         <PosLoginScreen
@@ -1124,6 +1189,19 @@ const RetailTerminal: React.FC = () => {
         searchRef={searchRef}
         onSearchKeyDown={onSearchKeyDown}
         searchPlaceholder={tx('Scan a barcode, or type a name…')}
+        onCameraScan={cameraScan === 'unsupported' || locked ? undefined : toggleCamera}
+        cameraScanActive={showCamera}
+        scannerSlot={(
+          <ScannerMenu
+            open={scannerMenuOpen}
+            onOpenChange={setScannerMenuOpen}
+            settings={scannerSettings}
+            onSettings={setScannerSettings}
+            serial={serialScanner}
+            lastScan={lastScan}
+            flash={scanFlash}
+          />
+        )}
         onOpenShift={() => setShowOpenShift(true)}
         onCloseShift={() => setShowCloseShift(true)}
         staffName={user?.firstName}

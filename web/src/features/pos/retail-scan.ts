@@ -226,3 +226,65 @@ export function errorBeep(): void {
     osc.onended = () => { try { ctx.close(); } catch { /* noop */ } };
   } catch { /* no audio */ }
 }
+
+/* ============== Camera scanning ==============
+ * A phone, tablet or laptop camera reads the code through the browser's BarcodeDetector and hands it to the same
+ * scan queue as the keyboard wedge. The camera sees the same code many times a second, so a code is taken once and
+ * then ignored until it has been out of view for `holdMs` (scan the next item, or take the same item away and show
+ * it again, to add it again). */
+
+/** Retail symbologies the till asks the detector for (only those the browser supports are used). */
+export const RETAIL_BARCODE_FORMATS = [
+  'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'codabar', 'qr_code', 'data_matrix',
+];
+
+/** Turns a stream of camera detections into scans: one scan per code each time it comes into view. */
+export class CameraScanGate {
+  private lastCode = '';
+  private lastSeen = 0;
+
+  constructor(private readonly holdMs = 1500) {}
+
+  /** Feed one detection (or null for an empty frame). Returns the code when it should become a scan, else null. */
+  see(code: string | null, at: number): string | null {
+    const c = code?.trim() ?? '';
+    if (!c) return null;
+    const repeat = c === this.lastCode && at - this.lastSeen < this.holdMs;
+    this.lastCode = c;
+    this.lastSeen = at;
+    return repeat ? null : c;
+  }
+
+  reset(): void {
+    this.lastCode = '';
+    this.lastSeen = 0;
+  }
+}
+
+/** Can this page scan with a camera? `insecure`: the browser only opens the camera on HTTPS (or localhost). */
+export function cameraScanAvailability(w: Record<string, any> | undefined = globalThis as any):
+    'ok' | 'insecure' | 'unsupported' {
+  if (!w) return 'unsupported';
+  if (w.isSecureContext === false) return 'insecure';
+  if (!('BarcodeDetector' in w) || !w.navigator?.mediaDevices?.getUserMedia) return 'unsupported';
+  return 'ok';
+}
+
+/** A short confirmation tone for a camera scan. Silent when the browser has no audio. */
+export function okBeep(): void {
+  try {
+    const Ctx = (globalThis as any).AudioContext ?? (globalThis as any).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 1800;
+    gain.gain.value = 0.06;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.08);
+    osc.onended = () => { try { ctx.close(); } catch { /* noop */ } };
+  } catch { /* no audio */ }
+}

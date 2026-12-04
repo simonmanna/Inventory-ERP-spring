@@ -13,7 +13,7 @@ import {
   PanelLeftClose,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown } from 'lucide-react';
+import { Camera, ChevronDown } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth.store';
 import { useSidebarStore } from '@/lib/sidebar.store';
 import { api } from '@/lib/api';
@@ -46,6 +46,11 @@ interface Props {
   searchRef?: React.Ref<HTMLInputElement>;
   onSearchKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   searchPlaceholder?: string;
+  /** Retail: open / close the camera barcode scanner (hidden when the browser cannot scan with a camera). */
+  onCameraScan?: () => void;
+  cameraScanActive?: boolean;
+  /** Retail: the Scanner device menu, shown next to the search box. */
+  scannerSlot?: React.ReactNode;
   onOpenShift: () => void;
   onCloseShift: () => void;
   onOpenTableSelector?: () => void;
@@ -81,6 +86,9 @@ export const Topbar: React.FC<Props> = ({
   searchRef,
   onSearchKeyDown,
   searchPlaceholder,
+  onCameraScan,
+  cameraScanActive = false,
+  scannerSlot,
   onOpenShift,
   onCloseShift,
   onOpenTableSelector,
@@ -196,6 +204,19 @@ export const Topbar: React.FC<Props> = ({
         />
         <span className="pos-search-kbd">/</span>
       </div>
+      {scannerSlot}
+      {onCameraScan && (
+        <button
+          type="button"
+          className={'pos-camera-btn' + (cameraScanActive ? ' is-active' : '')}
+          onClick={onCameraScan}
+          aria-pressed={cameraScanActive}
+          aria-label={tx('Scan with the camera')}
+          title={tx('Scan with the camera')}
+        >
+          <Camera className="h-4 w-4" />
+        </button>
+      )}
 
       <div className="flex-1" />
 
