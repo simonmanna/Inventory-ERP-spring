@@ -132,6 +132,17 @@ const RetailTerminal: React.FC = () => {
     () => productCategories.map((c: any) => ({ id: c.id, name: c.name })),
     [productCategories],
   );
+  // Category pills: item count and one product photo per category (from the full offline catalog).
+  const categoryStats = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const thumbs: Record<string, string> = {};
+    for (const p of allProducts as any[]) {
+      if (!p.categoryId) continue;
+      counts[p.categoryId] = (counts[p.categoryId] ?? 0) + 1;
+      if (!thumbs[p.categoryId] && p.image) thumbs[p.categoryId] = resolveAssetUrl(p.image) as string;
+    }
+    return { counts, thumbs };
+  }, [allProducts]);
 
   const catalogItems = useMemo(() => {
     return products
@@ -326,11 +337,14 @@ const RetailTerminal: React.FC = () => {
   // server order yet, open one so it lives in the Orders panel and is resumable.
   // Best-effort — if it fails (offline) we keep selling from the local cart and
   // settle via checkout, so a sale is never blocked.
+  /** Cart signature the server refused to open an order for: not resent until the cart changes (no retry loop). */
+  const refusedCreate = useRef<string | null>(null);
   useEffect(() => {
     // Offline: no order is opened — the cart sells through the offline-capable checkout instead.
     if (locked || lines.length === 0 || orderId || pendingOrderCreate.current || serverUnreachable()) return;
-    pendingOrderCreate.current = true;
     const creatingSignature = orderSig(useCartStore.getState().lines);
+    if (refusedCreate.current === creatingSignature) return;
+    pendingOrderCreate.current = true;
     createOrderMut.mutateAsync({
       orderType: 'takeaway',
       partnerId: customer?.id,
@@ -347,9 +361,14 @@ const RetailTerminal: React.FC = () => {
         orderSaveSig.current = Array.isArray(serverItems) && serverItems.length !== st.lines.length
           ? orderSig(serverItems.map(serverLineToCart)) : creatingSignature;
       }
-    }).catch(() => { /* offline / failed — local cart still sells via checkout */ })
-      .finally(() => { pendingOrderCreate.current = false; });
-  }, [lines.length, orderId, locked, customer?.id, session?.id, createOrderMut]);
+    }).catch((e: any) => {
+      // No answer = offline: the local cart still sells via checkout. A server refusal (e.g. a product that can't be
+      // sold here) is said once and not retried until the cart changes.
+      if (!e?.response) return;
+      refusedCreate.current = creatingSignature;
+      toast.error(tx('The order could not be saved: {{m}}', { m: e.response.data?.message || e.message || '' }));
+    }).finally(() => { pendingOrderCreate.current = false; });
+  }, [lines, orderId, locked, customer?.id, session?.id, createOrderMut]);
 
   // Order-keyed autosave (debounced) — mirrors the dine-in tab autosave but for a
   // tableless order. Empty cart cancels the order; a 409 self-heals via resume.
@@ -1154,14 +1173,18 @@ const RetailTerminal: React.FC = () => {
           </div>
         ) : (
           <>
-            <div className="pos-menus-pro">
+            <div className="pos-menus-pro pos-menus-retail">
               <CategoryStrip
+                variant="retail"
                 categories={categories as any}
                 activeId={activeCategory}
                 onSelect={setActiveCategory}
+                counts={categoryStats.counts}
+                thumbs={categoryStats.thumbs}
+                totalCount={allProducts.length}
               />
               <div className="relative flex-1 flex flex-col min-h-0">
-                <MenuGrid products={gridItems as any} locked={locked} onPick={onPickProduct} />
+                <MenuGrid variant="retail" products={gridItems as any} locked={locked} onPick={onPickProduct} />
                 {allGridItems.length > gridItems.length ? (
                   <p className="px-3 py-2 text-center text-xs text-slate-500" data-testid="grid-cap-hint">
                     {tx('Showing {{n}} of {{total}} products — type a name or scan to find the rest.', { n: gridItems.length, total: allGridItems.length })}

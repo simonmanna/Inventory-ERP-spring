@@ -5,7 +5,9 @@ const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR'
 // explicitly in pos-pro.css (2 → 3 → 4 → 5 as the pane widens) so you
 // reliably get 4–5 cards per row instead of leaving it to auto-fill.
 import React from 'react';
+import { Plus } from 'lucide-react';
 import { getFoodEmoji } from './food-images';
+import { monogram, softTint } from './retail-tiles';
 import type { Product } from './types';
 import { tx } from '@/lib/i18n/tx';
 
@@ -13,6 +15,8 @@ interface Props {
   products: Product[];
   locked: boolean;
   onPick: (p: Product) => void;
+  /** Retail look: white card, contained photo (or monogram), centred name, price + "Add" pill. */
+  variant?: 'retail';
 }
 
 const fmt = (n: number | string | null) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
@@ -34,7 +38,7 @@ function tileFor(seed: string): string {
   return TILE_GRADIENTS[Math.abs(h) % TILE_GRADIENTS.length];
 }
 
-export const MenuGrid: React.FC<Props> = ({ products, locked, onPick }) => {
+export const MenuGrid: React.FC<Props> = ({ products, locked, onPick, variant }) => {
   if (products.length === 0) {
     return (
       <div className="pos-menu-empty-pro">
@@ -44,6 +48,7 @@ export const MenuGrid: React.FC<Props> = ({ products, locked, onPick }) => {
       </div>
     );
   }
+  if (variant === 'retail') return <RetailGrid products={products} locked={locked} onPick={onPick} />;
   return (
     <div className="pos-menus-grid-pro">
       {products.map((p) => {
@@ -112,3 +117,48 @@ export const MenuGrid: React.FC<Props> = ({ products, locked, onPick }) => {
     </div>
   );
 };
+
+/** Hide a failed photo and show the monogram that follows it. */
+const showFallback = (e: React.SyntheticEvent<HTMLImageElement>) => {
+  const img = e.currentTarget;
+  img.style.display = 'none';
+  const fallback = img.nextElementSibling as HTMLElement | null;
+  if (fallback) fallback.style.display = '';
+};
+
+const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick }) => (
+  <div className="pos-menus-grid-pro pos-rgrid">
+    {products.map((p) => {
+      const isCombo = Boolean(p.isCombo);
+      const price = Number(p.salesPrice || 0);
+      const tint = softTint(String(p.id ?? p.name));
+      return (
+        <button
+          key={p.id}
+          type="button"
+          className={'pos-rcard' + (locked ? ' locked' : '')}
+          onClick={() => !locked && onPick(p)}
+          title={locked ? tx('Open your shift first') : `${p.name} — ${fmt(price)}`}
+        >
+          {isCombo ? <span className="pos-rcard-badge">{tx('Combo')}</span> : null}
+          <span className="pos-rcard-media" style={p.image ? undefined : { background: tint.bg }}>
+            {p.image ? <img src={p.image} alt="" loading="lazy" onError={showFallback} /> : null}
+            <span className="pos-rcard-mono" style={{ color: tint.fg, display: p.image ? 'none' : undefined }}>
+              {monogram(p.name)}
+            </span>
+          </span>
+          <span className="pos-rcard-name">{p.name}</span>
+          {isCombo && p.comboSummary ? <span className="pos-rcard-sub" title={p.comboSummary}>{p.comboSummary}</span> : null}
+          <span className="pos-rcard-foot">
+            <span className="pos-rcard-price">
+              <span className="pos-rcard-cur">{orgCur()}</span> {price.toLocaleString()}
+            </span>
+            <span className="pos-rcard-add" aria-hidden="true">
+              <span className="pos-rcard-add-label">{tx('Add')}</span> <Plus className="h-3.5 w-3.5" strokeWidth={3} />
+            </span>
+          </span>
+        </button>
+      );
+    })}
+  </div>
+);
