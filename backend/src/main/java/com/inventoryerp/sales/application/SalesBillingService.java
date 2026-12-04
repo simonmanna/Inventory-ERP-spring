@@ -348,8 +348,10 @@ public class SalesBillingService {
         // SF-30: an order without a payment term gave an invoice without a due date, which ageing and dunning never
         // picked up; such an invoice is due on issue.
         String due = blank(str(o.get("paymentTermId"))) ? issue : null;
+        // The invoice carries the order's cash / credit mode, so the Cash Sales and Credit Sales reports (which read
+        // Document.paymentMode) classify order invoices by how the order was sold; it was left empty (= credit).
         Map<String, Object> inv = invoices.createCopied(new InvoiceInput(str(o.get("partnerId")), issue, due,
-                str(o.get("paymentTermId")), null, null, null, str(o.get("ownerId")), null, address,
+                str(o.get("paymentTermId")), str(o.get("paymentMode")), null, null, str(o.get("ownerId")), null, address,
                 str(o.get("incoterm")), null, str(o.get("number")), currencyId, rate, str(o.get("customerRef")), notes,
                 lines), source);
         // SF-30: the invoice belongs to the order's branch (it took the invoicing user's branch, or none).
