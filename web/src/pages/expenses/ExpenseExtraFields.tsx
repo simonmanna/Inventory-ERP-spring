@@ -10,6 +10,8 @@ export interface ExtraAllocation {
   percent: string;
   costCenterId: string;
   branchId: string;
+  /** EXP-R4: the saved line's other fields (amount, account, department, project, rule, description), kept on edit. */
+  rest?: Row;
 }
 
 export interface ExpenseExtra {
@@ -50,12 +52,35 @@ export function extraFromExpense(e?: Row | null): ExpenseExtra {
       percent: a.percent != null ? String(a.percent) : '',
       costCenterId: a.costCenterId ?? '',
       branchId: a.branchId ?? '',
+      rest: {
+        amount: a.percent == null && a.amount != null ? Number(a.amount) : undefined,
+        accountId: a.accountId ?? undefined,
+        departmentId: a.departmentId ?? undefined,
+        projectId: a.projectId ?? undefined,
+        costAllocationRuleId: a.costAllocationRuleId ?? undefined,
+        description: a.description ?? undefined,
+      },
     })),
   };
 }
 
-/** Request fields for create / update; empty strings clear on update, are omitted on create. */
-export function extraToBody(x: ExpenseExtra, isEdit: boolean): Row {
+/**
+ * Request fields for create / update; empty strings clear on update, are omitted on create. EXP-R4: on update, pass
+ * the values the form opened with as {@code original}: only fields that changed are sent, so an edit of the title or
+ * notes does not re-post the accrual (and a prepaid expense can still be edited).
+ */
+export function extraToBody(x: ExpenseExtra, isEdit: boolean, original?: ExpenseExtra): Row {
+  const body = fullBody(x, isEdit);
+  if (isEdit && original) {
+    const before = fullBody(original, true);
+    Object.keys(body).forEach((k) => {
+      if (JSON.stringify(body[k]) === JSON.stringify(before[k])) delete body[k];
+    });
+  }
+  return body;
+}
+
+function fullBody(x: ExpenseExtra, isEdit: boolean): Row {
   const s = (v: string) => (v.trim() ? v.trim() : isEdit ? '' : undefined);
   const n = (v: string) => (v.trim() ? Number(v) : undefined);
   const body: Row = {
@@ -74,13 +99,18 @@ export function extraToBody(x: ExpenseExtra, isEdit: boolean): Row {
     prepaidStart: x.prepaidStart || undefined,
     capitalize: x.capitalize || undefined,
   };
-  const lines = x.allocations.filter((a) => a.percent.trim());
+  const lines = x.allocations.filter((a) => a.percent.trim() || a.rest?.amount != null);
   if (lines.length || isEdit) {
-    body.allocations = lines.map((a) => ({
-      percent: Number(a.percent),
-      costCenterId: a.costCenterId || undefined,
-      branchId: a.branchId || undefined,
-    }));
+    body.allocations = lines.map((a) => {
+      const line: Row = {
+        ...(a.rest ?? {}),
+        ...(a.percent.trim() ? { percent: Number(a.percent), amount: undefined } : {}),
+        costCenterId: a.costCenterId || undefined,
+        branchId: a.branchId || undefined,
+      };
+      Object.keys(line).forEach((k) => line[k] === undefined && delete line[k]);
+      return line;
+    });
   }
   Object.keys(body).forEach((k) => body[k] === undefined && delete body[k]);
   return body;
@@ -195,7 +225,8 @@ export function ExpenseExtraFields({ value, onChange }: { value: ExpenseExtra; o
             </div>
             {value.allocations.map((a, i) => (
               <div key={i} className="flex gap-2 mt-1">
-                <Input type="number" min={0} max={100} className="rounded-none w-24" placeholder="%" value={a.percent}
+                <Input type="number" min={0} max={100} className="rounded-none w-24"
+                  placeholder={a.rest?.amount != null ? String(a.rest.amount) : '%'} value={a.percent}
                   onChange={(e) => setLine(i, { percent: e.target.value })} />
                 <select className={select} value={a.costCenterId} onChange={(e) => setLine(i, { costCenterId: e.target.value })}>
                   <option value="">{tx('Cost centre…')}</option>

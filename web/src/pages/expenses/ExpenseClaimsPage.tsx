@@ -94,9 +94,12 @@ function ClaimDialog({ claim, advances, onClose, onSaved }: {
   );
 }
 
-function ClaimDetail({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+function ClaimDetail({ id, advances, onClose, onChanged }: {
+  id: string; advances: Row[]; onClose: () => void; onChanged: () => void;
+}) {
   const { data: c, loading, error, reload } = useLoad(() => claimsApi.get(id), [id]);
   const [pay, setPay] = useState(false);
+  const [editing, setEditing] = useState(false);
   const refresh = () => { reload(); onChanged(); };
   const reason = (label: string) => prompt(label)?.trim();
   if (loading || !c) return <FormDialog title={tx('Claim')} onClose={onClose} onSubmit={async () => {}}>{error ? <ErrorBox error={error} /> : <Spinner />}</FormDialog>;
@@ -119,6 +122,8 @@ function ClaimDetail({ id, onClose, onChanged }: { id: string; onClose: () => vo
       ]} />
       <div className="flex flex-wrap gap-2">
         {['draft', 'returned'].includes(c.status) && <>
+          {/* EXP-R4: a returned claim is corrected here, then submitted again */}
+          <Button size="sm" variant="outline" onClick={() => setEditing(true)}>{tx('Edit')}</Button>
           <Button size="sm" onClick={() => act(() => claimsApi.submit(c.id), refresh)}>{tx('Submit')}</Button>
           <Button size="sm" variant="outline" onClick={() => act(() => claimsApi.cancel(c.id), refresh)}>{tx('Cancel claim')}</Button>
         </>}
@@ -131,6 +136,8 @@ function ClaimDetail({ id, onClose, onChanged }: { id: string; onClose: () => vo
           <Button size="sm" onClick={() => setPay(true)}>{tx('Reimburse')}</Button>
         )}
       </div>
+      {editing && <ClaimDialog claim={c} advances={advances} onClose={() => setEditing(false)}
+        onSaved={() => { setEditing(false); refresh(); }} />}
       {pay && <MoneyDialog title={tx('Reimburse {{n}}', { n: c.claimNumber })} maxAmount={c.amountDue}
         onClose={() => setPay(false)} onSubmit={async (b) => { await claimsApi.pay(c.id, b); refresh(); }} />}
     </FormDialog>
@@ -214,6 +221,11 @@ export default function ExpenseClaimsPage() {
                 <Button size="sm" variant="outline" onClick={() => { const why = prompt(tx('Reason')); if (why) act(() => advancesApi.reject(r.id, why), advances.reload); }}>{tx('Reject')}</Button>
               </>}
               {r.status === 'approved' && <Button size="sm" onClick={() => setMoney({ kind: 'disburse', row: r })}>{tx('Disburse')}</Button>}
+              {['requested', 'approved'].includes(r.status) && (
+                <Button size="sm" variant="outline" onClick={() => {
+                  if (confirm(tx('Cancel advance {{n}}?', { n: r.advanceNumber }))) act(() => advancesApi.cancel(r.id), advances.reload);
+                }}>{tx('Cancel')}</Button>
+              )}
               {r.status === 'disbursed' && <Button size="sm" variant="outline" onClick={() => setMoney({ kind: 'refund', row: r })}>{tx('Refund')}</Button>}
             </div>
           ) },
@@ -221,9 +233,9 @@ export default function ExpenseClaimsPage() {
       </>}
       {dialog === 'claim' && <ClaimDialog advances={advances.data ?? []} onClose={() => setDialog(null)} onSaved={claims.reload} />}
       {dialog === 'advance' && <AdvanceDialog onClose={() => setDialog(null)} onSaved={advances.reload} />}
-      {detail && <ClaimDetail id={detail} onClose={() => setDetail(null)} onChanged={() => { claims.reload(); advances.reload(); }} />}
+      {detail && <ClaimDetail id={detail} advances={advances.data ?? []} onClose={() => setDetail(null)} onChanged={() => { claims.reload(); advances.reload(); }} />}
       {money && <MoneyDialog title={money.kind === 'disburse' ? tx('Disburse {{n}}', { n: money.row.advanceNumber }) : tx('Refund to {{n}}', { n: money.row.advanceNumber })}
-        maxAmount={money.kind === 'refund' ? money.row.outstanding : undefined} currency={money.row.currencyCode || null} onClose={() => setMoney(null)}
+        maxAmount={money.kind === 'refund' ? money.row.outstanding : undefined} fixedAmount={money.kind === 'disburse'} currency={money.row.currencyCode || null} onClose={() => setMoney(null)}
         onSubmit={async (b) => { await (money.kind === 'disburse' ? advancesApi.disburse(money.row.id, b) : advancesApi.refund(money.row.id, b)); advances.reload(); }} />}
     </PageShell>
   );
