@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthStore } from '@/stores/auth.store';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { ShoppingBag, Lock as LockIcon, Undo2, Banknote, Ticket } from 'lucide-react';
+import { ShoppingBag, Lock as LockIcon, Undo2, Banknote, Ticket, Plus, Minus } from 'lucide-react';
 
 import { Topbar } from './Topbar';
 import { OfflineIndicator } from './OfflineIndicator';
@@ -235,6 +235,8 @@ const RetailTerminal: React.FC = () => {
   const [showNoSale, setShowNoSale] = useState(false);
   const [showGiftCard, setShowGiftCard] = useState(false);
   const [showNoReceiptReturn, setShowNoReceiptReturn] = useState(false);
+  const [showCashIn, setShowCashIn] = useState(false);
+  const [showCashOut, setShowCashOut] = useState(false);
   /** Gate the autosave while the first-item auto-create is in flight. */
   const pendingOrderCreate = useRef(false);
   /** Last-saved line signature so identical autosaves are skipped. */
@@ -353,10 +355,44 @@ const RetailTerminal: React.FC = () => {
   // tableless order. Empty cart cancels the order; a 409 self-heals via resume.
   /** The order whose autosave failure was already shown (one toast per order, not one per retry). */
   const autosaveErrorShown = useRef<string | null>(null);
+  /**
+   * `orderId|cart signature` the server last refused. The effect re-runs whenever the mutation object changes
+   * (every attempt), so without this a refused save retried every 700 ms forever; now it waits for a cart change.
+   */
+  const refusedSave = useRef<string | null>(null);
+
+  /**
+   * A 409 on save: if the order was cancelled, billed or closed elsewhere it will refuse every edit, so stop
+   * saving to it. Cancelled → keep the items; they open a new order. Billed/closed → the sale already exists
+   * on the server, so clear the cart (keeping it would charge the same items twice). True when handled.
+   */
+  const recoverClosedOrder = useCallback(async (id: string): Promise<boolean> => {
+    let status = '';
+    try { status = String((await api.get(`/pos/orders/${id}`)).data?.status ?? ''); } catch { return false; }
+    const st = useCartStore.getState();
+    if (st.orderId !== id) return true;
+    if (status === 'cancelled') {
+      st.setOrderId(undefined);
+      st.setTabVersion(undefined);
+      st.setServerLineIds({});
+      orderSaveSig.current = '';
+      toast.warning(tx('That order was cancelled elsewhere. Your items are kept and will start a new order.'));
+      return true;
+    }
+    if (status === 'completed' || status === 'closed') {
+      st.clear();
+      orderSaveSig.current = '';
+      toast.warning(tx('That order was settled on another terminal. This cart was cleared.'));
+      return true;
+    }
+    return false;
+  }, []);
+
   useEffect(() => {
     if (!orderId || serverUnreachable()) return;
     const sig = orderSig(lines);
     if (sig === orderSaveSig.current) return;
+    if (refusedSave.current === `${orderId}|${sig}`) return;
     const t = setTimeout(async () => {
       const st = useCartStore.getState();
       if (st.orderId !== orderId || st.operationPending || saveOrderItems.isPending) return;
@@ -377,9 +413,17 @@ const RetailTerminal: React.FC = () => {
         }
         orderSaveSig.current = sig;
         autosaveErrorShown.current = null;
+        refusedSave.current = null;
       } catch (e: any) {
-        if (e?.response?.status === 409) toast.error(tx('Order changed on another terminal. Your cart is preserved; resolve the difference before charging.'));
-        else if (e?.response && autosaveErrorShown.current !== orderId) {
+        // A server refusal: don't resend this same cart (the next cart change retries).
+        if (e?.response) refusedSave.current = `${orderId}|${sig}`;
+        if (e?.response?.status === 409) {
+          if (await recoverClosedOrder(orderId)) { refusedSave.current = null; return; }
+          if (autosaveErrorShown.current !== orderId) {
+            autosaveErrorShown.current = orderId;
+            toast.error(tx('Order changed on another terminal. Your cart is preserved; resolve the difference before charging.'));
+          }
+        } else if (e?.response && autosaveErrorShown.current !== orderId) {
           // Any other refusal: say it once; the cart stays and the next change retries the save.
           autosaveErrorShown.current = orderId;
           toast.error(tx('The order could not be saved: {{m}}', { m: e?.response?.data?.message || e?.message || '' }));
@@ -388,7 +432,7 @@ const RetailTerminal: React.FC = () => {
       }
     }, 700);
     return () => clearTimeout(t);
-  }, [lines, orderId, saveOrderItems, cancelOrderMut, resumeOrderMut, setOrderId, setTabVersion, transactionDiscountPercent, transactionDiscountType, transactionDiscountAmount, transactionDiscountReason, customer?.id]);
+  }, [lines, orderId, saveOrderItems, cancelOrderMut, resumeOrderMut, recoverClosedOrder, setOrderId, setTabVersion, transactionDiscountPercent, transactionDiscountType, transactionDiscountAmount, transactionDiscountReason, customer?.id]);
 
   /** Flush the current order's latest lines to the server before switching away. */
   const flushCurrentOrder = useCallback(async () => {
@@ -1024,6 +1068,8 @@ const RetailTerminal: React.FC = () => {
   // Till actions shown in the order panel's More dialog (moved off the top bar).
   const offlineNow = serverUnreachable();
   const tillActions: MoreAction[] = session ? [
+    { key: 'cash-in', icon: Plus, label: tx('Cash In'), title: tx('Put cash into the drawer'), onClick: () => setShowCashIn(true) },
+    { key: 'cash-out', icon: Minus, label: tx('Cash Out'), title: tx('Take cash out of the drawer'), onClick: () => setShowCashOut(true) },
     { key: 'no-sale', icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setShowNoSale(true) },
     ...(canCheckout ? [{ key: 'gift-card', icon: Ticket, label: tx('Gift card'), disabled: offlineNow,
       title: offlineNow ? tx('Gift cards need a connection to the server.') : tx('Gift card'),
@@ -1109,12 +1155,6 @@ const RetailTerminal: React.FC = () => {
         ) : (
           <>
             <div className="pos-menus-pro">
-              {session ? (
-                <div className="flex flex-wrap items-center gap-2 px-3 pt-2" data-testid="till-actions">
-                  <CashInOutButton sessionId={session.id} direction="pay_in" onDone={() => refetchSession()} />
-                  <CashInOutButton sessionId={session.id} direction="pay_out" onDone={() => refetchSession()} />
-                </div>
-              ) : null}
               <CategoryStrip
                 categories={categories as any}
                 activeId={activeCategory}
@@ -1167,6 +1207,10 @@ const RetailTerminal: React.FC = () => {
 
       {session ? (
         <>
+          <CashInOutButton sessionId={session.id} direction="pay_in" open={showCashIn} onOpenChange={setShowCashIn}
+            onDone={() => refetchSession()} />
+          <CashInOutButton sessionId={session.id} direction="pay_out" open={showCashOut} onOpenChange={setShowCashOut}
+            onDone={() => refetchSession()} />
           <NoSaleButton sessionId={session.id} open={showNoSale} onOpenChange={setShowNoSale}
             requestApproval={retail?.noSaleRequiresApproval
               ? () => requestOverride('void', tx('Manager approval: open the drawer (no sale)'))
