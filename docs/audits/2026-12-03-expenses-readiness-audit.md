@@ -309,3 +309,32 @@ All P0 and P1 findings have a fix. EXP-R6 (PR #154) closed the rest:
 - **Audit keys** — checked, no defect: entity names, actions and `newValues` keys match the Nest service.
 - **Release gates** above still to run: GL 1357 / 2189 / 2100 reconciliation per org, VAT tie-out on DEMO, a
   browser walk-through of every `/expenses*` screen, then owner sign-off before go-live.
+
+## Release gate results (live DEMO, 2026-12-04, main 345b926b)
+
+Live had no expense activity in any organization, so a scenario was run on DEMO through the API (admin as maker,
+manager as checker): a VAT 18 % supplier bill paid in two parts, an open supplier bill, an employee-paid expense,
+a part-paid bill voided, an advance of 400,000 applied to a 450,000 claim (50,000 reimbursed), and a new petty-cash
+fund topped up, spent from and counted 5,000 short. DEMO bank 1200 was overdrawn (−23.46 M: the funds check refused
+the first payment), so a 30 M owner's-capital entry (Dr 1200 / Cr 3100) was posted first. Backup before the scenario:
+`backups/pre-expr-gates-20261204-063930.dump`.
+
+| Gate | Result |
+|---|---|
+| 1357 advances: GL vs open advances | 0 = 0 ✅ |
+| 2189 reimbursements: GL vs open employee-paid expenses | 75,000 = 75,000 ✅ |
+| 2100 AP (expense entries incl. reversals) vs open supplier expenses | 1,480,000 = 1,480,000; after a UI part-payment 1,280,000 = 1,280,000 ✅ |
+| Expense journal entries balanced | 0 unbalanced ✅ |
+| VAT: `/reports/tax/summary` input 360,000 = GL 1450; net −274,279 = GL net | ✅ |
+| VAT return (URA): box 7 = 360,000, "ties to GL" check passes | ✅ |
+| Browser: 8 `/expenses*` screens load, 0 console errors, 0 failed API calls; figures match the ledger | ✅ |
+| Browser: claim lines show only View + "Claim line"; pay dialog shows the balance, refuses an over-payment on submit, part-payment posts | ✅ |
+| Petty cash: count history, status, statement; claim detail (advance applied / paid / due); advance settled | ✅ |
+
+Follow-ups found (none block go-live):
+
+- VAT return box 8 (untaxed purchases) does not include expenses without tax (it shows 0).
+- Pay dialog: account labels repeat the currency ("UGX UGX 4,406,000"); foreign accounts show the base value; the
+  first account is preselected on first open; Confirm stays enabled above the balance (refused on submit).
+- One 401 on `/communication/discuss/counters` during scripted navigation (token refresh race, not expenses).
+
