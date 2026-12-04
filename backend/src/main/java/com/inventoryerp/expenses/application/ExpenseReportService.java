@@ -1,6 +1,7 @@
 package com.inventoryerp.expenses.application;
 
-import com.inventoryerp.kernel.common.BusinessZone;
+import com.inventoryerp.accounting.application.AccountingDay;
+
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -71,6 +72,11 @@ public class ExpenseReportService {
     }
 
     /** Spend grouped by {@code groupBy}; amounts are gross, with tax, paid and outstanding beside. */
+    /** EXP-R6: report dates follow the organization's timezone (was the server-wide business zone). */
+    private java.time.ZoneId zone() {
+        return AccountingDay.zone(jdbc);
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> summary(String groupBy, String from, String to) {
         String key = GROUPS.get(groupBy == null ? "category" : groupBy);
@@ -134,7 +140,7 @@ public class ExpenseReportService {
     @Transactional(readOnly = true)
     public Map<String, Object> trend(int months, String categoryId) {
         int n = Math.max(1, Math.min(36, months));
-        YearMonth last = YearMonth.now(BusinessZone.get());
+        YearMonth last = YearMonth.now(zone());
         YearMonth first = last.minusMonths(n - 1L);
         StringBuilder where = new StringBuilder(SPENT + " AND e.\"expenseDate\" >= ?");
         List<Object> params = new ArrayList<>(List.of(org(), Timestamp.valueOf(first.atDay(1).atStartOfDay())));
@@ -184,7 +190,7 @@ public class ExpenseReportService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> reimbursements() {
         List<Map<String, Object>> out = new ArrayList<>();
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = LocalDate.now(zone());
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT e.\"claimantId\", trim(coalesce(u.\"firstName\", '') || ' '"
                 + " || coalesce(u.\"lastName\", '')) AS name, count(*) AS n, SUM(e.amount - e.\"amountPaid\") AS open,"
                 + " MIN(e.\"expenseDate\") AS oldest FROM \"Expense\" e LEFT JOIN \"User\" u ON u.id = e.\"claimantId\" WHERE"
@@ -204,7 +210,7 @@ public class ExpenseReportService {
     public Map<String, Object> advances() {
         List<Map<String, Object>> rows = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = LocalDate.now(zone());
         for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.*, trim(coalesce(u.\"firstName\", '') || ' ' ||"
                 + " coalesce(u.\"lastName\", '')) AS name FROM \"ExpenseAdvance\" a LEFT JOIN \"User\" u ON u.id ="
                 + " a.\"employeeId\" WHERE a.\"organizationId\" = ? AND a.status = 'disbursed' ORDER BY a.\"disbursedAt\"")
@@ -225,7 +231,7 @@ public class ExpenseReportService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> pettyCash() {
         List<Map<String, Object>> out = new ArrayList<>();
-        Timestamp yearStart = Timestamp.valueOf(LocalDate.now(BusinessZone.get()).withDayOfYear(1).atStartOfDay());
+        Timestamp yearStart = AccountingDay.startTs(LocalDate.now(zone()).withDayOfYear(1), zone());
         for (Map<String, Object> f : pettyCash.list()) {
             Map<String, Object> m = new LinkedHashMap<>(f);
             BigDecimal diff = jdbc.sql("SELECT COALESCE(SUM(difference), 0) FROM \"PettyCashCount\" WHERE \"fundId\" = ? AND"
@@ -239,7 +245,7 @@ public class ExpenseReportService {
     /** Prepaid balances still to release, open period-end accruals and recurring runs in the next 30 days. */
     @Transactional(readOnly = true)
     public Map<String, Object> schedules() {
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = LocalDate.now(zone());
         BigDecimal prepaid = jdbc.sql("SELECT COALESCE(SUM(\"totalAmount\" - \"releasedAmount\"), 0) FROM \"ExpensePrepayment\""
                 + " WHERE \"organizationId\" = ? AND status = 'active'").param(org()).query(BigDecimal.class).single();
         BigDecimal accrued = jdbc.sql("SELECT COALESCE(SUM(amount), 0) FROM \"ExpenseAccrual\" WHERE \"organizationId\" = ?"

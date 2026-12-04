@@ -295,15 +295,17 @@ Owner decisions are needed before R1 and R2. The recommended default comes first
 | EXP-R4 | web | built — PR #152, typecheck + lint clean; browser walk-through open |
 | EXP-R5 | tests, P2 backend, docs | built — PR #153, `ExpenseReplayIsolationIT` |
 
-All P0 and P1 findings have a fix. Left open, by choice or need:
+All P0 and P1 findings have a fix. EXP-R6 (PR #154) closed the rest:
 
-- **Parity scenario** `contract-tests/scenarios/expenses-lifecycle.json` was not extended to the posting routes:
-  the ADR-S051/S052 and EXP-R deviations change those responses on purpose, so a Nest diff there is explained by
-  design rather than a parity check.
-- **Idempotency replay fidelity (kernel, all money routes):** a replayed response has the same content but nested
-  Prisma-style decimal strings (e.g. `payments[].amount: "40"`) come back as numbers (`40`) and key order changes.
-  Clients that compare types could notice. Not changed here (shared kernel behaviour); recommend a separate fix.
-- P2 not done: petty-cash statement mixing base and foreign units; audit-key casing; reports in the org timezone
-  (the job now uses it).
+- **Parity scenario** `contract-tests/scenarios/expenses-lifecycle.json` now covers create (plus replay), pay, a
+  second pay, audit and void; the ADR-S051 / S052 differences are listed in `contract-tests/allowed-diffs.json`.
+  Not yet run against a Nest instance (none on this host).
+- **Idempotency replay** — checked, no change: the replay writes decimals as JSON numbers on purpose, like Prisma's
+  `Json` column (`IdempotencyService` cacheMapper, Nest parity). Clients see the same values.
+- **Petty-cash statement** of a fund held in a foreign currency is now in that currency (as its balance and counts
+  are), with `baseDebit` / `baseCredit` / `baseBalance` and opening / closing base balances beside, plus
+  `currencyCode`. Test: `FxCashManagementIT#foreignPettyCash`.
+- **Reports** use the organization's timezone (`AccountingDay.zone`) instead of the server-wide zone.
+- **Audit keys** — checked, no defect: entity names, actions and `newValues` keys match the Nest service.
 - **Release gates** above still to run: GL 1357 / 2189 / 2100 reconciliation per org, VAT tie-out on DEMO, a
   browser walk-through of every `/expenses*` screen, then owner sign-off before go-live.

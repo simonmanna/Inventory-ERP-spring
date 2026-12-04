@@ -181,6 +181,13 @@ class FxCashManagementIT extends ApiTestSupport {
         b = bucket(fundAcc);
         assertThat(b[0]).isEqualByComparingTo("195");
         assertThat(b[1]).as("5 × 3,700 written off").isEqualByComparingTo("721500");
+        // EXP-R6: the statement is in the fund's currency, like its balance, with the functional value beside
+        tools.jackson.databind.JsonNode st = ok(200, "GET", "/petty-cash-funds/" + fund + "/statement", null);
+        assertThat(st.get("currencyCode").asString()).isEqualTo(ccy);
+        assertThat(st.get("closingBalance").decimalValue()).isEqualByComparingTo("195");
+        assertThat(st.get("closingBaseBalance").decimalValue()).isEqualByComparingTo("721500");
+        assertThat(ok(200, "GET", "/petty-cash-funds/" + fund, null).get("balance").decimalValue())
+                .isEqualByComparingTo("195");
     }
 
     @Test

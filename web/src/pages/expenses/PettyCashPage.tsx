@@ -110,7 +110,7 @@ function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
         <div className="flex gap-2 items-end">
           <div><label className={fieldLabel}>{tx('From')}</label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
           <div><label className={fieldLabel}>{tx('To')}</label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-          {st.data && <span className="text-sm ml-auto">{tx('Opening')} <b>{fmt(st.data.openingBalance)}</b> → {tx('Closing')} <b>{fmt(st.data.closingBalance)}</b></span>}
+          {st.data && <span className="text-sm ml-auto">{tx('Opening')} <b>{fmt(st.data.openingBalance)}</b> → {tx('Closing')} <b>{fmt(st.data.closingBalance)}</b>{st.data.currencyCode ? ` ${st.data.currencyCode}` : ''}</span>}
         </div>
         <ErrorBox error={st.error} />
         <DataTable rows={st.data?.lines} columns={[
