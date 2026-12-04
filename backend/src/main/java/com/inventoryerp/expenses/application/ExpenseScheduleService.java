@@ -287,9 +287,16 @@ public class ExpenseScheduleService {
             throw ApiException.badRequest("title, a positive amount and accrualDate are required");
         }
         String account = blank(in.accountId());
-        if (account == null && blank(in.categoryId()) != null) {
-            account = jdbc.sql("SELECT \"ledgerAccountId\" FROM \"ExpenseCategory\" WHERE id = ? AND \"organizationId\" = ?")
-                    .params(in.categoryId(), org()).query(String.class).optional().orElse(null);
+        if (blank(in.categoryId()) != null) {
+            // EXP-R2: an unknown category is refused instead of silently falling back to the default account
+            Map<String, Object> cat = SqlRows.one(jdbc.sql("SELECT \"ledgerAccountId\" FROM \"ExpenseCategory\" WHERE id = ?"
+                    + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(in.categoryId(), org()));
+            if (cat == null) {
+                throw ApiException.badRequest("Expense category not found");
+            }
+            if (account == null) {
+                account = (String) cat.get("ledgerAccountId");
+            }
         }
         if (account == null) {
             account = accounts.byMapping("default_expense");
@@ -297,6 +304,13 @@ public class ExpenseScheduleService {
         // Control-account policy (V518, "close now"): the accrual's expense side never debits a designated AR / AP
         // account (the accrued-expenses credit is the liability, not the supplier's payable).
         ControlAccountGuards.assertNotControl(jdbc, org(), "Expense accrual account", account);
+        // EXP-R2 (owner decision D4): a period-end accrual debits an expense account only (not bank, cash or stock)
+        if (!"expense".equals(jdbc.sql("SELECT c.classification::text FROM \"Account\" a JOIN \"AccountCategory\" c ON"
+                + " c.id = a.\"categoryId\" WHERE a.id = ? AND a.\"organizationId\" = ? AND a.\"deletedAt\" IS NULL AND"
+                + " a.\"isPostable\" AND a.\"isActive\"").params(account, org()).query(String.class).optional()
+                .orElse(null))) {
+            throw ApiException.badRequest("An expense accrual must debit an active, postable expense account");
+        }
         LocalDate date = LocalDate.parse(in.accrualDate().substring(0, 10));
         LocalDate reversal = in.reversalDate() == null || in.reversalDate().isBlank()
                 ? date.withDayOfMonth(1).plusMonths(1) : LocalDate.parse(in.reversalDate().substring(0, 10));

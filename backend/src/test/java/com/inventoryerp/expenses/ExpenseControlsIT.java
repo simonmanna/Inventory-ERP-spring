@@ -82,6 +82,13 @@ class ExpenseControlsIT extends ApiTestSupport {
         return r.body();
     }
 
+    /** A recoverable VAT of the demo org (EXP-R2: an expense tax amount names its tax). */
+    String vatTax() {
+        return jdbc.sql("SELECT id FROM \"Tax\" WHERE \"organizationId\" = ? AND type::text = 'vat' AND NOT \"isGroup\""
+                + " AND coalesce(recoverability, 'full') <> 'none' AND NOT \"reverseCharge\" AND \"deletedAt\" IS NULL"
+                + " ORDER BY rate DESC LIMIT 1").param(demoOrg).query(String.class).single();
+    }
+
     String category(Map<String, Object> extra) {
         Map<String, Object> body = new HashMap<>(Map.of("name", "Ctl " + sfx(), "ledgerAccountId", expenseAcc));
         body.putAll(extra);
@@ -126,12 +133,13 @@ class ExpenseControlsIT extends ApiTestSupport {
     @Test
     @DisplayName("tax + percent allocations + branch accrue Dr split net / Dr input tax / Cr AP")
     void taxAndAllocations() {
-        String cc1 = ok(201, "POST", "/cost-centers", Map.of("code", "EXA-" + sfx(), "name", "Plant A")).get("id")
+        String cc1 = ok(201, "POST", "/cost-centers", Map.of("code", "EXA-" + sfx(), "name", "Plant A " + sfx())).get("id")
                 .asString();
-        String cc2 = ok(201, "POST", "/cost-centers", Map.of("code", "EXB-" + sfx(), "name", "Plant B")).get("id")
+        String cc2 = ok(201, "POST", "/cost-centers", Map.of("code", "EXB-" + sfx(), "name", "Plant B " + sfx())).get("id")
                 .asString();
         String cat = category(Map.of());
-        JsonNode exp = okMoney(adminToken, "/expenses", credit(cat, 118, Map.of("taxAmount", 18, "receiptNumber",
+        JsonNode exp = okMoney(adminToken, "/expenses", credit(cat, 118, Map.of("taxAmount", 18, "taxId", vatTax(),
+                "receiptNumber",
                 "INV-77", "dueDate", LocalDate.now().plusDays(30).toString(), "allocations", List.of(
                         Map.of("percent", 60, "costCenterId", cc1), Map.of("percent", 40, "costCenterId", cc2)))));
         assertThat(exp.get("status").asString()).isEqualTo("APPROVED");

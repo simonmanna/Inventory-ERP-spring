@@ -133,6 +133,31 @@ public class TaxReportService {
                     ((Number) r.get("docs")).longValue(), true);
         }
 
+        // EXP-R2 (D1, expenses readiness audit): expense input tax, read from the tax_receivable lines the expense
+        // postings made (accrual / payment and their reversals), so the return agrees with the settlement.
+        StringBuilder exSql = new StringBuilder("SELECT ex.\"taxId\", sum((l.\"baseDebit\" - l.\"baseCredit\")"
+                + " * (ex.amount - ex.\"taxAmount\") / ex.\"taxAmount\") AS taxable, sum(l.\"baseDebit\""
+                + " - l.\"baseCredit\") AS tax, count(DISTINCT ex.id) AS docs FROM \"JournalLine\" l JOIN \"JournalEntry\" e"
+                + " ON e.id = l.\"journalEntryId\" LEFT JOIN \"JournalEntry\" o ON o.id = e.\"reversalOfId\" AND"
+                + " e.\"sourceType\" = 'reversal' JOIN \"Expense\" ex ON ex.id = coalesce(o.\"sourceId\", e.\"sourceId\")"
+                + " AND ex.\"organizationId\" = l.\"organizationId\" AND coalesce(o.\"sourceType\", e.\"sourceType\")"
+                + " LIKE 'expense%' AND ex.\"taxAmount\" > 0 WHERE l.\"organizationId\" = ? AND l.\"accountId\" = ?"
+                + " AND e.status::text IN ('posted', 'reversed')");
+        String receivable = mappedOrNull("tax_receivable");
+        if (receivable != null) {
+            List<Object> exParams = new ArrayList<>(List.of(org(), receivable));
+            range(exSql, exParams, "e.\"postingDate\"", from, to);
+            if (branchId != null && !branchId.isBlank()) {
+                exSql.append(" AND ex.\"branchId\" = ?");
+                exParams.add(branchId);
+            }
+            exSql.append(" GROUP BY 1");
+            for (Map<String, Object> r : SqlRows.list(jdbc.sql(exSql.toString()).params(exParams))) {
+                add(input, (String) r.get("taxId"), SqlRows.dec(r, "taxable"), SqlRows.dec(r, "tax"),
+                        ((Number) r.get("docs")).longValue(), false);
+            }
+        }
+
         Set<String> taxIds = new LinkedHashSet<>(output.keySet());
         taxIds.addAll(input.keySet());
         taxIds.remove("none");
@@ -244,6 +269,14 @@ public class TaxReportService {
                 StatementService.plain(tax), "untaxedAmount", StatementService.plain(untaxed), "byCategory", cats);
         m.put("_tax", tax);
         return m;
+    }
+
+    private String mappedOrNull(String key) {
+        try {
+            return determination.mapped(key);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** Movement on the tax accounts in the period: credit - debit (positive = owed to the authority). */

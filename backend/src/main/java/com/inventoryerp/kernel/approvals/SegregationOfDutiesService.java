@@ -125,7 +125,9 @@ public class SegregationOfDutiesService {
     public static final String NEW_ORG_DEFAULTS = STOCK_ADJUSTMENT + "," + STOCK_WRITE_OFF + "," + INVENTORY_VALUATION
             // Wave C (C5, owner decision 2026-12-03): the finance pairs start switched on too
             + "," + DOCUMENT_REVERSAL + "," + "journal_reversal" + "," + "vat_settlement" + ","
-            + "bank_statement_signoff";
+            + "bank_statement_signoff"
+            // EXP-R2 (owner decision D3, 2026-12-04): whoever raises / approves / claims an expense does not pay it
+            + "," + EXPENSE_PAYMENT;
 
     /** Wave C (C5): whoever created or posted a journal entry does not also reverse it. */
     public static final String JOURNAL_REVERSAL = "journal_reversal";

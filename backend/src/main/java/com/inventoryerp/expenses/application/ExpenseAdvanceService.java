@@ -155,6 +155,16 @@ public class ExpenseAdvanceService {
                 .subtract(Money.dec(a.get("refundedAmount")));
     }
 
+    private static List<String> makers(Map<String, Object> a) {
+        List<String> out = new ArrayList<>();
+        for (String k : List.of("employeeId", "createdById", "approvedById")) {
+            if (a.get(k) != null && !out.contains((String) a.get(k))) {
+                out.add((String) a.get(k));
+            }
+        }
+        return out;
+    }
+
     Map<String, Object> require(String id, boolean lock) {
         Map<String, Object> a = SqlRows.one(jdbc.sql("SELECT * FROM \"ExpenseAdvance\" WHERE id = ? AND \"organizationId\" = ?"
                 + (lock ? " FOR UPDATE" : "")).params(id, org()));
@@ -249,10 +259,11 @@ public class ExpenseAdvanceService {
         Map<String, Object> a = require(id, true);
         expect(a, "approved");
         String actorId = actor();
-        sod.assertSeparated(SegregationOfDutiesService.EXPENSE_PAYMENT, "ExpenseAdvance", id,
-                List.of((String) a.get("employeeId")));
+        // EXP-R2: whoever requested, approved or receives the advance does not also pay it out
+        sod.assertSeparated(SegregationOfDutiesService.EXPENSE_PAYMENT, "ExpenseAdvance", id, makers(a));
         BigDecimal amount = Money.dec(a.get("amount"));
         String cash = cashAccount(in.accountId());
+        TreasuryGuards.lockAccounts(jdbc, org(), List.of(cash));
         if (a.get("currencyCode") != null) {
             return disburseForeign(a, in, amount, cash, actorId);
         }
@@ -282,6 +293,9 @@ public class ExpenseAdvanceService {
     public Map<String, Object> refund(String id, MoneyInput in) {
         Map<String, Object> a = require(id, true);
         expect(a, "disbursed");
+        // EXP-R2: the employee does not record their own refund
+        sod.assertSeparated(SegregationOfDutiesService.EXPENSE_PAYMENT, "ExpenseAdvance", id,
+                List.of((String) a.get("employeeId")));
         BigDecimal open = outstanding(a);
         BigDecimal amount = in.amount() == null ? open : in.amount();
         if (amount.signum() <= 0 || amount.compareTo(open) > 0) {

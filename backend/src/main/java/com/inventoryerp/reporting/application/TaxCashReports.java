@@ -159,16 +159,28 @@ public class TaxCashReports implements ReportProvider {
             inf += " AND i.\"partnerId\" = ANY(?::text[])";
             p.add(ctx.request().partnerIds().toArray(String[]::new));
         }
+        // EXP-R1/R2 (D1): expense input tax, read from the tax_receivable lines its postings made (reversals net out)
+        p.addAll(List.of(ctx.organizationId(), ctx.organizationId(), from(ctx), to(ctx)));
+        String ef = "";
+        if (!ctx.request().branchIds().isEmpty()) {
+            ef += " AND ex.\"branchId\" = ANY(?::text[])";
+            p.add(ctx.request().branchIds().toArray(String[]::new));
+        }
+        if (!ctx.request().partnerIds().isEmpty()) {
+            ef += " AND ex.\"supplierId\" = ANY(?::text[])";
+            p.add(ctx.request().partnerIds().toArray(String[]::new));
+        }
         String lineCols = lineLevel ? ", x.\"lineId\", x.description, x.product" : "";
         return SqlRows.list(jdbc.sql("SELECT x.side, x.\"docId\", x.kind, x.number, x.\"issueDate\", x.partner,"
                 + " x.tin, coalesce(t.code, 'NONE') AS \"taxCode\", coalesce(t.name, 'No tax') AS \"taxName\","
-                + " coalesce(t.\"vatCategory\", 'exempt') AS category, t.rate, t.\"accountId\" AS \"taxAccountId\","
+                + " coalesce(t.\"vatCategory\", 'exempt') AS category, t.rate, coalesce(x.\"glAccount\", t.\"accountId\") AS"
+                + " \"taxAccountId\","
                 + " sum(x.sign * x.base) AS base, sum(x.sign * x.tax) AS tax" + lineCols + " FROM ("
                 + "SELECT CASE WHEN d.\"documentType\"::text = 'vendor_bill' THEN 'P' ELSE 'S' END AS side,"
                 + " CASE WHEN d.\"documentType\"::text = 'credit_note' THEN -1 ELSE 1 END AS sign, d.id AS \"docId\","
                 + " d.\"documentType\"::text AS kind, d.\"documentNumber\" AS number, d.\"issueDate\", pt.name AS partner,"
                 + " pt.\"taxNumber\" AS tin, dl.\"taxId\", dl.subtotal AS base, coalesce(dl.\"taxAmount\", 0) AS tax,"
-                + " dl.id AS \"lineId\", dl.description, pr.name AS product FROM \"DocumentLine\" dl JOIN \"Document\" d ON"
+                + " dl.id AS \"lineId\", dl.description, pr.name AS product, NULL::text AS \"glAccount\" FROM \"DocumentLine\" dl JOIN \"Document\" d ON"
                 + " d.id = dl.\"documentId\" LEFT JOIN \"Partner\" pt ON pt.id = d.\"partnerId\" LEFT JOIN \"Product\" pr"
                 + " ON pr.id = dl.\"productId\" WHERE d.\"organizationId\" = ? AND d.\"issueDate\" >= ? AND"
                 + " d.\"issueDate\" < ? AND d.status::text IN ('posted', 'paid') AND d.\"documentType\"::text IN"
@@ -177,7 +189,7 @@ public class TaxCashReports implements ReportProvider {
                 // ADR-S071: multi-tax lines, one row per tax; reverse charge counts on the sales and purchase side.
                 + " UNION ALL SELECT s.side, CASE WHEN d.\"documentType\"::text = 'credit_note' THEN -1 ELSE 1 END,"
                 + " d.id, d.\"documentType\"::text, d.\"documentNumber\", d.\"issueDate\", pt.name, pt.\"taxNumber\","
-                + " bx.\"taxId\", bx.base, bx.amount, dl.id, dl.description, pr.name FROM \"DocumentLineTax\" bx JOIN"
+                + " bx.\"taxId\", bx.base, bx.amount, dl.id, dl.description, pr.name, NULL FROM \"DocumentLineTax\" bx JOIN"
                 + " \"DocumentLine\" dl ON dl.id = bx.\"documentLineId\" JOIN \"Document\" d ON d.id = bx.\"documentId\""
                 + " JOIN (VALUES ('S'), ('P')) s(side) ON (bx.kind = 'reverse_charge' OR s.side = CASE WHEN"
                 + " d.\"documentType\"::text = 'vendor_bill' THEN 'P' ELSE 'S' END) LEFT JOIN \"Partner\" pt ON"
@@ -187,13 +199,35 @@ public class TaxCashReports implements ReportProvider {
                 + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill')" + df
                 + " UNION ALL SELECT 'S', 1, i.id, 'pos_invoice', i.\"invoiceNumber\", i.\"issueDate\", pt.name,"
                 + " pt.\"taxNumber\", ii.\"taxId\", ii.subtotal, coalesce(ii.\"taxAmount\", 0), ii.id, ii.description,"
-                + " pr.name FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id = ii.\"invoiceId\" LEFT JOIN \"Partner\" pt"
+                + " pr.name, NULL FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id = ii.\"invoiceId\" LEFT JOIN \"Partner\" pt"
                 + " ON pt.id = i.\"partnerId\" LEFT JOIN \"Product\" pr ON pr.id = ii.\"productId\" WHERE"
                 + " i.\"organizationId\" = ? AND i.\"issueDate\" >= ? AND i.\"issueDate\" < ? AND i.status::text IN"
-                + " ('posted', 'paid')" + inf + ") x LEFT JOIN \"Tax\" t ON t.id = x.\"taxId\" GROUP BY x.side, x.\"docId\","
+                + " ('posted', 'paid')" + inf
+                + " UNION ALL " + expenseTaxSelect() + ef
+                + ") x LEFT JOIN \"Tax\" t ON t.id = x.\"taxId\" GROUP BY x.side, x.\"docId\","
                 + " x.kind, x.number, x.\"issueDate\", x.partner, x.tin, t.code, t.name, t.\"vatCategory\", t.rate,"
-                + " t.\"accountId\"" + (lineLevel ? ", x.\"lineId\", x.description, x.product" : "")
+                + " coalesce(x.\"glAccount\", t.\"accountId\")" + (lineLevel ? ", x.\"lineId\", x.description, x.product" : "")
                 + " ORDER BY x.\"issueDate\", x.number").params(p));
+    }
+
+    /**
+     * EXP-R2 (D1, expenses readiness audit): one purchase-side row per {@code tax_receivable} journal line an expense
+     * posting made (accrual, payment, or their reversal), dated by its posting date. The tax is the line's base debit
+     * less credit; the taxable base is the expense's net share for that tax. Parameters: organization (mapping),
+     * organization, from, to (exclusive).
+     */
+    static String expenseTaxSelect() {
+        return "SELECT 'P', 1, ex.id, 'expense', ex.\"expenseCode\", e.\"postingDate\", pt.name, pt.\"taxNumber\","
+                + " ex.\"taxId\", (l.\"baseDebit\" - l.\"baseCredit\") * (ex.amount - ex.\"taxAmount\")"
+                + " / ex.\"taxAmount\", l.\"baseDebit\" - l.\"baseCredit\", ex.id, ex.title, NULL, l.\"accountId\""
+                + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" LEFT JOIN"
+                + " \"JournalEntry\" o ON o.id = e.\"reversalOfId\" AND e.\"sourceType\" = 'reversal' JOIN \"Expense\" ex"
+                + " ON ex.id = coalesce(o.\"sourceId\", e.\"sourceId\") AND ex.\"organizationId\" = l.\"organizationId\""
+                + " AND coalesce(o.\"sourceType\", e.\"sourceType\") LIKE 'expense%' AND ex.\"taxAmount\" > 0"
+                + " LEFT JOIN \"Partner\" pt ON pt.id = ex.\"supplierId\" WHERE l.\"accountId\" = (SELECT m.\"accountId\""
+                + " FROM \"AccountMapping\" m WHERE m.\"organizationId\" = ? AND m.key = 'tax_receivable' AND"
+                + " m.\"deletedAt\" IS NULL LIMIT 1) AND l.\"organizationId\" = ? AND e.\"postingDate\" >= ? AND"
+                + " e.\"postingDate\" < ? AND e.status::text IN ('posted', 'reversed')";
     }
 
     ReportBody vatSummary(ReportContext ctx) {
