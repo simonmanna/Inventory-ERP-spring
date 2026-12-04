@@ -73,6 +73,14 @@ import { api, resolveAssetUrl, serverUnreachable } from '@/lib/api';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 
+/**
+ * When the key was pressed (the event's own time), not when the till got to it: a busy page must not split one
+ * scanner burst into two because the queued keys were handled late.
+ */
+function keyTime(e: { timeStamp?: number }): number {
+  return typeof e.timeStamp === 'number' && e.timeStamp > 0 ? e.timeStamp : performance.now();
+}
+
 /** A window other than the Scanner menu is open (payment, variant pick, serials…): scans must not land behind it. */
 function blockingDialogOpen(): boolean {
   return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
@@ -786,8 +794,7 @@ const RetailTerminal: React.FC = () => {
   /** Enter (or a scanner's Tab suffix) in the search box: the box text is a scan; only that text is cleared. */
   const boxWedge = useMemo(() => new WedgeBuffer(scannerSettings.keyGapMs), [scannerSettings.keyGapMs]);
   const onSearchKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
-    const now = performance.now();
-    const viaWedge = boxWedge.key(e.key, now);
+    const viaWedge = boxWedge.key(e.key, keyTime(e));
     if (e.key !== 'Enter' && !(e.key === 'Tab' && viaWedge)) return;
     const value = e.currentTarget.value;
     if (!value.trim()) return;
@@ -820,14 +827,14 @@ const RetailTerminal: React.FC = () => {
       if (scannerMenuOpenRef.current && !blockingDialogOpen()) {
         const tag = target?.tagName;
         if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { wedge.reset(); return; }
-        const code = wedge.key(e.key, performance.now());
+        const code = wedge.key(e.key, keyTime(e));
         if (code) { e.preventDefault(); onDeviceScan(code, 'keyboard'); }
         return;
       }
       if (document.querySelector('[role="dialog"], [role="alertdialog"]') || scanTargetBlocked(target, box)) { wedge.reset(); return; }
       if (target === box) return; // the box handles its own Enter
       if (e.key === '/' && !wedge.collecting) { e.preventDefault(); box?.focus(); return; }
-      const code = wedge.key(e.key, performance.now());
+      const code = wedge.key(e.key, keyTime(e));
       if (code) { e.preventDefault(); onDeviceScan(code, 'keyboard'); }
     };
     window.addEventListener('keydown', onKey);
