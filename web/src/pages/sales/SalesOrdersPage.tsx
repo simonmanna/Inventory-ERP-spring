@@ -36,7 +36,8 @@ export function SalesOrdersPage() {
   const statusFilter = def?.extra || !def ? undefined : tab || undefined;
   const { data, isLoading } = useSalesOrders({
     status: statusFilter, ...(def?.extra ?? {}), q: params.get('q') || undefined, from: params.get('from') || undefined,
-    to: params.get('to') || undefined, page: Number(params.get('page') ?? 1), pageSize: 50,
+    to: params.get('to') || undefined, paymentMode: params.get('paymentMode') || undefined,
+    page: Number(params.get('page') ?? 1), pageSize: 50,
   });
 
   return (
@@ -54,20 +55,26 @@ export function SalesOrdersPage() {
         <SearchInput value={params.get('q') ?? ''} onChange={(v) => set('q', v)} placeholder={tx('Number, customer, customer PO…')} />
         <input type="date" className="h-9 rounded-md border bg-background px-2 text-sm" value={params.get('from') ?? ''} onChange={(e) => set('from', e.target.value)} />
         <input type="date" className="h-9 rounded-md border bg-background px-2 text-sm" value={params.get('to') ?? ''} onChange={(e) => set('to', e.target.value)} />
+        <select aria-label={tx('Cash or credit')} className="h-9 rounded-md border bg-background px-2 text-sm" value={params.get('paymentMode') ?? ''} onChange={(e) => set('paymentMode', e.target.value)}>
+          <option value="">{tx('Cash & credit')}</option>
+          <option value="cash">{tx('Cash sales')}</option>
+          <option value="credit">{tx('Credit sales')}</option>
+        </select>
       </div>
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[900px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <tr><th className="px-3 py-2">{tx('Number')}</th><th className="px-3 py-2">{tx('Customer')}</th>
-              <th className="px-3 py-2">{tx('Requested')}</th><th className="px-3 py-2">{tx('Status')}</th><th className="px-3 py-2">{tx('Delivery')}</th>
+              <th className="px-3 py-2">{tx('Sale')}</th><th className="px-3 py-2">{tx('Requested')}</th><th className="px-3 py-2">{tx('Status')}</th><th className="px-3 py-2">{tx('Delivery')}</th>
               <th className="px-3 py-2">{tx('Invoicing')}</th><th className="px-3 py-2">{tx('Payment')}</th><th className="px-3 py-2 text-right">{tx('Total')}</th></tr>
           </thead>
           <tbody>
-            {isLoading && <tr><td colSpan={8} className="p-3"><Skeleton className="h-32 w-full" /></td></tr>}
+            {isLoading && <tr><td colSpan={9} className="p-3"><Skeleton className="h-32 w-full" /></td></tr>}
             {data?.data.map((o) => (
               <tr key={o.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => navigate(`/sales/orders/${o.id}`)}>
                 <td className="px-3 py-2 font-medium">{o.number}{o.revision > 0 && <span className="ml-1 text-xs text-muted-foreground">r{o.revision}</span>}</td>
                 <td className="px-3 py-2">{o.partnerName}</td>
+                <td className="px-3 py-2 text-xs">{o.paymentMode === 'cash' ? tx('Cash') : tx('Credit')}</td>
                 <td className="px-3 py-2">{o.requestedDate ? date(o.requestedDate) : '—'}</td>
                 <td className="px-3 py-2"><OrderStatusPill status={o.stage ?? o.status} approval={o.approvalStatus} onHold={o.onHold} /></td>
                 <td className="px-3 py-2 text-xs">{DELIVERY_LABEL[o.deliveryStatus]}</td>
@@ -76,10 +83,10 @@ export function SalesOrdersPage() {
                 <td className="px-3 py-2 text-right tabular-nums">{money(o.total, o.currencyCode)}</td>
               </tr>
             ))}
-            {data && data.data.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">{tx('No sales orders.')}</td></tr>}
+            {data && data.data.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">{tx('No sales orders.')}</td></tr>}
           </tbody>
           {data && data.data.length > 0 && (
-            <tfoot><tr className="border-t font-semibold"><td colSpan={7} className="px-3 py-2">{data.meta.total} {tx('orders')}</td><td className="px-3 py-2 text-right tabular-nums">{(data.totals?.byCurrency?.length ?? 0) > 1
+            <tfoot><tr className="border-t font-semibold"><td colSpan={8} className="px-3 py-2">{data.meta.total} {tx('orders')}</td><td className="px-3 py-2 text-right tabular-nums">{(data.totals?.byCurrency?.length ?? 0) > 1
               ? data.totals!.byCurrency!.map((c) => <div key={c.currencyCode ?? '-'}>{money(c.total, c.currencyCode ?? undefined)}</div>)
               : money(data.totals?.total ?? 0, data.totals?.byCurrency?.[0]?.currencyCode ?? undefined)}</td></tr></tfoot>
           )}

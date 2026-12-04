@@ -144,7 +144,10 @@ public class SalesOrderService {
 
     // ------------------------------------------------------------------ queries
 
-    /** Paginated list {@code {data, meta, totals}}. Filters: status (csv), partnerId, ownerId, onHold, q, from, to. */
+    /**
+     * Paginated list {@code {data, meta, totals}}. Filters: status (csv), partnerId, ownerId, paymentMode (cash /
+     * credit), onHold, q, from, to.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> list(Map<String, String> p) {
         StringBuilder where = new StringBuilder(" WHERE o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL");
@@ -176,6 +179,15 @@ public class SalesOrderService {
                 where.append(" AND o.\"").append(k).append("\" = ?");
                 params.add(p.get(k));
             }
+        }
+        // Cash or credit orders (the order's paymentMode).
+        if (!blank(p.get("paymentMode"))) {
+            String m = p.get("paymentMode").trim();
+            if (!"cash".equals(m) && !"credit".equals(m)) {
+                throw ApiException.badRequest("paymentMode must be one of: cash, credit");
+            }
+            where.append(" AND o.\"paymentMode\" = ?");
+            params.add(m);
         }
         if ("true".equals(p.get("onHold"))) {
             where.append(" AND o.\"onHold\"");
