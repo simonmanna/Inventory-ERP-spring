@@ -34,7 +34,10 @@ class CashSaleRetiredIT extends SaleTestBase {
         assertThat(as("GET", "/sales/cash-sales", null).status()).isEqualTo(404);
         assertThat(as("GET", "/sales/branch-profiles", null).status()).isEqualTo(404);
         assertThat(as("GET", "/sales/orders/" + id + "/events", null).status()).isEqualTo(404);
-        assertThat(as("GET", "/sales/orders/" + id + "/payments", null).status()).isEqualTo(404);
+        // The cash-sale tender capture is gone; GET /{id}/payments is now the read-only receipts view of the order.
+        assertThat(call("POST", "/sales/orders/" + id + "/payments", Map.of("method", "cash", "amount", 1),
+                key(adminToken)).status()).isIn(404, 405);
+        assertThat(as("DELETE", "/sales/orders/" + id + "/payments/x", null).status()).isIn(404, 405);
         assertThat(call("POST", "/sales/orders/" + id + "/reverse", Map.of("reason", "x"), key(adminToken)).status())
                 .isEqualTo(404);
     }
