@@ -41,6 +41,7 @@ import { CustomerSummary, OrderFinancialSummary, OrderProgressStrip } from './Or
 import { OrderApprovalsTab, OrderInvoicesTab, OrderPaymentsTab } from './OrderDocumentsTabs';
 import { useUnsavedGuard } from './use-unsaved-guard';
 import { AvailabilityCell } from './line-availability';
+import { useOrderPreview } from './use-order-preview';
 import { useLinesAvailability } from './use-lines-availability';
 import { AvailabilityPanel } from './AvailabilityPanel';
 import { FulfilmentPanel } from './FulfilmentPanel';
@@ -77,6 +78,10 @@ function lineProblems(l: DraftOrderLine): string[] {
   return out;
 }
 /** Fields whose change makes the server's stored line subtotal stale. */
+const SOURCE_LABEL: Record<string, string> = {
+  list: tx('List price'), rule: tx('Price rule'), customer: tx('Customer discount'), manual: tx('Manual'),
+  pricelist: tx('Price list'), agreement: tx('Agreement'), promotion: tx('Promotion'), quotation: tx('Quotation'),
+};
 const PRICED_FIELDS = ['productId', 'variantId', 'quantity', 'unitPrice', 'discountPercent', 'uomId', 'size'] as const;
 
 /** Quantity input; derived (read-only) while the product is sold by size and the size is typed. */
@@ -218,8 +223,10 @@ export function SalesOrderPage() {
     return unitPriceUnknown(priced, uomId ?? undefined, 'sales') ? { unitPrice: 0, priceUnknown: true } : {};
   };
 
-  const save = useSalesMutation(async () => {
-    const lineBody = lines.filter((l) => !untouched(l)).map((l) => ({
+  const sentLines = lines.filter((l) => !untouched(l));
+  /** The create / update body; the server preview gets exactly the same one. */
+  const orderBody = (): Record<string, unknown> => {
+    const lineBody = sentLines.map((l) => ({
       productId: l.productId || undefined, variantId: l.variantId || undefined, description: l.description || undefined, quantity: n(l.quantity),
       // the size (when typed) decides the quantity server-side; the size fields only render for sized products
       ...(l.productId ? sizePayload(l.size, 'volume') : {}),
@@ -243,8 +250,56 @@ export function SalesOrderPage() {
       agreementId: agreementId || (isNew ? undefined : null),
       lines: lineBody,
     };
-    return isNew ? salesApi.createOrder(body) : salesApi.updateOrder({ id: o!.id, ...body, version: o!.version });
+    return body;
+  };
+  // One Idempotency-Key per new-order form, kept across retries and timeouts so a retried save never makes a
+  // second order; a definite refusal (4xx) frees it, since the next attempt is a different request.
+  const createKey = useRef<string | null>(null);
+  const save = useSalesMutation(async () => {
+    const body = orderBody();
+    if (isNew) {
+      createKey.current ??= newKey();
+      return salesApi.createOrder(body, createKey.current);
+    }
+    return salesApi.updateOrder({ id: o!.id, ...body, version: o!.version });
   });
+  // Server preview (same code as the save, rolled back) while a new or edited draft is complete enough to price.
+  const previewable = editable && (isNew || dirty) && !!partnerId && sentLines.length > 0 && sentLines.every((l) => lineProblems(l).length === 0);
+  const preview = useOrderPreview(previewable ? { ...orderBody(), ...(isNew || !o ? {} : { version: o.version }) } : null, isNew ? undefined : o?.id);
+  const previewLine = (key: string) => {
+    const k = sentLines.findIndex((x) => x.key === key);
+    return k < 0 ? undefined : preview.data?.lines?.[k];
+  };
+  /** Empty tax = the product's tax (mapped by the fiscal position); the preview names the one that will apply. */
+  const taxHint = (l: DraftOrderLine, pl: { taxId?: string | null } | undefined) => {
+    if (l.taxId || !pl) return tx("Product's tax");
+    const t = (taxes.data ?? []).find((x) => x.id === pl.taxId);
+    return t ? `${tx("Product's tax")}: ${t.name} (${Number(t.rate)}%)` : tx('No tax');
+  };
+  // engine-priced lines show the server's price and discount (the body does not send them, so nothing loops)
+  useEffect(() => {
+    const d = preview.data;
+    if (!d || !previewable) return;
+    const sent = (orderBody().lines as Array<Record<string, unknown>>);
+    const keys = sentLines.map((l) => l.key);
+    setLines((ls) => {
+      let changed = false;
+      const next = ls.map((l) => {
+        const k = keys.indexOf(l.key);
+        const pl = k < 0 ? undefined : d.lines?.[k];
+        if (!pl || !sent[k]) return l;
+        const patch: Partial<DraftOrderLine> = {};
+        if (sent[k].unitPrice === undefined && Number(pl.unitPrice) !== n(l.unitPrice)) { patch.unitPrice = Number(pl.unitPrice); patch.priceUnknown = false; }
+        const disc = Number(pl.lineDiscountPercent ?? pl.discountPercent);
+        if (sent[k].discountPercent === undefined && disc !== n(l.discountPercent)) patch.discountPercent = disc;
+        if (!Object.keys(patch).length) return l;
+        changed = true;
+        return { ...l, ...patch };
+      });
+      return changed ? next : ls;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview.data]);
   const action = useSalesMutation(salesApi.orderAction);
   const close = useSalesMutation(salesApi.closeShort);
   const keep = useSalesMutation(salesApi.keepCredit);
@@ -267,7 +322,11 @@ export function SalesOrderPage() {
         } else toast.success(tx('Saved'));
         then?.();
       },
-      onError: (e) => toast.error(apiErrorMessage(e, tx('Could not save'))),
+      onError: (e) => {
+        const r = (e as { response?: { status?: number; data?: { code?: string } } }).response;
+        if (r?.status && r.status >= 400 && r.status < 500 && r.data?.code !== 'OPERATION_PENDING') createKey.current = null;
+        toast.error(apiErrorMessage(e, tx('Could not save')));
+      },
     });
   };
   const { ask, dialog: askDialog } = useAsk();
@@ -410,11 +469,37 @@ export function SalesOrderPage() {
   );
   const totals = (
     <>
-      <h2 className="mb-2 font-semibold">{tx('Totals')}{dirty && <span className="ml-2 text-xs font-normal text-amber-600">{tx('(estimate — save to recalculate)')}</span>}</h2>
+      <h2 className="mb-2 font-semibold">{tx('Totals')}
+        {previewable && preview.loading && <span className="ml-2 text-xs font-normal text-muted-foreground" role="status">{tx('calculating…')}</span>}
+        {!previewable && (dirty || isNew) && <span className="ml-2 text-xs font-normal text-amber-600">{tx('(estimate — save to recalculate)')}</span>}
+      </h2>
       <div className="mb-1 flex items-center justify-between gap-2"><span className="text-muted-foreground">{tx('Order discount %')}</span><Input aria-label={tx('Order discount %')} disabled={!editable} type="number" min={0} max={100} className="h-8 w-24 text-right" value={orderDiscount} onChange={(e) => { setOrderDiscount(Number(e.target.value)); setDirty(true); }} /></div>
-      <Row label={tx('Untaxed amount')} value={money(dirty || !o ? est * (1 - orderDiscount / 100) : o.subtotal, currency)} />
-      {o && !dirty && <Row label={tx('Taxes')} value={money(o.taxAmount, currency)} />}
-      {o && !dirty && <div className="mt-2 border-t pt-2"><Row label={tx('Total')} value={<strong className="text-lg">{money(o.total, currency)}</strong>} /></div>}
+      {previewable ? (
+        preview.error ? (
+          <div className="rounded-md border border-amber-300 bg-amber-50/60 p-2 text-xs text-amber-800 dark:bg-transparent" role="alert">
+            <p>{tx('Preview unavailable')}: {preview.error}</p>
+            <Button type="button" size="sm" variant="outline" className="mt-1 h-7" onClick={preview.retry}>{tx('Retry')}</Button>
+          </div>
+        ) : (
+          <>
+            <Row label={tx('Untaxed amount')} value={preview.data ? money(preview.data.subtotal, currency) : '—'} />
+            <Row label={tx('Taxes')} value={preview.data ? money(preview.data.taxAmount, currency) : '—'} />
+            <div className="mt-2 border-t pt-2"><Row label={tx('Total')} value={<strong className="text-lg">{preview.data ? money(preview.data.total, currency) : '—'}</strong>} /></div>
+            {(preview.data?.approvalReasons?.length ?? 0) > 0 && (
+              <div className="mt-2 rounded-md border border-amber-300 bg-amber-50/60 p-2 text-xs text-amber-900 dark:bg-transparent" data-testid="approval-hint">
+                <p className="font-medium">{tx('Approval will be required')}:</p>
+                <ul className="ml-4 list-disc">{preview.data!.approvalReasons.map((r) => <li key={r}>{r}</li>)}</ul>
+              </div>
+            )}
+          </>
+        )
+      ) : (
+        <>
+          <Row label={tx('Untaxed amount')} value={money(dirty || !o ? est * (1 - orderDiscount / 100) : o.subtotal, currency)} />
+          {o && !dirty && <Row label={tx('Taxes')} value={money(o.taxAmount, currency)} />}
+          {o && !dirty && <div className="mt-2 border-t pt-2"><Row label={tx('Total')} value={<strong className="text-lg">{money(o.total, currency)}</strong>} /></div>}
+        </>
+      )}
     </>
   );
 
@@ -607,6 +692,8 @@ export function SalesOrderPage() {
               <tbody>
                 {lines.map((l, i) => {
                   const problems = showErrors ? lineProblems(l) : [];
+                  const pl = previewLine(l.key);
+                  const source = pl?.priceSource ?? (l.id ? l.priceSource : undefined);
                   return (
                   <tr key={l.key} onKeyDown={editable ? enterAddsLine(i) : undefined} className={cn('border-b align-top', l.closedShort && 'text-muted-foreground', problems.length > 0 && 'bg-rose-50/70 dark:bg-rose-950/20')}>
                     <td className="py-1.5 pr-2">
@@ -637,15 +724,16 @@ export function SalesOrderPage() {
                       </td>
                     )}
                     <td className="py-1.5 pr-2"><Input disabled={!editable} type="number" min={0} className={cn('text-right', l.priceUnknown && 'border-amber-500')} value={l.priceUnknown ? '' : l.unitPrice} onChange={(e) => patchLine(i, { unitPrice: Number(e.target.value), priceSource: 'manual', priceUnknown: false })} />
-                      {l.priceUnknown && <p className="mt-0.5 text-xs text-amber-700">{tx('Priced on save in this unit, or enter the price')}</p>}</td>
+                      {l.priceUnknown && <p className="mt-0.5 text-xs text-amber-700">{tx('Priced on save in this unit, or enter the price')}</p>}
+                      {source && l.productId && <span className="mt-0.5 inline-block rounded bg-muted px-1.5 text-[11px] text-muted-foreground" title={tx('Price source')}>{SOURCE_LABEL[source] ?? source}</span>}</td>
                     {show('discount') && <td className="py-1.5 pr-2"><Input aria-label={tx('Discount %')} disabled={!editable} type="number" min={0} max={100} className={cn('text-right', (n(l.discountPercent) < 0 || n(l.discountPercent) > 100) && 'border-rose-500')} value={l.discountPercent} onChange={(e) => patchLine(i, { discountPercent: Number(e.target.value), discTouched: true })} /></td>}
-                    {show('taxes') && <td className="py-1.5 pr-2"><OptionalSelect disabled={!editable} value={l.taxId ?? ''} onChange={(v) => patchLine(i, { taxId: v || null, taxTouched: true })} options={(taxes.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${Number(t.rate)}%)` }))} placeholder={tx("Product's tax")} noneLabel={tx("Product's tax")} /></td>}
+                    {show('taxes') && <td className="py-1.5 pr-2"><OptionalSelect disabled={!editable} value={l.taxId ?? ''} onChange={(v) => patchLine(i, { taxId: v || null, taxTouched: true })} options={(taxes.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${Number(t.rate)}%)` }))} placeholder={taxHint(l, pl)} noneLabel={tx("Product's tax")} /></td>}
                     {!editable && <>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.delivered)}</td>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.netInvoiced)}</td>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.remaining)}</td>
                     </>}
-                    <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{money(l.lineSubtotal ?? n(l.quantity) * n(l.unitPrice) * (1 - n(l.discountPercent) / 100), currency)}</td>
+                    <td className={cn('py-1.5 pr-2 pt-3 text-right tabular-nums', previewable && !pl && 'text-muted-foreground')}>{money(pl ? Number(pl.lineSubtotal) : l.lineSubtotal ?? n(l.quantity) * n(l.unitPrice) * (1 - n(l.discountPercent) / 100), currency)}</td>
                     <td className="py-1.5 pt-2">
                       {editable && <button type="button" title={tx('Duplicate line')} aria-label={tx('Duplicate line')} className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => duplicateLine(i)}><Copy className="h-4 w-4" /></button>}
                       {editable && <button type="button" title={tx('Delete line')} aria-label={tx('Delete line')} className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => { setLines((ls) => ls.filter((_, j) => j !== i)); setDirty(true); }}><Trash2 className="h-4 w-4" /></button>}

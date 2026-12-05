@@ -72,10 +72,33 @@ Available, Unit, Discount and Tax are optional columns (remembered per browser).
 Choose a method (pickup, delivery, transfer or courier), the address or warehouses, whether multiple deliveries are
 allowed, and the details. It is saved right after create with `PATCH /sales/orders/{id}/handover`.
 
+### Live totals (server preview)
+
+While a new or edited draft has a customer and only valid lines, the screen sends the save body to
+`POST /sales/orders/preview` (a draft: `POST /sales/orders/{id}/preview`, with `version`), debounced 500 ms.
+- **Same code as the save:** the server runs the real create / update (validation, pricing engine, fiscal position,
+  tax engine, totals, approval rules, stock check) in a transaction that is always rolled back.
+- **Nothing is kept:** no number is drawn, no audit row is written, and no row or event survives. The response is the
+  order as the save would return it, with `id` / `number` null for a new order and `preview: true`.
+- **Permission:** `sales:order:write`, as for the save.
+- **What the screen shows:** untaxed, taxes, total, the line subtotals and the price source tag from the server. The
+  empty tax cell names the tax that will apply. "Approval will be required: …" lists the reasons before saving.
+- **Stale or failed replies:** each request is numbered; a reply older than the latest request is dropped. While a
+  request runs the panel says "calculating…". On failure it shows the error and Retry, and no figures.
+- **Before the preview can run** (no customer, or a line with errors), the panel shows the client estimate, labelled
+  as such.
+
 ### Saving and leaving
 
 - **Save as draft:** `POST /sales/orders` creates; `PUT /sales/orders/{id}` updates and carries `version` (409 when
   stale).
+- **Idempotent create:** the form keeps one `Idempotency-Key` for all its create attempts (timeouts, retries).
+  - The same key and body return the first order; the route answers 201 on the first call and on replays
+    (`@Idempotent(keepStatus = true)`).
+  - The same key with another body gives 409.
+  - Concurrent calls with one key create one order.
+  - A definite 4xx refusal frees the key, because the next attempt is a different request.
+  - The key is optional for other callers.
 - All actions are disabled while a save or action is running.
 - Unsaved edits are protected on reload or close, on in-app links, and on Back / Forward. The app uses
   `<BrowserRouter>`, so this is `use-unsaved-guard.ts`, not React Router's `useBlocker`.
@@ -253,6 +276,7 @@ There is one primary button; the rest are in the Actions menu.
   - `order-progress.ts` (formulas)
   - `line-availability.tsx` / `use-lines-availability.ts` (Available column)
   - `use-unsaved-guard.ts`
+  - `use-order-preview.ts` (server preview: debounce, sequence numbers, error state)
   - `OrderHeaderFields.tsx`
   - `BillingPanel.tsx`, `FulfilmentPanel.tsx`, `delivery/*`
   - `features/sales/api.ts`
@@ -261,4 +285,5 @@ There is one primary button; the rest are in the Actions menu.
   - `sales/application/`: `SalesOrderService` (CRUD, confirm, cancel, `relations`, `payments`), `SalesOrderChangeService`, `SalesPricingEngine`, `SalesBillingService`, `SalesFulfilmentService`, `SalesAtpService`, `SalesOutcomeService`, `SalesTimelineService`
   - `credit/application/CreditService`
   - `invoicing/application/DocumentBuilderService`
-- **Tests:** `SalesOrderPaymentsIT`, `web/src/pages/sales/order-progress.test.ts`, plus the existing sales ITs.
+- **Tests:** `SalesOrderPaymentsIT`, `SalesOrderPreviewIT`, `SalesOrderCreateIdempotencyIT`, `SalesAtpIT` (concurrent
+  confirms), `web/src/pages/sales/order-progress.test.ts`, plus the existing sales ITs.

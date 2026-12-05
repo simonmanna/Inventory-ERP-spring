@@ -48,6 +48,8 @@ public class IdempotencyInterceptor implements HandlerInterceptor, ResponseBodyA
     /** Per-request state. */
     private static final class State {
         final BusinessOutcome.Operation operation;
+        /** {@link Idempotent#keepStatus()}: answer and store the route's own status, not 200. */
+        boolean keepStatus;
         boolean finished;
         /** Gaps h-06 F7: a write transaction of the handler committed (not a {@link BusinessOutcome#RETRY_SAFE_TX}). */
         boolean committed;
@@ -78,6 +80,14 @@ public class IdempotencyInterceptor implements HandlerInterceptor, ResponseBodyA
         }
     }
 
+    private static int currentStatus(ServerHttpResponse response) {
+        if (response instanceof org.springframework.http.server.ServletServerHttpResponse r) {
+            int status = r.getServletResponse().getStatus();
+            return status >= 200 && status < 300 ? status : 200;
+        }
+        return 200;
+    }
+
     /** Replacement response chosen after a failure. */
     public record Replacement(int status, Object body) {}
 
@@ -100,7 +110,9 @@ public class IdempotencyInterceptor implements HandlerInterceptor, ResponseBodyA
         }
         String key = IdempotencyService.readKey(request.getHeader("Idempotency-Key"));
         if (key == null) {
-            request.setAttribute(STATE, new State(null));
+            State none = new State(null);
+            none.keepStatus = idem.keepStatus();
+            request.setAttribute(STATE, none);
             return true;
         }
         byte[] raw = (byte[]) request.getAttribute(CachedBodyFilter.RAW_BODY);
@@ -119,7 +131,9 @@ public class IdempotencyInterceptor implements HandlerInterceptor, ResponseBodyA
             return false;
         }
         var proceed = (IdempotencyService.Proceed) begin;
-        request.setAttribute(STATE, new State(proceed.recorded() ? proceed.operation() : null));
+        State state = new State(proceed.recorded() ? proceed.operation() : null);
+        state.keepStatus = idem.keepStatus();
+        request.setAttribute(STATE, state);
         if (proceed.recorded()) {
             BusinessOutcome.set(proceed.operation());
         }
@@ -163,9 +177,11 @@ public class IdempotencyInterceptor implements HandlerInterceptor, ResponseBodyA
             return body;
         }
         state.finished = true;
-        response.setStatusCode(HttpStatus.OK);
+        // @ResponseStatus is already applied when the body is written
+        int status = state.keepStatus ? currentStatus(response) : 200;
+        response.setStatusCode(org.springframework.http.HttpStatusCode.valueOf(status));
         if (state.operation != null) {
-            service.complete(state.operation, 200, body);
+            service.complete(state.operation, status, body);
         }
         return body;
     }

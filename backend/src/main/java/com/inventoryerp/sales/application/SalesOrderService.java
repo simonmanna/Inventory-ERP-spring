@@ -409,6 +409,39 @@ public class SalesOrderService {
     /** New draft order (direct order flow). */
     @Transactional
     public Map<String, Object> create(Map<String, Object> in) {
+        return createDraft(in, false);
+    }
+
+    /**
+     * What saving {@code in} would give, without keeping anything: the save itself runs (same validation, pricing
+     * engine, fiscal position, tax engine, totals, approval rules and stock check) inside a transaction that is always
+     * rolled back. No number is drawn and no audit row is written, so no row, number, audit entry or event survives.
+     * {@code id} = the draft being edited, or null for a new order.
+     */
+    @Transactional
+    public Map<String, Object> preview(String id, Map<String, Object> in) {
+        try {
+            Map<String, Object> o = new LinkedHashMap<>(id == null ? createDraft(in, true) : updateDraft(id, in, true));
+            o.put("id", id);
+            o.put("number", id == null ? null : db.row("SELECT number FROM \"SalesOrder\" WHERE id = ? AND"
+                    + " \"organizationId\" = ?", id, org()).get("number"));
+            o.put("preview", true);
+            if (o.get("lines") instanceof List<?> ls) {
+                o.put("lines", ls.stream().map(x -> {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> m = new LinkedHashMap<>((Map<String, Object>) x);
+                    m.put("id", null);
+                    return m;
+                }).toList());
+            }
+            return o;
+        } finally {
+            org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus()
+                    .setRollbackOnly();
+        }
+    }
+
+    private Map<String, Object> createDraft(Map<String, Object> in, boolean preview) {
         saleType(in);
         String partnerId = str(in.get("partnerId"));
         if (blank(partnerId)) {
@@ -426,7 +459,8 @@ public class SalesOrderService {
             }
         }
         agreement(header, partnerId);
-        header.put("number", nextNumber(str(header.get("branchId"))));
+        // a preview never draws a number (sequences are not rolled back); the unique placeholder never commits
+        header.put("number", preview ? "PREVIEW-" + java.util.UUID.randomUUID() : nextNumber(str(header.get("branchId"))));
         header.putIfAbsent("currencyCode", orgCurrency());
         fillRate(header); // SF-14
         header.putIfAbsent("ownerId", user());
@@ -436,7 +470,9 @@ public class SalesOrderService {
         writeLines(id, partnerId, str(header.get("agreementId")), LocalDate.now(BusinessZone.get()), in.get("lines"),
                 str(header.get("locationId")), PriceScope.of(header));
         evaluateApproval(id);
-        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"))));
+        if (!preview) {
+            audit.recordWithCommand(AuditInput.of("SalesOrder", id, "create", null, Obj.of("number", row.get("number"))));
+        }
         return get(id);
     }
 
@@ -516,6 +552,10 @@ public class SalesOrderService {
     /** Edit header and replace lines while draft. */
     @Transactional
     public Map<String, Object> update(String id, Map<String, Object> in) {
+        return updateDraft(id, in, false);
+    }
+
+    private Map<String, Object> updateDraft(String id, Map<String, Object> in, boolean preview) {
         Map<String, Object> o = lock(id);
         if (!"draft".equals(o.get("status"))) {
             throw ApiException.badRequest("Only draft orders can be edited; request a change for a confirmed order");
@@ -560,8 +600,10 @@ public class SalesOrderService {
                             o.get("locationId"))), PriceScope.of(o, d));
         }
         evaluateApproval(id);
-        audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("fields", d.keySet(), "lines",
-                in.containsKey("lines"))));
+        if (!preview) {
+            audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("fields", d.keySet(), "lines",
+                    in.containsKey("lines"))));
+        }
         return get(id);
     }
 

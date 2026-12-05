@@ -239,7 +239,8 @@ export interface SalesSummary {
 const clean = (p: Record<string, unknown>) => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== ''));
 
 export const salesApi = {
-  createOrder: async (body: Record<string, unknown>) => (await api.post<SalesOrder>('/sales/orders', body)).data,
+  /** `key`: the form's Idempotency-Key, kept across retries (the server replays the first create). */
+  createOrder: async (body: Record<string, unknown>, key?: string) => (await api.post<SalesOrder>('/sales/orders', body, key ? { headers: { 'Idempotency-Key': key } } : undefined)).data,
   updateOrder: async ({ id, ...body }: { id: string } & Record<string, unknown>) => (await api.put<SalesOrder>(`/sales/orders/${id}`, body)).data,
   deleteOrder: async (id: string) => (await api.delete(`/sales/orders/${id}`)).data,
   orderAction: async ({ id, action, body }: { id: string; action: 'confirm' | 'hold' | 'release' | 'cancel' | 'duplicate' | 'approve' | 'reject' | 'submit-approval' | 'withdraw-approval'; body?: Record<string, unknown> }) =>
