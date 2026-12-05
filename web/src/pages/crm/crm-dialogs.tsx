@@ -18,14 +18,16 @@ import { Field, Stars, TYPE_ICON, typeLabel } from './crm-ui';
 import { cn } from '@/lib/utils';
 
 /** Customer dropdown with type-ahead search (partners search), styled like the order-line product picker. */
-export function PartnerPicker({ value, label, onPick, placeholder, className, pinned }: {
+export function PartnerPicker({ value, label, onPick, placeholder, className, pinned, type }: {
   value: string; label?: string | null; onPick: (id: string, name: string) => void; placeholder?: string; className?: string;
+  /** Only customers (or suppliers): `GET /partners?type=`. */
+  type?: 'customer' | 'supplier';
   /** Options always listed first (e.g. the branch walk-in customer), whatever the search. */
   pinned?: Array<{ id: string; name: string }>;
 }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
-  const { data, isFetching } = usePartnerOptions(search, open);
+  const { data, isFetching } = usePartnerOptions(search, open, type);
   const pinnedIds = new Set((pinned ?? []).map((p) => p.id));
   const options = [
     ...(pinned ?? []).map((p) => ({ value: p.id, label: p.name, code: undefined as string | undefined, hint: undefined as string | undefined })),

@@ -293,6 +293,13 @@ public final class SalesController {
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + safe + "\"").body(content);
         }
 
+        /** Detail → Payments: receipts allocated to the order's documents and the order's deposits. */
+        @GetMapping("/{id}/payments")
+        @RequirePermissions(Permissions.SALES__ORDER_READ)
+        public Map<String, Object> payments(@PathVariable String id) {
+            return svc.payments(id);
+        }
+
         @GetMapping("/{id}/revisions")
         @RequirePermissions(Permissions.SALES__ORDER_READ)
         public List<Map<String, Object>> revisions(@PathVariable String id) {

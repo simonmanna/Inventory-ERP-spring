@@ -1292,3 +1292,27 @@ Third round (same programme, V793–V797, owner request "fix all of the above an
   that label as its code, so those lines are revalued instead of refusing the run.
 
 Operations (SF-17): `docs/runbooks/sales-go-live.md`.
+
+## Sales Order New and Detail screens (2026-12-05, owner request, no migration)
+
+Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).
+
+- **New screen:**
+  - Every header field the server accepts: Customer PO, salesperson (`ownerId`), warehouse moved from the Delivery tab into the header, requested and commitment dates, priority.
+  - Customer panel from the credit exposure.
+  - Customer-only picker.
+  - SKU / Variant / Available (`POST /sales/atp`) line columns.
+  - Same-product merge prompt; line validation that blocks the save instead of dropping the line.
+  - Duplicate line; Enter adds a line.
+  - Totals in the typed currency; line subtotal refreshed on edit.
+  - Unsaved-changes guard for in-app links and Back / Forward.
+- **Detail screen:**
+  - Progress for approval, delivery, invoicing and collection (formulas in the flow doc); the ribbon is removed.
+  - Overview, Invoices (paid and balance per document), Payments, Approvals and Activity tabs.
+  - One primary action per state.
+  - One entry point each for creating a delivery and an invoice (the menu's "Create invoice" and the fulfilment panel's fleet "Create delivery order" are removed from this page; fleet still creates delivery orders from a sales order on its own screens).
+- **Routes:**
+  - New `GET /sales/orders/{id}/payments` (`sales:order:read`): receipts allocated to the order's documents and the order's deposits.
+  - `relations.invoices` gains `issueDate`, `dueDate`, `paid`, `residual`.
+- **Not done:** an explicit "no tax" line. `taxIds: []` falls back to the product's tax in `DocumentBuilderService`, so this needs a backend change (follow-up).
+- **Tests:** `SalesOrderPaymentsIT`, `order-progress.test.ts`.

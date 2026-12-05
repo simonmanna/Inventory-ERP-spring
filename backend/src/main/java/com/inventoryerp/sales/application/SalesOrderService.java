@@ -341,9 +341,11 @@ public class SalesOrderService {
         List<Map<String, Object>> deliveries = db.rows("SELECT id, code AS number, status FROM \"FleetDeliveryOrder\" WHERE"
                 + " \"organizationId\" = ? AND \"sourceType\" = 'sales_order' AND \"sourceId\" = ? ORDER BY \"createdAt\"",
                 org(), id);
+        // Detail → Invoices: date, due date, paid and balance per document (amounts in the document's currency)
         List<Map<String, Object>> invoices = db.rows("SELECT id, \"documentNumber\" AS number, status::text AS status,"
-                + " \"documentType\"::text AS type, \"totalAmount\" AS total FROM \"Document\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
-                + " 'sales_order' AND \"sourceId\" = ? ORDER BY \"createdAt\"", org(), id);
+                + " \"documentType\"::text AS type, \"totalAmount\" AS total, \"issueDate\" AS \"issueDate\", \"dueDate\" AS"
+                + " \"dueDate\", \"amountPaid\" AS paid, \"amountResidual\" AS residual FROM \"Document\" WHERE \"organizationId\" = ?"
+                + " AND \"sourceType\" = 'sales_order' AND \"sourceId\" = ? ORDER BY \"createdAt\"", org(), id);
         long changes = db.count("SELECT count(*) FROM \"SalesOrderChangeRequest\" WHERE \"orderId\" = ? AND"
                 + " \"organizationId\" = ?", List.of(id, org()));
         long revisions = db.count("SELECT count(*) FROM \"SalesOrderRevision\" WHERE \"orderId\" = ? AND"
@@ -361,6 +363,35 @@ public class SalesOrderService {
         return db.rows("SELECT id, revision, total, reason, diff, \"changeRequestId\", \"createdById\", \"createdAt\","
                 + " snapshot FROM \"SalesOrderRevision\" WHERE \"orderId\" = ? AND \"organizationId\" = ? ORDER BY"
                 + " revision DESC", id, org());
+    }
+
+    /**
+     * {@code GET /sales/orders/{id}/payments} (Detail → Payments): receipts allocated to the order's documents (its
+     * invoices, down-payment invoices and credit notes, linked by {@code SalesInvoiceLink} or by source) and the order's
+     * customer deposits. Voided receipts are left out. Amounts are in the receipt / deposit currency.
+     */
+    public Map<String, Object> payments(String id) {
+        require(id);
+        List<Map<String, Object>> receipts = db.rows("""
+                SELECT p.id, p."paymentNumber" AS number, p."paymentDate" AS date, p."paymentMethod" AS method,
+                       p.status::text AS status, p.reference, pa.amount, pa."refundedAmount" AS refunded,
+                       d.id AS "documentId", d."documentNumber" AS "documentNumber", d."documentType"::text AS "documentType"
+                  FROM "PaymentAllocation" pa
+                  JOIN "Payment" p ON p.id = pa."paymentId" AND p."organizationId" = pa."organizationId"
+                  JOIN "Document" d ON d.id = pa."documentId" AND d."organizationId" = pa."organizationId"
+                 WHERE pa."organizationId" = ? AND p."voidedAt" IS NULL
+                   AND (d.id IN (SELECT k."documentId" FROM "SalesInvoiceLink" k
+                                  WHERE k."orderId" = ? AND k."organizationId" = ?)
+                        OR (d."sourceType" = 'sales_order' AND d."sourceId" = ?))
+                 ORDER BY p."paymentDate", p."paymentNumber\"""", org(), id, org(), id);
+        List<Map<String, Object>> deposits = db.rows("""
+                SELECT id, number, source, "paymentMethod" AS method, amount, "appliedAmount" AS applied,
+                       "refundedAmount" AS refunded, amount - "appliedAmount" - "refundedAmount" AS held, status,
+                       "receivedDate" AS date, reference, "documentId"
+                  FROM "CustomerDeposit"
+                 WHERE "organizationId" = ? AND "salesOrderId" = ?
+                 ORDER BY "receivedDate", number""", org(), id);
+        return Obj.of("receipts", receipts, "deposits", deposits);
     }
 
     // ------------------------------------------------------------------ create / edit (draft)

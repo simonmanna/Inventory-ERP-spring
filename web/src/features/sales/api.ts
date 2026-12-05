@@ -174,7 +174,35 @@ export interface SalesOrder {
   cancelReason: string | null;
   createdAt: string;
   lines?: SalesOrderLine[];
-  relations?: { quotation: { id: string; number: string } | null; agreement?: { id: string; number: string; name: string; status: string } | null; deliveries: Array<{ id: string; number: string; status: string }>; invoices: Array<{ id: string; number: string; status: string }>; changeRequests: number; revisions: number };
+  relations?: { quotation: { id: string; number: string } | null; agreement?: { id: string; number: string; name: string; status: string } | null; deliveries: Array<{ id: string; number: string; status: string }>; invoices: OrderInvoiceRef[]; changeRequests: number; revisions: number };
+}
+
+/** A document of the order (`relations.invoices`): invoice, down-payment invoice, credit note or proforma; amounts in its currency. */
+export interface OrderInvoiceRef {
+  id: string; number: string; status: string; type?: string; total?: number | string;
+  issueDate?: string | null; dueDate?: string | null; paid?: number | string | null; residual?: number | string | null;
+}
+
+/** `GET /sales/orders/:id/payments`: receipts allocated to the order's documents and the order's deposits. */
+export interface OrderPayments {
+  receipts: Array<{ id: string; number: string; date: string; method: string; status: string; reference: string | null; amount: number; refunded: number; documentId: string; documentNumber: string; documentType: string }>;
+  deposits: Array<{ id: string; number: string; source: string; method: string | null; amount: number; applied: number; refunded: number; held: number; status: string; date: string; reference: string | null; documentId: string | null }>;
+}
+
+export function useOrderPayments(orderId: string | undefined) {
+  return useQuery({
+    queryKey: ['sales', 'order-payments', orderId],
+    queryFn: async () => (await api.get<OrderPayments>(`/sales/orders/${orderId}/payments`)).data,
+    enabled: !!orderId,
+  });
+}
+
+/** One product line of `POST /sales/atp`, in the line's unit. */
+export interface AtpLine {
+  productId: string; quantity: number; uomId: string | null; availableNow: number; canPromiseToday: boolean;
+  earliestDate: string | null; shortage: number;
+  locations: Array<{ locationId: string; name: string; onHand: number; reserved: number; available: number }>;
+  supply: Array<{ type: string; id: string; number: string; expectedDate: string | null; available: number }>;
 }
 
 export interface ChangeRequest {
@@ -395,7 +423,8 @@ export interface CreditExposure {
   partnerId: string;
   currencyCode: string;
   limit: number;
-  limitSource: 'credit_limit' | 'partner' | 'group' | 'none';
+  limitSource: 'credit_limit' | 'partner' | 'group' | 'profile' | 'sub_limit' | 'none';
+  effectiveLimit?: number;
   components: { undelivered: number; deliveredUninvoiced: number; receivables: number; other: number; deposits: number; credits: number };
   exposure: number;
   headroom: number | null;
