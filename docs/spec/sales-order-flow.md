@@ -74,7 +74,7 @@ allowed, and the details. It is saved right after create with `PATCH /sales/orde
 
 ### Live totals (server preview)
 
-While a new or edited draft has a customer and only valid lines, the screen sends the save body to
+While a new or edited draft has a customer and only valid lines (a product with variants needs its variant), the screen sends the save body to
 `POST /sales/orders/preview` (a draft: `POST /sales/orders/{id}/preview`, with `version`), debounced 500 ms.
 - **Same code as the save:** the server runs the real create / update (validation, pricing engine, fiscal position,
   tax engine, totals, approval rules, stock check) in a transaction that is always rolled back.

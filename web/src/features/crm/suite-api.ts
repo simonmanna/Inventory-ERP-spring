@@ -774,7 +774,7 @@ export function useCrmDashboard(scope: string) {
 }
 
 /** A product as `/products` lists it; also carries its units (ADR-S003) for line unit pickers. */
-export interface ProductOption extends UnitAwareProduct { id: string; name: string; code: string | null; salesPrice: number | string | null; taxId: string | null; image?: string | null }
+export interface ProductOption extends UnitAwareProduct { id: string; name: string; code: string | null; salesPrice: number | string | null; taxId: string | null; image?: string | null; hasVariants?: boolean }
 
 export function useProductOptions() {
   return useQuery({

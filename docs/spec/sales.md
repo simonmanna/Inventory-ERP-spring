@@ -1329,3 +1329,21 @@ Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).
   200), and the form keeps one key across retries.
 - **Tests:** `SalesOrderPreviewIT` (preview = save with engine price, product tax, discounts, foreign currency and
   fiscal position; nothing kept; edit preview; 403; tenancy), `SalesOrderCreateIdempotencyIT`.
+
+### Browser checks on live DEMO (2026-12-05, after the deploy of main 1de710d2)
+
+All passed:
+- the duplicate-product prompt (merge, and Back to keep a second line);
+- an incomplete line blocks the save with a line message;
+- a variant line (GR-TIL-VIS) is priced by the preview;
+- the stock popover (on hand / reserved / available);
+- the unsaved-changes guard on an in-app link, Back, and reload;
+- preview total = saved total (UGX 46,020);
+- the Approvals tab shows the submission and the manager's rejection.
+
+The test draft (SO-2026-00032) was deleted afterwards.
+
+Found and fixed: picking a product that has variants sent the preview before a variant was chosen. The server refused
+it ("Choose a variant for …", 400), so the totals panel showed "Preview unavailable". A line whose product has
+variants and none chosen is now incomplete on screen: no preview, and the save stops with "Choose a variant". This is
+the same rule as `ProductVariantService.resolve`.
