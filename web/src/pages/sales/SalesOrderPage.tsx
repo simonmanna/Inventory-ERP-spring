@@ -68,10 +68,12 @@ const blankLine = (): DraftOrderLine => ({ productId: null, description: '', qua
 /** A row nobody typed in (the empty starter row): ignored on save, never an error. */
 const untouched = (l: DraftOrderLine) => !l.productId && !l.description?.trim() && !n(l.unitPrice) && !n(l.discountPercent);
 /** Field problems of a line (SO entry validation); empty when the line can be saved. */
-function lineProblems(l: DraftOrderLine): string[] {
+function lineProblems(l: DraftOrderLine, needsVariant = false): string[] {
   if (untouched(l)) return [];
   const out: string[] = [];
   if (!l.productId && !l.description?.trim()) out.push(tx('Choose a product or type a description'));
+  // the server refuses a product with variants without one (ProductVariantService.resolve); the preview would 400
+  if (needsVariant) out.push(tx('Choose a variant'));
   if (!(n(l.quantity) > 0)) out.push(tx('Quantity must be more than 0'));
   if (n(l.unitPrice) < 0) out.push(tx('Price cannot be negative'));
   if (n(l.discountPercent) < 0 || n(l.discountPercent) > 100) out.push(tx('Discount must be between 0 and 100'));
@@ -264,7 +266,10 @@ export function SalesOrderPage() {
     return salesApi.updateOrder({ id: o!.id, ...body, version: o!.version });
   });
   // Server preview (same code as the save, rolled back) while a new or edited draft is complete enough to price.
-  const previewable = editable && (isNew || dirty) && !!partnerId && sentLines.length > 0 && sentLines.every((l) => lineProblems(l).length === 0);
+  const problemsOf = (l: DraftOrderLine) =>
+    lineProblems(l, !!l.productId && !l.variantId && !!products.data?.find((p) => p.id === l.productId)?.hasVariants);
+  const firstProblem = sentLines.map(problemsOf).find((p) => p.length > 0)?.[0];
+  const previewable = editable && (isNew || dirty) && !!partnerId && sentLines.length > 0 && sentLines.every((l) => problemsOf(l).length === 0);
   const preview = useOrderPreview(previewable ? { ...orderBody(), ...(isNew || !o ? {} : { version: o.version }) } : null, isNew ? undefined : o?.id);
   const previewLine = (key: string) => {
     const k = sentLines.findIndex((x) => x.key === key);
@@ -308,7 +313,7 @@ export function SalesOrderPage() {
 
   const doSave = (then?: () => void) => {
     if (!partnerId) return toast.error(tx('Choose a customer'));
-    const bad = lines.map((l, i) => [i, lineProblems(l)] as const).filter(([, p]) => p.length);
+    const bad = lines.map((l, i) => [i, problemsOf(l)] as const).filter(([, p]) => p.length);
     if (bad.length) {
       setShowErrors(true); setTab('lines');
       return toast.error(tx('Fix line {{n}}: {{problem}}', { n: bad[0][0] + 1, problem: bad[0][1][0] }));
@@ -471,7 +476,7 @@ export function SalesOrderPage() {
     <>
       <h2 className="mb-2 font-semibold">{tx('Totals')}
         {previewable && preview.loading && <span className="ml-2 text-xs font-normal text-muted-foreground" role="status">{tx('calculating…')}</span>}
-        {!previewable && (dirty || isNew) && <span className="ml-2 text-xs font-normal text-amber-600">{tx('(estimate — save to recalculate)')}</span>}
+        {!previewable && (dirty || isNew) && <span className="ml-2 text-xs font-normal text-amber-600">{firstProblem ? tx('(estimate — {{problem}})', { problem: firstProblem }) : tx('(estimate — save to recalculate)')}</span>}
       </h2>
       <div className="mb-1 flex items-center justify-between gap-2"><span className="text-muted-foreground">{tx('Order discount %')}</span><Input aria-label={tx('Order discount %')} disabled={!editable} type="number" min={0} max={100} className="h-8 w-24 text-right" value={orderDiscount} onChange={(e) => { setOrderDiscount(Number(e.target.value)); setDirty(true); }} /></div>
       {previewable ? (
@@ -691,7 +696,7 @@ export function SalesOrderPage() {
               </thead>
               <tbody>
                 {lines.map((l, i) => {
-                  const problems = showErrors ? lineProblems(l) : [];
+                  const problems = showErrors ? problemsOf(l) : [];
                   const pl = previewLine(l.key);
                   const source = pl?.priceSource ?? (l.id ? l.priceSource : undefined);
                   return (
