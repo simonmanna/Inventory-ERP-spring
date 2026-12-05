@@ -153,9 +153,9 @@ const quoteToOrderSteps = (): TourStep[] => [
   },
   {
     route: '/sales/orders/:id',
-    anchor: 'sales.order.ribbon',
+    anchor: 'sales.order.progress',
     title: tx('Your sales order'),
-    body: tx('The order carries the customer, lines and prices of the quotation. The ribbon follows it through delivery and invoicing.'),
+    body: tx('The order carries the customer, lines and prices of the quotation. The progress bars follow its approval, delivery, invoicing and collection.'),
     advanceOn: 'next',
   },
 ];
@@ -231,10 +231,10 @@ const confirmAndDeliverSteps = (): TourStep[] => [
 const invoiceSteps = (): TourStep[] => [
   {
     route: '/sales/orders/:id',
-    anchor: 'sales.order.tab.billing',
-    title: tx('Open Billing'),
-    body: tx('Invoices are made from the order. Open the Billing and Payments tab.'),
-    advanceOn: { click: 'sales.order.tab.billing' },
+    anchor: 'sales.order.tab.invoices',
+    title: tx('Open Invoices'),
+    body: tx('Invoices are made from the order. Open the Invoices tab.'),
+    advanceOn: { click: 'sales.order.tab.invoices' },
   },
   {
     route: '/sales/orders/:id',

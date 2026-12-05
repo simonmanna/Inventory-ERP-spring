@@ -25,7 +25,7 @@ import { date, money } from '@/lib/format';
 import { useAsk } from '@/components/ask-dialog';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
-import { crmApi, useProductOptions, useTaxOptions } from '@/features/crm/suite-api';
+import { crmApi, useCrmUsers, useProductOptions, useTaxOptions } from '@/features/crm/suite-api';
 import { UnitSelect } from '@/components/unit-select';
 import { LineColumnsPicker, useLineColumns, type LineColumn } from '@/components/line-columns';
 import { defaultUnitId, unitPrice as priceForUnit, unitPriceUnknown, withVariantPrices } from '@/features/products/units';
@@ -36,8 +36,12 @@ import {
 } from '@/features/sales/api';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
-import { INVOICE_LABEL, InlineField, OrderStatusPill, PaymentPill, SmartButton, StatusRibbon } from './sales-ui';
-import { CreditPanel } from './CreditPage';
+import { InlineField, OrderStatusPill, PaymentPill, SmartButton } from './sales-ui';
+import { CustomerSummary, OrderFinancialSummary, OrderProgressStrip } from './OrderOverview';
+import { OrderApprovalsTab, OrderInvoicesTab, OrderPaymentsTab } from './OrderDocumentsTabs';
+import { useUnsavedGuard } from './use-unsaved-guard';
+import { AvailabilityCell } from './line-availability';
+import { useLinesAvailability } from './use-lines-availability';
 import { AvailabilityPanel } from './AvailabilityPanel';
 import { FulfilmentPanel } from './FulfilmentPanel';
 import { emptyHandover, saveHandoverDraft, type HandoverForm } from './handover-draft';
@@ -47,7 +51,6 @@ import { NewReturnDialog } from './ReturnsPages';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { FromSalesOrderDialog } from '@/features/projects/from-sales-order-dialog';
 import { MilestonesPanel } from './DeliveriesPages';
-import { idempotentPost } from '@/lib/idempotent-request';
 import { openWhatsapp, whatsappNumber } from '@/lib/whatsapp';
 import { OrderDeliveryTab } from './delivery/OrderDeliveryTab';
 import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
@@ -57,8 +60,24 @@ import { FiscalPanel } from './SaleFiscalPanel';
 
 /** A draft line with its typed size (ADR-S066: sold by length / area / volume). */
 /** `priceUnknown` (screen only): the unit's conversion is unknown here, so the price was cleared and must be typed. */
-type DraftOrderLine = SalesOrderLine & { size: LineSize; priceUnknown?: boolean };
-const blankLine = (): DraftOrderLine => ({ productId: null, description: '', quantity: 1, unitPrice: 0, discountPercent: 0, taxId: null, size: EMPTY_SIZE });
+/** `key` (screen only): stable React key for lines not saved yet; `taxTouched`: the tax was picked by hand. */
+type DraftOrderLine = SalesOrderLine & { size: LineSize; priceUnknown?: boolean; key: string; taxTouched?: boolean; discTouched?: boolean };
+const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random()}`);
+const blankLine = (): DraftOrderLine => ({ productId: null, description: '', quantity: 1, unitPrice: 0, discountPercent: 0, taxId: null, size: EMPTY_SIZE, key: newKey() });
+/** A row nobody typed in (the empty starter row): ignored on save, never an error. */
+const untouched = (l: DraftOrderLine) => !l.productId && !l.description?.trim() && !n(l.unitPrice) && !n(l.discountPercent);
+/** Field problems of a line (SO entry validation); empty when the line can be saved. */
+function lineProblems(l: DraftOrderLine): string[] {
+  if (untouched(l)) return [];
+  const out: string[] = [];
+  if (!l.productId && !l.description?.trim()) out.push(tx('Choose a product or type a description'));
+  if (!(n(l.quantity) > 0)) out.push(tx('Quantity must be more than 0'));
+  if (n(l.unitPrice) < 0) out.push(tx('Price cannot be negative'));
+  if (n(l.discountPercent) < 0 || n(l.discountPercent) > 100) out.push(tx('Discount must be between 0 and 100'));
+  return out;
+}
+/** Fields whose change makes the server's stored line subtotal stale. */
+const PRICED_FIELDS = ['productId', 'variantId', 'quantity', 'unitPrice', 'discountPercent', 'uomId', 'size'] as const;
 
 /** Quantity input; derived (read-only) while the product is sold by size and the size is typed. */
 function OrderQtyInput({ productId, size, disabled, value, onChange }: {
@@ -69,12 +88,13 @@ function OrderQtyInput({ productId, size, disabled, value, onChange }: {
   return <Input disabled={disabled} readOnly={derived} title={derived ? tx('Computed from the size') : undefined} type="number" min={0}
     className={cn('text-right', derived && 'bg-muted/50')} value={value} onChange={(e) => onChange(Number(e.target.value))} />;
 }
-const n = (v: unknown) => Number(v ?? 0);
+function n(v: unknown) { return Number(v ?? 0); }
 
-/** Optional columns of the order lines table (Odoo-style column picker). */
-type LineCol = 'description' | 'uom' | 'discount' | 'taxes';
-const LINE_COLS: Array<LineColumn<LineCol>> = [
-  ['description', tx('Description')], ['uom', tx('UoM')], ['discount', tx('Disc.%')], ['taxes', tx('Taxes')],
+/** Optional columns of the order lines table (Odoo-style column picker); labels translated at render time. */
+type LineCol = 'sku' | 'description' | 'available' | 'uom' | 'discount' | 'taxes';
+const LINE_COL_KEYS: LineCol[] = ['sku', 'description', 'available', 'uom', 'discount', 'taxes'];
+const lineCols = (): Array<LineColumn<LineCol>> => [
+  ['sku', tx('SKU')], ['description', tx('Description')], ['available', tx('Available')], ['uom', tx('UoM')], ['discount', tx('Disc.%')], ['taxes', tx('Taxes')],
 ];
 const TAB_TRIGGER = '-mb-px rounded-none rounded-t-md border border-transparent px-4 py-2 data-[state=active]:border-border data-[state=active]:border-b-card data-[state=active]:bg-card data-[state=active]:shadow-none';
 
@@ -97,6 +117,9 @@ export function SalesOrderPage() {
   const [customerRef, setCustomerRef] = useState('');
   const [agreementId, setAgreementId] = useState('');
   const [requestedDate, setRequestedDate] = useState('');
+  const [commitmentDate, setCommitmentDate] = useState('');
+  const [ownerId, setOwnerId] = useState('');
+  const [showErrors, setShowErrors] = useState(false);
   const [notes, setNotes] = useState('');
   const [header, setHeader] = useState<OrderHeader>(blankHeader);
   const [orderDiscount, setOrderDiscount] = useState(0);
@@ -107,17 +130,21 @@ export function SalesOrderPage() {
   const [reason, setReason] = useState('');
   const [closeLine, setCloseLine] = useState<string | null>(null);
   const [tab, setTab] = useState('lines');
-  const { cols, show, toggle } = useLineColumns<LineCol>('sales-order-lines.columns', LINE_COLS, ['description', 'uom', 'discount', 'taxes']);
+  const LINE_COLS = lineCols();
+  const { cols, show, toggle } = useLineColumns<LineCol>('sales-order-lines.columns.v2', LINE_COLS, LINE_COL_KEYS);
+  const users = useCrmUsers();
+  const baseCurrency = useBaseCurrency();
 
   // SF-34: a background refetch (window focus, an invalidation) reset the form and silently dropped unsaved edits. The
   // form loads an order once, and again only when it was saved or there is nothing unsaved.
   const loaded = useRef<{ id: string; version: unknown } | null>(null);
+  // unsaved edits are protected on reload / close, in-app links and Back / Forward
+  useUnsavedGuard(dirty);
+  // a processed order opens on its overview; a draft on its lines
+  const opened = useRef<string | null>(null);
   useEffect(() => {
-    if (!dirty) return undefined;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+    if (o && opened.current !== o.id) { opened.current = o.id; setTab(o.status === 'draft' ? 'lines' : 'overview'); }
+  }, [o]);
 
   useEffect(() => {
     if (o) {
@@ -127,15 +154,19 @@ export function SalesOrderPage() {
       loaded.current = { id: o.id, version };
       setPartnerId(o.partnerId); setPartnerName(o.partnerName); setCustomerRef(o.customerRef ?? ''); setAgreementId(o.agreementId ?? '');
       setRequestedDate(o.requestedDate?.slice(0, 10) ?? '');
+      setCommitmentDate(o.commitmentDate?.slice(0, 10) ?? '');
+      setOwnerId(o.ownerId ?? '');
       setOrderDiscount(Number(o.orderDiscountPercent ?? 0));
       setHeader({ branchId: o.branchId ?? '', locationId: o.locationId ?? '', paymentTermId: o.paymentTermId ?? '', currencyCode: o.currencyCode ?? '', exchangeRate: Number(o.exchangeRate ?? 1), priority: Number(o.priority ?? 0), paymentMode: o.paymentMode ?? 'credit' });
-      setNotes(o.notes ?? ''); setLines(o.lines?.length ? o.lines.map((l) => ({ ...l, size: sizeOf(l as Parameters<typeof sizeOf>[0]) })) : [blankLine()]); setDirty(false);
+      setNotes(o.notes ?? ''); setLines(o.lines?.length ? o.lines.map((l) => ({ ...l, key: l.id ?? newKey(), size: sizeOf(l as Parameters<typeof sizeOf>[0]) })) : [blankLine()]); setDirty(false); setShowErrors(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reloads on a new order payload only; `dirty` is read, not watched
   }, [o]);
 
   // ADR-S094 §4.2: a draft waiting for approval keeps its content until it is withdrawn
   const editable = isNew || (o?.status === 'draft' && o.approvalStatus !== 'pending' && has(P.orderWrite));
+  // stock of the lines being typed, at the header warehouse (POST /sales/atp)
+  const availability = useLinesAvailability(lines, header.locationId, editable && show('available') && has(P.orderRead));
   const timezone = useAuthStore((s) => s.organization?.timezone);
   const orgName = useAuthStore((s) => s.organization?.name);
   const headerOptions = useHeaderOptions();
@@ -151,20 +182,27 @@ export function SalesOrderPage() {
     enabled: !!partnerId && editable && has(P.agreementRead), retry: false,
   });
   const productOpts = useMemo(() => (products.data ?? []).map((p) => ({ value: p.id, label: p.name, code: p.code ?? undefined })), [products.data]);
-  const patchLine = (i: number, p: Partial<DraftOrderLine>) => { setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l))); setDirty(true); };
+  const patchLine = (i: number, p: Partial<DraftOrderLine>) => {
+    // a changed quantity, price, discount, unit or product makes the saved subtotal stale: show the estimate instead
+    const stale = PRICED_FIELDS.some((f) => f in p);
+    setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p, ...(stale ? { lineSubtotal: undefined } : {}) } : l))); setDirty(true);
+  };
   /**
    * Audit 2026-12-01 (enhancement): the price engine's price and discount for a picked product (customer, branch,
    * currency, agreement), shown at once instead of 0 until Save. Best effort: the server prices the line on save anyway.
    */
-  const livePrice = (i: number, productId: string, quantity: number, uomId?: string | null) => {
+  const livePrice = (i: number, productId: string, quantity: number, uomId?: string | null, variantId?: string | null) => {
     if (!has(PERMISSIONS.sales.quotationWrite)) return;
     crmApi.resolveQuotePrices({ partnerId: partnerId || undefined, branchId: header.branchId || undefined, currencyCode: header.currencyCode || undefined,
-      agreementId: agreementId || undefined, lines: [{ productId, quantity: quantity || 1, uomId: uomId || undefined }] })
+      agreementId: agreementId || undefined, lines: [{ productId, quantity: quantity || 1, uomId: uomId || undefined, variantId: variantId || undefined }] })
       .then((r) => {
-        const p = r.lines?.[0];
+        const p = r.lines?.[0] as ({ unitPrice: number; discountPercent: number; taxId?: string | null; source?: string } | undefined);
         if (!p) return;
         setLines((ls) => ls.map((l, j) => (j === i && l.productId === productId && l.priceSource !== 'manual'
-          ? { ...l, unitPrice: Number(p.unitPrice), discountPercent: Number(p.discountPercent), priceUnknown: false } : l)));
+          // a discount typed while the price was on its way stays
+          ? { ...l, unitPrice: Number(p.unitPrice), ...(l.discTouched ? {} : { discountPercent: Number(p.discountPercent) }), priceUnknown: false, lineSubtotal: undefined,
+              // the engine's tax (the product's) shows at once; a tax picked by hand stays
+              ...(l.taxTouched ? {} : { taxId: p.taxId ?? l.taxId ?? null }) } : l)));
       })
       .catch(() => undefined);
   };
@@ -181,7 +219,7 @@ export function SalesOrderPage() {
   };
 
   const save = useSalesMutation(async () => {
-    const lineBody = lines.filter((l) => l.productId || l.description).map((l) => ({
+    const lineBody = lines.filter((l) => !untouched(l)).map((l) => ({
       productId: l.productId || undefined, variantId: l.variantId || undefined, description: l.description || undefined, quantity: n(l.quantity),
       // the size (when typed) decides the quantity server-side; the size fields only render for sized products
       ...(l.productId ? sizePayload(l.size, 'volume') : {}),
@@ -196,7 +234,8 @@ export function SalesOrderPage() {
       taxId: l.taxId || null, promisedDate: l.promisedDate || undefined,
     }));
     const body = {
-      partnerId, customerRef, requestedDate: requestedDate || undefined, notes,
+      partnerId, customerRef, requestedDate: requestedDate || undefined, commitmentDate: commitmentDate || undefined, notes,
+      ...(ownerId ? { ownerId } : {}),
       branchId: header.branchId || null, locationId: header.locationId || null, paymentTermId: header.paymentTermId || null,
       orderDiscountPercent: orderDiscount || null, paymentMode: header.paymentMode,
       ...(header.currencyCode ? { currencyCode: header.currencyCode, ...(header.exchangeRate > 0 ? { exchangeRate: header.exchangeRate } : {}) } : {}), priority: header.priority,
@@ -214,6 +253,11 @@ export function SalesOrderPage() {
 
   const doSave = (then?: () => void) => {
     if (!partnerId) return toast.error(tx('Choose a customer'));
+    const bad = lines.map((l, i) => [i, lineProblems(l)] as const).filter(([, p]) => p.length);
+    if (bad.length) {
+      setShowErrors(true); setTab('lines');
+      return toast.error(tx('Fix line {{n}}: {{problem}}', { n: bad[0][0] + 1, problem: bad[0][1][0] }));
+    }
     save.mutate(undefined, {
       onSuccess: async (s) => {
         setDirty(false);
@@ -282,20 +326,14 @@ export function SalesOrderPage() {
     const reason = await ask({ title: tx('Credit undelivered'), description: tx('Credit notes are posted for the {{qty}} invoiced but not delivered, against the invoices that billed them, and the line is closed short.', { qty }), label: tx('Reason'), confirmLabel: tx('Credit and close') });
     if (reason) creditRest.mutate({ id: o.id, lineId, reason }, { onSuccess: () => toast.success(tx('Undelivered quantity credited; line closed short')), onError: (e) => toast.error(apiErrorMessage(e, tx('Action failed'))) });
   };
-  const ribbon = [tx('Quotation'), tx('Sales order'), tx('Delivered'), tx('Invoiced')];
-  const step = !o ? 1 : o.invoiceStatus === 'invoiced' ? 3 : o.deliveryStatus === 'full' ? 2 : 1;
-  const currency = o?.currencyCode;
+  // the currency being typed (a new or edited order), else the saved one, else the company's
+  const currency = header.currencyCode || o?.currencyCode || baseCurrency || undefined;
   const est = lines.reduce((s, l) => s + n(l.quantity) * n(l.unitPrice) * (1 - n(l.discountPercent) / 100), 0);
+  const busy = save.isPending || action.isPending;
   const rel = o?.relations;
   const fulfilling = !!o && ['confirmed', 'done'].includes(o.status);
   const ico = 'mr-2 h-4 w-4';
-  // Actions menu: invoice what is billable now (the same call as the Billing tab), customer copies, WhatsApp
-  const createInvoice = () => {
-    if (!o) return;
-    idempotentPost<{ id: string; documentNumber: string }>(`/sales/orders/${o.id}/invoices`, { mode: 'regular' })
-      .then((d) => { void qc.invalidateQueries({ queryKey: ['sales'] }); toast.success(tx('Draft invoice') + ' ' + d.documentNumber); navigate(`/invoices/${d.id}`); })
-      .catch((e) => toast.error(apiErrorMessage(e, tx('Could not create the invoice'))));
-  };
+  // Actions menu: customer copies (PDF / Excel), WhatsApp, change, return, project, proforma, repeat, cancel
   const download = async (kind: 'pdf' | 'xlsx') => {
     if (!o) return;
     try {
@@ -331,7 +369,6 @@ export function SalesOrderPage() {
   if (o) {
     if (open && !o.onHold && has(P.orderHoldRelease)) menu.push({ key: 'hold', label: tx('Hold'), icon: <Pause className={ico} />, onSelect: () => { setReason(''); setDialog('hold'); } });
     if ((status === 'draft' || (o.onHold && o.holdKind !== 'manual')) && has(P.orderWrite)) menu.push({ key: 'credit', label: tx('Ask for credit approval'), icon: <FileSignature className={ico} />, onSelect: async () => { const reason = await ask({ title: tx('Ask for credit approval'), label: tx('Why should this order be allowed over the limit?'), confirmLabel: tx('Send request') }); if (reason) api.post(`/sales/orders/${o.id}/credit-request`, { reason }).then(() => toast.success(tx('Credit request sent'))).catch((err) => toast.error(apiErrorMessage(err, tx('Action failed')))); } });
-    if (fulfilling && !o.onHold && o.invoiceStatus !== 'invoiced' && has(P.invoiceCreate)) menu.push({ key: 'invoice', label: tx('Create invoice'), icon: <Receipt className={ico} />, onSelect: createInvoice });
     menu.push({ key: 'pdf', label: tx('Download PDF'), icon: <FileDown className={ico} />, onSelect: () => void download('pdf') });
     menu.push({ key: 'xlsx', label: tx('Download Excel'), icon: <FileSpreadsheet className={ico} />, onSelect: () => void download('xlsx') });
     menu.push({ key: 'whatsapp', label: tx('Send to WhatsApp'), icon: <MessageCircle className={ico} />, onSelect: sendWhatsapp });
@@ -344,6 +381,13 @@ export function SalesOrderPage() {
     if (!['cancelled', 'done'].includes(status) && has(P.orderCancel)) menu.push({ key: 'cancel', label: tx('Cancel order'), icon: <XCircle className={ico} />, danger: true, onSelect: () => { setReason(''); setDialog('cancel'); } });
     if (status === 'draft' && has(P.orderWrite)) menu.push({ key: 'delete', label: tx('Delete draft'), icon: <Trash2 className={ico} />, danger: true, onSelect: async () => { if (await ask({ title: tx('Delete this draft?'), description: tx('The draft order and its lines are removed. This cannot be undone.'), confirmLabel: tx('Delete'), destructive: true }) !== null) del.mutate(o.id, { onSuccess: () => navigate('/sales/orders'), onError: (e) => toast.error(apiErrorMessage(e, tx('Could not delete'))) }); } });
   }
+  type Primary = { label: string; icon: ReactNode; onClick: () => void };
+  let primary: Primary | null = null;
+  if (o && fulfilling && !o.onHold) {
+    if (o.status === 'confirmed' && o.deliveryStatus !== 'full' && has(P.deliveryWrite)) primary = { label: tx('Create delivery'), icon: <Truck className="mr-1.5 h-4 w-4" />, onClick: () => setTab('delivery') };
+    else if (['to_invoice', 'partial'].includes(o.invoiceStatus) && has(P.invoiceCreate)) primary = { label: tx('Create invoice'), icon: <Receipt className="mr-1.5 h-4 w-4" />, onClick: () => setTab('invoices') };
+    else if ((rel?.invoices.length ?? 0) > 0) primary = { label: tx('View invoices'), icon: <Receipt className="mr-1.5 h-4 w-4" />, onClick: () => setTab('invoices') };
+  }
   const pickPartner = (pid: string, name: string | null) => {
     setPartnerId(pid); setPartnerName(name || null); setDirty(true);
   };
@@ -352,7 +396,7 @@ export function SalesOrderPage() {
       {editable ? (
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <PartnerPicker value={partnerId} label={partnerName} onPick={(i, nm) => pickPartner(i, nm)} />
+            <PartnerPicker type="customer" value={partnerId} label={partnerName} onPick={(i, nm) => pickPartner(i, nm)} />
           </div>
           {has(PERMISSIONS.partners.create) && (
             <Button type="button" variant="outline" size="icon" className="shrink-0" title={tx('New customer')} aria-label={tx('New customer')} onClick={() => setNewCustomerOpen(true)}>
@@ -361,6 +405,7 @@ export function SalesOrderPage() {
           )}
         </div>
       ) : <span className="font-medium">{o?.partnerName}</span>}
+      {editable && partnerId && <CustomerSummary partnerId={partnerId} />}
     </InlineField>
   );
   const totals = (
@@ -373,10 +418,38 @@ export function SalesOrderPage() {
     </>
   );
 
-  const headerProps = { value: header, customerRef, disabled: !editable, onChange: (h: OrderHeader) => { setHeader(h); setDirty(true); }, onCustomerRef: (v: string) => { setCustomerRef(v); setDirty(true); } };
+  const headerProps = {
+    value: header, customerRef, disabled: !editable,
+    onChange: (h: OrderHeader) => {
+      if (h.locationId !== header.locationId && (!handover.locationId || handover.locationId === header.locationId)) setHandover({ ...handover, locationId: h.locationId });
+      setHeader(h); setDirty(true);
+    },
+    onCustomerRef: (v: string) => { setCustomerRef(v); setDirty(true); },
+  };
+  const dateField = (key: string, label: string, value: string, set: (v: string) => void, saved?: string | null): [string, ReactNode] => [key, (
+    <InlineField key={key} label={label}>
+      {editable
+        ? <Input type="date" aria-label={label} value={value} onChange={(e) => { set(e.target.value); setDirty(true); }} />
+        : <span>{saved ? date(saved) : <span className="text-muted-foreground">-</span>}</span>}
+    </InlineField>
+  )];
+  const salesperson: [string, ReactNode] = ['owner', (
+    <InlineField key="owner" label={tx('Salesperson')}>
+      {editable && (users.data?.length ?? 0) > 0
+        ? (
+          <select aria-label={tx('Salesperson')} className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={ownerId} onChange={(e) => { setOwnerId(e.target.value); setDirty(true); }}>
+            <option value="">{tx('Me')}</option>
+            {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        )
+        : <span>{o?.ownerName ?? <span className="text-muted-foreground">-</span>}</span>}
+    </InlineField>
+  )];
   const headerFields: Array<[string, ReactNode]> = [
     ['customer', customerField],
-    ...(!isNew && o?.customerRef ? [['customerRef', <OrderHeaderFields key="customerRef" only={['customerRef']} {...headerProps} />] as [string, ReactNode]] : []),
+    // Customer PO: always typed on a new or draft order, shown when set
+    ...(editable || o?.customerRef ? [['customerRef', <OrderHeaderFields key="customerRef" only={['customerRef']} {...headerProps} />] as [string, ReactNode]] : []),
+    salesperson,
     ['payment', <OrderHeaderFields key="payment" only={['payment']} {...headerProps} />],
     ...(o ? [['source', (
       <InlineField key="source" label={tx('Source Doc')}>
@@ -386,6 +459,7 @@ export function SalesOrderPage() {
       </InlineField>
     )] as [string, ReactNode]] : []),
     ['branch', <OrderHeaderFields key="branch" only={['branch']} {...headerProps} />],
+    ['warehouse', <OrderHeaderFields key="warehouse" only={['warehouse']} {...headerProps} />],
     ['terms', <OrderHeaderFields key="terms" only={['terms']} {...headerProps} />],
     // SF-14: foreign-currency orders work end to end (invoice in the order currency, receipt in it, rate from the table)
     ['currency', <OrderHeaderFields key="currency" only={['currency']} {...headerProps} />],
@@ -398,11 +472,43 @@ export function SalesOrderPage() {
         </select>
       </InlineField>
     )] as [string, ReactNode]] : []),
-    ...(o ? [['orderDate', <InlineField key="orderDate" label={tx('Order Date')}>{date(o.createdAt)}</InlineField>] as [string, ReactNode]] : []),
+    dateField('requestedDate', tx('Requested date'), requestedDate, setRequestedDate, o?.requestedDate),
+    dateField('commitmentDate', tx('Commitment date'), commitmentDate, setCommitmentDate, o?.commitmentDate),
+    ['priority', <OrderHeaderFields key="priority" only={['priority']} {...headerProps} />],
+    ...(o ? [['orderDate', <InlineField key="orderDate" label={tx('Order Date')}>{date(o.createdAt)}{o.confirmedAt && <span className="ml-2 text-xs text-muted-foreground">{tx('confirmed')} {date(o.confirmedAt)}</span>}</InlineField>] as [string, ReactNode]] : []),
     ...(o?.cancelledAt ? [['cancelled', <InlineField key="cancelled" label={tx('Cancelled')}>{date(o.cancelledAt)} — {o.cancelReason}</InlineField>] as [string, ReactNode]] : []),
   ];
-  // the order's dispatch warehouse lives on the Delivery & fulfilment tab
-  const warehouseField = <OrderHeaderFields only={['warehouse']} {...headerProps} />;
+
+  // New: lines + delivery plan. Saved: the order's operational view (docs/spec/sales-order-flow.md §Detail).
+  const tabs: Array<[string, string]> = !o
+    ? [['lines', tx('Order lines')], ['delivery', tx('Delivery plan')]]
+    : [['overview', tx('Overview')], ['lines', tx('Order lines')], ['delivery', tx('Deliveries')], ['invoices', tx('Invoices')],
+      ['payments', tx('Payments')], ['approvals', tx('Approvals')], ['activity', tx('Activity & audit')]];
+  const productById = (pid: string | null | undefined) => (pid ? products.data?.find((p) => p.id === pid) : undefined);
+  const pickProduct = async (i: number, v: string) => {
+    const l = lines[i];
+    const prod = productById(v);
+    const uomId = defaultUnitId(prod, 'sales') ?? null;
+    const other = v ? lines.findIndex((x, j) => j !== i && x.productId === v && !x.variantId) : -1;
+    if (other >= 0 && !hasSize(l.size)) {
+      const merge = await ask({ title: tx('Same product already on line {{n}}', { n: other + 1 }), description: tx('Add this quantity to line {{n}} instead of a second line?', { n: other + 1 }), confirmLabel: tx('Merge quantities') });
+      if (merge !== null) {
+        setLines((ls) => ls.map((x, j) => (j === other ? { ...x, quantity: n(x.quantity) + n(l.quantity || 1), lineSubtotal: undefined } : x)).filter((_, j) => j !== i));
+        setDirty(true);
+        return;
+      }
+    }
+    patchLine(i, { discTouched: false, productId: v || null, variantId: null, size: EMPTY_SIZE, uomId, description: l.description || productOpts.find((p) => p.value === v)?.label || '', priceSource: undefined, priceUnknown: false, discountPercent: 0,
+      ...(l.taxTouched ? {} : { taxId: prod?.taxId ?? null }), ...(v ? estimatePatch(v, null, uomId) : {}) });
+    if (v) livePrice(i, v, n(l.quantity), uomId);
+  };
+  const addLine = () => { setLines((ls) => [...ls, blankLine()]); setDirty(true); };
+  const duplicateLine = (i: number) => { setLines((ls) => [...ls.slice(0, i + 1), { ...ls[i], id: undefined, key: newKey(), lineSubtotal: undefined, qty: undefined }, ...ls.slice(i + 1)]); setDirty(true); };
+  const enterAddsLine = (i: number) => (e: React.KeyboardEvent) => {
+    // a picker's search box (rendered in a portal, but its events bubble through React) handles its own Enter
+    if (e.key === 'Enter' && !e.defaultPrevented && i === lines.length - 1 && (e.target as HTMLElement).tagName === 'INPUT'
+      && e.currentTarget.contains(e.target as Node)) { e.preventDefault(); addLine(); }
+  };
 
   return (
     <div className="space-y-4">
@@ -416,18 +522,19 @@ export function SalesOrderPage() {
           {o && <span className="ml-3"><OrderStatusPill status={stage} approval={o.approvalStatus} onHold={o.onHold} /></span>}
           {o && o.status !== 'draft' && <span className="ml-1"><PaymentPill status={o.paymentStatus} /></span>}
         </div>
-        {status !== 'cancelled' && <div data-tour="sales.order.ribbon" className="w-full max-w-md"><StatusRibbon steps={ribbon} current={step} /></div>}
       </div>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div data-tour="sales.order.actions" className="flex flex-wrap items-center gap-2">
-          {editable && <Button onClick={() => doSave()} disabled={save.isPending}>{tx('Save')}</Button>}
-          {allowed('confirm') && <Button data-tour="sales.order.confirm" variant="secondary" disabled={action.isPending} onClick={() => dirty ? doSave(() => run('confirm')) : run('confirm')}>{tx('Confirm order')}</Button>}
-          {allowed('submit_approval') && <Button variant="secondary" disabled={action.isPending} onClick={submitForApproval}>{tx('Submit for approval')}</Button>}
-          {allowed('withdraw_approval') && <Button variant="outline" disabled={action.isPending} onClick={() => run('withdraw-approval', {})}>{tx('Withdraw from approval')}</Button>}
-          {allowed('approve') && <Button disabled={action.isPending} onClick={() => run('approve', {})}>{tx('Approve')}</Button>}
-          {allowed('reject') && o && <Button variant="destructive" disabled={action.isPending} onClick={async () => { const r = await ask({ title: `${tx('Reject')} ${o.number}?`, label: tx('Reason'), confirmLabel: tx('Reject'), destructive: true }); if (r) run('reject', { reason: r }); }}>{tx('Reject')}</Button>}
-          {o?.onHold && has(P.orderHoldRelease) && <Button variant="outline" onClick={() => run('release')}><Play className="mr-1.5 h-4 w-4" />{tx('Release')}</Button>}
+          {editable && <Button onClick={() => doSave()} disabled={busy}>{save.isPending ? tx('Saving…') : isNew ? tx('Save as draft') : tx('Save')}</Button>}
+          {allowed('confirm') && <Button data-tour="sales.order.confirm" variant="secondary" disabled={busy} onClick={() => dirty ? doSave(() => run('confirm')) : run('confirm')}>{action.isPending ? tx('Working…') : tx('Confirm order')}</Button>}
+          {allowed('submit_approval') && <Button variant="secondary" disabled={busy} onClick={submitForApproval}>{tx('Submit for approval')}</Button>}
+          {allowed('withdraw_approval') && <Button variant="outline" disabled={busy} onClick={() => run('withdraw-approval', {})}>{tx('Withdraw from approval')}</Button>}
+          {allowed('approve') && <Button disabled={busy} onClick={() => run('approve', {})}>{tx('Approve')}</Button>}
+          {allowed('reject') && o && <Button variant="destructive" disabled={busy} onClick={async () => { const r = await ask({ title: `${tx('Reject')} ${o.number}?`, label: tx('Reason'), confirmLabel: tx('Reject'), destructive: true }); if (r) run('reject', { reason: r }); }}>{tx('Reject')}</Button>}
+          {o?.status === 'draft' && o.approvalStatus === 'pending' && !allowed('approve') && !allowed('withdraw_approval') && <span className="text-sm text-amber-700">{tx('Awaiting approval')}</span>}
+          {o?.onHold && has(P.orderHoldRelease) && <Button disabled={busy} onClick={() => run('release')}><Play className="mr-1.5 h-4 w-4" />{tx('Release')}</Button>}
+          {primary && !o?.onHold && <Button onClick={primary.onClick}>{primary.icon}{primary.label}</Button>}
           {menu.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -447,8 +554,8 @@ export function SalesOrderPage() {
         <div data-tour="sales.order.links" className="flex flex-wrap gap-2">
           <SmartButton icon={<FileText className="h-4 w-4" />} count={rel?.quotation ? 1 : 0} label={tx('Quotation')} disabled={!rel?.quotation} onClick={() => rel?.quotation && navigate(`/sales/quotations/${rel.quotation.id}`)} />
           <SmartButton icon={<Truck className="h-4 w-4" />} count={rel?.deliveries.length ?? 0} label={tx('Deliveries')} disabled={!rel?.deliveries.length} onClick={() => rel?.deliveries.length && navigate(`/sales/deliveries?orderId=${o?.id}`)} />
-          <SmartButton icon={<Receipt className="h-4 w-4" />} count={rel?.invoices.length ?? 0} label={tx('Invoices')} disabled={!rel?.invoices.length} onClick={() => rel?.invoices.length && navigate(`/invoices/${rel.invoices[0].id}`)} />
-          <SmartButton icon={<FileSignature className="h-4 w-4" />} count={rel?.changeRequests ?? 0} label={tx('Change requests')} disabled={!rel?.changeRequests} onClick={() => setTab('other')} />
+          <SmartButton icon={<Receipt className="h-4 w-4" />} count={rel?.invoices.length ?? 0} label={tx('Invoices')} disabled={!rel?.invoices.length} onClick={() => { if (rel?.invoices.length === 1) navigate(`/invoices/${rel.invoices[0].id}`); else if (rel?.invoices.length) setTab('invoices'); }} />
+          <SmartButton icon={<FileSignature className="h-4 w-4" />} count={rel?.changeRequests ?? 0} label={tx('Change requests')} disabled={!rel?.changeRequests} onClick={() => setTab('activity')} />
           <SmartButton icon={<History className="h-4 w-4" />} count={rel?.revisions ?? 0} label={tx('Revisions')} disabled={!rel?.revisions} onClick={() => setDialog('revisions')} />
         </div>
       </div>
@@ -456,6 +563,7 @@ export function SalesOrderPage() {
       {o?.status === 'draft' && o.approvalStatus === 'pending' && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-transparent"><p className="font-semibold">{tx('Waiting for approval')}</p><ul className="ml-4 list-disc">{o.approvalReasons.map((r) => <li key={r}>{r}</li>)}</ul><p className="mt-1 text-xs">{tx('Withdraw it from approval to change its lines, prices or terms.')}</p></div>}
       {o?.status === 'draft' && o.approvalStatus === 'required' && o.approvalReasons?.length > 0 && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-transparent"><p className="font-semibold">{tx('This order needs approval before it can be confirmed')}</p><ul className="ml-4 list-disc">{o.approvalReasons.map((r) => <li key={r}>{r}</li>)}</ul></div>}
       {o?.status === 'draft' && o.approvalStatus === 'rejected' && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 dark:bg-transparent"><p>{o.approvalReasons?.join(' · ')}</p><p className="mt-1 text-xs">{tx('Change the order, or submit it again with a justification.')}</p></div>}
+      {o?.status === 'cancelled' && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 dark:bg-transparent"><p className="font-semibold">{tx('Cancelled')}{o.cancelledAt && ` · ${date(o.cancelledAt)}`}</p>{o.cancelReason && <p className="text-xs">{o.cancelReason}</p>}</div>}
       {o?.onHold && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 dark:bg-transparent">{o.holdKind === 'credit' ? tx('Credit hold') : o.holdKind === 'customer' ? tx('Customer blocked') : tx('On hold')}: {o.holdReason}{o.holdKind === 'credit' && <span className="block text-xs">{tx('Release needs the credit override permission.')}</span>}</div>}
 
       <section className="rounded-xl border bg-card shadow-sm">
@@ -476,9 +584,11 @@ export function SalesOrderPage() {
           ))}
         </div>
 
-        <Tabs value={['lines', 'delivery', 'billing', 'other'].includes(tab) ? tab : 'lines'} onValueChange={setTab}>
+        {o && o.status !== 'cancelled' && <div className="px-5 pb-4" data-tour="sales.order.progress"><OrderProgressStrip order={o} /></div>}
+
+        <Tabs value={tabs.some(([v]) => v === tab) ? tab : 'lines'} onValueChange={setTab}>
           <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b bg-transparent p-0 px-5 pt-1.5">
-            {([['lines', tx('Order lines')], ['delivery', tx('Delivery & fulfilment')], ['billing', tx('Billing and Payments')], ['other', tx('Other info')]] as const).map(([v, label]) => (
+            {tabs.map(([v, label]) => (
               <TabsTrigger key={v} value={v} data-tour={`sales.order.tab.${v}`} className={TAB_TRIGGER}>{label}</TabsTrigger>
             ))}
           </TabsList>
@@ -487,41 +597,49 @@ export function SalesOrderPage() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[960px] text-sm">
               <thead className="border-b text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <tr><th className="py-2 pr-2">{tx('Product')}</th>{show('description') && <th className="py-2 pr-2">{tx('Description')}</th>}<th className="w-20 py-2 pr-2 text-right">{tx('Quantity')}</th>
+                <tr><th className="py-2 pr-2">{tx('Product')}</th>{show('sku') && <th className="py-2 pr-2">{tx('SKU')}</th>}<th className="py-2 pr-2">{tx('Variant')}</th>{show('description') && <th className="py-2 pr-2">{tx('Description')}</th>}
+                  {editable && show('available') && <th className="w-24 py-2 pr-2 text-right">{tx('Available')}</th>}<th className="w-20 py-2 pr-2 text-right">{tx('Quantity')}</th>
                   {show('uom') && <th className="w-24 py-2 pr-2">{tx('UoM')}</th>}
                   <th className="w-28 py-2 pr-2 text-right">{tx('Unit price')}</th>{show('discount') && <th className="w-16 py-2 pr-2 text-right">{tx('Disc.%')}</th>}{show('taxes') && <th className="w-32 py-2 pr-2">{tx('Taxes')}</th>}
                   {!editable && <><th className="py-2 pr-2 text-right">{tx('Delivered')}</th><th className="py-2 pr-2 text-right">{tx('Invoiced')}</th><th className="py-2 pr-2 text-right">{tx('Remaining')}</th></>}
                   <th className="w-28 py-2 pr-2 text-right">{tx('Subtotal')}</th><th className="w-10 py-2 text-right"><LineColumnsPicker columns={LINE_COLS} cols={cols} toggle={toggle} /></th></tr>
               </thead>
               <tbody>
-                {lines.map((l, i) => (
-                  <tr key={l.id ?? i} className={cn('border-b align-top', l.closedShort && 'text-muted-foreground')}>
+                {lines.map((l, i) => {
+                  const problems = showErrors ? lineProblems(l) : [];
+                  return (
+                  <tr key={l.key} onKeyDown={editable ? enterAddsLine(i) : undefined} className={cn('border-b align-top', l.closedShort && 'text-muted-foreground', problems.length > 0 && 'bg-rose-50/70 dark:bg-rose-950/20')}>
                     <td className="py-1.5 pr-2">
                       {editable
-                        ? <SearchableSelect value={l.productId ?? ''} onValueChange={(v) => { const uomId = defaultUnitId(products.data?.find((p) => p.id === v), 'sales') ?? null; patchLine(i, { productId: v || null, variantId: null, size: EMPTY_SIZE, uomId, description: l.description || productOpts.find((p) => p.value === v)?.label || '', priceSource: undefined, priceUnknown: false, discountPercent: 0, ...(v ? estimatePatch(v, null, uomId) : {}) }); if (v) livePrice(i, v, n(l.quantity), uomId); }} options={productOpts} placeholder={tx('Product…')} className="w-72" contentClassName={PRODUCT_PICKER_PANEL} wrap />
+                        ? <SearchableSelect value={l.productId ?? ''} onValueChange={(v) => void pickProduct(i, v)} options={productOpts} placeholder={tx('Product…')} className="w-72" contentClassName={PRODUCT_PICKER_PANEL} wrap />
                         : <span className="font-medium">{l.productName ?? '—'}</span>}
-                      <VariantSelect productId={l.productId} value={l.variantId} disabled={!editable} label={l.variantName} className="w-72"
-                        onChange={(v, opt) => patchLine(i, { variantId: v, priceSource: undefined, ...(opt ? estimatePatch(l.productId, opt, l.uomId) : {}), ...(opt && (!l.description || l.description === (productOpts.find((p) => p.value === l.productId)?.label ?? '') || l.description.startsWith(`${opt.productName} (`)) ? { description: opt.description || opt.displayName } : {}) })} />
+                      {problems.length > 0 && <p role="alert" className="mt-1 text-xs text-rose-700">{problems.join(' · ')}</p>}
                       <LineSizeFields productId={l.productId} variantId={l.variantId} value={l.size} disabled={!editable}
                         onChange={(size, q) => patchLine(i, { size, ...(q !== null ? { quantity: q } : {}) })} />
                       {l.closedShort && <span className="mt-1 block text-[11px]">{tx('Closed short')}: {l.closeShortReason}</span>}
                       {!editable && n(l.qtyDeferred) > 0 && <span className="mt-1 block text-[11px] text-amber-700">{tx('Invoiced, not delivered')}: {n(l.qtyDeferred)}</span>}
                     </td>
+                    {show('sku') && <td className="py-1.5 pr-2 pt-3 text-xs text-muted-foreground">{productById(l.productId)?.code ?? '—'}</td>}
+                    <td className="py-1.5 pr-2">
+                      <VariantSelect productId={l.productId} value={l.variantId} disabled={!editable} label={l.variantName} className="w-44"
+                        onChange={(v, opt) => { patchLine(i, { variantId: v, priceSource: undefined, ...(opt ? estimatePatch(l.productId, opt, l.uomId) : {}), ...(opt && (!l.description || l.description === (productOpts.find((p) => p.value === l.productId)?.label ?? '') || l.description.startsWith(`${opt.productName} (`)) ? { description: opt.description || opt.displayName } : {}) }); if (l.productId) livePrice(i, l.productId, n(l.quantity), l.uomId, v); }} />
+                    </td>
                     {show('description') && <td className="py-1.5 pr-2"><Input disabled={!editable} value={l.description} onChange={(e) => patchLine(i, { description: e.target.value })} /></td>}
-                    <td className="py-1.5 pr-2"><OrderQtyInput productId={l.productId} size={l.size} disabled={!editable} value={l.quantity} onChange={(q) => patchLine(i, { quantity: q })} /></td>
+                    {editable && show('available') && <td className="py-1.5 pr-2 pt-2.5 text-sm"><AvailabilityCell atp={availability.rows[i]} unit={l.uomCode} /></td>}
+                    <td className="py-1.5 pr-2" onBlur={() => { if (editable && l.productId && l.priceSource !== 'manual') livePrice(i, l.productId, n(l.quantity), l.uomId, l.variantId); }}><OrderQtyInput productId={l.productId} size={l.size} disabled={!editable} value={l.quantity} onChange={(q) => patchLine(i, { quantity: q })} /></td>
                     {show('uom') && (
                       <td className="py-1.5 pr-2 pt-2.5">
                         {editable && l.productId
                           ? <UnitSelect product={products.data?.find((p) => p.id === l.productId)} role="sales" value={l.uomId ?? undefined}
                               className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-                              onChange={(uomId) => patchLine(i, { uomId, priceSource: undefined, ...estimatePatch(l.productId, cachedVariantOption(qc, l.productId, l.variantId), uomId) })} />
+                              onChange={(uomId) => { patchLine(i, { uomId, priceSource: undefined, ...estimatePatch(l.productId, cachedVariantOption(qc, l.productId, l.variantId), uomId) }); if (l.productId) livePrice(i, l.productId, n(l.quantity), uomId, l.variantId); }} />
                           : <span className="text-muted-foreground">{l.uomCode ?? '—'}</span>}
                       </td>
                     )}
                     <td className="py-1.5 pr-2"><Input disabled={!editable} type="number" min={0} className={cn('text-right', l.priceUnknown && 'border-amber-500')} value={l.priceUnknown ? '' : l.unitPrice} onChange={(e) => patchLine(i, { unitPrice: Number(e.target.value), priceSource: 'manual', priceUnknown: false })} />
                       {l.priceUnknown && <p className="mt-0.5 text-xs text-amber-700">{tx('Priced on save in this unit, or enter the price')}</p>}</td>
-                    {show('discount') && <td className="py-1.5 pr-2"><Input disabled={!editable} type="number" min={0} max={100} className="text-right" value={l.discountPercent} onChange={(e) => patchLine(i, { discountPercent: Number(e.target.value) })} /></td>}
-                    {show('taxes') && <td className="py-1.5 pr-2"><OptionalSelect disabled={!editable} value={l.taxId ?? ''} onChange={(v) => patchLine(i, { taxId: v || null })} options={(taxes.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${Number(t.rate)}%)` }))} placeholder={tx('No tax')} noneLabel={tx('No tax')} /></td>}
+                    {show('discount') && <td className="py-1.5 pr-2"><Input aria-label={tx('Discount %')} disabled={!editable} type="number" min={0} max={100} className={cn('text-right', (n(l.discountPercent) < 0 || n(l.discountPercent) > 100) && 'border-rose-500')} value={l.discountPercent} onChange={(e) => patchLine(i, { discountPercent: Number(e.target.value), discTouched: true })} /></td>}
+                    {show('taxes') && <td className="py-1.5 pr-2"><OptionalSelect disabled={!editable} value={l.taxId ?? ''} onChange={(v) => patchLine(i, { taxId: v || null, taxTouched: true })} options={(taxes.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${Number(t.rate)}%)` }))} placeholder={tx("Product's tax")} noneLabel={tx("Product's tax")} /></td>}
                     {!editable && <>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.delivered)}</td>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.netInvoiced)}</td>
@@ -529,7 +647,8 @@ export function SalesOrderPage() {
                     </>}
                     <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{money(l.lineSubtotal ?? n(l.quantity) * n(l.unitPrice) * (1 - n(l.discountPercent) / 100), currency)}</td>
                     <td className="py-1.5 pt-2">
-                      {editable && <button className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => { setLines((ls) => ls.filter((_, j) => j !== i)); setDirty(true); }}><Trash2 className="h-4 w-4" /></button>}
+                      {editable && <button type="button" title={tx('Duplicate line')} aria-label={tx('Duplicate line')} className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => duplicateLine(i)}><Copy className="h-4 w-4" /></button>}
+                      {editable && <button type="button" title={tx('Delete line')} aria-label={tx('Delete line')} className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => { setLines((ls) => ls.filter((_, j) => j !== i)); setDirty(true); }}><Trash2 className="h-4 w-4" /></button>}
                       {!editable && open && !l.closedShort && n(l.qty?.remaining) > 0 && n(l.qtyDeferred) <= 0 && has(P.orderCloseShort) && (
                         <button title={tx('Close short')} className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => { setCloseLine(l.id!); setReason(''); setDialog('close'); }}><Scissors className="h-4 w-4" /></button>
                       )}
@@ -538,11 +657,12 @@ export function SalesOrderPage() {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          {editable && <Button variant="outline" size="sm" onClick={() => { setLines((ls) => [...ls, blankLine()]); setDirty(true); }}><Plus className="mr-1 h-4 w-4" />{tx('Add a line')}</Button>}
+          {editable && <div className="flex items-center gap-3"><Button variant="outline" size="sm" onClick={addLine}><Plus className="mr-1 h-4 w-4" />{tx('Add a line')}</Button><span className="text-xs text-muted-foreground">{tx('Enter in the last row adds a line')}</span></div>}
           <div className="grid gap-4 border-t pt-4 md:grid-cols-[minmax(0,1fr)_320px]">
             <Field label={tx('Notes')}><Textarea disabled={!editable} rows={3} value={notes} onChange={(e) => { setNotes(e.target.value); setDirty(true); }} /></Field>
             <div className="text-sm">{totals}</div>
@@ -550,7 +670,6 @@ export function SalesOrderPage() {
           </TabsContent>
 
           <TabsContent value="delivery" className="mt-0 space-y-4 p-5">
-            <div className="max-w-xl">{warehouseField}</div>
             {isNew || !o ? (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center gap-4">
@@ -573,38 +692,47 @@ export function SalesOrderPage() {
             )}
           </TabsContent>
 
-          <TabsContent value="billing" className="mt-0 space-y-4 p-5">
-            <TabSection title={tx('Invoicing')}>
-              <Field label={tx('Invoice status')}><p className="py-2 text-sm">{o ? INVOICE_LABEL[o.invoiceStatus] : '—'}</p></Field>
-              <Field label={tx('Order total')}><p className="py-2 text-sm font-medium tabular-nums">{money(o && !dirty ? o.total : est, currency)}</p></Field>
-            </TabSection>
-            {o && o.status !== 'draft' && o.paymentStatus && <OutcomeSection order={o} currency={currency} onKeepCredit={o.actions?.includes('keep_credit') ? keepCredit : undefined} busy={keep.isPending} />}
-            {/* ADR-S094 C4b: each invoice and credit note of an order is registered with the tax authority */}
-            {o && o.status !== 'draft' && <FiscalPanel order={o} hideEmpty />}
-            {(o?.partnerId || partnerId) ? (
+          {o && (
+            <TabsContent value="overview" className="mt-0 space-y-4 p-5">
               <div className="grid items-start gap-4 lg:grid-cols-2">
-                {o && fulfilling && <BillingPanel order={o} />}
-                {o && fulfilling && <FulfilmentPanel order={o} />}
-                {o && fulfilling && <MilestonesPanel orderId={o.id} total={Number(o.total)} />}
-                <CreditPanel partnerId={o?.partnerId ?? partnerId} />
+                <div className="space-y-4">
+                  <div className="rounded-xl border bg-card p-4 text-sm shadow-sm">
+                    <h2 className="mb-2 font-semibold">{tx('Customer')}: {o.partnerName}</h2>
+                    <CustomerSummary partnerId={o.partnerId} />
+                  </div>
+                  {o.status !== 'draft' && o.paymentStatus && o.actions?.includes('keep_credit') && <OutcomeSection order={o} currency={currency} onKeepCredit={keepCredit} busy={keep.isPending} />}
+                </div>
+                <OrderFinancialSummary order={o} />
               </div>
-            ) : <p className="text-sm text-muted-foreground">{tx('Choose a customer to see credit and billing details.')}</p>}
-          </TabsContent>
+            </TabsContent>
+          )}
 
-          <TabsContent value="other" className="mt-0 space-y-4 p-5">
-            {o && (
-              <TabSection title={tx('Sales')}>
-                <Field label={tx('Salesperson')}><p className="py-2 text-sm">{o.ownerName ?? <span className="text-muted-foreground">-</span>}</p></Field>
-              </TabSection>
-            )}
-            {o ? (
+          {o && (
+            <TabsContent value="invoices" className="mt-0 space-y-4 p-5">
+              <OrderInvoicesTab order={o} actions={(
+                <div className="grid items-start gap-4 lg:grid-cols-2">
+                  {fulfilling && <BillingPanel order={o} />}
+                  {fulfilling && <FulfilmentPanel order={o} showCreate={false} />}
+                  {fulfilling && <MilestonesPanel orderId={o.id} total={Number(o.total)} />}
+                  {/* ADR-S094 C4b: each invoice and credit note of an order is registered with the tax authority */}
+                  {o.status !== 'draft' && <FiscalPanel order={o} hideEmpty />}
+                </div>
+              )} />
+            </TabsContent>
+          )}
+
+          {o && <TabsContent value="payments" className="mt-0 space-y-4 p-5"><OrderPaymentsTab order={o} /></TabsContent>}
+          {o && <TabsContent value="approvals" className="mt-0 space-y-4 p-5"><OrderApprovalsTab order={o} /></TabsContent>}
+
+          {o && (
+            <TabsContent value="activity" className="mt-0 space-y-4 p-5">
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <ChangeRequestsPanel orderId={o.id} /><AmendmentHistory orderId={o.id} />
                 <AttachmentPanel resType="sales_order" resId={o.id} />
                 <OrderTimeline orderId={o.id} />
               </div>
-            ) : <p className="text-sm text-muted-foreground">{tx('Save the order to add attachments and change requests.')}</p>}
-          </TabsContent>
+            </TabsContent>
+          )}
         </Tabs>
       </section>
 

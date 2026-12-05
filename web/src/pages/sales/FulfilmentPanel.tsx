@@ -26,7 +26,8 @@ interface Fulfilment { lines: FulfilmentLine[]; deliveries: Array<{ id: string; 
 const n = (v: unknown) => Number(v ?? 0);
 
 /** Deliveries and the commercial / physical / billable quantities per line (ADR-S011 S5). */
-export function FulfilmentPanel({ order }: { order: SalesOrder }) {
+/** `showCreate` false: the order page creates deliveries from its Deliveries tab only (one entry point). */
+export function FulfilmentPanel({ order, showCreate = true }: { order: SalesOrder; showCreate?: boolean }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const has = useAuthStore((s) => s.hasPermission);
@@ -51,7 +52,7 @@ export function FulfilmentPanel({ order }: { order: SalesOrder }) {
     <div data-tour="sales.order.fulfilment" className="rounded-xl border bg-card p-4 text-sm shadow-sm">
       <div className="mb-2 flex items-center justify-between">
         <h2 className="font-semibold">{tx('Fulfilment')}</h2>
-        {open && !live && !order.onHold && has(PERMISSIONS.sales.orderConfirm) && (
+        {showCreate && open && !live && !order.onHold && has(PERMISSIONS.sales.orderConfirm) && (
           <Button size="sm" disabled={deliver.isPending} onClick={() => deliver.mutate()}><Truck className="mr-1 h-3.5 w-3.5" />{tx('Create delivery order')}</Button>
         )}
       </div>
