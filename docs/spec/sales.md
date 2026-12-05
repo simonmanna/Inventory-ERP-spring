@@ -1316,3 +1316,16 @@ Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).
   - `relations.invoices` gains `issueDate`, `dueDate`, `paid`, `residual`.
 - **Not done:** an explicit "no tax" line. `taxIds: []` falls back to the product's tax in `DocumentBuilderService`, so this needs a backend change (follow-up).
 - **Tests:** `SalesOrderPaymentsIT`, `order-progress.test.ts`.
+
+### PR 2: server preview and idempotent create (2026-12-05, no migration)
+
+- **Preview routes:** new `POST /sales/orders/preview` and `POST /sales/orders/{id}/preview` (`sales:order:write`).
+  They run the real save in a transaction that is always rolled back, with no number drawn and no audit row, and
+  return the order as the save would.
+- **Screen:** the New / Detail screens show the server totals, line subtotals, price source and the approval-needed
+  hint before saving.
+- **Idempotent create:** `POST /sales/orders` accepts an optional `Idempotency-Key`
+  (`@Idempotent(keepStatus = true)`, a new opt-in kernel flag that keeps the route's 201 instead of the Nest-style
+  200), and the form keeps one key across retries.
+- **Tests:** `SalesOrderPreviewIT` (preview = save with engine price, product tax, discounts, foreign currency and
+  fiscal position; nothing kept; edit preview; 403; tenancy), `SalesOrderCreateIdempotencyIT`.

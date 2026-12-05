@@ -308,9 +308,26 @@ public final class SalesController {
 
         @PostMapping
         @ResponseStatus(HttpStatus.CREATED)
+        @Idempotent(keepStatus = true)
         @RequirePermissions(Permissions.SALES__ORDER_WRITE)
         public Map<String, Object> create(@RequestBody Map<String, Object> b) {
             return svc.create(body(b));
+        }
+
+        /** Totals, taxes, prices, stock warnings and approval reasons a save of this body would give; nothing is kept. */
+        @PostMapping("/preview")
+        @ResponseStatus(HttpStatus.OK)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
+        public Map<String, Object> preview(@RequestBody Map<String, Object> b) {
+            return svc.preview(null, body(b));
+        }
+
+        /** Same as {@code /preview} for an edited draft (the body carries {@code version}, as for the save). */
+        @PostMapping("/{id}/preview")
+        @ResponseStatus(HttpStatus.OK)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
+        public Map<String, Object> previewEdit(@PathVariable String id, @RequestBody Map<String, Object> b) {
+            return svc.preview(id, body(b));
         }
 
         @PutMapping("/{id}")

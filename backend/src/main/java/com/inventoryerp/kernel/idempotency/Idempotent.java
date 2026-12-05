@@ -18,4 +18,10 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Idempotent {
     boolean required() default false;
+
+    /**
+     * Keep the route's own status ({@code @ResponseStatus}, e.g. 201) instead of answering 200, and replay that status.
+     * For Spring-native routes made idempotent after the fact, whose clients already expect their status.
+     */
+    boolean keepStatus() default false;
 }
