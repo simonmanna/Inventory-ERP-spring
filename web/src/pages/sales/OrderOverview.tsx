@@ -153,7 +153,7 @@ export function CustomerSummary({ partnerId }: { partnerId: string }) {
         {cell(tx('Open orders'), money(openOrders, cur))}
         {cell(tx('Total exposure'), money(e.exposure, cur))}
         {cell(tx('Available credit'), e.headroom == null ? '—' : money(e.headroom, cur), over ? 'font-semibold text-rose-700' : 'font-semibold')}
-        {cell(tx('Overdue'), e.overdue.amount > 0 ? `${money(e.overdue.amount, cur)} · ${e.overdue.maxDays} ${tx('days')}` : '—', e.overdue.amount > 0 ? 'text-rose-700' : undefined)}
+        {cell(tx('Overdue'), e.overdue.amount > 0 ? `${money(e.overdue.amount, cur)}${e.overdue.maxDays > 0 ? ` · ${e.overdue.maxDays} ${tx('days')}` : ''}` : '—', e.overdue.amount > 0 ? 'text-rose-700' : undefined)}
       </dl>
       {over && <p className="mt-1 text-xs text-rose-700">{tx('Over the credit limit: confirming follows the credit policy (hold, approval or block).')}</p>}
     </div>

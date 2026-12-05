@@ -61,7 +61,7 @@ import { FiscalPanel } from './SaleFiscalPanel';
 /** A draft line with its typed size (ADR-S066: sold by length / area / volume). */
 /** `priceUnknown` (screen only): the unit's conversion is unknown here, so the price was cleared and must be typed. */
 /** `key` (screen only): stable React key for lines not saved yet; `taxTouched`: the tax was picked by hand. */
-type DraftOrderLine = SalesOrderLine & { size: LineSize; priceUnknown?: boolean; key: string; taxTouched?: boolean };
+type DraftOrderLine = SalesOrderLine & { size: LineSize; priceUnknown?: boolean; key: string; taxTouched?: boolean; discTouched?: boolean };
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random()}`);
 const blankLine = (): DraftOrderLine => ({ productId: null, description: '', quantity: 1, unitPrice: 0, discountPercent: 0, taxId: null, size: EMPTY_SIZE, key: newKey() });
 /** A row nobody typed in (the empty starter row): ignored on save, never an error. */
@@ -199,7 +199,8 @@ export function SalesOrderPage() {
         const p = r.lines?.[0] as ({ unitPrice: number; discountPercent: number; taxId?: string | null; source?: string } | undefined);
         if (!p) return;
         setLines((ls) => ls.map((l, j) => (j === i && l.productId === productId && l.priceSource !== 'manual'
-          ? { ...l, unitPrice: Number(p.unitPrice), discountPercent: Number(p.discountPercent), priceUnknown: false, lineSubtotal: undefined,
+          // a discount typed while the price was on its way stays
+          ? { ...l, unitPrice: Number(p.unitPrice), ...(l.discTouched ? {} : { discountPercent: Number(p.discountPercent) }), priceUnknown: false, lineSubtotal: undefined,
               // the engine's tax (the product's) shows at once; a tax picked by hand stays
               ...(l.taxTouched ? {} : { taxId: p.taxId ?? l.taxId ?? null }) } : l)));
       })
@@ -497,14 +498,16 @@ export function SalesOrderPage() {
         return;
       }
     }
-    patchLine(i, { productId: v || null, variantId: null, size: EMPTY_SIZE, uomId, description: l.description || productOpts.find((p) => p.value === v)?.label || '', priceSource: undefined, priceUnknown: false, discountPercent: 0,
+    patchLine(i, { discTouched: false, productId: v || null, variantId: null, size: EMPTY_SIZE, uomId, description: l.description || productOpts.find((p) => p.value === v)?.label || '', priceSource: undefined, priceUnknown: false, discountPercent: 0,
       ...(l.taxTouched ? {} : { taxId: prod?.taxId ?? null }), ...(v ? estimatePatch(v, null, uomId) : {}) });
     if (v) livePrice(i, v, n(l.quantity), uomId);
   };
   const addLine = () => { setLines((ls) => [...ls, blankLine()]); setDirty(true); };
   const duplicateLine = (i: number) => { setLines((ls) => [...ls.slice(0, i + 1), { ...ls[i], id: undefined, key: newKey(), lineSubtotal: undefined, qty: undefined }, ...ls.slice(i + 1)]); setDirty(true); };
   const enterAddsLine = (i: number) => (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && i === lines.length - 1 && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); addLine(); }
+    // a picker's search box (rendered in a portal, but its events bubble through React) handles its own Enter
+    if (e.key === 'Enter' && !e.defaultPrevented && i === lines.length - 1 && (e.target as HTMLElement).tagName === 'INPUT'
+      && e.currentTarget.contains(e.target as Node)) { e.preventDefault(); addLine(); }
   };
 
   return (
@@ -635,7 +638,7 @@ export function SalesOrderPage() {
                     )}
                     <td className="py-1.5 pr-2"><Input disabled={!editable} type="number" min={0} className={cn('text-right', l.priceUnknown && 'border-amber-500')} value={l.priceUnknown ? '' : l.unitPrice} onChange={(e) => patchLine(i, { unitPrice: Number(e.target.value), priceSource: 'manual', priceUnknown: false })} />
                       {l.priceUnknown && <p className="mt-0.5 text-xs text-amber-700">{tx('Priced on save in this unit, or enter the price')}</p>}</td>
-                    {show('discount') && <td className="py-1.5 pr-2"><Input aria-label={tx('Discount %')} disabled={!editable} type="number" min={0} max={100} className={cn('text-right', (n(l.discountPercent) < 0 || n(l.discountPercent) > 100) && 'border-rose-500')} value={l.discountPercent} onChange={(e) => patchLine(i, { discountPercent: Number(e.target.value) })} /></td>}
+                    {show('discount') && <td className="py-1.5 pr-2"><Input aria-label={tx('Discount %')} disabled={!editable} type="number" min={0} max={100} className={cn('text-right', (n(l.discountPercent) < 0 || n(l.discountPercent) > 100) && 'border-rose-500')} value={l.discountPercent} onChange={(e) => patchLine(i, { discountPercent: Number(e.target.value), discTouched: true })} /></td>}
                     {show('taxes') && <td className="py-1.5 pr-2"><OptionalSelect disabled={!editable} value={l.taxId ?? ''} onChange={(v) => patchLine(i, { taxId: v || null, taxTouched: true })} options={(taxes.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${Number(t.rate)}%)` }))} placeholder={tx("Product's tax")} noneLabel={tx("Product's tax")} /></td>}
                     {!editable && <>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.delivered)}</td>
