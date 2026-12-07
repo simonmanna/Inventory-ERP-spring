@@ -222,6 +222,8 @@ public class SubledgerSources {
             "void the expense", "POST /expenses/{id}/void", "/expenses");
     static final Kind RENTAL_DEPOSIT = process("rental_deposit", "rental deposit movement", null, null,
             "refund or forfeit the deposit from its rental agreement (a collection is not undone)", null, null);
+    static final Kind POS_GIFT_CARD_WRITE_OFF = process("pos_gift_card_writeoff", "gift card write-off", null, null,
+            "undo the write-off from the gift card", "POST /pos/gift-cards/{id}/write-off/reverse", "/pos/gift-cards");
     static final Kind FLEET_DRIVER_CLAIM = process("fleet_driver_claim", "driver claim", null, null,
             "reverse the claim", "POST /fleet/claims/{id}/reverse", null);
     static final Kind FLEET_FUEL_LOG = process("fleet_fuel_log", "fuel log", null, null,
@@ -301,6 +303,7 @@ public class SubledgerSources {
             Map.entry("expense_period_accrual", EXPENSE_PERIOD_ACCRUAL),
             Map.entry("expense_prepaid_release", EXPENSE_PREPAID_RELEASE),
             Map.entry("rental_deposit", RENTAL_DEPOSIT),
+            Map.entry("pos_gift_card_writeoff", POS_GIFT_CARD_WRITE_OFF),
             Map.entry("fleet_driver_claim", FLEET_DRIVER_CLAIM),
             Map.entry("fleet_fuel_log", FLEET_FUEL_LOG),
             Map.entry("fleet_work_order", FLEET_WORK_ORDER),

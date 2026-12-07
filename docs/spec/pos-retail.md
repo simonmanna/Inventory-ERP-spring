@@ -116,6 +116,17 @@ returned items are priced at zero". Online only.
   code", "Gift card not found", "Gift card is void or expired", "Gift card <code> has only <n> left", "Gift cards
   cannot be taken offline" (an offline replay with a gift card tender is refused). A refund of a bill paid by gift card
   puts that share back on the same card (ledger `issue` / `redeem` / `refund` in `PosGiftCardLedger`).
+- Write-off (manual breakage; no automatic release until the owner sets a breakage policy), permission `pos:write_off`:
+  `GET /pos/gift-cards?filter=expired|balance|written_off|all&search=<full code>&limit=1..500` (default `expired`,
+  100) → `{data, total, totalBalance}`, codes masked to their last 4 characters. `POST /pos/gift-cards/{id}/write-off`
+  and `POST /pos/gift-cards/{id}/write-off/reverse` (`Idempotency-Key` required, 200, body `{reason}` ≤500) post
+  Dr 2195 / Cr "Gift Card Breakage Income" (4297, mapping `gift_card_breakage`, other income, created on first use)
+  and set the card `written_off` (balance 0); the undo reverses that entry, restores the balance and the card is
+  `active` again (once per write-off). Errors: "Give a reason for the write-off", "Gift card ••••XXXX has no balance to
+  write off", "Gift card ••••XXXX is valid until <date>; it can be written off once it has expired" (a card without an
+  expiry date can be written off), "Gift card ••••XXXX has no write-off to undo", 404 "Gift card not found". Ledger
+  kinds `write_off` / `write_off_reversal` carry `journalEntryId`, `note`, `reversesId`. Sub-ledger source
+  `pos_gift_card_writeoff` (the generic journal reverse is refused; undo from the card).
 
 ## Receipts / numbering
 - No foreign default header: the receipt falls back to the organisation's name, address and phone.
@@ -176,6 +187,8 @@ buy quantity and a free quantity above zero", "A buy X get Y promotion must name
 - V767 `pos_fiscal_outbox`: `FiscalDocument` owner rule admits `ownerKind = pos`; one live operation per POS invoice.
 - V768 `pos_retail_promotions_gift_cards_returns`: `SalesPromotion.buyQuantity/freeQuantity` + kind `buy_x_get_y`;
   tables `PosGiftCard`, `PosGiftCardLedger`, `PosNoReceiptReturn` (RLS tenant policy). Additive.
+- V832 `pos_gift_card_write_off`: gift card status `written_off`, ledger kinds `write_off` / `write_off_reversal`,
+  `PosGiftCardLedger.journalEntryId/note/reversesId` (an undo cancels one write-off at most). Additive.
 
 ## Not built (left for later, owner to prioritise)
 Mix & match / happy-hour promotions, PLU keyboard, gift card void / reload, offline gift cards. EFRIS sandbox
