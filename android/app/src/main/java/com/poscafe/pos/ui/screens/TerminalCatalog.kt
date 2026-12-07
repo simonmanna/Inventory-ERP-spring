@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.TableRestaurant
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -194,7 +195,7 @@ internal fun RetailCatalog(
     Spacer(Modifier.height(12.dp))
     if (products.isEmpty()) {
         EmptyState(
-            icon = Icons.Outlined.RestaurantMenu,
+            icon = Icons.Outlined.ShoppingBag, // review L5: a shop, not a restaurant
             title = "No products",
             subtitle = "Sync products from the server, or scan a barcode above.",
             modifier = Modifier.fillMaxSize(),

@@ -127,7 +127,7 @@ private fun ModifierGroupEditor(
     LaunchedEffect(existing?.id) {
         val id = existing?.id ?: return@LaunchedEffect
         mods.clear()
-        mods.addAll(loadModifiers(id).map { ModDraft(it.id, it.name, "%.0f".format(it.priceDelta), it.isDefault) })
+        mods.addAll(loadModifiers(id).map { ModDraft(it.id, it.name, com.poscafe.pos.ui.components.Money.input(it.priceDelta), it.isDefault) })
     }
 
     AlertDialog(

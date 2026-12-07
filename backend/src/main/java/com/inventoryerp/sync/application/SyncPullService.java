@@ -104,6 +104,19 @@ public class SyncPullService {
     /** Key of the synthetic settings row carrying the service-charge policy (Android review A1, B2). */
     static final String SERVICE_CHARGE_KEY = "pos.serviceCharge";
 
+    private com.inventoryerp.pos.application.PosSettingsService posSettings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPosSettings(com.inventoryerp.pos.application.PosSettingsService posSettings) {
+        this.posSettings = posSettings;
+    }
+
+    /**
+     * Key of the synthetic settings row carrying the resolved POS capabilities (mode preset plus overrides), so a till
+     * offers only what the server will accept, e.g. tips (Android review A4, M2).
+     */
+    static final String CAPABILITIES_KEY = "pos.capabilities";
+
     private static String org() {
         return TenantContext.organizationId();
     }
@@ -315,18 +328,25 @@ public class SyncPullService {
      * The settings scope plus the service-charge policy, which lives in the POS module config rather than a Setting
      * row. It is small and sent on every settings pull, so a policy change reaches tills without its own watermark.
      */
+    private static Map<String, Object> syntheticSetting(String key, Object value) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", key);
+        row.put("key", key);
+        row.put("scopeType", "organization");
+        row.put("value", value);
+        return row;
+    }
+
     private List<Map<String, Object>> withServiceCharge(List<Map<String, Object>> rows) {
         if (serviceCharge == null) {
             return rows;
         }
         List<Map<String, Object>> out = new ArrayList<>(rows);
-        out.removeIf(r -> SERVICE_CHARGE_KEY.equals(r.get("key")));
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", SERVICE_CHARGE_KEY);
-        row.put("key", SERVICE_CHARGE_KEY);
-        row.put("scopeType", "organization");
-        row.put("value", serviceCharge.deviceView());
-        out.add(row);
+        out.removeIf(r -> SERVICE_CHARGE_KEY.equals(r.get("key")) || CAPABILITIES_KEY.equals(r.get("key")));
+        out.add(syntheticSetting(SERVICE_CHARGE_KEY, serviceCharge.deviceView()));
+        if (posSettings != null) {
+            out.add(syntheticSetting(CAPABILITIES_KEY, new LinkedHashMap<>(posSettings.capabilities())));
+        }
         return out;
     }
 

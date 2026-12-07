@@ -258,7 +258,7 @@ private fun ItemEditorDialog(
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
-    var price by remember { mutableStateOf(existing?.basePriceMajor?.let { "%.0f".format(it) } ?: "") }
+    var price by remember { mutableStateOf(existing?.basePriceMajor?.let { com.poscafe.pos.ui.components.Money.input(it) } ?: "") }
     var categoryId by remember { mutableStateOf(existing?.categoryId) }
     var taxId by remember { mutableStateOf(existing?.taxId) }
     var description by remember { mutableStateOf(existing?.description ?: "") }
@@ -273,9 +273,9 @@ private fun ItemEditorDialog(
     LaunchedEffect(existing?.id) {
         val id = existing?.id ?: return@LaunchedEffect
         val agg = loadAggregate(id)
-        cost = agg.costMajor?.let { "%.0f".format(it) } ?: ""
-        reorder = agg.reorderPoint?.let { "%.0f".format(it) } ?: ""
-        variants.clear(); variants.addAll(agg.variants.map { VariantDraft(it.id, it.name, "%.0f".format(it.price)) })
+        cost = agg.costMajor?.let { com.poscafe.pos.ui.components.Money.input(it) } ?: ""
+        reorder = agg.reorderPoint?.let { java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() } ?: ""
+        variants.clear(); variants.addAll(agg.variants.map { VariantDraft(it.id, it.name, com.poscafe.pos.ui.components.Money.input(it.price)) })
         modIds.clear(); modIds.addAll(agg.modifierGroupIds)
         accIds.clear(); accIds.addAll(agg.accompanimentGroupIds)
     }

@@ -3,12 +3,14 @@ package com.poscafe.pos.data.repo
 import androidx.room.withTransaction
 import com.poscafe.pos.data.DeviceConfig
 import com.poscafe.pos.data.local.PosDatabase
+import com.poscafe.pos.data.local.dao.CashSessionDao
 import com.poscafe.pos.data.local.dao.MenuDao
 import com.poscafe.pos.data.local.dao.SettingsDao
 import com.poscafe.pos.data.local.dao.InventoryDao
 import com.poscafe.pos.data.local.dao.OpQueueDao
 import com.poscafe.pos.data.local.dao.SaleDao
 import com.poscafe.pos.data.local.entity.InventoryMovementEntity
+import com.poscafe.pos.data.local.entity.LocalCashMovementEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import com.poscafe.pos.data.local.entity.OpQueueEntity
 import kotlinx.serialization.json.Json
@@ -42,6 +44,7 @@ class SaleRepository @Inject constructor(
     private val db: PosDatabase,
     private val settingsDao: SettingsDao,
     private val menuDao: MenuDao,
+    private val cashSessionDao: CashSessionDao,
 ) {
     /** The service-charge policy the server shipped (`pos.serviceCharge`); null when none. */
     suspend fun serviceChargePolicy(): ServiceChargeEngine.Policy? =
@@ -60,6 +63,12 @@ class SaleRepository @Inject constructor(
      */
     data class Tender(val method: String, val amount: Double, val reference: String? = null, val accountId: String? = null)
 
+    /**
+     * Review M2 (ADR-S100): a tip taken with the payment. It never changes the bill; a cash tip comes out of the cash
+     * handed over, a card/mobile/bank tip is charged on top of that leg. [method] is one of [TIP_METHODS].
+     */
+    data class Tip(val amount: Double, val method: String)
+
     data class CompletedSale(
         val localId: String,
         val provisionalNumber: String,
@@ -69,6 +78,8 @@ class SaleRepository @Inject constructor(
         val change: Double = 0.0,
         /** The service charge included in [totals], for the receipt. */
         val serviceCharge: ServiceChargeEngine.Charge? = null,
+        /** The tip taken with the payment (not part of [totals]). */
+        val tip: Tip? = null,
     )
 
     private val json = Json { encodeDefaults = false }
@@ -86,16 +97,26 @@ class SaleRepository @Inject constructor(
         discountReason: String? = null,
         /** Android review A1 (H1): every line is already on a printed kitchen ticket — the server must not fire again. */
         kitchenFired: Boolean = false,
+        /** Review M2: the tip; [tenders] then include it (the cash handed over, or the tipped leg's amount). */
+        tip: Tip? = null,
     ): CompletedSale {
         require(lines.isNotEmpty()) { "Cart is empty" }
         CartEngine.taxScale = config.taxScale
         val itemTotals = CartEngine.totals(lines, transactionDiscountPercent)
         val charge = serviceCharge(orderType, itemTotals)
         val totals = ServiceChargeEngine.withCharge(itemTotals, charge)
-        val tenderSum = tenders.sumOf { it.amount }
+        if (tip != null) {
+            require(tip.amount > 0) { "Tip amount must be positive" }
+            require(tip.method in TIP_METHODS) { "A tip can be taken in cash, card, mobile money or bank only" }
+        }
+        // Review M2: a card/mobile/bank tip rides on its leg; take it off so the legs settle the bill alone.
+        val billTenders = withoutTip(tenders, tip)
+        val cashTip = if (tip?.method == "cash") tip.amount else 0.0
+        // Review M1: exact sum of the legs (Double addition drifts on currencies with cents).
+        val tenderSum = billTenders.fold(java.math.BigDecimal.ZERO) { a, t -> a.add(java.math.BigDecimal.valueOf(t.amount)) }.toDouble()
         val minor = minorUnit()
-        require(tenderSum >= totals.total - minor) { "Tendered $tenderSum < due ${totals.total}" }
-        require(tenders.none { it.method == "cash" } || cashSessionLocalId != null) {
+        require(tenderSum >= totals.total + cashTip - minor) { "Tendered $tenderSum < due ${totals.total + cashTip}" }
+        require((billTenders.none { it.method == "cash" } && cashTip == 0.0) || cashSessionLocalId != null) {
             "Open a cash session before taking cash"
         }
         // The server wants the legs to settle exactly the amount due; change is
@@ -104,8 +125,8 @@ class SaleRepository @Inject constructor(
         // currency unit (the exact total has 6 decimals, money is typed in whole
         // units) is absorbed by the last leg. Anything else is refused here —
         // never trimmed silently.
-        val applied = settleExactly(tenders, totals.total, minor)
-        val cashHanded = if (tenderSum > totals.total + minor && tenders.any { it.method == "cash" }) tenderSum else null
+        val applied = settleExactly(billTenders, totals.total, minor)
+        val cashHanded = if (tenderSum > totals.total + minor && billTenders.any { it.method == "cash" }) tenderSum else null
 
         val localId = UUID.randomUUID().toString()
         val occurredAt = Instant.now()
@@ -113,16 +134,7 @@ class SaleRepository @Inject constructor(
 
         val payload = buildJsonObject {
             put("lines", linesToJson(lines))
-            put("tenders", buildJsonArray {
-                applied.forEach { t ->
-                    add(buildJsonObject {
-                        put("method", t.method)
-                        put("amount", t.amount)
-                        t.reference?.let { put("reference", it) }
-                        t.accountId?.let { put("accountId", it) }
-                    })
-                }
-            })
+            put("tenders", tendersJson(applied))
             cashHanded?.let { put("amountTendered", it) }
             // Phase I6: the total the device charged. The server re-prices from its catalog; when it disagrees
             // the sale is still kept (owner decision 1) and the difference is flagged on the invoice.
@@ -139,6 +151,7 @@ class SaleRepository @Inject constructor(
             // Android review A1 (B2): the till priced and collected the service charge; the server re-prices with it.
             if (charge != null) put("serviceChargeApplied", true)
             if (kitchenFired) put("kitchenFired", true)
+            tip?.let { t -> put("tip", buildJsonObject { put("amount", t.amount); put("method", t.method) }) }
             put("provisionalNumber", provisionalNumber)
             put("clientId", localId)
         }
@@ -158,7 +171,13 @@ class SaleRepository @Inject constructor(
                     subtotal = totals.subtotal,
                     taxAmount = totals.taxTotal,
                     total = totals.total,
-                    tendersJson = json.encodeToString(JsonArray.serializer(), payload["tenders"] as JsonArray),
+                    // A card/mobile/bank tip is kept on its leg locally, so the shift's expected takings per account
+                    // match what the server books (the tip is debited to the same tender account).
+                    tendersJson = if (tip == null || tip.method == "cash") {
+                        json.encodeToString(JsonArray.serializer(), payload["tenders"] as JsonArray)
+                    } else {
+                        json.encodeToString(JsonArray.serializer(), tendersJson(withTipOnLeg(applied, tip, tenders)))
+                    },
                     linesJson = json.encodeToString(JsonArray.serializer(), payload["lines"] as JsonArray),
                     syncStatus = "queued",
                     serverInvoiceId = null,
@@ -191,6 +210,22 @@ class SaleRepository @Inject constructor(
                 )
             }
 
+            // A cash tip goes into the drawer: count it in the till's expected cash (the server books the same pay-in
+            // from the sale, so this row is never pushed on its own).
+            if (cashTip > 0 && cashSessionLocalId != null) {
+                cashSessionDao.insertMovement(
+                    LocalCashMovementEntity(
+                        id = UUID.randomUUID().toString(),
+                        sessionLocalId = cashSessionLocalId,
+                        movementType = "pay_in",
+                        amount = cashTip,
+                        reason = "Tip on $provisionalNumber",
+                        occurredAt = occurredAt.toEpochMilli(),
+                        syncStatus = "with_sale",
+                    ),
+                )
+            }
+
             opQueue.enqueueNext { seq ->
                 OpQueueEntity(
                     opId = localId,
@@ -208,8 +243,9 @@ class SaleRepository @Inject constructor(
 
         return CompletedSale(
             localId, provisionalNumber, totals, occurredAt,
-            change = cashHanded?.let { it - totals.total } ?: 0.0,
+            change = cashHanded?.let { it - totals.total - cashTip } ?: 0.0,
             serviceCharge = charge,
+            tip = tip,
         )
     }
 
@@ -217,6 +253,46 @@ class SaleRepository @Inject constructor(
     private fun minorUnit(): Double = config.taxScale.let { s -> if (s < 0) 0.000001 else Math.pow(10.0, -s.toDouble()) }
 
     companion object {
+        fun tendersJson(legs: List<Tender>): JsonArray = buildJsonArray {
+            legs.forEach { t ->
+                add(buildJsonObject {
+                    put("method", t.method)
+                    put("amount", t.amount)
+                    t.reference?.let { put("reference", it) }
+                    t.accountId?.let { put("accountId", it) }
+                })
+            }
+        }
+
+        /** [applied] legs with a non-cash [tip] put back on the last leg of its method (from [original] if dropped). */
+        fun withTipOnLeg(applied: List<Tender>, tip: Tip, original: List<Tender>): List<Tender> {
+            val i = applied.indexOfLast { it.method == tip.method }
+            if (i < 0) return applied + original.last { it.method == tip.method }.copy(amount = tip.amount)
+            return applied.toMutableList().apply {
+                set(i, applied[i].copy(amount = java.math.BigDecimal.valueOf(applied[i].amount)
+                    .add(java.math.BigDecimal.valueOf(tip.amount)).toDouble()))
+            }
+        }
+
+        /** Tender methods a tip can be taken in (the server's `PosTipsService.METHODS`). */
+        val TIP_METHODS = setOf("cash", "card", "mobile_money", "bank")
+
+        /**
+         * [tenders] with a non-cash [tip] taken off its leg (the last leg of the tip's method): the legs then pay
+         * the bill exactly. A cash tip stays in the cash handed over and comes off as part of the overpay.
+         */
+        fun withoutTip(tenders: List<Tender>, tip: Tip?): List<Tender> {
+            if (tip == null || tip.method == "cash") return tenders
+            val i = tenders.indexOfLast { it.method == tip.method }
+            require(i >= 0) { "The tip must be paid with a ${tip.method} payment" }
+            val leg = java.math.BigDecimal.valueOf(tenders[i].amount)
+            val rest = leg.subtract(java.math.BigDecimal.valueOf(tip.amount))
+            require(rest.signum() >= 0) { "The tip is more than the ${tip.method} payment" }
+            return tenders.toMutableList().apply {
+                if (rest.signum() == 0) removeAt(i) else set(i, tenders[i].copy(amount = rest.toDouble()))
+            }
+        }
+
         /**
          * The sale-level `discountReason`: the order discount's own reason, else the first discounted line's (the
          * server refuses a discounted sale without one). Null when nothing is discounted or no reason was given.

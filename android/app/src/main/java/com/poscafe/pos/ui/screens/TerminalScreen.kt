@@ -268,6 +268,7 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
     }
 
     val paymentMethods by vm.paymentMethods.collectAsStateWithLifecycle()
+    val tipsEnabled by vm.tipsEnabled.collectAsStateWithLifecycle()
     LaunchedEffect(showCheckout, splitCheckout) { if (showCheckout || splitCheckout) vm.clearError() }
 
     if (showCheckout) {
@@ -278,8 +279,9 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             hasCustomer = selectedCustomer != null,
             methods = paymentMethods,
             onDismiss = { showCheckout = false },
-            onCharge = { tenders ->
-                vm.charge(tenders) { showCheckout = false }
+            tipsEnabled = tipsEnabled,
+            onCharge = { tenders, tip ->
+                vm.charge(tenders, onDone = { showCheckout = false }, tip = tip)
             },
         )
     }
@@ -301,8 +303,9 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             hasCustomer = selectedCustomer != null,
             methods = paymentMethods,
             onDismiss = { splitCheckout = false },
-            onCharge = { tenders ->
-                vm.settleLines(splitSelection, tenders) { splitCheckout = false }
+            tipsEnabled = tipsEnabled,
+            onCharge = { tenders, tip ->
+                vm.settleLines(splitSelection, tenders, onDone = { splitCheckout = false }, tip = tip)
             },
         )
     }

@@ -13,10 +13,11 @@ import javax.inject.Inject
 class PosApp : Application(), Configuration.Provider {
 
     @Inject lateinit var workerFactory: HiltWorkerFactory
-    @Inject lateinit var connectivity: ConnectivityMonitor
-    @Inject lateinit var queueWatcher: QueueWatcher
-    @Inject lateinit var config: com.poscafe.pos.data.DeviceConfig
-    @Inject lateinit var printRelay: com.poscafe.pos.printing.PrintRelay
+    // Lazy (review M12): each of these opens the encrypted device config, which must not happen on the main thread.
+    @Inject lateinit var connectivity: dagger.Lazy<ConnectivityMonitor>
+    @Inject lateinit var queueWatcher: dagger.Lazy<QueueWatcher>
+    @Inject lateinit var config: dagger.Lazy<com.poscafe.pos.data.DeviceConfig>
+    @Inject lateinit var printRelay: dagger.Lazy<com.poscafe.pos.printing.PrintRelay>
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -24,11 +25,14 @@ class PosApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
-        com.poscafe.pos.ui.components.Money.configure(config.currencyCode, config.currencyDecimals)
         SyncWorker.schedule(this)
-        com.poscafe.pos.data.backup.BackupWorker.apply(this, config.autoBackup)
-        connectivity.start()
-        queueWatcher.start()
-        printRelay.start()
+        AppStartup.begin {
+            val c = config.get()
+            com.poscafe.pos.ui.components.Money.configure(c.currencyCode, c.currencyDecimals)
+            com.poscafe.pos.data.backup.BackupWorker.apply(this, c.autoBackup)
+            connectivity.get().start()
+            queueWatcher.get().start()
+            printRelay.get().start()
+        }
     }
 }

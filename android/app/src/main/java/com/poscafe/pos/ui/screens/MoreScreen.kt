@@ -403,7 +403,7 @@ fun MoreScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Device", style = MaterialTheme.typography.titleMedium)
                 KVRow("Cashier", vm.cashier?.displayName ?: "—")
-                KVRow("Receipt prefix", vm.config.prefix)
+                KVRow("Receipt prefix", if (vm.config.hasAssignedPrefix) vm.config.prefix else "${vm.config.prefix} (until the server assigns one)")
                 KVRow("Server", vm.config.serverUrl ?: "—")
                 KVRow("Device ID", vm.config.deviceId?.take(12)?.plus("…") ?: "—")
                 Spacer(Modifier.height(4.dp))

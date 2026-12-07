@@ -103,12 +103,14 @@ fun PinLoginScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
         if (wide) {
+            // Review L4: one centred block (staff on the left, keypad on the right) instead of two edges with an
+            // empty middle on a 10-inch screen.
             Row(
-                Modifier.fillMaxSize().padding(32.dp),
-                horizontalArrangement = Arrangement.spacedBy(32.dp),
+                Modifier.fillMaxSize().padding(32.dp).widthIn(max = 1080.dp).align(Alignment.Center),
+                horizontalArrangement = Arrangement.spacedBy(48.dp),
             ) {
                 StaffPicker(vm, title, subtitle, onBack, showBusinessName, Modifier.weight(1f))
-                PinPad(vm, onLoggedIn, Modifier.width(300.dp).align(Alignment.CenterVertically))
+                PinPad(vm, onLoggedIn, Modifier.width(320.dp).align(Alignment.CenterVertically))
             }
         } else {
             Column(

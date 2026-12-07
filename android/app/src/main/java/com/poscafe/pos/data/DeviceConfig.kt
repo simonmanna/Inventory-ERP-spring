@@ -236,9 +236,19 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
         get() = prefs.getString("enrolledOrganizationId", null)
         set(v) = prefs.edit().putString("enrolledOrganizationId", v).apply()
 
+    /**
+     * Receipt prefix the server assigned at enrollment. A till that has none (enrolled before the server issued one,
+     * or a restored config) derives it from the device id instead of printing the "D?" placeholder (review L3).
+     */
     var prefix: String
-        get() = prefs.getString("prefix", "D?") ?: "D?"
+        get() = prefs.getString("prefix", null)?.takeIf { it.isNotBlank() && it != "D?" }
+            ?: deviceId?.replace("-", "")?.take(6)?.uppercase()?.let { "D$it" }
+            ?: "D?"
         set(v) = prefs.edit().putString("prefix", v).apply()
+
+    /** True when the server has issued this till its own receipt prefix. */
+    val hasAssignedPrefix: Boolean
+        get() = prefs.getString("prefix", null)?.let { it.isNotBlank() && it != "D?" } == true
 
     /** Network receipt printer: `host` or `host:port` (port 9100 when omitted). */
     var printerHost: String?
