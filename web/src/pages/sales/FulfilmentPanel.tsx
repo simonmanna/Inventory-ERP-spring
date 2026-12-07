@@ -25,18 +25,50 @@ interface Fulfilment { lines: FulfilmentLine[]; deliveries: Array<{ id: string; 
 
 const n = (v: unknown) => Number(v ?? 0);
 
+const useFulfilment = (orderId: string) =>
+  useQuery({ queryKey: ['sales', 'fulfilment', orderId], queryFn: async () => (await api.get<Fulfilment>(`/sales/orders/${orderId}/fulfilment`)).data });
+
+/** The one handler that creates a fleet delivery order from a sales order and opens it. */
+function useFleetDeliveryOrder(orderId: string) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => (await api.post<{ id: string; code: string }>(`/sales/orders/${orderId}/delivery-orders`, {})).data,
+    onSuccess: (d) => { qc.invalidateQueries({ queryKey: ['sales'] }); toast.success(tx('Delivery order') + ' ' + d.code); navigate(`/fleet/delivery-orders/${d.id}`); },
+    onError: (e) => toast.error(apiErrorMessage(e, tx('Could not create the delivery order'))),
+  });
+}
+
+/** Whether a fleet delivery order can be created now: confirmed, not on hold, no live delivery order, permission. */
+function canCreateFleetDelivery(order: SalesOrder, data: Fulfilment | undefined, has: (p: string) => boolean) {
+  const live = !!data?.deliveries.some((d) => d.status !== 'cancelled' && d.status !== 'closed');
+  return !!data && order.status === 'confirmed' && !live && !order.onHold && has(PERMISSIONS.sales.orderConfirm);
+}
+
+/**
+ * Sales Order settings (V833): the fleet "Create delivery order" button on the order's Deliveries tab, shown when
+ * Sales → Settings switches it on (the caller checks the setting and that Fleet is available).
+ */
+export function FleetDeliveryButton({ order }: { order: SalesOrder }) {
+  const has = useAuthStore((s) => s.hasPermission);
+  const { data } = useFulfilment(order.id);
+  const deliver = useFleetDeliveryOrder(order.id);
+  if (!canCreateFleetDelivery(order, data, has)) return null;
+  return (
+    <Button size="sm" variant="outline" disabled={deliver.isPending} onClick={() => deliver.mutate()}>
+      <Truck className="mr-1 h-3.5 w-3.5" />{tx('Create delivery order (fleet)')}
+    </Button>
+  );
+}
+
 /** Deliveries and the commercial / physical / billable quantities per line (ADR-S011 S5). */
 /** `showCreate` false: the order page creates deliveries from its Deliveries tab only (one entry point). */
 export function FulfilmentPanel({ order, showCreate = true }: { order: SalesOrder; showCreate?: boolean }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const has = useAuthStore((s) => s.hasPermission);
-  const { data } = useQuery({ queryKey: ['sales', 'fulfilment', order.id], queryFn: async () => (await api.get<Fulfilment>(`/sales/orders/${order.id}/fulfilment`)).data });
-  const deliver = useMutation({
-    mutationFn: async () => (await api.post<{ id: string; code: string }>(`/sales/orders/${order.id}/delivery-orders`, {})).data,
-    onSuccess: (d) => { qc.invalidateQueries({ queryKey: ['sales'] }); toast.success(tx('Delivery order') + ' ' + d.code); navigate(`/fleet/delivery-orders/${d.id}`); },
-    onError: (e) => toast.error(apiErrorMessage(e, tx('Could not create the delivery order'))),
-  });
+  const { data } = useFulfilment(order.id);
+  const deliver = useFleetDeliveryOrder(order.id);
   const [edit, setEdit] = useState<FulfilmentLine | null>(null);
   const [qty, setQty] = useState(0);
   const [reason, setReason] = useState('');
@@ -46,13 +78,11 @@ export function FulfilmentPanel({ order, showCreate = true }: { order: SalesOrde
     onError: (e) => toast.error(apiErrorMessage(e, tx('Could not update'))),
   });
   if (!data) return null;
-  const open = order.status === 'confirmed';
-  const live = data.deliveries.some((d) => d.status !== 'cancelled' && d.status !== 'closed');
   return (
     <div data-tour="sales.order.fulfilment" className="rounded-xl border bg-card p-4 text-sm shadow-sm">
       <div className="mb-2 flex items-center justify-between">
         <h2 className="font-semibold">{tx('Fulfilment')}</h2>
-        {showCreate && open && !live && !order.onHold && has(PERMISSIONS.sales.orderConfirm) && (
+        {showCreate && canCreateFleetDelivery(order, data, has) && (
           <Button size="sm" disabled={deliver.isPending} onClick={() => deliver.mutate()}><Truck className="mr-1 h-3.5 w-3.5" />{tx('Create delivery order')}</Button>
         )}
       </div>

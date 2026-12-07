@@ -12,6 +12,7 @@ import com.inventoryerp.invoicing.application.DocumentBuilderService.Totals;
 import com.inventoryerp.invoicing.domain.Invoice;
 import com.inventoryerp.core.application.ProductLifecycleGuard;
 import com.inventoryerp.core.application.ProductVariantService;
+import com.inventoryerp.core.application.TaxService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
@@ -86,6 +87,8 @@ public class PosOrdersService {
 
     private final org.springframework.beans.factory.ObjectProvider<ProductLifecycleGuard> lifecycleGuard;
 
+    private final TaxService taxes;
+
     public PosOrdersService(PosDb db, AuditService audit, EventBus events, SequenceService sequence,
             DocumentBuilderService builder, PosVariantService variants, PosAccompanimentService accompaniments,
             PosModifiersService modifiers, PosKdsService kds, PosOverridesService overrides, PosReceiptsService receipts,
@@ -94,7 +97,8 @@ public class PosOrdersService {
             PlatformTransactionManager txm,
             org.springframework.beans.factory.ObjectProvider<ProductLifecycleGuard> lifecycleGuard,
             KitchenStationResolver stations,
-            org.springframework.beans.factory.ObjectProvider<PosSettingsService> settings) {
+            org.springframework.beans.factory.ObjectProvider<PosSettingsService> settings, TaxService taxes) {
+        this.taxes = taxes;
         this.settings = settings;
         this.stations = stations;
         this.lifecycleGuard = lifecycleGuard;
@@ -1195,18 +1199,7 @@ public class PosOrdersService {
 
     /** The organisation's "Exempt" VAT (rate 0, category exempt, code {@code EXEMPT}), created on first use. */
     private String exemptTax() {
-        String orgId = org();
-        String id = jdbc.sql("SELECT id FROM \"Tax\" WHERE \"organizationId\" = ? AND code = 'EXEMPT' AND"
-                + " \"deletedAt\" IS NULL ORDER BY \"createdAt\" LIMIT 1").param(orgId).query(String.class).optional()
-                .orElse(null);
-        if (id != null) {
-            return id;
-        }
-        id = java.util.UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"Tax\" (id, \"organizationId\", name, code, type, rate, \"isInclusive\", \"vatCategory\","
-                + " \"isActive\", \"updatedAt\") VALUES (?, ?, 'Exempt', 'EXEMPT', 'vat', 0, false, 'exempt', true, "
-                + NOW + ")").params(id, orgId).update();
-        return id;
+        return taxes.ensureExemptTax();
     }
 
     private List<Resolved> resolveCatalogLines(List<Map<String, Object>> inputLines) {

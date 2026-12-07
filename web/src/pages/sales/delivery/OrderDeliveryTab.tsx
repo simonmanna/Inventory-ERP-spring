@@ -106,6 +106,10 @@ export function OrderDeliveryTab({ order, footer }: {
   const s = summary.data;
   const lines = s?.lines ?? [];
   const single = s && s.totals.length === 1 ? s.totals[0] : null;
+  // Sales Order settings (V833): the order's Delivery % (by lines or by value) — the same figure as the Overview
+  const dp = order.deliveryProgress;
+  const deliveredPct = dp ? (dp.ratio == null ? 0 : Math.round(dp.ratio * 10000) / 100) : n(s?.percentDelivered);
+  const basisLabel = dp?.basis === 'lines' ? tx('by lines') : tx('by value');
   const unit = single?.uomCode ?? null;
   const list = deliveries.data ?? [];
   const awaiting = list.filter((d) => d.stage === 'dispatched' || d.stage === 'in_transit').length;
@@ -133,15 +137,15 @@ export function OrderDeliveryTab({ order, footer }: {
             <Kpi icon={ClipboardList} label={tx('Ordered')} value={single ? qtyUnit(single.ordered, unit) : `${lines.length} ${tx('lines')}`} />
             <Kpi icon={CalendarDays} tone="slate" label={tx('Scheduled')} value={single ? qtyUnit(single.scheduled, unit) : n(s.stages.scheduled)} hint={single ? undefined : tx('deliveries')} />
             <Kpi icon={Truck} tone="blue" label={tx('Dispatched')} value={single ? qtyUnit(single.dispatched, unit) : n(s.stages.dispatched) + n(s.stages.in_transit)} hint={tx('on the road')} />
-            <Kpi icon={PackageCheck} tone="green" label={tx('Delivered')} value={single ? qtyUnit(single.delivered, unit) : `${qty(s.percentDelivered)}%`} hint={single ? undefined : tx('by value')} />
+            <Kpi icon={PackageCheck} tone="green" label={tx('Delivered')} value={single ? qtyUnit(single.delivered, unit) : `${qty(deliveredPct)}%`} hint={single ? undefined : basisLabel} />
             <Kpi icon={AlertTriangle} tone="amber" label={tx('Outstanding')} value={single ? qtyUnit(single.outstanding, unit) : lines.filter((l) => n(l.outstanding) > 0).length}
               hint={single ? `${qty(single.toSchedule)} ${tx('to schedule')}` : tx('lines open')} />
             <Kpi icon={Boxes} tone="indigo" label={tx('Delivery trips')} value={s.trips} hint={n(s.stages.cancelled) ? `${s.stages.cancelled} ${tx('cancelled')}` : undefined} />
           </div>
           <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-2.5 shadow-sm">
-            <span className="whitespace-nowrap text-sm font-medium">{tx('Total delivered')}: {qty(s.percentDelivered)}%</span>
-            <Progress value={n(s.percentDelivered)} />
-            {!single && <span className="whitespace-nowrap text-xs text-muted-foreground">{tx('mixed units — weighted by value')}</span>}
+            <span className="whitespace-nowrap text-sm font-medium">{tx('Total delivered')}: {qty(deliveredPct)}%</span>
+            <Progress value={deliveredPct} />
+            <span className="whitespace-nowrap text-xs text-muted-foreground">{basisLabel}</span>
           </div>
         </div>
       )}
@@ -161,7 +165,7 @@ export function OrderDeliveryTab({ order, footer }: {
 
       {/* deliveries */}
       <DeliveriesTable rows={list} loading={deliveries.isLoading} error={deliveries.isError ? apiErrorMessage(deliveries.error, tx('Could not load the deliveries')) : null}
-        onRetry={() => deliveries.refetch()} percent={n(s?.percentDelivered)} orderOpen={orderOpen} orderedTotal={single ? n(single.ordered) : null}
+        onRetry={() => deliveries.refetch()} percent={deliveredPct} orderOpen={orderOpen} orderedTotal={single ? n(single.ordered) : null}
         canAdd={canPlan && toScheduleTotal > 0} onAdd={() => setAction({ key: 'add' })} onAction={run} deadline={s?.deadline ?? null} />
 
       {/* per line */}

@@ -52,7 +52,7 @@ export function OrderProgressStrip({ order: o }: { order: SalesOrder }) {
         <Meter label={tx('Approval')} value={<span className={approval[1]}>{approval[0]}</span>}
           hint={o.approvedAt ? `${tx('Approved')} ${new Date(o.approvedAt).toLocaleDateString()}` : o.approvalSubmittedAt ? `${tx('Submitted')} ${new Date(o.approvalSubmittedAt).toLocaleDateString()}` : undefined} />
         <Meter label={tx('Delivery')} value={pct(p.delivery.ratio)} ratio={p.delivery.ratio} tone="bg-sky-600"
-          hint={p.delivery.linesTotal ? tx('{{done}} of {{total}} lines complete', { done: p.delivery.linesComplete, total: p.delivery.linesTotal }) : tx('Nothing to deliver')} />
+          hint={p.delivery.linesTotal ? `${tx('{{done}} of {{total}} lines complete', { done: p.delivery.linesComplete, total: p.delivery.linesTotal })} · ${p.delivery.basis === 'value' ? tx('by value') : tx('by lines')}` : tx('Nothing to deliver')} />
         <Meter label={tx('Invoicing')} value={pct(p.invoicing)} ratio={p.invoicing} tone="bg-indigo-600"
           hint={`${money(p.netInvoiced, cur)} / ${money(Number(o.total), cur)}`} />
         <Meter label={tx('Collection')} value={pct(p.collection)} ratio={p.collection} tone="bg-emerald-600"

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { tx } from '@/lib/i18n/tx';
 
 /**
@@ -7,9 +7,11 @@ import { tx } from '@/lib/i18n/tx';
  *  - reload / tab close (`beforeunload`),
  *  - in-app links (a capture-phase click on a same-origin `<a href>` asks first),
  *  - Back / Forward (a sentinel history entry; leaving asks first, staying restores the entry).
- * `isSaving` lets the form navigate after its own save without asking.
+ * Buttons that navigate in code (Duplicate, Create proforma, the Quotation button) call the returned `confirmLeave()`
+ * first: true when there is nothing unsaved or the user agreed to leave. Pass `dirty` false to switch the guard off
+ * (Sales → Settings "Ask before leaving an order with unsaved changes").
  */
-export function useUnsavedGuard(dirty: boolean, message = tx('You have unsaved changes. Leave this page and lose them?')) {
+export function useUnsavedGuard(dirty: boolean, message = tx('You have unsaved changes. Leave this page and lose them?')): () => boolean {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
 
@@ -42,4 +44,6 @@ export function useUnsavedGuard(dirty: boolean, message = tx('You have unsaved c
       if ((window.history.state as { __unsavedGuard?: boolean } | null)?.__unsavedGuard) window.history.back();
     };
   }, [dirty, message]);
+
+  return useCallback(() => !dirtyRef.current || window.confirm(message), [message]);
 }

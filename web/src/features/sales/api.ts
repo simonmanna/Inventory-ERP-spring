@@ -103,8 +103,14 @@ export interface FiscalOperation {
   updatedAt: string;
 }
 
+/** Sales Order settings (V833): the order's Delivery %, counted by lines or by value (one server formula). */
+export interface OrderDeliveryProgress { basis: 'lines' | 'value'; ratio: number | null; linesComplete: number; linesTotal: number }
+
 export interface SalesOrder {
   id: string;
+  deliveryProgress?: OrderDeliveryProgress;
+  /** D1: the discount limit of the person who last saved the lines (null = the company-wide limit). */
+  discountLimitPercent?: number | string | null;
   number: string;
   revision: number;
   /** Optimistic-lock counter: sent back on save so a stale copy cannot overwrite a newer edit (SO-11). */

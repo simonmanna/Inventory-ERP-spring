@@ -32,6 +32,27 @@ public class TaxService extends BaseCrudService<Tax> {
         this.jdbc = jdbc;
     }
 
+    /**
+     * The organization's "Exempt" VAT (rate 0, category exempt, code {@code EXEMPT}), created on first use. A line that
+     * must carry no tax names this tax: an empty line tax falls back to the product's tax (DocumentBuilderService), so
+     * "no tax" has to be a real 0 % tax. Used by retail tax-exempt customers and the sales order "No tax" choice.
+     */
+    @Transactional
+    public String ensureExemptTax() {
+        String orgId = TenantContext.organizationId();
+        String id = jdbc.sql("SELECT id FROM \"Tax\" WHERE \"organizationId\" = ? AND code = 'EXEMPT' AND"
+                + " \"deletedAt\" IS NULL ORDER BY \"createdAt\" LIMIT 1").param(orgId).query(String.class).optional()
+                .orElse(null);
+        if (id != null) {
+            return id;
+        }
+        id = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Tax\" (id, \"organizationId\", name, code, type, rate, \"isInclusive\", \"vatCategory\","
+                + " \"isActive\", \"updatedAt\") VALUES (?, ?, 'Exempt', 'EXEMPT', 'vat', 0, false, 'exempt', true,"
+                + " date_trunc('milliseconds', clock_timestamp())::timestamp(3))").params(id, orgId).update();
+        return id;
+    }
+
     @Override
     protected String entityName() {
         return "Tax";
