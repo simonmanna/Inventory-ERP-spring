@@ -165,6 +165,16 @@ class SyncAndroidReplayIT extends ApiTestSupport {
         assertThat(policy.get("appliesTo").asString()).isEqualTo("dine_in");
         assertThat(policy.get("effectiveTaxId").isNull()).isTrue();
         assertThat(policy.get("lineLabel").asString()).isEqualTo("Service charge 10%");
+        JsonNode caps = null;
+        for (JsonNode row : call("GET", "/sync/pull?scopes=settings", null, Map.of("X-Device-Token", token)).body()
+                .get("data").get("settings")) {
+            if ("pos.capabilities".equals(row.get("key").asString())) {
+                caps = row.get("value");
+            }
+        }
+        assertThat(caps).as("the till is told the resolved capabilities").isNotNull();
+        assertThat(caps.get("tips").asBoolean()).as("restaurant mode takes tips").isTrue();
+        assertThat(caps.get("serviceCharge").asBoolean()).isTrue();
         JsonNode charged = pushOne(op("sale.checkout", sale(table(), 3, 330, Map.of("serviceChargeApplied", true)),
                 null));
         assertThat(charged.get("status").asString()).as(charged.toString()).isEqualTo("applied");
@@ -175,6 +185,21 @@ class SyncAndroidReplayIT extends ApiTestSupport {
         JsonNode legacy = pushOne(op("sale.checkout", sale(table(), 3, 300, Map.of()), null));
         assertThat(legacy.get("status").asString()).as(legacy.toString()).isEqualTo("applied");
         assertThat(invoiceTotal(legacy)).isEqualByComparingTo("300");
+    }
+
+    @Test
+    @DisplayName("M2: a cash tip taken on the till is recorded with the sale, the bill stays the bill")
+    void cashTipFromTill() {
+        ok(200, "PATCH", "/pos/settings", Map.of("posMode", "restaurant"));
+        // 100 bill + 20 tip handed over in cash as 150: the legs settle the bill, the tip comes out of the cash.
+        Map<String, Object> s = sale(table(), 1, 100, Map.of("tip", Map.of("amount", 20, "method", "cash")));
+        s.put("amountTendered", 150);
+        JsonNode r = pushOne(op("sale.checkout", s, null));
+        assertThat(r.get("status").asString()).as(r.toString()).isEqualTo("applied");
+        assertThat(invoiceTotal(r)).isEqualByComparingTo("100");
+        assertThat(jdbc.sql("SELECT amount FROM \"PosTip\" WHERE \"invoiceId\" = ? AND kind = 'tip'")
+                .param(r.get("mapping").get("invoiceId").asString()).query(BigDecimal.class).single())
+                .isEqualByComparingTo("20");
     }
 
     @Test

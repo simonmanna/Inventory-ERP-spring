@@ -74,7 +74,7 @@ fun OpenSessionDialog(
     val registers = options?.registers.orEmpty()
     var registerId by remember(registers) { mutableStateOf(registers.firstOrNull()?.id) }
     val ledger = registerId?.let { options?.drawerBalance?.get(it) }
-    var float by remember(registerId) { mutableStateOf(ledger?.let { "%.0f".format(it) } ?: "0") }
+    var float by remember(registerId) { mutableStateOf(ledger?.let { Money.input(it) } ?: "0") }
     var sourceId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf("") }
     val floatValue = float.toDoubleOrNull()

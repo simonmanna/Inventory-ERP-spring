@@ -115,8 +115,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    // Inter via the Google Fonts provider (falls back to system font offline).
-    implementation("androidx.compose.ui:ui-text-google-fonts")
     implementation("androidx.compose.ui:ui-tooling-preview")
     // Menu photos (best-effort over LAN; placeholder when offline).
     implementation("io.coil-kt:coil-compose:2.7.0")

@@ -69,7 +69,7 @@ object AppModule {
      * week). This interceptor rewrites the host/port/scheme of every request
      * from the CURRENT config, so a URL change takes effect immediately —
      * no app restart, no reinstall. Retrofit's own baseUrl is only a
-     * placeholder to satisfy its builder.
+     * placeholder to satisfy its builder ([com.poscafe.pos.data.ApiBase.PLACEHOLDER]).
      */
     private class DynamicHostInterceptor(private val config: DeviceConfig) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
@@ -77,13 +77,9 @@ object AppModule {
             val base = config.serverUrl?.toHttpUrlOrNull()
                 ?: return chain.proceed(request) // not configured yet — let it fail loudly
 
-            // Keep the path Retrofit built (e.g. "sync/pull") but re-root it
-            // under the configured base path (e.g. "/api/v1/").
-            val rebuilt = request.url.newBuilder()
-                .scheme(base.scheme)
-                .host(base.host)
-                .port(base.port)
-                .build()
+            // Keep the path Retrofit built (e.g. "sync/pull") but re-root it under the configured base path
+            // (e.g. "/api/v1/"), read now, so a new server address or path prefix applies without a restart.
+            val rebuilt = com.poscafe.pos.data.ApiBase.reroot(request.url, base)
             // Never send the device token over public cleartext HTTP.
             ServerUrlPolicy.problem(rebuilt)?.let { throw IOException(it) }
 
@@ -112,9 +108,7 @@ object AppModule {
     @Singleton
     fun crmApi(client: OkHttpClient, config: DeviceConfig): CrmApi {
         val json = Json { ignoreUnknownKeys = true }
-        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
-            if (it.endsWith("/")) it else "$it/"
-        }
+        val base = com.poscafe.pos.data.ApiBase.PLACEHOLDER
         return Retrofit.Builder()
             .baseUrl(base)
             .client(client)
@@ -144,9 +138,7 @@ object AppModule {
     @Singleton
     fun accountApi(client: OkHttpClient, config: DeviceConfig): AccountApi {
         val json = Json { ignoreUnknownKeys = true }
-        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
-            if (it.endsWith("/")) it else "$it/"
-        }
+        val base = com.poscafe.pos.data.ApiBase.PLACEHOLDER
         return Retrofit.Builder()
             .baseUrl(base)
             .client(client)
@@ -161,9 +153,7 @@ object AppModule {
         val json = Json { ignoreUnknownKeys = true }
         // Placeholder base — the real host comes from DynamicHostInterceptor.
         // The PATH portion still matters, so it mirrors the API's api/v1 prefix.
-        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
-            if (it.endsWith("/")) it else "$it/"
-        }
+        val base = com.poscafe.pos.data.ApiBase.PLACEHOLDER
         return Retrofit.Builder()
             .baseUrl(base)
             .client(client)
@@ -177,9 +167,7 @@ object AppModule {
     @Singleton
     fun syncSnapshotApi(client: OkHttpClient, config: DeviceConfig): com.poscafe.pos.data.remote.SyncSnapshotApi {
         val json = Json { ignoreUnknownKeys = true }
-        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
-            if (it.endsWith("/")) it else "$it/"
-        }
+        val base = com.poscafe.pos.data.ApiBase.PLACEHOLDER
         return Retrofit.Builder()
             .baseUrl(base)
             .client(client)
@@ -193,9 +181,7 @@ object AppModule {
     @Singleton
     fun printRelayApi(client: OkHttpClient, config: DeviceConfig): com.poscafe.pos.data.remote.PrintRelayApi {
         val json = Json { ignoreUnknownKeys = true }
-        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
-            if (it.endsWith("/")) it else "$it/"
-        }
+        val base = com.poscafe.pos.data.ApiBase.PLACEHOLDER
         return Retrofit.Builder()
             .baseUrl(base)
             .client(client)

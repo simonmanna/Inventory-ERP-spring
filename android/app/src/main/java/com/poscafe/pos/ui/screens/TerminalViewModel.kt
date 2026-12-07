@@ -889,16 +889,37 @@ class TerminalViewModel @Inject constructor(
     }
 
     /** Split tender: settle the whole cart with one or more payment legs. */
-    fun charge(tenders: List<SaleRepository.Tender>, onDone: () -> Unit) {
-        settleLines(cart.map { it.lineId }.toSet(), tenders, onDone)
+    fun charge(tenders: List<SaleRepository.Tender>, onDone: () -> Unit, tip: SaleRepository.Tip? = null) {
+        settleLines(cart.map { it.lineId }.toSet(), tenders, onDone, tip)
     }
+
+    /**
+     * Review M2: tips are offered only where the server takes them — the resolved `tips` capability it ships as the
+     * `pos.capabilities` setting (restaurant mode, or an override).
+     */
+    val tipsEnabled: StateFlow<Boolean> = settingsDao.byKeyFlow(CAPABILITIES_KEY)
+        .map { row ->
+            row?.valueJson?.let { v ->
+                runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(v)
+                        .let { it as? kotlinx.serialization.json.JsonObject }
+                        ?.get("tips")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content == "true"
+                }.getOrDefault(false)
+            } ?: false
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /**
      * Settle a subset of the cart as its own sale (split bill). Passing every
      * line id is an ordinary full checkout. Each call emits one `sale.checkout`
      * op; the remaining lines stay on the tab until the last bill settles.
      */
-    fun settleLines(lineIds: Set<String>, tenders: List<SaleRepository.Tender>, onDone: () -> Unit) {
+    fun settleLines(
+        lineIds: Set<String>,
+        tenders: List<SaleRepository.Tender>,
+        onDone: () -> Unit,
+        tip: SaleRepository.Tip? = null,
+    ) {
         val user = auth.current ?: return
         if (charging || tenders.isEmpty()) return
         // A spent licence stops new sales, and says so where the cashier is already looking. Note
@@ -940,6 +961,7 @@ class TerminalViewModel @Inject constructor(
                     discountReason = orderDiscountReason,
                     // Android review A1 (H1): every billed line is on a printed kitchen ticket already.
                     kitchenFired = table != null && billLines.all { it.lineId in firedLineIds },
+                    tip = tip,
                 )
                 printSale(sale, billLines, tenders, user.displayName)
                 val remaining = cart.filterNot { it.lineId in lineIds }
@@ -1007,6 +1029,8 @@ class TerminalViewModel @Inject constructor(
         const val SELECT_TABLE = "Select a table first, or choose Takeaway."
         /** Local-only settings row holding the counter cart between PIN locks (never sent to the server). */
         const val CART_DRAFT_KEY = "local.cartDraft"
+        /** The resolved POS capabilities the server ships with the settings pull. */
+        const val CAPABILITIES_KEY = "pos.capabilities"
     }
 
     // ---- cash session ----

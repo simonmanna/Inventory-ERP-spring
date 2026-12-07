@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +15,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -41,9 +47,13 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
-    @Inject lateinit var config: DeviceConfig
-    @Inject lateinit var auth: AuthRepository
-    @Inject lateinit var account: AccountRepository
+    // Lazy (review M12): built after [AppStartup] has opened the encrypted config off the main thread.
+    @Inject lateinit var configLazy: dagger.Lazy<DeviceConfig>
+    @Inject lateinit var authLazy: dagger.Lazy<AuthRepository>
+    @Inject lateinit var accountLazy: dagger.Lazy<AccountRepository>
+    private val config: DeviceConfig get() = configLazy.get()
+    private val auth: AuthRepository get() = authLazy.get()
+    private val account: AccountRepository get() = accountLazy.get()
 
     /**
      * Mobile app shell (2026-11-23):
@@ -55,13 +65,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val start = when {
-            !config.isReady -> "setup"
-            account.restore() -> "dashboard"
-            else -> "login"
-        }
         setContent {
             PosTheme {
+                // Review M12: decide the first screen once the device config is open (off the main thread).
+                var startRoute by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(Unit) {
+                    startRoute = withContext(Dispatchers.IO) {
+                        AppStartup.awaitReady()
+                        when {
+                            !config.isReady -> "setup"
+                            account.restore() -> "dashboard"
+                            else -> "login"
+                        }
+                    }
+                }
+                val start = startRoute
+                if (start == null) {
+                    StartupSplash()
+                    return@PosTheme
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.background,
                     modifier = Modifier.fillMaxSize().safeDrawingPadding(),
@@ -102,8 +124,11 @@ class MainActivity : ComponentActivity() {
                         popExitTransition = { fadeOut(tween(180)) },
                     ) {
                         composable("setup") {
+                            // Review M10: the administrator who enrolled the till is signed out again, so a shared
+                            // till never sits on an admin session; staff then sign in with their own account or PIN.
                             SetupScreen(onDone = { signedIn ->
-                                if (signedIn) toDashboard() else nav.navigate("login") { popUpTo(0) { inclusive = true } }
+                                if (signedIn) account.signOut()
+                                nav.navigate("login") { popUpTo(0) { inclusive = true } }
                             })
                         }
                         composable("login") { LoginScreen(onSignedIn = toDashboard) }
@@ -139,6 +164,14 @@ class MainActivity : ComponentActivity() {
                         ) { entry ->
                             val tab = entry.arguments?.getString("tab")
                                 ?.let { name -> HomeTab.entries.firstOrNull { it.name == name } } ?: HomeTab.Sell
+                            // Review M11: the navigation back stack survives the OS killing the app, the unlocked
+                            // cashier does not. Never show the till without one: ask for a PIN again.
+                            if (!auth.posUnlocked) {
+                                LaunchedEffect(Unit) {
+                                    nav.navigate("pos-pin/${tab.name}") { popUpTo(DASHBOARD) }
+                                }
+                                return@composable
+                            }
                             HomeScreen(
                                 initialTab = tab,
                                 onOpenSync = { nav.navigate("sync") },
@@ -189,6 +222,17 @@ class MainActivity : ComponentActivity() {
         const val DASHBOARD = "dashboard"
     }
 
+    /** Brand-coloured screen shown for the moment the device config takes to open. */
+    @androidx.compose.runtime.Composable
+    private fun StartupSplash() {
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        }
+    }
+
     /**
      * Keyboard-wedge scanners: a fast burst of keys ending in Enter/Tab is a scan for the screen listening
      * ([com.poscafe.pos.scan.HidScanner]) even when no field has focus. While a text field takes input the IME
@@ -206,13 +250,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
-        auth.touch()
+        if (AppStartup.isReady) auth.touch()
         return super.dispatchTouchEvent(ev)
     }
 
     /** App foreground: push whatever was sold while backgrounded (no-op standalone). */
     override fun onStart() {
         super.onStart()
-        if (config.isEnrolled) SyncWorker.syncNow(this, replace = false)
+        if (AppStartup.isReady && config.isEnrolled) SyncWorker.syncNow(this, replace = false)
     }
 }

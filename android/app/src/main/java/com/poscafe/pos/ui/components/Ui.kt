@@ -71,6 +71,21 @@ object Money {
 
     fun format(v: Double): String = "$code ${bare(v)}"
 
+    /**
+     * Review M1: an amount for an input field — the currency's own decimals, HALF_UP, no grouping and no locale
+     * (the old `"%.0f"` dropped cents and wrote a decimal comma under some locales).
+     */
+    fun input(v: Double): String =
+        java.math.BigDecimal.valueOf(v).setScale(decimals, java.math.RoundingMode.HALF_UP).stripTrailingZeros()
+            .let { if (it.scale() < 0) it.setScale(0) else it }.toPlainString()
+
+    /** Exact sum of money amounts (Double addition drifts: 0.1 + 0.2 != 0.3). */
+    fun sum(values: Iterable<Double>): Double =
+        values.fold(java.math.BigDecimal.ZERO) { a, v -> a.add(java.math.BigDecimal.valueOf(v)) }.toDouble()
+
+    /** One minor unit of the currency: 1 for UGX, 0.01 for a two-decimal currency. */
+    val minor: Double get() = java.math.BigDecimal.ONE.movePointLeft(decimals).toDouble()
+
     fun bare(v: Double): String {
         val rounded = java.math.BigDecimal.valueOf(v).setScale(decimals, java.math.RoundingMode.HALF_UP)
         val s = "%,.${decimals}f".format(java.util.Locale.US, rounded.abs())

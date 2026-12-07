@@ -106,10 +106,20 @@ class BackupViewModel @Inject constructor(
 
     fun suggestedName() = backups.fileName()
 
-    fun setPassphrase(p: String) {
+    /**
+     * Review M10: replacing the passphrase needs the current one, so someone left alone with an unlocked till cannot
+     * quietly re-key future backups. Returns false (and says why) when [current] does not match.
+     */
+    fun setPassphrase(p: String, current: String? = null): Boolean {
+        val existing = config.backupPassphrase
+        if (existing != null && current != existing) {
+            message = "The current passphrase is not right. The passphrase was not changed."
+            return false
+        }
         config.backupPassphrase = p
         hasPassphrase = true
         message = "Backup passphrase saved. Write it down: a backup cannot be opened without it."
+        return true
     }
 
     private fun run(label: String, block: suspend () -> Unit) {
@@ -318,6 +328,7 @@ private fun PassphraseCard(vm: BackupViewModel) {
     var editing by remember { mutableStateOf(!vm.hasPassphrase) }
     var a by remember { mutableStateOf("") }
     var b by remember { mutableStateOf("") }
+    var old by remember { mutableStateOf("") }
     Card(Icons.Outlined.Key, "Backup passphrase", "Encrypts every backup. You need it to restore on any phone; nobody can recover it for you.") {
         if (!editing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -329,6 +340,15 @@ private fun PassphraseCard(vm: BackupViewModel) {
             return@Card
         }
         com.poscafe.pos.ui.components.SecureScreen()
+        if (vm.hasPassphrase) {
+            OutlinedTextField(
+                value = old, onValueChange = { old = it }, label = { Text("Current passphrase") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         OutlinedTextField(
             value = a, onValueChange = { a = it }, label = { Text("Passphrase (8+ characters)") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
@@ -346,10 +366,10 @@ private fun PassphraseCard(vm: BackupViewModel) {
         if (vm.hasPassphrase) Hint("Older backups keep their old passphrase.")
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (vm.hasPassphrase) OutlinedButton(onClick = { editing = false; a = ""; b = "" }, modifier = Modifier.weight(1f)) { Text("Cancel") }
+            if (vm.hasPassphrase) OutlinedButton(onClick = { editing = false; a = ""; b = ""; old = "" }, modifier = Modifier.weight(1f)) { Text("Cancel") }
             Button(
-                onClick = { vm.setPassphrase(a); editing = false; a = ""; b = "" },
-                enabled = a.length >= 8 && a == b,
+                onClick = { if (vm.setPassphrase(a, old.takeIf { vm.hasPassphrase })) editing = false; a = ""; b = ""; old = "" },
+                enabled = a.length >= 8 && a == b && (!vm.hasPassphrase || old.isNotEmpty()),
                 modifier = Modifier.weight(1f),
             ) { Text("Save passphrase") }
         }

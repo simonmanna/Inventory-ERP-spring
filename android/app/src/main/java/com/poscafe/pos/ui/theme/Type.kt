@@ -2,32 +2,22 @@ package com.poscafe.pos.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.googlefonts.Font
-import androidx.compose.ui.text.googlefonts.GoogleFont
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.poscafe.pos.R
 
 /**
- * Inter, fetched once through the Google Fonts provider and cached by the OS.
- * If the provider is unavailable (no GMS / fully offline first boot) Compose
- * silently falls back to the platform font — the terminal never blocks on type.
+ * Inter, bundled in the APK (res/font, SIL OFL 1.1 — see android/third_party/Inter-LICENSE.txt), so terminals without
+ * Google Play services and tills that first boot offline show the same type as everything else (review M13).
  */
-private val fontProvider = GoogleFont.Provider(
-    providerAuthority = "com.google.android.gms.fonts",
-    providerPackage = "com.google.android.gms",
-    certificates = R.array.com_google_android_gms_fonts_certs,
-)
-
-private val inter = GoogleFont("Inter")
-
 val InterFamily = FontFamily(
-    Font(googleFont = inter, fontProvider = fontProvider, weight = FontWeight.Normal),
-    Font(googleFont = inter, fontProvider = fontProvider, weight = FontWeight.Medium),
-    Font(googleFont = inter, fontProvider = fontProvider, weight = FontWeight.SemiBold),
-    Font(googleFont = inter, fontProvider = fontProvider, weight = FontWeight.Bold),
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
 )
 
 /** Large, glanceable scale — staff read this while moving. */

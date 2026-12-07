@@ -127,7 +127,7 @@ private fun AccompanimentGroupEditor(
     LaunchedEffect(existing?.id) {
         val id = existing?.id ?: return@LaunchedEffect
         opts.clear()
-        opts.addAll(loadOptions(id).map { OptDraft(it.id, it.name, "%.0f".format(it.priceImpact), it.isDefault) })
+        opts.addAll(loadOptions(id).map { OptDraft(it.id, it.name, com.poscafe.pos.ui.components.Money.input(it.priceImpact), it.isDefault) })
     }
 
     AlertDialog(

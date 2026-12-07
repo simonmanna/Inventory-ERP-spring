@@ -319,7 +319,7 @@ private fun PurchaseBuilderDialog(
         ItemPickerDialog(
             items = items,
             onPick = { item ->
-                lines.add(DraftLine(item, "1", item.defaultCost?.let { "%.0f".format(it) } ?: ""))
+                lines.add(DraftLine(item, "1", item.defaultCost?.let { com.poscafe.pos.ui.components.Money.input(it) } ?: ""))
                 picking = false
             },
             onDismiss = { picking = false },

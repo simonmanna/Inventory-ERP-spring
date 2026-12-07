@@ -88,10 +88,20 @@ import kotlin.math.ceil
 // Checkout
 // =====================================================================
 
-internal fun quickCashAmounts(total: Double): List<Double> {
-    val denoms = listOf(1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0)
-    return denoms.map { ceil(total / it) * it }.filter { it >= total }.distinct().sorted().take(4)
+internal fun quickCashAmounts(total: Double, decimals: Int = Money.decimals): List<Double> {
+    // Review M1: notes of a currency with cents (1, 5, 10, 20, 50, 100) vs a whole-unit currency such as UGX.
+    val denoms = if (decimals > 0) {
+        listOf(1.0, 5.0, 10.0, 20.0, 50.0, 100.0)
+    } else {
+        listOf(1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0)
+    }
+    val exact = java.math.BigDecimal.valueOf(total).setScale(decimals.coerceAtLeast(0), java.math.RoundingMode.HALF_UP).toDouble()
+    return (listOf(exact) + denoms.map { ceil(total / it) * it }).filter { it >= total - 1e-9 }.distinct().sorted().take(4)
 }
+
+/** One of [n] even shares of [total], rounded up to the currency unit so the shares cover the bill. */
+internal fun splitShare(total: Double, n: Int, decimals: Int = Money.decimals): Double =
+    java.math.BigDecimal.valueOf(total).divide(java.math.BigDecimal(n), decimals.coerceAtLeast(0), java.math.RoundingMode.UP).toDouble()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,14 +113,21 @@ internal fun CheckoutSheet(
     /** Configured tiles; when empty the legacy fixed tiles are shown. */
     methods: List<com.poscafe.pos.data.local.entity.PaymentMethodEntity>,
     onDismiss: () -> Unit,
-    onCharge: (tenders: List<SaleRepository.Tender>) -> Unit,
+    /** Review M2: offer a tip (the server's `tips` capability is on). */
+    tipsEnabled: Boolean = false,
+    onCharge: (tenders: List<SaleRepository.Tender>, tip: SaleRepository.Tip?) -> Unit,
 ) {
     // Split tender: legs accumulate until they cover the total. The common
     // single-payment case is still one tap — the amount field is prefilled to
     // the remaining balance, so "Complete" commits it and fires immediately.
     val legs = remember { mutableStateListOf<SaleRepository.Tender>() }
-    val paid = legs.sumOf { it.amount }
-    val remaining = (total - paid).coerceAtLeast(0.0)
+    // Review M2: a tip is collected with the payment but never changes the bill.
+    var tipText by remember { mutableStateOf("") }
+    var tipError by remember { mutableStateOf<String?>(null) }
+    val tipAmount = if (tipsEnabled) tipText.toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0 else 0.0
+    val due = Money.sum(listOf(total, tipAmount))
+    val paid = Money.sum(legs.map { it.amount })
+    val remaining = Money.sum(listOf(due, -paid)).coerceAtLeast(0.0)
 
     var method by remember { mutableStateOf("cash") }
     // The configured tile picked (its receiving account travels with the tender).
@@ -121,13 +138,24 @@ internal fun CheckoutSheet(
     var tileId by remember(tiles) { mutableStateOf(tiles.firstOrNull { it.kind == "cash" }?.id ?: tiles.firstOrNull()?.id) }
     val tile = tiles.firstOrNull { it.id == tileId }
     LaunchedEffect(tile) { tile?.let { method = it.kind } }
-    var tendered by remember(remaining) { mutableStateOf("%.0f".format(remaining)) }
+    var tendered by remember(remaining) { mutableStateOf(Money.input(remaining)) }
     var reference by remember { mutableStateOf("") }
     val pending = tendered.toDoubleOrNull() ?: 0.0
-    val covered = remaining <= 0.01
-    val wouldCover = paid + pending >= total - 0.01
+    val covered = remaining < Money.minor / 2
+    val wouldCover = Money.sum(listOf(paid, pending)) >= due - Money.minor / 2
     // Change is only meaningful on a cash overpay.
-    val change = (paid + pending - total).let { if (it > 0 && method == "cash") it else 0.0 }
+    val change = Money.sum(listOf(paid, pending, -due)).let { if (it > 0 && method == "cash") it else 0.0 }
+    /** The tip rides on the last leg that can carry one (cash, card, mobile money, bank). */
+    fun finish(all: List<SaleRepository.Tender>) {
+        if (tipAmount <= 0.0) { onCharge(all, null); return }
+        val carrier = all.lastOrNull { it.method in SaleRepository.TIP_METHODS }
+        if (carrier == null || (carrier.method != "cash" && carrier.amount < tipAmount)) {
+            tipError = "Take the tip with a cash, card, mobile money or bank payment."
+            return
+        }
+        tipError = null
+        onCharge(all, SaleRepository.Tip(tipAmount, carrier.method))
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -151,6 +179,11 @@ internal fun CheckoutSheet(
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Amount due", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(Money.format(total), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+                    if (tipAmount > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        KVRow("Tip", Money.format(tipAmount))
+                        KVRow("To collect", Money.format(due), emphasize = true)
+                    }
                     if (legs.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         KVRow("Paid", Money.format(paid))
@@ -161,6 +194,48 @@ internal fun CheckoutSheet(
                             valueColor = if (covered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                }
+            }
+
+            if (tipsEnabled && legs.isEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Text("Tip", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val options = listOf(0, 5, 10, 15)
+                    options.forEach { pct ->
+                        val amount = if (pct == 0) "" else Money.input(total * pct / 100.0)
+                        val selected = tipText == amount
+                        Surface(
+                            onClick = { tipText = amount; tipError = null },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            Text(
+                                if (pct == 0) "No tip" else "$pct%",
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = tipText,
+                        onValueChange = { v -> tipText = v.filter { c -> c.isDigit() || c == '.' }; tipError = null },
+                        label = { Text("Tip amount") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.width(160.dp),
+                    )
+                }
+                tipError?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
 
@@ -232,7 +307,7 @@ internal fun CheckoutSheet(
                     ) {
                         quickCashAmounts(remaining).forEach { amt ->
                             Surface(
-                                onClick = { tendered = "%.0f".format(amt) },
+                                onClick = { tendered = Money.input(amt) },
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
@@ -245,7 +320,7 @@ internal fun CheckoutSheet(
                         }
                     }
                 }
-                if (total > 0) {
+                if (due > 0) {
                     Spacer(Modifier.height(10.dp))
                     Row(
                         Modifier.fillMaxWidth(),
@@ -255,7 +330,7 @@ internal fun CheckoutSheet(
                         Text("Split evenly", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         listOf(2, 3, 4).forEach { n ->
                             Surface(
-                                onClick = { tendered = "%.0f".format(total / n) },
+                                onClick = { tendered = Money.input(splitShare(due, n)) },
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
@@ -294,7 +369,7 @@ internal fun CheckoutSheet(
                 },
                 onClick = {
                     if (covered && pending <= 0.0) {
-                        onCharge(legs.toList())
+                        finish(legs.toList())
                     } else if (pending > 0.0) {
                         legs.add(
                             SaleRepository.Tender(
@@ -305,7 +380,7 @@ internal fun CheckoutSheet(
                             ),
                         )
                         reference = ""
-                        if (legs.sumOf { it.amount } >= total - 0.01) onCharge(legs.toList())
+                        if (Money.sum(legs.map { it.amount }) >= due - Money.minor / 2) finish(legs.toList())
                     }
                 },
                 enabled = !charging && (covered || pending > 0.0) &&
@@ -470,7 +545,7 @@ internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -
                         Text("Payment successful", style = MaterialTheme.typography.headlineSmall)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Receipt ${sale.provisionalNumber}",
+                            "Receipt ${sale.provisionalNumber} · provisional until synced",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

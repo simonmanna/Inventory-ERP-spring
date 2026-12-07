@@ -233,8 +233,8 @@ private fun ProductEditorDialog(
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var sku by remember { mutableStateOf(existing?.sku ?: "") }
     var barcode by remember { mutableStateOf(existing?.barcode ?: "") }
-    var salesPrice by remember { mutableStateOf(existing?.salesPrice?.let { "%.0f".format(it) } ?: "") }
-    var costPrice by remember { mutableStateOf(existing?.costPrice?.let { "%.0f".format(it) } ?: "") }
+    var salesPrice by remember { mutableStateOf(existing?.salesPrice?.let { com.poscafe.pos.ui.components.Money.input(it) } ?: "") }
+    var costPrice by remember { mutableStateOf(existing?.costPrice?.let { com.poscafe.pos.ui.components.Money.input(it) } ?: "") }
     var categoryId by remember { mutableStateOf(existing?.categoryId) }
     var taxId by remember { mutableStateOf(existing?.taxId) }
     var active by remember { mutableStateOf(existing?.isActive ?: true) }

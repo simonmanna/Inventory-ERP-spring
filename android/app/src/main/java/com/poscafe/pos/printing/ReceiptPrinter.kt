@@ -59,10 +59,14 @@ class ReceiptPrinter @Inject constructor(private val transport: PrinterTransport
         t.rule()
         t.pair("Subtotal", fmt(totals.subtotal))
         if (totals.discountTotal > 0) t.pair("Discount", "-" + fmt(totals.discountTotal))
+        // Android review: the service charge is its own line, so Subtotal + charge + Tax adds up to TOTAL.
+        sale.serviceCharge?.let { t.pair(it.label, fmt(it.amount)) }
         t.pair("Tax", fmt(totals.taxTotal))
         t.bold(true).pair("TOTAL", fmt(totals.total)).bold(false)
         tenders.forEach { t.pair("  ${it.method}", fmt(it.amount)) }
-        val change = tenders.sumOf { it.amount } - totals.total
+        // Review M2: the tip is not part of the bill; it is printed under the payments that carried it.
+        sale.tip?.let { t.pair("  tip (${it.method})", fmt(it.amount)) }
+        val change = receiptChange(tenders, totals.total, sale.tip)
         if (change > 0.004) t.pair("  change", fmt(change))
         t.rule().alignCenter().line(footer)
         if (kickDrawer && !reprint) t.openDrawer()
@@ -70,6 +74,12 @@ class ReceiptPrinter @Inject constructor(private val transport: PrinterTransport
 
         transport.send(target, t.bytes())
     }
+
+    /** Cash handed back: what was handed over, less the bill and the tip. */
+    internal fun receiptChange(tenders: List<SaleRepository.Tender>, total: Double, tip: SaleRepository.Tip?): Double =
+        if (tenders.none { it.method == "cash" }) 0.0 else tenders.fold(java.math.BigDecimal.ZERO) { a, t -> a.add(java.math.BigDecimal.valueOf(t.amount)) }
+            .subtract(java.math.BigDecimal.valueOf(total)).subtract(java.math.BigDecimal.valueOf(tip?.amount ?: 0.0))
+            .toDouble()
 
     /** Pulse the cash drawer on the receipt printer, nothing printed (a cash refund, a "no sale"). */
     suspend fun kickDrawer(target: PrinterTarget) = transport.send(target, drawerKickBytes())
