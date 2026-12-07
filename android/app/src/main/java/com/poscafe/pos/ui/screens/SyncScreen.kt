@@ -322,6 +322,7 @@ private fun failureHint(op: OpQueueEntity): String? = when (op.failureCode) {
     "DEVICE_REVOKED", "DEVICE_TOKEN_EXPIRED" -> "Held for a supervisor: recover it in the back office (Sync dead letters)."
     "OPERATION_INCOMPLETE", "PARTIAL_COMMIT" -> "Partly recorded on the server: the back office reconciles it. Do not re-ring."
     "SEQ_REUSED", "OP_ID_REUSED" -> "Duplicate of another op on this till. Discard it unless the back office says otherwise."
+    "SUPERSEDED_ALREADY_APPLIED" -> "A supervisor already recovered the original on the server, so this correction was not applied (it would count twice). Discard it."
     null -> null
     else -> if (op.retryable) "Temporary problem (${op.failureCode}): retry when it is fixed." else null
 }

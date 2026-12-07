@@ -37,6 +37,7 @@ fun ApprovalPinDialog(
     onSubmit: (pin: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    SecureScreen()
     var pin by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -99,15 +100,25 @@ class ApprovalGate(
         }
     }
 
+    /** A PIN is being checked (Android review H7): a second tap must not run the action twice. */
+    var verifying by mutableStateOf(false); private set
+
     fun submit(scope: kotlinx.coroutines.CoroutineScope, pin: String) {
+        if (verifying) return
         val action = pending ?: return
+        verifying = true
         scope.launch {
-            auth.verifyPinFor(pin, permission, excludeCurrent)
-                .onSuccess { mgr ->
-                    pending = null; prompting = false; error = null
-                    action(mgr.userId, pin)
-                }
-                .onFailure { error = it.message ?: "PIN rejected" }
+            try {
+                auth.verifyPinFor(pin, permission, excludeCurrent)
+                    .onSuccess { mgr ->
+                        // Claim the action before running it, so nothing can run it a second time.
+                        pending = null; prompting = false; error = null
+                        action(mgr.userId, pin)
+                    }
+                    .onFailure { error = it.message ?: "PIN rejected" }
+            } finally {
+                verifying = false
+            }
         }
     }
 

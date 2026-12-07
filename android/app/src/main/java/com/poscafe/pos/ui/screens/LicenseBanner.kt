@@ -98,6 +98,8 @@ fun SyncHealthBanner(config: DeviceConfig, modifier: Modifier = Modifier) {
         blocked != null -> blocked
         problem == "token_expired" ->
             "This device's token expired. Sales are still sent and held for a supervisor — re-enroll the device (More → Sync)."
+        problem == "token_rejected" ->
+            "The server did not accept this device's token. Keep selling — sales stay on this device. Ask a manager to check the device (More → Sync)."
         problem == "upgrade_required" -> "The server needs a newer version of this app to sync. Update the app."
         left != null && left < 12 -> "Not synced for a while: sales stop in about $left h unless the till syncs."
         else -> return

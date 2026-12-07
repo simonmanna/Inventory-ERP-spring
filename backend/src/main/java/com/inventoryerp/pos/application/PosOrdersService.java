@@ -374,6 +374,8 @@ public class PosOrdersService {
         String orderType = dto.get("orderType") == null ? "dine_in" : dto.get("orderType").toString();
         String tableId = (String) dto.get("tableId");
         return tx.execute(st -> {
+            String table = tableId;
+            Object notes = dto.get("notes");
             if ("dine_in".equals(orderType) && PosSql.truthy(tableId)) {
                 jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                         .params(tableId, orgId).query().listOfRows();
@@ -381,7 +383,15 @@ public class PosOrdersService {
                         + " \"organizationId\" = ? AND \"tableId\" = ? AND \"orderType\" = 'dine_in' AND \"invoiceId\" IS NULL"
                         + " AND status::text IN " + TableStatus.HELD_SQL + " LIMIT 1").params(orgId, tableId));
                 if (held != null) {
-                    throw ApiException.conflict("Table already has an open order (" + held.get("orderNumber") + ")");
+                    if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
+                        throw ApiException.conflict("Table already has an open order (" + held.get("orderNumber") + ")");
+                    }
+                    // A1 (H2): an offline till already sold this and took the money. Keep the sale off the table the
+                    // web holds instead of refusing it (a refused paid sale blocks the shift close).
+                    String note = "Offline sale for a table held by order " + held.get("orderNumber")
+                            + "; recorded without the table";
+                    notes = PosSql.truthy(notes) ? notes + " | " + note : note;
+                    table = null;
                 }
             }
             Object cashSessionId = dto.get("cashSessionId");
@@ -396,21 +406,21 @@ public class PosOrdersService {
             }
             String orderNumber = nextOrderNumber();
             Map<String, Object> order = db.insert(Order.class, Obj.of("organizationId", orgId, "orderNumber", orderNumber,
-                    "clientOperationKey", opKey(), "orderType", orderType, "status", "confirmed", "tableId", tableId,
+                    "clientOperationKey", opKey(), "orderType", orderType, "status", "confirmed", "tableId", table,
                     "partnerId", partnerId, "waiterId", dto.get("waiterId") != null ? dto.get("waiterId") : user(),
                     "branchId", dto.get("branchId"), "cashSessionId", cashSessionId, "guestCount", intOrNull(dto.get("guestCount")),
-                    "notes", dto.get("notes"), "createdBy", user()));
+                    "notes", notes, "createdBy", user()));
             String id = (String) order.get("id");
             if (!resolved.isEmpty()) {
                 writeItems(id, resolved, false, false, dto);
             }
-            TableStatus.recompute(jdbc, orgId, tableId);
+            TableStatus.recompute(jdbc, orgId, table);
             Map<String, Object> fresh = reload(id);
             BusinessOutcome.record(jdbc, Obj.of("orderId", id, "orderNumber", orderNumber), false);
             events.publishOnCommit(DomainEvents.POS_ORDER_CREATED, Obj.of("organizationId", orgId, "orderId", id,
-                    "orderNumber", orderNumber, "tableId", tableId));
+                    "orderNumber", orderNumber, "tableId", table));
             audit.recordInTx(AuditInput.of("Order", id, "create", null, Obj.of("orderNumber", orderNumber,
-                    "tableId", tableId, "lineCount", resolved.size())));
+                    "tableId", table, "lineCount", resolved.size())));
             return fresh;
         });
     }

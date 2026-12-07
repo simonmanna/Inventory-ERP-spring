@@ -328,6 +328,7 @@ private fun PassphraseCard(vm: BackupViewModel) {
             }
             return@Card
         }
+        com.poscafe.pos.ui.components.SecureScreen()
         OutlinedTextField(
             value = a, onValueChange = { a = it }, label = { Text("Passphrase (8+ characters)") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(),

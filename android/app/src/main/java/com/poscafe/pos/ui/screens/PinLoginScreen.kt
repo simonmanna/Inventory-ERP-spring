@@ -98,6 +98,7 @@ fun PinLoginScreen(
     onBack: (() -> Unit)? = null,
     showBusinessName: Boolean = true,
 ) {
+    com.poscafe.pos.ui.components.SecureScreen()
     onBack?.let { androidx.activity.compose.BackHandler(onBack = it) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp

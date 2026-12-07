@@ -193,7 +193,24 @@ class AuthRepository @Inject constructor(
      * (`inventory_doc:approve`). Excludes the signed-in cashier when
      * [excludeCurrent]: the server forbids approving your own work.
      */
-    suspend fun verifyPinFor(pin: String, permission: String, excludeCurrent: Boolean = false): Result<Override> = runCatching {
+    suspend fun verifyPinFor(pin: String, permission: String, excludeCurrent: Boolean = false): Result<Override> {
+        // Android review A2 (H7): approvals were tried without any limit. A wrong approval PIN cannot be pinned on
+        // a person, so the till throttles approvals as a whole, with the org's PIN policy (no permanent lock: that
+        // would let anyone stop the shop).
+        val policy = config.offlinePolicy
+        val failures = config.pinFailures(APPROVAL_KEY)
+        val waitMs = backoffMs(failures, policy.pinMaxAttempts, policy.pinLockoutMinutes) -
+            (System.currentTimeMillis() - config.lastPinFailureAt(APPROVAL_KEY))
+        if (waitMs > 0) {
+            return Result.failure(IllegalStateException("Too many wrong manager PINs — try again in ${(waitMs + 999) / 1000}s"))
+        }
+        val res = matchApprover(pin, permission, excludeCurrent)
+        if (res.isSuccess) config.clearPinFailures(APPROVAL_KEY)
+        else if (res.exceptionOrNull() is IllegalArgumentException) config.recordPinFailure(APPROVAL_KEY)
+        return res
+    }
+
+    private suspend fun matchApprover(pin: String, permission: String, excludeCurrent: Boolean): Result<Override> = runCatching {
         val managers = staffDao.all().filter { staff ->
             staff.isActive && staff.pinHash != null &&
                 !(excludeCurrent && staff.id == current?.userId) &&
@@ -232,6 +249,9 @@ class AuthRepository @Inject constructor(
     }
 
     companion object {
+        /** Failure counter key for manager approvals on this till (not a user id). */
+        const val APPROVAL_KEY = "__approval__"
+
         /** Permanent lock (server parity: MAX_FAILED_ATTEMPTS); only a PIN reset in the back office clears it. */
         const val MAX_FAILED_ATTEMPTS = 10
 

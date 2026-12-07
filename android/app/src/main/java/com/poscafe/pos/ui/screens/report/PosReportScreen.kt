@@ -91,7 +91,8 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-private val Sapphire = Brush.linearGradient(listOf(Color(0xFF0B2545), Color(0xFF0C3A66), Color(0xFF0D5689)))
+/** The report hero in the sky-blue brand (owner decision D6); white text stays >= 4.5:1 across it. */
+private val Sapphire = Brush.linearGradient(listOf(Color(0xFF07466E), Color(0xFF075985), Color(0xFF0369A1)))
 private val Champagne = Color(0xFFD9B872)
 private val DAY = DateTimeFormatter.ofPattern("d MMM")
 private val DAY_LONG = DateTimeFormatter.ofPattern("EEE d MMM")

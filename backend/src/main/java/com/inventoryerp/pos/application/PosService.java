@@ -177,8 +177,11 @@ public class PosService {
         Map<String, Object> invoice = billing.generatePosInvoice(orderId, genDto, false);
         // Phase I2 N7 (deviation from Nest, ADR-S072): the kitchen is fired once the sale is invoiced, not before. A
         // checkout refused at invoicing (e.g. strict availability) leaves an unfired order, so cancelling it records no
-        // kitchen waste for food that was never made.
-        fireKitchenQuietly(orderId);
+        // kitchen waste for food that was never made. A1: a replayed sale whose till already printed the kitchen
+        // ticket is not fired again (a second ticket, long after the food was served).
+        if (!com.inventoryerp.kernel.common.OfflineReplay.hint(com.inventoryerp.kernel.common.OfflineReplay.KITCHEN_FIRED)) {
+            fireKitchenQuietly(orderId);
+        }
         // Test-only, disarmed in production (see FaultPoints): a stepped sale failing between invoice and payment.
         com.inventoryerp.kernel.common.FaultPoints.reached(
                 com.inventoryerp.kernel.common.FaultPoints.Point.POS_CHECKOUT_AFTER_INVOICE,

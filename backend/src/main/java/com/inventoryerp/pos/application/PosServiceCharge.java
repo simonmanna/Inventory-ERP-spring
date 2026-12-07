@@ -78,7 +78,9 @@ public class PosServiceCharge {
      * none applies. {@code forPosting} resolves (and creates if missing) the income account for the line.
      */
     public Charge compute(List<LineInput> inputs, Totals base, Object orderType, boolean forPosting) {
-        if (OfflineReplay.active() || base == null) {
+        // A1 (owner decision D2): a replayed sale carries the charge only when its device priced and collected it, so
+        // the server total matches what the customer paid; older devices that never charged it are left as they were.
+        if ((OfflineReplay.active() && !OfflineReplay.hint(OfflineReplay.SERVICE_CHARGE_APPLIED)) || base == null) {
             return null;
         }
         ServiceChargePolicy policy = settings.serviceCharge();
@@ -97,6 +99,21 @@ public class PosServiceCharge {
         all.add(new LineInput(null, null, null, null, account, policy.lineLabel(), BigDecimal.ONE, amount,
                 BigDecimal.ZERO, "percentage", null, null, "manual", taxId, "product", Boolean.FALSE));
         return new Charge(policy, base.subtotal(), amount, builder.prepareLines(all), List.copyOf(all));
+    }
+
+    /**
+     * Android review A1 (B2): what an offline till needs to price the charge exactly as {@link #compute} does — the
+     * policy, whether it is charged at all, the line label, the tax the line carries (the default sales tax when the
+     * policy names none) and the money scale the amount is rounded to. Shipped by the sync pull as the
+     * {@code pos.serviceCharge} setting.
+     */
+    public Map<String, Object> deviceView() {
+        ServiceChargePolicy policy = settings.serviceCharge();
+        Map<String, Object> view = new LinkedHashMap<>(policy.toMap());
+        view.put("lineLabel", policy.lineLabel());
+        view.put("effectiveTaxId", policy.taxable() ? policy.taxId() != null ? policy.taxId() : defaultSalesTax() : null);
+        view.put("moneyScale", builder.moneyScale());
+        return view;
     }
 
     /** {@link #compute} without the income account (quotes, previews). */

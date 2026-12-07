@@ -74,8 +74,14 @@ class SyncRepository @Inject constructor(
                     config.setSyncProblem(PROBLEM_TOKEN_EXPIRED)
                     throw DeviceTokenExpiredException()
                 }
-                onRevoked()
-                throw DeviceRevokedException()
+                // Android review A2 (H8): wipe staff and enrollment only when the server says the device was revoked.
+                // Any other 401 (a lost token rotation, a restored server) leaves the till selling; sync reports it.
+                if (message.contains("DEVICE_REVOKED")) {
+                    onRevoked()
+                    throw DeviceRevokedException()
+                }
+                config.setSyncProblem(PROBLEM_TOKEN_REJECTED)
+                throw e
             }
             throw e
         }
@@ -1355,6 +1361,8 @@ class SyncRepository @Inject constructor(
         private const val BATCH = 100
 
         const val PROBLEM_TOKEN_EXPIRED = "token_expired"
+        /** A 401 that is not a revocation (Android review H8): the till keeps selling; sync is held until it clears. */
+        const val PROBLEM_TOKEN_REJECTED = "token_rejected"
         const val PROBLEM_UPGRADE = "upgrade_required"
 
         /** 2 s, 4 s, 8 s … capped at 5 minutes. */

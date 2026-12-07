@@ -526,6 +526,10 @@ interface OpQueueDao {
     @Query("SELECT * FROM op_queue WHERE status = 'queued' AND type = :type")
     suspend fun queuedOfType(type: String): List<OpQueueEntity>
 
+    /** Android review A2 (B3): ops of [type] the server rejected and nobody has resolved yet. */
+    @Query("SELECT * FROM op_queue WHERE type = :type AND status = 'failed' ORDER BY deviceSeq")
+    suspend fun failedOfType(type: String): List<OpQueueEntity>
+
     @Query("SELECT COUNT(*) FROM op_queue WHERE status = 'queued'")
     suspend fun queuedNow(): Int
 

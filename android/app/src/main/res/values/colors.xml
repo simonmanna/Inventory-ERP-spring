@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#5B3A29</color>
+    <!-- Sky-blue brand (owner decision D6); the launcher itself uses @drawable/ic_launcher_background. -->
+    <color name="ic_launcher_background">#0277BD</color>
 </resources>
