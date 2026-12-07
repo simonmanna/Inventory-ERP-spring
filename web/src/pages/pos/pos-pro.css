@@ -1396,7 +1396,7 @@ body.pos-terminal-fullscreen .app-shell-header {
 .pos-rcard { container-type: inline-size; }
 .pos-rcard-foot { container-type: normal; }
 /* Narrow cards (e.g. 1280px screens): the pill becomes a round "+" so the price always fits. */
-@container (max-width: 170px) {
+@container (max-width: 150px) {
   .pos-rcard-add { width: 30px; height: 30px; padding: 0; justify-content: center; flex-shrink: 0; }
   .pos-rcard-add-label { display: none; }
   .pos-rcard-price { font-size: 0.88rem; }
