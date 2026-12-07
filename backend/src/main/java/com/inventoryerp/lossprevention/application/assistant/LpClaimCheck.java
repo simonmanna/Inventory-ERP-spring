@@ -35,6 +35,9 @@ public final class LpClaimCheck {
     /** Identifiers (UUIDs, hex ids): their digits are not figures. */
     static final Pattern IDENTIFIER = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
             + "|[0-9a-f]{20,}");
+    /** Dates and timestamps as records store them (2026-12-07, 2026-12-07T10:23:19.136Z): their digits are not figures. */
+    static final Pattern DATETIME = Pattern.compile("\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?"
+            + "(?:Z|[+-]\\d{2}(?::?\\d{2})?)?)?");
     /** Small counting words a narrative uses freely ("2 records", "1 case") are still checked; these are not. */
     static final Set<String> FREE = Set.of("0", "1");
 
@@ -108,7 +111,7 @@ public final class LpClaimCheck {
                 values.add(id);
                 for (String s : records.getOrDefault(id, Set.of())) {
                     values.add(s);
-                    Matcher n = NUMBER.matcher(IDENTIFIER.matcher(s).replaceAll(" "));
+                    Matcher n = NUMBER.matcher(figureText(s));
                     while (n.find()) {
                         String norm = number(n.group());
                         if (norm != null) {
@@ -126,6 +129,19 @@ public final class LpClaimCheck {
             }
         }
         return out;
+    }
+
+    /**
+     * A record value with what is never a figure blanked out, as {@link #tokens} does for a statement: identifiers,
+     * dates and timestamps, times, aliases and rule codes. Without it the day of a date ("2026-12-07") supported a
+     * made-up "7 voids".
+     */
+    static String figureText(String s) {
+        String t = IDENTIFIER.matcher(s).replaceAll(" ");
+        for (Pattern p : List.of(DATETIME, TIME, ALIAS, RULE)) {
+            t = p.matcher(t).replaceAll(" ");
+        }
+        return t;
     }
 
     /** The checkable things a statement names, in order: dates, times, aliases, rule codes, then figures. */
