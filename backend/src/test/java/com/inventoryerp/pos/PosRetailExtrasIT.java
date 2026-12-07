@@ -349,4 +349,16 @@ class PosRetailExtrasIT extends ApiTestSupport {
                 customerId, "stockDisposition", "no_return", "overrideById", adminId, "overridePin", PIN), adminToken);
         assertThat(replayless.status()).isEqualTo(400);
     }
+
+    @Test
+    @Order(50)
+    @DisplayName("a gift card with an expiry date pays a sale (its DATE column used to break the spend check)")
+    void giftCardWithExpiryPays() {
+        String code = "GCX-" + suffix;
+        money(200, "POST", "/pos/gift-cards", Map.of("code", code, "amount", 10000, "cashSessionId", sessionId,
+                "method", "cash", "expiresAt", LocalDate.now().plusDays(10).toString()));
+        money(200, "POST", "/pos/checkout", sale(List.of(line(productId, 1, 10000)), List.of(Map.of("method",
+                "gift_card", "amount", 10000, "reference", code))));
+        assertThat(ok(200, "GET", "/pos/gift-cards/" + code, null).get("balance").decimalValue()).isZero();
+    }
 }

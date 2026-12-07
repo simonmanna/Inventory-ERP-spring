@@ -13,6 +13,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** R-series (docs/spec/pos-retail.md): gift cards and no-receipt returns at the retail till. */
@@ -42,6 +44,11 @@ public class PosRetailController {
             String partnerId,
             LocalDate expiresAt,
             String note) {}
+
+    /** Write off a gift card's remaining balance, or undo the write-off. */
+    public record GiftCardWriteOffRequest(
+            @NotBlank(message = "reason should not be empty")
+            @Size(max = 500, message = "reason must be shorter than or equal to 500 characters") String reason) {}
 
     /** One returned line. */
     public record NoReceiptLine(
@@ -77,6 +84,27 @@ public class PosRetailController {
     public Map<String, Object> issue(@Valid @RequestBody IssueGiftCardRequest dto) {
         return giftCards.issue(new PosGiftCardService.IssueInput(dto.code(), dto.amount(), dto.cashSessionId(),
                 dto.method(), dto.accountId(), dto.partnerId(), dto.expiresAt(), dto.note()));
+    }
+
+    @GetMapping("/gift-cards")
+    @RequirePermissions(Permissions.POS__WRITE_OFF)
+    public Map<String, Object> list(@RequestParam(required = false) String filter,
+            @RequestParam(required = false) String search, @RequestParam(required = false) Integer limit) {
+        return giftCards.list(filter, search, limit);
+    }
+
+    @PostMapping("/gift-cards/{id}/write-off")
+    @Idempotent(required = true)
+    @RequirePermissions(Permissions.POS__WRITE_OFF)
+    public Map<String, Object> writeOff(@PathVariable String id, @Valid @RequestBody GiftCardWriteOffRequest dto) {
+        return giftCards.writeOff(id, dto.reason());
+    }
+
+    @PostMapping("/gift-cards/{id}/write-off/reverse")
+    @Idempotent(required = true)
+    @RequirePermissions(Permissions.POS__WRITE_OFF)
+    public Map<String, Object> reverseWriteOff(@PathVariable String id, @Valid @RequestBody GiftCardWriteOffRequest dto) {
+        return giftCards.reverseWriteOff(id, dto.reason());
     }
 
     @GetMapping("/gift-cards/{code}")
