@@ -46,6 +46,13 @@ class LpClaimCheckTest {
         // The digits inside an id are not a figure the record supports.
         assertThat(LpClaimCheck.check("7 voids [ref:x].", LpClaimCheck.index(Map.of("id", "x", "other",
                 "0f7a2c3e-7b1d-4c2e-9a7f-1234567890ab")))).hasSize(1);
+        // Nor are the digits of a date, a timestamp, a time, an alias or a rule code (a case dated the 7th).
+        assertThat(LpClaimCheck.check("The case records 7 voids above peers [ref:x].", LpClaimCheck.index(Map.of("id",
+                "x", "businessDate", "2026-12-07", "openedAt", "2026-07-17T07:07:07.007Z", "at", "7:07", "subject",
+                "staff-7", "ruleCode", "C7")))).extracting(LpClaimCheck.Unsupported::token).containsExactly("7");
+        // A real figure next to a date is still found.
+        assertThat(LpClaimCheck.check("7 voids [ref:x].", LpClaimCheck.index(Map.of("id", "x", "businessDate",
+                "2026-12-07", "voids", 7)))).isEmpty();
     }
 
     @Test
