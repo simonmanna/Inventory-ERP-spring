@@ -240,6 +240,10 @@ public class SalesOrderService {
             o.put("stockWarnings", atp.shortages(id));
         }
         o.put("relations", relations(o));
+        // Sales Order settings (V833): Delivery % by lines or by value, one formula for every screen
+        Map<String, Object> stored = settings.stored();
+        o.put("deliveryProgress", SalesDeliveryProgress.compute(lines, stored == null ? null : str(stored.get(
+                "orderDeliveryProgressBasis"))));
         o.put("canAmend", OPEN.contains(o.get("status")) && TenantContext.has(Permissions.SALES__ORDER_AMEND));
         Map<String, Object> rules = "draft".equals(o.get("status")) ? settings.stored() : null;
         if (rules != null) {
@@ -465,6 +469,7 @@ public class SalesOrderService {
         fillRate(header); // SF-14
         header.putIfAbsent("ownerId", user());
         header.put("createdById", user());
+        header.put("discountLimitPercent", discountLimitFor(user())); // D1: the saver's role limit
         Map<String, Object> row = db.insert("SalesOrder", header);
         String id = str(row.get("id"));
         writeLines(id, partnerId, str(header.get("agreementId")), LocalDate.now(BusinessZone.get()), in.get("lines"),
@@ -517,6 +522,7 @@ public class SalesOrderService {
         header.putIfAbsent("commitmentDate", q.get("commitmentDate"));
         header.put("number", nextNumber(str(header.get("branchId"))));
         header.put("createdById", user());
+        header.put("discountLimitPercent", discountLimitFor(user())); // D1: the converter's role limit
         Map<String, Object> row = db.insert("SalesOrder", header);
         String id = str(row.get("id"));
         List<Map<String, Object>> lines = new ArrayList<>();
@@ -593,6 +599,10 @@ public class SalesOrderService {
             agreement(d, str(d.getOrDefault("partnerId", o.get("partnerId"))));
         }
         d.put("version", ((Number) o.get("version")).intValue() + 1);
+        // D1: the discount limit is the one of the person who last saved the lines or the order discount
+        if (in.containsKey("lines") || in.containsKey("orderDiscountPercent") || in.containsKey("orderDiscountAmount")) {
+            d.put("discountLimitPercent", discountLimitFor(user()));
+        }
         db.patch("SalesOrder", id, d, true);
         if (in.containsKey("lines")) {
             writeLines(id, str(d.getOrDefault("partnerId", o.get("partnerId"))), str(d.getOrDefault("agreementId",
@@ -1423,16 +1433,32 @@ public class SalesOrderService {
                 && dec(l.get("discountPercent")).compareTo(dec(q.get("discountPercent"))) <= 0;
     }
 
+    /**
+     * D1 (V833): the discount limit of a user — the highest {@code SalesRoleDiscountLimit} over the user's roles, or
+     * null when none of them has one (the company-wide {@code orderMaxDiscountPercent} applies).
+     */
+    BigDecimal discountLimitFor(String userId) {
+        if (userId == null) {
+            return null;
+        }
+        Map<String, Object> r = db.row("SELECT max(l.\"maxDiscountPercent\") AS lim FROM \"SalesRoleDiscountLimit\" l JOIN"
+                + " \"_UserRoles\" ur ON ur.\"A\" = l.\"roleId\" JOIN \"Role\" ro ON ro.id = l.\"roleId\" AND ro.\"deletedAt\" IS NULL"
+                + " WHERE ur.\"B\" = ? AND l.\"organizationId\" = ?", userId, org());
+        return r == null || r.get("lim") == null ? null : dec(r.get("lim"));
+    }
+
     /** Why this order needs commercial approval (empty = within policy). */
     List<String> approvalReasons(Map<String, Object> o, List<Map<String, Object>> lines) {
         return approvalReasons(o, lines, settings.settings());
     }
 
     private List<String> approvalReasons(Map<String, Object> o, List<Map<String, Object>> lines, Map<String, Object> s) {
+        // D1 (V833): the limit stored at the last save (the saver's roles); none = the company-wide limit
+        BigDecimal maxDiscount = o.get("discountLimitPercent") != null ? dec(o.get("discountLimitPercent"))
+                : dec(s.get("orderMaxDiscountPercent"));
         List<String> reasons = new ArrayList<>(engine.breaches(str(o.get("partnerId")), str(o.get("branchId")),
                 LocalDate.now(BusinessZone.get()), lines.stream().filter(l -> !exemptPrice(l)).toList(),
-                dec(s.get("orderMaxDiscountPercent")), Boolean.TRUE.equals(s.get(
-                                "marginCheck"))));
+                maxDiscount, Boolean.TRUE.equals(s.get("marginCheck"))));
         reasons.addAll(agreements.releaseReasons(o, lines));
         if (Boolean.TRUE.equals(s.get("orderApprovalAlways"))) {
             reasons.add("Every sales order needs approval");

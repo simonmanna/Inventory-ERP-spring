@@ -1293,6 +1293,34 @@ Third round (same programme, V793–V797, owner request "fix all of the above an
 
 Operations (SF-17): `docs/runbooks/sales-go-live.md`.
 
+## Sales Order settings (2026-12-07, owner decision, V833)
+
+The deviations of the Sales Order screens and decision D1 became settings (Sales → Settings → "Sales order screen" and
+"Discount limits by role"). Flow: [sales-order-flow.md](sales-order-flow.md).
+
+| Setting | Default | Effect |
+|---|---|---|
+| `orderDeliveryProgressBasis` | `lines` | Delivery %: mean of line ratios (`lines`) or weighted by net line value (`value`). One server formula (`SalesDeliveryProgress`), order GET `deliveryProgress`; the Overview and the Deliveries tab show the same figure. |
+| `orderLineNoTaxOption` | off | "No tax (exempt)" on order lines = the organization's `EXEMPT` 0 % tax (created on switch-on by `TaxService.ensureExemptTax`, shared with retail). An empty tax still means the product's tax. |
+| `orderFleetDeliveryButton` | off | The fleet "Create delivery order" button on the Deliveries tab (Fleet available, `sales:order:confirm`). |
+| `orderUnsavedGuard` | on | Ask before leaving an order with unsaved changes, including Duplicate, Create proforma and the Quotation button. |
+| `roleDiscountLimits` (table `SalesRoleDiscountLimit`) | none | D1: discount above which an order needs approval, per role. |
+
+**D1 rules (owner, 2026-12-07):**
+- The limit is that of the person who last saved the lines or order discount: the highest over their roles. It is
+  stored on `SalesOrder.discountLimitPercent`; NULL (every existing order, or a user whose roles have no limit) means
+  the company-wide `orderMaxDiscountPercent`.
+- A role limit replaces the company-wide limit, higher or lower.
+- Approvers are not limited by their role's limit.
+- `PUT /sales/settings` `roleDiscountLimits` replaces the whole set: role of another organization or unknown 404
+  "Role not found", percent outside 0–100 400 "maxDiscountPercent is out of range". Needs `sales:configure`.
+
+**Changed meaning:** the Deliveries tab's order-level "Total delivered %" now shows the order's `deliveryProgress`
+(it was the fleet summary's `percentDelivered`, by list value before discount and without tolerance). The
+delivery-summary route itself is unchanged.
+
+**Tests:** `SalesOrderSettingsIT`, `SalesDeliveryProgressTest`.
+
 ## Sales Order New and Detail screens (2026-12-05, owner request, no migration)
 
 Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).

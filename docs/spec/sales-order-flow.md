@@ -60,8 +60,13 @@ Available, Unit, Discount and Tax are optional columns (remembered per browser).
   (`priceSource` = tier: agreement → promotion → site → customer rule → customer / category pricelist → default). A
   typed value makes it `manual`. The client cannot fake the source.
 - **Tax rule:** an empty tax means the product's tax (`DocumentBuilderService`, product fallback), then mapped by the
-  customer's fiscal position. There is no "no tax" choice for a taxed product: `taxIds: []` also falls back to the
-  product's tax.
+  customer's fiscal position. `taxIds: []` also falls back to the product's tax, so an empty tax can never mean
+  "untaxed".
+- **"No tax (exempt)"** (setting `orderLineNoTaxOption`, off by default): the tax select offers it first. It is the
+  organization's `EXEMPT` tax (0 %, VAT category exempt), created when the setting is switched on
+  (`TaxService.ensureExemptTax`, shared with retail tax-exempt customers). The line keeps that tax on the order, the
+  invoice and any change request, so it stays untaxed, satisfies `requireLineTax`, and shows under exempt sales in
+  the VAT return. A tax-inclusive price is not reduced.
 - **Validation before save:** quantity > 0, price ≥ 0, discount 0–100, and a line with data must have a product or a
   description. A wrong line is marked and blocks the save. Only the untouched empty starter row is skipped.
 - **Keyboard:** Tab moves across cells; Enter in the last row adds a line. Each row can be duplicated or deleted.
@@ -100,8 +105,10 @@ While a new or edited draft has a customer and only valid lines (a product with 
   - A definite 4xx refusal frees the key, because the next attempt is a different request.
   - The key is optional for other callers.
 - All actions are disabled while a save or action is running.
-- Unsaved edits are protected on reload or close, on in-app links, and on Back / Forward. The app uses
-  `<BrowserRouter>`, so this is `use-unsaved-guard.ts`, not React Router's `useBlocker`.
+- Unsaved edits are protected on reload or close, on in-app links, on Back / Forward, and on the buttons that
+  navigate in code (Duplicate, Create proforma, the Quotation button), which call `confirmLeave()` first. The app
+  uses `<BrowserRouter>`, so this is `use-unsaved-guard.ts`, not React Router's `useBlocker`. Setting
+  `orderUnsavedGuard` (on by default) switches all of it off.
 
 ## C. What the server does on save
 
@@ -119,7 +126,12 @@ A draft GET also returns `stockWarnings` and the `actions[]` this user may take.
 ## D. Approval (only when needed)
 
 **Approval reasons:**
-- extra discount above `orderMaxDiscountPercent` (default 10%) beyond what the engine authorised;
+- extra discount above the limit, beyond what the engine authorised. The limit is that of the person who last saved
+  the order's lines or order discount: the highest `SalesRoleDiscountLimit` over their roles (it replaces the
+  company-wide limit and may be higher or lower), else `orderMaxDiscountPercent` (default 10%). It is stored on the
+  order (`discountLimitPercent`) at that save, so a later confirm or approval by someone else uses it; a header-only
+  save does not change it. Approvers are not limited by their own role's limit. The reason reads "Discount 20%
+  exceeds the 5% limit", so a lower limit after a re-save asks for a new approval;
 - min/max price limits broken;
 - price below the margin floor;
 - agreement release rules;
@@ -161,7 +173,7 @@ currency, posted documents only); the screen only divides them (`order-progress.
 | Indicator | Formula |
 |---|---|
 | Approval | `approvalStatus`: not required, needs approval, pending, approved or rejected. |
-| Delivery | Mean over product lines of min(delivered − returned, deliverable) ÷ deliverable, where deliverable = ordered − closed short. A line inside its `tolerancePct` counts as complete. Taking the mean of per-line ratios never adds quantities in different units. Shows "n of m lines complete". |
+| Delivery | Per product line: min(delivered − returned, deliverable) ÷ deliverable, where deliverable = ordered − closed short; a line inside its `tolerancePct` counts as complete. Setting `orderDeliveryProgressBasis`: **lines** (default) = the mean of the line ratios (never adds quantities in different units); **value** = the line ratios weighted by net line value (`lineSubtotal`, after discounts; value 0 counts by lines). Computed once on the server (`SalesDeliveryProgress`, order GET `deliveryProgress`) and shown the same on the Overview and the Deliveries tab. Shows "n of m lines complete · by lines / by value". |
 | Invoicing | (amountInvoiced − amountCredited − amountWrittenOff) ÷ current order total. Down-payment deductions are already added back. Capped at 100%. |
 | Collection | amountReceived ÷ net invoiced. Shown once something is invoiced. Refunds and deposits are not mixed in. |
 
@@ -174,7 +186,7 @@ Next to them, three figures stay separate: **Outstanding** (`amountOutstanding`;
 |---|---|
 | Overview | Customer panel; financial summary; keep-as-credit when offered. |
 | Order lines | Ordered / delivered / invoiced / remaining per line; close short and credit undelivered. |
-| Deliveries | Delivery plan, deliveries table and actions, ATP, send-again of lost units. "Add delivery" here is the only place this page creates a delivery. |
+| Deliveries | Delivery plan, deliveries table and actions, ATP, send-again of lost units. "Add delivery" here creates a delivery. With setting `orderFleetDeliveryButton` (off by default) and the Fleet module available, a "Create delivery order (fleet)" button also shows here (confirmed, not on hold, no live delivery order, `sales:order:confirm`). |
 | Invoices | Every document of the order (`relations.invoices`): number, type, date, due date, status, total, paid, balance, with posted totals. Below are the billing actions (create invoice, down payment, deposits), billable-quantity overrides, milestones and the fiscal status. This is the only place this page creates an invoice. |
 | Payments | `GET /sales/orders/{id}/payments`: receipts allocated to the order's documents (voided ones left out) and the order's deposits (amount, applied, refunded, held). |
 | Approvals | Reasons, justification, and every step from the audit trail: submitted, withdrawn, approved, rejected, confirmed, with who and when. |
@@ -266,6 +278,9 @@ There is one primary button; the rest are in the Actions menu.
 - `confirmOnApproval`
 - `requireLineTax`
 - `requireTaxNumberAbove` (enforced at invoice)
+- Sales order screen (V833): `orderDeliveryProgressBasis` (lines / value), `orderLineNoTaxOption`,
+  `orderFleetDeliveryButton`, `orderUnsavedGuard`, and **Discount limits by role** (`roleDiscountLimits` on
+  `GET/PUT /sales/settings`: the full set is replaced on PUT; a role of another organization is 404; 0–100)
 
 ## J. Key files
 

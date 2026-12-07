@@ -31,7 +31,7 @@ import { LineColumnsPicker, useLineColumns, type LineColumn } from '@/components
 import { defaultUnitId, unitPrice as priceForUnit, unitPriceUnknown, withVariantPrices } from '@/features/products/units';
 import { cachedVariantOption, type VariantOption } from '@/features/products/variants-api';
 import {
-  salesApi, useChangeRequests, useOrderRevisions, useSalesMutation, useSalesOrder, type ChangeRequest, type SalesOrder, type SalesOrderAction,
+  salesApi, useChangeRequests, useOrderRevisions, useSalesMutation, useSalesOrder, useSalesSettings, type ChangeRequest, type SalesOrder, type SalesOrderAction,
   type SalesOrderLine,
 } from '@/features/sales/api';
 import { Field } from '@/pages/crm/crm-ui';
@@ -44,7 +44,8 @@ import { AvailabilityCell } from './line-availability';
 import { useOrderPreview } from './use-order-preview';
 import { useLinesAvailability } from './use-lines-availability';
 import { AvailabilityPanel } from './AvailabilityPanel';
-import { FulfilmentPanel } from './FulfilmentPanel';
+import { FleetDeliveryButton, FulfilmentPanel } from './FulfilmentPanel';
+import { useFeatureAvailable } from '@/lib/use-feature-available';
 import { emptyHandover, saveHandoverDraft, type HandoverForm } from './handover-draft';
 import { BillingPanel } from './BillingPanel';
 import { useBaseCurrency } from '@/features/sales/deposits';
@@ -145,8 +146,13 @@ export function SalesOrderPage() {
   // SF-34: a background refetch (window focus, an invalidation) reset the form and silently dropped unsaved edits. The
   // form loads an order once, and again only when it was saved or there is nothing unsaved.
   const loaded = useRef<{ id: string; version: unknown } | null>(null);
-  // unsaved edits are protected on reload / close, in-app links and Back / Forward
-  useUnsavedGuard(dirty);
+  // Sales Order settings (V833): the guard, the fleet button and the "No tax" choice are switched in Sales → Settings
+  const salesSettings = useSalesSettings().data;
+  const fleetAvailable = useFeatureAvailable('fleet');
+  const showFleetButton = salesSettings?.orderFleetDeliveryButton === true && fleetAvailable;
+  const exemptTaxId = salesSettings?.orderLineNoTaxOption === true ? (salesSettings.exemptTaxId as string | undefined) : undefined;
+  // unsaved edits are protected on reload / close, in-app links, Back / Forward and the buttons that navigate
+  const confirmLeave = useUnsavedGuard(dirty && salesSettings?.orderUnsavedGuard !== false);
   // a processed order opens on its overview; a draft on its lines
   const opened = useRef<string | null>(null);
   useEffect(() => {
@@ -276,6 +282,12 @@ export function SalesOrderPage() {
     return k < 0 ? undefined : preview.data?.lines?.[k];
   };
   /** Empty tax = the product's tax (mapped by the fiscal position); the preview names the one that will apply. */
+  // "No tax (exempt)" first when Sales → Settings offers it: the organization's EXEMPT 0 % tax (an empty tax means the
+  // product's tax, so "no tax" has to be a real tax)
+  const taxOptions = [
+    ...(exemptTaxId ? [{ value: exemptTaxId, label: tx('No tax (exempt)') }] : []),
+    ...(taxes.data ?? []).filter((t) => t.id !== exemptTaxId).map((t) => ({ value: t.id, label: `${t.name} (${Number(t.rate)}%)` })),
+  ];
   const taxHint = (l: DraftOrderLine, pl: { taxId?: string | null } | undefined) => {
     if (l.taxId || !pl) return tx("Product's tax");
     const t = (taxes.data ?? []).find((x) => x.id === pl.taxId);
@@ -439,9 +451,9 @@ export function SalesOrderPage() {
     if (open && has(P.orderAmend)) menu.push({ key: 'change', label: tx('Request change'), icon: <FileSignature className={ico} />, onSelect: () => setDialog('change') });
     if (['in_fulfilment', 'done'].includes(stage) && has(P.returnWrite)) menu.push({ key: 'return', label: tx('Return / claim'), icon: <Undo2 className={ico} />, onSelect: () => setDialog('return') });
     if (status !== 'cancelled' && has(PERMISSIONS.project.manage)) menu.push({ key: 'project', label: tx('Create project'), icon: <FolderKanban className={ico} />, onSelect: () => setDialog('project') });
-    if (status !== 'cancelled' && has(P.orderWrite)) menu.push({ key: 'proforma', label: tx('Create proforma'), icon: <FileText className={ico} />, onSelect: () => { api.post(`/sales/orders/${o.id}/proforma`, {}, { headers: { 'Idempotency-Key': crypto.randomUUID() } }).then((r) => navigate(`/sales/proformas/${r.data.id}`)).catch((err) => toast.error(apiErrorMessage(err, tx('Could not create the proforma')))); } });
+    if (status !== 'cancelled' && has(P.orderWrite)) menu.push({ key: 'proforma', label: tx('Create proforma'), icon: <FileText className={ico} />, onSelect: () => { if (!confirmLeave()) return; api.post(`/sales/orders/${o.id}/proforma`, {}, { headers: { 'Idempotency-Key': crypto.randomUUID() } }).then((r) => navigate(`/sales/proformas/${r.data.id}`)).catch((err) => toast.error(apiErrorMessage(err, tx('Could not create the proforma')))); } });
     if (status !== 'cancelled' && has(P.orderWrite)) menu.push({ key: 'recurring', label: tx('Repeat this order'), icon: <History className={ico} />, onSelect: async () => { const frequency = await ask({ title: tx('Repeat this order'), label: tx('How often?'), input: 'select', defaultValue: 'monthly', options: [['weekly', tx('Weekly')], ['monthly', tx('Monthly')], ['quarterly', tx('Quarterly')], ['yearly', tx('Yearly')]], confirmLabel: tx('Repeat') }); if (frequency) api.post(`/sales/orders/${o.id}/recurring`, { frequency }).then(() => toast.success(tx('A draft copy will be created when due'))).catch((err) => toast.error(apiErrorMessage(err, tx('Action failed')))); } });
-    if (has(P.orderWrite)) menu.push({ key: 'duplicate', label: tx('Duplicate'), icon: <Copy className={ico} />, onSelect: () => run('duplicate') });
+    if (has(P.orderWrite)) menu.push({ key: 'duplicate', label: tx('Duplicate'), icon: <Copy className={ico} />, onSelect: () => { if (confirmLeave()) run('duplicate'); } });
     if (!['cancelled', 'done'].includes(status) && has(P.orderCancel)) menu.push({ key: 'cancel', label: tx('Cancel order'), icon: <XCircle className={ico} />, danger: true, onSelect: () => { setReason(''); setDialog('cancel'); } });
     if (status === 'draft' && has(P.orderWrite)) menu.push({ key: 'delete', label: tx('Delete draft'), icon: <Trash2 className={ico} />, danger: true, onSelect: async () => { if (await ask({ title: tx('Delete this draft?'), description: tx('The draft order and its lines are removed. This cannot be undone.'), confirmLabel: tx('Delete'), destructive: true }) !== null) del.mutate(o.id, { onSuccess: () => navigate('/sales/orders'), onError: (e) => toast.error(apiErrorMessage(e, tx('Could not delete'))) }); } });
   }
@@ -642,7 +654,7 @@ export function SalesOrderPage() {
           )}
         </div>
         <div data-tour="sales.order.links" className="flex flex-wrap gap-2">
-          <SmartButton icon={<FileText className="h-4 w-4" />} count={rel?.quotation ? 1 : 0} label={tx('Quotation')} disabled={!rel?.quotation} onClick={() => rel?.quotation && navigate(`/sales/quotations/${rel.quotation.id}`)} />
+          <SmartButton icon={<FileText className="h-4 w-4" />} count={rel?.quotation ? 1 : 0} label={tx('Quotation')} disabled={!rel?.quotation} onClick={() => rel?.quotation && confirmLeave() && navigate(`/sales/quotations/${rel.quotation.id}`)} />
           <SmartButton icon={<Truck className="h-4 w-4" />} count={rel?.deliveries.length ?? 0} label={tx('Deliveries')} disabled={!rel?.deliveries.length} onClick={() => rel?.deliveries.length && navigate(`/sales/deliveries?orderId=${o?.id}`)} />
           <SmartButton icon={<Receipt className="h-4 w-4" />} count={rel?.invoices.length ?? 0} label={tx('Invoices')} disabled={!rel?.invoices.length} onClick={() => { if (rel?.invoices.length === 1) navigate(`/invoices/${rel.invoices[0].id}`); else if (rel?.invoices.length) setTab('invoices'); }} />
           <SmartButton icon={<FileSignature className="h-4 w-4" />} count={rel?.changeRequests ?? 0} label={tx('Change requests')} disabled={!rel?.changeRequests} onClick={() => setTab('activity')} />
@@ -732,7 +744,7 @@ export function SalesOrderPage() {
                       {l.priceUnknown && <p className="mt-0.5 text-xs text-amber-700">{tx('Priced on save in this unit, or enter the price')}</p>}
                       {source && l.productId && <span className="mt-0.5 inline-block rounded bg-muted px-1.5 text-[11px] text-muted-foreground" title={tx('Price source')}>{SOURCE_LABEL[source] ?? source}</span>}</td>
                     {show('discount') && <td className="py-1.5 pr-2"><Input aria-label={tx('Discount %')} disabled={!editable} type="number" min={0} max={100} className={cn('text-right', (n(l.discountPercent) < 0 || n(l.discountPercent) > 100) && 'border-rose-500')} value={l.discountPercent} onChange={(e) => patchLine(i, { discountPercent: Number(e.target.value), discTouched: true })} /></td>}
-                    {show('taxes') && <td className="py-1.5 pr-2"><OptionalSelect disabled={!editable} value={l.taxId ?? ''} onChange={(v) => patchLine(i, { taxId: v || null, taxTouched: true })} options={(taxes.data ?? []).map((t) => ({ value: t.id, label: `${t.name} (${Number(t.rate)}%)` }))} placeholder={taxHint(l, pl)} noneLabel={tx("Product's tax")} /></td>}
+                    {show('taxes') && <td className="py-1.5 pr-2"><OptionalSelect disabled={!editable} value={l.taxId ?? ''} onChange={(v) => patchLine(i, { taxId: v || null, taxTouched: true })} options={taxOptions} placeholder={taxHint(l, pl)} noneLabel={tx("Product's tax")} /></td>}
                     {!editable && <>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.delivered)}</td>
                       <td className="py-1.5 pr-2 pt-3 text-right tabular-nums">{n(l.qty?.netInvoiced)}</td>
@@ -778,6 +790,7 @@ export function SalesOrderPage() {
               </div>
             ) : (
               <>
+                {showFleetButton && <div className="flex justify-end"><FleetDeliveryButton order={o} /></div>}
                 <OrderDeliveryTab order={o}
                   footer={<AvailabilityPanel order={o} />} />
                 {o.status !== 'draft' && <SendAgainPanel orderId={o.id} canWrite={has(P.deliveryWrite)} />}

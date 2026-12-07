@@ -13,6 +13,13 @@ import { useSalesSettings } from '@/features/sales/api';
 import { Field } from '@/pages/crm/crm-ui';
 import { QuoteLayoutSettings, type QuoteLayout } from './QuoteLayoutSettings';
 import { DepositReceiptSettings, type DepositReceiptLayout } from './DepositReceiptSettings';
+import { RoleDiscountLimits, type RoleDiscountLimit } from './RoleDiscountLimits';
+
+/** Display labels of choice values (the stored value is shown when none is given). */
+const CHOICE_LABEL: Record<string, string> = {
+  lines: 'By lines (average of the line percentages)',
+  value: 'By value (lines weighted by their value after discount)',
+};
 
 /** `fiscal`: the providers the API offers (`fiscalProviders` on GET /sales/settings). */
 type Kind = 'bool' | 'num' | 'text' | 'fiscal' | string[];
@@ -28,6 +35,13 @@ const GROUPS: Array<[string, Array<[string, string, Kind]>]> = [
     ['marginCheck', 'Check margin floors', 'bool'],
     ['notifyOnHold', 'Alert the owner when an order is held', 'bool'],
     ['notifyOnShortage', 'Alert the owner on a stock shortage', 'bool'],
+  ]],
+  // Sales Order settings (V833, owner decision 2026-12-07)
+  ['Sales order screen', [
+    ['orderDeliveryProgressBasis', 'Delivery progress counts', ['lines', 'value']],
+    ['orderLineNoTaxOption', 'Offer "No tax (exempt)" on order lines (a 0 % Exempt tax; a tax-inclusive price is not reduced)', 'bool'],
+    ['orderFleetDeliveryButton', 'Show the fleet "Create delivery order" button on the Deliveries tab', 'bool'],
+    ['orderUnsavedGuard', 'Ask before leaving an order with unsaved changes', 'bool'],
   ]],
   ['Quotations', [
     ['quoteValidityDays', 'Validity (days)', 'num'],
@@ -82,6 +96,9 @@ export function SalesSettingsPage() {
     mutationFn: async () => {
       const body: Record<string, unknown> = {};
       GROUPS.forEach(([, fs]) => fs.forEach(([k]) => { if (k in form) body[k] = form[k]; }));
+      if (Array.isArray(form.roleDiscountLimits)) {
+        body.roleDiscountLimits = (form.roleDiscountLimits as RoleDiscountLimit[]).map((l) => ({ roleId: l.roleId, maxDiscountPercent: Number(l.maxDiscountPercent) }));
+      }
       return (await api.put('/sales/settings', body)).data;
     },
     onSuccess: () => { toast.success(tx('Saved')); qc.invalidateQueries({ queryKey: ['sales', 'settings'] }); },
@@ -101,12 +118,15 @@ export function SalesSettingsPage() {
                 {kind === 'bool' ? <input type="checkbox" className="mt-2 h-4 w-4" checked={form[k] === true} onChange={(e) => set(k, e.target.checked)} />
                   : kind === 'num' ? <Input type="number" min={0} step="any" value={String(form[k] ?? 0)} onChange={(e) => set(k, Number(e.target.value))} />
                     : kind === 'text' ? <Textarea rows={2} value={String(form[k] ?? '')} onChange={(e) => set(k, e.target.value)} />
-                      : <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={String(form[k] ?? '')} onChange={(e) => set(k, e.target.value)}>{(kind === 'fiscal' ? fiscalProviders : kind as string[]).map((o) => <option key={o} value={o}>{tx(o)}</option>)}</select>}
+                      : <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={String(form[k] ?? '')} onChange={(e) => set(k, e.target.value)}>{(kind === 'fiscal' ? fiscalProviders : kind as string[]).map((o) => <option key={o} value={o}>{tx(CHOICE_LABEL[o] ?? o)}</option>)}</select>}
               </Field>
             ))}
           </div>
         </section>
       ))}
+      {Array.isArray(form.roleDiscountLimits) && (
+        <RoleDiscountLimits value={form.roleDiscountLimits as RoleDiscountLimit[]} onChange={(v) => set('roleDiscountLimits', v)} />
+      )}
       <QuoteLayoutSettings saved={data?.quoteLayout as QuoteLayout | undefined} />
       <DepositReceiptSettings saved={data?.depositReceiptLayout as DepositReceiptLayout | undefined} />
     </div>

@@ -9,6 +9,7 @@ import static com.inventoryerp.sales.application.SalesDb.user;
 import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.PosPaymentMethodService;
 import com.inventoryerp.accounting.application.TenderAccount;
+import com.inventoryerp.core.application.TaxService;
 import com.inventoryerp.inventory.application.VirtualLocationService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
@@ -45,7 +46,9 @@ public class SalesSettingsService {
             Map.entry("stockCheckPolicy", Set.of("none", "warn", "block")),
             Map.entry("numberingScope", Set.of("organization", "branch")),
             Map.entry("overLimitPolicy", Set.of("flag", "approve", "block")),
-            Map.entry("commissionDefaultBasis", Set.of("paid", "invoiced")));
+            Map.entry("commissionDefaultBasis", Set.of("paid", "invoiced")),
+            // Sales Order settings (V833): how the order's Delivery % counts
+            Map.entry("orderDeliveryProgressBasis", Set.of("lines", "value")));
 
     private final SalesDb db;
     private final AuditService audit;
@@ -53,13 +56,15 @@ public class SalesSettingsService {
     private final SaleFiscalService fiscal;
     private final PosPaymentMethodService paymentMethods;
     private final AccountDeterminationService determination;
+    private final TaxService taxes;
 
     /** Payment modes a customer can be set to pay by (cash, mobile money, bank, card). */
     static final Set<String> PAYMENT_KINDS = Set.of("cash", "mobile_money", "bank", "card");
 
     public SalesSettingsService(SalesDb db, AuditService audit, VirtualLocationService locations,
             SaleFiscalService fiscal, PosPaymentMethodService paymentMethods,
-            AccountDeterminationService determination) {
+            AccountDeterminationService determination, TaxService taxes) {
+        this.taxes = taxes;
         this.fiscal = fiscal;
         this.paymentMethods = paymentMethods;
         this.determination = determination;
@@ -104,7 +109,56 @@ public class SalesSettingsService {
         row.put("depositReceiptLayout", DepositReceiptLayout.of(row.get("depositReceiptLayout")).toMap());
         // ADR-S095: the providers fiscalProvider may name (read-only)
         row.put("fiscalProviders", fiscal.providers());
+        // Sales Order settings (V833): the per-role discount limits, and the tax a "No tax" line carries
+        row.put("roleDiscountLimits", roleDiscountLimits());
+        if (Boolean.TRUE.equals(row.get("orderLineNoTaxOption"))) {
+            row.put("exemptTaxId", exemptTaxId());
+        }
         return row;
+    }
+
+    /** D1: the maximum discount per role (replaces the company-wide limit for a holder of the role). */
+    List<Map<String, Object>> roleDiscountLimits() {
+        return db.rows("SELECT l.\"roleId\", r.name AS \"roleName\", l.\"maxDiscountPercent\" FROM \"SalesRoleDiscountLimit\""
+                + " l JOIN \"Role\" r ON r.id = l.\"roleId\" WHERE l.\"organizationId\" = ? AND r.\"deletedAt\" IS NULL ORDER BY"
+                + " r.name", org());
+    }
+
+    /** The organization's EXEMPT (0 %) tax, or null when none exists yet. */
+    private String exemptTaxId() {
+        Map<String, Object> t = db.row("SELECT id FROM \"Tax\" WHERE \"organizationId\" = ? AND code = 'EXEMPT' AND"
+                + " \"deletedAt\" IS NULL ORDER BY \"createdAt\" LIMIT 1", org());
+        return t == null ? null : str(t.get("id"));
+    }
+
+    /**
+     * D1: replace the per-role discount limits with {@code raw} (a list of {@code {roleId, maxDiscountPercent}}); each
+     * role must be one of the organization's, each limit 0–100.
+     */
+    private void replaceRoleDiscountLimits(Object raw) {
+        if (!(raw instanceof List<?> list)) {
+            throw ApiException.badRequest("roleDiscountLimits must be an array");
+        }
+        Map<String, BigDecimal> limits = new java.util.LinkedHashMap<>();
+        for (Object o : list) {
+            if (!(o instanceof Map<?, ?> m)) {
+                throw ApiException.badRequest("roleDiscountLimits must be an array");
+            }
+            String roleId = str(m.get("roleId"));
+            if (roleId == null || roleId.isBlank() || db.row("SELECT id FROM \"Role\" WHERE id = ? AND \"organizationId\" = ?"
+                    + " AND \"deletedAt\" IS NULL", roleId, org()) == null) {
+                throw ApiException.notFound("Role not found");
+            }
+            BigDecimal v = m.get("maxDiscountPercent") == null ? null : dec(m.get("maxDiscountPercent"));
+            if (v == null || v.signum() < 0 || v.compareTo(BigDecimal.valueOf(100)) > 0) {
+                throw ApiException.badRequest("maxDiscountPercent is out of range");
+            }
+            limits.put(roleId, v);
+        }
+        db.update("DELETE FROM \"SalesRoleDiscountLimit\" WHERE \"organizationId\" = ?", org());
+        limits.forEach((roleId, v) -> db.update("INSERT INTO \"SalesRoleDiscountLimit\" (\"organizationId\", \"roleId\","
+                + " \"maxDiscountPercent\", \"updatedAt\", \"updatedById\") VALUES (?, ?, ?, " + NOW + ", ?)", org(), roleId, v,
+                user()));
     }
 
     /**
@@ -190,7 +244,7 @@ public class SalesSettingsService {
                 "monthlyStatements", "allowAlternativeWarehouse", "notifyOnHold", "notifyOnShortage",
                 "orderApprovalAlways", "deliveryPostingApproval", "requireLineTax", "cashBypassesCredit", "cashPaidBeforeDelivery",
                 "quoteLineImages", "deliveryLossPosting", "rejectedToQuarantine", "confirmOnApproval",
-                "allowSelfApproval")) {
+                "allowSelfApproval", "orderFleetDeliveryButton", "orderLineNoTaxOption", "orderUnsavedGuard")) {
             if (in.containsKey(k)) {
                 sets.add("\"" + k + "\" = ?");
                 params.add(Boolean.TRUE.equals(in.get(k)));
@@ -340,13 +394,20 @@ public class SalesSettingsService {
             sets.add("\"policyEffectiveFrom\" = ?");
             params.add(SalesDb.date(str(in.get("policyEffectiveFrom"))));
         }
-        if (!sets.isEmpty()) {
+        boolean limitsChanged = in.containsKey("roleDiscountLimits");
+        if (limitsChanged) {
+            replaceRoleDiscountLimits(in.get("roleDiscountLimits"));
+        }
+        if (!sets.isEmpty() || limitsChanged) {
             sets.add("\"updatedById\" = ?");
             params.add(user());
             params.add(org());
             db.jdbc().sql("UPDATE \"SalesSettings\" SET " + String.join(", ", sets) + ", \"updatedAt\" = " + NOW
                     + " WHERE \"organizationId\" = ?").params(params.stream().map(SalesDb::param).toList()).update();
             audit.recordWithCommand(AuditInput.of("SalesSettings", org(), "update", before, in));
+        }
+        if (Boolean.TRUE.equals(in.get("orderLineNoTaxOption"))) {
+            taxes.ensureExemptTax(); // the "No tax" choice names this 0 % tax (an empty tax means the product's)
         }
         Map<String, Object> saved = settings();
         if (!Boolean.FALSE.equals(saved.get("rejectedToQuarantine")) && saved.get("rejectedQuarantineLocationId") == null) {

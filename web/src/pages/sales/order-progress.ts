@@ -1,4 +1,4 @@
-import type { SalesOrder, SalesOrderLine } from '@/features/sales/api';
+import type { OrderDeliveryProgress, SalesOrder, SalesOrderLine } from '@/features/sales/api';
 
 /**
  * Sales Order Detail progress (docs/spec/sales-order-flow.md). Ratios only: every amount comes from the server
@@ -9,6 +9,8 @@ export interface DeliveryProgress {
   ratio: number | null;
   linesComplete: number;
   linesTotal: number;
+  /** Sales → Settings "Delivery progress counts": by lines (mean of line %) or by value (weighted by net line value). */
+  basis?: 'lines' | 'value';
 }
 
 export interface OrderProgress {
@@ -49,11 +51,12 @@ export function deliveryProgress(lines: LineLike[] | undefined): DeliveryProgres
   return { ratio, linesComplete: rows.filter((r) => r.complete).length, linesTotal: rows.length };
 }
 
-export function orderProgress(o: Pick<SalesOrder, 'total' | 'amountInvoiced' | 'amountCredited' | 'amountWrittenOff' | 'amountReceived'> & { lines?: LineLike[] }): OrderProgress {
+export function orderProgress(o: Pick<SalesOrder, 'total' | 'amountInvoiced' | 'amountCredited' | 'amountWrittenOff' | 'amountReceived'> & { lines?: LineLike[]; deliveryProgress?: OrderDeliveryProgress }): OrderProgress {
   const total = num(o.total);
   const netInvoiced = num(o.amountInvoiced) - num(o.amountCredited) - num(o.amountWrittenOff);
   return {
-    delivery: deliveryProgress(o.lines),
+    // the server's figure (SalesDeliveryProgress, by the organization's basis); the line mean when it is absent
+    delivery: o.deliveryProgress ?? { ...deliveryProgress(o.lines), basis: 'lines' },
     invoicing: total > 0 ? clamp(netInvoiced / total) : null,
     collection: netInvoiced > 0 ? clamp(num(o.amountReceived) / netInvoiced) : null,
     netInvoiced,
