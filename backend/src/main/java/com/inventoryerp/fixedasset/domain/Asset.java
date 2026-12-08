@@ -10,6 +10,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.CreationTimestamp;
@@ -117,6 +118,14 @@ public class Asset {
     /** R14 (V517): total units the asset is expected to produce over its life (units-of-production depreciation). */
     @Column(name = "totalUnits", precision = 18, scale = 6)
     private BigDecimal totalUnits;
+
+    /** ADR-S074 / S103: depreciation starts in this month (month-end rule). */
+    @Column(name = "inServiceDate")
+    private LocalDate inServiceDate;
+
+    /** ADR-S103: the cost is on the books; only capitalised assets depreciate and post. */
+    @Column(name = "capitalised", nullable = false)
+    private Boolean capitalised;
 
     @Column(name = "image")
     private String image;
@@ -468,5 +477,21 @@ public class Asset {
 
     public void setCategory(AssetCategory category) {
         this.category = category;
+    }
+
+    public LocalDate getInServiceDate() {
+        return inServiceDate;
+    }
+
+    public void setInServiceDate(LocalDate inServiceDate) {
+        this.inServiceDate = inServiceDate;
+    }
+
+    public Boolean getCapitalised() {
+        return capitalised;
+    }
+
+    public void setCapitalised(Boolean capitalised) {
+        this.capitalised = capitalised;
     }
 }

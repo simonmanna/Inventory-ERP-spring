@@ -17,6 +17,7 @@ import { notify } from '@/lib/notify';
 import { useAllAssetCategories, useAssetCategories, useCreateAssetCategory, useDeleteAssetCategory, useUpdateAssetCategory } from '@/features/fixed-asset/api';
 import type { AssetCategory } from '@/features/fixed-asset/types';
 import { tx } from '@/lib/i18n/tx';
+import { AccountSelect } from './fa-ui';
 
 const DEPR_METHODS = [
   { value: 'straight_line', label: tx('Straight Line') },
@@ -34,6 +35,9 @@ const schema = z.object({
   defaultUsefulLife: z.string().optional().or(z.literal('')),
   defaultResidualValue: z.string().optional().or(z.literal('')),
   decliningFactor: z.string().optional().or(z.literal('')),
+  assetAccountId: z.string().optional().or(z.literal('')),
+  accumulatedDepreciationAccountId: z.string().optional().or(z.literal('')),
+  depreciationExpenseAccountId: z.string().optional().or(z.literal('')),
 });
 type FormValues = z.infer<typeof schema>;
 
@@ -65,6 +69,9 @@ export function AssetCategoriesPage() {
       defaultUsefulLife: String(cat.defaultUsefulLife ?? ''),
       defaultResidualValue: String(cat.defaultResidualValue ?? ''),
       decliningFactor: String(cat.decliningFactor ?? '2'),
+      assetAccountId: cat.assetAccountId ?? '',
+      accumulatedDepreciationAccountId: cat.accumulatedDepreciationAccountId ?? '',
+      depreciationExpenseAccountId: cat.depreciationExpenseAccountId ?? '',
     });
     setOpen(true);
   };
@@ -80,6 +87,10 @@ export function AssetCategoriesPage() {
         parentId: values.parentId || undefined,
         decliningFactor: values.depreciationMethod === 'declining_balance' && values.decliningFactor
           ? Number(values.decliningFactor) : undefined,
+        // ADR-S103: the category's own GL accounts; none = the organization's account mappings
+        assetAccountId: values.assetAccountId || (editing ? null : undefined),
+        accumulatedDepreciationAccountId: values.accumulatedDepreciationAccountId || (editing ? null : undefined),
+        depreciationExpenseAccountId: values.depreciationExpenseAccountId || (editing ? null : undefined),
       };
       if (editing) {
         await updateCat.mutateAsync({ id: editing.id, data: data as any });
@@ -157,6 +168,13 @@ export function AssetCategoriesPage() {
             )}
             <div><Label>{tx('Default Useful Life (months)')}</Label><Input type="number" {...form.register('defaultUsefulLife')} /></div>
             <div><Label>{tx('Default Residual Value')}</Label><Input type="number" step="0.01" {...form.register('defaultResidualValue')} /></div>
+            <div className="space-y-2 rounded-md border p-3">
+              <p className="text-sm font-medium">{tx('GL accounts')}</p>
+              <p className="text-xs text-muted-foreground">{tx('Leave empty to use the organization\'s account mappings. They cannot change while assets of the category are on the books.')}</p>
+              <div><Label>{tx('Asset cost')}</Label><AccountSelect value={form.watch('assetAccountId') ?? ''} onChange={(v) => form.setValue('assetAccountId', v)} /></div>
+              <div><Label>{tx('Accumulated depreciation')}</Label><AccountSelect value={form.watch('accumulatedDepreciationAccountId') ?? ''} onChange={(v) => form.setValue('accumulatedDepreciationAccountId', v)} /></div>
+              <div><Label>{tx('Depreciation expense')}</Label><AccountSelect value={form.watch('depreciationExpenseAccountId') ?? ''} onChange={(v) => form.setValue('depreciationExpenseAccountId', v)} /></div>
+            </div>
             <DialogFooter><Button type="submit">{editing ? tx('Update') : tx('Create')}</Button></DialogFooter>
           </form>
         </DialogContent>

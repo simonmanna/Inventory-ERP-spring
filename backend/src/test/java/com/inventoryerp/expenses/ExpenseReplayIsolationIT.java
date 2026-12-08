@@ -192,19 +192,25 @@ class ExpenseReplayIsolationIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("a capitalised expense debits the category's asset account and shows in capital purchases")
+    @DisplayName("a capitalised expense on a fixed-asset account debits asset clearing (ADR-S103) and shows in capital"
+            + " purchases")
     void capitalise() {
         String asset = account("1600");
+        String clearing = jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key ="
+                + " 'suspense' AND \"deletedAt\" IS NULL").param(demoOrg).query(String.class).single();
         String cat = ok(201, "POST", "/expense-categories", Map.of("name", "Equipment " + sfx(), "ledgerAccountId",
                 expenseAcc, "canCapitalise", true, "assetAccountId", asset)).get("id").asString();
         Res r = money(adminToken, "/expenses", Map.of("title", "Drill " + sfx(), "amount", 400, "expenseDate",
                 LocalDate.now().toString(), "paymentType", "CREDIT", "categoryId", cat, "capitalize", true));
         assertThat(r.status()).as(r.raw().body()).isLessThan(300);
         String id = r.body().get("id").asString();
-        BigDecimal toAsset = jdbc.sql("SELECT COALESCE(SUM(l.debit), 0) FROM \"JournalLine\" l JOIN \"JournalEntry\" e"
-                + " ON e.id = l.\"journalEntryId\" WHERE e.\"sourceId\" = ? AND l.\"accountId\" = ?").params(id, asset)
-                .query(BigDecimal.class).single();
-        assertThat(toAsset).isEqualByComparingTo("400");
+        // The fixed-asset register carries 1600: while the module is on, the cost waits in asset clearing until the
+        // asset's acquisition record moves it (Dr cost / Cr clearing), so the GL never holds cost with no asset behind it.
+        String debitOn = "SELECT COALESCE(SUM(l.debit), 0) FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
+                + " l.\"journalEntryId\" WHERE e.\"sourceId\" = ? AND l.\"accountId\" = ?";
+        assertThat(jdbc.sql(debitOn).params(id, asset).query(BigDecimal.class).single()).isEqualByComparingTo("0");
+        assertThat(jdbc.sql(debitOn).params(id, clearing).query(BigDecimal.class).single())
+                .isEqualByComparingTo("400");
         JsonNode capital = ok(200, "GET", "/expense-reports/capital-purchases", null);
         assertThat(capital.toString()).contains(id);
     }

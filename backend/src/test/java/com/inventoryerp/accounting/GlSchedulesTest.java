@@ -83,13 +83,13 @@ class GlSchedulesTest {
 
     @Test
     void impairedStraightLineSpreadsTheNewCarryingAmountOverTheRemainingLife() {
-        var r = DepreciationCalculator.calculateImpaired("straight_line", BigDecimal.ZERO, 12, new BigDecimal("600"),
-                new BigDecimal("200"), new BigDecimal("600"), 10);
-        assertThat(r.depreciationAmount()).isEqualByComparingTo("60");
-        assertThat(r.bookValue()).isEqualByComparingTo("540");
-        assertThat(r.accumulatedDepreciation()).isEqualByComparingTo("260");
-        var floor = DepreciationCalculator.calculateImpaired("straight_line", new BigDecimal("50"), 12,
-                new BigDecimal("70"), BigDecimal.ZERO, new BigDecimal("600"), 2);
-        assertThat(floor.depreciationAmount()).as("never below residual").isEqualByComparingTo("20");
+        // ADR-S103: the charge comes from the carrying amount, so an impairment applies prospectively.
+        var state = new DepreciationCalculator.State(new BigDecimal("600"), BigDecimal.ZERO, 12, 2, null, null);
+        BigDecimal charge = DepreciationCalculator.monthly("straight_line", state, null, null);
+        assertThat(charge).isEqualByComparingTo("60");
+        assertThat(state.after(charge, null).bookValue()).isEqualByComparingTo("540");
+        var floor = new DepreciationCalculator.State(new BigDecimal("70"), new BigDecimal("50"), 12, 11, null, null);
+        assertThat(DepreciationCalculator.monthly("straight_line", floor, null, null)).as("never below residual")
+                .isEqualByComparingTo("20");
     }
 }

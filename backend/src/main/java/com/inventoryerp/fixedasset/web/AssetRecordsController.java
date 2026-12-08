@@ -11,8 +11,13 @@ import com.inventoryerp.fixedasset.web.FixedAssetDtos.MaintenanceRequest;
 import com.inventoryerp.fixedasset.web.FixedAssetDtos.RepairRequest;
 import com.inventoryerp.fixedasset.web.FixedAssetDtos.RevaluationRequest;
 import com.inventoryerp.fixedasset.web.FixedAssetDtos.TransferRequest;
+import com.inventoryerp.fixedasset.web.FixedAssetDtos.UpdateInsuranceRequest;
+import com.inventoryerp.fixedasset.web.FixedAssetDtos.UpdateMaintenanceRequest;
+import com.inventoryerp.fixedasset.web.FixedAssetDtos.UpdateRepairRequest;
+import com.inventoryerp.fixedasset.web.FixedAssetDtos.UpdateWarrantyRequest;
 import com.inventoryerp.fixedasset.web.FixedAssetDtos.WarrantyRequest;
 import com.inventoryerp.kernel.common.JsNumbers;
+import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
@@ -35,7 +40,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * {@code /fixed-assets/:assetId/*} sub-records (ports of the acquisition, assignment, check-in/out, inspection,
  * insurance, maintenance, repair, warranty, revaluation, transfer and disposal controllers). The {@code PATCH :id}
- * bodies are {@code Partial<CreateXDto>} in Nest — a TypeScript-only type, so they reach the service unvalidated.
+ * bodies were {@code Partial<CreateXDto>} in Nest (unvalidated); ADR-S103 types them. The routes that post to the
+ * general ledger (acquisition, revaluation, disposal and their reversals) require an {@code Idempotency-Key} and keep
+ * their status.
  */
 @RestController
 @RequestMapping("/fixed-assets/{assetId}")
@@ -59,6 +66,7 @@ public class AssetRecordsController {
 
     @PostMapping("/acquisition")
     @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.FIXED_ASSET__CREATE)
     public Map<String, Object> upsertAcquisition(@PathVariable String assetId,
             @Valid @RequestBody AcquisitionRequest dto) {
@@ -66,6 +74,7 @@ public class AssetRecordsController {
     }
 
     @DeleteMapping("/acquisition")
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.FIXED_ASSET__DELETE)
     public void removeAcquisition(@PathVariable String assetId) {
         service.removeAcquisition(assetId);
@@ -147,7 +156,7 @@ public class AssetRecordsController {
 
     @PatchMapping("/insurance/{id}")
     @RequirePermissions(Permissions.FIXED_ASSET__UPDATE)
-    public Map<String, Object> updateInsurance(@PathVariable String id, @RequestBody Map<String, Object> body) {
+    public Map<String, Object> updateInsurance(@PathVariable String id, @Valid @RequestBody UpdateInsuranceRequest body) {
         return service.updateInsurance(id, body);
     }
 
@@ -175,7 +184,7 @@ public class AssetRecordsController {
 
     @PatchMapping("/maintenance/{id}")
     @RequirePermissions(Permissions.FIXED_ASSET__UPDATE)
-    public Map<String, Object> updateMaintenance(@PathVariable String id, @RequestBody Map<String, Object> body) {
+    public Map<String, Object> updateMaintenance(@PathVariable String id, @Valid @RequestBody UpdateMaintenanceRequest body) {
         return service.updateMaintenance(id, body);
     }
 
@@ -196,7 +205,7 @@ public class AssetRecordsController {
 
     @PatchMapping("/repairs/{id}")
     @RequirePermissions(Permissions.FIXED_ASSET__UPDATE)
-    public Map<String, Object> updateRepair(@PathVariable String id, @RequestBody Map<String, Object> body) {
+    public Map<String, Object> updateRepair(@PathVariable String id, @Valid @RequestBody UpdateRepairRequest body) {
         return service.updateRepair(id, body);
     }
 
@@ -224,7 +233,7 @@ public class AssetRecordsController {
 
     @PatchMapping("/warranties/{id}")
     @RequirePermissions(Permissions.FIXED_ASSET__UPDATE)
-    public Map<String, Object> updateWarranty(@PathVariable String id, @RequestBody Map<String, Object> body) {
+    public Map<String, Object> updateWarranty(@PathVariable String id, @Valid @RequestBody UpdateWarrantyRequest body) {
         return service.updateWarranty(id, body);
     }
 
@@ -238,9 +247,19 @@ public class AssetRecordsController {
 
     @PostMapping("/revaluations")
     @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.FIXED_ASSET__CREATE)
     public Map<String, Object> revalue(@PathVariable String assetId, @Valid @RequestBody RevaluationRequest dto) {
         return service.revalue(assetId, dto);
+    }
+
+    /** ADR-S103: reverse a revaluation while it is the asset's latest movement. */
+    @PostMapping("/revaluations/{id}/reverse")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
+    @RequirePermissions(Permissions.FIXED_ASSET__UPDATE)
+    public Map<String, Object> reverseRevaluation(@PathVariable String assetId, @PathVariable String id) {
+        return service.reverseRevaluation(assetId, id);
     }
 
     // ------------------------------------------------------------------ transfers
@@ -268,8 +287,18 @@ public class AssetRecordsController {
 
     @PostMapping("/disposal")
     @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.FIXED_ASSET__DISPOSE)
     public Map<String, Object> dispose(@PathVariable String assetId, @Valid @RequestBody DisposalRequest dto) {
         return service.dispose(assetId, dto);
+    }
+
+    /** ADR-S103: reverse the disposal (the buyer's invoice is cancelled with it). */
+    @PostMapping("/disposal/reverse")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
+    @RequirePermissions(Permissions.FIXED_ASSET__DISPOSE)
+    public Map<String, Object> reverseDisposal(@PathVariable String assetId) {
+        return service.reverseDisposal(assetId);
     }
 }

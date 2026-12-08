@@ -107,6 +107,16 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
     columns and `currencyCode`; expense reports use the organization's timezone.
   - Tests: `ExpenseIntegrityIT`, `ExpenseControlsReadinessIT`, `ExpenseScheduleReadinessIT`,
     `ExpenseReplayIsolationIT`.
+- **ADR-S103 (fixed-asset ledger, 2026-12-08; ⚑ awaiting owner sign-off): capitalised expenses go to asset
+  clearing.** This applies while the fixed-asset module is on, to a capitalised expense whose account the asset
+  register carries: the `fixed_asset_valuation` mapping or an asset category's cost account. Such an expense debits
+  *asset clearing* (the `suspense` mapping) instead. Recording the asset's acquisition (Dr cost / Cr asset clearing)
+  then moves the amount to cost.
+  - Before, the expense debited the cost account directly. The GL then held cost with no asset behind it, and
+    recording the acquisition posted the cost a second time.
+  - Other capitalisation accounts, and organizations without the module, are unchanged.
+  - An edit re-posts through the same rule; a void reverses what was posted.
+  - Test: `ExpenseReplayIsolationIT.capitalise`.
 
 ## Status
 

@@ -131,7 +131,7 @@ export function AssetsPage() {
         <div className="flex gap-1">
           <Button size="icon" variant="ghost" onClick={() => navigate(`/fixed-assets/${r.id}`)}><Eye className="h-4 w-4" /></Button>
           {canEdit && <Button size="icon" variant="ghost" onClick={() => openEdit(r)}><Edit className="h-4 w-4" /></Button>}
-          {canDelete && r.status !== 'disposed' && <Button size="icon" variant="ghost" onClick={() => setDeleting(r)}><Trash2 className="h-4 w-4" /></Button>}
+          {canDelete && r.status !== 'disposed' && !r.capitalised && <Button size="icon" variant="ghost" title={tx('Only an asset that is not on the books can be deleted; dispose of a capitalised asset instead.')} onClick={() => setDeleting(r)}><Trash2 className="h-4 w-4" /></Button>}
         </div>
       ),
     },

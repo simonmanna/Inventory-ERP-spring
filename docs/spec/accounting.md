@@ -903,7 +903,8 @@ The owner asked on 2026-11-24 to fix the issues the audit found. Each fix below 
     bank statement shows.
 - **Close checklist reminders** (`GET /fiscal-periods/:id/close-checklist`). Five new advisory items, none blocking:
   - `vat_settled`: tax was posted in the period, and no unreversed VAT settlement reaches the period end;
-  - `depreciation_posted`: depreciation computed for the period's months but not posted;
+  - `depreciation_posted`: depreciable assets whose depreciation through the period end is not posted (ADR-S103:
+    it counted only computed but unposted rows, so a month never run passed);
   - `payroll_posted`: payroll runs whose pay period ends in the period and are not posted to the GL (reversed runs
     excluded);
   - `recurring_failed`: failed recurring journal runs dated in the period;

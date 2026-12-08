@@ -189,6 +189,18 @@ public class SubledgerSources {
             "remove the asset's acquisition record", "DELETE /fixed-assets/{id}/acquisition", null);
     static final Kind ASSET_IMPAIRMENT = process("asset_impairment", "asset impairment", null, null,
             "record an impairment reversal on the asset", "POST /fixed-assets/{id}/impairments/reversal", null);
+    // ADR-S103: the asset ledger's movements have reversals of their own (the entry's source id is the asset's id,
+    // except depreciation: the month's AssetDepreciation row; and the import: its token).
+    static final Kind ASSET_DEPRECIATION = process("asset_depreciation", "asset depreciation", null, null,
+            "reverse the month on the asset (its latest movement)",
+            "POST /fixed-assets/{assetId}/depreciation/{id}/reverse", null);
+    static final Kind ASSET_REVALUATION = process("asset_revaluation", "asset revaluation", null, null,
+            "reverse the revaluation on the asset (its latest movement)",
+            "POST /fixed-assets/{id}/revaluations/{revaluationId}/reverse", null);
+    static final Kind ASSET_DISPOSAL = process("asset_disposal", "asset disposal", null, null,
+            "reverse the disposal on the asset", "POST /fixed-assets/{id}/disposal/reverse", null);
+    static final Kind ASSET_IMPORT = process("asset_import", "fixed asset opening balance import", null, null,
+            "reverse the import", "POST /fixed-assets/import/batches/{id}/reverse", null);
     static final Kind BANK_MATCH = process("bank_statement_line", "bank statement match", null, null,
             "undo the bank match", "POST /bank-reconciliation/unmatch/{id}", "/bank-reconciliation");
     static final Kind COST_CENTER_ALLOCATION = process("cost_allocation", "cost-centre allocation run", null, null,
@@ -287,6 +299,10 @@ public class SubledgerSources {
             Map.entry("fx_revaluation", FX_REVALUATION),
             Map.entry("asset_acquisition", ASSET_ACQUISITION),
             Map.entry("asset_impairment", ASSET_IMPAIRMENT),
+            Map.entry("asset_depreciation", ASSET_DEPRECIATION),
+            Map.entry("asset_revaluation", ASSET_REVALUATION),
+            Map.entry("asset_disposal", ASSET_DISPOSAL),
+            Map.entry("asset_import", ASSET_IMPORT),
             Map.entry("bank_statement_line", BANK_MATCH),
             Map.entry("cost_allocation", COST_CENTER_ALLOCATION),
             Map.entry("inventory_revaluation", INVENTORY_REVALUATION),
@@ -334,8 +350,7 @@ public class SubledgerSources {
      * Sources whose process has no reversal of its own (2026-11-23 sweep): an adjusting manual journal entry corrects
      * them. Labels default to the source type in words.
      */
-    private static final Set<String> CORRECTED_BY_JOURNAL = Set.of("asset_depreciation", "asset_disposal",
-            "asset_revaluation", "cash_session_opening", "cash_movement", "cash_session_banking", "cash_session_variance",
+    private static final Set<String> CORRECTED_BY_JOURNAL = Set.of("cash_session_opening", "cash_movement", "cash_session_banking", "cash_session_variance",
             "tender_settlement", "treasury_transfer", "cash_flow_deposit", "cash_flow_withdrawal", "fx_designation",
             "deferral", "deferral_release", "deposit_classification", "payroll_payment", "payroll_remittance",
             "hr_separation", "hr_separation_payment", "hr_gratuity", "intercompany_journal", "store_credit_issue",

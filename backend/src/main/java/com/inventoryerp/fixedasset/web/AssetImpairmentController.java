@@ -38,7 +38,7 @@ public class AssetImpairmentController {
     }
 
     @PostMapping
-    @Idempotent
+    @Idempotent(required = true)
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.FIXED_ASSET__IMPAIR)
     public Map<String, Object> impair(@PathVariable String assetId, @Valid @RequestBody ImpairmentInput dto) {
@@ -46,7 +46,7 @@ public class AssetImpairmentController {
     }
 
     @PostMapping("/reversal")
-    @Idempotent
+    @Idempotent(required = true)
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.FIXED_ASSET__IMPAIR)
     public Map<String, Object> reverse(@PathVariable String assetId, @Valid @RequestBody ImpairmentInput dto) {

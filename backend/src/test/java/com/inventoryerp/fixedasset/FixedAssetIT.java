@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * Fixed assets on Testcontainers Postgres (ENABLE_ASSETS on in the test profile): categories, the register,
  * depreciation runs with GL posting, the lifecycle sub-records, dashboards, validation, tenant isolation and the
- * 401/403 matrix (59 routes).
+ * 401/403 matrix (68 routes).
  */
 class FixedAssetIT extends ApiTestSupport {
 
@@ -31,6 +31,14 @@ class FixedAssetIT extends ApiTestSupport {
         Map<String, Object> body = new HashMap<>(Map.of("name", "Laptop " + suffix()));
         body.putAll(extra);
         return ok(201, "POST", "/fixed-assets", body);
+    }
+
+    /**
+     * ADR-S103: only an asset on the books is depreciated; its acquisition capitalises it, and the month of {@code date}
+     * is its first month of service (charged in full).
+     */
+    void acquire(String id, String date) {
+        ok(201, "POST", "/fixed-assets/" + id + "/acquisition", Map.of("vendor", "FA IT", "acquisitionDate", date));
     }
 
     @Test
@@ -102,6 +110,10 @@ class FixedAssetIT extends ApiTestSupport {
 
         assertThat(as("DELETE", "/fixed-assets/" + id, null).status()).isEqualTo(204);
         assertThat(as("GET", "/fixed-assets/" + id, null).status()).isEqualTo(404);
+        // ADR-S103: restore brings a deleted asset back (Nest matched live rows only, so it always answered 404); a live
+        // asset has nothing to restore.
+        assertThat(ok(200, "PATCH", "/fixed-assets/" + id + "/restore", null).get("id").asString()).isEqualTo(id);
+        assertThat(ok(200, "GET", "/fixed-assets/" + id, null).get("assetCode").asString()).isEqualTo(code);
         assertThat(as("PATCH", "/fixed-assets/" + id + "/restore", null).status()).isEqualTo(404);
     }
 
@@ -112,18 +124,31 @@ class FixedAssetIT extends ApiTestSupport {
         String id = asset(Map.of("purchaseCost", 1200, "salvageValue", 0, "usefulLife", 12, "categoryId", cat))
                 .get("id").asString();
         String base = "/fixed-assets/" + id + "/depreciation";
+        // Register-only (no acquisition): nothing to depreciate.
+        assertThat(ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id))).isEmpty();
+        acquire(id, "2026-01-10");
         JsonNode run = ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id));
         assertThat(run).hasSize(1);
         assertThat(run.get(0).get("depreciationAmount").asString()).isEqualTo("100");
         assertThat(run.get(0).get("bookValue").asString()).isEqualTo("1100");
         assertThat(run.get(0).get("isPosted").asBoolean()).isFalse();
-        assertThat(ok(200, "GET", "/fixed-assets/" + id, null).get("currentValue").asString()).isEqualTo("1100");
-        assertThat(ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id))).isEmpty();
+        // ADR-S103: a draft is not on the books; the register value follows the ledger (posted months).
+        assertThat(ok(200, "GET", "/fixed-assets/" + id, null).get("currentValue").asString()).isEqualTo("1200");
+        // Running the month again refreshes its draft: still one entry.
+        JsonNode rerun = ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id));
+        assertThat(rerun).hasSize(1);
+        assertThat(rerun.get(0).get("id").asString()).isEqualTo(run.get(0).get("id").asString());
 
+        // Posting through February posts the January draft first, then February.
         JsonNode second = ok(201, "POST", base + "/run", Map.of("period", "2026-02", "assetId", id,
                 "postEntries", true));
-        assertThat(second.get(0).get("accumulatedDepr").asString()).isEqualTo("200");
-        String depId = second.get(0).get("id").asString();
+        assertThat(second).hasSize(2);
+        assertThat(second.get(0).get("id").asString()).isEqualTo(run.get(0).get("id").asString());
+        assertThat(second.get(1).get("accumulatedDepr").asString()).isEqualTo("200");
+        assertThat(ok(200, "GET", "/fixed-assets/" + id, null).get("currentValue").asString()).isEqualTo("1000");
+        assertThat(ok(201, "POST", base + "/run", Map.of("period", "2026-02", "assetId", id, "postEntries", true)))
+                .isEmpty();
+        String depId = second.get(1).get("id").asString();
         Map<String, Object> posted = jdbc.sql("SELECT \"isPosted\", \"journalEntryId\" FROM \"AssetDepreciation\""
                 + " WHERE id = ?").param(depId).query().singleRow();
         assertThat(posted.get("isPosted")).isEqualTo(true);
@@ -156,6 +181,7 @@ class FixedAssetIT extends ApiTestSupport {
         String id = asset(Map.of("purchaseCost", 1100, "salvageValue", 100, "usefulLife", 12, "categoryId", cat))
                 .get("id").asString();
         String base = "/fixed-assets/" + id + "/depreciation";
+        acquire(id, "2026-01-10");
         // No total units: skipped (straight line would have charged 1000 / 12).
         assertThat(ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id))).isEmpty();
         assertThat(as("PATCH", "/fixed-assets/" + id, Map.of("totalUnits", 0)).status()).isEqualTo(400);
@@ -175,6 +201,8 @@ class FixedAssetIT extends ApiTestSupport {
         // (1100 − 100) × 1500 / 10000 = 150
         assertThat(run.get(0).get("depreciationAmount").asString()).isEqualTo("150");
         assertThat(run.get(0).get("method").asString()).isEqualTo("units_of_production");
+        // A draft month's usage can still be corrected; once the month is posted it is fixed.
+        ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id, "postEntries", true));
         Res late = as("POST", base + "/usage", Map.of("period", "2026-01", "units", 10));
         assertThat(late.status()).isEqualTo(400);
         assertThat(late.body().get("message").asString())
@@ -183,6 +211,7 @@ class FixedAssetIT extends ApiTestSupport {
         // More units than remain: the charge stops at the residual value.
         ok(201, "POST", base + "/usage", Map.of("period", "2026-02", "units", 20000));
         JsonNode capped = ok(201, "POST", base + "/run", Map.of("period", "2026-02", "assetId", id));
+        assertThat(capped).hasSize(1);
         assertThat(capped.get(0).get("depreciationAmount").asString()).isEqualTo("850");
         assertThat(capped.get(0).get("bookValue").asString()).isEqualTo("100");
         assertThat(ok(200, "GET", base + "/usage", null)).hasSize(2);
@@ -203,6 +232,7 @@ class FixedAssetIT extends ApiTestSupport {
         assertThat(as("PATCH", "/asset-categories/" + cat, "{\"decliningFactor\":null}").status()).isEqualTo(400);
         String id = asset(Map.of("purchaseCost", 1200, "salvageValue", 0, "usefulLife", 60, "categoryId", cat))
                 .get("id").asString();
+        acquire(id, "2026-01-10");
         JsonNode run = ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", "2026-01",
                 "assetId", id));
         // 1.5 / 5 years = 30 % a year: 1200 × 0.3 / 12 = 30 (the old fixed 2× charged 40).
@@ -212,6 +242,7 @@ class FixedAssetIT extends ApiTestSupport {
                 "double_declining", "decliningFactor", 1.5)).get("id").asString();
         String other = asset(Map.of("purchaseCost", 1200, "salvageValue", 0, "usefulLife", 60, "categoryId", ddb))
                 .get("id").asString();
+        acquire(other, "2026-01-10");
         JsonNode dd = ok(201, "POST", "/fixed-assets/" + other + "/depreciation/run", Map.of("period", "2026-01",
                 "assetId", other));
         assertThat(dd.get(0).get("depreciationAmount").asString()).isEqualTo("40");
@@ -220,25 +251,28 @@ class FixedAssetIT extends ApiTestSupport {
     @Test
     @DisplayName("[R14] a failed GL post rolls the asset back (no entry, book value unchanged); a later run works")
     void failedPostRollsBack() {
-        String cat = category("straight_line").get("id").asString();
+        // ADR-S103: a closed period no longer fails the post (the entry is dated today), so an inactive expense account
+        // makes it fail: a copy of the depreciation expense account, named by the category, then deactivated.
+        String expense = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Account\" (id, \"organizationId\", code, name, \"categoryId\", \"normalBalance\","
+                + " \"reportSection\", \"updatedAt\") SELECT ?, \"organizationId\", ?, 'R14 depreciation', \"categoryId\","
+                + " \"normalBalance\", \"reportSection\", now() FROM \"Account\" WHERE id = (SELECT \"accountId\" FROM"
+                + " \"AccountMapping\" WHERE \"organizationId\" = ? AND key = 'depreciation_expense' AND \"deletedAt\" IS"
+                + " NULL)").params(expense, "56" + suffix().substring(0, 5), demoOrg).update();
+        String cat = ok(201, "POST", "/asset-categories", Map.of("name", "R14 " + suffix(), "depreciationMethod",
+                "straight_line", "depreciationExpenseAccountId", expense)).get("id").asString();
         String id = asset(Map.of("purchaseCost", 1200, "salvageValue", 0, "usefulLife", 12, "categoryId", cat))
                 .get("id").asString();
+        acquire(id, "2026-01-10");
         String base = "/fixed-assets/" + id + "/depreciation";
-        String periodId = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"FiscalPeriod\" (id, \"organizationId\", name, \"startDate\", \"endDate\", status,"
-                + " \"updatedAt\") VALUES (?, ?, ?, ?::timestamp, ?::timestamp, 'closed', now())")
-                .params(periodId, demoOrg, "R14 closed " + suffix(), "1991-01-01", "1991-01-31").update();
-        try {
-            JsonNode run = ok(201, "POST", base + "/run", Map.of("period", "1991-01", "assetId", id,
-                    "postEntries", true));
-            assertThat(run).isEmpty();
-            assertThat(jdbc.sql("SELECT count(*) FROM \"AssetDepreciation\" WHERE \"assetId\" = ?").param(id)
-                    .query(Long.class).single()).isZero();
-            assertThat(ok(200, "GET", "/fixed-assets/" + id, null).get("currentValue").asString()).isEqualTo("1200");
-        } finally {
-            jdbc.sql("UPDATE \"FiscalPeriod\" SET status = 'open' WHERE id = ?").param(periodId).update();
-            jdbc.sql("DELETE FROM \"FiscalPeriod\" WHERE id = ?").param(periodId).update();
-        }
+        ok(200, "PATCH", "/accounts/" + expense, Map.of("isActive", false));
+        JsonNode run = ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id, "postEntries", true));
+        assertThat(run).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"AssetDepreciation\" WHERE \"assetId\" = ?").param(id)
+                .query(Long.class).single()).isZero();
+        assertThat(ok(200, "GET", "/fixed-assets/" + id, null).get("currentValue").asString()).isEqualTo("1200");
+
+        ok(200, "PATCH", "/accounts/" + expense, Map.of("isActive", true));
         JsonNode posted = ok(201, "POST", base + "/run", Map.of("period", "2026-01", "assetId", id,
                 "postEntries", true));
         assertThat(posted).hasSize(1);
@@ -286,15 +320,23 @@ class FixedAssetIT extends ApiTestSupport {
 
         ok(201, "POST", p + "/transfers", Map.of("fromLocation", "Store", "toLocation", "Kitchen"));
         assertThat(ok(200, "GET", p, null).get("location").asString()).isEqualTo("Kitchen");
-        ok(201, "POST", p + "/revaluations", Map.of("previousValue", 800, "newValue", 700));
-        assertThat(ok(200, "GET", p, null).get("currentValue").asString()).isEqualTo("700");
+        // ADR-S103: only an asset on the books can be revalued.
+        Res offBooks = as("POST", p + "/revaluations", Map.of("newValue", 700));
+        assertThat(offBooks.status()).isEqualTo(400);
 
         assertThat(as("GET", p + "/acquisition", null).status()).isEqualTo(404);
         ok(201, "POST", p + "/acquisition", Map.of("vendor", "Dell", "freight", 20));
+        // F8: capitalised freight is part of the cost.
+        assertThat(ok(200, "GET", p, null).get("currentValue").asString()).isEqualTo("820");
         assertThat(ok(201, "POST", p + "/acquisition", Map.of("vendor", "HP")).get("freight").asString())
                 .isEqualTo("20");
         assertThat(ok(200, "GET", p + "/acquisition", null).get("vendor").asString()).isEqualTo("HP");
+        // Removing the acquisition reverses the capitalisation; recording it again puts the asset back on the books.
         assertThat(as("DELETE", p + "/acquisition", null).status()).isEqualTo(200);
+        assertThat(ok(200, "GET", p, null).get("capitalised").asBoolean()).isFalse();
+        ok(201, "POST", p + "/acquisition", Map.of("vendor", "HP", "freight", 20));
+        ok(201, "POST", p + "/revaluations", Map.of("previousValue", 820, "newValue", 700));
+        assertThat(ok(200, "GET", p, null).get("currentValue").asString()).isEqualTo("700");
 
         JsonNode d = ok(201, "POST", p + "/disposal", Map.of("disposalMethod", "sold", "disposalValue", 750));
         assertThat(d.get("bookValueAtDisposal").asString()).isEqualTo("700");
@@ -324,10 +366,10 @@ class FixedAssetIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("tenant isolation and 401/403 matrix (59 routes)")
+    @DisplayName("tenant isolation and 401/403 matrix (68 routes)")
     void isolationAndAuth() {
         String id = asset(Map.of()).get("id").asString();
         assertThat(call("GET", "/fixed-assets/" + id, null, otherToken).status()).isIn(403, 404);
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.fixedasset")).isEqualTo(59);
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.fixedasset")).isEqualTo(68);
     }
 }

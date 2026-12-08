@@ -449,7 +449,9 @@ class ConstructionControlsIT extends ApiTestSupport {
         assertThat(num(cip.get("balance"))).isEqualByComparingTo("100000");
         assertThat(num(cip.get("difference"))).isEqualByComparingTo("0");
 
-        LocalDate inService = today.withDayOfMonth(1).plusMonths(1);
+        // ADR-S103: a month is depreciated once it has ended (never a future month), so the assets went into service
+        // two months ago; the capitalisation today catches their depreciation up from that month.
+        LocalDate inService = today.withDayOfMonth(1).minusMonths(2);
         assertThat(post("/projects/" + pid + "/capitalisations", Map.of("assets", List.of(Map.of("name", "Too much",
                 "categoryId", cat, "amount", 100001, "usefulLife", 120, "inServiceDate", inService.toString()))))
                 .status()).isEqualTo(400);

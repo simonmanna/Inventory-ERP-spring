@@ -296,6 +296,31 @@ public sealed interface SourceRef {
         }
     }
 
+    /**
+     * ADR-S103 (owner decision D3): the buyer's invoice for an asset sold on credit. Its line is on the asset disposal
+     * clearing account, which the disposal entry debited with the proceeds.
+     */
+    record AssetDisposal(String disposalId) implements SourceRef {
+        public AssetDisposal {
+            require(disposalId, "disposalId");
+        }
+
+        @Override
+        public String kind() {
+            return "asset_disposal";
+        }
+
+        @Override
+        public String owner() {
+            return "fixedasset";
+        }
+
+        @Override
+        public Set<String> documentTypes() {
+            return INVOICE;
+        }
+    }
+
     /** Created by hand: {@code POST /invoices}, or a credit note that names no invoice. */
     record Manual() implements SourceRef {
         @Override
@@ -322,7 +347,7 @@ public sealed interface SourceRef {
     /** Every value {@code Document.sourceKind} may hold (the database check lists the same). */
     Set<String> KINDS = Set.of("sale", "sale_down_payment", "sale_milestone", "quotation",
             "project_contract", "collections_fee", "fleet_delivery", "fleet_charges", "recurring", "opening_balance",
-            "counterpart", "credit", "manual");
+            "counterpart", "credit", "manual", "asset_disposal");
 
     private static void require(String value, String name) {
         if (value == null || value.isBlank()) {

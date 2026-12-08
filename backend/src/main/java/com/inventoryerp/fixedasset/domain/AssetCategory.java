@@ -56,6 +56,18 @@ public class AssetCategory {
     @Column(name = "decliningFactor", nullable = false, precision = 9, scale = 4)
     private BigDecimal decliningFactor;
 
+    /** ADR-S103: cost account (null: the fixed_asset_valuation mapping). */
+    @Column(name = "assetAccountId")
+    private String assetAccountId;
+
+    /** ADR-S103: accumulated depreciation account (null: the mapping). */
+    @Column(name = "accumulatedDepreciationAccountId")
+    private String accumulatedDepreciationAccountId;
+
+    /** ADR-S103: depreciation expense account (null: the mapping). */
+    @Column(name = "depreciationExpenseAccountId")
+    private String depreciationExpenseAccountId;
+
     @Column(name = "isActive", nullable = false)
     private Boolean isActive;
 
@@ -212,5 +224,29 @@ public class AssetCategory {
 
     public void setParent(AssetCategory parent) {
         this.parent = parent;
+    }
+
+    public String getAssetAccountId() {
+        return assetAccountId;
+    }
+
+    public void setAssetAccountId(String assetAccountId) {
+        this.assetAccountId = assetAccountId;
+    }
+
+    public String getAccumulatedDepreciationAccountId() {
+        return accumulatedDepreciationAccountId;
+    }
+
+    public void setAccumulatedDepreciationAccountId(String accumulatedDepreciationAccountId) {
+        this.accumulatedDepreciationAccountId = accumulatedDepreciationAccountId;
+    }
+
+    public String getDepreciationExpenseAccountId() {
+        return depreciationExpenseAccountId;
+    }
+
+    public void setDepreciationExpenseAccountId(String depreciationExpenseAccountId) {
+        this.depreciationExpenseAccountId = depreciationExpenseAccountId;
     }
 }

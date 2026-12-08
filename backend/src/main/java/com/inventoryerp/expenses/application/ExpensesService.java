@@ -158,6 +158,17 @@ public class ExpensesService {
         this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
+    /** ADR-S103: the fixed-asset register (a capitalised expense debits asset clearing while the module is on). */
+    private ObjectProvider<com.inventoryerp.fixedasset.application.AssetCapitalisationService> assetCapitalisation;
+    private ObjectProvider<com.inventoryerp.kernel.modules.ModuleAccess> moduleAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setAssetRegister(ObjectProvider<com.inventoryerp.fixedasset.application.AssetCapitalisationService> register,
+            ObjectProvider<com.inventoryerp.kernel.modules.ModuleAccess> access) {
+        this.assetCapitalisation = register;
+        this.moduleAccess = access;
+    }
+
     private static String org() {
         return TenantContext.organizationId();
     }
@@ -1815,12 +1826,26 @@ public class ExpensesService {
             return prepayments.prepaidAccount();
         }
         if (Boolean.TRUE.equals(exp.get("capitalize"))) {
-            if (category != null && category.get("assetAccountId") != null) {
-                return (String) category.get("assetAccountId");
-            }
-            return accounts.byMapping("fixed_asset_valuation");
+            String asset = category != null && category.get("assetAccountId") != null
+                    ? (String) category.get("assetAccountId") : accounts.byMapping("fixed_asset_valuation");
+            return toAssetClearing(asset);
         }
         return resolveExpenseAccountId(category);
+    }
+
+    /**
+     * ADR-S103: cost on an account the fixed-asset register carries would be in the GL without an asset behind it
+     * (the register and the GL would disagree). While the fixed-asset module is on, a capitalised expense debits the
+     * asset clearing account instead; the asset's acquisition record (Dr cost / Cr asset clearing) clears it.
+     */
+    private String toAssetClearing(String account) {
+        var register = assetCapitalisation == null ? null : assetCapitalisation.getIfAvailable();
+        var access = moduleAccess == null ? null : moduleAccess.getIfAvailable();
+        if (register == null || access == null || !access.allowed("fixed-asset")
+                || !register.isRegisterCostAccount(account)) {
+            return account;
+        }
+        return register.clearingAccount();
     }
 
     private static Map<String, Object> dims(Object departmentId, Object projectId, Object ruleId) {
