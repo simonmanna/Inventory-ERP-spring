@@ -581,9 +581,14 @@ export function SalesOrderPage() {
     ...(o?.cancelledAt ? [['cancelled', <InlineField key="cancelled" label={tx('Cancelled')}>{date(o.cancelledAt)} — {o.cancelReason}</InlineField>] as [string, ReactNode]] : []),
   ];
 
-  // New: lines + delivery plan. Saved: the order's operational view (docs/spec/sales-order-flow.md §Detail).
+  // New order: these header fields move to the Other Info tab, beside Order lines and Delivery plan.
+  const otherInfoKeys = ['customerRef', 'owner', 'commitmentDate', 'priority', 'warehouse'];
+  const otherInfoFields = !o ? otherInfoKeys.flatMap((k) => headerFields.filter(([key]) => key === k)) : [];
+  const shownHeaderFields = !o ? headerFields.filter(([k]) => !otherInfoKeys.includes(k)) : headerFields;
+
+  // New: lines + delivery plan + other info. Saved: the order's operational view (docs/spec/sales-order-flow.md §Detail).
   const tabs: Array<[string, string]> = !o
-    ? [['lines', tx('Order lines')], ['delivery', tx('Delivery plan')]]
+    ? [['lines', tx('Order lines')], ['delivery', tx('Delivery plan')], ['other', tx('Other Info')]]
     : [['overview', tx('Overview')], ['lines', tx('Order lines')], ['delivery', tx('Deliveries')], ['invoices', tx('Invoices')],
       ['payments', tx('Payments')], ['approvals', tx('Approvals')], ['activity', tx('Activity & audit')]];
   const productById = (pid: string | null | undefined) => (pid ? products.data?.find((p) => p.id === pid) : undefined);
@@ -681,7 +686,7 @@ export function SalesOrderPage() {
             pickPartner(c.id, c.name);
           }} />
           {/* the header fields split evenly over the two columns (left takes the extra one when odd) */}
-          {[headerFields.slice(0, Math.ceil(headerFields.length / 2)), headerFields.slice(Math.ceil(headerFields.length / 2))].map((col, i) => (
+          {[shownHeaderFields.slice(0, Math.ceil(shownHeaderFields.length / 2)), shownHeaderFields.slice(Math.ceil(shownHeaderFields.length / 2))].map((col, i) => (
             <div key={i}>{col.map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</div>
           ))}
         </div>
@@ -797,6 +802,16 @@ export function SalesOrderPage() {
               </>
             )}
           </TabsContent>
+
+          {!o && (
+            <TabsContent value="other" className="mt-0 p-5">
+              <div className="grid grid-cols-1 gap-x-12 md:grid-cols-2">
+                {[otherInfoFields.slice(0, Math.ceil(otherInfoFields.length / 2)), otherInfoFields.slice(Math.ceil(otherInfoFields.length / 2))].map((col, i) => (
+                  <div key={i}>{col.map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</div>
+                ))}
+              </div>
+            </TabsContent>
+          )}
 
           {o && (
             <TabsContent value="overview" className="mt-0 space-y-4 p-5">
