@@ -7,64 +7,23 @@ import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCreditExposure, useOrderRevisions, type SalesOrder } from '@/features/sales/api';
-import { orderProgress, pct } from './order-progress';
+import { orderProgress } from './order-progress';
 import { PaymentPill } from './sales-ui';
 import { useHeaderOptions } from './OrderHeaderFields';
 
-const APPROVAL: Record<string, [string, string]> = {
-  not_required: [tx('Not required'), 'text-muted-foreground'],
-  required: [tx('Needs approval'), 'text-amber-700'],
-  pending: [tx('Pending'), 'text-amber-700'],
-  approved: [tx('Approved'), 'text-emerald-700'],
-  rejected: [tx('Rejected'), 'text-rose-700'],
-};
-
-function Meter({ label, value, ratio, hint, tone = 'bg-primary' }: { label: string; value: ReactNode; ratio?: number | null; hint?: ReactNode; tone?: string }) {
-  return (
-    <div className="min-w-0 rounded-lg border bg-card p-3">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
-        <span className="text-base font-semibold tabular-nums">{value}</span>
-      </div>
-      {ratio !== undefined && (
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={label}
-          aria-valuemin={0} aria-valuemax={100} aria-valuenow={ratio == null ? undefined : Math.round(ratio * 100)}>
-          <div className={cn('h-full rounded-full', tone)} style={{ width: `${Math.round((ratio ?? 0) * 100)}%` }} />
-        </div>
-      )}
-      {hint && <p className="mt-1.5 text-xs text-muted-foreground">{hint}</p>}
-    </div>
-  );
-}
-
 /**
- * Sales Order Detail: approval, delivery, invoicing and collection, each measured on its own
- * (docs/spec/sales-order-flow.md §Detail). Amounts come from the server outcome; only the ratios are worked out here.
+ * Sales Order Detail: outstanding balance, deposits and settlement (docs/spec/sales-order-flow.md §Detail).
+ * The approval / delivery / invoicing / collection cards were removed on owner request (2026-12-08).
  */
 export function OrderProgressStrip({ order: o }: { order: SalesOrder }) {
-  const p = orderProgress(o);
   const cur = o.currencyCode;
-  const approval = APPROVAL[o.approvalStatus ?? 'not_required'] ?? APPROVAL.not_required;
   const outstanding = Number(o.amountOutstanding ?? 0);
+  if (o.status === 'draft') return null;
   return (
-    <div className="space-y-2">
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        <Meter label={tx('Approval')} value={<span className={approval[1]}>{approval[0]}</span>}
-          hint={o.approvedAt ? `${tx('Approved')} ${new Date(o.approvedAt).toLocaleDateString()}` : o.approvalSubmittedAt ? `${tx('Submitted')} ${new Date(o.approvalSubmittedAt).toLocaleDateString()}` : undefined} />
-        <Meter label={tx('Delivery')} value={pct(p.delivery.ratio)} ratio={p.delivery.ratio} tone="bg-sky-600"
-          hint={p.delivery.linesTotal ? `${tx('{{done}} of {{total}} lines complete', { done: p.delivery.linesComplete, total: p.delivery.linesTotal })} · ${p.delivery.basis === 'value' ? tx('by value') : tx('by lines')}` : tx('Nothing to deliver')} />
-        <Meter label={tx('Invoicing')} value={pct(p.invoicing)} ratio={p.invoicing} tone="bg-indigo-600"
-          hint={`${money(p.netInvoiced, cur)} / ${money(Number(o.total), cur)}`} />
-        <Meter label={tx('Collection')} value={pct(p.collection)} ratio={p.collection} tone="bg-emerald-600"
-          hint={p.collection == null ? tx('Nothing invoiced yet') : `${money(Number(o.amountReceived ?? 0), cur)} / ${money(p.netInvoiced, cur)}`} />
-      </div>
-      {o.status !== 'draft' && (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
-          <span><span className="text-muted-foreground">{outstanding < 0 ? tx('Owed to the customer') : tx('Outstanding')}: </span><strong className="tabular-nums">{money(Math.abs(outstanding), cur)}</strong></span>
-          {Number(o.advanceHeld ?? 0) !== 0 && <span><span className="text-muted-foreground">{tx('Deposits held')}: </span><span className="tabular-nums">{money(Number(o.advanceHeld), cur)}</span></span>}
-          <span className="flex items-center gap-1.5"><span className="text-muted-foreground">{tx('Settlement')}:</span>{o.settlementStatus === 'settled' ? tx('Settled') : tx('Open')}<PaymentPill status={o.paymentStatus} /></span>
-        </div>
-      )}
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
+      <span><span className="text-muted-foreground">{outstanding < 0 ? tx('Owed to the customer') : tx('Outstanding')}: </span><strong className="tabular-nums">{money(Math.abs(outstanding), cur)}</strong></span>
+      {Number(o.advanceHeld ?? 0) !== 0 && <span><span className="text-muted-foreground">{tx('Deposits held')}: </span><span className="tabular-nums">{money(Number(o.advanceHeld), cur)}</span></span>}
+      <span className="flex items-center gap-1.5"><span className="text-muted-foreground">{tx('Settlement')}:</span>{o.settlementStatus === 'settled' ? tx('Settled') : tx('Open')}<PaymentPill status={o.paymentStatus} /></span>
     </div>
   );
 }

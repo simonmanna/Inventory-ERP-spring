@@ -37,6 +37,22 @@ public class PeriodCloseChecklistService {
 
     private static final Logger log = LoggerFactory.getLogger(PeriodCloseChecklistService.class);
 
+    /**
+     * ADR-S103: capitalised fixed assets in service by the period end whose depreciation through the period's last
+     * month is not posted (the asset ledger covers an earlier month) while they still have something to depreciate.
+     * Manual-method assets do not count. Parameters: organization, period end, period end.
+     */
+    static final String UNPOSTED_DEPRECIATION = "SELECT count(*) FROM \"Asset\" a LEFT JOIN \"AssetCategory\" c ON"
+            + " c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ? AND a.capitalised AND a.status::text <> 'disposed'"
+            + " AND a.\"deletedAt\" IS NULL AND coalesce(c.\"depreciationMethod\"::text, 'straight_line') <> 'manual'"
+            + " AND to_char(coalesce(a.\"inServiceDate\", (SELECT min(b.\"entryDate\") FROM \"AssetBookEntry\" b WHERE"
+            + " b.\"assetId\" = a.id AND b.kind IN ('capitalisation', 'opening') AND b.\"reversedAt\" IS NULL)),"
+            + " 'YYYY-MM') <= to_char(?::timestamp, 'YYYY-MM') AND coalesce((SELECT max(left(b.period, 7)) FROM"
+            + " \"AssetBookEntry\" b WHERE b.\"assetId\" = a.id AND b.kind IN ('depreciation', 'opening', 'revaluation')"
+            + " AND b.\"reversedAt\" IS NULL AND b.period ~ '^\\d{4}-\\d{2}'), '0000-00') < to_char(?::timestamp,"
+            + " 'YYYY-MM') AND (SELECT coalesce(sum(b.gross - b.depreciation - b.impairment), 0) FROM \"AssetBookEntry\" b"
+            + " WHERE b.\"assetId\" = a.id) > coalesce(a.\"salvageValue\", 0)";
+
     static {
         SIGN_OFFS.put("bank_reconciled", "Bank accounts reconciled");
         SIGN_OFFS.put("accruals_booked", "Accruals and prepayments booked");
@@ -222,10 +238,10 @@ public class PeriodCloseChecklistService {
         long vatSettled = taxActivity == 0 ? 1 : count("SELECT count(*) FROM \"TaxSettlement\" WHERE"
                 + " \"organizationId\" = ? AND \"reversedAt\" IS NULL AND \"periodTo\"::date >= ?::date", org, end);
         checks.add(check("vat_settled", "VAT settled through the period end", false, vatSettled == 0 ? 1 : 0));
+        // ADR-S103: the assets whose depreciation through the period end is not posted (it counted only unposted rows
+        // of the period, so a month never run passed). Advisory, as B5 made it (owner-approved 2026-11-24).
         checks.add(check("depreciation_posted", "Depreciation for the period posted", false,
-                count("SELECT count(*) FROM \"AssetDepreciation\" WHERE \"organizationId\" = ? AND NOT \"isPosted\""
-                        + " AND period >= to_char(?::timestamp, 'YYYY-MM') AND period <= to_char(?::timestamp, 'YYYY-MM')",
-                        org, start, end)));
+                count(UNPOSTED_DEPRECIATION, org, end, end)));
         checks.add(check("payroll_posted", "Payroll runs of the period posted to the GL", false,
                 count("SELECT count(*) FROM \"HrPayrollRun\" r JOIN \"HrPayrollPeriod\" p ON p.id = r.\"periodId\""
                         + " WHERE r.\"organizationId\" = ? AND r.status::text <> 'REVERSED' AND NOT r.\"glPosted\""

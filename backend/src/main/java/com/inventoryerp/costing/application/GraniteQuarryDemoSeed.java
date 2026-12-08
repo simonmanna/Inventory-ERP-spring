@@ -636,6 +636,11 @@ public class GraniteQuarryDemoSeed implements DemoOrganization {
      * depreciation recorded as posted by the month-end depreciation journal. Register rows only: an acquisition or a
      * depreciation run would post them to the GL a second time. Live GQDEMO, seeded before this, got the same rows from
      * {@code docs/audits/2026-11-24-register-gqdemo-plant.sql}.
+     *
+     * <p>ADR-S103: the asset ledger rows too, the same ones V841 back-filled for live GQDEMO: an {@code opening} row at
+     * cost (on the books through the opening journal, no journal of its own) and the posted month. As in V841 the
+     * opening row is stamped when it is written, after the month: the month-end journal covers both machines, so it
+     * must not be reversed from one asset (the reversal refuses: the opening row is the asset's latest movement).
      */
     private void plant(Ctx c) {
         String journal = jdbc.sql("SELECT id FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"postingKey\" = ?")
@@ -652,19 +657,32 @@ public class GraniteQuarryDemoSeed implements DemoOrganization {
             jdbc.sql("INSERT INTO \"Asset\" (id, \"organizationId\", \"assetCode\", name, \"categoryId\", \"branchId\","
                     + " location, \"purchaseDate\", \"inServiceDate\", \"purchaseCost\", \"currentValue\","
                     + " \"salvageValue\", \"usefulLife\", \"usefulLifeUnit\", \"acquisitionMethod\", status, notes,"
-                    + " \"updatedAt\") VALUES (?, ?, ?, ?, ?, ?, 'Quarry', ?, ?::date, ?, ?, ?, 240, 'months', 'purchased',"
-                    + " 'active', 'Opening balance (journal gqdemo:opening)', now())")
+                    + " capitalised, \"updatedAt\") VALUES (?, ?, ?, ?, ?, ?, 'Quarry', ?, ?::date, ?, ?, ?, 240, 'months',"
+                    + " 'purchased', 'active', 'Opening balance (journal gqdemo:opening)', true, now())")
                     .params(asset, c.org, a[1], a[0], category, c.qry,
                             SqlRows.ts(c.day(1).atStartOfDay(ZoneOffset.UTC).toInstant()), c.date(1), cost,
                             cost.subtract(month), new BigDecimal(a[3]))
                     .update();
+            String depreciation = UUID.randomUUID().toString();
             jdbc.sql("INSERT INTO \"AssetDepreciation\" (id, \"organizationId\", \"assetId\", period, method,"
                     + " \"assetCost\", \"salvageValue\", \"usefulLife\", \"depreciationAmount\", \"accumulatedDepr\","
                     + " \"bookValue\", \"isPosted\", \"journalEntryId\", \"postedAt\", notes, \"updatedAt\") VALUES"
                     + " (?, ?, ?, ?, 'straight_line', ?, ?, 240, ?, ?, ?, true, ?, ?, 'Posted by the month-end"
                     + " depreciation journal (gqdemo:depreciation)', now())")
-                    .params(UUID.randomUUID().toString(), c.org, asset, period, cost, new BigDecimal(a[3]), month,
-                            month, cost.subtract(month), journal, SqlRows.ts(c.at(28, 17)))
+                    .params(depreciation, c.org, asset, period, cost, new BigDecimal(a[3]), month, month,
+                            cost.subtract(month), journal, SqlRows.ts(c.at(28, 17)))
+                    .update();
+            jdbc.sql("INSERT INTO \"AssetBookEntry\" (id, \"organizationId\", \"assetId\", kind, \"entryDate\", period,"
+                    + " depreciation, months, \"depreciationAccountId\", \"sourceType\", \"sourceId\", \"journalEntryId\","
+                    + " notes, \"createdAt\") VALUES (?, ?, ?, 'depreciation', ?::date, ?, ?, 1, ?, 'asset_depreciation',"
+                    + " ?, ?, 'Posted by the month-end depreciation journal (gqdemo:depreciation)', ?)")
+                    .params(UUID.randomUUID().toString(), c.org, asset, c.date(28), period, month,
+                            c.acc.get("accumulated"), depreciation, journal, SqlRows.ts(c.at(28, 17)))
+                    .update();
+            jdbc.sql("INSERT INTO \"AssetBookEntry\" (id, \"organizationId\", \"assetId\", kind, \"entryDate\", gross,"
+                    + " \"costAccountId\", \"sourceType\", \"sourceId\", notes) VALUES (?, ?, ?, 'opening', ?::date, ?, ?,"
+                    + " 'asset_backfill', ?, 'Opening balance (journal gqdemo:opening)')")
+                    .params(UUID.randomUUID().toString(), c.org, asset, c.date(1), cost, c.acc.get("assets"), asset)
                     .update();
         }
     }

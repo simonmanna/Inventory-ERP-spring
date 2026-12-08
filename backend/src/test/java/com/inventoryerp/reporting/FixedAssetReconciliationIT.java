@@ -23,9 +23,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
 /**
- * R15: {@code fa.reconciliation} compares the register (cost with revaluations; posted depreciation plus impairment)
- * with the accounts fixed-asset postings use, not with every non-current asset account. Construction in progress and
- * an intangible asset carry balances that must stay out of the cost side.
+ * R15 / ADR-S103: {@code fa.reconciliation} compares the register (the asset ledger: cost with revaluations;
+ * depreciation plus impairment) with the accounts the register carries them on, not with every non-current asset
+ * account. Construction in progress and an intangible asset carry balances that must stay out of the cost side.
  */
 class FixedAssetReconciliationIT extends ApiTestSupport {
 
@@ -55,6 +55,18 @@ class FixedAssetReconciliationIT extends ApiTestSupport {
             }
         }
         throw new AssertionError("no check " + code + " in " + result.get("checks"));
+    }
+
+    /** One asset ledger row (ADR-S103), dated {@code date}. */
+    private void book(String org, String asset, String kind, LocalDate date, String period, Object gross,
+            String costAccount, Object depreciation, String depreciationAccount, Object impairment,
+            String impairmentAccount, String sourceType) {
+        jdbc.sql("INSERT INTO \"AssetBookEntry\" (id, \"organizationId\", \"assetId\", kind, \"entryDate\", period,"
+                + " gross, depreciation, impairment, \"costAccountId\", \"depreciationAccountId\","
+                + " \"impairmentAccountId\", \"sourceType\", \"sourceId\") VALUES (?, ?, ?, ?, ?::date, ?, ?, ?, ?, ?, ?,"
+                + " ?, ?, ?)").params(UUID.randomUUID().toString(), org, asset, kind, date.toString(), period, gross,
+                depreciation, impairment, costAccount, depreciationAccount, impairmentAccount, sourceType, asset)
+                .update();
     }
 
     @Test
@@ -88,28 +100,23 @@ class FixedAssetReconciliationIT extends ApiTestSupport {
             return m;
         });
 
-        // Register: a purchased asset (1,000) revalued +200, depreciated 100 (posted), impaired 50; a constructed asset
-        // capitalised from CIP at 300.
+        // Register (ADR-S103: the asset ledger): a purchased asset (1,000) revalued +200, depreciated 100, impaired
+        // 50; a constructed asset capitalised from CIP at 300.
         String plant = UUID.randomUUID().toString();
         String built = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Asset\" (id, \"organizationId\", \"assetCode\", name, \"purchaseDate\","
-                + " \"purchaseCost\", \"currentValue\", \"updatedAt\") VALUES (?, ?, 'FAR-1', 'Crusher', ?, 1000, 1050,"
-                + " now())").params(plant, org, nowTs).update();
+                + " \"purchaseCost\", \"currentValue\", capitalised, \"updatedAt\") VALUES (?, ?, 'FAR-1', 'Crusher', ?,"
+                + " 1000, 1050, true, now())").params(plant, org, nowTs).update();
         jdbc.sql("INSERT INTO \"Asset\" (id, \"organizationId\", \"assetCode\", name, \"purchaseDate\","
-                + " \"purchaseCost\", \"capitalizedCost\", \"currentValue\", \"acquisitionMethod\", \"updatedAt\")"
-                + " VALUES (?, ?, 'FAR-2', 'Yard', ?, 300, 300, 300, 'constructed', now())").params(built, org, nowTs)
-                .update();
-        jdbc.sql("INSERT INTO \"AssetRevaluation\" (id, \"organizationId\", \"assetId\", \"previousValue\","
-                + " \"newValue\", \"revaluationDate\", \"updatedAt\") VALUES (?, ?, ?, 1000, 1200, ?, now())")
-                .params(UUID.randomUUID().toString(), org, plant, nowTs).update();
-        jdbc.sql("INSERT INTO \"AssetDepreciation\" (id, \"organizationId\", \"assetId\", period, \"assetCost\","
-                + " \"usefulLife\", \"depreciationAmount\", \"accumulatedDepr\", \"bookValue\", \"isPosted\","
-                + " \"updatedAt\") VALUES (?, ?, ?, ?, 1000, 60, 100, 100, 1100, true, now())")
-                .params(UUID.randomUUID().toString(), org, plant, period).update();
-        jdbc.sql("INSERT INTO \"AssetImpairment\" (id, \"organizationId\", \"assetId\", kind, \"impairmentDate\","
-                + " \"carryingBefore\", \"recoverableAmount\", amount, \"carryingAfter\", \"remainingLifeMonths\","
-                + " \"depreciationCount\") VALUES (?, ?, ?, 'impairment', ?, 1100, 1050, 50, 1050, 59, 1)")
-                .params(UUID.randomUUID().toString(), org, plant, nowTs).update();
+                + " \"purchaseCost\", \"capitalizedCost\", \"currentValue\", \"acquisitionMethod\", capitalised,"
+                + " \"updatedAt\") VALUES (?, ?, 'FAR-2', 'Yard', ?, 300, 300, 300, 'constructed', true, now())")
+                .params(built, org, nowTs).update();
+        book(org, plant, "capitalisation", today, null, 1000, acc.get("fa"), 0, null, 0, null, "asset_acquisition");
+        book(org, plant, "revaluation", today, null, 200, acc.get("fa"), 0, null, 0, null, "asset_revaluation");
+        book(org, plant, "depreciation", today, period, 0, null, 100, acc.get("accDep"), 0, null, "asset_depreciation");
+        book(org, plant, "impairment", today, null, 0, null, 0, null, 50, acc.get("accImp"), "asset_impairment");
+        book(org, built, "capitalisation", today, null, 300, acc.get("fa"), 0, null, 0, null,
+                "project_capitalisation");
 
         TenantContext.run(TenantContext.TenantStore.organization(org), () -> {
             Object[][] entries = {
@@ -174,8 +181,11 @@ class FixedAssetReconciliationIT extends ApiTestSupport {
                 .params(project, org).update();
         jdbc.sql("INSERT INTO \"Asset\" (id, \"organizationId\", \"assetCode\", name, \"purchaseDate\","
                 + " \"inServiceDate\", \"purchaseCost\", \"capitalizedCost\", \"currentValue\", \"acquisitionMethod\","
-                + " \"updatedAt\") VALUES (?, ?, 'FAC-1', 'Depot', ?, ?::date, 800, 800, 800, 'constructed', now())")
-                .params(depot, org, Timestamp.valueOf(inService.atStartOfDay()), inService.toString()).update();
+                + " capitalised, \"updatedAt\") VALUES (?, ?, 'FAC-1', 'Depot', ?, ?::date, 800, 800, 800, 'constructed',"
+                + " true, now())").params(depot, org, Timestamp.valueOf(inService.atStartOfDay()), inService.toString())
+                .update();
+        // ADR-S103: the ledger records the capitalisation on its date, before the in-service date
+        book(org, depot, "capitalisation", today, null, 800, acc.get("fa"), 0, null, 0, null, "project_capitalisation");
         jdbc.sql("INSERT INTO \"ProjectCapitalisation\" (id, \"organizationId\", \"projectId\", number,"
                 + " \"capitalisationDate\", amount, status) VALUES (?, ?, ?, 'CAP/00001', ?::date, 800, 'posted')")
                 .params(capitalisation, org, project, today.toString()).update();

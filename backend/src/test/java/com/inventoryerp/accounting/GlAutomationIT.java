@@ -516,32 +516,38 @@ class GlAutomationIT extends AccountingFixtures {
     @Test
     @DisplayName("[ADR-S073] impairment, re-based depreciation, capped reversal, disposal clears accumulated impairment")
     void impairmentLifecycle() {
+        // ADR-S103: in service six months ago (month m0); each step is dated in its month, so depreciation is up to
+        // date at the impairment, the reversal and the disposal.
+        java.time.YearMonth m0 = java.time.YearMonth.now(java.time.ZoneId.of("Africa/Kampala")).minusMonths(6);
         String cat = ok(201, "POST", "/asset-categories", Map.of("name", "IMP " + UUID.randomUUID().toString()
                 .substring(0, 6), "depreciationMethod", "straight_line")).get("id").asString();
         String id = ok(201, "POST", "/fixed-assets", Map.of("name", "Impaired crusher " + UUID.randomUUID().toString()
                 .substring(0, 6), "purchaseCost", 1200, "salvageValue", 0, "usefulLife", 12, "categoryId", cat,
-                "purchaseDate", LocalDate.now().toString())).get("id").asString();
-        ok(201, "POST", "/fixed-assets/" + id + "/acquisition", Map.of("vendor", "IMP vendor"));
-        for (String period : List.of("2026-01", "2026-02")) {
-            ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", period, "assetId", id,
-                    "postEntries", true));
+                "purchaseDate", m0.atDay(10).toString())).get("id").asString();
+        ok(201, "POST", "/fixed-assets/" + id + "/acquisition", Map.of("vendor", "IMP vendor", "acquisitionDate",
+                m0.atDay(10).toString()));
+        for (java.time.YearMonth period : List.of(m0, m0.plusMonths(1))) {
+            ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", period.toString(), "assetId",
+                    id, "postEntries", true));
         }
-        Res notBelow = as("POST", "/fixed-assets/" + id + "/impairments", Map.of("recoverableAmount", 1000));
+        String afterTwo = m0.plusMonths(1).atEndOfMonth().toString();
+        Res notBelow = as("POST", "/fixed-assets/" + id + "/impairments", Map.of("recoverableAmount", 1000, "date",
+                afterTwo));
         assertThat(notBelow.status()).isEqualTo(400);
         JsonNode imp = ok(200, "POST", "/fixed-assets/" + id + "/impairments", Map.of("recoverableAmount", 600,
-                "reason", "Market drop"));
+                "reason", "Market drop", "date", afterTwo));
         assertThat(imp.get("amount").asString()).isEqualTo("400");
         assertThat(imp.get("remainingLifeMonths").asInt()).isEqualTo(10);
         assertThat(net(demoOrg, mapped(demoOrg, "asset_impairment_loss"), "asset_impairment").signum()).isPositive();
 
-        ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", "2026-03", "assetId", id,
-                "postEntries", true));
-        BigDecimal march = jdbc.sql("SELECT \"depreciationAmount\" FROM \"AssetDepreciation\" WHERE \"assetId\" = ? AND"
-                + " period = '2026-03'").param(id).query(BigDecimal.class).single();
-        assertThat(march).as("600 over the remaining 10 months").isEqualByComparingTo("60");
+        ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", m0.plusMonths(2).toString(),
+                "assetId", id, "postEntries", true));
+        BigDecimal third = jdbc.sql("SELECT \"depreciationAmount\" FROM \"AssetDepreciation\" WHERE \"assetId\" = ? AND"
+                + " period = ?").params(id, m0.plusMonths(2).toString()).query(BigDecimal.class).single();
+        assertThat(third).as("600 over the remaining 10 months").isEqualByComparingTo("60");
 
         JsonNode rev = ok(200, "POST", "/fixed-assets/" + id + "/impairments/reversal", Map.of("recoverableAmount",
-                1000));
+                1000, "date", m0.plusMonths(2).atEndOfMonth().toString()));
         // Without impairment the carrying amount would be 1200 − 3 × 100 = 900; carrying 540 → reversal capped at 360.
         assertThat(rev.get("amount").asString()).isEqualTo("360");
         assertThat(rev.get("carryingAfter").asString()).isEqualTo("900");
@@ -549,7 +555,9 @@ class GlAutomationIT extends AccountingFixtures {
         assertThat(summary.get("accumulatedImpairment").asString()).isEqualTo("40");
         assertThat(summary.get("impairments")).hasSize(2);
 
-        ok(201, "POST", "/fixed-assets/" + id + "/disposal", Map.of("disposalMethod", "sold", "disposalValue", 950));
+        // Disposed in the next month: D2 does not charge the disposal month, so no depreciation is caught up.
+        ok(201, "POST", "/fixed-assets/" + id + "/disposal", Map.of("disposalMethod", "sold", "disposalValue", 950,
+                "disposalDate", m0.plusMonths(3).atDay(5).toString()));
         List<String> entries = jdbc.sql("SELECT id FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND (\"sourceId\" ="
                 + " ? OR \"sourceId\" IN (SELECT id FROM \"AssetDepreciation\" WHERE \"assetId\" = ?))")
                 .params(demoOrg, id, id).query(String.class).list();

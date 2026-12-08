@@ -709,7 +709,7 @@ export function SalesOrderPage() {
           ))}
         </div>
 
-        {o && o.status !== 'cancelled' && <div className="px-5 pb-4" data-tour="sales.order.progress"><OrderProgressStrip order={o} /></div>}
+        {o && o.status !== 'cancelled' && o.status !== 'draft' && <div className="px-5 pb-4" data-tour="sales.order.progress"><OrderProgressStrip order={o} /></div>}
 
         <Tabs value={tabs.some(([v]) => v === tab) ? tab : 'lines'} onValueChange={setTab}>
           <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b bg-transparent p-0 px-5 pt-1.5">

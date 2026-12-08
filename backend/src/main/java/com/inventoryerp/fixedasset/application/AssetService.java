@@ -64,15 +64,20 @@ public class AssetService {
     private final SequenceService sequence;
     private final ApprovalsService approvals;
     private final TransactionTemplate newTx;
+    private final AssetBookService book;
+    private final org.springframework.beans.factory.ObjectProvider<AssetDepreciationService> depreciation;
 
     public AssetService(EntityManager em, EventBus events, SequenceService sequence, ApprovalsService approvals,
-            PlatformTransactionManager txm) {
+            PlatformTransactionManager txm, AssetBookService book,
+            org.springframework.beans.factory.ObjectProvider<AssetDepreciationService> depreciation) {
         this.em = em;
         this.events = events;
         this.sequence = sequence;
         this.approvals = approvals;
         this.newTx = new TransactionTemplate(txm);
         this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.book = book;
+        this.depreciation = depreciation;
     }
 
     // ------------------------------------------------------------------ shared helpers
@@ -91,6 +96,16 @@ public class AssetService {
 
     static Object num(BigDecimal v) {
         return v == null ? null : JsNumbers.js(v);
+    }
+
+    private static String asString(Object v) {
+        return v == null ? null : v instanceof com.inventoryerp.shared.persistence.DbEnum e ? e.value() : v.toString();
+    }
+
+    private static boolean sameAmount(Object a, Object b) {
+        BigDecimal x = a == null ? null : new BigDecimal(a.toString());
+        BigDecimal y = b == null ? null : new BigDecimal(b.toString());
+        return x == null ? y == null : y != null && x.compareTo(y) == 0;
     }
 
     /** {@code findFirst({where: {id}})} on the asset (tenant + soft-delete filtered), or null. */
@@ -220,6 +235,10 @@ public class AssetService {
         m.put("revaluations", children(AssetRevaluation.class, id, "revaluationDate", 5));
         m.put("checkInOuts", children(AssetCheckInOut.class, id, "checkoutDate", 5));
         m.put("documents", children(AssetDocument.class, id, "uploadedAt", 10));
+        // ADR-S103: the asset ledger (balances, where depreciation stands) and its movements.
+        Map<String, Object> ledger = depreciation.getObject().state(a);
+        ledger.put("entries", book.entries(id));
+        m.put("book", ledger);
         return m;
     }
 
@@ -258,10 +277,17 @@ public class AssetService {
 
     // ------------------------------------------------------------------ writes
 
-    /** Create (code from the {@code asset} sequence when absent); {@code currentValue} defaults to the cost. */
+    /**
+     * Create (code from the {@code asset} sequence when absent); {@code currentValue} defaults to the cost; useful life
+     * and residual value default to the category's (ADR-S103). A new asset is register-only until its acquisition (or
+     * a capital project, or the go-live import) capitalises it, and it cannot start out disposed.
+     */
     @Transactional
     public Map<String, Object> create(Record dto) {
         Map<String, Object> data = EntityPatch.data(dto);
+        if ("disposed".equals(data.get("status"))) {
+            throw ApiException.badRequest("An asset cannot be created as disposed; record its disposal instead");
+        }
         String assetCode = data.get("assetCode") != null ? (String) data.get("assetCode")
                 : sequence.next("asset", "AST-", null);
         Map<String, Object> gate = gate("asset_acquisition", "new-" + assetCode, Obj.of(
@@ -280,6 +306,15 @@ public class AssetService {
         if (data.get("purchaseCost") != null && data.get("currentValue") == null) {
             a.setCurrentValue((BigDecimal) data.get("purchaseCost"));
         }
+        AssetCategory category = a.getCategoryId() == null ? null : em.find(AssetCategory.class, a.getCategoryId());
+        if (category != null && a.getUsefulLife() == null && category.getDefaultUsefulLife() != null) {
+            a.setUsefulLife(category.getDefaultUsefulLife());
+            a.setUsefulLifeUnit("months");
+        }
+        if (category != null && a.getSalvageValue() == null && category.getDefaultResidualValue() != null) {
+            a.setSalvageValue(category.getDefaultResidualValue());
+        }
+        a.setCapitalised(false);
         em.persist(a);
         em.flush();
         em.refresh(a);
@@ -287,9 +322,57 @@ public class AssetService {
         return withCategory(a);
     }
 
+    /**
+     * Update. ADR-S103: a disposed asset's status changes only through the disposal and its reversal (no route sets
+     * or clears {@code disposed}); once capitalised, its cost and carrying amount move only through the ledger (the
+     * acquisition, a revaluation, an impairment), it cannot move to a category with other GL accounts, and its
+     * in-service date is fixed once depreciation is posted. Useful life, residual value and units are changes of
+     * estimate: depreciation applies them prospectively.
+     */
     @Transactional
     public Map<String, Object> update(String id, Record dto) {
-        Asset a = require(id);
+        require(id);
+        Asset a = book.lock(id);
+        Map<String, Object> data = EntityPatch.data(dto);
+        if (data.containsKey("status")) {
+            boolean toDisposed = "disposed".equals(data.get("status"));
+            if (toDisposed != (a.getStatus() == com.inventoryerp.fixedasset.domain.AssetStatus.DISPOSED)) {
+                throw ApiException.badRequest(toDisposed
+                        ? "Record a disposal to dispose of an asset; its status cannot be set to disposed"
+                        : "Asset " + a.getAssetCode() + " is disposed: reverse its disposal to bring it back");
+            }
+        }
+        if (a.getStatus() == com.inventoryerp.fixedasset.domain.AssetStatus.DISPOSED) {
+            for (String k : List.of("purchaseCost", "currentValue", "capitalizedCost", "salvageValue", "usefulLife",
+                    "usefulLifeUnit", "categoryId", "totalUnits", "inServiceDate")) {
+                if (data.containsKey(k) && !java.util.Objects.equals(asString(data.get(k)),
+                        asString(EntityPatch.get(a, k)))) {
+                    throw ApiException.badRequest("Asset " + a.getAssetCode() + " is disposed: " + k
+                            + " can no longer change");
+                }
+            }
+        }
+        if (Boolean.TRUE.equals(a.getCapitalised())) {
+            for (String k : List.of("purchaseCost", "currentValue", "capitalizedCost")) {
+                if (data.containsKey(k) && !sameAmount(data.get(k), EntityPatch.get(a, k))) {
+                    throw ApiException.badRequest(k + " cannot change once the asset is capitalised: edit its"
+                            + " acquisition (a cost adjustment), revalue or impair it instead");
+                }
+            }
+            if (data.containsKey("categoryId") && !java.util.Objects.equals(data.get("categoryId"), a.getCategoryId())) {
+                AssetCategory to = data.get("categoryId") == null ? null
+                        : em.find(AssetCategory.class, (String) data.get("categoryId"));
+                AssetCategory from = a.getCategoryId() == null ? null : em.find(AssetCategory.class, a.getCategoryId());
+                if (!book.accountsForComparison(to).equals(book.accountsForComparison(from))) {
+                    throw ApiException.badRequest("Asset " + a.getAssetCode() + " is on the books: it cannot move to a"
+                            + " category with other GL accounts");
+                }
+            }
+            if (data.containsKey("inServiceDate") && !java.util.Objects.equals(asString(data.get("inServiceDate")),
+                    asString(a.getInServiceDate())) && book.has(id, "depreciation")) {
+                throw ApiException.badRequest("inServiceDate cannot change once depreciation is posted");
+            }
+        }
         EntityPatch.apply(a, dto);
         em.flush();
         em.refresh(a);
@@ -297,9 +380,18 @@ public class AssetService {
         return withCategory(a);
     }
 
-    /** Soft delete ({@code updateMany} under the tenant + live-row filter). */
+    /**
+     * Soft delete ({@code updateMany} under the tenant + live-row filter). ADR-S103: refused while the asset is on the
+     * books (capitalised and not disposed): dispose of it, so its cost leaves the GL with it.
+     */
     @Transactional
     public void remove(String id) {
+        Asset existing = find(id);
+        if (existing != null && Boolean.TRUE.equals(existing.getCapitalised())
+                && existing.getStatus() != com.inventoryerp.fixedasset.domain.AssetStatus.DISPOSED) {
+            throw ApiException.badRequest("Asset " + existing.getAssetCode() + " is on the books; dispose of it"
+                    + " instead of deleting it");
+        }
         int res = em.createNativeQuery("UPDATE \"Asset\" SET \"deletedAt\" = " + NOW + ", \"updatedAt\" = " + NOW
                         + " WHERE id = ?1 AND \"organizationId\" = ?2 AND \"deletedAt\" IS NULL")
                 .setParameter(1, id).setParameter(2, TenantContext.organizationId()).executeUpdate();
@@ -310,13 +402,13 @@ public class AssetService {
     }
 
     /**
-     * Nest's restore: {@code updateMany({where: {id}, data: {deletedAt: null}})} — the tenancy extension adds
-     * {@code deletedAt: null} to the where, so only a live asset matches (a deleted one answers 404).
+     * Restore a deleted asset (ADR-S103: Nest's {@code updateMany} matched live rows only, so a deleted asset answered
+     * 404 and could never come back). 404 when no deleted asset has the id.
      */
     @Transactional
     public Map<String, Object> restore(String id) {
         int res = em.createNativeQuery("UPDATE \"Asset\" SET \"deletedAt\" = NULL, \"updatedAt\" = " + NOW
-                        + " WHERE id = ?1 AND \"organizationId\" = ?2 AND \"deletedAt\" IS NULL")
+                        + " WHERE id = ?1 AND \"organizationId\" = ?2 AND \"deletedAt\" IS NOT NULL")
                 .setParameter(1, id).setParameter(2, TenantContext.organizationId()).executeUpdate();
         if (res == 0) {
             throw ApiException.notFound("Asset " + id + " not found");
@@ -365,7 +457,9 @@ public class AssetService {
         return sum == null ? (Object) 0 : sum;
     }
 
+    /** Purchase cost of the assets still held (ADR-S103: a disposed asset's cost no longer counts). */
     BigDecimal sumPurchaseCost() {
-        return em.createQuery("select sum(a.purchaseCost) from Asset a", BigDecimal.class).getSingleResult();
+        return em.createQuery("select sum(a.purchaseCost) from Asset a where a.status <> :disposed", BigDecimal.class)
+                .setParameter("disposed", com.inventoryerp.fixedasset.domain.AssetStatus.DISPOSED).getSingleResult();
     }
 }

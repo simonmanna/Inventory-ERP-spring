@@ -1,7 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PaginatedResult } from '@erp/shared';
 import { api } from '@/lib/api';
-import type { Asset, AssetCategory, AssetAcquisition, AssetAssignment, AssetTransfer, AssetDepreciation, AssetUsage, AssetMaintenance, AssetWarranty, AssetDisposal } from './types';
+import { idempotentPost } from '@/lib/idempotent-request';
+import type {
+  Asset, AssetCategory, AssetAcquisition, AssetAssignment, AssetTransfer, AssetDepreciation, AssetUsage, AssetMaintenance, AssetWarranty,
+  AssetDisposal, AssetBook, AssetRevaluation, AssetRepair, AssetInspection, AssetInsurance, AssetCheckInOut, DepreciationPreview,
+  DepreciationRunResult, AssetImportRow, AssetImportPreview, AssetImportBatch,
+} from './types';
+
+/** Everything cached about assets: one asset's tabs, the register, the dashboard. */
+function invalidateAssets(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ['fixed-asset'] });
+  qc.invalidateQueries({ queryKey: ['fixed-assets'] });
+  qc.invalidateQueries({ queryKey: ['fixed-assets-dashboard'] });
+}
 
 // ---- Categories ----
 export function useAssetCategories(params?: { page?: number; pageSize?: number }) {
@@ -54,7 +66,7 @@ export function useAssets(params: Record<string, any>) {
 export function useAsset(id: string) {
   return useQuery({
     queryKey: ['fixed-asset', id],
-    queryFn: async () => (await api.get<Asset & { category: AssetCategory | null; acquisition: AssetAcquisition | null; assignments: AssetAssignment[]; transfers: AssetTransfer[]; depreciations: AssetDepreciation[]; maintenanceLogs: AssetMaintenance[]; warranties: AssetWarranty[]; disposals: AssetDisposal[] }>(`/fixed-assets/${id}`)).data,
+    queryFn: async () => (await api.get<Asset & { category: AssetCategory | null; acquisition: AssetAcquisition | null; assignments: AssetAssignment[]; transfers: AssetTransfer[]; depreciations: AssetDepreciation[]; maintenanceLogs: AssetMaintenance[]; warranties: AssetWarranty[]; disposals: AssetDisposal[]; book: AssetBook }>(`/fixed-assets/${id}`)).data,
     enabled: !!id,
   });
 }
@@ -130,12 +142,13 @@ export function useAssetAcquisition(assetId: string) {
   });
 }
 
+/** Capitalises the asset (Dr cost / Cr clearing) unless `costAlreadyPosted`: a money route, one key per attempt. */
 export function useUpsertAcquisition() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ assetId, data }: { assetId: string; data: Record<string, any> }) =>
-      (await api.post(`/fixed-assets/${assetId}/acquisition`, data)).data,
-    onSuccess: (_, { assetId }) => qc.invalidateQueries({ queryKey: ['fixed-asset', assetId] }),
+      idempotentPost(`/fixed-assets/${assetId}/acquisition`, data),
+    onSuccess: () => invalidateAssets(qc),
   });
 }
 
@@ -202,12 +215,41 @@ export function useRecordAssetUsage() {
   });
 }
 
+/** ADR-S103: what a run through `period` (YYYY-MM) would charge, month by month; writes nothing. */
+export function usePreviewDepreciation() {
+  return useMutation({
+    mutationFn: async (data: { period: string; assetId?: string }) =>
+      (await api.post<DepreciationPreview>('/fixed-assets/depreciation/preview', data)).data,
+  });
+}
+
+/** ADR-S103: depreciates every capitalised asset (or one) through `period`; `postEntries` posts the ended months. */
 export function useRunDepreciation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (data: { period: string; postEntries?: boolean; assetId?: string }) =>
-      (await api.post('/fixed-assets/depreciation/run', data)).data,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['fixed-asset'] }),
+      idempotentPost<DepreciationRunResult>('/fixed-assets/depreciation/run', data),
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+/** Posts one draft month to the GL (months are posted in order). */
+export function usePostDepreciation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId, id }: { assetId: string; id: string }) =>
+      idempotentPost<AssetDepreciation>(`/fixed-assets/${assetId}/depreciation/${id}/post`),
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+/** Reverses the latest posted month (its journal entry and ledger row); later drafts are dropped. */
+export function useReverseDepreciation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId, id }: { assetId: string; id: string }) =>
+      idempotentPost(`/fixed-assets/${assetId}/depreciation/${id}/reverse`),
+    onSuccess: () => invalidateAssets(qc),
   });
 }
 
@@ -225,7 +267,17 @@ export function useCreateMaintenance() {
   return useMutation({
     mutationFn: async ({ assetId, data }: { assetId: string; data: Record<string, any> }) =>
       (await api.post(`/fixed-assets/${assetId}/maintenance`, data)).data,
-    onSuccess: (_, { assetId }) => qc.invalidateQueries({ queryKey: ['fixed-asset', assetId] }),
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+/** Start, complete or cancel a maintenance job (the asset's status follows). */
+export function useUpdateMaintenance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId, id, data }: { assetId: string; id: string; data: Record<string, any> }) =>
+      (await api.patch(`/fixed-assets/${assetId}/maintenance/${id}`, data)).data,
+    onSuccess: () => invalidateAssets(qc),
   });
 }
 
@@ -256,12 +308,114 @@ export function useAssetDisposal(assetId: string) {
   });
 }
 
+/** Derecognises the asset (D3: proceeds to a bank / cash account, or a draft invoice to the buyer). */
 export function useCreateDisposal() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ assetId, data }: { assetId: string; data: Record<string, any> }) =>
-      (await api.post(`/fixed-assets/${assetId}/disposal`, data)).data,
-    onSuccess: (_, { assetId }) => qc.invalidateQueries({ queryKey: ['fixed-asset', assetId] }),
+      idempotentPost<AssetDisposal>(`/fixed-assets/${assetId}/disposal`, data),
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+/** Undoes the disposal: reverses its journal entry, cancels its draft invoice and puts the asset back. */
+export function useReverseDisposal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId }: { assetId: string }) => idempotentPost(`/fixed-assets/${assetId}/disposal/reverse`),
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+// ---- Revaluation (D4: elimination method) ----
+export function useAssetRevaluations(assetId: string) {
+  return useQuery({
+    queryKey: ['fixed-asset', assetId, 'revaluations'],
+    queryFn: async () => (await api.get<AssetRevaluation[]>(`/fixed-assets/${assetId}/revaluations`)).data,
+    enabled: !!assetId,
+  });
+}
+
+export function useCreateRevaluation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId, data }: { assetId: string; data: { newValue: number; revaluationDate?: string; reason?: string; notes?: string } }) =>
+      idempotentPost<AssetRevaluation>(`/fixed-assets/${assetId}/revaluations`, data),
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+export function useReverseRevaluation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId, id }: { assetId: string; id: string }) =>
+      idempotentPost(`/fixed-assets/${assetId}/revaluations/${id}/reverse`),
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+// ---- Operational records: repairs, inspections, insurance, check-out ----
+function useRecords<T>(assetId: string, path: string) {
+  return useQuery({
+    queryKey: ['fixed-asset', assetId, path],
+    queryFn: async () => (await api.get<T[]>(`/fixed-assets/${assetId}/${path}`)).data,
+    enabled: !!assetId,
+  });
+}
+
+function useRecordWrite(method: 'post' | 'patch') {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId, path, data }: { assetId: string; path: string; data?: Record<string, any> }) =>
+      (await api.request({ method, url: `/fixed-assets/${assetId}/${path}`, data: data ?? {} })).data,
+    onSuccess: () => invalidateAssets(qc),
+  });
+}
+
+export const useAssetRepairs = (assetId: string) => useRecords<AssetRepair>(assetId, 'repairs');
+export const useAssetInspections = (assetId: string) => useRecords<AssetInspection>(assetId, 'inspections');
+export const useAssetInsurance = (assetId: string) => useRecords<AssetInsurance>(assetId, 'insurance');
+export const useAssetCheckInOuts = (assetId: string) => useRecords<AssetCheckInOut>(assetId, 'checkinout');
+/** `POST /fixed-assets/:assetId/<path>` (repairs, inspections, insurance, checkinout). */
+export const useCreateAssetRecord = () => useRecordWrite('post');
+/** `PATCH /fixed-assets/:assetId/<path>` (repairs/:id, insurance/:id, checkinout/:id/checkin, assignments/:id/return). */
+export const useUpdateAssetRecord = () => useRecordWrite('patch');
+
+// ---- Go-live import (opening balances) ----
+export interface AssetImportInput {
+  openingDate: string;
+  depreciatedThrough?: string;
+  costAlreadyPosted?: boolean;
+  rows: AssetImportRow[];
+}
+
+export function usePreviewAssetImport() {
+  return useMutation({
+    mutationFn: async (data: AssetImportInput) => (await api.post<AssetImportPreview>('/fixed-assets/import/preview', data)).data,
+  });
+}
+
+export function useImportAssets() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (data: AssetImportInput & { previewToken: string; approve: boolean }) =>
+      idempotentPost('/fixed-assets/import', data),
+    onSuccess: () => { invalidateAssets(qc); qc.invalidateQueries({ queryKey: ['fixed-assets-import'] }); },
+  });
+}
+
+export function useAssetImports() {
+  return useQuery({
+    queryKey: ['fixed-assets-import', 'batches'],
+    queryFn: async () => (await api.get<AssetImportBatch[]>('/fixed-assets/import/batches')).data,
+  });
+}
+
+export function useReverseAssetImport() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => idempotentPost(`/fixed-assets/import/batches/${encodeURIComponent(id)}/reverse`),
+    onSuccess: () => { invalidateAssets(qc); qc.invalidateQueries({ queryKey: ['fixed-assets-import'] }); },
   });
 }
 

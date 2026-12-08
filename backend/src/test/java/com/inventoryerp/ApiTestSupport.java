@@ -168,11 +168,19 @@ public abstract class ApiTestSupport {
                     + "|milestones/[^/]+/invoice)|change-requests/[^/]+/approve|invoices/(batch|[^/]+/write-off)"
                     + "|credit-notes(/[^/]+/(allocate|refund))?"
                     + "|deliveries/[^/]+/(fail|return|approve|issue|pod-correction|confirm|customer-weight|cancel)"
-                    + "|returns/[^/]+/(receive|inspect|close)|rebates/accruals/[^/]+/settle))(\\?.*)?$");
+                    + "|returns/[^/]+/(receive|inspect|close)|rebates/accruals/[^/]+/settle)"
+                    // ADR-S103: fixed-asset routes that post to the general ledger
+                    + "|fixed-assets/(depreciation/run|import(/batches/[^/]+/reverse)?|[^/]+/(acquisition"
+                    + "|revaluations(/[^/]+/reverse)?|disposal(/reverse)?|impairments(/reversal)?"
+                    + "|depreciation/(run|[^/]+/(post|reverse)))))(\\?.*)?$");
 
     /** PATCH routes that refuse a request without an Idempotency-Key (purchase readiness: debit-note post / reverse). */
     private static final java.util.regex.Pattern PATCH_KEY_REQUIRED = java.util.regex.Pattern.compile(
             "^/procurement/debit-notes/[^/]+/(post|reverse)(\\?.*)?$");
+
+    /** DELETE routes that refuse a request without an Idempotency-Key (ADR-S103: removing an asset's acquisition). */
+    private static final java.util.regex.Pattern DELETE_KEY_REQUIRED = java.util.regex.Pattern.compile(
+            "^/fixed-assets/[^/]+/acquisition(\\?.*)?$");
 
     /** Header name (never sent) that suppresses the automatic Idempotency-Key. */
     protected static final String NO_IDEMPOTENCY_KEY = "X-Test-No-Idempotency-Key";
@@ -187,7 +195,8 @@ public abstract class ApiTestSupport {
                 }
             });
             if (!suppress && ("POST".equals(method) && KEY_REQUIRED.matcher(path).matches()
-                    || "PATCH".equals(method) && PATCH_KEY_REQUIRED.matcher(path).matches())
+                    || "PATCH".equals(method) && PATCH_KEY_REQUIRED.matcher(path).matches()
+                    || "DELETE".equals(method) && DELETE_KEY_REQUIRED.matcher(path).matches())
                     && headers.keySet().stream().noneMatch("Idempotency-Key"::equalsIgnoreCase)) {
                 b.header("Idempotency-Key", UUID.randomUUID().toString());
             }

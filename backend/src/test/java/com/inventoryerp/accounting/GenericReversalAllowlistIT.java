@@ -150,6 +150,16 @@ class GenericReversalAllowlistIT extends AccountingFixtures {
         String asset = UUID.randomUUID().toString();
         refused(b, systemEntry(b, "asset_acquisition", asset), "asset capitalisation",
                 "(DELETE /fixed-assets/" + asset + "/acquisition)");
+        // ADR-S103: the asset ledger's movements name their own reversals
+        refused(b, systemEntry(b, "asset_disposal", asset), "reverse the disposal",
+                "(POST /fixed-assets/" + asset + "/disposal/reverse)");
+        refused(b, systemEntry(b, "asset_revaluation", asset), "reverse the revaluation",
+                "(POST /fixed-assets/" + asset + "/revaluations/{revaluationId}/reverse)");
+        String month = UUID.randomUUID().toString();
+        refused(b, systemEntry(b, "asset_depreciation", month), "reverse the month",
+                "(POST /fixed-assets/{assetId}/depreciation/" + month + "/reverse)");
+        refused(b, systemEntry(b, "asset_import", "fa-" + month), "reverse the import",
+                "(POST /fixed-assets/import/batches/fa-" + month + "/reverse)");
         String line = UUID.randomUUID().toString();
         refused(b, systemEntry(b, "bank_statement_line", line), "undo the bank match",
                 "(POST /bank-reconciliation/unmatch/" + line + ")");
@@ -180,7 +190,7 @@ class GenericReversalAllowlistIT extends AccountingFixtures {
     void noRouteSourcesNeedAnAdjustingJournal() {
         Books b = freshBooks();
         for (String type : List.of("treasury_transfer", "cash_flow_deposit", "cash_session_variance", "tender_settlement",
-                "asset_depreciation", "deferral_release", "payroll_remittance", "hr_gratuity", "store_credit_issue",
+                "cash_movement", "deferral_release", "payroll_remittance", "hr_gratuity", "store_credit_issue",
                 "rebate_accrual", "fx_designation", "intercompany_journal")) {
             refused(b, systemEntry(b, type, UUID.randomUUID().toString()),
                     "correct it with an adjusting manual journal entry", "has no reversal of its own");

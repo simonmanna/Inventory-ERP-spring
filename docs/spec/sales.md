@@ -1324,6 +1324,12 @@ delivery-summary route itself is unchanged.
 
 **Tests:** `SalesOrderSettingsIT`, `SalesDeliveryProgressTest`.
 
+**Demo seed (2026-12-08, owner request):** `SalesDemoSeedContributor` (order 500) gives DEMO's Administrator role a
+5 % and Manager a 25 % limit; other roles keep the company-wide 10 %. On by default with the `seed` profile;
+`SEED_SALES_DISCOUNT_LIMITS=false` leaves them out. A missing role is skipped and an existing limit is kept. The
+integration suite sets the flag to false (it was written against the 10 % company limit); `SalesDemoSeedIT` runs the
+seed step itself.
+
 ## Sales Order New and Detail screens (2026-12-05, owner request, no migration)
 
 Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).
@@ -1339,6 +1345,8 @@ Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).
   - Unsaved-changes guard for in-app links and Back / Forward.
 - **Detail screen:**
   - Progress for approval, delivery, invoicing and collection (formulas in the flow doc); the ribbon is removed.
+    *2026-12-08, owner request:* the four progress cards were removed from the order page; the outstanding /
+    deposits / settlement line stays (confirmed orders only). The formulas still drive the financial summary.
   - Overview, Invoices (paid and balance per document), Payments, Approvals and Activity tabs.
   - One primary action per state.
   - One entry point each for creating a delivery and an invoice (the menu's "Create invoice" and the fulfilment panel's fleet "Create delivery order" are removed from this page; fleet still creates delivery orders from a sales order on its own screens).

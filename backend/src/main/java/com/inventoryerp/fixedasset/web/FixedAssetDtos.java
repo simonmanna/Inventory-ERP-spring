@@ -19,6 +19,10 @@ final class FixedAssetDtos {
             "^\\d{4}-\\d{2}-\\d{2}([Tt ]\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?([Zz]|[+-]\\d{2}(:?\\d{2})?)?)?$";
     static final String DATE_MSG = "must be a valid ISO 8601 date string";
     static final String POSITIVE = "must be a positive number";
+    public static final String DATE_ONLY = "^\\d{4}-\\d{2}-\\d{2}$";
+    public static final String DATE_ONLY_MSG = "must be a date (YYYY-MM-DD)";
+    public static final String MONTH = "^\\d{4}-(0[1-9]|1[0-2])$";
+    public static final String MONTH_MSG = "must be a YYYY-MM month";
 
     static final String[] ASSET_STATUSES = {"active", "under_maintenance", "disposed", "lost_stolen", "in_repair",
         "reserved"};
@@ -32,7 +36,10 @@ final class FixedAssetDtos {
             BigDecimal defaultUsefulLife,
             BigDecimal defaultResidualValue,
             Boolean isActive,
-            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal decliningFactor) {}
+            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal decliningFactor,
+            String assetAccountId,
+            String accumulatedDepreciationAccountId,
+            String depreciationExpenseAccountId) {}
 
     /** {@code UpdateAssetCategoryDto}. */
     public record UpdateCategoryRequest(
@@ -44,7 +51,10 @@ final class FixedAssetDtos {
             BigDecimal defaultUsefulLife,
             BigDecimal defaultResidualValue,
             Boolean isActive,
-            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal decliningFactor) {}
+            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal decliningFactor,
+            String assetAccountId,
+            String accumulatedDepreciationAccountId,
+            String depreciationExpenseAccountId) {}
 
     /** {@code CreateAssetDto}. */
     public record CreateAssetRequest(
@@ -78,7 +88,8 @@ final class FixedAssetDtos {
             String notes,
             @OneOf({"active", "under_maintenance", "disposed", "lost_stolen", "in_repair", "reserved"})
             String status,
-            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal totalUnits) {}
+            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal totalUnits,
+            @Pattern(regexp = DATE_ONLY, message = DATE_ONLY_MSG) String inServiceDate) {}
 
     /** {@code UpdateAssetDto}. */
     public record UpdateAssetRequest(
@@ -112,7 +123,8 @@ final class FixedAssetDtos {
             String notes,
             @OneOf({"active", "under_maintenance", "disposed", "lost_stolen", "in_repair", "reserved"})
             String status,
-            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal totalUnits) {}
+            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal totalUnits,
+            @Pattern(regexp = DATE_ONLY, message = DATE_ONLY_MSG) String inServiceDate) {}
 
     /** {@code CreateAcquisitionDto}. */
     public record AcquisitionRequest(
@@ -126,7 +138,10 @@ final class FixedAssetDtos {
             BigDecimal otherCosts,
             BigDecimal capitalizedCost,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String acquisitionDate,
-            String notes) {}
+            String notes,
+            String currencyId,
+            @DecimalMin(value = "0", inclusive = false, message = POSITIVE) BigDecimal exchangeRate,
+            Boolean costAlreadyPosted) {}
 
     /** {@code CreateAssignmentDto}. */
     public record AssignmentRequest(
@@ -157,10 +172,14 @@ final class FixedAssetDtos {
             @NotNull(message = "must be one of the following values: sold, scrapped, donated, lost, stolen, destroyed")
             @OneOf({"sold", "scrapped", "donated", "lost", "stolen", "destroyed"}) String disposalMethod,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String disposalDate,
-            BigDecimal disposalValue,
+            @DecimalMin(value = "0", message = "must not be less than 0") BigDecimal disposalValue,
             String approvedBy,
             String reason,
-            String notes) {}
+            String notes,
+            @OneOf({"cash", "invoice"}) String proceedsMode,
+            String proceedsAccountId,
+            String buyerId,
+            String taxId) {}
 
     /** {@code CreateInspectionDto}. */
     public record InspectionRequest(
@@ -215,8 +234,8 @@ final class FixedAssetDtos {
 
     /** {@code CreateRevaluationDto}. */
     public record RevaluationRequest(
-            @NotNull(message = NUM) BigDecimal previousValue,
-            @NotNull(message = NUM) BigDecimal newValue,
+            BigDecimal previousValue,
+            @NotNull(message = NUM) @DecimalMin(value = "0", message = "must not be less than 0") BigDecimal newValue,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String revaluationDate,
             String reason,
             String approvedBy,
@@ -249,11 +268,68 @@ final class FixedAssetDtos {
             String coverage,
             String notes) {}
 
-    /** {@code RunDepreciationDto}. */
+    /** {@code RunDepreciationDto}; ADR-S103: {@code period} is a {@code YYYY-MM} month. */
     public record RunDepreciationRequest(
-            @NotNull(message = STR) String period,
+            @NotNull(message = STR) @Pattern(regexp = MONTH, message = MONTH_MSG) String period,
             Boolean postEntries,
             String assetId) {}
+
+    /** ADR-S103: {@code POST /fixed-assets/depreciation/preview}. */
+    public record PreviewDepreciationRequest(
+            @NotNull(message = STR) @Pattern(regexp = MONTH, message = MONTH_MSG) String period,
+            String assetId) {}
+
+    /** ADR-S103: typed {@code PATCH /fixed-assets/insurance/:id} (Nest took any body). */
+    public record UpdateInsuranceRequest(
+            String policyNumber,
+            String company,
+            BigDecimal premium,
+            BigDecimal coverageAmount,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String startDate,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String renewalDate,
+            String contactPerson,
+            String contactPhone,
+            String notes) {}
+
+    /** ADR-S103: typed {@code PATCH /fixed-assets/maintenance/:id}. */
+    public record UpdateMaintenanceRequest(
+            @OneOf({"preventive", "corrective", "emergency", "scheduled", "calibration"}) String maintenanceType,
+            String title,
+            String description,
+            String technician,
+            String vendor,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String scheduledDate,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String completedDate,
+            BigDecimal cost,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String nextMaintenanceDate,
+            @OneOf({"scheduled", "in_progress", "completed", "cancelled"}) String status,
+            String notes) {}
+
+    /** ADR-S103: typed {@code PATCH /fixed-assets/repairs/:id}. */
+    public record UpdateRepairRequest(
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String breakdownDate,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String repairDate,
+            String description,
+            String vendor,
+            BigDecimal sparePartsCost,
+            BigDecimal laborCost,
+            BigDecimal totalCost,
+            BigDecimal downtimeHours,
+            String vendorInvoiceRef,
+            @OneOf({"pending", "in_progress", "completed", "cancelled"}) String status,
+            String notes) {}
+
+    /** ADR-S103: typed {@code PATCH /fixed-assets/warranties/:id}. */
+    public record UpdateWarrantyRequest(
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String warrantyStart,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String warrantyEnd,
+            String vendor,
+            String contactPerson,
+            String contactPhone,
+            String contactEmail,
+            String terms,
+            String coverage,
+            String notes) {}
 
     /** R14: units an asset used in one period ({@code YYYY-MM}), for units-of-production depreciation. */
     public record RecordUsageRequest(

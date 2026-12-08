@@ -75,6 +75,8 @@ const AssetDashboardPage = lazy(() => import('@/pages/fixed-asset/AssetDashboard
 const AssetCategoriesPage = lazy(() => import('@/pages/fixed-asset/AssetCategoriesPage').then((m) => ({ default: m.AssetCategoriesPage })));
 const AssetsPage = lazy(() => import('@/pages/fixed-asset/AssetsPage').then((m) => ({ default: m.AssetsPage })));
 const AssetDetailPage = lazy(() => import('@/pages/fixed-asset/AssetDetailPage').then((m) => ({ default: m.AssetDetailPage })));
+const DepreciationRunPage = lazy(() => import('@/pages/fixed-asset/DepreciationRunPage').then((m) => ({ default: m.DepreciationRunPage })));
+const AssetImportPage = lazy(() => import('@/pages/fixed-asset/AssetImportPage').then((m) => ({ default: m.AssetImportPage })));
 const ProductionDashboardPage = lazy(() => import('@/pages/manufacturing/ProductionDashboardPage').then((m) => ({ default: m.ProductionDashboardPage })));
 const BomsPage = lazy(() => import('@/pages/manufacturing/BomsPage').then((m) => ({ default: m.BomsPage })));
 const ProductionOrdersPage = lazy(() => import('@/pages/manufacturing/ProductionOrdersPage').then((m) => ({ default: m.ProductionOrdersPage })));
@@ -543,6 +545,8 @@ export function App() {
             <Route path="/fixed-assets" element={<AssetDashboardPage />} />
             <Route path="/fixed-assets/categories" element={<AssetCategoriesPage />} />
             <Route path="/fixed-assets/register" element={<AssetsPage />} />
+            <Route path="/fixed-assets/depreciation" element={<RequirePermission permission={[PERMISSIONS.assetDepreciation.read, PERMISSIONS.assetDepreciation.run]}><DepreciationRunPage /></RequirePermission>} />
+            <Route path="/fixed-assets/import" element={<RequirePermission permission={PERMISSIONS.fixedAsset.create}><AssetImportPage /></RequirePermission>} />
             <Route path="/fixed-assets/:id" element={<AssetDetailPage />} />
             {/* Manufacturing — static segments before the :id route */}
             <Route path="/manufacturing" element={<ProductionDashboardPage />} />

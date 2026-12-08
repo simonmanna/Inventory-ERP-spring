@@ -2307,3 +2307,54 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   regression POS/sync/fiscal ITs, `ModularityTests`, `ArchitectureTests`; web POS vitest (86) incl.
   `retail-extras.test.ts`; Android JVM unit tests (PackUnits, HidScanBuffer, EscPos, SalePayload, SnapshotPull,
   RoomMigration16).
+
+## Fixed-asset ledger (ADR-S103, 2026-12-08: readiness review findings F1–F11, owner decisions D1–D4)
+
+[ADR](adr/ADR-S103-fixed-asset-ledger.md) · [spec deviations](spec/fixedasset.md#deviations) · migrations V840–V841
+
+- [x] Asset ledger `AssetBookEntry`. It is append-only and back-filled from the GL and the documents. The register
+  value, `fa.register`, `fa.reconciliation` and I10 read it.
+- [x] Assets on the books vs register-only. Depreciation continues while idle, under maintenance or in repair (D1).
+  Month-end rule (D2). Only ended months post, a run catches up, and drafts never move the book value.
+- [x] POST /api/v1/fixed-assets/depreciation/preview, POST /api/v1/fixed-assets/depreciation/run —
+  DepreciationRunController (new)
+- [x] POST /api/v1/fixed-assets/:assetId/depreciation/:id/reverse — AssetDepreciationController (new)
+- [x] POST /api/v1/fixed-assets/:assetId/revaluations/:id/reverse, POST /api/v1/fixed-assets/:assetId/disposal/reverse
+  — AssetRecordsController (new)
+- [x] POST /api/v1/fixed-assets/import/preview, POST /api/v1/fixed-assets/import, GET
+  /api/v1/fixed-assets/import/batches, POST /api/v1/fixed-assets/import/batches/:id/reverse — AssetImportController
+  (new)
+- [x] Disposal proceeds to bank/cash, or invoice the buyer through the disposal clearing account (D3). Revaluation
+  by elimination (D4). Category GL accounts. FX acquisitions. `costAlreadyPosted`.
+- [x] Guards: delete, acquisition removal, `PATCH` on the books, records on disposed assets, restore. Typed `PATCH`
+  bodies. A cancelled job frees the asset.
+- [x] Expenses: with the fixed-asset module on, a capitalised expense on a register cost account debits asset clearing
+  ([deviation](spec/expenses.md#deviations)).
+- [x] Close checklist `depreciation_posted` counts the assets not depreciated through the period end (still
+  advisory, per B5).
+- [x] Web:
+  - Run Depreciation page (preview, write drafts, run and post);
+  - Opening Balances Import (CSV, preview, import, reverse);
+  - asset detail tabs: Books, Acquisition with FX, Depreciation with post/reverse/run, Disposal with D3 proceeds and
+    reverse, Revaluations with reverse, Repairs, Inspections, Insurance, Check-out;
+  - category GL accounts;
+  - nav entries.
+- [ ] Owner sign-off of the ⚑ items in the ADR. Browser check on DEMO. Read-only reconciliation of live data after
+  V841.
+- Tests (fastTest, Testcontainers Postgres):
+  - `FixedAssetReadinessIT`;
+  - `FixedAssetIT` (matrix 68);
+  - `FixedAssetReconciliationIT`;
+  - `GlAutomationIT`;
+  - `Acc0FixedAssetIT`;
+  - `AssetAndDrawerIntegrityIT`;
+  - `PeriodCloseChecklistIT`;
+  - `ExpenseReplayIsolationIT`;
+  - `ConstructionControlsIT`;
+  - `GenericReversalAllowlistIT`;
+  - `CloseProcessIT`;
+  - `GetRouteSweepIT`;
+  - `GlSchedulesTest`;
+  - `DepreciationCalculatorTest`.
+
+  Plus `ModularityTests` and `ArchitectureTests`, and the web typecheck.
