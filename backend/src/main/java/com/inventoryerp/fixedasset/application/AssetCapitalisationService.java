@@ -22,10 +22,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Assets created by capitalising Construction in Progress (ADR-S074 §3). The caller (the projects module) owns the
- * journal entry (Dr fixed_asset_valuation / Cr CIP) and its own approval control ({@code project:post}); this service
- * only writes the register: an {@code active}, {@code constructed} asset whose cost is the capitalised amount and whose
- * in-service date is where depreciation starts. No acquisition record is written, so the acquisition GL posting of
- * ACC-5 never runs for these assets.
+ * journal entry (Dr the category's cost account / Cr CIP) and its own approval control ({@code project:post}); this
+ * service writes the register: an {@code active}, {@code constructed} asset whose cost is the capitalised amount and
+ * whose in-service date is where depreciation starts, and (ADR-S103) its ledger capitalisation once the entry is
+ * posted ({@link #recordCapitalisation}). No acquisition record is written, so the acquisition GL posting of ACC-5
+ * never runs for these assets. The expenses module asks {@link #isRegisterCostAccount} so that it does not post cost to
+ * a fixed-asset account without an asset.
  */
 @Service
 @NamedInterface("capitalisation")
@@ -40,13 +42,80 @@ public class AssetCapitalisationService {
     private final EventBus events;
     private final SequenceService sequence;
     private final AssetService assets;
+    private final AssetBookService book;
 
     public AssetCapitalisationService(EntityManager em, EventBus events, SequenceService sequence,
-            AssetService assets) {
+            AssetService assets, AssetBookService book) {
         this.em = em;
         this.events = events;
         this.sequence = sequence;
         this.assets = assets;
+        this.book = book;
+    }
+
+    /**
+     * ADR-S103: the GL account an asset of {@code categoryId} carries its cost on (the category's, else the
+     * {@code fixed_asset_valuation} mapping). The capitalisation journal debits it.
+     */
+    @Transactional(readOnly = true)
+    public String costAccount(String categoryId) {
+        AssetCategory c = categoryId == null ? null : em.find(AssetCategory.class, categoryId);
+        return book.accounts(c).cost();
+    }
+
+    /**
+     * ADR-S103: whether {@code accountId} is an account the asset register carries cost on (the
+     * {@code fixed_asset_valuation} mapping or a category's cost account). A cost posted there by another module
+     * (an expense) would be in the GL without an asset behind it.
+     */
+    @Transactional(readOnly = true)
+    public boolean isRegisterCostAccount(String accountId) {
+        if (accountId == null) {
+            return false;
+        }
+        if (accountId.equals(book.accountsForComparison(null).cost())) {
+            return true;
+        }
+        return !em.createQuery("select c.id from AssetCategory c where c.assetAccountId = :a", String.class)
+                .setParameter("a", accountId).setMaxResults(1).getResultList().isEmpty();
+    }
+
+    /** The asset clearing account ({@code suspense}) that an asset's capitalisation clears. */
+    @Transactional(readOnly = true)
+    public String clearingAccount() {
+        return book.mapped("suspense");
+    }
+
+    /**
+     * ADR-S103: the capital project's journal entry posted: the asset's ledger records its capitalisation (gross
+     * {@code amount} on {@code costAccountId}) and the asset is capitalised.
+     */
+    @Transactional
+    public void recordCapitalisation(String assetId, BigDecimal amount, String costAccountId, String journalEntryId,
+            String capitalisationId) {
+        Asset a = book.lock(assetId);
+        LocalDate date = book.entryDate(journalEntryId);
+        book.write(assetId, AssetBookService.Movement.of("capitalisation", date, "project_capitalisation",
+                capitalisationId, journalEntryId).gross(amount, costAccountId).notes("Capital project"));
+        a.setCapitalised(true);
+        em.flush();
+        book.sync(a);
+    }
+
+    /**
+     * ADR-S103: what keeps a capitalisation from being reversed: {@code depreciation}, another movement kind
+     * (revaluation, impairment, disposal ...), or null when the capitalisation is the asset's only movement.
+     */
+    @Transactional(readOnly = true)
+    public String laterMovement(String assetId) {
+        List<?> kinds = em.createNativeQuery("SELECT kind FROM \"AssetBookEntry\" WHERE \"assetId\" = ?1 AND"
+                        + " \"reversedAt\" IS NULL AND kind NOT IN ('reversal', 'capitalisation') ORDER BY"
+                        + " (kind = 'depreciation') DESC, \"createdAt\" LIMIT 1").setParameter(1, assetId)
+                .getResultList();
+        if (!kinds.isEmpty()) {
+            return String.valueOf(kinds.getFirst());
+        }
+        return hasPostedDepreciation(assetId) ? "depreciation" : null;
     }
 
     /** Create the asset; returns the asset JSON with its category and {@code inServiceDate}. */
@@ -114,17 +183,36 @@ public class AssetCapitalisationService {
                 Long.class).setParameter("id", assetId).getSingleResult() > 0;
     }
 
-    /**
-     * Undo {@link #createConstructed}: refused once depreciation is posted; unposted depreciation entries are deleted
-     * and the asset is soft-deleted.
-     */
+    /** Undo {@link #createConstructed} without a reversal entry (see {@link #removeConstructed(String, String)}). */
     @Transactional
     public void removeConstructed(String assetId) {
-        Asset a = assets.require(assetId);
-        if (hasPostedDepreciation(assetId)) {
-            throw ApiException.badRequest("Asset " + a.getAssetCode() + " already has posted depreciation; the"
-                    + " capitalisation cannot be reversed");
+        removeConstructed(assetId, null);
+    }
+
+    /**
+     * Undo {@link #createConstructed}: refused once depreciation (or any later movement) is posted; the ledger's
+     * capitalisation is reversed (dated as {@code reversalEntryId}), unposted depreciation entries are deleted and
+     * the asset is soft-deleted.
+     */
+    @Transactional
+    public void removeConstructed(String assetId, String reversalEntryId) {
+        assets.require(assetId);
+        // Lock before checking: a depreciation run (which locks the asset too) cannot post in between.
+        Asset a = book.lock(assetId);
+        String later = laterMovement(assetId);
+        if (later != null) {
+            throw ApiException.badRequest("depreciation".equals(later)
+                    ? "Asset " + a.getAssetCode() + " already has posted depreciation; the capitalisation cannot be"
+                            + " reversed"
+                    : "Asset " + a.getAssetCode() + " already has a " + later.replace('_', ' ') + " recorded; the"
+                            + " capitalisation cannot be reversed");
         }
+        LocalDate date = reversalEntryId == null ? book.today() : book.entryDate(reversalEntryId);
+        for (Map<String, Object> r : book.live(assetId, "project_capitalisation", null)) {
+            book.reverse((String) r.get("id"), date, reversalEntryId, "Capitalisation reversed");
+        }
+        a.setCapitalised(false);
+        em.flush();
         em.createQuery("delete from AssetDepreciation d where d.assetId = :id").setParameter("id", assetId)
                 .executeUpdate();
         em.createNativeQuery("UPDATE \"Asset\" SET \"deletedAt\" = " + AssetService.NOW + ", \"updatedAt\" = "

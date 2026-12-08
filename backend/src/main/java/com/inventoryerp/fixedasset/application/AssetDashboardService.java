@@ -65,10 +65,12 @@ public class AssetDashboardService {
     @Transactional(readOnly = true)
     public Map<String, Object> getUpcoming() {
         Instant now = Instant.now();
-        List<AssetMaintenance> due = em.createQuery("select m from AssetMaintenance m where m.nextMaintenanceDate"
-                        + " <= :to and m.nextMaintenanceDate >= :now and m.status <> 'completed'"
-                        + " order by m.nextMaintenanceDate asc", AssetMaintenance.class)
+        List<AssetMaintenance> due = em.createQuery("select m from AssetMaintenance m join m.asset a where"
+                        + " m.nextMaintenanceDate <= :to and m.nextMaintenanceDate >= :now and m.status <> 'completed'"
+                        + " and a.status <> :disposed and a.deletedAt is null order by m.nextMaintenanceDate asc",
+                        AssetMaintenance.class)
                 .setParameter("to", now.plusSeconds(30L * 86400)).setParameter("now", now)
+                .setParameter("disposed", com.inventoryerp.fixedasset.domain.AssetStatus.DISPOSED)
                 .setMaxResults(10).getResultList();
         List<AssetWarranty> warranties = em.createQuery("select w from AssetWarranty w where w.warrantyEnd <= :to"
                         + " and w.warrantyEnd >= :now order by w.warrantyEnd asc", AssetWarranty.class)

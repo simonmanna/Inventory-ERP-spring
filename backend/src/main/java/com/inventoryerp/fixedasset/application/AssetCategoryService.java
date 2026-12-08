@@ -23,8 +23,45 @@ public class AssetCategoryService extends BaseCrudService<AssetCategory> {
 
     static final String NOW = "date_trunc('milliseconds', clock_timestamp())::timestamp(3)";
 
-    public AssetCategoryService(EntityManager em) {
+    private static final List<String> ACCOUNT_FIELDS = List.of("assetAccountId", "accumulatedDepreciationAccountId",
+            "depreciationExpenseAccountId");
+
+    private final AssetBookService book;
+
+    public AssetCategoryService(EntityManager em, AssetBookService book) {
         super(em, AssetCategory.class);
+        this.book = book;
+    }
+
+    /** ADR-S103: the GL accounts a category names must be active, postable accounts of the organization. */
+    private void validateAccounts(AssetCategory row) {
+        for (String f : ACCOUNT_FIELDS) {
+            Object id = EntityPatch.get(row, f);
+            if (id == null) {
+                continue;
+            }
+            List<?> found = em.createNativeQuery("SELECT 1 FROM \"Account\" WHERE id = ?1 AND \"organizationId\" = ?2"
+                    + " AND \"isActive\" = true AND \"isPostable\" = true").setParameter(1, id)
+                    .setParameter(2, TenantContext.organizationId()).getResultList();
+            if (found.isEmpty()) {
+                throw ApiException.badRequest(f + " must be an active, postable account");
+            }
+        }
+    }
+
+    /** Create; the GL accounts it names are validated (ADR-S103). */
+    @Override
+    @Transactional
+    public Map<String, Object> create(Record dto) {
+        Map<String, Object> data = EntityPatch.data(dto);
+        AssetCategory probe = new AssetCategory();
+        for (String f : ACCOUNT_FIELDS) {
+            if (data.get(f) != null) {
+                EntityPatch.set(probe, f, data.get(f));
+            }
+        }
+        validateAccounts(probe);
+        return super.create(dto);
     }
 
     @Override
@@ -64,8 +101,9 @@ public class AssetCategoryService extends BaseCrudService<AssetCategory> {
                 .getResultList();
         @SuppressWarnings("unchecked")
         List<AssetCategory> children = roots.isEmpty() ? List.of() : em.createNativeQuery(
-                        "SELECT * FROM \"AssetCategory\" WHERE \"parentId\" IN (:ids)", AssetCategory.class)
-                .setParameter("ids", ids(roots))
+                        "SELECT * FROM \"AssetCategory\" WHERE \"parentId\" IN (:ids) AND \"deletedAt\" IS NULL"
+                                + " AND \"organizationId\" = :org", AssetCategory.class)
+                .setParameter("ids", ids(roots)).setParameter("org", TenantContext.organizationId())
                 .getResultList();
         List<Object> all = new ArrayList<>(ids(roots));
         all.addAll(ids(children));
@@ -88,7 +126,10 @@ public class AssetCategoryService extends BaseCrudService<AssetCategory> {
         return out;
     }
 
-    /** Patch (explicit nulls clear), 404 when missing. */
+    /**
+     * Patch (explicit nulls clear), 404 when missing. ADR-S103: the GL accounts it names are validated, and they cannot
+     * change while assets of the category are on the books (their balances sit on the current accounts).
+     */
     @Override
     @Transactional
     public Map<String, Object> update(String id, Record dto) {
@@ -96,10 +137,21 @@ public class AssetCategoryService extends BaseCrudService<AssetCategory> {
         if (row == null) {
             throw ApiException.notFound("AssetCategory " + id + " not found");
         }
+        AssetBookService.Accounts before = book.accountsForComparison(row);
         EntityPatch.apply(row, dto);
         if (row.getDecliningFactor() == null) {
             // R14: an explicit null would clear the NOT NULL declining-balance factor.
             throw ApiException.badRequest("decliningFactor must be a positive number");
+        }
+        validateAccounts(row);
+        if (!book.accountsForComparison(row).equals(before)) {
+            long onBooks = ((Number) em.createNativeQuery("SELECT count(*) FROM \"Asset\" WHERE \"organizationId\" = ?1"
+                            + " AND \"categoryId\" = ?2 AND capitalised AND status <> 'disposed'")
+                    .setParameter(1, TenantContext.organizationId()).setParameter(2, id).getSingleResult()).longValue();
+            if (onBooks > 0) {
+                throw ApiException.badRequest("The category's GL accounts cannot change while " + onBooks
+                        + " of its assets are on the books");
+            }
         }
         em.flush();
         return render(row);

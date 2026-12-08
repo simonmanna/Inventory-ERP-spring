@@ -40,6 +40,8 @@ public class AssetMaintenanceAlertSource implements AlertSource {
         for (Map<String, Object> m : SqlRows.list(jdbc.sql("SELECT m.id, m.\"assetId\", m.title,"
                 + " m.\"nextMaintenanceDate\", a.\"assetCode\", a.name FROM \"AssetMaintenance\" m JOIN \"Asset\" a ON"
                 + " a.id = m.\"assetId\" WHERE m.\"organizationId\" = ? AND m.status <> 'completed' AND"
+                // ADR-S103: no maintenance alerts for disposed or deleted assets
+                + " a.status <> 'disposed' AND a.\"deletedAt\" IS NULL AND"
                 + " m.\"nextMaintenanceDate\" < ? ORDER BY m.\"nextMaintenanceDate\" LIMIT 200")
                 .params(scan.organizationId(), SqlRows.ts(cutoff)))) {
             LocalDate due = ((Instant) m.get("nextMaintenanceDate")).atZone(BusinessZone.get()).toLocalDate();

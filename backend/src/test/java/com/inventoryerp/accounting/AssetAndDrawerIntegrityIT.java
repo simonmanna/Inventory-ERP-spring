@@ -46,12 +46,22 @@ class AssetAndDrawerIntegrityIT extends AccountingFixtures {
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         String asset = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Asset\" (id, \"organizationId\", \"assetCode\", name, \"purchaseDate\","
-                + " \"purchaseCost\", \"currentValue\", \"updatedAt\") VALUES (?, ?, 'I10-1', 'Generator', ?, 1000, 900,"
-                + " now())").params(asset, b.org(), Timestamp.valueOf(today.minusDays(40).atTime(12, 0))).update();
+                + " \"purchaseCost\", \"currentValue\", capitalised, \"updatedAt\") VALUES (?, ?, 'I10-1', 'Generator', ?,"
+                + " 1000, 900, true, now())").params(asset, b.org(), Timestamp.valueOf(today.minusDays(40).atTime(12, 0)))
+                .update();
         jdbc.sql("INSERT INTO \"AssetDepreciation\" (id, \"organizationId\", \"assetId\", period, \"assetCost\","
                 + " \"usefulLife\", \"depreciationAmount\", \"accumulatedDepr\", \"bookValue\", \"isPosted\","
                 + " \"updatedAt\") VALUES (?, ?, ?, ?, 1000, 60, 100, 100, 900, true, now())")
                 .params(UUID.randomUUID().toString(), b.org(), asset, today.toString().substring(0, 7)).update();
+        // ADR-S103: the register side is the asset ledger: the capitalisation and the posted month.
+        jdbc.sql("INSERT INTO \"AssetBookEntry\" (id, \"organizationId\", \"assetId\", kind, \"entryDate\", period,"
+                + " gross, depreciation, \"costAccountId\", \"sourceType\", \"sourceId\") VALUES (?, ?, ?, 'capitalisation',"
+                + " ?::date, NULL, 1000, 0, ?, 'asset_acquisition', ?)").params(UUID.randomUUID().toString(), b.org(),
+                asset, today.minusDays(40).toString(), acc.get("fa"), asset).update();
+        jdbc.sql("INSERT INTO \"AssetBookEntry\" (id, \"organizationId\", \"assetId\", kind, \"entryDate\", period,"
+                + " gross, depreciation, \"depreciationAccountId\", \"sourceType\", \"sourceId\") VALUES (?, ?, ?,"
+                + " 'depreciation', ?::date, ?, 0, 100, ?, 'asset_depreciation', ?)").params(UUID.randomUUID().toString(),
+                b.org(), asset, today.toString(), today.toString().substring(0, 7), acc.get("accDep"), asset).update();
         post(b, "asset_acquisition", null, acc.get("fa"), acc.get("eq"), 1000);
         post(b, "asset_depreciation", null, acc.get("depExp"), acc.get("accDep"), 100);
 

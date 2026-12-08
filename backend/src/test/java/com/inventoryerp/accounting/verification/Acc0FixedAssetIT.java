@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.accounting.support.AccountingFixtures;
 import com.inventoryerp.accounting.support.LedgerInvariants;
 import com.inventoryerp.fixedasset.application.DepreciationCalculator;
-import com.inventoryerp.fixedasset.application.DepreciationCalculator.Input;
+import com.inventoryerp.fixedasset.application.DepreciationCalculator.State;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -54,10 +54,14 @@ class Acc0FixedAssetIT extends AccountingFixtures {
     @DisplayName("[B11][owner:accounting][ACC-5] disposal removes cost and accumulated depreciation, books gain/loss")
     void disposalPostsGainLoss() {
         String id = asset(1200, 0, 12, "straight_line");
-        ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", "2026-01", "assetId", id,
+        // ADR-S103: capitalised two months ago; both months posted, so a disposal today catches nothing up (D2).
+        java.time.YearMonth m0 = java.time.YearMonth.now(java.time.ZoneId.of("Africa/Kampala")).minusMonths(2);
+        ok(201, "POST", "/fixed-assets/" + id + "/acquisition", Map.of("vendor", "ACC0", "acquisitionDate",
+                m0.atDay(10).toString()));
+        ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", m0.toString(), "assetId", id,
                 "postEntries", true));
-        ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", "2026-02", "assetId", id,
-                "postEntries", true));
+        ok(201, "POST", "/fixed-assets/" + id + "/depreciation/run", Map.of("period", m0.plusMonths(1).toString(),
+                "assetId", id, "postEntries", true));
         ok(201, "POST", "/fixed-assets/" + id + "/disposal", Map.of("disposalMethod", "sold", "disposalValue", 1050));
         List<String> entries = assetEntries(id);
         LedgerInvariants.entriesBalanced(jdbc, demoOrg, entries);
@@ -99,27 +103,21 @@ class Acc0FixedAssetIT extends AccountingFixtures {
     @DisplayName("[B11][owner:accounting][ACC-5] double-declining uses twice the straight-line rate")
     void doubleDecliningRate() {
         // 1,200 over 60 months (5 years): straight-line rate 20 %/yr → DDB 40 %/yr → first month 1,200 × 0.4 / 12 = 40.
-        var r = DepreciationCalculator.calculate("double_declining", new Input(new BigDecimal("1200"), BigDecimal.ZERO,
-                60, new BigDecimal("1200"), BigDecimal.ZERO));
-        assertThat(r.depreciationAmount()).as("first-month DDB charge").isEqualByComparingTo("40");
+        BigDecimal charge = DepreciationCalculator.monthly("double_declining", new State(new BigDecimal("1200"),
+                BigDecimal.ZERO, 60, 0, null, null), null, null);
+        assertThat(charge).as("first-month DDB charge").isEqualByComparingTo("40");
     }
 
     @Test
     @DisplayName("[B11][owner:accounting][ACC-5] depreciation never takes book value below the residual value")
     void residualFloor() {
-        BigDecimal book = new BigDecimal("1000");
-        BigDecimal acc = BigDecimal.ZERO;
-        for (int m = 0; m < 200; m++) {
-            for (String method : List.of("straight_line", "declining_balance")) {
-                var r = DepreciationCalculator.calculate(method, new Input(new BigDecimal("1000"), new BigDecimal("100"),
-                        24, book, acc));
-                assertThat(r.bookValue()).as(method + " month " + m).isGreaterThanOrEqualTo(new BigDecimal("100"));
+        for (String method : List.of("straight_line", "declining_balance")) {
+            State s = new State(new BigDecimal("1000"), new BigDecimal("100"), 24, 0, null, null);
+            for (int m = 0; m < 200; m++) {
+                s = s.after(DepreciationCalculator.monthly(method, s, null, null), null);
+                assertThat(s.bookValue()).as(method + " month " + m).isGreaterThanOrEqualTo(new BigDecimal("100"));
             }
-            var r = DepreciationCalculator.calculate("straight_line", new Input(new BigDecimal("1000"),
-                    new BigDecimal("100"), 24, book, acc));
-            book = r.bookValue();
-            acc = r.accumulatedDepreciation();
+            assertThat(s.bookValue()).as(method).isEqualByComparingTo("100");
         }
-        assertThat(book).isEqualByComparingTo("100");
     }
 }

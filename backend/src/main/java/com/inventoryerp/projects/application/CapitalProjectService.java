@@ -193,9 +193,10 @@ public class CapitalProjectService {
         jdbc.sql("INSERT INTO \"ProjectCapitalisation\" (id, \"organizationId\", \"projectId\", number,"
                         + " \"capitalisationDate\", amount, notes, \"createdBy\") VALUES (?, ?, ?, ?, ?::date, ?, ?, ?)")
                 .params(id, org(), projectId, number, d, total, blank(in.notes()), TenantContext.userId()).update();
-        String fa = determination.mapped("fixed_asset_valuation");
         Map<String, Object> dims = Obj.of("projectId", projectId, "capitalisationId", id);
         List<Line> lines = new ArrayList<>();
+        // ADR-S103: each asset's cost goes to its category's cost account; its ledger records it once the entry posts.
+        List<Object[]> created = new ArrayList<>();
         for (AssetLine a : in.assets()) {
             BigDecimal amount = a.amount().setScale(2, RoundingMode.HALF_UP);
             String inService = day(a.inServiceDate());
@@ -205,6 +206,8 @@ public class CapitalProjectService {
             jdbc.sql("INSERT INTO \"ProjectCapitalisationAsset\" (id, \"organizationId\", \"capitalisationId\","
                             + " \"assetId\", amount, \"inServiceDate\") VALUES (?, ?, ?, ?, ?, ?::date)")
                     .params(UUID.randomUUID().toString(), org(), id, asset.get("id"), amount, inService).update();
+            String fa = assets.costAccount(a.categoryId());
+            created.add(new Object[] {asset.get("id"), amount, fa});
             lines.add(new Line(fa, JsNumbers.dec(amount), null, null, label + " · " + asset.get("assetCode"),
                     (String) p.get("branchId"), (String) p.get("costCenterId"), Obj.merge(dims, Obj.of("assetId",
                             asset.get("id")))));
@@ -216,6 +219,9 @@ public class CapitalProjectService {
                 "projects:capitalisation:" + org() + ":" + id, (String) p.get("branchId"), null, null, lines));
         String je = entry == null ? null : (String) entry.get("id");
         jdbc.sql("UPDATE \"ProjectCapitalisation\" SET \"journalEntryId\" = ? WHERE id = ?").params(je, id).update();
+        for (Object[] c : created) {
+            assets.recordCapitalisation((String) c[0], (BigDecimal) c[1], (String) c[2], je, id);
+        }
         audit.recordInTx(AuditInput.of("ProjectCapitalisation", id, "post", null, Obj.of("projectId", projectId,
                 "amount", JsNumbers.dec(total), "assets", in.assets().size())));
         return capitalisation(id);
@@ -236,11 +242,14 @@ public class CapitalProjectService {
         List<String> assetIds = jdbc.sql("SELECT \"assetId\" FROM \"ProjectCapitalisationAsset\" WHERE"
                 + " \"capitalisationId\" = ?").param(capitalisationId).query(String.class).list();
         for (String a : assetIds) {
-            if (assets.hasPostedDepreciation(a)) {
+            String later = assets.laterMovement(a);
+            if (later != null) {
                 String code = jdbc.sql("SELECT \"assetCode\" FROM \"Asset\" WHERE id = ?").param(a).query(String.class)
                         .single();
-                throw ApiException.badRequest("Asset " + code + " already has posted depreciation; the"
-                        + " capitalisation cannot be reversed");
+                throw ApiException.badRequest("depreciation".equals(later)
+                        ? "Asset " + code + " already has posted depreciation; the capitalisation cannot be reversed"
+                        : "Asset " + code + " already has a " + later.replace('_', ' ') + " recorded; the"
+                                + " capitalisation cannot be reversed");
             }
         }
         String reversal = null;
@@ -249,7 +258,7 @@ public class CapitalProjectService {
                     + " capitalisation " + c.get("number")).get("id");
         }
         for (String a : assetIds) {
-            assets.removeConstructed(a);
+            assets.removeConstructed(a, reversal);
         }
         jdbc.sql("UPDATE \"ProjectCapitalisation\" SET status = 'reversed', \"reversalEntryId\" = ?, \"reversedBy\" = ?,"
                 + " \"reversedAt\" = now() WHERE id = ?").params(reversal, TenantContext.userId(), capitalisationId)
