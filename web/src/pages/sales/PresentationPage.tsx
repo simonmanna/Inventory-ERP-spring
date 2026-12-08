@@ -146,7 +146,7 @@ export function PresentationPage() {
       <ListPageHeader
         icon={Presentation}
         title={tx('Generate presentation')}
-        description={tx('Weekly sales & marketing report filled with live data. Pick a theme, click a slide to edit it, add your own slides with data and images, or polish it with ChatGPT.')}
+        description={tx('Weekly sales & marketing report filled with live data, from the executive summary and trends down to categories, customers, team, pipeline, receivables and outlook — each with charts and a written analysis. Pick a theme, click a slide to edit it, add your own slides with data and images, or polish it with ChatGPT.')}
         actions={
           <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="lg" onClick={() => setAskDeck(true)} disabled={!data}><Sparkles className="mr-2 h-4 w-4" />{tx('ChatGPT')}</Button>

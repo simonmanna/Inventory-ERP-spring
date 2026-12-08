@@ -136,6 +136,9 @@ export function sanitizeEdit(raw: unknown, current?: ReportSlide): SlideEdit {
         yTitle: str(ch.yTitle, 200) ?? prev?.yTitle ?? '', series: str(ch.series, 200) ?? prev?.series ?? 'Value',
         labels: labels.slice(0, n), values: values.slice(0, n),
       };
+      // keep the chart's drawing and its second series while it still lines up with the labels
+      if (prev?.type) e.chart.type = prev.type;
+      if (prev?.values2 && prev.values2.length === n) { e.chart.series2 = prev.series2; e.chart.values2 = prev.values2; }
     }
   }
   if (Array.isArray(o.cards)) {

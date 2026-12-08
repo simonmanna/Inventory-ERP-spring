@@ -1375,3 +1375,19 @@ Found and fixed: picking a product that has variants sent the preview before a v
 it ("Choose a variant for …", 400), so the totals panel showed "Preview unavailable". A line whose product has
 variants and none chosen is now incomplete on screen: no preview, and the save stops with "Choose a variant". This is
 the same rule as `ProductVariantService.resolve`.
+
+## Walk-in customer default and "Sales" label (2026-12-08, owner decision, no migration)
+
+- **Walk-in customer.** `POST /sales/orders/walk-in-customer` (`sales:order:write`, 200) returns `{id, code, name}` of
+  the organization's walk-in customer: the `Partner` with code `WALKIN`, the same row the POS uses, created on first
+  use (`ON CONFLICT` on the unique `(organizationId, code)` index). A soft-deleted one answers 400 "The walk-in
+  customer was deleted; restore it in Customers first". The New Sales Order screen lists it first in the customer
+  picker and preselects it (the default is not an unsaved change).
+- **Cash only.** Nobody in particular can owe a walk-in order: a create without `paymentMode` for the walk-in is a
+  cash order; a credit walk-in order is refused on create, edit (also when the customer changes to the walk-in) and
+  confirm with 400 "The walk-in customer cannot buy on credit; set the payment mode to Cash or select a named
+  customer". The screen switches Payment to Cash and disables "On credit" while the walk-in is selected.
+- **Label.** The order screen says "Sales" (breadcrumb "Sales / New", heading "New · Sales" / "SO-… · Sales"),
+  matching the sidebar; documents, PDFs and routes keep "Sales order".
+
+**Tests:** `SalesWalkInCustomerIT`.

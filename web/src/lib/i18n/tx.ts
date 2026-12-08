@@ -15,6 +15,8 @@ import i18n from './i18n';
 import ti from './phrases/ti.json';
 import lg from './phrases/lg.json';
 import sw from './phrases/sw.json';
+import am from './phrases/am.json';
+import ar from './phrases/ar.json';
 
 type PhraseMap = Record<string, string>;
 
@@ -22,6 +24,8 @@ const MAPS: Record<string, PhraseMap> = {
   ti: ti as PhraseMap,
   lg: lg as PhraseMap,
   sw: sw as PhraseMap,
+  am: am as PhraseMap,
+  ar: ar as PhraseMap,
 };
 
 export const currentLang = (): string =>

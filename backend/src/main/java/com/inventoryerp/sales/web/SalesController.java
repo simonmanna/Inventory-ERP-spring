@@ -259,6 +259,14 @@ public final class SalesController {
             return settings.paymentModes();
         }
 
+        /** The walk-in customer (created on first use): the default customer of a new order. */
+        @PostMapping("/walk-in-customer")
+        @ResponseStatus(HttpStatus.OK)
+        @RequirePermissions(Permissions.SALES__ORDER_WRITE)
+        public Map<String, Object> walkInCustomer() {
+            return svc.walkInCustomer();
+        }
+
         /** SF-19: every audited change and event of the order and its documents, newest first. */
         @GetMapping("/{id}/timeline")
         @RequirePermissions(Permissions.SALES__ORDER_READ)

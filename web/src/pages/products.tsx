@@ -90,6 +90,7 @@ export function ProductsPage() {
   const canCreateProduct = hasPermission(PERMISSIONS.products.create);
   const canEditProduct = hasPermission(PERMISSIONS.products.edit);
   const canDeleteProduct = hasPermission(PERMISSIONS.products.delete);
+  const canViewStock = hasPermission(PERMISSIONS.inventory.read);
   const canViewCategories = hasPermission(PERMISSIONS.productCategory.read);
   const canCreateCategory = hasPermission(PERMISSIONS.productCategory.create);
   const canEditCategory = hasPermission(PERMISSIONS.productCategory.update);
@@ -343,7 +344,13 @@ export function ProductsPage() {
                     loading={isLoading}
                     loadingRows={10}
                     getRowId={(p) => p.id}
-                    onRowClick={canEditProduct ? (p) => navigate(`/products/${p.id}/edit`) : undefined}
+                    onRowClick={
+                      canViewStock
+                        ? (p) => navigate(`/inventory/items/${p.id}`)
+                        : canEditProduct
+                          ? (p) => navigate(`/products/${p.id}/edit`)
+                          : undefined
+                    }
                     sort={list.sort}
                     onSortChange={list.setSort}
                     cellClassName="py-2 px-4"

@@ -20,7 +20,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const SRC = path.join(ROOT, 'src');
 const PHRASE_DIR = path.join(SRC, 'lib', 'i18n', 'phrases');
-const LOCALES = ['ti', 'lg', 'sw'];
+const LOCALES = ['ti', 'lg', 'sw', 'am', 'ar'];
 
 const files = [];
 (function walk(d) {
@@ -116,7 +116,7 @@ function audit() {
   return { problems, coverage, untranslated };
 }
 
-const LANG_NAME = { ti: 'Tigrinya', lg: 'Luganda', sw: 'Swahili' };
+const LANG_NAME = { ti: 'Tigrinya', lg: 'Luganda', sw: 'Swahili', am: 'Amharic', ar: 'Arabic' };
 
 if (process.argv.includes('--report')) {
   const out = process.argv[process.argv.indexOf('--report') + 1];

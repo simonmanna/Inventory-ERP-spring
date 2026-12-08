@@ -178,6 +178,24 @@ export function SalesOrderPage() {
 
   // ADR-S094 §4.2: a draft waiting for approval keeps its content until it is withdrawn
   const editable = isNew || (o?.status === 'draft' && o.approvalStatus !== 'pending' && has(P.orderWrite));
+
+  // Owner decision 2026-12-08: the walk-in customer (the POS WALKIN partner, created on first use) is listed first and
+  // preselected on a new order; nobody in particular can owe money, so a walk-in order is sold for cash only.
+  const walkIn = useQuery({
+    queryKey: ['sales', 'walk-in-customer'],
+    queryFn: async () => (await api.post<{ id: string; code: string; name: string }>('/sales/orders/walk-in-customer')).data,
+    enabled: editable && has(P.orderWrite), staleTime: Infinity, retry: false,
+  });
+  const walkInId = walkIn.data?.id;
+  const isWalkIn = !!walkInId && partnerId === walkInId;
+  const walkInDefaulted = useRef(false);
+  useEffect(() => {
+    if (!isNew || walkInDefaulted.current || !walkIn.data) return;
+    walkInDefaulted.current = true;
+    // a default, not an edit: leaving an untouched new order does not ask to discard changes
+    if (!partnerId) { setPartnerId(walkIn.data.id); setPartnerName(walkIn.data.name); setHeader((h) => ({ ...h, paymentMode: 'cash' })); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the walk-in customer arrives
+  }, [isNew, walkIn.data]);
   // stock of the lines being typed, at the header warehouse (POST /sales/atp)
   const availability = useLinesAvailability(lines, header.locationId, editable && show('available') && has(P.orderRead));
   const timezone = useAuthStore((s) => s.organization?.timezone);
@@ -466,13 +484,14 @@ export function SalesOrderPage() {
   }
   const pickPartner = (pid: string, name: string | null) => {
     setPartnerId(pid); setPartnerName(name || null); setDirty(true);
+    if (walkInId && pid === walkInId) setHeader((h) => ({ ...h, paymentMode: 'cash' }));
   };
   const customerField = (
     <InlineField label={tx('Customer')}>
       {editable ? (
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <PartnerPicker type="customer" value={partnerId} label={partnerName} onPick={(i, nm) => pickPartner(i, nm)} />
+            <PartnerPicker type="customer" value={partnerId} label={partnerName} pinned={walkIn.data ? [walkIn.data] : undefined} onPick={(i, nm) => pickPartner(i, nm)} />
           </div>
           {has(PERMISSIONS.partners.create) && (
             <Button type="button" variant="outline" size="icon" className="shrink-0" title={tx('New customer')} aria-label={tx('New customer')} onClick={() => setNewCustomerOpen(true)}>
@@ -521,7 +540,7 @@ export function SalesOrderPage() {
   );
 
   const headerProps = {
-    value: header, customerRef, disabled: !editable,
+    value: header, customerRef, disabled: !editable, cashOnly: isWalkIn,
     onChange: (h: OrderHeader) => {
       if (h.locationId !== header.locationId && (!handover.locationId || handover.locationId === header.locationId)) setHandover({ ...handover, locationId: h.locationId });
       setHeader(h); setDirty(true);
@@ -621,7 +640,7 @@ export function SalesOrderPage() {
       {askDialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm">
-          <Link to="/sales/orders" className="font-medium text-primary hover:underline">{tx('Sales Orders')}</Link>
+          <Link to="/sales/orders" className="font-medium text-primary hover:underline">{tx('Sales')}</Link>
           <span className="mx-1.5 text-muted-foreground">/</span>
           <span className="font-semibold">{o ? o.number : tx('New')}</span>
           {o && o.revision > 0 && <span className="ml-1 text-xs text-muted-foreground">r{o.revision}</span>}
@@ -676,7 +695,7 @@ export function SalesOrderPage() {
         <div className="px-5 pt-5">
           <h1 className="flex items-baseline gap-1.5 text-2xl font-bold">
             <span>{o ? o.number : tx('New')}</span>
-            <span className="text-sm font-medium text-muted-foreground">{tx('Sales order')}</span>
+            <span className="text-sm font-medium text-muted-foreground">{tx('Sales')}</span>
           </h1>
         </div>
         <div className="grid grid-cols-1 gap-x-12 px-5 pb-5 pt-4 md:grid-cols-2">

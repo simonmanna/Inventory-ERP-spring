@@ -454,6 +454,10 @@ public class SalesOrderService {
         requirePartner(partnerId);
         Map<String, Object> header = header(in, true);
         customerDefaults(header, partnerId);
+        if (isWalkIn(partnerId)) {
+            header.putIfAbsent("paymentMode", "cash");
+            walkInCashOnly(partnerId, str(header.get("paymentMode")));
+        }
         header.put("branchId", access.documentBranch(str(header.get("branchId"))));
         header.put("partnerId", partnerId);
         if (header.get("agreementId") == null) {
@@ -592,6 +596,8 @@ public class SalesOrderService {
             requirePartner(p);
             d.put("partnerId", p);
         }
+        walkInCashOnly(str(d.getOrDefault("partnerId", o.get("partnerId"))), str(d.getOrDefault("paymentMode",
+                o.get("paymentMode"))));
         if (d.containsKey("agreementId") || d.containsKey("partnerId") && o.get("agreementId") != null) {
             if (!d.containsKey("agreementId")) {
                 d.put("agreementId", o.get("agreementId"));
@@ -1187,6 +1193,7 @@ public class SalesOrderService {
             throw ApiException.badRequest("Only draft orders can be confirmed");
         }
         requirePartner(str(o.get("partnerId")));
+        walkInCashOnly(str(o.get("partnerId")), str(o.get("paymentMode")));
         List<Map<String, Object>> lines = db.rows("SELECT * FROM \"SalesOrderLine\" WHERE \"orderId\" = ? ORDER BY"
                 + " \"sortOrder\"", id);
         if (lines.isEmpty()) {
@@ -2037,6 +2044,47 @@ public class SalesOrderService {
     Map<String, Object> lock(String id) {
         require(id);
         return db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE", id, org());
+    }
+
+    /** Partner code of the generic walk-in customer (the POS creates and uses the same row). */
+    static final String WALK_IN_CODE = "WALKIN";
+
+    /**
+     * The organization's walk-in customer {@code {id, code, name}}, created on first use (the same row as the POS
+     * walk-in): the default customer of a new Sales Order (owner decision 2026-12-08).
+     */
+    @Transactional
+    public Map<String, Object> walkInCustomer() {
+        Map<String, Object> p = walkInRow();
+        if (p == null) {
+            // the unique (organizationId, code) index makes a concurrent first use insert the row once
+            db.update("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"isCompany\","
+                    + " \"updatedAt\") VALUES (?, ?, ?, 'Walk-in Customer', true, false, " + NOW + ")"
+                    + " ON CONFLICT (\"organizationId\", code) DO NOTHING", SalesDb.newId(), org(), WALK_IN_CODE);
+            p = walkInRow();
+        }
+        if (p == null) {
+            throw ApiException.badRequest("The walk-in customer was deleted; restore it in Customers first");
+        }
+        return Obj.of("id", p.get("id"), "code", p.get("code"), "name", p.get("name"));
+    }
+
+    private Map<String, Object> walkInRow() {
+        return db.row("SELECT id, code, name FROM \"Partner\" WHERE \"organizationId\" = ? AND code = ? AND"
+                + " \"deletedAt\" IS NULL", org(), WALK_IN_CODE);
+    }
+
+    private boolean isWalkIn(String partnerId) {
+        return partnerId != null && db.count("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ?"
+                + " AND code = ?", List.of(partnerId, org(), WALK_IN_CODE)) > 0;
+    }
+
+    /** A walk-in is nobody in particular, so nobody can owe the order: it is sold for cash only (as at the POS). */
+    private void walkInCashOnly(String partnerId, String paymentMode) {
+        if (!"cash".equals(paymentMode) && isWalkIn(partnerId)) {
+            throw ApiException.badRequest("The walk-in customer cannot buy on credit; set the payment mode to Cash or"
+                    + " select a named customer");
+        }
     }
 
     private void requirePartner(String partnerId) {

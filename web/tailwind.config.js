@@ -19,7 +19,7 @@ export default {
     },
     extend: {
       fontFamily: {
-        sans: ['Geist', 'Noto Sans Ethiopic', ...defaultTheme.fontFamily.sans],
+        sans: ['Geist', 'Noto Sans Ethiopic', 'Noto Sans Arabic', ...defaultTheme.fontFamily.sans],
       },
       colors: {
         sky: themedRamp('sky'),

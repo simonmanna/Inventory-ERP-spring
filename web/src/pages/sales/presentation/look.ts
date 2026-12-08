@@ -138,6 +138,16 @@ export const G = {
     note: { x: 79, y: 562, w: 1100, h: 30 },
   },
   plan: { table: { x: 86, y: 193, w: 1025 }, cols: [192, 466, 367], note: { x: 77, y: 592, w: 1100, h: 28 } },
+  /** Executive summary: 3×2 KPI tiles on the left, key messages on the right. */
+  exec: {
+    tiles: [55, 305, 555].flatMap((x) => [175, 380].map((y) => ({ x, y, w: 235, h: 190 }))).sort((a, b) => a.y - b.y || a.x - b.x),
+    panel: { x: 820, y: 175, w: 410, h: 395 }, note: { x: 55, y: 650, w: 1170, h: 28 },
+  },
+  /** Analysis slides: chart on the left, written analysis on the right (full width when there is no chart). */
+  analysis: {
+    chart: { x: 40, y: 170, w: 750, h: 460 }, panel: { x: 815, y: 170, w: 420, h: 460 },
+    full: { x: 70, y: 175, w: 1140, h: 455 }, note: { x: 70, y: 650, w: 1140, h: 28 },
+  },
   /** User-added slides (kind 'custom'); content area sits under the 105px band. */
   custom: {
     full: { x: 70, y: 150, w: 1140, h: 480 },
