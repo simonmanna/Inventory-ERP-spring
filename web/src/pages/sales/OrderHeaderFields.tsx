@@ -37,7 +37,7 @@ export function HeaderSelect({ value, options, disabled, onChange, none }: { val
 export type OrderHeaderKey = 'customerRef' | 'branch' | 'warehouse' | 'terms' | 'currency' | 'payment' | 'priority';
 
 /** PO number, branch, warehouse, terms, currency, rate and priority of a sales order; `only` picks rows and their order. */
-export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCustomerRef, only }: { value: OrderHeader; customerRef: string; disabled?: boolean; onChange: (h: OrderHeader) => void; onCustomerRef: (v: string) => void; only?: OrderHeaderKey[] }) {
+export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCustomerRef, only, cashOnly }: { value: OrderHeader; customerRef: string; disabled?: boolean; onChange: (h: OrderHeader) => void; onCustomerRef: (v: string) => void; only?: OrderHeaderKey[]; /** The walk-in customer buys for cash only. */ cashOnly?: boolean }) {
   const o = useHeaderOptions();
   const set = (p: Partial<OrderHeader>) => onChange({ ...value, ...p });
   const currencies = o.currencies.map((c) => ({ id: c.code ?? c.id, name: c.code ?? c.name }));
@@ -58,8 +58,9 @@ export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCu
     payment: (
       <InlineField label={tx('Payment')}>
         <select className={cls} disabled={disabled} value={value.paymentMode} onChange={(e) => set({ paymentMode: e.target.value as 'credit' | 'cash' })}>
-          <option value="credit">{tx('On credit')}</option><option value="cash">{tx('Cash')}</option>
+          <option value="credit" disabled={cashOnly}>{tx('On credit')}</option><option value="cash">{tx('Cash')}</option>
         </select>
+        {cashOnly && <p className="mt-1 text-xs text-muted-foreground">{tx('The walk-in customer pays cash; select a named customer to sell on credit.')}</p>}
       </InlineField>
     ),
     priority: (
