@@ -286,7 +286,7 @@ There is one primary button; the rest are in the Actions menu.
 
 - **Web:**
   - `web/src/pages/sales/SalesOrderPage.tsx` (page)
-  - `OrderOverview.tsx` (progress strip, financial summary, customer panel)
+  - `OrderOverview.tsx` (outstanding / settlement line, financial summary, customer panel)
   - `OrderDocumentsTabs.tsx` (Invoices, Payments, Approvals)
   - `order-progress.ts` (formulas)
   - `line-availability.tsx` / `use-lines-availability.ts` (Available column)
