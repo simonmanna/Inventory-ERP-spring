@@ -13,6 +13,8 @@ export function AssetDashboardPage() {
   const navigate = useNavigate();
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canView = hasPermission(PERMISSIONS.fixedAsset.read);
+  const canRunDepreciation = hasPermission(PERMISSIONS.assetDepreciation.read) || hasPermission(PERMISSIONS.assetDepreciation.run);
+  const canImport = hasPermission(PERMISSIONS.fixedAsset.create);
   const { data: summary } = useAssetDashboardSummary();
   const { data: upcoming } = useAssetDashboardUpcoming();
 
@@ -31,9 +33,11 @@ export function AssetDashboardPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{tx('Fixed Assets Dashboard')}</h1>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => navigate('/fixed-assets')}>{tx('Asset Register')}</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => navigate('/fixed-assets/register')}>{tx('Asset Register')}</Button>
           <Button variant="outline" onClick={() => navigate('/fixed-assets/categories')}>{tx('Categories')}</Button>
+          {canRunDepreciation && <Button onClick={() => navigate('/fixed-assets/depreciation')}>{tx('Run Depreciation')}</Button>}
+          {canImport && <Button variant="outline" onClick={() => navigate('/fixed-assets/import')}>{tx('Opening Balances Import')}</Button>}
         </div>
       </div>
 

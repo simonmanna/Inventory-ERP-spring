@@ -55,6 +55,8 @@ export const RULES: readonly Rule[] = [
     'opening-stock-runs', 'opening-stock-run', 'opening-stock-reconciliation',
     // IIP E3 product import runs: history of a write action, read fresh
     'product-import-runs',
+    // ADR-S103 fixed-asset go-live import batches: history of a write action, read fresh
+    'fixed-assets-import',
   ]],
   ['cache-strict', [
     /report/, /^balance-sheet/, 'pnl', 'trial-balance', 'general-ledger', /^cash-flow(?!-operation-types)/, 'ap-aging', 'ar-aging',

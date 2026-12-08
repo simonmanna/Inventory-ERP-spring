@@ -626,6 +626,8 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: '/fixed-assets', label: tx('Asset Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.fixedAsset.read },
       { to: '/fixed-assets/register', label: tx('Asset Register'), icon: Building2, permission: PERMISSIONS.fixedAsset.read },
+      { to: '/fixed-assets/depreciation', label: tx('Run Depreciation'), icon: TrendingDown, permission: PERMISSIONS.assetDepreciation.run },
+      { to: '/fixed-assets/import', label: tx('Opening Balances Import'), icon: FileSpreadsheet, permission: PERMISSIONS.fixedAsset.create, group: 'Configuration' },
       { to: '/fixed-assets/categories', label: tx('Asset Categories'), icon: Tag, permission: PERMISSIONS.assetCategory.read, group: 'Configuration' },
     ],
   },
