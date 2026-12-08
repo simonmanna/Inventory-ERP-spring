@@ -153,9 +153,9 @@ const quoteToOrderSteps = (): TourStep[] => [
   },
   {
     route: '/sales/orders/:id',
-    anchor: 'sales.order.progress',
+    anchor: 'sales.order.links',
     title: tx('Your sales order'),
-    body: tx('The order carries the customer, lines and prices of the quotation. The progress bars follow its approval, delivery, invoicing and collection.'),
+    body: tx('The order carries the customer, lines and prices of the quotation. These buttons open its quotation, deliveries and invoices.'),
     advanceOn: 'next',
   },
 ];

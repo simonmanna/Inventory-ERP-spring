@@ -1336,6 +1336,8 @@ Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).
   - Unsaved-changes guard for in-app links and Back / Forward.
 - **Detail screen:**
   - Progress for approval, delivery, invoicing and collection (formulas in the flow doc); the ribbon is removed.
+    *2026-12-08, owner request:* the four progress cards were removed from the order page; the outstanding /
+    deposits / settlement line stays (confirmed orders only). The formulas still drive the financial summary.
   - Overview, Invoices (paid and balance per document), Payments, Approvals and Activity tabs.
   - One primary action per state.
   - One entry point each for creating a delivery and an invoice (the menu's "Create invoice" and the fulfilment panel's fleet "Create delivery order" are removed from this page; fleet still creates delivery orders from a sales order on its own screens).
