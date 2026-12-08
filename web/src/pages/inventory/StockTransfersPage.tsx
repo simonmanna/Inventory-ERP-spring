@@ -124,7 +124,9 @@ export function StockTransfersPage() {
       id: tr.id,
       code: tr.transferCode,
       rows: tr.items
-        .map((it) => ({ itemId: it.id, productName: it.productName, open: outstanding(it), received: '', damaged: '', short: '' }))
+        // Two variants of one product are two lines: the variant names them apart (2026-12-08).
+        .map((it) => ({ itemId: it.id, productName: it.variantName ? `${it.productName} · ${it.variantName}` : it.productName,
+          open: outstanding(it), received: '', damaged: '', short: '' }))
         .filter((r) => r.open > 0)
         .map((r) => ({ ...r, received: String(r.open) })),
     });

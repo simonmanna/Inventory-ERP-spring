@@ -277,8 +277,8 @@ public class InventoryQueryService {
         Map<String, Object> product = SqlRows.one(jdbc.sql("SELECT id, code, name, sku, barcode, description,"
                         + " \"productType\", \"costingMethod\", \"minQuantity\", \"reorderQty\", \"batchTracking\","
                         + " \"trackInventory\", \"stockPolicy\", \"uomId\", \"purchaseUomId\", \"salesPrice\", \"costPrice\","
-                        + " \"isActive\", \"createdAt\", \"updatedAt\", \"categoryId\", \"supplierId\" FROM \"Product\""
-                        + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL LIMIT 1")
+                        + " \"isActive\", \"createdAt\", \"updatedAt\", \"categoryId\", \"supplierId\", \"hasVariants\""
+                        + " FROM \"Product\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL LIMIT 1")
                 .params(productId, org()));
         if (product == null) {
             throw ApiException.notFound("Product not found");
@@ -304,9 +304,14 @@ public class InventoryQueryService {
         // Hardening R5a: every include below is read with one query per relation (was one or two per row).
         Map<String, Map<String, Object>> itemLocations = refs("id, code, name, type::text AS type",
                 "InventoryLocation", idsOf(items, "locationId"));
+        // 2026-12-08 (owner request, post-parity): each quant names its variant, so a product with variants shows its
+        // stock per variant instead of several unnamed rows per location.
+        Map<String, Map<String, Object>> itemVariants = refs("id, name, sku, \"isActive\"", "ProductVariant",
+                idsOf(items, "variantId"));
         for (Map<String, Object> i : items) {
             onHand = onHand.add(dec(i, "quantity"));
             i.put("location", ref(itemLocations, i.get("locationId"), null));
+            i.put("variant", ref(itemVariants, i.get("variantId"), null));
         }
         List<Map<String, Object>> batches = new ArrayList<>();
         if (Boolean.TRUE.equals(product.get("batchTracking"))) {
@@ -366,6 +371,52 @@ public class InventoryQueryService {
         return Obj.of("product", product, "items", items, "totalOnHand", JsNumbers.js(onHand), "totalValue",
                 cost ? JsNumbers.js(value) : null, "batches", batches, "recentLedger", ledger, "menuProducts",
                 menuProducts, "purchaseOrderLines", poLines);
+    }
+
+    /**
+     * On-hand of one product per variant (2026-12-08, owner request, post-parity: count and adjust a variant's stock
+     * against its own figure). Every active variant, plus an archived variant that still holds stock, with its quantity
+     * in the readable locations (one location when {@code locationId} is given; outside the caller's data access 403).
+     * Stock held without a variant (received before the product got variants) is one more row with {@code variantId}
+     * null, listed only while it is not zero. Quantities are in the product's stock unit.
+     */
+    public List<Map<String, Object>> variantStock(String productId, String locationId) {
+        List<String> locs = scope.readLocations(locationId);
+        Boolean hasVariants = jdbc.sql("SELECT \"hasVariants\" FROM \"Product\" WHERE id = ? AND \"organizationId\" = ?"
+                + " AND \"deletedAt\" IS NULL").params(productId, org()).query(Boolean.class).optional().orElse(null);
+        if (hasVariants == null) {
+            throw ApiException.notFound("Product not found");
+        }
+        List<Object> params = new ArrayList<>(List.of(org(), productId));
+        String locFilter = "";
+        if (locs != null) {
+            locFilter = " AND s.\"locationId\" = ANY(?::text[])";
+            params.add(locs.toArray(String[]::new));
+        }
+        Map<String, BigDecimal> onHand = new HashMap<>();
+        boolean legacyQuant = false;
+        for (Map<String, Object> g : jdbc.sql("SELECT s.\"variantId\", COALESCE(SUM(s.quantity), 0) AS q FROM"
+                + " \"StockItem\" s WHERE s.\"organizationId\" = ? AND s.\"productId\" = ?" + locFilter
+                + " GROUP BY s.\"variantId\"").params(params).query().listOfRows()) {
+            onHand.put(g.get("variantId") == null ? "" : g.get("variantId").toString(), Money.dec(g.get("q")));
+            legacyQuant |= g.get("variantId") == null;
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> v : SqlRows.list(jdbc.sql("SELECT id, name, sku, \"isActive\" FROM \"ProductVariant\""
+                + " WHERE \"productId\" = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL ORDER BY \"isActive\" DESC,"
+                + " name").params(productId, org()))) {
+            BigDecimal q = onHand.getOrDefault(v.get("id").toString(), Money.ZERO);
+            if (Boolean.TRUE.equals(v.get("isActive")) || q.signum() != 0) {
+                out.add(Obj.of("variantId", v.get("id"), "name", v.get("name"), "sku", v.get("sku"), "isActive",
+                        v.get("isActive"), "quantity", JsNumbers.js(q)));
+            }
+        }
+        BigDecimal legacy = onHand.getOrDefault("", Money.ZERO);
+        if (legacyQuant && legacy.signum() != 0) {
+            out.add(Obj.of("variantId", null, "name", null, "sku", null, "isActive", true, "quantity",
+                    JsNumbers.js(legacy)));
+        }
+        return out;
     }
 
     /**

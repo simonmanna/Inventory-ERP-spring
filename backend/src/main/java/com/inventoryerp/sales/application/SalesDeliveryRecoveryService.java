@@ -174,6 +174,7 @@ public class SalesDeliveryRecoveryService {
         if ("virtual".equals(target.get("type")) || h.locationId.equals(to)) {
             throw ApiException.badRequest("Released goods go back to a stock location, not a virtual one");
         }
+        lockAndCheck(h, to);
         StockMove m = StockMove.transfer(h.productId, h.locationId, to, h.quantity).variant(h.variantId)
                 .reference("Quarantine release").source("sales_quarantine", h.productId).notes(h.notes)
                 .quarantineFlow();
@@ -191,6 +192,7 @@ public class SalesDeliveryRecoveryService {
         if (blank(h.notes)) {
             throw ApiException.badRequest("Give the reason the goods are scrapped");
         }
+        lockAndCheck(h, null);
         StockMove m = StockMove.of(h.productId, h.locationId, h.quantity).variant(h.variantId).moveType("waste")
                 .reference("Quarantine scrap").source("sales_quarantine", h.productId).notes("Scrapped from quarantine: "
                         + h.notes).quarantineFlow();
@@ -203,7 +205,7 @@ public class SalesDeliveryRecoveryService {
 
     private record Held(String productId, String variantId, String locationId, BigDecimal quantity, String notes) {}
 
-    /** The quarantined stock a release or scrap names, checked against what is there. */
+    /** The quarantined stock a release or scrap names (checked against what is there by {@link #lockAndCheck}). */
     private Held held(Map<String, Object> in) {
         String product = str(in.get("productId"));
         String variant = blank(str(in.get("variantId"))) ? null : str(in.get("variantId"));
@@ -217,14 +219,30 @@ public class SalesDeliveryRecoveryService {
         if (from == null || !locs.contains(from)) {
             throw ApiException.badRequest("Only goods in the sales quarantine can be released or scrapped here");
         }
-        Map<String, Object> s = db.row("SELECT quantity FROM \"StockItem\" WHERE \"organizationId\" = ? AND \"productId\" = ?"
-                + " AND \"locationId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? FOR UPDATE", org(), product, from, variant);
-        BigDecimal there = s == null ? BigDecimal.ZERO : dec(s.get("quantity"));
-        if (qty.compareTo(there.add(EPS)) > 0) {
-            throw ApiException.badRequest("Only " + there.stripTrailingZeros().toPlainString() + " is in quarantine");
-        }
         return new Held(product, variant, from, qty, str(in.get("notes")) == null ? str(in.get("reason"))
                 : str(in.get("notes")));
+    }
+
+    /**
+     * Takes the stock engine's locks of the quarantine quant (and of the release target) in the engine order — costing,
+     * then each quant's advisory lock — before locking the quarantine {@code StockItem} row and checking the quantity.
+     * The row used to be locked first, the reverse of every engine move (lock hierarchy L3 → L4 → L5), so a release or
+     * scrap racing a movement of the same quant could deadlock (2026-12-08 inventory readiness check).
+     */
+    private void lockAndCheck(Held h, String to) {
+        List<StockService.Cell> cells = new ArrayList<>();
+        cells.add(new StockService.Cell(h.productId, h.variantId, h.locationId));
+        if (to != null) {
+            cells.add(new StockService.Cell(h.productId, h.variantId, to));
+        }
+        stock.lockCells(cells);
+        Map<String, Object> s = db.row("SELECT quantity FROM \"StockItem\" WHERE \"organizationId\" = ? AND \"productId\" = ?"
+                + " AND \"locationId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? FOR UPDATE", org(), h.productId,
+                h.locationId, h.variantId);
+        BigDecimal there = s == null ? BigDecimal.ZERO : dec(s.get("quantity"));
+        if (h.quantity.compareTo(there.add(EPS)) > 0) {
+            throw ApiException.badRequest("Only " + there.stripTrailingZeros().toPlainString() + " is in quarantine");
+        }
     }
 
     private static void serials(StockMove m, Map<String, Object> in) {

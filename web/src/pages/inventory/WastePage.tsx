@@ -41,9 +41,14 @@ const WASTE_LIST_LIMIT = 500;
 
 interface WasteItem {
   id: string; productId: string; productName: string; unit: string | null;
+  /** The line's variant (2026-12-08); null without one. */
+  variantId?: string | null; variantName?: string | null;
   qty: string | number; unitCost: string | number; totalCost: string | number;
   batchNumber: string | null; isExpiry: boolean;
 }
+
+/** A waste line's product, with its variant when it has one. */
+const lineName = (i: WasteItem) => (i.variantName ? `${i.productName} · ${i.variantName}` : i.productName);
 interface WasteRow {
   id: string; wasteCode: string; createdAt: string; category: string; status: string; notes: string | null;
   totalValue: string | number; postedAt: string | null; approvedAt: string | null;
@@ -406,8 +411,8 @@ export function WastePage() {
                       <td className="px-3 py-2 whitespace-nowrap">{dateTime(r.createdAt)}</td>
                       <td className="px-3 py-2">{r.location ? `${r.location.code} — ${r.location.name}` : '—'}</td>
                       <td className="px-3 py-2"><Badge variant="outline" className="text-xs">{CATEGORY_LABELS[r.category] ?? r.category}</Badge></td>
-                      <td className="px-3 py-2 max-w-64 truncate text-muted-foreground" title={r.items.map((i) => i.productName).join(', ')}>
-                        {r.items.length === 1 ? `${r.items[0].productName} × ${fmtQty(Number(r.items[0].qty))}` : `${r.items.length} items`}
+                      <td className="px-3 py-2 max-w-64 truncate text-muted-foreground" title={r.items.map(lineName).join(', ')}>
+                        {r.items.length === 1 ? `${lineName(r.items[0])} × ${fmtQty(Number(r.items[0].qty))}` : `${r.items.length} items`}
                       </td>
                       <td className="px-3 py-2 text-right font-mono tabular-nums">
                         {costMoney((r.totalValue))}
@@ -733,6 +738,7 @@ export function WastePage() {
                         <tr key={i.id} className="border-b last:border-0">
                           <td className="px-2 py-1.5">
                             {i.productName}
+                            {i.variantName ? <span className="ml-1 text-muted-foreground">· {i.variantName}</span> : null}
                             {i.isExpiry && <Badge variant="outline" className="ml-2 text-[10px]">{tx('expiry')}</Badge>}
                           </td>
                           <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtQty(Number(i.qty))}{i.unit ? ` ${i.unit}` : ''}</td>

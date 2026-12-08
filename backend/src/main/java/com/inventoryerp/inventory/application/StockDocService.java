@@ -1712,12 +1712,28 @@ public class StockDocService {
     private void withItems(List<Map<String, Object>> docs, String table, Class<?> type, String fk) {
         Map<Object, List<Map<String, Object>>> byDoc = new HashMap<>();
         if (!docs.isEmpty()) {
-            for (Map<String, Object> item : SqlRows.list(type, jdbc.sql("SELECT * FROM \"" + table + "\" WHERE \"" + fk
-                    + "\" = ANY(?::text[]) AND \"organizationId\" = ?").params(ids(docs), org()))) {
+            for (Map<String, Object> item : withVariantNames(SqlRows.list(type, jdbc.sql("SELECT * FROM \"" + table
+                    + "\" WHERE \"" + fk + "\" = ANY(?::text[]) AND \"organizationId\" = ?").params(ids(docs), org())))) {
                 byDoc.computeIfAbsent(item.get(fk), k -> new ArrayList<>()).add(item);
             }
         }
         docs.forEach(d -> d.put("items", byDoc.getOrDefault(d.get("id"), new ArrayList<>())));
+    }
+
+    /**
+     * 2026-12-08 (owner request, post-parity): each line names its variant ({@code variantName}, null without one), so
+     * a document of a product with variants says which variant moved. Archived variants keep their name. One query.
+     */
+    private List<Map<String, Object>> withVariantNames(List<Map<String, Object>> lines) {
+        String[] variantIds = lines.stream().map(l -> str(l, "variantId")).filter(java.util.Objects::nonNull).distinct()
+                .toArray(String[]::new);
+        Map<Object, Object> names = new HashMap<>();
+        if (variantIds.length > 0) {
+            jdbc.sql("SELECT id, name FROM \"ProductVariant\" WHERE id = ANY(?::text[]) AND \"organizationId\" = ?")
+                    .params(variantIds, org()).query().listOfRows().forEach(r -> names.put(r.get("id"), r.get("name")));
+        }
+        lines.forEach(l -> l.put("variantName", l.get("variantId") == null ? null : names.get(l.get("variantId"))));
+        return lines;
     }
 
     /** {@link #withLocation} for a list of documents, in one query. */
@@ -1794,15 +1810,17 @@ public class StockDocService {
             return null;
         }
         String id = str(doc, "id");
+        List<Map<String, Object>> lines;
         if (doc.containsKey("outCode")) {
-            doc.put("items", items("StockOutItem", StockOutItem.class, "stockOutId", id));
+            lines = items("StockOutItem", StockOutItem.class, "stockOutId", id);
         } else if (doc.containsKey("wasteCode")) {
-            doc.put("items", items("WasteItem", WasteItem.class, "wasteId", id));
+            lines = items("WasteItem", WasteItem.class, "wasteId", id);
         } else if (doc.containsKey("adjCode")) {
-            doc.put("items", items("StockAdjustmentItem", StockAdjustmentItem.class, "adjId", id));
+            lines = items("StockAdjustmentItem", StockAdjustmentItem.class, "adjId", id);
         } else {
-            doc.put("items", items("StockTransferItem", StockTransferItem.class, "transferId", id));
+            lines = items("StockTransferItem", StockTransferItem.class, "transferId", id);
         }
+        doc.put("items", withVariantNames(lines));
         return doc;
     }
 
