@@ -97,6 +97,16 @@ H2, H10), engine remediations (skip_expired, serials on base quantity, count mod
 [inventory → Status](spec/inventory.md#status). A tie-out variance is now its own advisory close-checklist item
 (`inventory_gl_tieout`) and no longer blocks a period close — `PeriodCloseChecklistIT`.
 
+**Inventory readiness check and variant adjustments** (Spring-native, 2026-12-08, branch `fix/inventory-variant-adjust`):
+- `GET /inventory/items/{productId}/variant-stock` (`inventory:read`). Item detail gains `hasVariants` and a `variant` on
+  each stock row; stock document lines gain `variantName`
+  ([spec](spec/inventory.md#variant-stock-on-adjustments-2026-12-08-owner-request-not-in-nest-awaiting-owner-approval)).
+- Variant-aware adjustment form, picker, waste, transfer and item screens.
+- Quarantine release / scrap lock order fixed ([sales](spec/sales.md)).
+- Untracked recipe ingredients no longer issued ([pos deviation](spec/pos.md)).
+- Tests: `VariantStockAdjustmentIT`, `SalesQuarantineLockOrderRaceIT`,
+  `PosStockPostingIT.untrackedRecipeIngredientIsNotIssued`, `InventoryIT` matrix 157.
+
 **Posting integrity (ACC-8 tests, salvaged from `phase/acc-hardening`):** the VAT-period lock holds for invoice
 cancellations (reversed today), explicit back-dated reversals and drafts approved after settlement; concurrent
 reversals of one entry yield exactly one — `Acc8PostingIntegrityIT`.

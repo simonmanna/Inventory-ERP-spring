@@ -9,6 +9,9 @@ export interface StockTransferItem {
   id: string;
   productId: string;
   productName: string;
+  /** The line's variant (2026-12-08); null without one. */
+  variantId?: string | null;
+  variantName?: string | null;
   unit: string | null;
   qtyRequested: number;
   qtyTransferred: number;

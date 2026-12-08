@@ -1053,6 +1053,35 @@ existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
   recipients default to `inventory_count:submit` holders): one alert per location with products due and not in an
   open cycle count, only while `inventory.cycleCountDueAlerts` is on. No new route. Alert catalog 12 → 13.
 
+### Variant stock on adjustments (2026-12-08, owner request; not in Nest, awaiting owner approval)
+
+The engine already counted and adjusted stock per variant (ADR-S058), but the screens did not show a variant's own stock,
+so a variant line was counted blind. One new read route, three additive response fields, the rest is web.
+
+- **`GET /inventory/items/{productId}/variant-stock?locationId=`** (`inventory:read`). One row per active variant, plus
+  archived variants that still hold stock: `{variantId, name, sku, isActive, quantity}`, active first, then by name.
+  A `variantId: null` row (name and sku null) is added when the product holds stock without a variant (received before
+  it got variants). Without `locationId` the quantities add up every location the user may read. Location scope
+  applies (403 "This location is outside your data access"); a deleted product or another organization's is 404
+  "Product not found". A product without variants answers its single no-variant row. Inventory route matrix 156 → 157.
+- **Item detail** `GET /inventory/items/{productId}`: `product.hasVariants`, and each stock row in `items` carries
+  `variant {id, name, sku, isActive}` (null for stock without a variant).
+- **Stock document lines**: adjustment, waste, stock-out and transfer lines (detail and list) carry `variantName`
+  (null without a variant).
+- **Web.**
+  - Adjustment form:
+    - A variant line shows that variant's system quantity at the location and its difference, and prefills the
+      actual with it.
+    - The variant picker shows each variant's on-hand. It offers archived variants that still hold stock, and
+      "No variant (existing stock)" when stock without a variant exists; that line is sent without `variantId` (the
+      engine's existing-stock rule).
+    - A scanned variant barcode keeps its variant.
+    - Saved lines name the variant.
+  - Waste and transfer screens name the variant on saved lines and in the receive dialog.
+  - The item page shows one card per location with a per-variant breakdown. A location used to repeat once per
+    variant, unnamed.
+- Tests: `VariantStockAdjustmentIT` (4), `InventoryIT` matrix 157, web `variant-stock.test.ts`.
+
 ## Status
 
 P3a: 69/69 routes. Tests: `InventoryIT` (locations, items, ledger, document flows incl. approve + reverse, transit,

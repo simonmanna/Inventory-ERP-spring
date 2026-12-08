@@ -12,6 +12,9 @@ import { cn } from '@/lib/utils';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { useProductVariantOptions, useVariantConfig, type VariantOption } from './variants-api';
+import type { VariantStockRow } from '@/features/inventory/variant-stock';
+
+const fmtOnHand = (n: number) => Number(n.toFixed(4)).toLocaleString(undefined, { maximumFractionDigits: 4 });
 
 /**
  * Value of the "No variant (existing stock)" choice ({@link VariantSelectProps.allowNoVariant}): the product's stock
@@ -32,14 +35,27 @@ interface VariantSelectProps {
    * server accepts without a variant while the location still holds stock without one.
    */
   allowNoVariant?: boolean;
+  /**
+   * The product's on-hand per variant at the line's location (`GET /inventory/items/:id/variant-stock`, 2026-12-08).
+   * When given, each choice shows its on-hand instead of its price, an archived variant that still holds stock can be
+   * chosen (to count or move it out), and stock held without a variant is offered as "No variant (existing stock)".
+   */
+  stock?: VariantStockRow[];
+  /** Stock unit shown after the on-hand figures. */
+  unit?: string | null;
 }
 
-export function VariantSelect({ productId, value, onChange, disabled, className, label, allowNoVariant }: VariantSelectProps) {
+export function VariantSelect({ productId, value, onChange, disabled, className, label, allowNoVariant, stock, unit }: VariantSelectProps) {
   const { data: options = [], isSuccess } = useProductVariantOptions(productId ?? undefined, !disabled);
+  const onHand = stock ? new Map(stock.map((r) => [r.variantId ?? NO_VARIANT, Number(r.quantity)])) : undefined;
+  // Archived variants still holding stock (only with `stock`): selectable, so their stock can be counted down.
+  const stockArchived = (stock ?? []).filter((r) => r.variantId && !r.isActive && !options.some((o) => o.id === r.variantId));
+  const noVariantStock = !!stock?.some((r) => r.variantId === null && Number(r.quantity) !== 0);
+  const offerNoVariant = allowNoVariant || noVariantStock;
   // The saved variant is not among the active choices: either archived since (kept, shown read-only) or a variant of
   // another product (product changed on the line, cleared). Only then are the product's archived variants loaded.
   const missing = !disabled && !!productId && !!value && value !== NO_VARIANT && isSuccess
-    && !options.some((o) => o.id === value);
+    && !options.some((o) => o.id === value) && !stockArchived.some((r) => r.variantId === value);
   const { data: cfg, isSuccess: cfgLoaded } = useVariantConfig(missing ? productId ?? undefined : undefined);
   const archived = missing ? cfg?.variants.find((v) => v.id === value) : undefined;
 
@@ -51,16 +67,22 @@ export function VariantSelect({ productId, value, onChange, disabled, className,
   if (disabled) {
     return label ? <span className="mt-0.5 block text-xs text-muted-foreground">{label}</span> : null;
   }
-  if (!productId || (options.length === 0 && !archived)) return null;
+  if (!productId || (options.length === 0 && !archived && stockArchived.length === 0 && !noVariantStock)) return null;
+  const qty = (id: string) => onHand && (
+    <span className="ml-1 text-muted-foreground tabular-nums">
+      · {tx('on hand {{qty}}', { qty: fmtOnHand(onHand.get(id) ?? 0) })}{unit ? ` ${unit}` : ''}
+    </span>
+  );
   return (
     <Select value={value ?? ''} onValueChange={(v) => onChange(v, options.find((o) => o.id === v) ?? null)}>
       <SelectTrigger className={cn('mt-1 h-7 text-xs', (!value || archived) && 'border-amber-500 text-amber-700', className)}>
         <SelectValue placeholder={tx('Choose variant…')} />
       </SelectTrigger>
       <SelectContent className="max-h-72">
-        {allowNoVariant && (
+        {offerNoVariant && (
           <SelectItem key={NO_VARIANT} value={NO_VARIANT}>
             {tx('No variant (existing stock)')}
+            {qty(NO_VARIANT)}
           </SelectItem>
         )}
         {archived && (
@@ -74,7 +96,15 @@ export function VariantSelect({ productId, value, onChange, disabled, className,
           <SelectItem key={o.id} value={o.id}>
             {o.name}
             {o.sku ? <span className="ml-1 text-muted-foreground">· {o.sku}</span> : null}
-            <span className="ml-1 text-muted-foreground tabular-nums">· {money(o.salesPrice)}</span>
+            {onHand ? qty(o.id) : <span className="ml-1 text-muted-foreground tabular-nums">· {money(o.salesPrice)}</span>}
+          </SelectItem>
+        ))}
+        {stockArchived.map((r) => (
+          <SelectItem key={r.variantId!} value={r.variantId!}>
+            {r.name}
+            {r.sku ? <span className="ml-1 text-muted-foreground">· {r.sku}</span> : null}
+            <span className="ml-1 text-muted-foreground">({tx('Archived')})</span>
+            {qty(r.variantId!)}
           </SelectItem>
         ))}
       </SelectContent>

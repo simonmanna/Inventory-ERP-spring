@@ -1943,9 +1943,15 @@ public class PosInvoiceService {
                 if (!Boolean.TRUE.equals(tracked)) {
                     continue;
                 }
-                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
+                List<Map<String, Object>> recipe = SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
                         + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(it.get("menuItemId"),
-                                orgId))) {
+                                orgId));
+                Set<String> trackedIngredients = trackedProducts(orgId, recipe.stream()
+                        .map(r -> (String) r.get("productId")).toList());
+                for (Map<String, Object> ing : recipe) {
+                    if (!trackedIngredients.contains((String) ing.get("productId"))) {
+                        continue; // not stock-tracked: never issued, so never reserved
+                    }
                     BigDecimal q = baseQty((String) ing.get("productId"), (String) ing.get("uomId"),
                             Money.qtyMul(ing.get("quantity"), lineQty));
                     if (q != null && q.signum() > 0) {
@@ -2809,9 +2815,17 @@ public class PosInvoiceService {
                     + " Add a recipe or turn off inventory tracking for this item.");
         }
         String name = menuItem == null || menuItem.get("name") == null ? "menu item" : (String) menuItem.get("name");
+        // 2026-12-08 (inventory readiness, deviation from Nest): an ingredient whose product is not stock-tracked is
+        // not issued, the rule product lines and kitchen waste already follow. Issuing it drove the untracked
+        // product's quant negative on every sale (DEMO: five pastry products).
+        Set<String> stocked = trackedProducts(orgId, recipe.stream().map(r -> (String) PosSql.map(r).get("productId"))
+                .toList());
         // Audit S-2: ingredients in the engine's lock order (one transaction per line issues them all).
         for (Object o : StockMove.inLockOrder(recipe, r -> (String) PosSql.map(r).get("productId"), r -> null)) {
             Map<String, Object> ing = PosSql.map(o);
+            if (!stocked.contains((String) ing.get("productId"))) {
+                continue;
+            }
             BigDecimal qty = Money.qtyMul(ing.get("quantity"), effective);
             if (qty.signum() <= 0) {
                 continue;
@@ -2833,6 +2847,16 @@ public class PosInvoiceService {
                         null);
             }
         }
+    }
+
+    /** The ids among {@code productIds} whose product is stock-tracked, in one query. */
+    private Set<String> trackedProducts(String orgId, java.util.Collection<String> productIds) {
+        List<String> ids = productIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(jdbc.sql("SELECT id FROM \"Product\" WHERE id IN (:ids) AND \"organizationId\" = :org"
+                + " AND \"trackInventory\" = true").param("ids", ids).param("org", orgId).query(String.class).list());
     }
 
     /** Paid modifiers + accompaniments; returns {componentId, componentType, productId, error} per failure. */

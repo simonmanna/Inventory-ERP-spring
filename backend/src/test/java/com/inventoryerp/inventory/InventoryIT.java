@@ -865,7 +865,8 @@ class InventoryIT extends ApiTestSupport {
         // 144: GET /inventory/cost-explanation (accounting and costing review) and GET /inventory/staff-options
         // (readiness blocker UB1) joined the 142 routes; 145: GET /inventory/reports/integrity (hardening R0);
         // 146: GET /inventory/reports/feature-usage (IPR R6); 153: the 7 opening-stock import routes (IPR R5);
-        // 154: POST /inventory/stock-outs/{id}/cancel (IIP S8); 156: IIP E1 serial list + serial lookup.
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.inventory")).isEqualTo(156);
+        // 154: POST /inventory/stock-outs/{id}/cancel (IIP S8); 156: IIP E1 serial list + serial lookup;
+        // 157: GET /inventory/items/{productId}/variant-stock (variant adjustments, 2026-12-08).
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.inventory")).isEqualTo(157);
     }
 }

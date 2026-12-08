@@ -326,6 +326,42 @@ class PosStockPostingIT extends ApiTestSupport {
         ok(200, "GET", "/pos/posting-monitor/jobs?status=done", null);
     }
 
+    @Test
+    @DisplayName("2026-12-08: a recipe ingredient whose product is not stock-tracked is not issued (no negative quant),"
+            + " the tracked ingredient still is, and the bill reserves only the tracked one")
+    void untrackedRecipeIngredientIsNotIssued() {
+        String tracked = stockProduct("ING-T-" + UUID.randomUUID().toString().substring(0, 6));
+        String untracked = ok(201, "POST", "/products", Map.of("code", "ING-U-" + UUID.randomUUID().toString()
+                .substring(0, 6), "name", "Pastry (not stocked)", "productType", "stockable", "trackInventory", false,
+                "costingMethod", "AVCO", "costPrice", 0, "salesPrice", 0)).get("id").asString();
+        JsonNode item = ok(201, "POST", "/pos/menu/items", Map.of("name", "Croissant plate " + UUID.randomUUID(),
+                "basePrice", 3000, "ingredients", List.of(Map.of("productId", tracked, "quantity", 2),
+                        Map.of("productId", untracked, "quantity", 1))));
+        Res sale = call("POST", "/pos/checkout", Map.of("cashSessionId", sessionId, "lines", List.of(Map.of(
+                "menuItemId", item.get("id").asString(), "description", "Croissant plate", "quantity", 3,
+                "unitPrice", 3000)), "tenders", List.of(Map.of("method", "cash", "amount", 9000))),
+                Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", UUID.randomUUID().toString()));
+        assertThat(sale.status()).as(sale.raw().body()).isEqualTo(200);
+        String invoiceId = sale.body().get("invoiceId").asString();
+        String jobId = jdbc.sql("SELECT id FROM \"StockPostingJob\" WHERE \"invoiceId\" = ?").param(invoiceId)
+                .query(String.class).single();
+        if (!"done".equals(jdbc.sql("SELECT status FROM \"StockPostingJob\" WHERE id = ?").param(jobId)
+                .query(String.class).single())) {
+            asOrgRun(() -> monitor.drainSession(sessionId));
+        }
+        assertThat(jdbc.sql("SELECT status FROM \"StockPostingJob\" WHERE id = ?").param(jobId).query(String.class)
+                .single()).isEqualTo("done");
+        assertThat(onHand(tracked)).isEqualByComparingTo("94");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"StockItem\" WHERE \"productId\" = ? AND quantity <> 0")
+                .param(untracked).query(Long.class).single()).as("no quant for the untracked product").isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"productId\" = ?").param(untracked)
+                .query(Long.class).single()).as("no ledger row for the untracked product").isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"InvoiceItemRecipeIngredient\" WHERE \"invoiceId\" = ? AND"
+                + " \"productId\" = ?").params(invoiceId, untracked).query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"StockReservation\" WHERE \"productId\" = ?").param(untracked)
+                .query(Long.class).single()).as("never reserved").isZero();
+    }
+
     String unit(String code) {
         String id = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"UnitOfMeasure\" (id, \"organizationId\", code, name, category, factor, ratio,"

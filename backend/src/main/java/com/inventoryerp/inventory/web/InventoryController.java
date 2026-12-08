@@ -312,6 +312,17 @@ public class InventoryController {
         return queries.getItemDetail(productId, locationId);
     }
 
+    /**
+     * 2026-12-08 (owner request, post-parity): on-hand of one product per variant, at {@code locationId} or across the
+     * readable locations; stock held without a variant is a row with {@code variantId} null.
+     */
+    @GetMapping("/items/{productId}/variant-stock")
+    @RequirePermissions(Permissions.INVENTORY__READ)
+    public List<Map<String, Object>> variantStock(@PathVariable String productId,
+            @RequestParam(required = false) String locationId) {
+        return queries.variantStock(productId, locationId);
+    }
+
     @GetMapping("/stats")
     @RequirePermissions(Permissions.INVENTORY__READ)
     public Map<String, Object> stats(@RequestParam(required = false) String stockOnly) {

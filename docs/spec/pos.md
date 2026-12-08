@@ -894,6 +894,23 @@ without `tip` behaves exactly as before.
 
 Tests: `PosTipsIT` (8, red before the change, green after), `PosSaleIT` matrix 243, web `tips.test.ts`.
 
+### Untracked recipe ingredients are not issued (2026-12-08, inventory readiness check; awaiting owner approval)
+
+Nest issues, and reserves, every ingredient in the recipe of a stock-tracked menu item. That includes ingredients
+whose product has `trackInventory = false`, so each sale drove those quants negative at cost 0. Live DEMO showed it
+on five pastry products: `menu_recipe` issues on 2026-11-08, 12-01 and 12-04.
+
+- `issueMenuItemRecipe` and the menu-item branch of `reserveForInvoice` now skip such ingredients. They get no ledger
+  row, no `StockItem` change, no `InvoiceItemRecipeIngredient` row and no reservation. This is the rule plain product
+  lines and kitchen waste already follow.
+- Tracked ingredients are unchanged.
+- A refund or void restocks only what the sale issued (`stillOut`), so nothing comes back for a skipped ingredient.
+- Loss prevention's bottle-count "sold ml" sums `InvoiceItemRecipeIngredient`, so it now counts tracked ingredients
+  only. A bottle-counted product needs tracking anyway: its count is compared with system stock. Live has no
+  digital-weight products.
+- Negative quants that already exist are not repaired. A data repair needs its own approval.
+- Test: `PosStockPostingIT.untrackedRecipeIngredientIsNotIssued`.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

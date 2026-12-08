@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2, Save, CheckCircle2, XCircle, Eye, RefreshCw, Undo2 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
@@ -32,12 +32,15 @@ import {
 } from '@/features/inventory/stock-levels';
 import { tx } from '@/lib/i18n/tx';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
-import { VariantSelect } from '@/features/products/variant-select';
+import { NO_VARIANT, VariantSelect } from '@/features/products/variant-select';
 import { fetchVariantOptions } from '@/features/products/variants-api';
+import { type VariantStockRow, variantQty, variantStockQuery } from '@/features/inventory/variant-stock';
 
 interface AdjustmentItem {
   id: string; productId: string; productName: string; unit: string | null;
   qtySystem: string | number; qtyActual: string | number; qtyDiff: string | number;
+  /** The line's variant (2026-12-08); null for a product without variants or stock held without one. */
+  variantId?: string | null; variantName?: string | null;
 }
 interface AdjustmentRow {
   id: string; adjCode: string; createdAt: string; reason: string; status: string; notes: string | null;
@@ -50,7 +53,10 @@ interface AdjustmentRow {
 interface DraftLine {
   key: number;
   productId: string;
-  /** ADR-S058: variant of a product with variants (its stock is counted per variant). */
+  /**
+   * ADR-S058: variant of a product with variants (its stock is counted per variant); {@link NO_VARIANT} counts the
+   * stock held without a variant (received before the product got variants).
+   */
   variantId?: string | null;
   /** Counted quantity as typed; '' means not yet counted. */
   actual: string;
@@ -134,6 +140,30 @@ export function StockAdjustmentsPage() {
     [stockLevels.data],
   );
 
+  // 2026-12-08 (owner request): each product with variants on the form loads its on-hand per variant at the location,
+  // so a variant line shows its own system figure and difference instead of being counted blind.
+  const variantProductIds = useMemo(
+    () => [...new Set(lines.filter((l) => l.productId && (l.hasVariants || l.variantId)).map((l) => l.productId))],
+    [lines],
+  );
+  const variantStockQueries = useQueries({
+    queries: variantProductIds.map((pid) => ({ ...variantStockQuery(pid, locationId), enabled: showForm && !!locationId })),
+  });
+  const variantStockBy = new Map<string, VariantStockRow[] | undefined>(
+    variantProductIds.map((pid, i) => [pid, variantStockQueries[i]?.data]),
+  );
+  const variantStockFetching = variantStockQueries.some((q) => q.isFetching);
+  /** The on-hand a line is counted against: the variant's for a variant line, the product's otherwise. */
+  const variantLine = (l: DraftLine) => !!l.productId && (!!l.variantId || !!l.hasVariants);
+  const systemOf = (l: DraftLine): number | undefined => {
+    if (!l.productId) return undefined;
+    if (variantLine(l)) {
+      return l.variantId ? variantQty(variantStockBy.get(l.productId), l.variantId === NO_VARIANT ? null : l.variantId) : undefined;
+    }
+    return levelById.get(l.productId)?.totalQuantity ?? 0;
+  };
+  const prefill = (q: number | undefined) => (q === undefined ? '' : String(Number(q.toFixed(4))));
+
   const productOptions = useMemo(
     () => (stockLevels.data ?? []).map((s) => ({
       value: s.id,
@@ -153,7 +183,7 @@ export function StockAdjustmentsPage() {
   };
 
   const invalidateStock = () => {
-    for (const key of ['stock-adjustments', 'inventory-product-stock-levels', 'inventory-items', 'inventory-stats', 'inventory-ledger']) {
+    for (const key of ['stock-adjustments', 'inventory-product-stock-levels', 'inventory-items', 'inventory-stats', 'inventory-ledger', 'inventory-variant-stock', 'inventory-item-detail']) {
       qc.invalidateQueries({ queryKey: [key] });
     }
   };
@@ -161,12 +191,12 @@ export function StockAdjustmentsPage() {
   const filled = lines.filter((l) => l.productId);
   const lineCounts = new Map<string, number>();
   // One line per product and variant: two variants of one product are different stock.
-  const lineKey = (l: DraftLine) => `${l.productId}|${l.variantId ?? ''}`;
+  const lineKey = (l: DraftLine) => `${l.productId}|${l.variantId === NO_VARIANT ? '' : l.variantId ?? ''}`;
   for (const l of filled) lineCounts.set(lineKey(l), (lineCounts.get(lineKey(l)) ?? 0) + 1);
   const duplicateIds = new Set([...lineCounts].filter(([, n]) => n > 1).map(([id]) => id));
   const invalidActual = filled.some((l) => l.actual.trim() === '' || !Number.isFinite(Number(l.actual)) || Number(l.actual) < 0);
   const missingVariant = filled.some((l) => l.hasVariants !== false && !l.variantId);
-  const canSubmit = !missingVariant && !!locationId && !!responsibleId && !!approvedId && filled.length > 0 && !invalidActual && duplicateIds.size === 0 && !stockLevels.isFetching;
+  const canSubmit = !missingVariant && !!locationId && !!responsibleId && !!approvedId && filled.length > 0 && !invalidActual && duplicateIds.size === 0 && !stockLevels.isFetching && !variantStockFetching;
 
   const create = useMutation({
     mutationFn: async (post: boolean) => {
@@ -179,7 +209,7 @@ export function StockAdjustmentsPage() {
         notes: notes.trim() || undefined,
         items: filled.map((l) => ({
           productId: l.productId,
-          ...(l.variantId ? { variantId: l.variantId } : {}),
+          ...(l.variantId && l.variantId !== NO_VARIANT ? { variantId: l.variantId } : {}),
           qtyActual: Number(l.actual),
           unit: levelById.get(l.productId)?.uom ?? undefined,
         })),
@@ -236,15 +266,22 @@ export function StockAdjustmentsPage() {
   const updateLine = (key: number, patch: Partial<DraftLine>) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
-  const pickProduct = (key: number, productId: string) => {
+  const pickProduct = (key: number, productId: string, scannedVariantId: string | null = null) => {
     const level = levelById.get(productId);
-    // Review M-7: the listed on-hand is the total of all variants, so a product with variants is not pre-filled and
-    // needs its variant chosen; a product without variants is pre-filled with the system figure.
-    updateLine(key, { productId, variantId: null, actual: '', hasVariants: undefined });
-    fetchVariantOptions(qc, productId).then((options) => {
+    // Review M-7: the listed on-hand is the total of all variants, so a product with variants is pre-filled only once
+    // its variant is known (chosen, or scanned with its barcode) with that variant's own figure; a product without
+    // variants is pre-filled with the system figure.
+    updateLine(key, { productId, variantId: scannedVariantId, actual: '', hasVariants: undefined });
+    fetchVariantOptions(qc, productId).then(async (options) => {
       const hasVariants = options.length > 0;
+      let actual: string | undefined;
+      if (!hasVariants) actual = level ? prefill(level.totalQuantity) : undefined;
+      else if (scannedVariantId && locationId) {
+        const rows = await qc.fetchQuery(variantStockQuery(productId, locationId)).catch(() => undefined);
+        actual = rows ? prefill(variantQty(rows, scannedVariantId)) : undefined;
+      }
       setLines((prev) => prev.map((l) => (l.key === key && l.productId === productId
-        ? { ...l, hasVariants, actual: hasVariants || !level ? l.actual : String(Number(level.totalQuantity.toFixed(4))) }
+        ? { ...l, hasVariants, actual: actual ?? l.actual }
         : l)));
     }).catch(() => updateLine(key, { hasVariants: false }));
   };
@@ -258,10 +295,14 @@ export function StockAdjustmentsPage() {
       key = nl.key;
       setLines((p) => [...p, nl]);
     }
-    pickProduct(key, hit.productId);
+    // A variant's own barcode names the variant: keep it (it used to be dropped, leaving the line to be picked again).
+    pickProduct(key, hit.productId, hit.variantId ?? null);
   };
-  /** The product's on-hand is not per variant: a variant line is counted from scratch. */
-  const pickVariant = (key: number, variantId: string | null) => updateLine(key, { variantId, actual: '' });
+  /** A variant line is pre-filled with the variant's own on-hand at the location (blank until it is loaded). */
+  const pickVariant = (key: number, productId: string, variantId: string | null) => {
+    const q = variantId ? variantQty(variantStockBy.get(productId), variantId === NO_VARIANT ? null : variantId) : undefined;
+    updateLine(key, { variantId, actual: prefill(q) });
+  };
 
   const isPending = (s: string) => s === 'pending' || s === 'draft';
 
@@ -442,9 +483,10 @@ export function StockAdjustmentsPage() {
               <div className="flex items-center justify-between">
                 <label className="text-sm font-medium">{tx('Items')}</label>
                 <div className="flex gap-2">
-                  <Button size="sm" variant="ghost" disabled={!locationId || stockLevels.isFetching}
-                    onClick={() => stockLevels.refetch()} title={tx('Reload system quantities')}>
-                    <RefreshCw className={`mr-1 h-3 w-3 ${stockLevels.isFetching ? 'animate-spin' : ''}`} />{tx('Refresh')}
+                  <Button size="sm" variant="ghost" disabled={!locationId || stockLevels.isFetching || variantStockFetching}
+                    onClick={() => { stockLevels.refetch(); qc.invalidateQueries({ queryKey: ['inventory-variant-stock'] }); }}
+                    title={tx('Reload system quantities')}>
+                    <RefreshCw className={`mr-1 h-3 w-3 ${stockLevels.isFetching || variantStockFetching ? 'animate-spin' : ''}`} />{tx('Refresh')}
                   </Button>
                   <Button size="sm" variant="outline" disabled={!locationId} onClick={() => setLines((p) => [...p, blankLine()])}>
                     <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
@@ -476,10 +518,11 @@ export function StockAdjustmentsPage() {
                     <tbody>
                       {lines.map((ln) => {
                         const level = ln.productId ? levelById.get(ln.productId) : undefined;
-                        const system = level?.totalQuantity ?? 0;
+                        const isVariantLine = variantLine(ln);
+                        const system = systemOf(ln);
                         const actualNum = Number(ln.actual);
-                        // The listed on-hand is the product total; a variant's own figure is computed by the server.
-                        const hasActual = ln.productId && !ln.variantId && !ln.hasVariants && ln.actual.trim() !== '' && Number.isFinite(actualNum);
+                        // A variant line is measured against the variant's own on-hand at the location (2026-12-08).
+                        const hasActual = !!ln.productId && system !== undefined && ln.actual.trim() !== '' && Number.isFinite(actualNum);
                         const diff = hasActual ? actualNum - system : 0;
                         const dup = duplicateIds.has(lineKey(ln));
                         return (
@@ -494,13 +537,17 @@ export function StockAdjustmentsPage() {
                                 emptyText={tx('No products match')}
                                 disabled={stockLevels.isLoading}
                               />
-                              <VariantSelect productId={ln.productId || null} value={ln.variantId} onChange={(v) => pickVariant(ln.key, v)} />
-                              {dup && <p className="mt-1 text-xs text-destructive">{tx('Product already on another line')}</p>}
+                              <VariantSelect productId={ln.productId || null} value={ln.variantId}
+                                onChange={(v) => pickVariant(ln.key, ln.productId, v)}
+                                stock={ln.productId ? variantStockBy.get(ln.productId) : undefined} unit={level?.uom} />
+                              {dup && <p className="mt-1 text-xs text-destructive">{isVariantLine ? tx('Variant already on another line') : tx('Product already on another line')}</p>}
                             </td>
                             <td className="px-2 py-1.5 text-right font-mono tabular-nums text-muted-foreground">
-                              {ln.productId && !ln.variantId && !ln.hasVariants
-                                ? stockLevels.isFetching && !level ? '…' : <>{fmtQty(system)}{level?.uom ? <span className="ml-1 text-xs">{level.uom}</span> : null}</>
-                                : '—'}
+                              {!ln.productId || (isVariantLine && !ln.variantId)
+                                ? '—'
+                                : system === undefined || (!isVariantLine && stockLevels.isFetching && !level)
+                                  ? '…'
+                                  : <>{fmtQty(system)}{level?.uom ? <span className="ml-1 text-xs">{level.uom}</span> : null}</>}
                             </td>
                             <td className="px-2 py-1.5">
                               <Input
@@ -586,7 +633,10 @@ export function StockAdjustmentsPage() {
                       const d = Number(i.qtyDiff);
                       return (
                         <tr key={i.id} className="border-b last:border-0">
-                          <td className="px-2 py-1.5">{i.productName}</td>
+                          <td className="px-2 py-1.5">
+                            {i.productName}
+                            {i.variantName ? <span className="ml-1 text-muted-foreground">· {i.variantName}</span> : null}
+                          </td>
                           <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtQty(Number(i.qtySystem))}</td>
                           <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtQty(Number(i.qtyActual))}</td>
                           <td className={`px-2 py-1.5 text-right font-mono tabular-nums ${d > 0 ? 'text-emerald-600' : d < 0 ? 'text-destructive' : ''}`}>

@@ -21,6 +21,7 @@ const costCurrency = (v: number | string | null | undefined) => costText(v, true
 import { date, dateTime } from '@/lib/format';
 import { useNavigate, useParams } from 'react-router';
 import { useInventoryItemDetail, type InventoryItemDetail } from '@/features/inventory/api';
+import { stockByLocation } from '@/features/inventory/variant-stock';
 import { ProductUnitEquivalents } from '@/features/products/unit-profile-card';
 import { tx } from '@/lib/i18n/tx';
 import { LotsSerialsTab } from '@/features/inventory/lots-serials-tab';
@@ -161,7 +162,7 @@ function TabOverview({ data }: { data: InventoryItemDetail }) {
           <CardContent className="px-5 pb-4">
             <div className="grid grid-cols-2 gap-3">
               {[
-                { label: tx('Locations'), value: data.items.length, icon: MapPin },
+                { label: tx('Locations'), value: new Set(data.items.map((i) => i.location?.id)).size, icon: MapPin },
                 { label: tx('Ledger Entries'), value: data.recentLedger.length, icon: ArrowRightLeft },
                 { label: tx('Menu Items'), value: data.menuProducts.length, icon: UtensilsCrossed },
                 { label: tx('PO Lines'), value: data.purchaseOrderLines.length, icon: ShoppingCart },
@@ -240,7 +241,10 @@ function TabStockMoves({ data }: { data: InventoryItemDetail }) {
 }
 
 function TabLocations({ data }: { data: InventoryItemDetail }) {
-  const locations = data.items;
+  // 2026-12-08 (owner request): one card per location; a product with variants lists each variant's stock in it (the
+  // rows are one per quant, so a location used to repeat once per variant, unnamed).
+  const hasVariants = !!data.product.hasVariants || data.items.some((i) => !!i.variant);
+  const locations = stockByLocation(data.items, hasVariants);
   const totalQty = getTotalQuantity(data);
   if (locations.length === 0) return (
     <Card>
@@ -275,7 +279,7 @@ function TabLocations({ data }: { data: InventoryItemDetail }) {
           const isLow = minQty > 0 && ls.quantity <= minQty;
           const pct = totalQty > 0 ? Math.round((ls.quantity / totalQty) * 100) : 0;
           return (
-            <Card key={ls.id} className={`border shadow-sm ${isLow ? 'border-amber-400 bg-amber-50/30' : ''}`}>
+            <Card key={ls.location.id} className={`border shadow-sm ${isLow ? 'border-amber-400 bg-amber-50/30' : ''}`}>
               <CardContent className="p-4">
                 <div className="flex items-start justify-between mb-3">
                   <div className="flex items-center gap-2">
@@ -299,6 +303,23 @@ function TabLocations({ data }: { data: InventoryItemDetail }) {
                     <p className="text-lg font-bold">{fmtQty(minQty)}</p>
                   </div>
                 </div>
+                {ls.variants.length > 0 && (
+                  <div className="mb-3 rounded border">
+                    <div className="border-b bg-muted/30 px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{tx('By variant')}</div>
+                    <ul className="divide-y text-sm">
+                      {ls.variants.map((v) => (
+                        <li key={v.id ?? 'none'} className="flex items-center justify-between gap-2 px-2 py-1">
+                          <span className="min-w-0 truncate">
+                            {v.name ?? <span className="italic text-muted-foreground">{tx('No variant (existing stock)')}</span>}
+                            {v.sku ? <span className="ml-1 text-xs text-muted-foreground">· {v.sku}</span> : null}
+                            {!v.isActive && <span className="ml-1 text-xs text-muted-foreground">({tx('Archived')})</span>}
+                          </span>
+                          <span className={`font-mono tabular-nums ${v.quantity < 0 ? 'text-destructive' : ''}`}>{fmtQty(v.quantity)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{pct}{tx('% of total stock')}</span></div>
                   <div className="h-1.5 bg-muted rounded-full overflow-hidden">
@@ -562,7 +583,7 @@ export default function InventoryDetailPage() {
   const tabs = [
     { id: 'overview', label: tx('Overview'), icon: FileText, count: null },
     { id: 'stock-moves', label: tx('Stock Moves'), icon: ArrowRightLeft, count: data?.recentLedger.length },
-    { id: 'locations', label: tx('Locations & Qty'), icon: MapPin, count: data?.items.length },
+    { id: 'locations', label: tx('Locations & Qty'), icon: MapPin, count: data ? new Set(data.items.map((i) => i.location?.id)).size : undefined },
     { id: 'transactions', label: tx('Transactions'), icon: Activity, count: data?.recentLedger.length },
     { id: 'lots-serials', label: tx('Lots & Serials'), icon: PackageSearch, count: data?.batches.length },
     { id: 'menu-usage', label: tx('Menu Usage'), icon: UtensilsCrossed, count: data?.menuProducts.length },

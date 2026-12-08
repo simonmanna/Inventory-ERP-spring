@@ -5,6 +5,8 @@ export interface InventoryProduct {
   id: string;
   code: string;
   name: string;
+  /** Stock is held per variant (2026-12-08: returned by the item detail). */
+  hasVariants?: boolean;
   sku: string | null;
   barcode: string | null;
   description: string | null;
@@ -41,6 +43,9 @@ export interface StockItemWithLocation {
   /** Null without inventory_valuation:read (IPR S-2). */
   runningAverageCost: string | null;
   location: { id: string; code: string; name: string; type: string };
+  /** The quant's variant (2026-12-08); null for stock held without a variant. */
+  variantId?: string | null;
+  variant?: { id: string; name: string; sku: string | null; isActive: boolean } | null;
 }
 
 export interface BatchInfo {

@@ -1279,7 +1279,10 @@ Third round (same programme, V793–V797, owner request "fix all of the above an
   `POST /sales/orders/{id}/redeliver` put units lost on finished trips (damaged, short) and not credited back on the
   order's delivery plan (`SalesOrderLine.qtyRedeliver`). `GET /sales/quarantine`, `POST /sales/quarantine/release` (back to
   a stock location) and `POST /sales/quarantine/scrap` (waste issue, reason required) clear goods rejected at delivery;
-  screen Sales → Rejected goods. Fix: re-syncing a delivery order after a rejection no longer plans the rejected units
+  screen Sales → Rejected goods. Lock order (inventory readiness check, 2026-12-08): both take the quant's locks through
+  the stock engine (costing lock, then quant advisory lock, then the `StockItem` row) before they check the quarantined
+  quantity. They used to lock the row first, the reverse of every engine move, and could deadlock with a concurrent
+  mover of the same quant (`SalesQuarantineLockOrderRaceIT`, 5 forced rounds each, deadlocked before the fix). Fix: re-syncing a delivery order after a rejection no longer plans the rejected units
   twice (`FleetDeliveryOrderService.resyncFromSource` counts dispatched − returned).
 - **Reversed credit on the return (SF-28).** `GET /sales/returns/{id}` carries `creditNoteNumber`, `creditNoteStatus`,
   `creditNoteResidual`, `creditReversed` and `creditReversedAt`; the return page shows "Credit note reversed".
