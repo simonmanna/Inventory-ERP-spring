@@ -253,6 +253,31 @@ async function render(ctx: Ctx, s: Slide, sl: ReportSlide) {
       text(ctx, s, sl.note, g.note, sl.kind === 'digital' ? { fontSize: 13, italic: true, color: C.muted } : { fontSize: 13, bold: true, color: C.green });
       return;
     }
+    case 'exec': {
+      const g = G.exec;
+      band(ctx, s, sl);
+      (sl.cards ?? []).slice(0, 6).forEach((cd, i) => {
+        const b = g.tiles[i];
+        const [value, change = ''] = cd.body.split('\n');
+        round(ctx, s, b, C.white, C.cardLine, 0.18);
+        s.addText([
+          { text: cd.title.toUpperCase(), options: { fontSize: 11, bold: true, color: C.muted, charSpacing: 1, breakLine: true } },
+          { text: value, options: { fontSize: 22, bold: true, color: C.navyText, breakLine: true } },
+          { text: change, options: { fontSize: 11.5, bold: true, color: changeColor(change, C) } },
+        ], { ...pos({ x: b.x + 20, y: b.y + 18, w: b.w - 36, h: b.h - 36 }), fontFace: ctx.font, valign: 'top', margin: 0, paraSpaceAfter: 8 });
+      });
+      analysisPanel(ctx, s, sl, g.panel, 12);
+      if (sl.note) text(ctx, s, sl.note, g.note, { fontSize: 10, italic: true, color: C.muted });
+      return;
+    }
+    case 'analysis': {
+      const g = G.analysis;
+      band(ctx, s, sl);
+      if (sl.chart) { analysisChart(ctx, s, sl, g.chart); analysisPanel(ctx, s, sl, g.panel, 12.5); }
+      else analysisPanel(ctx, s, sl, g.full, 15);
+      if (sl.note) text(ctx, s, sl.note, g.note, { fontSize: 10, italic: true, color: C.muted });
+      return;
+    }
     case 'custom':
       await custom(ctx, s, sl);
       return;
@@ -285,6 +310,59 @@ function barChart(ctx: Ctx, s: Slide, sl: ReportSlide, b: Box) {
     catAxisLineShow: true, catAxisLineColor: '404040',
     showValue: ch.values.length <= 4, dataLabelColor: C.white, dataLabelFontSize: 9, dataLabelFontBold: true, dataLabelPosition: 'inEnd', dataLabelFormatCode: '#,##0.00',
   } as PptxGenJS.IChartOpts);
+}
+
+const changeColor = (line: string, C: Palette) => (line.startsWith('▲') ? C.green : line.startsWith('▼') ? 'C0392B' : C.muted);
+/** Same colours as the preview's `seriesColors`. */
+const seriesColors = (C: Palette): string[] => [C.blue, C.cyan, C.orange, C.navy, C.green, C.tan, C.gold, C.brown];
+
+/** Native (editable) PowerPoint chart of an analysis slide. */
+function analysisChart(ctx: Ctx, s: Slide, sl: ReportSlide, b: Box) {
+  const C = ctx.c;
+  const ch = sl.chart!;
+  const type = ch.type ?? 'bar';
+  if (!ch.values.length) {
+    round(ctx, s, b, C.white, C.panelLine, 0.06);
+    text(ctx, s, 'No data for this period', b, { fontSize: 14, color: C.muted, align: 'center' });
+    return;
+  }
+  const data = [{ name: ch.series, labels: ch.labels, values: ch.values },
+    ...(ch.values2 ? [{ name: ch.series2 ?? '', labels: ch.labels, values: ch.values2 }] : [])];
+  const common = {
+    ...pos(b), chartColors: seriesColors(C), fontFace: ctx.font,
+    chartArea: { fill: { color: 'FFFFFF' }, border: { color: C.panelLine, pt: 0.75 } },
+    catAxisLabelFontSize: 10, catAxisLabelColor: '404040', valAxisLabelFontSize: 9, valAxisLabelColor: '404040',
+    valAxisLabelFormatCode: '#,##0', valGridLine: { color: 'E2E8F0', size: 0.75 },
+    showLegend: data.length > 1, legendPos: 'b', legendFontSize: 10, legendColor: '404040',
+  };
+  if (type === 'doughnut') {
+    s.addChart(ctx.pptx.ChartType.doughnut, data.slice(0, 1), {
+      ...common, holeSize: 55, showLegend: true, legendPos: 'r', legendFontSize: 11,
+      showPercent: true, showValue: false, dataLabelColor: C.white, dataLabelFontSize: 10, dataLabelFontBold: true,
+    } as PptxGenJS.IChartOpts);
+    return;
+  }
+  if (type === 'line') {
+    s.addChart(ctx.pptx.ChartType.line, data, { ...common, lineSize: 3, lineDataSymbol: 'circle', lineDataSymbolSize: 7 } as PptxGenJS.IChartOpts);
+    return;
+  }
+  s.addChart(ctx.pptx.ChartType.bar, data, {
+    ...common, barDir: type === 'barH' ? 'bar' : 'col', barGapWidthPct: 70,
+    // a horizontal ranking reads top-down, largest first
+    catAxisOrientation: type === 'barH' ? 'maxMin' : 'minMax', valAxisHidden: type === 'barH',
+    showValue: ch.labels.length <= 8, dataLabelFontSize: 9, dataLabelColor: '404040', dataLabelPosition: 'outEnd', dataLabelFormatCode: '#,##0',
+  } as PptxGenJS.IChartOpts);
+}
+
+/** Heading, paragraph and bullets of an analysis panel (see SlideView `AnalysisPanel`). */
+function analysisPanel(ctx: Ctx, s: Slide, sl: ReportSlide, b: Box, size: number) {
+  const C = ctx.c;
+  round(ctx, s, b, C.panel, C.panelLine, 0.2);
+  const parts: PptxGenJS.TextProps[] = [];
+  if (sl.heading) parts.push({ text: sl.heading, options: { fontSize: size + 1.5, bold: true, color: C.navyText, breakLine: true } });
+  for (const p of sl.text.split('\n').filter((x) => x.trim())) parts.push({ text: p, options: { fontSize: size, bold: true, color: C.ink, breakLine: true } });
+  for (const v of (sl.list ?? []).filter((x) => x.trim())) parts.push({ text: v, options: { fontSize: size - 1.5, color: C.ink, bullet: { code: '25A0' }, breakLine: true } });
+  if (parts.length) s.addText(parts, { ...pos({ x: b.x + 24, y: b.y + 20, w: b.w - 44, h: b.h - 40 }), fontFace: ctx.font, valign: 'top', margin: 0, paraSpaceAfter: 7, fit: 'shrink' });
 }
 
 /** Paragraphs from `text`, then bullets from `list` (same order as the HTML preview). */

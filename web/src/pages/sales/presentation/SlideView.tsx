@@ -218,6 +218,138 @@ function Bar3D({ b, s }: { b: Box; s: ReportSlide }) {
   );
 }
 
+/** Series / slice colours of the analysis charts, from the deck's palette. */
+const seriesColors = (c: Palette): string[] => [c.blue, c.cyan, c.orange, c.navy, c.green, c.tan, c.gold, c.brown];
+/** "1.2M" — axis and data labels. */
+const shortNum = (v: number) => {
+  const a = Math.abs(v);
+  if (a >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
+  if (a >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (a >= 1e3) return `${(v / 1e3).toFixed(a >= 1e5 ? 0 : 1)}K`;
+  return String(Math.round(v));
+};
+
+/** SVG chart of an analysis slide: columns (one or two series), horizontal bars, a line or a doughnut. */
+function AnalysisChart({ b, s }: { b: Box; s: ReportSlide }) {
+  const { c } = useLook();
+  const ch = s.chart!;
+  const colors = seriesColors(c);
+  const type = ch.type ?? 'bar';
+  const ink = '#404040';
+  const box = at(b, { background: '#fff', border: `1px solid ${hex(c.panelLine)}`, borderRadius: 6 });
+  if (!ch.values.length) return <div style={{ ...box, display: 'flex', alignItems: 'center', justifyContent: 'center', color: hex(c.muted), fontSize: 18 }}>No data for this period</div>;
+  if (type === 'doughnut') {
+    const total = ch.values.reduce((a, v) => a + Math.max(0, v), 0) || 1;
+    // the ring is drawn as a thick stroke: centre line at 0.79 r so the outer edge stays inside r
+    const outer = Math.min(b.h * 0.4, b.w * 0.26);
+    const r = outer * 0.79;
+    const cx = outer + 40; const cy = b.h / 2;
+    let angle = -Math.PI / 2;
+    const arcs = ch.values.map((v, i) => {
+      const a0 = angle; const a1 = angle + (Math.max(0, v) / total) * Math.PI * 2; angle = a1;
+      const big = a1 - a0 > Math.PI ? 1 : 0;
+      const p = (a: number) => `${cx + r * Math.cos(a)} ${cy + r * Math.sin(a)}`;
+      const d = a1 - a0 >= Math.PI * 2 - 1e-6 ? `M ${cx - r} ${cy} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0` : `M ${p(a0)} A ${r} ${r} 0 ${big} 1 ${p(a1)}`;
+      return <path key={i} d={d} fill="none" stroke={hex(colors[i % colors.length])} strokeWidth={outer * 0.42} />;
+    });
+    return (
+      <div style={box}>
+        <svg width={b.w} height={b.h} style={{ position: 'absolute', inset: 0 }}>{arcs}
+          <text x={cx} y={cy - 6} textAnchor="middle" fontSize={15} fill={ink}>{ch.series}</text>
+          <text x={cx} y={cy + 20} textAnchor="middle" fontSize={22} fontWeight={700} fill={hex(c.navy)}>{shortNum(total)}</text>
+        </svg>
+        <div style={{ position: 'absolute', left: cx + outer + 40, right: 16, top: 0, bottom: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 12 }}>
+          {ch.labels.map((l, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, color: ink }}>
+              <span style={{ width: 14, height: 14, borderRadius: 3, background: hex(colors[i % colors.length]), flex: 'none' }} />
+              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l}</span>
+              <b>{((Math.max(0, ch.values[i]) / total) * 100).toFixed(1)}%</b>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  const series = [{ name: ch.series, values: ch.values }, ...(ch.values2 ? [{ name: ch.series2 ?? '', values: ch.values2 }] : [])];
+  const max = niceMax(Math.max(0, ...series.flatMap((x) => x.values)));
+  const legend = series.length > 1 && (
+    <div style={{ position: 'absolute', left: 0, right: 0, bottom: 10, display: 'flex', justifyContent: 'center', gap: 22, fontSize: 13, color: ink }}>
+      {series.map((x, i) => <span key={i}><span style={{ display: 'inline-block', width: 10, height: 10, background: hex(colors[i]), marginRight: 6 }} />{x.name}</span>)}
+    </div>
+  );
+  if (type === 'barH') {
+    const top = 20; const rowH = Math.min(48, (b.h - 40) / ch.labels.length); const lw = 190; const plotW = b.w - lw - 110;
+    return (
+      <div style={box}>
+        {ch.labels.map((l, i) => (
+          <div key={i} style={{ position: 'absolute', left: 12, top: top + i * rowH, height: rowH, width: b.w - 24, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ width: lw - 12, fontSize: 14, color: ink, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l}</span>
+            <span style={{ height: rowH * 0.62, width: Math.max(2, (ch.values[i] / max) * plotW), background: hex(colors[0]), borderRadius: 3 }} />
+            <span style={{ fontSize: 13, fontWeight: 700, color: ink }}>{shortNum(ch.values[i])}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const plot = { x: 70, y: 24, w: b.w - 90, h: b.h - (series.length > 1 ? 110 : 80) };
+  const n = ch.labels.length;
+  const slot = plot.w / n;
+  const yOf = (v: number) => plot.y + plot.h - (Math.max(0, v) / max) * plot.h;
+  return (
+    <div style={box}>
+      <svg width={b.w} height={b.h} style={{ position: 'absolute', inset: 0 }}>
+        {[0, 1, 2, 3, 4, 5].map((t) => {
+          const y = plot.y + plot.h - (t / 5) * plot.h;
+          return <g key={t}><line x1={plot.x} x2={plot.x + plot.w} y1={y} y2={y} stroke="#e2e8f0" /><text x={plot.x - 8} y={y + 4} textAnchor="end" fontSize={12} fill={ink}>{shortNum((max / 5) * t)}</text></g>;
+        })}
+        {type === 'line'
+          ? series.map((x, si) => (
+            <g key={si}>
+              <polyline fill="none" stroke={hex(colors[si])} strokeWidth={3} points={x.values.map((v, i) => `${plot.x + slot * (i + 0.5)},${yOf(v)}`).join(' ')} />
+              {x.values.map((v, i) => <circle key={i} cx={plot.x + slot * (i + 0.5)} cy={yOf(v)} r={5} fill={hex(colors[si])} />)}
+            </g>
+          ))
+          : series.map((x, si) => {
+            const bw = Math.min(56, (slot * 0.7) / series.length);
+            return x.values.map((v, i) => {
+              const xx = plot.x + slot * i + (slot - bw * series.length) / 2 + si * bw;
+              return (
+                <g key={`${si}-${i}`}>
+                  <rect x={xx} y={yOf(v)} width={bw - 2} height={plot.y + plot.h - yOf(v)} fill={hex(colors[si])} rx={2} />
+                  {n <= 8 && <text x={xx + bw / 2} y={yOf(v) - 5} textAnchor="middle" fontSize={11} fontWeight={700} fill={ink}>{shortNum(v)}</text>}
+                </g>
+              );
+            });
+          })}
+        <line x1={plot.x} x2={plot.x + plot.w} y1={plot.y + plot.h} y2={plot.y + plot.h} stroke={ink} strokeWidth={1.5} />
+      </svg>
+      <div style={{ position: 'absolute', left: plot.x, top: plot.y + plot.h + 6, width: plot.w, display: 'flex' }}>
+        {ch.labels.map((l, i) => <div key={i} style={{ flex: 1, textAlign: 'center', fontSize: 12, color: ink, padding: '0 2px', lineHeight: 1.25, overflow: 'hidden' }}>{l}</div>)}
+      </div>
+      {legend}
+    </div>
+  );
+}
+
+/** Heading, paragraph and bullets of an analysis panel. */
+function AnalysisPanel({ b, s, size = 17 }: { b: Box; s: ReportSlide; size?: number }) {
+  const { c } = useLook();
+  return (
+    <Card b={b} bg={c.panel} line={c.panelLine} radius={20}>
+      <div style={{ position: 'absolute', inset: '22px 26px', overflow: 'hidden', color: hex(c.ink), lineHeight: 1.4 }}>
+        {s.heading && <div style={{ fontSize: size + 2, fontWeight: 700, color: hex(c.navyText), letterSpacing: 0.5, marginBottom: 10 }}>{s.heading}</div>}
+        {s.text.split('\n').filter((p) => p.trim()).map((p, i) => <p key={i} style={{ margin: '0 0 12px', fontSize: size, fontWeight: 600 }}>{p}</p>)}
+        {(s.list ?? []).filter((v) => v.trim()).map((v, i) => (
+          <div key={i} style={{ display: 'flex', gap: 10, margin: '0 0 9px', fontSize: size - 2 }}><span style={{ color: hex(c.blue), fontWeight: 700 }}>■</span><span>{v}</span></div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+/** Colour of a KPI change line: green when up, red when down. */
+const changeInk = (line: string, c: Palette) => (line.startsWith('▲') ? c.green : line.startsWith('▼') ? 'C0392B' : c.muted);
+
 // ---------------------------------------------------------------- slides
 
 function body(s: ReportSlide, n: number | null, look: Look): ReactNode {
@@ -406,6 +538,38 @@ function body(s: ReportSlide, n: number | null, look: Look): ReactNode {
             <Text key={i} b={{ ...g.act, y: g.act.y + i * g.act.h }} style={{ fontSize: 17, color: hex(C.ink) }}>•&nbsp;{v}</Text>
           ))}
           <Text b={g.note} style={{ fontSize: 13, fontStyle: 'italic', color: hex(C.muted) }}>{s.note}</Text>
+        </>
+      );
+    }
+    case 'exec': {
+      const g = G.exec;
+      return (
+        <>
+          <Band s={s} />
+          {(s.cards ?? []).slice(0, 6).map((cd, i) => {
+            const [value, change = ''] = cd.body.split('\n');
+            return (
+              <Card key={i} b={g.tiles[i]} bg={C.white} line={C.cardLine} radius={18}>
+                <div style={{ padding: '22px 22px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: hex(C.muted) }}>{cd.title}</div>
+                  <div style={{ fontSize: 30, fontWeight: 700, color: hex(C.navyText), lineHeight: 1.15 }}>{value}</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: hex(changeInk(change, C)) }}>{change}</div>
+                </div>
+              </Card>
+            );
+          })}
+          <AnalysisPanel b={g.panel} s={s} size={16} />
+          {s.note && <Text b={g.note} style={{ fontSize: 13, fontStyle: 'italic', color: hex(C.muted) }}>{s.note}</Text>}
+        </>
+      );
+    }
+    case 'analysis': {
+      const g = G.analysis;
+      return (
+        <>
+          <Band s={s} />
+          {s.chart ? <><AnalysisChart b={g.chart} s={s} /><AnalysisPanel b={g.panel} s={s} /></> : <AnalysisPanel b={g.full} s={s} size={20} />}
+          {s.note && <Text b={g.note} style={{ fontSize: 13, fontStyle: 'italic', color: hex(C.muted) }}>{s.note}</Text>}
         </>
       );
     }

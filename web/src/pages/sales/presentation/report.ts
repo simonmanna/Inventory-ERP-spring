@@ -1,3 +1,4 @@
+import { buildAnalysis } from './analysis';
 import type { PresentationCategory, PresentationData } from './types';
 
 /**
@@ -7,7 +8,7 @@ import type { PresentationCategory, PresentationData } from './types';
  */
 
 export type SlideKind =
-  | 'cover' | 'summary' | 'catTable' | 'catChart' | 'catCompare' | 'lost' | 'visits'
+  | 'cover' | 'exec' | 'summary' | 'analysis' | 'catTable' | 'catChart' | 'catCompare' | 'lost' | 'visits'
   | 'market' | 'progress' | 'digital' | 'results' | 'objectives' | 'plan' | 'custom';
 
 /** Arrangement of a user-added ('custom') slide. */
@@ -25,7 +26,14 @@ export const CUSTOM_LAYOUTS: Array<{ key: CustomLayout; label: string }> = [
 ];
 
 export interface SlideTable { header: string[]; rows: string[][]; total?: string[] }
-export interface SlideChart { title: string; xTitle: string; yTitle: string; series: string; labels: string[]; values: number[] }
+/** How a chart draws: columns (default), horizontal bars, a line or a doughnut. */
+export type ChartType = 'bar' | 'barH' | 'line' | 'doughnut';
+export interface SlideChart {
+  title: string; xTitle: string; yTitle: string; series: string; labels: string[]; values: number[];
+  type?: ChartType;
+  /** Optional second series drawn next to the first (same labels). */
+  series2?: string; values2?: number[];
+}
 export interface SlideCard { title: string; body: string }
 
 export interface ReportSlide {
@@ -158,7 +166,10 @@ export const deckCategories = (data: PresentationData) =>
 
 // ---------------------------------------------------------------- builder
 
-/** Builds the 19-slide (for three categories) weekly report with live numbers. */
+/**
+ * Builds the weekly report with live numbers: the hand-made report's slides (19 for three categories) with the
+ * analysis slides (executive summary, trend, mix, customers, team, pipeline, receivables, outlook, risks) merged in.
+ */
 export function buildReport({ data, older, month, presenter }: ReportInput): ReportSlide[] {
   const cur = data.organization.currencyCode;
   const org = data.organization.name;
@@ -175,6 +186,10 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
     meta: { logoText: org.toUpperCase(), logoSub: 'GROUP' },
     images: ['', '/presentation/cover.jpg'],
   });
+
+  // analysis slides (live data, general → detailed) are placed between the hand-made report slides
+  const an = buildAnalysis(data, base);
+  slides.push(an.exec);
 
   // 2 — weekly activity report + commercial summary
   const visits = (d: PresentationData | null) => (d ? Object.values(d.activities.counts).reduce((a, b) => a + Number(b), 0) : null);
@@ -200,6 +215,8 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
       ],
     },
   });
+
+  slides.push(an.trend, an.mix);
 
   // 3.. — per category: performance table, revenue breakdown chart, 3-period comparison
   const cats = deckCategories(data);
@@ -248,6 +265,8 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
     });
   });
 
+  slides.push(an.customers, an.team, an.pipeline);
+
   // lost sales opportunities
   const lostRows = data.lostBusiness.map((l) => [
     l.customer ?? '—',
@@ -261,6 +280,8 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
     subtitle: 'Summary of customers and products not secured',
     table: { header: ['Customer', 'Lost Product(s)', 'Reason / Remarks'], rows: lostRows.length ? lostRows.slice(0, 6) : [['No lost orders this period', '', '']] },
   });
+
+  slides.push(an.receivables, an.forecast, an.risks);
 
   // marketing update — sites visited
   const visited = [...new Set([...data.activities.highlights, ...data.activities.upcoming].map((a) => a.subject).filter(Boolean) as string[])];

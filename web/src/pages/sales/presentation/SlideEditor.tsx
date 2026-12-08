@@ -234,15 +234,15 @@ export function SlideEditor({ slide: s, n, edited, org, onChange, onReset, onDel
                   <Textarea rows={4} value={s.text} onChange={(e) => onChange({ text: e.target.value })} /></div>
               )}
               {custom && field('note', tx('Footer note'))}
-              {has(k, 'catTable', 'catChart', 'lost', 'market', 'progress', 'digital', 'results', 'objectives', 'plan') && field('subtitle', tx('Subtitle'))}
-              {has(k, 'summary', 'catChart', 'catCompare', 'visits', 'progress', 'results') && field('heading', tx('Panel heading'))}
-              {has(k, 'catChart', 'catCompare', 'progress', 'results') && (
+              {has(k, 'exec', 'analysis', 'catTable', 'catChart', 'lost', 'market', 'progress', 'digital', 'results', 'objectives', 'plan') && field('subtitle', tx('Subtitle'))}
+              {has(k, 'exec', 'analysis', 'summary', 'catChart', 'catCompare', 'visits', 'progress', 'results') && field('heading', tx('Panel heading'))}
+              {has(k, 'analysis', 'catChart', 'catCompare', 'progress', 'results') && (
                 <div className="space-y-1">
-                  <Label className="text-xs">{k === 'catChart' ? tx('Key observation (leave empty for a full-width chart)') : tx('Commentary')}</Label>
+                  <Label className="text-xs">{k === 'catChart' ? tx('Key observation (leave empty for a full-width chart)') : k === 'analysis' ? tx('Analysis') : tx('Commentary')}</Label>
                   <Textarea rows={5} value={s.text} onChange={(e) => onChange({ text: e.target.value })} />
                 </div>
               )}
-              {has(k, 'catTable', 'catCompare', 'market', 'progress', 'digital', 'results', 'objectives', 'plan') && field('note', tx('Footer note'))}
+              {has(k, 'exec', 'analysis', 'catTable', 'catCompare', 'market', 'progress', 'digital', 'results', 'objectives', 'plan') && field('note', tx('Footer note'))}
               {meta?.map(([key, label]) => (
                 <div key={key} className="space-y-1"><Label className="text-xs">{tx(label)}</Label>
                   <Input value={s.meta?.[key] ?? ''} onChange={(e) => onChange({ meta: { ...s.meta, [key]: e.target.value } })} /></div>
@@ -260,11 +260,11 @@ export function SlideEditor({ slide: s, n, edited, org, onChange, onReset, onDel
                   <div key={i} className="grid grid-cols-[1fr_140px_28px] gap-1">
                     <Input className="h-8 text-xs" value={l} onChange={(e) => onChange({ chart: { ...s.chart!, labels: s.chart!.labels.map((x, j) => (j === i ? e.target.value : x)) } })} />
                     <Input className="h-8 text-right text-xs" type="number" value={s.chart?.values[i] ?? 0} onChange={(e) => onChange({ chart: { ...s.chart!, values: s.chart!.values.map((x, j) => (j === i ? Number(e.target.value) || 0 : x)) } })} />
-                    <Button variant="ghost" size="icon" className="h-8 w-7" aria-label={tx('Remove')} onClick={() => onChange({ chart: { ...s.chart!, labels: s.chart!.labels.filter((_, j) => j !== i), values: s.chart!.values.filter((_, j) => j !== i) } })}><X className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon" className="h-8 w-7" aria-label={tx('Remove')} onClick={() => onChange({ chart: { ...s.chart!, labels: s.chart!.labels.filter((_, j) => j !== i), values: s.chart!.values.filter((_, j) => j !== i), ...(s.chart!.values2 ? { values2: s.chart!.values2.filter((_, j) => j !== i) } : {}) } })}><X className="h-3.5 w-3.5" /></Button>
                   </div>
                 ))}
-                <Button variant="outline" size="sm" onClick={() => onChange({ chart: { ...s.chart!, labels: [...s.chart!.labels, ''], values: [...s.chart!.values, 0] } })}><Plus className="mr-1 h-3.5 w-3.5" />{tx('Add bar')}</Button>
-                <PasteBox hint={tx('Paste two columns: label and value (from Excel, CSV or ChatGPT)')} onImport={(text) => onChange({ chart: { ...s.chart!, ...parseChart(text) } })} />
+                <Button variant="outline" size="sm" onClick={() => onChange({ chart: { ...s.chart!, labels: [...s.chart!.labels, ''], values: [...s.chart!.values, 0], ...(s.chart!.values2 ? { values2: [...s.chart!.values2, 0] } : {}) } })}><Plus className="mr-1 h-3.5 w-3.5" />{tx('Add bar')}</Button>
+                <PasteBox hint={tx('Paste two columns: label and value (from Excel, CSV or ChatGPT)')} onImport={(text) => onChange({ chart: { ...s.chart!, values2: undefined, series2: undefined, ...parseChart(text) } })} />
               </Section>
             )}
 
@@ -280,7 +280,7 @@ export function SlideEditor({ slide: s, n, edited, org, onChange, onReset, onDel
             )}
 
             {s.list && (!custom || !['table', 'chart', 'cards', 'image'].includes(layout)) && (
-              <Section title={k === 'visits' ? tx('Offices & sites visited') : custom ? tx('Bullet points') : tx('Next actions')}
+              <Section title={k === 'visits' ? tx('Offices & sites visited') : custom ? tx('Bullet points') : k === 'exec' || k === 'analysis' ? tx('Key points') : tx('Next actions')}
                 action={<Button variant="ghost" size="sm" onClick={() => onChange({ list: [...s.list!, ''] })}><Plus className="h-3.5 w-3.5" /></Button>}>
                 {s.list.map((v, i) => (
                   <div key={i} className="flex gap-1">
