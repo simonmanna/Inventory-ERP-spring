@@ -68,12 +68,14 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 3. ADR-S074 (extension): assets created by a CIP capitalisation (`AssetCapitalisationService`, called by the projects
    module) are `active`, acquisition method `constructed`, with no acquisition record and no `asset_acquisition`
    approval gate (the projects capitalisation is the control). Their new `Asset.inServiceDate` column (V506) makes a
-   depreciation run skip periods before the in-service month. Assets without an in-service date are unaffected, and
-   the column is not part of the asset JSON. Reversing a capitalisation soft-deletes its assets. It is refused once
-   depreciation is posted.
+   depreciation run skip periods before the in-service month. Assets without an in-service date are unaffected.
+   Reversing a capitalisation soft-deletes its assets. It is refused once depreciation, or any other movement of the
+   asset ledger, is posted. Since ADR-S103 (item 5) the asset JSON carries `inServiceDate`, `POST/PATCH
+   /fixed-assets` accept it, and the capitalisation debits the category's cost account.
 
 4. R14 (deviation from Nest): depreciation methods do what they say, and a run cannot leave the register ahead of
-   the ledger.
+   the ledger. ADR-S103 (item 5) replaced the formulas below: each charge now starts from the ledger's book value,
+   and usage locks once the month's depreciation is posted (drafts do not lock it).
    - `units_of_production` charges `(cost − residual) × units used in the month / Asset.totalUnits`, stopping at the
      residual value (after an impairment: carrying amount less residual over the units still to come). Nest fell
      back to straight line. Usage is recorded per month with `POST /fixed-assets/:assetId/depreciation/usage
@@ -92,26 +94,101 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
    - Migration `V517__depreciation_methods_usage.sql` (`AssetCategory.decliningFactor`, `Asset.totalUnits`,
      `AssetUsage`).
 
+5. **ADR-S103 (owner decisions D1–D4, 2026-12-08): the register always equals the GL.** This fixes the eleven
+   findings F1–F11 of the 2026-12-08 readiness review. The full rules are in
+   [ADR-S103](../adr/ADR-S103-fixed-asset-ledger.md). In short:
+   - **Ledger.** `AssetBookEntry` (V840, back-filled by V841) holds every movement of an asset's book value. It is
+     append-only. `Asset.currentValue`, `fa.register`, `fa.reconciliation` and integrity check I10 come from it. The
+     asset JSON adds `capitalised` and `inServiceDate`; `GET /fixed-assets/:id` adds `book`.
+   - **On the books or register-only.** Only an asset on the books depreciates and posts. An acquisition, a CIP
+     capitalisation or the go-live import puts it there. A register-only asset's disposal is a status change with no
+     journal, and it cannot be revalued or impaired.
+   - **Depreciation.** It continues while the asset is idle, under maintenance or in repair; only disposal stops it
+     (D1). The in-service month is charged in full and the disposal month is not (D2).
+     - Drafts never move the book value, and only months that have ended are posted.
+     - A future month is refused.
+     - A run catches up month by month.
+     - A posted month's journal is dated at the month end, or today when that period is closed.
+     - Declining balance switches to straight line once straight line charges more.
+   - **Disposal (D3).** It first posts the depreciation due before the disposal month. Proceeds follow `proceedsMode`:
+     - `cash` (the default): to `proceedsAccountId`, or the default cash account when none is given;
+     - `invoice`: to the asset disposal clearing account, with a draft customer invoice for `buyerId` (and `taxId`,
+       optional).
+   - **Revaluation (D4).** By elimination. The surplus moves to retained earnings on disposal.
+   - **Refused:**
+     - deleting an asset on the books (dispose of it instead);
+     - removing an acquisition once the asset has other movements;
+     - creating an asset as disposed;
+     - `PATCH` of the status to or from `disposed`;
+     - on the books, `PATCH` of the cost or current value, a move to a category with other GL accounts, or a new
+       `inServiceDate` after depreciation is posted;
+     - every record on a disposed asset (assignment, check-out, maintenance, repair, transfer, revaluation,
+       impairment).
+   - **New routes (9).**
+     - `POST /fixed-assets/depreciation/preview` and `/run`;
+     - `POST /fixed-assets/:assetId/depreciation/:id/reverse`;
+     - `POST /fixed-assets/:assetId/revaluations/:id/reverse`;
+     - `POST /fixed-assets/:assetId/disposal/reverse`;
+     - `POST /fixed-assets/import/preview` and `POST /fixed-assets/import`;
+     - `GET /fixed-assets/import/batches` and `POST /fixed-assets/import/batches/:id/reverse`.
+
+     Permissions and status codes are in the ADR.
+   - **Idempotency.** `Idempotency-Key` is required on every money route. Each route keeps its status code.
+   - **Category GL accounts.** `assetAccountId`, `accumulatedDepreciationAccountId` and
+     `depreciationExpenseAccountId` must each be an active, postable account. They cannot change while assets of the
+     category are on the books. The categories tree lists only the organization's live children.
+   - **Acquisition.** It may carry `currencyId` and `exchangeRate`. With `costAlreadyPosted`, it records cost that
+     another document already posted and writes no journal.
+   - **Typed `PATCH` bodies** for insurance, maintenance, repairs and warranties. A maintenance `status` is one of
+     `scheduled`, `in_progress`, `completed`, `cancelled`; a repair `status` is one of `pending`, `in_progress`,
+     `completed`, `cancelled`. Nest accepted any value.
+   - **Maintenance and repair status.** Cancelling the last open maintenance job or repair returns the asset to
+     `active`, as completing it does. Nest did this only on completion.
+   - **Restore.** `PATCH /fixed-assets/:id/restore` restores a soft-deleted asset; Nest always answered 404.
+   - **Maintenance lists.** Maintenance alerts and the upcoming-maintenance list leave out disposed and deleted
+     assets.
+   - **Close checklist.** `depreciation_posted` counts the assets whose depreciation through the period end is not
+     posted. It stays advisory.
+   - **Tests:**
+     - `FixedAssetReadinessIT`: F1–F11, D1–D4, the import, the corrections, and cancelled jobs;
+     - `FixedAssetIT`: authorization matrix 68;
+     - `FixedAssetReconciliationIT`;
+     - `GlAutomationIT.impairmentLifecycle`;
+     - `Acc0FixedAssetIT`;
+     - `AssetAndDrawerIntegrityIT` (I10);
+     - `DepreciationCalculatorTest`.
+
 ## Same as Nest, kept on purpose
 
 - `period/:period` and `run` ignore the `:assetId` path segment. A run targets one asset only through `body.assetId`.
-- `PATCH /fixed-assets/:id/restore` only matches a live asset (the tenancy extension adds `deletedAt: null`), so
-  restoring a deleted asset answers 404.
 - `DELETE /asset-categories/:id` with live assets answers **404** `Cannot delete category with N assigned assets`.
-- The `PATCH` bodies for insurance, maintenance, repairs and warranties are `Partial<CreateXDto>`, so they are
-  never validated.
 - The approval gates (`asset_acquisition`, `asset_transfer`, `asset_revaluation`, `asset_disposal`,
   `depreciation_run`) commit their request row before the 403 / 400. This matches Nest, which runs without a
   transaction.
 
 ## Status
 
-54/54 routes. The controllers are `AssetController`, `AssetCategoryController`, `AssetRecordsController`,
-`AssetDepreciationController` and `AssetDashboardController`. Tests:
-- `DepreciationCalculatorTest`: every method, salvage floor, short lives, declining factor, units of production.
-- `FixedAssetIT`: categories and tree, register CRUD and lookups, depreciation run, idempotent period, balanced
-  GL post, lifecycle sub-records and status transitions, disposal gain/loss, dashboards, validation, tenant
-  isolation, and the authorization matrix (54).
+54/54 Nest routes, plus 14 Spring-native routes:
+- 3 for impairment (ADR-S073);
+- 2 for usage (R14);
+- 9 from ADR-S103.
+
+The controllers are `AssetController`, `AssetCategoryController`, `AssetRecordsController`,
+`AssetDepreciationController`, `AssetDashboardController`, `AssetImpairmentController`, `DepreciationRunController`
+and `AssetImportController`. Tests:
+- `DepreciationCalculatorTest`: every method, salvage floor, short lives, declining factor and its switch to straight
+  line, units of production.
+- `FixedAssetIT`: categories and tree, register CRUD, lookups and restore, depreciation run and catch-up, idempotent
+  period, balanced GL post, lifecycle sub-records and status transitions, disposal gain/loss, dashboards,
+  validation, tenant isolation, and the authorization matrix (68).
+- `FixedAssetReadinessIT` (ADR-S103): one test per finding F1–F11 and decision D1–D4, the go-live import, the
+  corrections, the reconciliation tie, and the close check.
+
+**Production readiness (2026-12-08).** The review of main 256d6c4c found the module not ready. The fixes are in
+ADR-S103. Left before go-live:
+- owner sign-off of the ⚑ items in the ADR;
+- a browser check of the new screens on DEMO;
+- a read-only run of the reconciliation on the live data after V841.
 
 Parity scenarios have not yet been run against Nest.
 
