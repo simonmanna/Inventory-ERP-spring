@@ -549,8 +549,7 @@ export function SalesOrderPage() {
   )];
   const headerFields: Array<[string, ReactNode]> = [
     ['customer', customerField],
-    // Customer PO: always typed on a new or draft order, shown when set
-    ...(editable || o?.customerRef ? [['customerRef', <OrderHeaderFields key="customerRef" only={['customerRef']} {...headerProps} />] as [string, ReactNode]] : []),
+    ['customerRef', <OrderHeaderFields key="customerRef" only={['customerRef']} {...headerProps} />],
     salesperson,
     ['payment', <OrderHeaderFields key="payment" only={['payment']} {...headerProps} />],
     ...(o ? [['source', (
@@ -581,10 +580,15 @@ export function SalesOrderPage() {
     ...(o?.cancelledAt ? [['cancelled', <InlineField key="cancelled" label={tx('Cancelled')}>{date(o.cancelledAt)} — {o.cancelReason}</InlineField>] as [string, ReactNode]] : []),
   ];
 
-  // New: lines + delivery plan. Saved: the order's operational view (docs/spec/sales-order-flow.md §Detail).
+  // These header fields live in the Other Info tab, beside Order lines and Delivery plan / Deliveries.
+  const otherInfoKeys = ['customerRef', 'owner', 'commitmentDate', 'priority', 'warehouse'];
+  const otherInfoFields = otherInfoKeys.flatMap((k) => headerFields.filter(([key]) => key === k));
+  const shownHeaderFields = headerFields.filter(([k]) => !otherInfoKeys.includes(k));
+
+  // New: lines + delivery plan + other info. Saved: the order's operational view (docs/spec/sales-order-flow.md §Detail).
   const tabs: Array<[string, string]> = !o
-    ? [['lines', tx('Order lines')], ['delivery', tx('Delivery plan')]]
-    : [['overview', tx('Overview')], ['lines', tx('Order lines')], ['delivery', tx('Deliveries')], ['invoices', tx('Invoices')],
+    ? [['lines', tx('Order lines')], ['delivery', tx('Delivery plan')], ['other', tx('Other Info')]]
+    : [['overview', tx('Overview')], ['lines', tx('Order lines')], ['delivery', tx('Deliveries')], ['other', tx('Other Info')], ['invoices', tx('Invoices')],
       ['payments', tx('Payments')], ['approvals', tx('Approvals')], ['activity', tx('Activity & audit')]];
   const productById = (pid: string | null | undefined) => (pid ? products.data?.find((p) => p.id === pid) : undefined);
   const pickProduct = async (i: number, v: string) => {
@@ -681,7 +685,7 @@ export function SalesOrderPage() {
             pickPartner(c.id, c.name);
           }} />
           {/* the header fields split evenly over the two columns (left takes the extra one when odd) */}
-          {[headerFields.slice(0, Math.ceil(headerFields.length / 2)), headerFields.slice(Math.ceil(headerFields.length / 2))].map((col, i) => (
+          {[shownHeaderFields.slice(0, Math.ceil(shownHeaderFields.length / 2)), shownHeaderFields.slice(Math.ceil(shownHeaderFields.length / 2))].map((col, i) => (
             <div key={i}>{col.map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</div>
           ))}
         </div>
@@ -796,6 +800,14 @@ export function SalesOrderPage() {
                 {o.status !== 'draft' && <SendAgainPanel orderId={o.id} canWrite={has(P.deliveryWrite)} />}
               </>
             )}
+          </TabsContent>
+
+          <TabsContent value="other" className="mt-0 p-5">
+            <div className="grid grid-cols-1 gap-x-12 md:grid-cols-2">
+              {[otherInfoFields.slice(0, Math.ceil(otherInfoFields.length / 2)), otherInfoFields.slice(Math.ceil(otherInfoFields.length / 2))].map((col, i) => (
+                <div key={i}>{col.map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</div>
+              ))}
+            </div>
           </TabsContent>
 
           {o && (
