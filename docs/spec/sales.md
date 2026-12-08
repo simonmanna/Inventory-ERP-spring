@@ -1321,6 +1321,12 @@ delivery-summary route itself is unchanged.
 
 **Tests:** `SalesOrderSettingsIT`, `SalesDeliveryProgressTest`.
 
+**Demo seed (2026-12-08, owner request):** `SalesDemoSeedContributor` (order 500) gives DEMO's Administrator role a
+5 % and Manager a 25 % limit; other roles keep the company-wide 10 %. On by default with the `seed` profile;
+`SEED_SALES_DISCOUNT_LIMITS=false` leaves them out. A missing role is skipped and an existing limit is kept. The
+integration suite sets the flag to false (it was written against the 10 % company limit); `SalesDemoSeedIT` runs the
+seed step itself.
+
 ## Sales Order New and Detail screens (2026-12-05, owner request, no migration)
 
 Full screen and data-entry flow: [sales-order-flow.md](sales-order-flow.md).
