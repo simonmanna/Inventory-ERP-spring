@@ -25,7 +25,8 @@ class LpBarRestaurantIT extends LpVisionSupport {
 
     /** A past day nobody else uses: DEMO is shared between suites. */
     // A past day within the ledger's 24-month retention, in a range no other loss-prevention suite uses.
-    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(442 + (long) (Math.random() * 80));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(455 + (long) (Math.random() * 40));
     static String agentId;
     static String otherAgentId;
     static String deviceId;

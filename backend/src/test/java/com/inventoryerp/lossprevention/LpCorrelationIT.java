@@ -21,7 +21,8 @@ import tools.jackson.databind.JsonNode;
 class LpCorrelationIT extends ApiTestSupport {
 
     final String tag = UUID.randomUUID().toString().substring(0, 8);
-    final LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(400 + (long) (Math.random() * 200));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(400 + (long) (Math.random() * 50));
 
     String branch() {
         return jdbc.sql("SELECT id FROM \"Branch\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL ORDER BY id"

@@ -19,6 +19,13 @@
   names (as `@DisplayName`) so coverage of the original intent is traceable.
 - Integration tests share one Postgres container (reused) and isolate by creating a fresh
   organization per test class (fast) — never truncate shared tables between tests.
+- Loss-prevention ITs post ledger events to DEMO's first branch on a random past day, and day metrics
+  count everything on that branch and day, so each class keeps its own window (days before today):
+  LpVisionIT 40–189, LpReconIT 241–300, LpOperationsIT 310–369, LpCorrelationIT 400–449,
+  LpBarRestaurantIT 455–494, LpAbandonmentIT 500–539, LpInsightsIT 545–584 and 590–609,
+  LpRetailResearchIT 615–654, LpPosDepthIT 660–689, LpCorrelationReplayIT 695–725. All stay inside the
+  ledger's 24-month retention (~730 days): older events are refused at ingest. A new LP IT takes a free
+  window; overlapping windows made LpInsightsIT flaky (2026-12-08).
 - Every money route: test missing `Idempotency-Key` (400), replay (same body → same response,
   one DB effect), conflicting body (409), concurrent duplicate (one 2xx, one 409 `OPERATION_PENDING`).
 - Every list route: pagination meta, `X-Total-Count`, search, sort whitelist.

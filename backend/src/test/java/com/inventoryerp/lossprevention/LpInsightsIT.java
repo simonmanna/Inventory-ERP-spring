@@ -35,7 +35,8 @@ class LpInsightsIT extends ApiTestSupport {
     final String source = "ins-" + UUID.randomUUID().toString().substring(0, 8);
     /** A business day nobody else uses: the DEMO organization is shared between runs. */
     // A past day within the ledger's 24-month retention, in a range no other loss-prevention suite uses.
-    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(523 + (long) (Math.random() * 100));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(545 + (long) (Math.random() * 40));
     String branch;
     String cashier;
     String roleName;
@@ -319,8 +320,8 @@ class LpInsightsIT extends ApiTestSupport {
     @Order(99)
     @DisplayName("AI-0: a day marked only by the next day's kitchen stage is computed (empty), not failed forever")
     void dayWithoutEventsOfItsOwn() {
-        // Outside the range the other tests of this suite use (523–623 days ago), inside the 24-month retention.
-        LocalDate next = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(650 + (long) (Math.random() * 40));
+        // Outside the range the other tests of this suite use (545–584 days ago), inside the 24-month retention.
+        LocalDate next = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(590 + (long) (Math.random() * 20));
         LocalDate empty = next.minusDays(1);
         Map<String, Object> e = event("kitchen.stage", "late-stage-" + next, "00:20:00", "ticket", "kds",
                 Map.of("ticketId", "tl-" + source), Map.of("stage", "dispatched", "station", "Hot"));

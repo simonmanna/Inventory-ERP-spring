@@ -31,7 +31,8 @@ class LpReconIT extends ApiTestSupport {
     final String source = "it-" + UUID.randomUUID().toString().substring(0, 8);
     /** A finished business day nobody else uses: the DEMO organization is shared between runs. */
     // A past day within the ledger's 24-month retention, in a range no other loss-prevention suite uses.
-    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(241 + (long) (Math.random() * 200));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(241 + (long) (Math.random() * 60));
     String branch;
     String cashier;
     String cashierToken;

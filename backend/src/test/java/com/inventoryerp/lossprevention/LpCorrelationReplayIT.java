@@ -21,7 +21,8 @@ import tools.jackson.databind.JsonNode;
 class LpCorrelationReplayIT extends ApiTestSupport {
 
     // A far-past day no other test writes to, so the replay of it sees only this test's rows.
-    final LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(700 + (long) (Math.random() * 300));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(695 + (long) (Math.random() * 31));
 
     String branch() {
         return jdbc.sql("SELECT id FROM \"Branch\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL ORDER BY id"

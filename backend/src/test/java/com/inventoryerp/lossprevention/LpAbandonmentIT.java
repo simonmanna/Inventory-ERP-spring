@@ -23,7 +23,8 @@ import tools.jackson.databind.JsonNode;
 class LpAbandonmentIT extends LpVisionSupport {
 
     /** A past day within the ledger's retention; the till and zone are this run's own, so the day may be shared. */
-    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(450 + (long) (Math.random() * 150));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(500 + (long) (Math.random() * 40));
     String cameraId;
     String zoneId;
     String myTill;
