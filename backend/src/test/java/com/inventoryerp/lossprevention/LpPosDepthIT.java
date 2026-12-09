@@ -24,7 +24,8 @@ class LpPosDepthIT extends ApiTestSupport {
 
     final String tag = UUID.randomUUID().toString().substring(0, 8);
     /** A past day nobody else uses: the DEMO organization is shared between suites. */
-    final LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(700 + (long) (Math.random() * 30));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(660 + (long) (Math.random() * 30));
 
     String branch() {
         return jdbc.sql("SELECT id FROM \"Branch\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL ORDER BY id"

@@ -46,7 +46,8 @@ class LpVisionIT extends LpVisionSupport {
 
     /** A past calendar day nobody else uses: DEMO is shared between suites. */
     // A past day within the ledger's 24-month retention, in a range no other loss-prevention suite uses.
-    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(40 + (long) (Math.random() * 200));
+    // Own day window: LP ITs share DEMO's first branch, so windows must not overlap (docs/TESTING.md).
+    final LocalDate day = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(40 + (long) (Math.random() * 150));
     final byte[] clip = ("clip " + tag + " ").repeat(40_000).getBytes(StandardCharsets.UTF_8);
     String agentId;
     String cameraId;
