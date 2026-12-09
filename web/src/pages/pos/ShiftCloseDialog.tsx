@@ -314,11 +314,19 @@ export function decodeError(body: unknown): Decoded {
       goTo: 'check',
     };
   }
-  if (/pending device operation|pending or rejected payments/i.test(msg)) {
+  if (/pending device operation|pending or rejected payments|server has not confirmed/i.test(msg)) {
     return {
       tone: 'warn',
       title: tx('This device still has payments waiting to sync'),
-      detail: 'The list below shows each one. Sync it, or retry/discard it if the server rejected it, then close the shift.',
+      detail: 'The list below shows each one. Sync it, or retry/discard it if the server rejected it, then close the shift. A supervisor can close anyway with a reason.',
+      goTo: 'check',
+    };
+  }
+  if (/unconfirmed payments needs a supervisor/i.test(msg)) {
+    return {
+      tone: 'warn',
+      title: tx('A supervisor must close this shift'),
+      detail: 'This till still holds payments the server has not confirmed. Sync them first, or ask a supervisor to sign in and close the shift with a reason.',
       goTo: 'check',
     };
   }
@@ -407,7 +415,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
   const [deviceOpsLoaded, setDeviceOpsLoaded] = useState(false);
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
+  const [syncOverrideReason, setSyncOverrideReason] = useState('');
   const sessionId = session?.id;
+  // A shift opened from a registered sync device pushes its payments later (ADR-S083); a browser till cannot.
+  const browserTill = !(session as { deviceId?: string | null } | null)?.deviceId;
   const refreshDeviceOps = useCallback(async () => {
     if (!sessionId) return;
     setDeviceOps(await blockingOperationsForSession(sessionId));
@@ -474,6 +485,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
       setAutoAdjustCash(false);
       setProblem(null); setResult(null);
       setDeviceOps([]); setDeviceOpsLoaded(false); setBusyOp(null); setConfirmDiscard(null);
+      setSyncOverrideReason('');
     }
   }, [open]);
 
@@ -496,10 +508,12 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
 
   const blockers = closeBlockers(recon);
   const problemCount = blockerCount(blockers);
-  // Unsynced device payments do NOT gate the close — the count is verified
-  // against the server's books. They surface for a best-effort sync below and
-  // keep retrying on their own after the shift is sealed.
-  const ready = !!recon && blockers.length === 0 && deviceOpsLoaded;
+  // Unsynced device payments surface for a sync / retry / discard below. On a
+  // browser till what is still left needs a supervisor's reason to close over
+  // (readiness 2026-12-08, finding 3): its cash is in the drawer, not in the books.
+  const needsSyncOverride = browserTill && deviceOps.length > 0;
+  const ready = !!recon && blockers.length === 0 && deviceOpsLoaded
+    && (!needsSyncOverride || syncOverrideReason.trim().length > 0);
 
   // Per-account movement for every wallet/bank account this till collects into.
   const trackedAccounts = useMemo(() => shiftTrackedAccounts(paymentMethods), [paymentMethods]);
@@ -679,6 +693,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
         closingAccounts: Object.keys(effectiveCounts).length ? effectiveCounts : undefined,
         uncountedAccounts: Object.keys(uncountedAccounts).length ? uncountedAccounts : undefined,
         sessionId: session.id,
+        syncOverrideReason: needsSyncOverride ? syncOverrideReason.trim() || undefined : undefined,
       });
       setResult(res as CashSession);
       setStep('done');
@@ -855,7 +870,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
               {deviceOps.length ? (
                 <Notice tone="warn" title={tx('{{length}} payment{{v2}} on this device still need{{v3}} syncing', { length: deviceOps.length, v2: deviceOps.length === 1 ? '' : 's', v3: deviceOps.length === 1 ? 's' : '' })}>
                   <p>
-                    {tx('These were taken at the till but not confirmed by the server. They sync under any sign-in — a payment the server already recorded clears itself. This does not stop you closing the shift; anything still queued keeps syncing after the shift is sealed.')}
+                    {needsSyncOverride
+                      ? tx('These were taken at the till but not confirmed by the server, so their cash is in the drawer and not in the books. Sync each one first — a payment the server already recorded clears itself. A supervisor can close the shift anyway by giving a reason below.')
+                      : tx('These were taken at the till but not confirmed by the server. They sync under any sign-in — a payment the server already recorded clears itself. This does not stop you closing the shift; anything still queued keeps syncing after the shift is sealed.')}
                   </p>
                   <ul className="mt-2 space-y-2">
                     {deviceOps.map((op) => (
@@ -872,6 +889,18 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                       />
                     ))}
                   </ul>
+                  {needsSyncOverride ? (
+                    <div className="mt-3">
+                      <Label htmlFor="sync-override-reason">{tx('Supervisor: reason for closing with these still waiting')}</Label>
+                      <Textarea
+                        id="sync-override-reason"
+                        rows={2}
+                        value={syncOverrideReason}
+                        onChange={(e) => setSyncOverrideReason(e.target.value)}
+                        placeholder={tx('e.g. card slip kept, sale re-entered on the next shift')}
+                      />
+                    </div>
+                  ) : null}
                 </Notice>
               ) : null}
 

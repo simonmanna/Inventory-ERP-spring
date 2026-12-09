@@ -138,6 +138,10 @@ public class InvoiceItem {
     @Column(name = "lineKind")
     private String lineKind;
 
+    /** The POS order line this line was billed from (V850); {@code null} on sales invoices and older POS bills. */
+    @Column(name = "orderItemId")
+    private String orderItemId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "invoiceId", insertable = false, updatable = false)
     private Invoice invoice;
@@ -426,5 +430,13 @@ public class InvoiceItem {
 
     public void setLineKind(String lineKind) {
         this.lineKind = lineKind;
+    }
+
+    public String getOrderItemId() {
+        return orderItemId;
+    }
+
+    public void setOrderItemId(String orderItemId) {
+        this.orderItemId = orderItemId;
     }
 }

@@ -206,18 +206,21 @@ export function useCloseShift() {
       managerPin?: string;
       closingDenomination?: Record<string, number>;
       sessionId?: string;
+      /** Supervisor's reason for closing while this till still holds unconfirmed payments (pos:override). */
+      syncOverrideReason?: string;
     }) => {
       // Best-effort: try to clear this session's unsynced device payments
       // first — the replay is idempotent and works under any sign-in, so a
       // payment the server already recorded (its response was lost) clears
-      // itself. Whatever is still queued NEVER blocks the close: the count is
-      // checked against the server's books, and the queue keeps syncing
-      // after the shift is sealed.
-      await syncSessionOperations(body.sessionId);
+      // itself.
+      const left = await syncSessionOperations(body.sessionId);
       // ADR-S083 O2: a registered device pushes its offline ops first, so the close sees them on the server.
       const engine = await posEngine();
       if (engine && !serverUnreachable()) await engine.sync().catch(() => undefined);
-      return submitCashOperation('/cash-sessions/close', { ...body, pendingSyncCount: 0 });
+      // Readiness 2026-12-08 (finding 3): the server is told how many payments this till still holds (it was
+      // always told 0). Their cash is in the drawer but not in the books, so a browser till's close then needs a
+      // supervisor's reason; a registered sync device pushes them later and is only warned (ADR-S083).
+      return submitCashOperation('/cash-sessions/close', { ...body, pendingSyncCount: left.length });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });

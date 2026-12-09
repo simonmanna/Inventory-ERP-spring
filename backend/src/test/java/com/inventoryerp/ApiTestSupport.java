@@ -164,6 +164,8 @@ public abstract class ApiTestSupport {
                     + "|invoices(/[^/]+/(post|cancel|issue-undelivered))?|credit-notes(/[^/]+/(post|allocate|reverse))?"
                     + "|customer-deposits(/[^/]+/(classify|apply|refund|void|applications/[^/]+/reverse))?"
                     + "|payments/[^/]+/allocations|payments/mobile-money"
+                    // POS readiness 2026-12-08: a tab payment is a money route
+                    + "|pos/loyalty/tab/settle"
                     + "|sales/(orders/[^/]+/(confirm|approve|invoices|deposits|apply-deposits|deliveries"
                     + "|milestones/[^/]+/invoice)|change-requests/[^/]+/approve|invoices/(batch|[^/]+/write-off)"
                     + "|credit-notes(/[^/]+/(allocate|refund))?"
@@ -328,6 +330,20 @@ public abstract class ApiTestSupport {
     }
 
     /** Test cleanup: force-close the POS shifts a suite left open on its registers (shared DEMO org). */
+    /**
+     * A new register with a shift opened by the admin; the register id is added to {@code registers} for
+     * {@link #forceCloseSessions}. POS readiness 2026-12-08: a tab payment is taken in a shift.
+     */
+    protected String openAdminShift(String code, java.util.Collection<String> registers) {
+        String register = ok(201, "POST", "/cash-registers", Map.of("code", code, "name", "Till " + code)).get("id")
+                .asString();
+        registers.add(register);
+        Res opened = call("POST", "/cash-sessions/open", Map.of("cashRegisterId", register, "openingFloat", 0),
+                Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", UUID.randomUUID().toString()));
+        org.assertj.core.api.Assertions.assertThat(opened.status()).as(opened.raw().body()).isEqualTo(200);
+        return opened.body().get("id").asString();
+    }
+
     protected void forceCloseSessions(java.util.Collection<String> registerIds) {
         for (String r : registerIds) {
             jdbc.sql("UPDATE \"CashSession\" SET status = 'closed', \"closedAt\" = now() WHERE \"cashRegisterId\" = ?"

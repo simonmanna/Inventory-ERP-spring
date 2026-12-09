@@ -260,6 +260,31 @@ public class CashSessionService {
                 "deadLetters", blocking)));
     }
 
+    /**
+     * Readiness 2026-12-08 (finding 3, deviation: Nest only warned). A shift opened from a registered sync device
+     * pushes its pending operations later and the replay knows the shift (ADR-S083), so those still only warn. A
+     * browser till has no such channel: a payment it still holds is cash in the drawer the books do not know. Closing
+     * showed that cash as "over", and the late payment was then refused against the closed shift. Such a close now
+     * needs a supervisor ({@code pos:override}) and a reason, and is audited with the count.
+     */
+    private void assertPendingSyncOverride(Map<String, Object> s, long pending, String overrideReason, String actorId) {
+        if (s.get("deviceId") != null) {
+            return;
+        }
+        if (overrideReason == null || overrideReason.trim().isEmpty()) {
+            throw ApiException.withBody(HttpStatus.CONFLICT, Obj.of("code", "SYNC_PENDING_OPS", "message",
+                    "This till still holds " + pending + " payment(s) the server has not confirmed. Sync or resolve them"
+                            + " first, or close with a supervisor override and a reason.",
+                    "pendingSyncCount", pending, "statusCode", 409, "error", "Conflict"));
+        }
+        if (!TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__OVERRIDE)) {
+            throw ApiException.forbidden("Closing over unconfirmed payments needs a supervisor (pos:override)");
+        }
+        audit.recordInTx(AuditInput.of("CashSession", (String) s.get("id"), "update", null, Obj.of("kind",
+                "sync_pending_override", "reason", overrideReason.trim(), "approvedById", actorId,
+                "pendingSyncCount", pending)));
+    }
+
     private static List<Object> concat(List<?>... parts) {
         List<Object> out = new java.util.ArrayList<>();
         for (List<?> p : parts) {
@@ -465,6 +490,7 @@ public class CashSessionService {
             double pending = dto.pendingSyncCount() == null ? 0 : dto.pendingSyncCount().doubleValue();
             if (pending > 0) {
                 log.warn("Closing shift {} with {} client-reported pending sync(s)", s.get("id"), pending);
+                assertPendingSyncOverride(s, (long) Math.ceil(pending), dto.syncOverrideReason(), actorId);
             }
             Closing closing = validateClosing(s, counted, dto.closingAccounts(), dto.uncountedAccounts(),
                     dto.varianceReason(), Boolean.TRUE.equals(dto.autoAdjustCash()),

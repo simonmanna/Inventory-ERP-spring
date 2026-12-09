@@ -26,6 +26,22 @@ class PosLoyaltyReopenIT extends ApiTestSupport {
     @Autowired
     PaymentService payments;
 
+    final List<String> registers = new java.util.ArrayList<>();
+    String shiftId;
+
+    /** Readiness 2026-12-08: a tab payment is a real payment, taken in an open shift. */
+    String shift() {
+        if (shiftId == null) {
+            shiftId = openAdminShift("RO-T-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase(), registers);
+        }
+        return shiftId;
+    }
+
+    @org.junit.jupiter.api.AfterAll
+    void closeShift() {
+        forceCloseSessions(registers);
+    }
+
     String customer() {
         String sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         return ok(201, "POST", "/partners", Map.of("code", "RO-" + sfx, "name", "Reopen " + sfx, "isCustomer", true))
@@ -104,7 +120,7 @@ class PosLoyaltyReopenIT extends ApiTestSupport {
         String id = ok(201, "POST", "/pos/loyalty/tab/open", Map.of("partnerId", c, "creditLimit", 5000)).get("id")
                 .asString();
         ok(201, "POST", "/pos/loyalty/tab/charge", Map.of("partnerId", c, "documentId", "t1-" + c, "amount", 1000));
-        ok(201, "POST", "/pos/loyalty/tab/settle", Map.of("partnerId", c, "amount", 1000));
+        ok(201, "POST", "/pos/loyalty/tab/settle", Map.of("partnerId", c, "amount", 1000, "cashSessionId", shift()));
         Res reopen = as("POST", "/pos/loyalty/tab/open", Map.of("partnerId", c));
         assertThat(reopen.status()).as(reopen.raw().body()).isEqualTo(201);
         assertThat(reopen.body().get("id").asString()).as("same tab row").isEqualTo(id);
@@ -115,7 +131,7 @@ class PosLoyaltyReopenIT extends ApiTestSupport {
         assertThat(charge.body().get("balance").asDouble()).isEqualTo(300.0);
         assertThat(jdbc.sql("SELECT \"creditLimit\" FROM \"CustomerTab\" WHERE id = ?").param(id)
                 .query(BigDecimal.class).single()).as("credit limit kept").isEqualByComparingTo("5000");
-        ok(201, "POST", "/pos/loyalty/tab/settle", Map.of("partnerId", c, "amount", 300));
+        ok(201, "POST", "/pos/loyalty/tab/settle", Map.of("partnerId", c, "amount", 300, "cashSessionId", shift()));
         Res chargeClosed = as("POST", "/pos/loyalty/tab/charge", Map.of("partnerId", c, "documentId", "t3-" + c,
                 "amount", 200));
         assertThat(chargeClosed.status()).as(chargeClosed.raw().body()).isEqualTo(201);
@@ -131,7 +147,7 @@ class PosLoyaltyReopenIT extends ApiTestSupport {
         ok(201, "POST", "/pos/loyalty/credit/issue", issue(c, 1000));
         ok(201, "POST", "/pos/loyalty/credit/redeem", Map.of("partnerId", c, "amount", 1000));
         ok(201, "POST", "/pos/loyalty/tab/charge", Map.of("partnerId", c, "documentId", "p0-" + c, "amount", 100));
-        ok(201, "POST", "/pos/loyalty/tab/settle", Map.of("partnerId", c, "amount", 100));
+        ok(201, "POST", "/pos/loyalty/tab/settle", Map.of("partnerId", c, "amount", 100, "cashSessionId", shift()));
         Map<String, Object> credit = issue(c, 1000);
         List<Res> res = PosLoyaltyLockingIT.race(12, i -> switch (i % 3) {
             case 0 -> as("POST", "/pos/loyalty/credit/issue", credit);

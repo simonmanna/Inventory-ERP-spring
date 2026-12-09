@@ -807,7 +807,7 @@ No migration. W7 builds only what needs no owner decision.
    |---|---|---|
    | Service charge | A separate, configurable bill line. Tax treatment is configurable and must be confirmed before production. | Built in W8a (ADR-S099): account 4150, default taxable; see below. |
    | Tips | Credit a `tips_payable` liability, kept out of revenue and out of the sales and Z sales totals. Pay out from the shift's cash. | Built in W8b (ADR-S100): Tips Payable 2190; see below. |
-   | Loyalty / customer-tab GL | Keep the Nest behaviour: no GL postings. | Kept. See the limitation below. |
+   | Loyalty / customer-tab GL | Keep the Nest behaviour: no GL postings. | Kept for points. Replaced for tab payments and store-credit adjustments by the owner decision of 2026-12-08: see "Terminals readiness W1". |
    | Split by seat | Deferred to separate work. | Not built. |
    | Shared Android table tabs | Deferred to separate work. | Not built. |
    | EFRIS fiscal | Stays deferred. | Not built. |
@@ -910,6 +910,57 @@ on five pastry products: `menu_recipe` issues on 2026-11-08, 12-01 and 12-04.
   digital-weight products.
 - Negative quants that already exist are not repaired. A data repair needs its own approval.
 - Test: `PosStockPostingIT.untrackedRecipeIngredientIsNotIssued`.
+
+### Terminals readiness W1 (2026-12-08, branch `phase/R-pos-ready-w1`; audit `docs/audits/2026-12-08-pos-terminals-readiness.md`)
+
+Deviations from Nest. Items 5 and 6 follow the owner decision of 2026-12-08 ("tab payments become real payments; the
+loyalty money routes become retry-safe"). Items 1–4 and the two ⚑ points await owner approval.
+
+1. **An invoice line knows its order line** (`InvoiceItem.orderItemId`, V850, nullable, additive).
+   - Before: the stock job and a restock refund matched an order line to its invoice line by `lineNumber`. A whole-line
+     void keeps its number on the order; the invoice numbers the lines that are left 1..n. After a void the cost
+     snapshot, the frozen sales unit and the refund landed on a neighbouring line.
+   - Now: `PosInvoiceService` writes `orderItemId` on every invoice line it builds from an order line and matches on it.
+   - Invoices from before V850 have no `orderItemId`. They are matched by position, and only when the invoice and the
+     order have the same number of live lines with the same products. Otherwise no line is matched (as when no invoice
+     line was found before).
+2. **A PIN login on the cafe / restaurant till keeps a cart whose payment is still being confirmed** (`Terminal.tsx`,
+   `keepCartOnLogin`). Before, the login emptied the cart while the payment still replayed in the background.
+3. **A browser till cannot close its shift silently over unconfirmed payments.**
+   - The web till now sends the real `pendingSyncCount` (it sent 0).
+   - `POST /cash-sessions/close` with `pendingSyncCount > 0` on a shift that has no sync device answers 409
+     `{code: "SYNC_PENDING_OPS", pendingSyncCount}`. With `syncOverrideReason` and the `pos:override` permission it
+     closes and writes an audit row (`kind: sync_pending_override`, the reason, the count). Without the permission: 403.
+   - ⚑ Shifts opened from a registered sync device keep the ADR-S083 rule (pending operations only warn). The approved
+     plan said "every shift"; `SyncCashCloseIT.normalClose` fixes the device behaviour, so it is unchanged.
+4. **The cafe / restaurant till scans like the retail till**: one scan at a time, in order, ended by Enter (scanner
+   suffix or the Enter key in the search box). Typed search text is no longer treated as a scan. A scanned stock
+   product is added as a product line; a product with variants is refused with a message.
+5. **A tab payment is a real payment** (`POST /pos/loyalty/tab/settle`, `PosTabPaymentService`).
+   - Needs an `Idempotency-Key` (400 without one) and an open shift: `cashSessionId`, else the caller's only open shift
+     ("Open a register shift before taking a tab payment").
+   - New optional inputs: `method` (`cash` default, `card`, `mobile_money`, `bank`), `accountId`, `reference`,
+     `cashSessionId`.
+   - The money pays the customer's unpaid on-account POS sales first, oldest first, through the same code as a payment
+     at the till (Dr tender / Cr receivable, receipt, drawer movement for cash). What is left is a receipt on the
+     customer's account (Dr tender / Cr receivable, unallocated).
+   - More than the tab balance is refused ("Payment … is more than the tab balance …"). Nest let the balance go below 0.
+   - The response keeps `balance` and gains `paymentIds`, `cashSessionId`, `applied`, `onAccount`.
+   - Tab amounts are exact decimals (`BigDecimal`), on charge and on payment.
+   - ⚑ A tab **charge** still posts nothing: it is a note of what the customer owes, with no sale lines to post revenue
+     from. The approved plan said "a tab charge posts the matching receivable". No client calls `tab/charge`; the
+     receivable of an on-account sale comes from its invoice. A payment against a charge that has no invoice shows as
+     an unallocated customer receipt.
+6. **Loyalty money routes are retry-safe; a store-credit adjustment posts.**
+   - `earn`, `redeem`, `credit/issue`, `credit/redeem` and `tab/charge` honour an `Idempotency-Key` when one is sent
+     (optional, so existing callers keep working); `tab/settle` requires one.
+   - `POST /pos/loyalty/credit/redeem` (manager adjustment, `pos:override`) now posts Dr store-credit liability / Cr
+     **Store Credit Written Off 4298** (other income, mapping `store_credit_write_off`, created on first use). Before,
+     it lowered the balance with no journal, so the liability account stopped matching the customers' balances.
+     The approved plan said "refuse unless it carries a POS payment"; posting keeps the route and the existing callers.
+
+Tests: `PosLineMatchingIT` (2, red before the fix), `PosCloseUnsyncedIT` (2), `PosTabPaymentIT` (4), web
+`cart-guard.test.ts` (3). Adapted: `PosFlows4IT`, `PosLoyaltyReopenIT` (a tab payment needs a shift).
 
 ## Status
 

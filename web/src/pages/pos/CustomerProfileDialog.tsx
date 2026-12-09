@@ -16,6 +16,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { idempotencyOf, idempotentPost } from '@/lib/idempotent-request';
+import { usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
@@ -39,6 +41,14 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
   const [redeemPoints, setRedeemPoints] = useState('');
   const [creditAmount, setCreditAmount] = useState('');
   const [tabPayAmount, setTabPayAmount] = useState('');
+  // The payment modes the till is set up with (the same list as the payment dialog): each is bound to the account
+  // its money lands in. '' = plain cash into the shift's drawer.
+  const { data: payMethods = [] } = usePosPaymentMethods();
+  const tabPayOptions = payMethods.filter((m) => m.isActive && m.kind !== 'cash' && m.kind !== 'store_credit');
+  const [tabPayMethodId, setTabPayMethodId] = useState('');
+  const tabPayChoice = tabPayOptions.find((m) => m.id === tabPayMethodId);
+  const tabPayMethod = tabPayChoice?.kind ?? 'cash';
+  const [tabPayReference, setTabPayReference] = useState('');
 
   const { data: balance, isLoading: balLoading } = useQuery({
     queryKey: ['pos-loyalty-balance', partnerId],
@@ -98,13 +108,24 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-tab', partnerId] }),
   });
   const settleTab = useMutation({
-    mutationFn: async (body: { amount: number }) => (await api.post('/pos/loyalty/tab/settle', { partnerId, ...body })).data,
+    // Readiness 2026-12-08 (finding 5): a tab payment is a real receipt in the cashier's open shift. It names its
+    // tender, and idempotentPost keeps one Idempotency-Key until the server answers, so a retry after a lost answer
+    // is the same payment and never a second one.
+    mutationFn: (body: { amount: number }) => idempotentPost<{ balance: number }>('/pos/loyalty/tab/settle', {
+      partnerId,
+      ...body,
+      method: tabPayMethod,
+      accountId: tabPayChoice?.accountId ?? undefined,
+      reference: tabPayMethod !== 'cash' && tabPayReference.trim() ? tabPayReference.trim() : undefined,
+    }),
     onSuccess: (r: any, vars: any) => {
       toast.success(tx('Tab payment of {{v1}} received. New balance: {{v2}}', { v1: fmt(vars.amount), v2: fmt(r.balance) }));
       qc.invalidateQueries({ queryKey: ['pos-tab', partnerId] });
+      qc.invalidateQueries({ queryKey: ['cash-session'] });
       setTabPayAmount('');
+      setTabPayReference('');
     },
-    onError: (e: any) => toast.error(e?.response?.data?.message || tx('Payment failed')),
+    onError: (e: any) => toast.error(idempotencyOf(e)?.message || e?.response?.data?.message || tx('Payment failed')),
   });
 
   if (!partnerId) return null;
@@ -237,6 +258,27 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
                 </div>
                 <div>
                   <Label>{tx('Record a payment against the tab')}</Label>
+                  <p className="text-xs text-slate-500 mb-1">{tx('Taken in your open shift: it shows on the shift report and in the books.')}</p>
+                  <div className="flex gap-2 mb-2">
+                    <select
+                      className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm"
+                      value={tabPayMethodId}
+                      onChange={(e) => setTabPayMethodId(e.target.value)}
+                      aria-label={tx('Payment method')}
+                    >
+                      <option value="">{tx('Cash')}</option>
+                      {tabPayOptions.map((m) => (
+                        <option key={m.id} value={m.id}>{m.provider ? `${m.label} — ${m.provider}` : m.label}</option>
+                      ))}
+                    </select>
+                    {tabPayMethod !== 'cash' ? (
+                      <Input
+                        value={tabPayReference}
+                        onChange={(e) => setTabPayReference(e.target.value)}
+                        placeholder={tx('Reference number')}
+                      />
+                    ) : null}
+                  </div>
                   <div className="flex gap-2">
                     <Input
                       type="number"
@@ -246,7 +288,7 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
                     />
                     <Button
                       onClick={() => settleTab.mutate({ amount: Number(tabPayAmount) })}
-                      disabled={settleTab.isPending || !tabPayAmount}
+                      disabled={settleTab.isPending || !tabPayAmount || (!!tabPayChoice?.requiresReference && !tabPayReference.trim())}
                       style={{ background: '#0f172a' }}
                     >
                       <Check className="h-4 w-4 mr-1" /> {tx('Settle')}

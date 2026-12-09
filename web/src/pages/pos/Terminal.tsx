@@ -106,13 +106,14 @@ import { api, resolveAssetUrl, serverUnreachable, noteServerReachable } from '@/
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
 import type { CartLine, DiscountType, PaymentTender } from '@/features/pos/types';
-import { cartReadyToCommit } from '@/features/pos/cart-guard';
+import { cartReadyToCommit, keepCartOnLogin } from '@/features/pos/cart-guard';
 import type { Customer, SettleMode } from './types';
 
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { usePosSettings } from '@/features/pos/api';
 import { checkServerOnline, replayAll } from '@/features/pos/offline-queue';
-import { useScannerDebounce } from './scanner-debounce';
+import { WedgeBuffer, createScanQueue, pickLookupRow, lookupRowToHit, scanTargetBlocked, errorBeep } from '@/features/pos/retail-scan';
+import { loadScannerSettings } from '@/features/pos/hw-scanner';
 import PosLoginScreen from './PosLoginScreen';
 import RetailTerminal from './RetailTerminal';
 import RentalTerminal from './RentalTerminal';
@@ -1156,44 +1157,116 @@ const TerminalPage: React.FC = () => {
     try { localStorage.setItem('pos-display-cart', JSON.stringify(snap)); } catch { /* noop */ }
   }, [lines, transactionDiscountPercent, total]);
 
-  /* F-07 — ONE scan pipeline, mirroring RetailTerminal.
+  /* Scanning — the retail till's pipeline (readiness 2026-12-08, finding 4).
    *
-   * There used to be two: an undebounced effect that matched on every keystroke,
-   * plus this debounced one, both racing the same input. Neither asked the
-   * server, so anything outside the loaded menu page could not be scanned at
-   * all — and an unrecognised code did nothing whatsoever, which reads to a
-   * cashier as a broken scanner. The loaded menu is now only a fast path;
-   * `/pos/lookup` is the authority, and a miss says so out loud.
+   * A scan is a code that ENDS: Enter in the search box, or a fast keyboard
+   * burst + Enter anywhere outside a field (a keyboard-mode scanner). Typing in
+   * the search box only filters the menu; it is never looked up as a code — the
+   * old 300 ms debounce treated any 3+ typed characters as a scan and wiped the
+   * box. Scans run one at a time, in arrival order: the previous pipeline
+   * dropped the first of two quick scans (a newer scan cancelled the lookup
+   * still in flight), so an item left the counter without being charged.
    *
-   * `scanSeq` drops a stale lookup if a newer scan started while it was in
-   * flight. */
-  const scanSeq = useRef(0);
-  const onScan = useCallback(async (code: string) => {
+   * The loaded menu is a fast path; `/pos/lookup` is the authority, and a miss
+   * says so out loud. */
+  const pendingItemRef = useRef<typeof pendingItem>(null);
+  pendingItemRef.current = pendingItem;
+  /** Wait until the previous scan's item reached the cart. False = it is waiting on the cashier (a picker is open). */
+  const previousPickSettled = useCallback(async (): Promise<boolean> => {
+    for (let waited = 0; waited < 5000; waited += 40) {
+      if (!pendingItemRef.current) return true;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return false;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    return !pendingItemRef.current;
+  }, []);
+  const processScan = useCallback(async (code: string) => {
     if (locked) return;
-    const seq = ++scanSeq.current;
+    if (!(await previousPickSettled())) {
+      errorBeep();
+      toast.warning(tx('Scan ignored: finish the open item first, then scan again.'));
+      return;
+    }
     const local = (products as any[]).find(
       (p) => p.sku && p.sku.toLowerCase() === code.toLowerCase(),
     );
-    if (local) { onPickProduct(local); setSearch(''); return; }
+    if (local) { onPickProduct(local); return; }
+    let rows: any[];
     try {
       const res: any = await api.get('/pos/lookup', { params: { sku: code } });
-      if (seq !== scanSeq.current) return; // superseded by a newer scan
-      const rows = Array.isArray(res.data) ? res.data : [res.data];
-      const hit = rows.find((r: any) => r && r.id);
-      if (!hit) { toast.error(tx('No item matches "{{v1}}"', { v1: code.slice(0, 24) })); setSearch(''); return; }
-      onPickProduct({
-        id: hit.id,
-        name: hit.name,
-        sku: hit.sku ?? null,
-        salesPrice: Number(hit.salesPrice ?? 0),
-        taxInclusive: hit.taxInclusive,
-      });
-      setSearch('');
+      rows = Array.isArray(res.data) ? res.data : [res.data];
     } catch {
-      if (seq === scanSeq.current) toast.error(tx('Could not look that code up — check the connection and try again'));
+      errorBeep();
+      toast.error(tx('Could not look that code up — check the connection and try again'));
+      return;
     }
-  }, [products, onPickProduct, locked]);
-  useScannerDebounce(search, onScan);
+    const row = pickLookupRow(rows, code);
+    if (!row) {
+      errorBeep();
+      toast.error(tx('No item matches "{{v1}}"', { v1: code.slice(0, 24) }));
+      return;
+    }
+    const hit = lookupRowToHit(row);
+    if (hit.menuItemId) {
+      onPickProduct({
+        id: hit.menuItemId,
+        name: row.name,
+        sku: row.sku ?? null,
+        salesPrice: Number(row.salesPrice ?? 0),
+        taxInclusive: row.taxInclusive,
+      });
+      return;
+    }
+    // A stock product (not a menu item): it goes on the bill as a product line, never under a menu-item id.
+    if (hit.needsVariant) {
+      errorBeep();
+      toast.error(tx('"{{v1}}" has variants — scan the variant\'s own barcode', { v1: hit.name }));
+      return;
+    }
+    addLine({
+      productId: hit.productId,
+      sku: hit.sku,
+      name: hit.name,
+      quantity: hit.quantity,
+      unitPrice: hit.unitPrice,
+      taxInclusive: hit.taxInclusive,
+      variantId: hit.variantId,
+      variantName: hit.variantName,
+    });
+  }, [products, onPickProduct, locked, addLine, previousPickSettled]);
+  const processScanRef = useRef(processScan);
+  processScanRef.current = processScan;
+  const scanQueue = useMemo(() => createScanQueue((code) => processScanRef.current(code)), []);
+  const enqueueScan = useCallback((code: string) => {
+    const c = code.trim();
+    if (c) void scanQueue.push(c);
+  }, [scanQueue]);
+  /** Enter in the search box: the box text is a scan (or a typed code); the box is cleared for the next one. */
+  const onSearchKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const value = e.currentTarget.value;
+    if (!value.trim()) return;
+    e.preventDefault();
+    setSearch('');
+    enqueueScan(value);
+  }, [enqueueScan]);
+  // A keyboard-mode scanner while no field has focus: a fast burst ending in Enter is a scan.
+  useEffect(() => {
+    if (locked) return;
+    const wedge = new WedgeBuffer(loadScannerSettings().keyGapMs);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) { wedge.reset(); return; }
+      const target = e.target as Element | null;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]') || scanTargetBlocked(target, null)) {
+        wedge.reset();
+        return;
+      }
+      const code = wedge.key(e.key, e.timeStamp && e.timeStamp > 0 ? e.timeStamp : performance.now());
+      if (code) { e.preventDefault(); enqueueScan(code); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [locked, enqueueScan]);
 
   const onInc = (line: CartLine) => setQuantity(line.lineId, line.quantity + 1);
   const onDec = (line: CartLine) => setQuantity(line.lineId, line.quantity - 1);
@@ -2054,10 +2127,18 @@ const TerminalPage: React.FC = () => {
             // tables list — a table must be picked before the menu/order panel
             // is reachable. Drop any stale tableless draft carried over from a
             // previous session so it can't block table switching.
-            useCartStore.setState({ operationPending: false });
-            clearCart();
-            orderSaveSig.current = '';
-            tabSyncSig.current = orderSig([]);
+            //
+            // Readiness 2026-12-08 (finding 2): a payment still being confirmed is
+            // NOT a stale draft. Its cart stays (locked) until PendingSaleRecovery
+            // hears from the server; wiping it showed an empty cart for a sale that
+            // was about to be recorded, and the cashier rang it up a second time.
+            if (keepCartOnLogin(useCartStore.getState())) {
+              toast.warning(tx('A payment is still being confirmed. Its cart stays until the server answers — do not ring it up again.'));
+            } else {
+              clearCart();
+              orderSaveSig.current = '';
+              tabSyncSig.current = orderSig([]);
+            }
             setSelectedTableId(null);
             setOrderType('dine-in');
             setTableView('grid');
@@ -2076,6 +2157,7 @@ const TerminalPage: React.FC = () => {
       <Topbar
         search={search}
         onSearch={setSearch}
+        onSearchKeyDown={onSearchKeyDown}
         onOpenShift={() => setShowOpenShift(true)}
         onCloseShift={() => setShowCloseShift(true)}
         onOpenTableSelector={() => setShowTableSelector(true)}

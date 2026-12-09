@@ -2358,3 +2358,13 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   - `DepreciationCalculatorTest`.
 
   Plus `ModularityTests` and `ArchitectureTests`, and the web typecheck.
+
+### POS terminals readiness W1 (2026-12-08, branch `phase/R-pos-ready-w1`; `docs/audits/2026-12-08-pos-terminals-readiness.md`)
+- [x] Invoice line ↔ order line by id (`InvoiceItem.orderItemId`, V850): stock job and restock refund
+- [x] Cafe / restaurant till: PIN login keeps a cart whose payment is pending; scan queue (as retail)
+- [x] POST /api/v1/cash-sessions/close — browser till with unconfirmed payments: 409 `SYNC_PENDING_OPS`, supervisor
+  override (`syncOverrideReason`, `pos:override`), audited; web sends the real `pendingSyncCount`
+- [x] POST /api/v1/pos/loyalty/tab/settle — a real payment in the open shift (`PosTabPaymentService`), Idempotency-Key
+  required; loyalty money routes honour a key; POST /api/v1/pos/loyalty/credit/redeem posts its journal (4298)
+- Tests: `PosLineMatchingIT` (2), `PosCloseUnsyncedIT` (2), `PosTabPaymentIT` (4), web `cart-guard.test.ts` (3)
+- [ ] Wave 2 (integration gaps) and Wave 3 (enhancements, drills): see the audit
