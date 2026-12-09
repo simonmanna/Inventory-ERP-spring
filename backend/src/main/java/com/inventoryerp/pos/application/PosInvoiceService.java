@@ -68,6 +68,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import org.slf4j.Logger;
@@ -621,6 +622,8 @@ public class PosInvoiceService {
                 data.put("punchedByName", src.get("punchedByName"));
                 if (serviceLine) {
                     data.put("lineKind", src.get("lineKind"));
+                } else {
+                    data.put("orderItemId", src.get("id")); // V850: the order line, whatever its number
                 }
                 Map<String, Object> item = db.insert(InvoiceItem.class, data);
                 for (Object o : PosSql.list(src.get("modifiers"))) {
@@ -781,6 +784,53 @@ public class PosInvoiceService {
                 + " 'offline_atp_shortfall', ?, ?::jsonb, 'open')").params(java.util.UUID.randomUUID().toString(), org(),
                         locationId, productId, "Sold offline beyond available stock", needed.subtract(available),
                         msg.length() > 1000 ? msg.substring(0, 1000) : msg, EntityJson.toJson(payload)).update();
+    }
+
+    /**
+     * The invoice line (id, uomId, uomFactor) of each order line of {@code items} (an order's live lines in line
+     * order). New bills name their order line ({@code InvoiceItem.orderItemId}, V850). A bill written before V850 is
+     * matched by position: its lines were written from the order's live lines in that same order, so the n-th sold
+     * line of the invoice is the n-th live line of the order; a position whose product or menu item differs (the
+     * order changed since) is left unmatched rather than guessed.
+     */
+    private Map<String, Map<String, Object>> invoiceItemsByOrderItem(String invoiceId, List<Map<String, Object>> items) {
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT id, \"orderItemId\", \"productId\","
+                + " \"menuItemId\", \"uomId\", \"uomFactor\" FROM \"InvoiceItem\" WHERE \"invoiceId\" = ? AND"
+                + " \"organizationId\" = ? AND \"lineKind\" IS NULL ORDER BY \"lineNumber\" ASC").params(invoiceId, org()));
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        boolean linked = rows.stream().anyMatch(r -> r.get("orderItemId") != null);
+        if (linked) {
+            for (Map<String, Object> r : rows) {
+                if (r.get("orderItemId") != null) {
+                    out.put((String) r.get("orderItemId"), r);
+                }
+            }
+            return out;
+        }
+        if (rows.size() != items.size()) {
+            return out;
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> r = rows.get(i);
+            Map<String, Object> it = items.get(i);
+            if (Objects.equals(r.get("productId"), it.get("productId"))
+                    && Objects.equals(r.get("menuItemId"), it.get("menuItemId"))) {
+                out.put((String) it.get("id"), r);
+            }
+        }
+        return out;
+    }
+
+    /** The order line invoice line {@code invoiceItemId} was billed from, or null (see {@link #invoiceItemsByOrderItem}). */
+    private String orderItemOfInvoiceItem(String invoiceId, String orderId, String invoiceItemId) {
+        List<Map<String, Object>> items = db.list(OrderItem.class, "\"orderId\" = ? AND cancelled = false"
+                + " ORDER BY \"lineNumber\" ASC", orderId);
+        for (Map.Entry<String, Map<String, Object>> e : invoiceItemsByOrderItem(invoiceId, items).entrySet()) {
+            if (invoiceItemId.equals(e.getValue().get("id"))) {
+                return e.getKey();
+            }
+        }
+        return null;
     }
 
     private List<Map<String, Object>> itemsWithModifiers(String orderId) {
@@ -1762,10 +1812,14 @@ public class PosInvoiceService {
             String refundId) {
         String orgId = org();
         List<String> lineIds = new ArrayList<>(List.of((String) src.get("id")));
-        if (inv.get("orderId") != null && src.get("lineNumber") != null) {
-            lineIds.addAll(jdbc.sql("SELECT id FROM \"OrderItem\" WHERE \"orderId\" = ? AND \"organizationId\" = ? AND"
-                    + " \"lineNumber\" = ?").params(inv.get("orderId"), orgId, PosSql.intOf(src.get("lineNumber")))
-                    .query(String.class).list());
+        if (inv.get("orderId") != null) {
+            // Readiness 2026-12-08 (finding 1): the order line this invoice line was billed from, not the order line
+            // that happens to carry the same number (after a void that is a neighbour, and its product came back).
+            String orderItemId = orderItemOfInvoiceItem((String) inv.get("id"), (String) inv.get("orderId"),
+                    (String) src.get("id"));
+            if (orderItemId != null) {
+                lineIds.add(orderItemId);
+            }
         }
         List<String> codes = jdbc.sql("SELECT l.\"ledgerCode\" FROM \"InventoryLedger\" l WHERE l.\"organizationId\" = ?"
                         + " AND l.\"quantityChange\" < 0 AND l.\"sourceLineId\" = ANY(?::text[]) AND l.\"referenceType\" ="
@@ -2559,18 +2613,11 @@ public class PosInvoiceService {
         if (warehouse == null) {
             throw new IllegalStateException("No active warehouse configured — cannot deduct stock");
         }
-        Map<Integer, String> invoiceItemByLine = new LinkedHashMap<>();
-        Map<Integer, Map<String, Object>> unitByLine = new LinkedHashMap<>();
-        if (ctx.invoiceId() != null) {
-            for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT id, \"lineNumber\", \"uomId\", \"uomFactor\" FROM"
-                    + " \"InvoiceItem\" WHERE \"invoiceId\" = ? AND \"organizationId\" = ? AND \"lineKind\" IS NULL")
-                    .params(ctx.invoiceId(), orgId))) {
-                invoiceItemByLine.put(PosSql.intOf(r.get("lineNumber")), (String) r.get("id"));
-                if (r.get("uomFactor") != null || r.get("uomId") != null) {
-                    unitByLine.put(PosSql.intOf(r.get("lineNumber")), r);
-                }
-            }
-        }
+        // Readiness 2026-12-08 (finding 1): the invoice line of each order line, by the order line itself. The two
+        // were matched by lineNumber, which differs as soon as a line was voided (the order keeps the gap, the invoice
+        // numbers what is left 1..n): a neighbouring line's unit and cost snapshot were used.
+        Map<String, Map<String, Object>> invoiceItemOf = ctx.invoiceId() == null ? Map.of()
+                : invoiceItemsByOrderItem(ctx.invoiceId(), items);
         String reference = ctx.invoiceNumber();
         String ref = "POS bill " + reference;
         int[] failures = {0};
@@ -2580,10 +2627,12 @@ public class PosInvoiceService {
             if (noStockLine(it)) {
                 continue;
             }
-            String invoiceItemId = invoiceItemByLine.get(PosSql.intOf(it.get("lineNumber")));
+            Map<String, Object> invoiceItem = invoiceItemOf.get((String) it.get("id"));
+            String invoiceItemId = invoiceItem == null ? null : (String) invoiceItem.get("id");
             String lineKey = String.valueOf(it.get("id"));
             // Issue in the unit frozen on the invoice item (ADR-S003), not the product's current sales unit.
-            Map<String, Object> unit = unitByLine.get(PosSql.intOf(it.get("lineNumber")));
+            Map<String, Object> unit = invoiceItem != null && (invoiceItem.get("uomFactor") != null
+                    || invoiceItem.get("uomId") != null) ? invoiceItem : null;
             Map<String, Object> line = unit == null ? it : new LinkedHashMap<>(it);
             if (unit != null) {
                 line.put("uomId", unit.get("uomId"));

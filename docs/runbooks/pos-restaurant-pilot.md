@@ -73,6 +73,18 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 3. Reconnect. Both sales sync, get final numbers, and appear once in the shift.
 4. Deploy a new web build during the shift. The till shows "An update is ready — it installs after this sale". It never
    reloads with items in the cart or a payment pending.
+5. Unplug the network, take one cash sale, and close the shift without reconnecting. The close dialog lists the
+   unconfirmed payment and does not close. Reconnect and sync: the list empties and the shift closes. Repeat, but close
+   offline-side with a supervisor: the close needs a reason, and the audit log shows `sync_pending_override` with the
+   reason and the count. A cashier without `pos:override` is refused.
+6. Start a payment, then switch cashier with the PIN screen while the payment still shows "confirming". The cart stays
+   with a warning; it clears only when the server answers. The sale is in the shift once.
+7. Scan three barcodes quickly, then type a name in the search box. All three items are in the cart, in order; the typed
+   text adds nothing until Enter.
+8. Void the middle line of a three-line order, settle, then refund the last line "back to stock". Stock on hand moves
+   only for the two sold items, and the refund returns the refunded item, not its neighbour.
+9. Customer dialog → Tab: take a tab payment in cash. It appears in the shift's payments, in expected drawer cash and in
+   the ledger (Dr drawer / Cr receivable). With no open shift it is refused.
 
 **Partial save (`PARTIAL_COMMIT`), supervisor recovery.** A synced sale that failed after its invoice was saved shows in
 `/sync/dead-letters` as `PARTIAL_COMMIT` (its code becomes `OPERATION_INCOMPLETE` once the till re-sends it). The

@@ -405,6 +405,19 @@ public class PosLoyaltyService {
             db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId, "storeCreditId", row.get("id"),
                     "delta", PosSql.decOf(-amount), "balanceAfter", PosSql.decOf(newBalance), "reason", "sale",
                     "documentId", documentId));
+            // Readiness 2026-12-08 (finding 6, deviation: Nest posted nothing): store credit spent on a sale goes
+            // through the store_credit tender, which posts. This route is the manager's adjustment outside a sale
+            // (pos:override): the liability it releases is income, or the Store Credit account no longer equals the
+            // customers' balances.
+            String amt = JsFormat.str(amount);
+            posting.post(new PostingRequest("GEN", Instant.now(), "Store credit written off"
+                    + (documentId != null && !documentId.isEmpty() ? " · " + documentId : ""), null, null,
+                    "store_credit_write_off", (String) row.get("id"), "primary", null, null, null, null, List.of(
+                            new PostingRequest.Line(TenderAccount.resolve(jdbc, determination, orgId, "store_credit", null, null)
+                                    .accountId(), amt, null, null,
+                                    "Store credit written off", null, null, null),
+                            new PostingRequest.Line(writeOffAccount(), null, amt, null, "Store credit written off",
+                                    null, null, null))));
             return Obj.of("balance", PosSql.js(newBalance));
         });
     }
@@ -437,9 +450,18 @@ public class PosLoyaltyService {
         });
     }
 
-    public Map<String, Object> chargeTab(String partnerId, String documentId, double amount, String reason) {
+    /** Store Credit Written Off (4298, other income), created with its mapping on the first write-off. */
+    private String writeOffAccount() {
+        return accounts.ensureByCode("4298", "Store Credit Written Off", "other_income", "store_credit_write_off");
+    }
+
+    /**
+     * A charge on the customer's tab: a claim, no money moves. Readiness 2026-12-08: exact decimals (the balance was
+     * added up in doubles).
+     */
+    public Map<String, Object> chargeTab(String partnerId, String documentId, BigDecimal amount, String reason) {
         String orgId = org();
-        if (amount <= 0) {
+        if (amount == null || amount.signum() <= 0) {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
@@ -452,36 +474,51 @@ public class PosLoyaltyService {
                 tab = db.insert(CustomerTab.class, Obj.of("organizationId", orgId, "partnerId", partnerId,
                         "openedAt", PosDb.raw(NOW)));
             }
-            double newBalance = num(tab.get("balance")) + amount;
-            if (num(tab.get("creditLimit")) > 0 && newBalance > num(tab.get("creditLimit"))) {
-                throw ApiException.badRequest("Tab credit limit exceeded: owe " + JsFormat.toFixed(newBalance, 0) + ", limit "
-                        + JsFormat.toFixed(num(tab.get("creditLimit")), 0));
+            BigDecimal newBalance = PosSql.dec(tab.get("balance")).add(amount);
+            BigDecimal limit = PosSql.dec(tab.get("creditLimit"));
+            if (limit.signum() > 0 && newBalance.compareTo(limit) > 0) {
+                throw ApiException.badRequest("Tab credit limit exceeded: owe " + JsFormat.toFixed(newBalance.doubleValue(), 0)
+                        + ", limit " + JsFormat.toFixed(limit.doubleValue(), 0));
             }
-            db.update(CustomerTab.class, Obj.of("balance", PosSql.decOf(newBalance)), "id = ?", tab.get("id"));
+            db.update(CustomerTab.class, Obj.of("balance", newBalance), "id = ?", tab.get("id"));
             db.insert(CustomerTabLedger.class, Obj.of("organizationId", orgId, "tabId", tab.get("id"),
-                    "delta", PosSql.decOf(amount), "balanceAfter", PosSql.decOf(newBalance),
+                    "delta", amount, "balanceAfter", newBalance,
                     "reason", reason == null ? "sale" : reason, "documentId", documentId));
             return Obj.of("balance", PosSql.js(newBalance));
         });
     }
 
-    public Map<String, Object> settleTab(String partnerId, double amount, String paymentId, String reason) {
+    /**
+     * The customer's open tab, locked for the rest of the transaction ({@link PosTabPaymentService} takes the money
+     * under this lock). 404 when the customer has no open tab.
+     */
+    Map<String, Object> lockOpenTab(String partnerId) {
+        lockCustomer("tab", partnerId);
+        Map<String, Object> tab = getTab(partnerId);
+        if (tab == null) {
+            throw ApiException.notFound("No open tab for this customer");
+        }
+        return tab;
+    }
+
+    /**
+     * Take {@code amount} off the customer's tab: the tab's own ledger row, nothing else. The money itself is
+     * recorded by {@link PosTabPaymentService#settle}, the only caller (readiness 2026-12-08, finding 5: this used to
+     * be the whole "payment" — no payment row, no journal, no drawer movement).
+     */
+    Map<String, Object> settleTab(String partnerId, BigDecimal amount, String paymentId, String reason) {
         String orgId = org();
-        if (amount <= 0) {
+        if (amount == null || amount.signum() <= 0) {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
-            lockCustomer("tab", partnerId);
-            Map<String, Object> tab = getTab(partnerId);
-            if (tab == null) {
-                throw ApiException.notFound("No open tab for this customer");
-            }
-            double newBalance = num(tab.get("balance")) - amount;
-            db.update(CustomerTab.class, Obj.of("balance", PosSql.decOf(newBalance)), "id = ?", tab.get("id"));
+            Map<String, Object> tab = lockOpenTab(partnerId);
+            BigDecimal newBalance = PosSql.dec(tab.get("balance")).subtract(amount);
+            db.update(CustomerTab.class, Obj.of("balance", newBalance), "id = ?", tab.get("id"));
             db.insert(CustomerTabLedger.class, Obj.of("organizationId", orgId, "tabId", tab.get("id"),
-                    "delta", PosSql.decOf(-amount), "balanceAfter", PosSql.decOf(newBalance),
+                    "delta", amount.negate(), "balanceAfter", newBalance,
                     "reason", reason == null ? "payment" : reason, "paymentId", paymentId));
-            if (newBalance <= 0) {
+            if (newBalance.signum() <= 0) {
                 db.update(CustomerTab.class, Obj.of("isOpen", false, "closedAt", PosDb.raw(NOW)), "id = ?", tab.get("id"));
             }
             return Obj.of("balance", PosSql.js(newBalance));

@@ -61,7 +61,15 @@ class PosFlows4IT extends ApiTestSupport {
                 UUID.randomUUID().toString(), "amount", 30000, "reason", "lunch"));
         JsonNode tab = ok(200, "GET", "/pos/loyalty/tab/" + customer, null);
         assertThat(tab.toString()).contains("30000");
-        okish("POST", "/pos/loyalty/tab/settle", Map.of("partnerId", customer, "amount", 10000, "reason", "cash"));
+        // readiness 2026-12-08: a tab payment is a real payment, taken in an open shift
+        java.util.List<String> registers = new java.util.ArrayList<>();
+        String shift = openAdminShift("F4T-" + suffix, registers);
+        try {
+            okish("POST", "/pos/loyalty/tab/settle", Map.of("partnerId", customer, "amount", 10000, "reason", "cash",
+                    "cashSessionId", shift));
+        } finally {
+            forceCloseSessions(registers);
+        }
         Res over = as("POST", "/pos/loyalty/tab/charge", Map.of("partnerId", customer, "documentId",
                 UUID.randomUUID().toString(), "amount", 1_000_000));
         assertThat(over.status()).isIn(400, 409);
