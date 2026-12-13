@@ -4,7 +4,8 @@
 -- 2. Payment terms: one standard list (PaymentTermService.DEFAULT_TERMS), no duplicates. In every organisation:
 --    a. a term that differs from a standard name only in case or spacing ("30 days", "7 Days ") takes the standard
 --       name, and "Cash before delivery" / "Cash on delivery" take "Cash Before Delivery (CBD)" / "Cash on Delivery
---       (COD)" — only when its calculation is the standard one (method + days), so no due date moves;
+--       (COD)" and the standard place in the list — only when its calculation is the standard one (method + days),
+--       so no due date moves;
 --    b. live terms with the same name (case and spacing ignored) AND the same calculation (method, days, discount)
 --       are merged: every document, customer and supplier pointing at a duplicate points at the kept term (a
 --       standard code first, else the oldest), and the duplicate is archived (soft-deleted). Same name with a
@@ -42,7 +43,7 @@ INSERT INTO pt_v851_alias SELECT lower(name), code FROM pt_v851_std ON CONFLICT 
 
 -- a. standard names
 UPDATE "PaymentTerm" t
-SET name = s.name, "updatedAt" = now()
+SET name = s.name, "sortOrder" = s.sort, "updatedAt" = now()
 FROM pt_v851_alias a JOIN pt_v851_std s ON s.code = a.code
 WHERE t."deletedAt" IS NULL
   AND lower(regexp_replace(btrim(t.name), '\s+', ' ', 'g')) = a.norm
