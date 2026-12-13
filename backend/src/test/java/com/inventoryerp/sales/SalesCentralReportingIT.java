@@ -136,7 +136,7 @@ class SalesCentralReportingIT extends SaleTestBase {
         assertThat(row(byChannel, "label", "Cash sale")).as("ADR-S095: no cash-sale channel").isNull();
         assertThat(row(byChannel, "label", "Sales order").get("revenue").decimalValue()).isEqualByComparingTo("1500");
         assertThat(row(byChannel, "label", "Manual invoice").get("revenue").decimalValue()).isEqualByComparingTo("500");
-        assertThat(ok(200, "GET", "/sales/report-center/lookups", null).get("channels").size()).isEqualTo(11);
+        assertThat(ok(200, "GET", "/sales/report-center/lookups", null).get("channels").size()).isEqualTo(12); // V852: + direct_sale
     }
 
     @Test
@@ -176,7 +176,8 @@ class SalesCentralReportingIT extends SaleTestBase {
         assertThat(pos).isEqualByComparingTo("1000");
 
         List<Map<String, String>> lines = csv("sales-orders", today.minusDays(1), today.plusDays(1));
-        assertThat(lines.stream().map(l -> l.get("saleType")).distinct().toList()).containsOnly("order");
+        // ADR-S095: no cash sales; V852 direct sales (other tests of the run) are sales orders too
+        assertThat(lines.stream().map(l -> l.get("saleType")).distinct().toList()).isSubsetOf("order", "direct");
     }
 
     @Test

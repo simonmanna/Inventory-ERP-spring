@@ -180,6 +180,15 @@ public class SalesOrderService {
                 params.add(p.get(k));
             }
         }
+        // V852: sales orders or direct sales
+        if (!blank(p.get("saleType"))) {
+            String t = p.get("saleType").trim();
+            if (!"order".equals(t) && !DIRECT.equals(t)) {
+                throw ApiException.badRequest("saleType must be one of: order, direct");
+            }
+            where.append(" AND o.\"saleType\" = ?");
+            params.add(t);
+        }
         // Cash or credit orders (the order's paymentMode).
         if (!blank(p.get("paymentMode"))) {
             String m = p.get("paymentMode").trim();
@@ -446,7 +455,7 @@ public class SalesOrderService {
     }
 
     private Map<String, Object> createDraft(Map<String, Object> in, boolean preview) {
-        saleType(in);
+        String type = saleType(in);
         String partnerId = str(in.get("partnerId"));
         if (blank(partnerId)) {
             throw ApiException.badRequest("partnerId should not be empty");
@@ -468,7 +477,14 @@ public class SalesOrderService {
         }
         agreement(header, partnerId);
         // a preview never draws a number (sequences are not rolled back); the unique placeholder never commits
-        header.put("number", preview ? "PREVIEW-" + java.util.UUID.randomUUID() : nextNumber(str(header.get("branchId"))));
+        header.put("number", preview ? "PREVIEW-" + java.util.UUID.randomUUID()
+                : nextNumber(str(header.get("branchId")), type));
+        if (DIRECT.equals(type)) {
+            // a direct sale is invoiced at registration, before or without its delivery
+            header.put("saleType", DIRECT);
+            header.put("billingPolicy", "ordered");
+            header.put("deliverLater", Boolean.TRUE.equals(in.get("deliverLater")));
+        }
         header.putIfAbsent("currencyCode", orgCurrency());
         fillRate(header); // SF-14
         header.putIfAbsent("ownerId", user());
@@ -486,15 +502,22 @@ public class SalesOrderService {
     }
 
     /**
-     * ADR-S095: every sale is an order. A request that still names a sale type must name {@code order}; cash sales are
-     * retired.
+     * ADR-S095: every sale is an order. Since V852 an order is either a sales order ({@code order}, the default) or a
+     * direct sale ({@code direct}, registered in one step by {@link DirectSaleService}); cash sales stay retired.
      */
     static String saleType(Map<String, Object> in) {
         String type = in == null || blank(str(in.get("saleType"))) ? "order" : str(in.get("saleType"));
-        if (!"order".equals(type)) {
-            throw ApiException.badRequest("saleType must be one of: order");
+        if (!"order".equals(type) && !DIRECT.equals(type)) {
+            throw ApiException.badRequest("saleType must be one of: order, direct");
         }
         return type;
+    }
+
+    /** {@code saleType} of a direct sale (V852). */
+    public static final String DIRECT = "direct";
+
+    static boolean isDirect(Map<String, Object> o) {
+        return o != null && DIRECT.equals(o.get("saleType"));
     }
 
     /**
@@ -674,7 +697,7 @@ public class SalesOrderService {
         Map<String, Object> in = new LinkedHashMap<>();
         for (String k : List.of("partnerId", "contactId", "branchId", "locationId", "siteId", "deliveryAddress",
                 "deliveryMethod", "paymentTermId", "currencyCode", "incoterm", "notes", "terms", "agreementId",
-                "orderDiscountPercent", "orderDiscountAmount", "paymentMode")) {
+                "orderDiscountPercent", "orderDiscountAmount", "paymentMode", "saleType", "deliverLater")) {
             in.put(k, o.get(k));
         }
         List<Map<String, Object>> lines = new ArrayList<>();
@@ -1408,10 +1431,10 @@ public class SalesOrderService {
             Map<String, Object>[] out = new Map[1];
             try {
                 Savepoints.run(db.jdbc(), () -> out[0] = confirm(id));
-                return new Approved(out[0], null);
             } catch (ApiException refused) {
                 return new Approved(null, refused.getMessage());
             }
+            return new Approved(afterConfirmed(id, out[0]), null);
         }
         return new Approved(null, null);
     }
@@ -1460,6 +1483,9 @@ public class SalesOrderService {
     }
 
     private List<String> approvalReasons(Map<String, Object> o, List<Map<String, Object>> lines, Map<String, Object> s) {
+        if (isDirect(o) && "skip".equals(s.get("directSaleApproval"))) {
+            return new ArrayList<>(); // V852: the organization does not ask approval of direct sales
+        }
         // D1 (V833): the limit stored at the last save (the saver's roles); none = the company-wide limit
         BigDecimal maxDiscount = o.get("discountLimitPercent") != null ? dec(o.get("discountLimitPercent"))
                 : dec(s.get("orderMaxDiscountPercent"));
@@ -1600,8 +1626,24 @@ public class SalesOrderService {
         // SG-8: a hold on the customer always stops the order; going over the limit follows the organization's policy.
         boolean overLimit = !c.passed() && !"blocked".equals(c.result());
         boolean covered = overLimit && creditRequests.approvedFor(id, dec(o.get("total")));
+        boolean direct = isDirect(o);
+        if (direct && !c.passed() && "blocked".equals(c.result())) {
+            // a held direct sale could never be delivered or completed: refuse it instead
+            throw ApiException.badRequest("This sale cannot be registered: " + reason);
+        }
+        boolean allowed = false;
         if (overLimit && !covered) {
-            String over = str(policy0.get("overLimitPolicy"));
+            // V852: a direct sale follows the organization's direct-sale credit setting
+            String over = direct ? switch (str(policy0.get("directSaleCreditLimit"))) {
+                case "refuse" -> "block";
+                case "allow" -> "allow";
+                case null, default -> "approve";
+            } : str(policy0.get("overLimitPolicy"));
+            if (direct && "block".equals(over)) {
+                throw ApiException.badRequest("This sale exceeds the customer's credit: " + reason + ". Take payment"
+                        + " or ask for a credit approval.");
+            }
+            allowed = "allow".equals(over);
             if ("block".equals(over)) {
                 throw ApiException.badRequest("This order exceeds the customer's credit: " + reason + ". Ask for a credit approval"
                         + " or take payment first.");
@@ -1613,7 +1655,7 @@ public class SalesOrderService {
                 return waiting;
             }
         }
-        boolean hold = !c.passed() && !covered;
+        boolean hold = !c.passed() && !covered && !allowed;
         Map<String, Object> d = Obj.of("status", "confirmed", "confirmedAt", Instant.now(), "confirmedById", user(),
                 "approvalReasons", List.of(), "version", ((Number) o.get("version")).intValue() + 1);
         if (!Set.of("not_required", "approved").contains(o.get("approvalStatus"))) {
@@ -1627,7 +1669,7 @@ public class SalesOrderService {
         }
         db.patch("SalesOrder", id, d, true);
         audit.recordWithCommand(AuditInput.of("SalesOrder", id, "approve", null, Obj.of("status", "confirmed", "onHold", hold,
-                "creditDecision", c.id())));
+                "creditDecision", c.id(), "overCreditAllowed", allowed ? reason : null)));
         // SF-10: free-text lines are fulfilled on confirm (an order of only those is ready to invoice).
         refreshStatus(id);
         Map<String, Object> policy = settings.settings();
@@ -1666,12 +1708,31 @@ public class SalesOrderService {
         Map<String, Object>[] out = new Map[1];
         try {
             Savepoints.run(db.jdbc(), () -> out[0] = confirm(id));
-            return out[0];
         } catch (ApiException refused) {
             Map<String, Object> o = get(id);
             o.put("confirmError", refused.getMessage());
             return o;
         }
+        return afterConfirmed(id, out[0]);
+    }
+
+    private ObjectProvider<DirectSaleService> directSales;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDirectSales(ObjectProvider<DirectSaleService> directSales) {
+        this.directSales = directSales;
+    }
+
+    /**
+     * V852: a direct sale confirmed after its approval (commercial or credit) finishes there and then when it is a
+     * credit sale; a cash sale waits for its tenders ({@link DirectSaleService#complete}).
+     */
+    private Map<String, Object> afterConfirmed(String id, Map<String, Object> confirmed) {
+        if (directSales == null || confirmed == null || !isDirect(confirmed)
+                || !"confirmed".equals(confirmed.get("status"))) {
+            return confirmed;
+        }
+        return directSales.getObject().finishAfterApproval(id, confirmed);
     }
 
     /** Put an open order on hold (no fulfilment while held). */
@@ -2001,10 +2062,17 @@ public class SalesOrderService {
 
     /** SG-9: numbers run per branch when the setting says so; the branch code in the prefix keeps series apart. */
     String nextNumber(String branchId) {
+        return nextNumber(branchId, "order");
+    }
+
+    /** Sales orders are numbered SO-…, direct sales DS-… (V852), each in its own sequence. */
+    String nextNumber(String branchId, String type) {
         int year = LocalDate.now(BusinessZone.get()).getYear();
         String code = branchCode(branchId);
-        return code == null ? sequence.next("sales_order:" + year, "SO-" + year + "-", 5)
-                : sequence.next("sales_order:" + code + ":" + year, "SO-" + code + "-" + year + "-", 5);
+        String key = DIRECT.equals(type) ? "direct_sale" : "sales_order";
+        String prefix = DIRECT.equals(type) ? "DS-" : "SO-";
+        return code == null ? sequence.next(key + ":" + year, prefix + year + "-", 5)
+                : sequence.next(key + ":" + code + ":" + year, prefix + code + "-" + year + "-", 5);
     }
 
     private String branchCode(String branchId) {

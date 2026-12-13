@@ -20,7 +20,7 @@ class CashSaleRetiredIT extends SaleTestBase {
         body.put("saleType", "cash");
         Res r = as("POST", "/sales/orders", body);
         assertThat(r.status()).as(r.raw().body()).isEqualTo(400);
-        assertThat(message(r)).isEqualTo("saleType must be one of: order");
+        assertThat(message(r)).isEqualTo("saleType must be one of: order, direct");
 
         body.put("saleType", "order");
         String id = ok(201, "POST", "/sales/orders", body).get("id").asString();

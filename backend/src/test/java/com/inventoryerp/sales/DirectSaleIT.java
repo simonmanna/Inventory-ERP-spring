@@ -1,0 +1,297 @@
+package com.inventoryerp.sales;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.inventoryerp.kernel.common.BusinessZone;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Direct sales (V852, docs/spec/sales-direct.md): one call registers the sale — confirm, invoice + post, receipts,
+ * delivery — through the sales order's own services, and the direct-sale settings decide approvals and credit.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class DirectSaleIT extends SaleTestBase {
+
+    private static final String PATH = "/sales/direct-sales";
+
+    @AfterEach
+    void defaults() {
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleApproval", "wait", "directSaleCreditLimit", "wait",
+                "directSaleDeliverLater", true, "orderApprovalAmount", 0, "cashBypassesCredit", true));
+    }
+
+    private final Map<String, String> modes = new LinkedHashMap<>();
+
+    /** A cash and a mobile-money payment mode of this class (DEMO may hold none). */
+    @BeforeAll
+    void paymentModes() {
+        for (String kind : List.of("cash", "mobile_money")) {
+            String[] acc = new String[1];
+            inTenant(() -> acc[0] = accounts.ensureByCode("10" + rnd(), "DS " + kind + " " + sfx, kind, null));
+            Res created = as("POST", "/accounts/pos-payment-methods", Map.of("code", "DS" + rnd(), "label", "DS "
+                    + kind + " " + sfx, "kind", kind, "accountId", acc[0]));
+            assertThat(created.status()).as(created.raw().body()).isEqualTo(201);
+            modes.put(kind, created.body().get("id").asString());
+        }
+    }
+
+    private String mode(String kind) {
+        return modes.get(kind);
+    }
+
+    private Map<String, Object> body(String customer, String paymentMode, int qty, List<Map<String, Object>> tenders) {
+        Map<String, Object> b = orderBody(branch, customer, goods, qty);
+        b.put("locationId", location);
+        b.put("paymentMode", paymentMode);
+        if (tenders != null) {
+            b.put("tenders", tenders);
+        }
+        return b;
+    }
+
+    private static Map<String, Object> tender(String modeId, int amount) {
+        return Map.of("paymentModeId", modeId, "amount", amount);
+    }
+
+    private Res register(Map<String, Object> b) {
+        return call("POST", PATH, b, key(adminToken));
+    }
+
+    private JsonNode registered(Map<String, Object> b) {
+        Res r = register(b);
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
+        return r.body();
+    }
+
+    private Map<String, Object> invoice(String id) {
+        return jdbc.sql("SELECT status::text AS status, \"paymentStatus\"::text AS \"paymentStatus\", \"amountResidual\","
+                + " \"dueDate\"::date AS due, \"paymentMode\" FROM \"Document\" WHERE id = ?").param(id).query().singleRow();
+    }
+
+    private BigDecimal onHand(String product) {
+        return jdbc.sql("SELECT COALESCE(sum(quantity), 0) FROM \"StockItem\" WHERE \"productId\" = ? AND"
+                + " \"locationId\" = ?").params(product, location).query(BigDecimal.class).single();
+    }
+
+    @Test
+    @DisplayName("cash sale with split tenders: confirmed, delivered, invoiced, posted and paid in one call; change"
+            + " comes out of the cash")
+    void cashSplitTenders() {
+        BigDecimal before = onHand(goods);
+        String c = customer();
+        // 2 × 100 + VAT 18 % = 236; 100 mobile money + 200 cash → 64 change
+        JsonNode s = registered(body(c, "cash", 2, List.of(tender(mode("mobile_money"), 100),
+                tender(mode("cash"), 200))));
+        assertThat(s.get("number").asString()).startsWith("DS-");
+        assertThat(s.get("saleType").asString()).isEqualTo("direct");
+        assertThat(s.get("directSale").get("stage").asString()).isEqualTo("done");
+        assertThat(s.get("directSale").get("change").decimalValue()).isEqualByComparingTo("64");
+        BigDecimal received = BigDecimal.ZERO;
+        for (JsonNode r : s.get("directSale").get("receipts")) {
+            received = received.add(r.get("amount").decimalValue());
+        }
+        assertThat(received).isEqualByComparingTo("236");
+        Map<String, Object> inv = invoice(s.get("directSale").get("invoiceId").asString());
+        assertThat(inv.get("status")).isEqualTo("paid");
+        assertThat((BigDecimal) inv.get("amountResidual")).isEqualByComparingTo("0");
+        assertThat(inv.get("paymentMode")).isEqualTo("cash");
+        JsonNode sale = sale(s.get("id").asString());
+        assertThat(sale.get("status").asString()).isEqualTo("done");
+        assertThat(sale.get("deliveryStatus").asString()).isEqualTo("full");
+        assertThat(onHand(goods)).isEqualByComparingTo(before.subtract(new BigDecimal("2")));
+        // the report center and the reporting views call it a direct sale (not "Direct invoice")
+        String day = "from=" + LocalDate.now().minusDays(1) + "&to=" + LocalDate.now().plusDays(1);
+        JsonNode reg = ok(200, "GET", "/sales/report-center/run/invoice-register?" + day + "&partnerId=" + c, null).get("rows");
+        assertThat(reg.size()).isEqualTo(1);
+        assertThat(reg.get(0).get("channel").asString()).isEqualTo("direct_sale");
+        List<String> viewChannels = new java.util.ArrayList<>();
+        inTenant(() -> viewChannels.addAll(jdbc.sql("SELECT DISTINCT channel FROM reporting.sales_register WHERE \"partnerId\" = ?")
+                .param(c).query(String.class).list()));
+        assertThat(viewChannels).containsExactly("direct_sale");
+        // the books: nothing owed, the receivable sub-ledger ties to the control account
+        assertThat(ledger.balance("accounts_receivable", c)).isEqualByComparingTo("0");
+        ledger.receivableTiesOut(c);
+    }
+
+    @Test
+    @DisplayName("a cash sale not paid in full, or with change from a non-cash tender, keeps nothing")
+    void cashTendersChecked() {
+        String c = customer();
+        Res short1 = register(body(c, "cash", 2, List.of(tender(mode("cash"), 100))));
+        assertThat(short1.status()).isEqualTo(400);
+        assertThat(message(short1)).isEqualTo("A cash sale is paid in full: 100.00 of 236.00 tendered");
+        Res over = register(body(c, "cash", 2, List.of(tender(mode("mobile_money"), 300))));
+        assertThat(over.status()).isEqualTo(400);
+        assertThat(message(over)).startsWith("Only cash can be given back as change");
+        assertThat(count("SELECT count(*) FROM \"SalesOrder\" WHERE \"partnerId\" = ?", c)).isZero();
+    }
+
+    @Test
+    @DisplayName("credit sale: invoice posted unpaid with the payment term's due date; an optional part payment")
+    void creditSale() {
+        String term = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"PaymentTerm\" (id, \"organizationId\", code, name, method, \"netDays\", \"updatedAt\")"
+                + " VALUES (?, ?, ?, ?, 'net_days', 30, now())").params(term, demoOrg, "DS30-" + sfx, "30 Days DS " + sfx)
+                .update();
+        String c = customer();
+        Map<String, Object> b = body(c, "credit", 1, List.of(tender(mode("cash"), 50)));
+        b.put("paymentTermId", term);
+        JsonNode s = registered(b);
+        assertThat(s.get("directSale").get("stage").asString()).isEqualTo("done");
+        Map<String, Object> inv = invoice(s.get("directSale").get("invoiceId").asString());
+        assertThat(inv.get("status")).isEqualTo("posted");
+        assertThat((BigDecimal) inv.get("amountResidual")).isEqualByComparingTo("68");
+        assertThat(inv.get("due").toString()).isEqualTo(LocalDate.now(BusinessZone.get()).plusDays(30).toString());
+        assertThat(ledger.balance("accounts_receivable", c)).isEqualByComparingTo("68");
+        ledger.receivableTiesOut(c);
+        Res over = register(body(customer(), "credit", 1, List.of(tender(mode("cash"), 200))));
+        assertThat(message(over)).isEqualTo("A credit sale cannot be paid more than its total (118.00)");
+    }
+
+    @Test
+    @DisplayName("deliver later: invoiced and paid now, goods stay in stock until a normal delivery")
+    void deliverLater() {
+        BigDecimal before = onHand(goods);
+        Map<String, Object> b = body(customer(), "cash", 1, List.of(tender(mode("cash"), 118)));
+        b.put("deliverLater", true);
+        JsonNode s = registered(b);
+        assertThat(s.get("directSale").get("stage").asString()).isEqualTo("to_deliver");
+        assertThat(sale(s.get("id").asString()).get("deliveryStatus").asString()).isEqualTo("none");
+        assertThat(onHand(goods)).isEqualByComparingTo(before);
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleDeliverLater", false));
+        Res off = register(b);
+        assertThat(message(off)).isEqualTo("Deliver later is switched off for direct sales");
+    }
+
+    @Test
+    @DisplayName("approval settings: refuse keeps nothing, wait saves it awaiting approval, skip registers it")
+    void approvalSettings() {
+        ok(200, "PUT", "/sales/settings", Map.of("orderApprovalAmount", 100, "directSaleApproval", "refuse"));
+        String c = customer();
+        Res refused = register(body(c, "cash", 1, List.of(tender(mode("cash"), 118))));
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(message(refused)).startsWith("This sale needs approval and cannot be registered: Total exceeds");
+        assertThat(count("SELECT count(*) FROM \"SalesOrder\" WHERE \"partnerId\" = ?", c)).isZero();
+
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleApproval", "wait"));
+        JsonNode waiting = registered(body(c, "cash", 1, List.of(tender(mode("cash"), 118))));
+        assertThat(waiting.get("directSale").get("stage").asString()).isEqualTo("awaiting_approval");
+        assertThat(count("SELECT count(*) FROM \"SalesInvoiceLink\" WHERE \"orderId\" = ?", waiting.get("id").asString()))
+                .isZero();
+
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleApproval", "skip"));
+        JsonNode skipped = registered(body(c, "cash", 1, List.of(tender(mode("cash"), 118))));
+        assertThat(skipped.get("directSale").get("stage").asString()).isEqualTo("done");
+    }
+
+    @Test
+    @DisplayName("an approved cash sale is completed with its tenders; a second completion is refused")
+    void completeAfterApproval() {
+        ok(200, "PUT", "/sales/settings", Map.of("orderApprovalAmount", 100, "directSaleApproval", "wait",
+                "allowSelfApproval", true));
+        JsonNode waiting = registered(body(customer(), "cash", 1, List.of(tender(mode("cash"), 118))));
+        String id = waiting.get("id").asString();
+        Res approved = call("POST", "/sales/orders/" + id + "/approve", Map.of(), key(adminToken));
+        assertThat(approved.status()).as(approved.raw().body()).isEqualTo(200);
+        assertThat(sale(id).get("status").asString()).isEqualTo("confirmed");
+        JsonNode done = money(PATH + "/" + id + "/complete", Map.of("tenders", List.of(tender(mode("cash"), 118))));
+        assertThat(done.get("directSale").get("stage").asString()).isEqualTo("done");
+        Res again = call("POST", PATH + "/" + id + "/complete", Map.of("tenders", List.of(tender(mode("cash"), 118))),
+                key(adminToken));
+        assertThat(again.status()).isEqualTo(400);
+        assertThat(message(again)).contains("cannot be completed");
+        ok(200, "PUT", "/sales/settings", Map.of("allowSelfApproval", false));
+    }
+
+    @Test
+    @DisplayName("credit limit settings: refuse keeps nothing, allow registers the sale without a hold")
+    void creditLimitSettings() {
+        String c = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"creditLimit\","
+                + " \"updatedAt\") VALUES (?, ?, ?, ?, true, 50, now())").params(c, demoOrg, "DSC-" + sfx, "Tight credit "
+                        + sfx).update();
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleCreditLimit", "refuse"));
+        Res refused = register(body(c, "credit", 1, null));
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(message(refused)).startsWith("This sale exceeds the customer's credit");
+        assertThat(count("SELECT count(*) FROM \"SalesOrder\" WHERE \"partnerId\" = ?", c)).isZero();
+
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleCreditLimit", "allow"));
+        JsonNode allowed = registered(body(c, "credit", 1, null));
+        assertThat(allowed.get("directSale").get("stage").asString()).isEqualTo("done");
+        assertThat(sale(allowed.get("id").asString()).get("onHold").asBoolean()).isFalse();
+    }
+
+    @Test
+    @DisplayName("walk-in customer buys for cash only")
+    void walkInCashOnly() {
+        String walkIn = ok(200, "POST", "/sales/orders/walk-in-customer", Map.of()).get("id").asString();
+        Res r = register(body(walkIn, "credit", 1, null));
+        assertThat(r.status()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("replaying the idempotency key returns the same sale; lists split direct sales from orders")
+    void idempotentAndListed() {
+        Map<String, String> h = key(adminToken);
+        Map<String, Object> b = body(customer(), "cash", 1, List.of(tender(mode("cash"), 118)));
+        Res first = call("POST", PATH, b, h);
+        Res second = call("POST", PATH, b, h);
+        assertThat(first.status()).as(first.raw().body()).isEqualTo(201);
+        assertThat(second.body().get("id").asString()).isEqualTo(first.body().get("id").asString());
+        String id = first.body().get("id").asString();
+        List<String> direct = new ArrayList<>();
+        ok(200, "GET", "/sales/orders?saleType=direct&pageSize=200", null).get("data")
+                .forEach(o -> direct.add(o.get("id").asString()));
+        List<String> orders = new ArrayList<>();
+        ok(200, "GET", "/sales/orders?saleType=order&pageSize=200", null).get("data")
+                .forEach(o -> orders.add(o.get("id").asString()));
+        assertThat(direct).contains(id);
+        assertThat(orders).doesNotContain(id);
+        assertThat(call("POST", PATH, b, (String) null).status()).isEqualTo(401);
+        Map<String, Object> asOrder = new LinkedHashMap<>(b);
+        asOrder.remove("tenders");
+        asOrder.put("saleType", "direct");
+        Res viaOrders = as("POST", "/sales/orders", asOrder);
+        assertThat(viaOrders.status()).isEqualTo(400);
+        assertThat(message(viaOrders)).isEqualTo("Register a direct sale through /sales/direct-sales");
+    }
+
+    @Test
+    @DisplayName("authorization matrix of the direct-sale routes")
+    void authorizationMatrix() {
+        assertThat(assertAuthorizationMatrix(com.inventoryerp.sales.web.DirectSaleController.class)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("preview prices the sale without keeping anything; registering needs confirm and invoice rights,"
+            + " tenders need payment rights")
+    void previewAndPermissions() {
+        String c = customer();
+        JsonNode p = ok(200, "POST", PATH + "/preview", body(c, "cash", 2, List.of(tender(mode("cash"), 236))));
+        assertThat(p.get("total").decimalValue()).isEqualByComparingTo("236");
+        assertThat(count("SELECT count(*) FROM \"SalesOrder\" WHERE \"partnerId\" = ?", c)).isZero();
+
+        String writer = user("ds-writer", branch, "sales:order:read", "sales:order:write");
+        Res r = call("POST", PATH, body(c, "cash", 1, List.of(tender(mode("cash"), 118))), key(writer));
+        assertThat(r.status()).isEqualTo(403);
+        String noPay = user("ds-nopay", branch, "sales:order:read", "sales:order:write", "sales:order:confirm",
+                "sales:invoice:create");
+        Map<String, Object> b = new LinkedHashMap<>(body(c, "cash", 1, List.of(tender(mode("cash"), 118))));
+        Res denied = call("POST", PATH, b, key(noPay));
+        assertThat(denied.status()).isEqualTo(403);
+        assertThat(message(denied)).isEqualTo("Taking payment for a sale needs the payment:create permission");
+    }
+}
