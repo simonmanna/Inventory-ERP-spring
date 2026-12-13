@@ -23,6 +23,8 @@ export function money(value?: string | number | null, currency?: string, decimal
     return new Intl.NumberFormat(undefined, {
       style: currency ? 'currency' : 'decimal',
       currency: currency || undefined,
+      // the ISO code everywhere ("UGX", not the locale symbol "USh" an en-UG browser picks)
+      currencyDisplay: 'code',
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     }).format(n);

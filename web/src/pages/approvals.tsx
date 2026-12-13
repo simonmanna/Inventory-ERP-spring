@@ -136,7 +136,7 @@ function money(amount: number | null, currency: string | null) {
   if (amount == null) return null;
   try {
     if (currency) {
-      return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+      return new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code' }).format(amount);
     }
   } catch {
     // Unknown currency code: fall through to a plain number.

@@ -36,14 +36,23 @@ public class PaymentTermService {
 
     private record Default(String code, String name, PaymentTermMethod method, int netDays, int sortOrder) {}
 
+    /**
+     * The standard terms (owner decision 2026-12-13): immediate (immediate, cash before / on delivery), short-term
+     * credit (7–45 days), long-term credit (60, 90 days) and calendar-based terms. "Customer default" is not a term: an
+     * empty pick on a document takes the customer's configured one. V851 brings existing organisations into line.
+     */
     private static final List<Default> DEFAULT_TERMS = List.of(
             new Default("immediate", "Immediate Payment", PaymentTermMethod.IMMEDIATE, 0, 10),
+            new Default("cbd", "Cash Before Delivery (CBD)", PaymentTermMethod.IMMEDIATE, 0, 12),
+            new Default("cod", "Cash on Delivery (COD)", PaymentTermMethod.IMMEDIATE, 0, 14),
             new Default("net-7", "7 Days", PaymentTermMethod.NET_DAYS, 7, 20),
             new Default("net-15", "15 Days", PaymentTermMethod.NET_DAYS, 15, 30),
             new Default("net-30", "30 Days", PaymentTermMethod.NET_DAYS, 30, 40),
             new Default("net-45", "45 Days", PaymentTermMethod.NET_DAYS, 45, 50),
+            new Default("net-60", "60 Days", PaymentTermMethod.NET_DAYS, 60, 52),
+            new Default("net-90", "90 Days", PaymentTermMethod.NET_DAYS, 90, 54),
             new Default("eom", "End of Following Month", PaymentTermMethod.END_OF_FOLLOWING_MONTH, 0, 60),
-            new Default("eom-10", "10 Days after End of Next Month", PaymentTermMethod.END_OF_FOLLOWING_MONTH, 10, 70));
+            new Default("eom-10", "10 Days After End of Next Month", PaymentTermMethod.END_OF_FOLLOWING_MONTH, 10, 70));
 
     /** Create body. */
     public record PaymentTermInput(String code, String name, String method, Integer netDays, Integer discountDays,

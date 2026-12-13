@@ -3,12 +3,15 @@ import { useQuery } from '@tanstack/react-query';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
+import { PERMISSIONS } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
+import { groupPaymentTerms, paymentTermDueDate, type PaymentTermGroup, type PaymentTermOpt } from './payment-terms';
 import { InlineField } from './sales-ui';
 
 export interface OrderHeader { branchId: string; locationId: string; paymentTermId: string; currencyCode: string; exchangeRate: number; priority: number; paymentMode: 'credit' | 'cash' }
 export const blankHeader: OrderHeader = { branchId: '', locationId: '', paymentTermId: '', currencyCode: '', exchangeRate: 1, priority: 0, paymentMode: 'credit' };
 
-type Opt = { id: string; name?: string; code?: string };
+type Opt = { id: string; name?: string; code?: string } & Pick<PaymentTermOpt, 'method' | 'netDays' | 'isActive'>;
 const list = (d: unknown): Opt[] => (Array.isArray(d) ? d : ((d as { data?: Opt[] })?.data ?? []));
 
 /** Options a sales document header picks from; a route the user cannot read leaves its list empty. */
@@ -34,10 +37,60 @@ export function HeaderSelect({ value, options, disabled, onChange, none }: { val
   );
 }
 
+const termGroupLabel = (g: PaymentTermGroup) => ({
+  immediate: tx('Immediate'), short: tx('Short-term credit'), long: tx('Long-term credit'), calendar: tx('Calendar-based'),
+})[g];
+
+const dueFmt = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** The customer's configured default payment term (shares the customer panel's cached partner read). */
+function usePartnerTermId(partnerId?: string) {
+  const has = useAuthStore((s) => s.hasPermission);
+  return useQuery({
+    queryKey: ['sales', 'order-partner', partnerId],
+    enabled: !!partnerId && has(PERMISSIONS.partner.read),
+    queryFn: async () => (await api.get<{ status?: string | null; isActive?: boolean | null; paymentTermId?: string | null }>(`/partners/${partnerId}`)).data,
+    staleTime: 60_000,
+  }).data?.paymentTermId ?? '';
+}
+
+/**
+ * Payment terms grouped by category. "Customer default" names the customer's own term; the line under the picker
+ * says where the term comes from and when an invoice issued today would fall due.
+ */
+function PaymentTermField({ value, terms, partnerId, disabled, onChange }: { value: string; terms: Opt[]; partnerId?: string; disabled?: boolean; onChange: (v: string) => void }) {
+  const partnerTermId = usePartnerTermId(partnerId);
+  const partnerTerm = terms.find((t) => t.id === partnerTermId);
+  const chosen = terms.find((t) => t.id === value);
+  const effective = value ? chosen : partnerTerm;
+  // archived-for-use (inactive) terms stay hidden unless the document already carries one
+  const shown = terms.filter((t) => t.isActive !== false || t.id === value);
+  const name = (t: Opt) => t.name ?? t.code ?? t.id;
+  return (
+    <div>
+      <select className={cls} aria-label={tx('Payment terms')} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{partnerTerm ? tx('Customer default ({{term}})', { term: name(partnerTerm) }) : tx('Customer default')}</option>
+        {groupPaymentTerms(shown).map(([g, list]) => (
+          <optgroup key={g} label={termGroupLabel(g)}>
+            {list.map((t) => <option key={t.id} value={t.id}>{name(t)}</option>)}
+          </optgroup>
+        ))}
+      </select>
+      {!disabled && (
+        <p className="mt-1 text-xs text-muted-foreground" data-testid="payment-term-hint">
+          {!value && partnerTerm && <>{tx("Inherited from the customer's default payment terms.")} </>}
+          {!value && partnerId && !partnerTerm && <>{tx('The customer has no default payment terms.')} </>}
+          {tx('Due {{date}} if invoiced today.', { date: dueFmt(paymentTermDueDate(effective, new Date())) })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export type OrderHeaderKey = 'customerRef' | 'branch' | 'warehouse' | 'terms' | 'currency' | 'payment' | 'priority';
 
 /** PO number, branch, warehouse, terms, currency, rate and priority of a sales order; `only` picks rows and their order. */
-export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCustomerRef, only, cashOnly }: { value: OrderHeader; customerRef: string; disabled?: boolean; onChange: (h: OrderHeader) => void; onCustomerRef: (v: string) => void; only?: OrderHeaderKey[]; /** The walk-in customer buys for cash only. */ cashOnly?: boolean }) {
+export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCustomerRef, only, cashOnly, partnerId }: { value: OrderHeader; customerRef: string; disabled?: boolean; onChange: (h: OrderHeader) => void; onCustomerRef: (v: string) => void; only?: OrderHeaderKey[]; /** The walk-in customer buys for cash only. */ cashOnly?: boolean; /** The order's customer, whose default payment term "Customer default" stands for. */ partnerId?: string }) {
   const o = useHeaderOptions();
   const set = (p: Partial<OrderHeader>) => onChange({ ...value, ...p });
   const currencies = o.currencies.map((c) => ({ id: c.code ?? c.id, name: c.code ?? c.name }));
@@ -45,7 +98,7 @@ export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCu
     customerRef: <InlineField label={tx('Customer PO')}><Input disabled={disabled} value={customerRef} onChange={(e) => onCustomerRef(e.target.value)} /></InlineField>,
     branch: <InlineField label={tx('Branch')}><HeaderSelect value={value.branchId} options={o.branches} disabled={disabled} none={tx('From my scope')} onChange={(branchId) => set({ branchId })} /></InlineField>,
     warehouse: <InlineField label={tx('Warehouse')}><HeaderSelect value={value.locationId} options={o.locations.filter((x) => x.code !== 'SALES-QUARANTINE')} disabled={disabled} none={tx('Best available')} onChange={(locationId) => set({ locationId })} /></InlineField>,
-    terms: <InlineField label={tx('Payment terms')}><HeaderSelect value={value.paymentTermId} options={o.terms} disabled={disabled} none={tx('Customer default')} onChange={(paymentTermId) => set({ paymentTermId })} /></InlineField>,
+    terms: <InlineField label={tx('Payment terms')}><PaymentTermField value={value.paymentTermId} terms={o.terms} partnerId={partnerId} disabled={disabled} onChange={(paymentTermId) => set({ paymentTermId })} /></InlineField>,
     currency: (
       <InlineField label={tx('Currency')}>
         <div className="flex gap-2">

@@ -7,7 +7,7 @@ export function compactMoney(value: unknown, currency?: string): string {
   const n = Number(value ?? 0);
   if (!currency) return compactNumber(n);
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency, notation: 'compact', maximumFractionDigits: 1 }).format(n);
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'code', notation: 'compact', maximumFractionDigits: 1 }).format(n);
   } catch {
     return `${currency} ${compactNumber(n)}`;
   }

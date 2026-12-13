@@ -540,7 +540,7 @@ export function SalesOrderPage() {
   );
 
   const headerProps = {
-    value: header, customerRef, disabled: !editable, cashOnly: isWalkIn,
+    value: header, customerRef, disabled: !editable, cashOnly: isWalkIn, partnerId,
     onChange: (h: OrderHeader) => {
       if (h.locationId !== header.locationId && (!handover.locationId || handover.locationId === header.locationId)) setHandover({ ...handover, locationId: h.locationId });
       setHeader(h); setDirty(true);

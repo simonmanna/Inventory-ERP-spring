@@ -112,6 +112,13 @@ Approved by the owner (`phase/inv-hardening`, see [inventory deviations](invento
    non-zero; a changed `costPrice` of a STANDARD product revalues the stock on hand in the same transaction (posting
    source `product_cost_price`), and is refused (400) for a product governed by an active standard cost. Implemented
    through the `ProductStockGuard` port (inventory module).
+8. **Standard payment terms (owner request 2026-12-13, V851).** The built-in list adds Cash Before Delivery (CBD),
+   Cash on Delivery (COD), 60 Days and 90 Days, and spells the last one "10 Days After End of Next Month" (Nest: 7
+   terms). V851 gives existing organisations the four new terms, gives case variants the standard spelling, and merges live
+   duplicates (same name ignoring case/spacing and same calculation): references move to the kept term, the duplicate
+   is archived. CBD and COD fall due on the invoice day; delivery is not yet blocked until payment. The sales order
+   picker groups terms (immediate, short-term ≤ 45 days, long-term, calendar-based) and previews the due date.
+   Currency UGX is stored and shown as "UGX" (was "USh"); the web formats every amount with the ISO code.
 
 ## Status
 

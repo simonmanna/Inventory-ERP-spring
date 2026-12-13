@@ -150,7 +150,7 @@ public class SeedRunner implements ApplicationRunner {
         String orgId = uuid();
         String adminId = tx.execute(s -> {
             currency("USD", "$", "US Dollar", 2);
-            currency("UGX", "USh", "Ugandan Shilling", 0);
+            currency("UGX", "UGX", "Ugandan Shilling", 0);
             return base(orgId, demo.code(), demo.name(), demo.emailDomain());
         });
         TenantContext.run(TenantStore.user(orgId, adminId), () -> {
@@ -252,7 +252,7 @@ public class SeedRunner implements ApplicationRunner {
         // --- Global currencies ---
         currency("USD", "$", "US Dollar", 2);
         currency("EUR", "EUR", "Euro", 2);
-        currency("UGX", "USh", "Ugandan Shilling", 0);
+        currency("UGX", "UGX", "Ugandan Shilling", 0);
 
         // --- Global permission catalog ---
         for (String key : Permissions.ALL) {

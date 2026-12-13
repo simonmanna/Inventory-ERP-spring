@@ -51,7 +51,7 @@ public class OrganizationsService {
             new Currency("USD", "$", "US Dollar", 2),
             new Currency("EUR", "€", "Euro", 2),
             new Currency("GBP", "£", "British Pound", 2),
-            new Currency("UGX", "USh", "Ugandan Shilling", 0),
+            new Currency("UGX", "UGX", "Ugandan Shilling", 0),
             new Currency("KES", "KSh", "Kenyan Shilling", 2),
             new Currency("INR", "₹", "Indian Rupee", 2));
 
