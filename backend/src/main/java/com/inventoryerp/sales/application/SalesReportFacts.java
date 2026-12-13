@@ -95,6 +95,7 @@ public class SalesReportFacts {
 
     static {
         CHANNELS.put("order", "Sales order");
+        CHANNELS.put("direct_sale", "Direct sale"); // V852
         CHANNELS.put("pos", "Point of sale");
         CHANNELS.put("fleet", "Fleet delivery");
         CHANNELS.put("project", "Project billing");
@@ -161,7 +162,10 @@ public class SalesReportFacts {
 
     private static String kindChannel(String a) {
         return """
-                (CASE WHEN %1$s."sourceKind" IN ('sale', 'sale_down_payment', 'sale_milestone')
+                (CASE WHEN %1$s."sourceKind" = 'sale' AND EXISTS (SELECT 1 FROM "SalesOrder" so
+                                WHERE so.id = %1$s."sourceId" AND so."saleType" = 'direct')
+                           THEN 'direct_sale'
+                      WHEN %1$s."sourceKind" IN ('sale', 'sale_down_payment', 'sale_milestone')
                            THEN 'order'
                       WHEN %1$s."sourceKind" IN ('fleet_delivery', 'fleet_charges') THEN 'fleet'
                       WHEN %1$s."sourceKind" = 'project_contract' THEN 'project'

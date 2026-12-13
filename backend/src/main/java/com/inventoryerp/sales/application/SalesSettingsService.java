@@ -48,7 +48,11 @@ public class SalesSettingsService {
             Map.entry("overLimitPolicy", Set.of("flag", "approve", "block")),
             Map.entry("commissionDefaultBasis", Set.of("paid", "invoiced")),
             // Sales Order settings (V833): how the order's Delivery % counts
-            Map.entry("orderDeliveryProgressBasis", Set.of("lines", "value")));
+            Map.entry("orderDeliveryProgressBasis", Set.of("lines", "value")),
+            // Direct sales (V852): approval and credit limit on a direct sale, its default payment mode
+            Map.entry("directSaleApproval", Set.of("wait", "refuse", "skip")),
+            Map.entry("directSaleCreditLimit", Set.of("wait", "refuse", "allow")),
+            Map.entry("directSaleDefaultMode", Set.of("cash", "credit")));
 
     private final SalesDb db;
     private final AuditService audit;
@@ -244,7 +248,8 @@ public class SalesSettingsService {
                 "monthlyStatements", "allowAlternativeWarehouse", "notifyOnHold", "notifyOnShortage",
                 "orderApprovalAlways", "deliveryPostingApproval", "requireLineTax", "cashBypassesCredit", "cashPaidBeforeDelivery",
                 "quoteLineImages", "deliveryLossPosting", "rejectedToQuarantine", "confirmOnApproval",
-                "allowSelfApproval", "orderFleetDeliveryButton", "orderLineNoTaxOption", "orderUnsavedGuard")) {
+                "allowSelfApproval", "orderFleetDeliveryButton", "orderLineNoTaxOption", "orderUnsavedGuard",
+                "directSaleDeliverLater")) {
             if (in.containsKey(k)) {
                 sets.add("\"" + k + "\" = ?");
                 params.add(Boolean.TRUE.equals(in.get(k)));

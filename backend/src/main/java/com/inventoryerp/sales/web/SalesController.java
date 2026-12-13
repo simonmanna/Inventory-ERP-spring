@@ -319,6 +319,11 @@ public final class SalesController {
         @Idempotent(keepStatus = true)
         @RequirePermissions(Permissions.SALES__ORDER_WRITE)
         public Map<String, Object> create(@RequestBody Map<String, Object> b) {
+            if (SalesOrderService.DIRECT.equals(text(b, "saleType"))) {
+                // V852: a direct sale is registered in one step, never left as a draft order
+                throw com.inventoryerp.shared.web.ApiException.badRequest("Register a direct sale through"
+                        + " /sales/direct-sales");
+            }
             return svc.create(body(b));
         }
 

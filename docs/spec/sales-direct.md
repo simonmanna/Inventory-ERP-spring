@@ -1,0 +1,77 @@
+# Direct sales (V852)
+
+Owner request 2026-12-13: next to the Sales Order flow, clients register a sale in one step — customer, lines, cash or
+credit — without a separate order, delivery and invoice step.
+
+## Model
+
+A direct sale is a `SalesOrder` row with `saleType = 'direct'` (numbered `DS-YYYY-#####`, or `DS-<branch>-YYYY-#####`
+with branch numbering). It is **not** a second sale engine (ADR-S095 retired those): registering it runs the sales
+order's own services in one transaction, sales order locked first, and every later action (print, return, credit
+note, cancel, deliver later) is the sales order's.
+
+| Column | Meaning |
+|---|---|
+| `saleType` | `order` (sales order) or `direct` (CHECK widened by V852) |
+| `deliverLater` | the goods leave later through the normal deliveries (default: at registration) |
+| `billingPolicy` | `ordered` for a direct sale, so it is invoiced before or without its delivery |
+
+## Routes
+
+| Route | Permissions | Notes |
+|---|---|---|
+| `POST /sales/direct-sales` | `sales:order:write` + `sales:order:confirm` + `sales:invoice:create`; tenders also `payment:create` | `@Idempotent(required)`, 201. Body = sales order body + `deliverLater` + `tenders: [{paymentModeId, amount, reference}]` |
+| `POST /sales/direct-sales/preview` | `sales:order:write` | the order preview with `saleType = direct`; nothing kept |
+| `POST /sales/direct-sales/{id}/complete` | `sales:order:confirm` + `sales:invoice:create` | `@Idempotent(required)`; an approved direct sale, with its tenders |
+| `GET /sales/orders?saleType=direct\|order` | `sales:order:read` | list filter |
+
+`POST /sales/orders` refuses `saleType = direct` ("Register a direct sale through /sales/direct-sales").
+
+The response is the sale (as `GET /sales/orders/{id}`) plus `directSale: {stage, invoiceId, invoiceNumber, receipts,
+change}`; `stage` ∈ `awaiting_approval`, `approval_rejected`, `awaiting_credit_approval`, `ready_to_complete`,
+`to_deliver`, `done`, `cancelled`, `draft`.
+
+## Register, step by step (`DirectSaleService.register`)
+
+1. Create the draft (`SalesOrderService.create`, all order validation, pricing, taxes, walk-in = cash only).
+2. Check the tenders against the saved total: a **cash** sale is paid in full (several tenders; change only from
+   cash tenders); a **credit** sale may be part-paid, never overpaid. Tenders are in the base currency only.
+3. Approval (discount over the limit, approval amount, margin, "every order needs approval") per
+   `directSaleApproval`: `wait` → submitted, stage `awaiting_approval`; `refuse` → 400 "This sale needs approval and
+   cannot be registered: …", nothing kept; `skip` → no such approval on direct sales.
+4. Confirm (`SalesOrderService.confirm`). Credit over the limit per `directSaleCreditLimit`: `wait` → credit request,
+   stage `awaiting_credit_approval`; `refuse` → 400 "This sale exceeds the customer's credit: …"; `allow` → confirmed
+   without a hold (audited as `overCreditAllowed`). A customer on credit hold is refused ("This sale cannot be
+   registered: …"): a held direct sale could never complete. `cashBypassesCredit` still applies.
+5. Invoice everything ordered (`SalesBillingService.createInvoice`, mode `regular`) and post it
+   (`InvoiceService.postChecked`: AR / revenue / tax, fiscal outbox, payment-term due date).
+6. One receipt per tender (`PaymentService.createReceipt`), allocated to the invoice; change is taken off the cash.
+7. Unless `deliverLater`: one delivery of everything open (`customer_collect`), issued (stock out + COGS) and received in
+   full with the customer as receiver (`SalesDeliveryService.create / issue / confirm`). Services-only sales skip it.
+8. `recomputeInvoiced` + `refreshStatus` → `done` (or `confirmed`, to deliver).
+
+After an approval (commercial or credit) the sale confirms as usual; a **credit** direct sale then finishes by itself
+(a refusal leaves it confirmed and is returned as `completeError`); a **cash** one waits at `ready_to_complete` for
+`POST …/complete` with its tenders.
+
+## Settings (`/sales/settings`, group "Direct sales")
+
+`directSaleApproval` (`wait` | `refuse` | `skip`), `directSaleCreditLimit` (`wait` | `refuse` | `allow`),
+`directSaleDefaultMode` (`cash` | `credit`), `directSaleDeliverLater` (offer the tick; default on).
+
+## Reports
+
+The report channel `direct_sale` ("Direct sale") separates direct-sale invoices from sales-order invoices in every
+report with a channel filter or column (Cash Sales, Credit Sales, invoice register, revenue by channel …).
+
+## Deviations (owner sign-off)
+
+1. The counter hand-over of a direct sale is not subject to `deliveryPostingApproval` (the sale itself carries the
+   approval); a "deliver later" delivery follows the setting as usual.
+2. Sidebar: "Sales Order" → `/sales/orders`, "Sales" → direct sales (replaces the 2026-12-08 "Sales" label of orders).
+
+## Tests
+
+`DirectSaleIT` (cash split tenders + change + GL, short / over tenders, credit with terms + part payment, deliver
+later, approval settings, complete after approval, credit-limit settings, walk-in, idempotent replay, list filter,
+preview, permissions, authorization matrix); `CashSaleRetiredIT` (message).
