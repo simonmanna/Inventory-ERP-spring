@@ -64,7 +64,7 @@ After an approval (commercial or credit) the sale confirms as usual; a **credit*
 The report channel `direct_sale` ("Direct sale"; also in `reporting.sales_register` and `bi.sales_lines`, V853) separates direct-sale invoices from sales-order invoices in every
 report with a channel filter or column (Cash Sales, Credit Sales, invoice register, revenue by channel …).
 
-## Deviations (owner sign-off)
+## Deviations (approved by the owner 2026-12-13)
 
 1. The counter hand-over of a direct sale is not subject to `deliveryPostingApproval` (the sale itself carries the
    approval); a "deliver later" delivery follows the setting as usual.
