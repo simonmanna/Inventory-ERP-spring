@@ -46,6 +46,9 @@ export const salesRoutes = (
     <Route path="/sales/orders" element={<RequirePermission permission={P.orderRead}><SalesOrdersPage /></RequirePermission>} />
     <Route path="/sales/orders/new" element={<RequirePermission permission={P.orderWrite}><SalesOrderPage /></RequirePermission>} />
     <Route path="/sales/orders/:id" element={<RequirePermission permission={P.orderRead}><SalesOrderPage /></RequirePermission>} />
+    <Route path="/sales/direct" element={<RequirePermission permission={P.orderRead}><SalesOrdersPage direct /></RequirePermission>} />
+    <Route path="/sales/direct/new" element={<RequirePermission permission={P.orderWrite}><SalesOrderPage /></RequirePermission>} />
+    <Route path="/sales/direct/:id" element={<RequirePermission permission={P.orderRead}><SalesOrderPage /></RequirePermission>} />
     <Route path="/sales/quotations" element={<RequirePermission permission={P.quotationRead}><QuotationsPage /></RequirePermission>} />
     <Route path="/sales/quotations/new" element={<RequirePermission permission={P.quotationWrite}><QuotationEditorPage /></RequirePermission>} />
     <Route path="/sales/quotations/:id" element={<RequirePermission permission={P.quotationRead}><QuotationEditorPage /></RequirePermission>} />
