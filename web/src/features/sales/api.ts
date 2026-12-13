@@ -163,6 +163,9 @@ export interface SalesOrder {
   customerRef: string | null;
   priority?: number;
   paymentMode?: 'credit' | 'cash';
+  /** V852: `direct` = a direct sale (registered in one step, docs/spec/sales-direct.md). */
+  saleType?: 'order' | 'direct';
+  deliverLater?: boolean;
   orderDiscountPercent?: number | null;
   stockWarnings?: Array<{ lineId: string; productId: string; shortage: number; available: number; fullFillLocation: string | null; earliestDate: string | null }>;
   agreementId?: string | null;

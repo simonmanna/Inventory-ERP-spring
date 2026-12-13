@@ -23,19 +23,24 @@ const TABS: Array<{ key: string; label: string; extra?: Record<string, string> }
   { key: 'cancelled', label: tx('Cancelled') },
 ];
 
-/** The sales register (ADR-S011): every sale is a sales order. */
-export function SalesOrdersPage() {
+/**
+ * The sales registers (ADR-S011): Sales Orders (`saleType=order`), and with `direct` the direct sales (Sales → Sales,
+ * V852), registered in one step. Both are sales orders underneath.
+ */
+export function SalesOrdersPage({ direct = false }: { direct?: boolean }) {
+  const base = direct ? '/sales/direct' : '/sales/orders';
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const has = useAuthStore((s) => s.hasPermission);
   const canWrite = has(PERMISSIONS.sales.orderWrite);
-  const tabs = TABS;
+  const canRegister = has(PERMISSIONS.sales.orderConfirm) && has(PERMISSIONS.sales.invoiceCreate);
+  const tabs = direct ? TABS.filter((t) => !['draft', 'confirmed', 'on_hold'].includes(t.key)) : TABS;
   const tab = params.get('tab') ?? '';
   const def = tabs.find((t) => t.key === tab);
   const set = (k: string, v: string) => setParams((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); if (k !== 'page') n.delete('page'); return n; }, { replace: true });
   const statusFilter = def?.extra || !def ? undefined : tab || undefined;
   const { data, isLoading } = useSalesOrders({
-    status: statusFilter, ...(def?.extra ?? {}), q: params.get('q') || undefined, from: params.get('from') || undefined,
+    saleType: direct ? 'direct' : 'order', status: statusFilter, ...(def?.extra ?? {}), q: params.get('q') || undefined, from: params.get('from') || undefined,
     to: params.get('to') || undefined, paymentMode: params.get('paymentMode') || undefined,
     page: Number(params.get('page') ?? 1), pageSize: 50,
   });
@@ -43,9 +48,9 @@ export function SalesOrdersPage() {
   return (
     <div className="space-y-4">
       <ListPageHeader icon={ShoppingCart}
-        title={tx('Sales')}
-        description={tx('Confirmed customer commitments: delivery, invoicing and changes are tracked per order.')}
-        actions={canWrite ? <Button onClick={() => navigate('/sales/orders/new')}><Plus className="mr-1 h-4 w-4" />{tx('New order')}</Button> : undefined} />
+        title={direct ? tx('Sales') : tx('Sales Orders')}
+        description={direct ? tx('Sales registered in one step: cash or credit, invoiced, paid and handed over at once.') : tx('Confirmed customer commitments: delivery, invoicing and changes are tracked per order.')}
+        actions={canWrite && (!direct || canRegister) ? <Button onClick={() => navigate(`${base}/new`)}><Plus className="mr-1 h-4 w-4" />{direct ? tx('New sale') : tx('New order')}</Button> : undefined} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap rounded-lg border bg-card p-0.5">
           {tabs.map((t) => (
@@ -65,17 +70,17 @@ export function SalesOrdersPage() {
         <table className="w-full min-w-[900px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <tr><th className="px-3 py-2">{tx('Number')}</th><th className="px-3 py-2">{tx('Customer')}</th>
-              <th className="px-3 py-2">{tx('Sale')}</th><th className="px-3 py-2">{tx('Requested')}</th><th className="px-3 py-2">{tx('Status')}</th><th className="px-3 py-2">{tx('Delivery')}</th>
+              <th className="px-3 py-2">{tx('Sale')}</th><th className="px-3 py-2">{direct ? tx('Date') : tx('Requested')}</th><th className="px-3 py-2">{tx('Status')}</th><th className="px-3 py-2">{tx('Delivery')}</th>
               <th className="px-3 py-2">{tx('Invoicing')}</th><th className="px-3 py-2">{tx('Payment')}</th><th className="px-3 py-2 text-right">{tx('Total')}</th></tr>
           </thead>
           <tbody>
             {isLoading && <tr><td colSpan={9} className="p-3"><Skeleton className="h-32 w-full" /></td></tr>}
             {data?.data.map((o) => (
-              <tr key={o.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => navigate(`/sales/orders/${o.id}`)}>
+              <tr key={o.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => navigate(`${base}/${o.id}`)}>
                 <td className="px-3 py-2 font-medium">{o.number}{o.revision > 0 && <span className="ml-1 text-xs text-muted-foreground">r{o.revision}</span>}</td>
                 <td className="px-3 py-2">{o.partnerName}</td>
                 <td className="px-3 py-2 text-xs">{o.paymentMode === 'cash' ? tx('Cash') : tx('Credit')}</td>
-                <td className="px-3 py-2">{o.requestedDate ? date(o.requestedDate) : '—'}</td>
+                <td className="px-3 py-2">{direct ? date(o.createdAt) : o.requestedDate ? date(o.requestedDate) : '—'}</td>
                 <td className="px-3 py-2"><OrderStatusPill status={o.stage ?? o.status} approval={o.approvalStatus} onHold={o.onHold} /></td>
                 <td className="px-3 py-2 text-xs">{DELIVERY_LABEL[o.deliveryStatus]}</td>
                 <td className="px-3 py-2 text-xs">{INVOICE_LABEL[o.invoiceStatus]}</td>
@@ -83,10 +88,10 @@ export function SalesOrdersPage() {
                 <td className="px-3 py-2 text-right tabular-nums">{money(o.total, o.currencyCode)}</td>
               </tr>
             ))}
-            {data && data.data.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">{tx('No sales orders.')}</td></tr>}
+            {data && data.data.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">{direct ? tx('No sales yet.') : tx('No sales orders.')}</td></tr>}
           </tbody>
           {data && data.data.length > 0 && (
-            <tfoot><tr className="border-t font-semibold"><td colSpan={8} className="px-3 py-2">{data.meta.total} {tx('orders')}</td><td className="px-3 py-2 text-right tabular-nums">{(data.totals?.byCurrency?.length ?? 0) > 1
+            <tfoot><tr className="border-t font-semibold"><td colSpan={8} className="px-3 py-2">{data.meta.total} {direct ? tx('sales') : tx('orders')}</td><td className="px-3 py-2 text-right tabular-nums">{(data.totals?.byCurrency?.length ?? 0) > 1
               ? data.totals!.byCurrency!.map((c) => <div key={c.currencyCode ?? '-'}>{money(c.total, c.currencyCode ?? undefined)}</div>)
               : money(data.totals?.total ?? 0, data.totals?.byCurrency?.[0]?.currencyCode ?? undefined)}</td></tr></tfoot>
           )}

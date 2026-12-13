@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { OrderTimeline, SendAgainPanel } from './OrderRecoveryPanels';
 import { RecordChatter } from '@/features/communication/record-chatter';
 import { toast } from 'sonner';
@@ -59,6 +59,9 @@ import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
 import { OrderStageStepper } from './delivery/delivery-ui';
 import { blankHeader, OrderHeaderFields, useHeaderOptions, type OrderHeader } from './OrderHeaderFields';
 import { FiscalPanel } from './SaleFiscalPanel';
+import { useSalePaymentModes } from '@/features/sales/sale-fiscal-api';
+import { DirectTenderPanel } from './DirectTenderPanel';
+import { checkTenders, firstTender, tenderBody, type DirectSaleResult, type DraftTender } from './direct-sale';
 
 /** A draft line with its typed size (ADR-S066: sold by length / area / volume). */
 /** `priceUnknown` (screen only): the unit's conversion is unknown here, so the price was cleared and must be typed. */
@@ -114,6 +117,12 @@ export function SalesOrderPage() {
   const isNew = !id || id === 'new';
   const navigate = useNavigate();
   const { data: o, isLoading } = useSalesOrder(isNew ? undefined : id);
+  // V852: a direct sale (Sales → Sales) is a sales order registered in one step: confirmed, invoiced, paid, delivered
+  const { pathname } = useLocation();
+  const direct = o ? o.saleType === 'direct' : pathname.startsWith('/sales/direct');
+  const base = direct ? '/sales/direct' : '/sales/orders';
+  const [tenders, setTenders] = useState<DraftTender[]>([]);
+  const [deliverLater, setDeliverLater] = useState(false);
   const products = useProductOptions();
   const taxes = useTaxOptions();
   const has = useAuthStore((s) => s.hasPermission);
@@ -294,7 +303,7 @@ export function SalesOrderPage() {
     lineProblems(l, !!l.productId && !l.variantId && !!products.data?.find((p) => p.id === l.productId)?.hasVariants);
   const firstProblem = sentLines.map(problemsOf).find((p) => p.length > 0)?.[0];
   const previewable = editable && (isNew || dirty) && !!partnerId && sentLines.length > 0 && sentLines.every((l) => problemsOf(l).length === 0);
-  const preview = useOrderPreview(previewable ? { ...orderBody(), ...(isNew || !o ? {} : { version: o.version }) } : null, isNew ? undefined : o?.id);
+  const preview = useOrderPreview(previewable ? { ...orderBody(), ...(isNew && direct ? { saleType: 'direct' } : {}), ...(isNew || !o ? {} : { version: o.version }) } : null, isNew ? undefined : o?.id);
   const previewLine = (key: string) => {
     const k = sentLines.findIndex((x) => x.key === key);
     return k < 0 ? undefined : preview.data?.lines?.[k];
@@ -353,7 +362,7 @@ export function SalesOrderPage() {
         setDirty(false);
         if (isNew) {
           try { await saveHandoverDraft(`/sales/orders/${s.id}/handover`, handover); } catch (e) { toast.error(apiErrorMessage(e, tx('Order saved, but the delivery details could not be saved'))); }
-          navigate(`/sales/orders/${s.id}`, { replace: true });
+          navigate(`${base}/${s.id}`, { replace: true });
         } else toast.success(tx('Saved'));
         then?.();
       },
@@ -368,7 +377,7 @@ export function SalesOrderPage() {
   const run = (a: 'confirm' | 'hold' | 'release' | 'cancel' | 'duplicate' | 'approve' | 'reject' | 'submit-approval' | 'withdraw-approval', body?: Record<string, unknown>) =>
     action.mutate({ id: o!.id, action: a, body }, {
       onSuccess: (r) => {
-        if (a === 'duplicate') { navigate(`/sales/orders/${r.id}`); return; }
+        if (a === 'duplicate') { navigate(`${base}/${r.id}`); return; }
         const res = r as SalesOrder & { creditRequest?: unknown };
         // X-8: a confirm over the credit limit opens a credit request and leaves the order a draft; say so.
         if ((a === 'confirm' || a === 'approve') && res.creditRequest) toast.info(tx('Over the credit limit: a credit request was sent for approval. The order stays a draft until it is approved.'));
@@ -386,6 +395,68 @@ export function SalesOrderPage() {
       },
       onError: (e) => toast.error(apiErrorMessage(e, tx('Action failed'))),
     });
+
+  // ---- direct sale: register in one call, or complete one confirmed after its approval -------------------------
+  const paymentModes = useSalePaymentModes(direct && has(PERMISSIONS.payment.create));
+  const saleMode: 'cash' | 'credit' = (o && !dirty ? o.paymentMode : header.paymentMode) === 'credit' ? 'credit' : 'cash';
+  const canComplete = !!o && direct && o.status === 'confirmed' && !o.onHold && (o.relations?.invoices.length ?? 0) === 0
+    && has(P.orderConfirm) && has(P.invoiceCreate);
+  const takesTenders = direct && (isNew || canComplete) && has(PERMISSIONS.payment.create);
+  const saleTotal = isNew ? (preview.data ? Number(preview.data.total) : null) : o ? Number(o.total) : null;
+  const modeOf = (mid: string) => paymentModes.data?.find((m) => m.id === mid);
+  const tenderCheck = checkTenders(saleMode, saleTotal ?? 0, tenders, (mid) => modeOf(mid)?.kind === 'cash',
+    (mid) => (modeOf(mid)?.requiresReference ? modeOf(mid)!.label : null));
+  useEffect(() => {
+    // a cash sale starts with one cash line; a credit sale with none (the part payment is optional)
+    if (takesTenders && tenders.length === 0 && saleMode === 'cash' && paymentModes.data) setTenders([firstTender(paymentModes.data)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [takesTenders, saleMode, paymentModes.data]);
+  const registerKey = useRef<string | null>(null);
+  const directCall = useSalesMutation(async (v: { url: string; body: Record<string, unknown>; key: string }) =>
+    (await api.post<SalesOrder & { directSale?: DirectSaleResult; completeError?: string }>(v.url, v.body, { headers: { 'Idempotency-Key': v.key } })).data);
+  const registering = directCall.isPending;
+  const announce = (r: SalesOrder & { directSale?: DirectSaleResult; completeError?: string }) => {
+    const d = r.directSale;
+    const cur = r.currencyCode || currency;
+    if (!d) toast.success(tx('Done'));
+    else if (d.stage === 'awaiting_approval') toast.info(tx('Sent for approval: the sale is completed once it is approved.'));
+    else if (d.stage === 'awaiting_credit_approval') toast.info(tx('Over the credit limit: a credit request was sent for approval.'));
+    else if (d.stage === 'ready_to_complete') toast.info(tx('Approved: take the payment to complete the sale.'));
+    else {
+      toast.success(tx('Sale registered') + (d.invoiceNumber ? ` · ${tx('invoice')} ${d.invoiceNumber}` : '')
+        + (d.stage === 'to_deliver' ? ` · ${tx('to deliver')}` : ''));
+      if (Number(d.change) > 0) toast.info(`${tx('Change')}: ${money(d.change, cur)}`, { duration: 15000 });
+    }
+  };
+  const freeKeyOn = (e: unknown) => {
+    const r = (e as { response?: { status?: number; data?: { code?: string } } }).response;
+    if (r?.status && r.status >= 400 && r.status < 500 && r.data?.code !== 'OPERATION_PENDING') registerKey.current = null;
+  };
+  const doRegister = () => {
+    if (!partnerId) return toast.error(tx('Choose a customer'));
+    const bad = lines.map((l, i) => [i, problemsOf(l)] as const).filter(([, p]) => p.length);
+    if (bad.length || sentLines.length === 0) {
+      setShowErrors(true); setTab('lines');
+      return toast.error(bad.length ? tx('Fix line {{n}}: {{problem}}', { n: bad[0][0] + 1, problem: bad[0][1][0] }) : tx('Add a line'));
+    }
+    if (takesTenders && saleTotal == null) return toast.error(tx('Wait for the totals to be calculated'));
+    if (takesTenders && tenderCheck.problem) return toast.error(tenderCheck.problem);
+    registerKey.current ??= newKey();
+    const body = { ...orderBody(), deliveryMethod: 'collect', deliveryAddress: undefined, deliverLater, tenders: takesTenders ? tenderBody(tenders) : [] };
+    directCall.mutate({ url: '/sales/direct-sales', body, key: registerKey.current }, {
+      onSuccess: (r) => { setDirty(false); registerKey.current = null; setTenders([]); announce(r); navigate(`/sales/direct/${r.id}`, { replace: true }); },
+      onError: (e) => { freeKeyOn(e); toast.error(apiErrorMessage(e, tx('Could not register the sale'))); },
+    });
+  };
+  const doComplete = () => {
+    if (!o) return;
+    if (takesTenders && tenderCheck.problem) return toast.error(tenderCheck.problem);
+    registerKey.current ??= newKey();
+    directCall.mutate({ url: `/sales/direct-sales/${o.id}/complete`, body: { tenders: takesTenders ? tenderBody(tenders) : [] }, key: registerKey.current }, {
+      onSuccess: (r) => { registerKey.current = null; setTenders([]); announce(r); },
+      onError: (e) => { freeKeyOn(e); toast.error(apiErrorMessage(e, tx('Could not complete the sale'))); },
+    });
+  };
 
   if (!isNew && isLoading) return <Skeleton className="h-96 w-full" />;
   if (!isNew && !o) return <p className="text-sm text-muted-foreground">{tx('Sales order not found.')}</p>;
@@ -473,7 +544,7 @@ export function SalesOrderPage() {
     if (status !== 'cancelled' && has(P.orderWrite)) menu.push({ key: 'recurring', label: tx('Repeat this order'), icon: <History className={ico} />, onSelect: async () => { const frequency = await ask({ title: tx('Repeat this order'), label: tx('How often?'), input: 'select', defaultValue: 'monthly', options: [['weekly', tx('Weekly')], ['monthly', tx('Monthly')], ['quarterly', tx('Quarterly')], ['yearly', tx('Yearly')]], confirmLabel: tx('Repeat') }); if (frequency) api.post(`/sales/orders/${o.id}/recurring`, { frequency }).then(() => toast.success(tx('A draft copy will be created when due'))).catch((err) => toast.error(apiErrorMessage(err, tx('Action failed')))); } });
     if (has(P.orderWrite)) menu.push({ key: 'duplicate', label: tx('Duplicate'), icon: <Copy className={ico} />, onSelect: () => { if (confirmLeave()) run('duplicate'); } });
     if (!['cancelled', 'done'].includes(status) && has(P.orderCancel)) menu.push({ key: 'cancel', label: tx('Cancel order'), icon: <XCircle className={ico} />, danger: true, onSelect: () => { setReason(''); setDialog('cancel'); } });
-    if (status === 'draft' && has(P.orderWrite)) menu.push({ key: 'delete', label: tx('Delete draft'), icon: <Trash2 className={ico} />, danger: true, onSelect: async () => { if (await ask({ title: tx('Delete this draft?'), description: tx('The draft order and its lines are removed. This cannot be undone.'), confirmLabel: tx('Delete'), destructive: true }) !== null) del.mutate(o.id, { onSuccess: () => navigate('/sales/orders'), onError: (e) => toast.error(apiErrorMessage(e, tx('Could not delete'))) }); } });
+    if (status === 'draft' && has(P.orderWrite)) menu.push({ key: 'delete', label: tx('Delete draft'), icon: <Trash2 className={ico} />, danger: true, onSelect: async () => { if (await ask({ title: tx('Delete this draft?'), description: tx('The draft order and its lines are removed. This cannot be undone.'), confirmLabel: tx('Delete'), destructive: true }) !== null) del.mutate(o.id, { onSuccess: () => navigate(base), onError: (e) => toast.error(apiErrorMessage(e, tx('Could not delete'))) }); } });
   }
   type Primary = { label: string; icon: ReactNode; onClick: () => void };
   let primary: Primary | null = null;
@@ -485,6 +556,8 @@ export function SalesOrderPage() {
   const pickPartner = (pid: string, name: string | null) => {
     setPartnerId(pid); setPartnerName(name || null); setDirty(true);
     if (walkInId && pid === walkInId) setHeader((h) => ({ ...h, paymentMode: 'cash' }));
+    // a named customer on a new direct sale starts on the default of Sales → Settings
+    else if (direct && isNew) setHeader((h) => ({ ...h, paymentMode: salesSettings?.directSaleDefaultMode === 'credit' ? 'credit' : 'cash' }));
   };
   const customerField = (
     <InlineField label={tx('Customer')}>
@@ -583,7 +656,7 @@ export function SalesOrderPage() {
     ['terms', <OrderHeaderFields key="terms" only={['terms']} {...headerProps} />],
     // SF-14: foreign-currency orders work end to end (invoice in the order currency, receipt in it, rate from the table)
     ['currency', <OrderHeaderFields key="currency" only={['currency']} {...headerProps} />],
-    ...((agreementId || (agreements.data?.length ?? 0) > 0) ? [['agreement', (
+    ...(!direct && (agreementId || (agreements.data?.length ?? 0) > 0) ? [['agreement', (
       <InlineField key="agreement" label={tx('Agreement')}>
         <select disabled={!editable} className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={agreementId} onChange={(e) => { setAgreementId(e.target.value); setDirty(true); }}>
           <option value="">{tx('None')}</option>
@@ -592,8 +665,8 @@ export function SalesOrderPage() {
         </select>
       </InlineField>
     )] as [string, ReactNode]] : []),
-    dateField('requestedDate', tx('Requested date'), requestedDate, setRequestedDate, o?.requestedDate),
-    dateField('commitmentDate', tx('Commitment date'), commitmentDate, setCommitmentDate, o?.commitmentDate),
+    ...(direct ? [] : [dateField('requestedDate', tx('Requested date'), requestedDate, setRequestedDate, o?.requestedDate),
+      dateField('commitmentDate', tx('Commitment date'), commitmentDate, setCommitmentDate, o?.commitmentDate)]),
     ['priority', <OrderHeaderFields key="priority" only={['priority']} {...headerProps} />],
     ...(o ? [['orderDate', <InlineField key="orderDate" label={tx('Order Date')}>{date(o.createdAt)}{o.confirmedAt && <span className="ml-2 text-xs text-muted-foreground">{tx('confirmed')} {date(o.confirmedAt)}</span>}</InlineField>] as [string, ReactNode]] : []),
     ...(o?.cancelledAt ? [['cancelled', <InlineField key="cancelled" label={tx('Cancelled')}>{date(o.cancelledAt)} — {o.cancelReason}</InlineField>] as [string, ReactNode]] : []),
@@ -606,7 +679,7 @@ export function SalesOrderPage() {
 
   // New: lines + delivery plan + other info. Saved: the order's operational view (docs/spec/sales-order-flow.md §Detail).
   const tabs: Array<[string, string]> = !o
-    ? [['lines', tx('Order lines')], ['delivery', tx('Delivery plan')], ['other', tx('Other Info')]]
+    ? direct ? [['lines', tx('Sale lines')], ['other', tx('Other Info')]] : [['lines', tx('Order lines')], ['delivery', tx('Delivery plan')], ['other', tx('Other Info')]]
     : [['overview', tx('Overview')], ['lines', tx('Order lines')], ['delivery', tx('Deliveries')], ['other', tx('Other Info')], ['invoices', tx('Invoices')],
       ['payments', tx('Payments')], ['approvals', tx('Approvals')], ['activity', tx('Activity & audit')]];
   const productById = (pid: string | null | undefined) => (pid ? products.data?.find((p) => p.id === pid) : undefined);
@@ -640,7 +713,7 @@ export function SalesOrderPage() {
       {askDialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm">
-          <Link to="/sales/orders" className="font-medium text-primary hover:underline">{tx('Sales')}</Link>
+          <Link to={base} className="font-medium text-primary hover:underline">{direct ? tx('Sales') : tx('Sales Orders')}</Link>
           <span className="mx-1.5 text-muted-foreground">/</span>
           <span className="font-semibold">{o ? o.number : tx('New')}</span>
           {o && o.revision > 0 && <span className="ml-1 text-xs text-muted-foreground">r{o.revision}</span>}
@@ -651,8 +724,10 @@ export function SalesOrderPage() {
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div data-tour="sales.order.actions" className="flex flex-wrap items-center gap-2">
-          {editable && <Button onClick={() => doSave()} disabled={busy}>{save.isPending ? tx('Saving…') : isNew ? tx('Save as draft') : tx('Save')}</Button>}
-          {allowed('confirm') && <Button data-tour="sales.order.confirm" variant="secondary" disabled={busy} onClick={() => dirty ? doSave(() => run('confirm')) : run('confirm')}>{action.isPending ? tx('Working…') : tx('Confirm order')}</Button>}
+          {isNew && direct && <Button onClick={doRegister} disabled={busy || registering}>{registering ? tx('Registering…') : tx('Register sale')}</Button>}
+          {canComplete && <Button onClick={doComplete} disabled={busy || registering}>{registering ? tx('Working…') : tx('Complete sale')}</Button>}
+          {editable && !(isNew && direct) && <Button onClick={() => doSave()} disabled={busy}>{save.isPending ? tx('Saving…') : isNew ? tx('Save as draft') : tx('Save')}</Button>}
+          {allowed('confirm') && <Button data-tour="sales.order.confirm" variant="secondary" disabled={busy} onClick={() => dirty ? doSave(() => run('confirm')) : run('confirm')}>{action.isPending ? tx('Working…') : direct ? tx('Confirm sale') : tx('Confirm order')}</Button>}
           {allowed('submit_approval') && <Button variant="secondary" disabled={busy} onClick={submitForApproval}>{tx('Submit for approval')}</Button>}
           {allowed('withdraw_approval') && <Button variant="outline" disabled={busy} onClick={() => run('withdraw-approval', {})}>{tx('Withdraw from approval')}</Button>}
           {allowed('approve') && <Button disabled={busy} onClick={() => run('approve', {})}>{tx('Approve')}</Button>}
@@ -695,7 +770,7 @@ export function SalesOrderPage() {
         <div className="px-5 pt-5">
           <h1 className="flex items-baseline gap-1.5 text-2xl font-bold">
             <span>{o ? o.number : tx('New')}</span>
-            <span className="text-sm font-medium text-muted-foreground">{tx('Sales')}</span>
+            <span className="text-sm font-medium text-muted-foreground">{direct ? tx('Sale') : tx('Sales Order')}</span>
           </h1>
         </div>
         <div className="grid grid-cols-1 gap-x-12 px-5 pb-5 pt-4 md:grid-cols-2">
@@ -793,7 +868,21 @@ export function SalesOrderPage() {
           {editable && <div className="flex items-center gap-3"><Button variant="outline" size="sm" onClick={addLine}><Plus className="mr-1 h-4 w-4" />{tx('Add a line')}</Button><span className="text-xs text-muted-foreground">{tx('Enter in the last row adds a line')}</span></div>}
           <div className="grid gap-4 border-t pt-4 md:grid-cols-[minmax(0,1fr)_320px]">
             <Field label={tx('Notes')}><Textarea disabled={!editable} rows={3} value={notes} onChange={(e) => { setNotes(e.target.value); setDirty(true); }} /></Field>
-            <div className="text-sm">{totals}</div>
+            <div className="space-y-4 text-sm">
+              {totals}
+              {takesTenders && (
+                <div className="border-t pt-3">
+                  <DirectTenderPanel mode={saleMode} total={saleTotal} currency={currency} modes={paymentModes.data ?? []} tenders={tenders}
+                    onChange={setTenders} check={tenderCheck} disabled={registering} />
+                </div>
+              )}
+              {isNew && direct && salesSettings?.directSaleDeliverLater !== false && (
+                <label className="flex items-start gap-2 border-t pt-3">
+                  <input type="checkbox" className="mt-0.5" checked={deliverLater} onChange={(e) => setDeliverLater(e.target.checked)} />
+                  <span>{tx('Deliver later')}<span className="block text-xs text-muted-foreground">{tx('Invoiced and paid now; the goods leave through a delivery later.')}</span></span>
+                </label>
+              )}
+            </div>
           </div>
           </TabsContent>
 

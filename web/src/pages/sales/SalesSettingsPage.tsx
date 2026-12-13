@@ -19,6 +19,12 @@ import { RoleDiscountLimits, type RoleDiscountLimit } from './RoleDiscountLimits
 const CHOICE_LABEL: Record<string, string> = {
   lines: 'By lines (average of the line percentages)',
   value: 'By value (lines weighted by their value after discount)',
+  wait: 'Wait for approval (completed once approved)',
+  refuse: 'Refuse the sale',
+  skip: 'No such approval on direct sales',
+  allow: 'Let the sale through (flagged in the audit)',
+  cash: 'Cash',
+  credit: 'Credit',
 };
 
 /** `fiscal`: the providers the API offers (`fiscalProviders` on GET /sales/settings). */
@@ -83,6 +89,13 @@ const GROUPS: Array<[string, Array<[string, string, Kind]>]> = [
     ['cashBypassesCredit', 'Cash orders skip the credit check', 'bool'],
     ['cashPaidBeforeDelivery', 'Cash orders must be paid before dispatch', 'bool'],
     ['commissionDefaultBasis', 'New commission rules pay on', ['paid', 'invoiced']],
+  ]],
+  // V852 (docs/spec/sales-direct.md): Sales → Sales, a sale registered in one step
+  ['Direct sales', [
+    ['directSaleApproval', 'A direct sale that needs approval (discount, amount, margin)', ['wait', 'refuse', 'skip']],
+    ['directSaleCreditLimit', 'A credit direct sale over the credit limit', ['wait', 'refuse', 'allow']],
+    ['directSaleDefaultMode', 'New direct sales start as', ['cash', 'credit']],
+    ['directSaleDeliverLater', 'Offer "Deliver later" (goods leave through a delivery later)', 'bool'],
   ]],
 ];
 

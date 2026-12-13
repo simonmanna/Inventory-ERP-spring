@@ -359,7 +359,9 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales', label: tx('Sales Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.sales.reportRead },
       { to: '/sales/quotations', label: tx('Quotations'), icon: FileText, permission: PERMISSIONS.sales.quotationRead },
       { to: '/sales/proformas', label: tx('Proforma Invoices'), icon: Receipt, permission: PERMISSIONS.sales.orderRead },
-      { to: '/sales/orders', label: tx('Sales'), icon: ShoppingCart, permission: PERMISSIONS.sales.orderRead },
+      { to: '/sales/orders', label: tx('Sales Order'), icon: ShoppingCart, permission: PERMISSIONS.sales.orderRead },
+      // V852: direct sales, registered in one step (owner 2026-12-13: sidebar "Sales Order", "Sales")
+      { to: '/sales/direct', label: tx('Sales'), icon: Banknote, permission: PERMISSIONS.sales.orderRead },
       { to: '/sales/field', label: tx('Field sales'), icon: Smartphone, permission: PERMISSIONS.sales.orderWrite },
       { to: '/sales/offline-review', label: tx('Offline sales review'), icon: ShieldAlert, permission: PERMISSIONS.sales.orderRead },
       { to: '/fleet/delivery-orders', label: tx('Deliveries'), icon: Truck, permission: PERMISSIONS.fleetDispatch.read, feature: 'fleet' },
