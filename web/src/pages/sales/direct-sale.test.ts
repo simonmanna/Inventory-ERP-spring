@@ -9,6 +9,9 @@ describe('direct sale tenders', () => {
     const c = checkTenders('cash', 236, [t('momo', 100), t('cash', 200)], isCash);
     expect(c).toEqual({ paid: 300, change: 64, due: 0, problem: null });
   });
+  it('an empty line is not a tender: the cash sale is simply not paid yet', () => {
+    expect(checkTenders('cash', 236, [t('cash', '')], isCash).problem).toMatch(/paid in full: 0.00 of 236.00/);
+  });
   it('cash sale short of the total is refused', () => {
     expect(checkTenders('cash', 236, [t('cash', 200)], isCash).problem).toMatch(/paid in full: 200.00 of 236.00/);
   });

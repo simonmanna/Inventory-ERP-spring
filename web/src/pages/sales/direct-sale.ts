@@ -29,7 +29,8 @@ const fmt = (v: number) => r2(v).toLocaleString('en-US', { minimumFractionDigits
  */
 export function checkTenders(mode: 'cash' | 'credit', total: number, tenders: DraftTender[], isCash: (modeId: string) => boolean,
   needsReference: (modeId: string) => string | null = () => null): TenderCheck {
-  const used = tenders.filter((t) => t.paymentModeId || Number(t.amount) > 0);
+  // a line without an amount is not a tender yet (a new cash sale starts with an empty cash line)
+  const used = tenders.filter((t) => t.amount !== '');
   const paid = r2(used.reduce((s, t) => s + (Number(t.amount) || 0), 0));
   const cash = r2(used.filter((t) => isCash(t.paymentModeId)).reduce((s, t) => s + (Number(t.amount) || 0), 0));
   const t = r2(total);
