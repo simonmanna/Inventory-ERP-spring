@@ -253,7 +253,7 @@ public class GraniteQuarryDemoSeed implements DemoOrganization {
         String run = crush(c);
         blocks(c);
         importBasalt(c);
-        sales(c);
+        withoutOverdueRule(c, () -> sales(c));
         monthEnd(c);
         plant(c);
         settle(c);
@@ -515,6 +515,30 @@ public class GraniteQuarryDemoSeed implements DemoOrganization {
         Sale so4 = sale(c, "GQ-C02", c.qry, 20, "NTC-LPO-81", "Customer trucks", "Nile Towers drivers",
                 lineOf(c, "GQ-BASALT", "300", "95000"));
         c.p.put("inv:so4", so4.invoice());
+    }
+
+    /**
+     * Runs {@code body} with the credit policy's overdue rule switched off, then puts the policy back as it was. The demo
+     * replays last month, but the rule measures overdue days against today: from about the 13th of the month, SO-1
+     * (invoiced on day 12, paid on day 26) counted as over 30 days overdue when SO-3 was confirmed on day 18, and SO-3
+     * went on credit hold. On day 18 of the demo month that invoice was not overdue at all.
+     */
+    private void withoutOverdueRule(Ctx c, Runnable body) {
+        String before = jdbc.sql("SELECT \"overdueAction\" FROM \"CreditPolicy\" WHERE \"organizationId\" = ?")
+                .param(c.org).query(String.class).optional().orElse(null);
+        // without a row the built-in policy applies (CreditService.currentPolicy): keep its check points meanwhile
+        jdbc.sql("INSERT INTO \"CreditPolicy\" (\"organizationId\", \"overdueAction\", checkpoints) VALUES (?, 'none',"
+                + " ARRAY['quote_submit', 'order_confirm', 'amendment', 'trip_dispatch', 'pos_credit_sale', 'delivery_order',"
+                + " 'invoice_post']::TEXT[]) ON CONFLICT (\"organizationId\") DO UPDATE SET \"overdueAction\" = 'none'")
+                .param(c.org).update();
+        body.run();
+        if (before == null) {
+            // no policy row before: the organization keeps the built-in defaults
+            jdbc.sql("DELETE FROM \"CreditPolicy\" WHERE \"organizationId\" = ?").param(c.org).update();
+        } else {
+            jdbc.sql("UPDATE \"CreditPolicy\" SET \"overdueAction\" = ? WHERE \"organizationId\" = ?")
+                    .params(before, c.org).update();
+        }
     }
 
     private record Sale(String order, String number, String load, String invoice) {}
