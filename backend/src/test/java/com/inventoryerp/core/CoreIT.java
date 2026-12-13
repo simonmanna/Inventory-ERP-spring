@@ -209,7 +209,7 @@ class CoreIT extends ApiTestSupport {
         JsonNode list = ok(200, "GET", "/payment-terms", null);
         List<String> codes = new ArrayList<>();
         list.forEach(t -> codes.add(t.get("code").asString()));
-        assertThat(codes).contains("immediate", "net-7", "net-30", "eom", "eom-10");
+        assertThat(codes).contains("immediate", "cbd", "cod", "net-7", "net-30", "net-60", "net-90", "eom", "eom-10");
 
         String code = uniq("net");
         JsonNode created = ok(201, "POST", "/payment-terms", Map.of("code", code, "name", "Net 60", "netDays", 60));

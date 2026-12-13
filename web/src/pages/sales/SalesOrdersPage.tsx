@@ -43,7 +43,7 @@ export function SalesOrdersPage() {
   return (
     <div className="space-y-4">
       <ListPageHeader icon={ShoppingCart}
-        title={tx('Sales Orders')}
+        title={tx('Sales')}
         description={tx('Confirmed customer commitments: delivery, invoicing and changes are tracked per order.')}
         actions={canWrite ? <Button onClick={() => navigate('/sales/orders/new')}><Plus className="mr-1 h-4 w-4" />{tx('New order')}</Button> : undefined} />
       <div className="flex flex-wrap items-center gap-2">

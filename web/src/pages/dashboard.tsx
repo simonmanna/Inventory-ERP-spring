@@ -86,7 +86,7 @@ const num = (v: unknown) => {
 function compactMoney(value: number, currency?: string): string {
   try {
     return new Intl.NumberFormat(undefined, {
-      style: currency ? 'currency' : 'decimal', currency: currency || undefined, notation: 'compact', maximumFractionDigits: 1,
+      style: currency ? 'currency' : 'decimal', currency: currency || undefined, currencyDisplay: 'code', notation: 'compact', maximumFractionDigits: 1,
     }).format(value);
   } catch {
     return formatMoney(value, currency);
