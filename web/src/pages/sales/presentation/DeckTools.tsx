@@ -13,10 +13,10 @@ import { CUSTOM_LAYOUTS, type CustomLayout, type ReportSlide } from './report';
 import { copyText } from './media';
 
 /** Theme swatches, layout style and font for the whole deck. */
-export function LookBar({ look, onChange }: { look: DeckLook; onChange: (l: DeckLook) => void }) {
+export function LookBar({ look, onChange, stacked = false }: { look: DeckLook; onChange: (l: DeckLook) => void; stacked?: boolean }) {
   const set = (p: Partial<DeckLook>) => onChange({ ...look, ...p });
   return (
-    <div className="flex flex-wrap items-end gap-4 rounded-xl border bg-card p-4 shadow-sm">
+    <div className={stacked ? 'space-y-4' : 'flex flex-wrap items-end gap-4 rounded-xl border bg-card p-4 shadow-sm'}>
       <div className="space-y-1.5">
         <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground"><PaletteIcon className="h-3.5 w-3.5" />{tx('Theme')}</span>
         <div className="flex flex-wrap gap-1.5">
@@ -54,7 +54,7 @@ export function LookBar({ look, onChange }: { look: DeckLook; onChange: (l: Deck
       </div>
       <label className="space-y-1.5 text-xs">
         <span className="block font-medium text-muted-foreground">{tx('Font')}</span>
-        <select className="h-8 rounded-md border bg-background px-2 text-sm" value={look.font} onChange={(e) => set({ font: e.target.value })}>
+        <select className={cn('h-8 rounded-md border bg-background px-2 text-sm', stacked && 'w-full')} value={look.font} onChange={(e) => set({ font: e.target.value })}>
           {FONTS.map((f) => <option key={f} value={f} style={{ fontFamily: f }}>{f}</option>)}
         </select>
       </label>

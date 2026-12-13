@@ -7,7 +7,8 @@ import { Ban, Plus, Printer, Undo2, Wallet } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { cn } from '@/lib/utils';
 import { ListPageHeader } from '@/components/list';
 import { api } from '@/lib/api';
 import { date, money } from '@/lib/format';
@@ -210,27 +211,68 @@ function NewDepositDialog({ partnerId: fixed, partnerName: fixedName, onClose, o
   const foreign = !!fx.currency && fx.currency !== base;
   const attachProof = useDepositProofUpload();
   const m = useAction(onDone, 'Deposit recorded', (saved) => attachProof(saved, files));
+  const canSave = !!partnerId && Number(amount) > 0 && !depositCurrencyIncomplete(fx, base) && !m.isPending;
+  const shownCurrency = fx.currency || base || undefined;
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-md">
-        <DialogHeader><DialogTitle>{tx('Record advance')}</DialogTitle></DialogHeader>
-        <div className="grid gap-3">
-          {!fixed && <Field label={tx('Customer')}><PartnerPicker value={partnerId} label={partnerName} onPick={(i, n) => { setPartnerId(i); setPartnerName(n || null); }} /></Field>}
-          <Field label={tx('Amount')}><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
-          <Field label={tx('Kind')}><select className={selectCls} value={kind} onChange={(e) => setKind(e.target.value as 'advance' | 'refundable')}>
-            <option value="advance">{tx('Advance (settled by future sales)')}</option><option value="refundable">{tx('Refundable deposit (security, rental)')}</option></select></Field>
-          <Field label={tx('Method')}><select className={selectCls} value={method} onChange={(e) => { setMethod(e.target.value); setAccountId(''); }}>{METHODS.map(([v, l]) => <option key={v} value={v}>{tx(l)}</option>)}</select></Field>
-          <DepositCurrencyFields value={fx} onChange={setFx} />
-          <Field label={tx('Received on')}><Input type="date" value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} /></Field>
-          <Field label={tx('Reference')}><Input value={reference} maxLength={120} placeholder={tx('Receipt no., MoMo ID or bank slip')} onChange={(e) => setReference(e.target.value)} /></Field>
-          <DepositReceiptFields method={method} foreign={foreign} accountId={accountId} onAccount={setAccountId} files={files} onFiles={setFiles} />
-          <Field label={tx('Notes')}><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+      <DialogContent className="max-h-[92vh] w-[95vw] max-w-4xl gap-0 overflow-y-auto p-0">
+        <DialogHeader className="border-b bg-gradient-to-r from-primary/10 via-primary/5 to-transparent px-6 py-5">
+          <DialogTitle className="flex items-center gap-3 text-xl">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow"><Wallet className="h-5 w-5" /></span>
+            <span>{tx('Record advance')}{fixed && fixedName && <span className="block text-sm font-normal text-muted-foreground">{fixedName}</span>}</span>
+          </DialogTitle>
+          <DialogDescription className="pl-[3.25rem]">{tx('Money received from a customer before it is invoiced: it is applied to later invoices, or refunded.')}</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-6 px-6 py-5 md:grid-cols-2">
+          <section className="space-y-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{tx('Customer & amount')}</h3>
+            {!fixed && <Field label={tx('Customer')}><PartnerPicker value={partnerId} label={partnerName} onPick={(i, n) => { setPartnerId(i); setPartnerName(n || null); }} /></Field>}
+            <Field label={tx('Amount')}>
+              <div className="relative">
+                <Input type="number" min={0} value={amount} autoFocus={!!fixed} onChange={(e) => setAmount(e.target.value)}
+                  className="h-14 pr-16 text-right text-2xl font-semibold tabular-nums" placeholder="0" />
+                {shownCurrency && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground">{shownCurrency}</span>}
+              </div>
+            </Field>
+            <Field label={tx('Kind')}>
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={tx('Kind')}>
+                {([['advance', tx('Advance'), tx('Settled by future sales')], ['refundable', tx('Refundable deposit'), tx('Security, rental: paid back')]] as const).map(([v, label, hint]) => (
+                  <button key={v} type="button" role="radio" aria-checked={kind === v} onClick={() => setKind(v)}
+                    className={cn('rounded-lg border p-3 text-left transition', kind === v ? 'border-primary bg-primary/5 ring-2 ring-primary/30' : 'hover:bg-muted')}>
+                    <span className="block text-sm font-medium">{label}</span>
+                    <span className="block text-xs text-muted-foreground">{hint}</span>
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field label={tx('Received on')}><Input type="date" value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} /></Field>
+            <Field label={tx('Notes')}><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          </section>
+          <section className="space-y-4 md:border-l md:pl-6">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{tx('Payment')}</h3>
+            <Field label={tx('Method')}>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tx('Method')}>
+                {METHODS.map(([v, l]) => (
+                  <button key={v} type="button" role="radio" aria-checked={method === v} onClick={() => { setMethod(v); setAccountId(''); }}
+                    className={cn('rounded-full border px-3 py-1.5 text-sm transition', method === v ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted')}>{tx(l)}</button>
+                ))}
+              </div>
+            </Field>
+            <DepositCurrencyFields value={fx} onChange={setFx} />
+            <Field label={tx('Reference')}><Input value={reference} maxLength={120} placeholder={tx('Receipt no., MoMo ID or bank slip')} onChange={(e) => setReference(e.target.value)} /></Field>
+            <DepositReceiptFields method={method} foreign={foreign} accountId={accountId} onAccount={setAccountId} files={files} onFiles={setFiles} />
+          </section>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button>
-          <Button disabled={!partnerId || !(Number(amount) > 0) || depositCurrencyIncomplete(fx, base) || m.isPending} onClick={() => m.mutate({ url: '/customer-deposits', body: {
-            partnerId, amount: Number(amount), kind, paymentMethod: method, receivedDate, reference: reference || undefined, notes: notes || undefined,
-            accountId: !foreign && accountId ? accountId : undefined, ...depositCurrencyBody(fx, base) } })}>{tx('Confirm')}</Button>
+        <DialogFooter className="sticky bottom-0 flex-row items-center gap-2 border-t bg-muted/40 px-6 py-4 sm:justify-between">
+          <span className="hidden text-sm text-muted-foreground sm:block">
+            {Number(amount) > 0 ? <>{tx('Recording')} <strong className="text-foreground">{money(Number(amount), shownCurrency)}</strong>{partnerName ? <> {tx('from')} <strong className="text-foreground">{partnerName}</strong></> : null}</> : tx('Enter the amount received')}
+          </span>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button>
+            <Button size="lg" disabled={!canSave} onClick={() => m.mutate({ url: '/customer-deposits', body: {
+              partnerId, amount: Number(amount), kind, paymentMethod: method, receivedDate, reference: reference || undefined, notes: notes || undefined,
+              accountId: !foreign && accountId ? accountId : undefined, ...depositCurrencyBody(fx, base) } })}>{m.isPending ? tx('Saving…') : tx('Record advance')}</Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
