@@ -111,6 +111,15 @@ class DirectSaleIT extends SaleTestBase {
         assertThat(sale.get("status").asString()).isEqualTo("done");
         assertThat(sale.get("deliveryStatus").asString()).isEqualTo("full");
         assertThat(onHand(goods)).isEqualByComparingTo(before.subtract(new BigDecimal("2")));
+        // the report center and the reporting views call it a direct sale (not "Direct invoice")
+        String day = "from=" + LocalDate.now().minusDays(1) + "&to=" + LocalDate.now().plusDays(1);
+        JsonNode reg = ok(200, "GET", "/sales/report-center/run/invoice-register?" + day + "&partnerId=" + c, null).get("rows");
+        assertThat(reg.size()).isEqualTo(1);
+        assertThat(reg.get(0).get("channel").asString()).isEqualTo("direct_sale");
+        List<String> viewChannels = new java.util.ArrayList<>();
+        inTenant(() -> viewChannels.addAll(jdbc.sql("SELECT DISTINCT channel FROM reporting.sales_register WHERE \"partnerId\" = ?")
+                .param(c).query(String.class).list()));
+        assertThat(viewChannels).containsExactly("direct_sale");
         // the books: nothing owed, the receivable sub-ledger ties to the control account
         assertThat(ledger.balance("accounts_receivable", c)).isEqualByComparingTo("0");
         ledger.receivableTiesOut(c);

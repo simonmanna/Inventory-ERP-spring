@@ -59,9 +59,9 @@ After an approval (commercial or credit) the sale confirms as usual; a **credit*
 `directSaleApproval` (`wait` | `refuse` | `skip`), `directSaleCreditLimit` (`wait` | `refuse` | `allow`),
 `directSaleDefaultMode` (`cash` | `credit`), `directSaleDeliverLater` (offer the tick; default on).
 
-## Reports
+## Reports (V853 for the views)
 
-The report channel `direct_sale` ("Direct sale") separates direct-sale invoices from sales-order invoices in every
+The report channel `direct_sale` ("Direct sale"; also in `reporting.sales_register` and `bi.sales_lines`, V853) separates direct-sale invoices from sales-order invoices in every
 report with a channel filter or column (Cash Sales, Credit Sales, invoice register, revenue by channel …).
 
 ## Deviations (owner sign-off)

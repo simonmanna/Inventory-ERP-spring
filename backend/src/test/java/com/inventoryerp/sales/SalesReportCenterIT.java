@@ -202,7 +202,7 @@ class SalesReportCenterIT extends ApiTestSupport {
         assertThat(ok(200, "GET", "/sales/report-center/dashboard?" + period(), null).get("kpis").size())
                 .isEqualTo(10);
         // ADR-S095: no cash channel
-        assertThat(ok(200, "GET", "/sales/report-center/lookups", null).get("channels").size()).isEqualTo(11);
+        assertThat(ok(200, "GET", "/sales/report-center/lookups", null).get("channels").size()).isEqualTo(12); // V852: + direct_sale
 
         HttpResponse<byte[]> x = download("/sales/report-center/export/customer-summary?" + period());
         assertThat(x.statusCode()).isEqualTo(200);
