@@ -154,7 +154,7 @@ export function SalesReportsHubPage() {
                 <Link to={`/sales/reports/${p.slug}`} data-tour={`sales.reports.page.${p.slug}`} className="group flex items-start gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Icon className="h-5 w-5" /></span>
                   <span className="min-w-0">
-                    <span className="flex items-center gap-1 font-semibold group-hover:text-primary">{tx(p.title)}<span className="text-xs font-normal text-muted-foreground">· {reports.length}</span></span>
+                    <span className="flex items-center gap-1 font-semibold group-hover:text-primary">{p.title}<span className="text-xs font-normal text-muted-foreground">· {reports.length}</span></span>
                     <span className="block text-xs text-muted-foreground">{tx(p.description)}</span>
                   </span>
                 </Link>

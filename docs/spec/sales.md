@@ -1398,7 +1398,7 @@ the same rule as `ProductVariantService.resolve`.
   cash order; a credit walk-in order is refused on create, edit (also when the customer changes to the walk-in) and
   confirm with 400 "The walk-in customer cannot buy on credit; set the payment mode to Cash or select a named
   customer". The screen switches Payment to Cash and disables "On credit" while the walk-in is selected.
-- **Label.** The order screen says "Sales" (breadcrumb "Sales / New", heading "New · Sales" / "SO-… · Sales"),
-  matching the sidebar; documents, PDFs and routes keep "Sales order".
+- **Label.** The sidebar, list title and breadcrumb say "Sales Orders", and one order is a "Sales Order" (owner
+  2026-12-14; the 2026-12-08 label "Sales" is gone). Direct sales are "Direct Sales" (`sales-direct.md`).
 
 **Tests:** `SalesWalkInCustomerIT`.

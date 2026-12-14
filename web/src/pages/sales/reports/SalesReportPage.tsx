@@ -51,7 +51,7 @@ export function SalesReportPage() {
       <div className="flex items-center gap-2 text-sm text-muted-foreground print:hidden">
         <Link to="/sales/reports" className="inline-flex items-center gap-1 hover:text-foreground"><ChevronLeft className="h-4 w-4" />{tx('Sales reports')}</Link>
       </div>
-      <ListPageHeader icon={page.icon} title={tx(page.title)} description={tx(page.description)} />
+      <ListPageHeader icon={page.icon} title={page.title} description={tx(page.description)} />
 
       {isLoading && <div className="h-40 animate-pulse rounded-xl border bg-muted/30" />}
       {isError && <p className="text-sm text-rose-600">{tx('Could not load the report list. Try again in a moment.')}</p>}

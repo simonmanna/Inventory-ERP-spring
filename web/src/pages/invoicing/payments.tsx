@@ -51,7 +51,7 @@ export function PaymentsPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">{tx('Receipts')}</h1>
+        <h1 className="text-2xl font-semibold">{tx('Customer Receipts')}</h1>
         <p className="text-sm text-muted-foreground">
           {tx('Customer payments. Record a new one from an invoice\'s "Register payment".')}
         </p>

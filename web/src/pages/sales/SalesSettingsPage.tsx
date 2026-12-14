@@ -90,7 +90,7 @@ const GROUPS: Array<[string, Array<[string, string, Kind]>]> = [
     ['cashPaidBeforeDelivery', 'Cash orders must be paid before dispatch', 'bool'],
     ['commissionDefaultBasis', 'New commission rules pay on', ['paid', 'invoiced']],
   ]],
-  // V852 (docs/spec/sales-direct.md): Sales → Sales, a sale registered in one step
+  // V852 (docs/spec/sales-direct.md): Sales → Direct Sales, a sale registered in one step
   ['Direct sales', [
     ['directSaleApproval', 'A direct sale that needs approval (discount, amount, margin)', ['wait', 'refuse', 'skip']],
     ['directSaleCreditLimit', 'A credit direct sale over the credit limit', ['wait', 'refuse', 'allow']],

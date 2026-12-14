@@ -24,7 +24,7 @@ const TABS: Array<{ key: string; label: string; extra?: Record<string, string> }
 ];
 
 /**
- * The sales registers (ADR-S011): Sales Orders (`saleType=order`), and with `direct` the direct sales (Sales → Sales,
+ * The sales registers (ADR-S011): Sales Orders (`saleType=order`), and with `direct` the direct sales (Sales → Direct Sales,
  * V852), registered in one step. Both are sales orders underneath.
  */
 export function SalesOrdersPage({ direct = false }: { direct?: boolean }) {
@@ -48,7 +48,7 @@ export function SalesOrdersPage({ direct = false }: { direct?: boolean }) {
   return (
     <div className="space-y-4">
       <ListPageHeader icon={ShoppingCart}
-        title={direct ? tx('Sales') : tx('Sales Orders')}
+        title={direct ? tx('Direct Sales') : tx('Sales Orders')}
         description={direct ? tx('Sales registered in one step: cash or credit, invoiced, paid and handed over at once.') : tx('Confirmed customer commitments: delivery, invoicing and changes are tracked per order.')}
         actions={canWrite && (!direct || canRegister) ? <Button onClick={() => navigate(`${base}/new`)}><Plus className="mr-1 h-4 w-4" />{direct ? tx('New sale') : tx('New order')}</Button> : undefined} />
       <div className="flex flex-wrap items-center gap-2">
