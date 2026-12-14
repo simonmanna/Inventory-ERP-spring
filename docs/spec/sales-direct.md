@@ -68,7 +68,8 @@ report with a channel filter or column (Cash Sales, Credit Sales, invoice regist
 
 1. The counter hand-over of a direct sale is not subject to `deliveryPostingApproval` (the sale itself carries the
    approval); a "deliver later" delivery follows the setting as usual.
-2. Sidebar: "Sales Order" → `/sales/orders`, "Sales" → direct sales (replaces the 2026-12-08 "Sales" label of orders).
+2. Sidebar: "Sales Orders" → `/sales/orders`, "Direct Sales" → `/sales/direct` (owner 2026-12-14; replaces "Sales Order"
+   and "Sales" of 2026-12-13). List titles and breadcrumbs match; one document is still a "Sales Order" or a "Sale".
 
 ## Tests
 

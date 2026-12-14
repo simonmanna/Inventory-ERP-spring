@@ -117,7 +117,7 @@ export function SalesOrderPage() {
   const isNew = !id || id === 'new';
   const navigate = useNavigate();
   const { data: o, isLoading } = useSalesOrder(isNew ? undefined : id);
-  // V852: a direct sale (Sales → Sales) is a sales order registered in one step: confirmed, invoiced, paid, delivered
+  // V852: a direct sale (Sales → Direct Sales) is a sales order registered in one step: confirmed, invoiced, paid, delivered
   const { pathname } = useLocation();
   const direct = o ? o.saleType === 'direct' : pathname.startsWith('/sales/direct');
   const base = direct ? '/sales/direct' : '/sales/orders';
@@ -713,7 +713,7 @@ export function SalesOrderPage() {
       {askDialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm">
-          <Link to={base} className="font-medium text-primary hover:underline">{direct ? tx('Sales') : tx('Sales Orders')}</Link>
+          <Link to={base} className="font-medium text-primary hover:underline">{direct ? tx('Direct Sales') : tx('Sales Orders')}</Link>
           <span className="mx-1.5 text-muted-foreground">/</span>
           <span className="font-semibold">{o ? o.number : tx('New')}</span>
           {o && o.revision > 0 && <span className="ml-1 text-xs text-muted-foreground">r{o.revision}</span>}

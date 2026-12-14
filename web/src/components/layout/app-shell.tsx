@@ -137,7 +137,7 @@ import {
   PackagePlus,
   Siren,
   UsersRound,
-  Telescope, DoorOpen, FileUp
+  DoorOpen, FileUp
 } from 'lucide-react';
 import { PERMISSIONS, REPORT_CATALOG } from '@erp/shared';
 import { useCanViewReport } from '@/features/reports/access-api';
@@ -319,6 +319,15 @@ const POS_REPORT_TAB_IDS = REPORT_CATALOG.filter((r) => r.route === '/pos/report
 const flagEnabled = (flag?: string): boolean =>
   !flag || (import.meta.env as Record<string, string | undefined>)[flag] === 'true';
 
+/** Sub-headings of the Sales section; `tx` literals so the phrase scanner collects them. */
+const SALES_GROUPS = {
+  selling: tx('Selling'),
+  delivery: tx('Delivery & Returns'),
+  billing: tx('Billing & Receipts'),
+  reporting: tx('Reporting'),
+  configuration: tx('Configuration'),
+};
+
 const NAV_SECTIONS: NavSection[] = [
   {
     zone: 'Home',
@@ -357,45 +366,38 @@ const NAV_SECTIONS: NavSection[] = [
     icon: ShoppingCart,
     items: [
       { to: '/sales', label: tx('Sales Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.sales.reportRead },
-      { to: '/sales/quotations', label: tx('Quotations'), icon: FileText, permission: PERMISSIONS.sales.quotationRead },
-      { to: '/sales/proformas', label: tx('Proforma Invoices'), icon: Receipt, permission: PERMISSIONS.sales.orderRead },
-      { to: '/sales/orders', label: tx('Sales Order'), icon: ShoppingCart, permission: PERMISSIONS.sales.orderRead },
-      // V852: direct sales, registered in one step (owner 2026-12-13: sidebar "Sales Order", "Sales")
-      { to: '/sales/direct', label: tx('Sales'), icon: Banknote, permission: PERMISSIONS.sales.orderRead },
-      { to: '/sales/field', label: tx('Field sales'), icon: Smartphone, permission: PERMISSIONS.sales.orderWrite },
-      { to: '/sales/offline-review', label: tx('Offline sales review'), icon: ShieldAlert, permission: PERMISSIONS.sales.orderRead },
-      { to: '/fleet/delivery-orders', label: tx('Deliveries'), icon: Truck, permission: PERMISSIONS.fleetDispatch.read, feature: 'fleet' },
-      { to: '/invoices', label: tx('Invoices'), icon: Receipt, permission: PERMISSIONS.invoice.read },
-      { to: '/sales/deliveries', label: tx('Deliveries'), icon: Truck, permission: PERMISSIONS.sales.deliveryRead },
-      { to: '/sales/statements', label: tx('Customer Statements'), icon: FileText, permission: PERMISSIONS.sales.collectionsRead },
-      { to: '/sales/collections', label: tx('Collections'), icon: HandCoins, permission: PERMISSIONS.sales.collectionsRead },
-      { to: '/sales/deposits', label: tx('Customer Deposits'), icon: Wallet, permission: PERMISSIONS.payment.read },
-      { to: '/sales/credit-notes', label: tx('Credit Notes'), icon: Receipt, permission: PERMISSIONS.sales.returnRead },
-      { to: '/sales/returns', label: tx('Returns'), icon: Undo2, permission: PERMISSIONS.sales.returnRead },
-      { to: '/sales/quarantine', label: tx('Rejected goods'), icon: ShieldAlert, permission: PERMISSIONS.sales.returnRead },
-      { to: '/sales/complaints', label: tx('Complaints'), icon: MessageSquareWarning, permission: PERMISSIONS.sales.complaintRead },
-      { to: '/sales/backorders', label: tx('Backorders'), icon: PackageX, permission: PERMISSIONS.sales.reportRead },
-      { to: '/sales/reports', label: tx('Sales Reports'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/offline-payments', label: tx('Offline payments'), icon: HandCoins, permission: PERMISSIONS.payment.read, group: 'Reporting' },
-      { to: '/sales/reports/performance', label: tx('Performance'), icon: TrendingUp, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/products', label: tx('Product Reports'), icon: Package, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/orders', label: tx('Orders & Fulfilment'), icon: ClipboardList, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/quotations', label: tx('Quotations & Pipeline'), icon: FileText, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/billing', label: tx('Billing & Collections'), icon: Receipt, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/discounts', label: tx('Discounts & Returns'), icon: Percent, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/team', label: tx('Team Performance'), icon: UsersRound, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/profitability', label: tx('Profitability'), icon: BarChart3, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/forecasting', label: tx('Forecasting & Planning'), icon: Telescope, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/reports/reconciliation', label: tx('Ledger Reconciliation'), icon: Scale, permission: PERMISSIONS.report.accounting, group: 'Reporting' },
-      { to: '/sales/unbilled-accruals', label: tx('Unbilled Revenue Accruals'), icon: CalendarClock, permission: PERMISSIONS.report.accounting, group: 'Reporting' },
-      { to: '/sales/analytics', label: tx('Sales Analytics'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/commissions', label: tx('Commissions & Targets'), icon: BadgePercent, permission: PERMISSIONS.sales.commissionRead, group: 'Reporting' },
-      { to: '/sales/presentation', label: tx('Generate Presentation'), icon: Presentation, permission: PERMISSIONS.sales.reportRead, group: 'Reporting' },
-      { to: '/sales/pricelists', label: tx('Pricelists'), icon: Tags, permission: PERMISSIONS.sales.pricingRead, group: 'Configuration' },
-      { to: '/sales/pricing-tools', label: tx('Pricing Tools'), icon: BadgePercent, permission: PERMISSIONS.sales.pricingRead, group: 'Configuration' },
-      { to: '/sales/margin-floors', label: tx('Margin Floors'), icon: Percent, permission: PERMISSIONS.sales.pricingRead, group: 'Configuration' },
-      { to: '/sales/agreements', label: tx('Agreements & Rebates'), icon: FileSignature, permission: PERMISSIONS.sales.agreementRead, group: 'Configuration' },
-      { to: '/sales/settings', label: tx('Sales Settings'), icon: Settings2, permission: PERMISSIONS.sales.configure, group: 'Configuration' },
+      { to: '/sales/quotations', label: tx('Quotations'), icon: FileText, permission: PERMISSIONS.sales.quotationRead, group: SALES_GROUPS.selling },
+      { to: '/sales/proformas', label: tx('Proforma Invoices'), icon: Receipt, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
+      { to: '/sales/orders', label: tx('Sales Orders'), icon: ShoppingCart, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
+      // V852: direct sales, registered in one step (owner 2026-12-14: sidebar "Sales Orders", "Direct Sales")
+      { to: '/sales/direct', label: tx('Direct Sales'), icon: Banknote, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
+      { to: '/sales/field', label: tx('Field sales'), icon: Smartphone, permission: PERMISSIONS.sales.orderWrite, group: SALES_GROUPS.selling },
+      { to: '/sales/offline-review', label: tx('Offline sales review'), icon: ShieldAlert, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
+      { to: '/fleet/delivery-orders', label: tx('Delivery Orders'), icon: ClipboardList, permission: PERMISSIONS.fleetDispatch.read, feature: 'fleet', group: SALES_GROUPS.delivery },
+      { to: '/sales/deliveries', label: tx('Deliveries'), icon: Truck, permission: PERMISSIONS.sales.deliveryRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/backorders', label: tx('Backorders'), icon: PackageX, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/returns', label: tx('Returns'), icon: Undo2, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/quarantine', label: tx('Rejected goods'), icon: ShieldAlert, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/complaints', label: tx('Complaints'), icon: MessageSquareWarning, permission: PERMISSIONS.sales.complaintRead, group: SALES_GROUPS.delivery },
+      { to: '/invoices', label: tx('Invoices'), icon: Receipt, permission: PERMISSIONS.invoice.read, group: SALES_GROUPS.billing },
+      // Also under Cash & Bank: the same page, where salespeople and AR staff look for it.
+      { to: '/payments', label: tx('Customer Receipts'), icon: HandCoins, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.billing },
+      { to: '/sales/deposits', label: tx('Customer Deposits'), icon: Wallet, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.billing },
+      { to: '/sales/credit-notes', label: tx('Credit Notes'), icon: Receipt, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.billing },
+      { to: '/sales/collections', label: tx('Collections'), icon: HandCoins, permission: PERMISSIONS.sales.collectionsRead, group: SALES_GROUPS.billing },
+      { to: '/sales/statements', label: tx('Customer Statements'), icon: FileText, permission: PERMISSIONS.sales.collectionsRead, group: SALES_GROUPS.billing },
+      // The report pages (/sales/reports/:page) open from the cards of Sales Reports, not from the sidebar.
+      { to: '/sales/reports', label: tx('Sales Reports'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.reporting },
+      { to: '/sales/analytics', label: tx('Sales Analytics'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.reporting },
+      { to: '/sales/commissions', label: tx('Commissions & Targets'), icon: BadgePercent, permission: PERMISSIONS.sales.commissionRead, group: SALES_GROUPS.reporting },
+      { to: '/sales/offline-payments', label: tx('Offline payments'), icon: HandCoins, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.reporting },
+      { to: '/sales/unbilled-accruals', label: tx('Unbilled Revenue Accruals'), icon: CalendarClock, permission: PERMISSIONS.report.accounting, group: SALES_GROUPS.reporting },
+      { to: '/sales/presentation', label: tx('Generate Presentation'), icon: Presentation, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.reporting },
+      { to: '/sales/pricelists', label: tx('Pricelists'), icon: Tags, permission: PERMISSIONS.sales.pricingRead, group: SALES_GROUPS.configuration },
+      { to: '/sales/pricing-tools', label: tx('Pricing Tools'), icon: BadgePercent, permission: PERMISSIONS.sales.pricingRead, group: SALES_GROUPS.configuration },
+      { to: '/sales/margin-floors', label: tx('Margin Floors'), icon: Percent, permission: PERMISSIONS.sales.pricingRead, group: SALES_GROUPS.configuration },
+      { to: '/sales/agreements', label: tx('Agreements & Rebates'), icon: FileSignature, permission: PERMISSIONS.sales.agreementRead, group: SALES_GROUPS.configuration },
+      { to: '/sales/settings', label: tx('Sales Settings'), icon: Settings2, permission: PERMISSIONS.sales.configure, group: SALES_GROUPS.configuration },
     ],
   },
   {
@@ -1128,10 +1130,13 @@ export function AppShell() {
           .filter((n) => n.to !== '/' && (location.pathname === n.to || location.pathname.startsWith(`${n.to}/`)))
           .map((n) => n.to.length),
       );
-    const activeSection = VISIBLE_SECTIONS.filter((s) => s.title && matchLength(s) >= 0).sort(
+    const matched = VISIBLE_SECTIONS.filter((s) => s.title && matchLength(s) >= 0).sort(
       (a, b) => matchLength(b) - matchLength(a),
-    )[0];
-    if (activeSection?.title && !expanded[activeSection.title]) {
+    );
+    // A page listed in two sections (Customer Receipts: Sales and Cash & Bank) opens the first, unless one is open.
+    const tied = matched.filter((s) => matchLength(s) === matchLength(matched[0]));
+    const activeSection = matched[0];
+    if (activeSection?.title && !tied.some((s) => s.title && expanded[s.title])) {
       persistExpanded({ ...expanded, [activeSection.title]: true });
     }
     setAutoExpanded(true);
@@ -1183,14 +1188,19 @@ export function AppShell() {
   // Pages with no menu entry of their own, titled by the menu item they belong to.
   const titlePath = location.pathname.replace(/^\/crm\/opportunities(?=\/|$)/, '/crm/pipeline');
   // Longest matching link wins, so a nested item (a report category) titles the page over its parent.
-  const current =
+  const currentItem =
     allItems
       .filter(
         (n) =>
           n.to !== '/' &&
           (titlePath === n.to || titlePath.startsWith(`${n.to}/`)),
       )
-      .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? (location.pathname === '/' ? tx('Dashboard') : '');
+      .sort((a, b) => b.to.length - a.to.length)[0];
+  const current = currentItem?.label ?? (location.pathname === '/' ? tx('Dashboard') : '');
+  // Sales Reports has a nav item below it (Customer Reports), so it matches exactly; it still stands for the report
+  // pages that have no item of their own.
+  const matchExact = (to: string) =>
+    EXACT_MATCH_ROUTES.has(to) && !(to === '/sales/reports' && currentItem?.to === to);
 
   const logout = () => {
     clear();
@@ -1325,7 +1335,7 @@ export function AppShell() {
                   <NavLink
                     to={item.to}
                     data-tour={`nav:${item.to}`}
-                    end={EXACT_MATCH_ROUTES.has(item.to)}
+                    end={matchExact(item.to)}
                     onClick={onItemClick}
                     className={({ isActive }) =>
                       cn(
