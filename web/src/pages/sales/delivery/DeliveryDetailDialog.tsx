@@ -48,6 +48,8 @@ const LINE_COLS: ColumnDef<LineCol>[] = [
 export type DeliveryActionKey =
   | 'view' | 'edit' | 'approve' | 'dispatch' | 'depart' | 'confirm' | 'fail' | 'return' | 'cancel' | 'reschedule' | 'note' | 'print';
 
+export type DeliveryDetailTab = 'details' | 'weighbridge' | 'note' | 'returns' | 'pod' | 'documents' | 'history';
+
 export interface DeliveryActionDef { key: DeliveryActionKey; label: string; icon: LucideIcon; danger?: boolean; primary?: boolean }
 
 /** Which actions one delivery offers to the current user, in display order. */
@@ -87,14 +89,14 @@ export function useDeliveryActionDefs() {
 }
 
 /** One delivery in full: logistics, quantities per product, proof of delivery, documents and history. */
-export function DeliveryDetailDialog({ id, orderOpen, currency, onAction, onClose }: {
-  id: string; orderOpen: boolean; currency?: string; onAction: (key: DeliveryActionKey, d: SalesDelivery) => void; onClose: () => void;
+export function DeliveryDetailDialog({ id, orderOpen, currency, initialTab = 'details', onAction, onClose }: {
+  id: string; orderOpen: boolean; currency?: string; initialTab?: DeliveryDetailTab; onAction: (key: DeliveryActionKey, d: SalesDelivery) => void; onClose: () => void;
 }) {
   const { data: d, isLoading } = useDelivery(id);
   const summary = useDeliverySummary(d?.orderId ?? '');
   const cols = useColumns<LineCol>('delivery-lines', LINE_COLS);
   const on = cols.shown;
-  const [tab, setTab] = useState('details');
+  const [tab, setTab] = useState<string>(initialTab);
   const history = useDeliveryHistory(id, tab === 'history');
   const defs = useDeliveryActionDefs();
   const canWrite = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.deliveryWrite));
@@ -148,21 +150,21 @@ export function DeliveryDetailDialog({ id, orderOpen, currency, onAction, onClos
                   <Detail label={d.deliveryMethod === 'customer_collect' ? tx('Collect from') : tx('Dispatch warehouse')}>{d.locationName}</Detail>
                   <Detail label={d.deliveryMethod === 'warehouse_transfer' ? tx('Destination warehouse') : tx('Delivery address')}>
                     {d.deliveryMethod === 'warehouse_transfer' ? d.destinationLocationName : d.deliveryAddress}</Detail>
-                  <Detail label={tx('Driver')}>{[d.driverName, d.driverPhone].filter(Boolean).join(' · ') || null}</Detail>
-                  <Detail label={tx('Vehicle')}>{[d.vehiclePlate, d.vehicleType].filter(Boolean).join(' · ') || null}</Detail>
-                  <Detail label={tx('Transport company')}>{d.transportCompany}</Detail>
-                  <Detail label={tx('Tracking no.')}>{d.trackingNumber}</Detail>
-                  <Detail label={tx('Site contact')}>{[d.siteContactName, d.siteContactPhone].filter(Boolean).join(' · ') || null}</Detail>
-                  <Detail label={tx('Route')}>{d.route}</Detail>
-                  <Detail label={tx('Offloading equipment')}>{d.offloadingEquipment}</Detail>
-                  <Detail label={tx('Expected arrival')}>{d.expectedArrivalAt ? dateTime(d.expectedArrivalAt) : null}</Detail>
-                  <Detail label={tx('Dispatched')}>{d.dispatchedAt ? dateTime(d.dispatchedAt) : null}</Detail>
-                  <Detail label={tx('Departed')}>{d.departedAt ? dateTime(d.departedAt) : null}</Detail>
-                  <Detail label={tx('Actual arrival')}>{d.arrivedAt ? dateTime(d.arrivedAt) : null}</Detail>
-                  <Detail label={tx('Delivered')}>{d.deliveredAt ? dateTime(d.deliveredAt) : null}</Detail>
-                  <Detail label={tx('Transport cost')}>{d.transportCost != null ? money(d.transportCost, currency) : null}</Detail>
-                  <Detail label={tx('Fuel / trip expenses')}>{d.tripExpenses != null ? money(d.tripExpenses, currency) : null}</Detail>
-                  <Detail label={tx('Instructions')} className="sm:col-span-2">{d.notes}</Detail>
+                  <Detail hideEmpty label={tx('Driver')}>{[d.driverName, d.driverPhone].filter(Boolean).join(' · ') || null}</Detail>
+                  <Detail hideEmpty label={tx('Vehicle')}>{[d.vehiclePlate, d.vehicleType].filter(Boolean).join(' · ') || null}</Detail>
+                  <Detail hideEmpty label={tx('Transport company')}>{d.transportCompany}</Detail>
+                  <Detail hideEmpty label={tx('Tracking no.')}>{d.trackingNumber}</Detail>
+                  <Detail hideEmpty label={tx('Site contact')}>{[d.siteContactName, d.siteContactPhone].filter(Boolean).join(' · ') || null}</Detail>
+                  <Detail hideEmpty label={tx('Route')}>{d.route}</Detail>
+                  <Detail hideEmpty label={tx('Offloading equipment')}>{d.offloadingEquipment}</Detail>
+                  <Detail hideEmpty label={tx('Expected arrival')}>{d.expectedArrivalAt ? dateTime(d.expectedArrivalAt) : null}</Detail>
+                  <Detail hideEmpty label={tx('Dispatched')}>{d.dispatchedAt ? dateTime(d.dispatchedAt) : null}</Detail>
+                  <Detail hideEmpty label={tx('Departed')}>{d.departedAt ? dateTime(d.departedAt) : null}</Detail>
+                  <Detail hideEmpty label={tx('Actual arrival')}>{d.arrivedAt ? dateTime(d.arrivedAt) : null}</Detail>
+                  <Detail hideEmpty label={tx('Delivered')}>{d.deliveredAt ? dateTime(d.deliveredAt) : null}</Detail>
+                  <Detail hideEmpty label={tx('Transport cost')}>{d.transportCost != null ? money(d.transportCost, currency) : null}</Detail>
+                  <Detail hideEmpty label={tx('Fuel / trip expenses')}>{d.tripExpenses != null ? money(d.tripExpenses, currency) : null}</Detail>
+                  <Detail hideEmpty label={tx('Instructions')} className="sm:col-span-2">{d.notes}</Detail>
                 </dl>
                 <WeighSummary d={d} />
                 <div className="overflow-x-auto rounded-xl border">

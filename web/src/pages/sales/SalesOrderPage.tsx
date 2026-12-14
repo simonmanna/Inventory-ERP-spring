@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { OrderTimeline, SendAgainPanel } from './OrderRecoveryPanels';
+import { OrderTimeline } from './OrderRecoveryPanels';
 import { RecordChatter } from '@/features/communication/record-chatter';
 import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -44,7 +44,6 @@ import { useUnsavedGuard } from './use-unsaved-guard';
 import { AvailabilityCell } from './line-availability';
 import { useOrderPreview } from './use-order-preview';
 import { useLinesAvailability } from './use-lines-availability';
-import { AvailabilityPanel } from './AvailabilityPanel';
 import { FleetDeliveryButton, FulfilmentPanel } from './FulfilmentPanel';
 import { useFeatureAvailable } from '@/lib/use-feature-available';
 import { emptyHandover, handoverDraftBody, handoverFromSaved, saveHandoverDraft, type HandoverForm } from './handover-draft';
@@ -57,7 +56,6 @@ import { MilestonesPanel } from './DeliveriesPages';
 import { openWhatsapp, whatsappNumber } from '@/lib/whatsapp';
 import { OrderDeliveryTab } from './delivery/OrderDeliveryTab';
 import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
-import { OrderStageStepper } from './delivery/delivery-ui';
 import { blankHeader, OrderHeaderFields, useHeaderOptions, type OrderHeader } from './OrderHeaderFields';
 import { FiscalPanel } from './SaleFiscalPanel';
 import { useSalePaymentModes } from '@/features/sales/sale-fiscal-api';
@@ -939,28 +937,16 @@ export function SalesOrderPage() {
           </div>
           </TabsContent>
 
-          <TabsContent value="delivery" className="mt-0 space-y-4 p-5">
+          <TabsContent value="delivery" className="mt-0 p-5">
             {isNew || !o ? (
-              <div className="space-y-5">
-                <div className="flex flex-wrap items-center gap-4">
-                  <OrderStageStepper stage="pending" />
-                </div>
+              <div className="space-y-3">
                 <p className="text-xs text-muted-foreground">{tx('Plan how the goods reach the customer. Saved with the order; deliveries are scheduled once it is confirmed.')}</p>
-                <div className="rounded-xl border bg-card p-4 shadow-sm">
-                  <DeliveryPlanPanel value={handover} locked={!editable} onChange={(v) => { setHandover(v); setDirty(true); }} />
-                </div>
+                <DeliveryPlanPanel value={handover} locked={!editable} trackedPerDelivery onChange={(v) => { setHandover(v); setDirty(true); }} />
                 <Field label={tx('Delivery notes / instructions')}>
-                  <Textarea rows={3} maxLength={500} disabled={!editable} value={handover.notes} onChange={(e) => { setHandover({ ...handover, notes: e.target.value }); setDirty(true); }} />
+                  <Textarea rows={2} maxLength={500} disabled={!editable} value={handover.notes} onChange={(e) => { setHandover({ ...handover, notes: e.target.value }); setDirty(true); }} />
                 </Field>
               </div>
-            ) : (
-              <>
-                {showFleetButton && <div className="flex justify-end"><FleetDeliveryButton order={o} /></div>}
-                <OrderDeliveryTab order={o}
-                  footer={<AvailabilityPanel order={o} />} />
-                {o.status !== 'draft' && <SendAgainPanel orderId={o.id} canWrite={has(P.deliveryWrite)} />}
-              </>
-            )}
+            ) : <OrderDeliveryTab order={o} actions={showFleetButton && <FleetDeliveryButton order={o} />} />}
           </TabsContent>
 
           <TabsContent value="other" className="mt-0 p-5">

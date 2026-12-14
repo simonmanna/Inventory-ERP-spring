@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { CalendarClock, CheckCircle2, CircleDashed, Package, PackageCheck, Store, Truck, Warehouse, type LucideIcon } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { CalendarClock, CheckCircle2, ChevronRight, CircleDashed, Package, PackageCheck, Store, Truck, Warehouse, type LucideIcon } from 'lucide-react';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import type { DeliveryMethod, DeliveryStage, OrderDeliveryStage, PlanMethod } from '@/features/sales/delivery-api';
@@ -57,24 +57,27 @@ const ORDER_STEPS: Array<{ key: OrderDeliveryStage; label: string; icon: LucideI
   { key: 'delivered', label: tx('Delivered'), icon: CheckCircle2 },
 ];
 
-/** Order delivery lifecycle: Pending → Scheduled → Dispatched → Partially delivered → Delivered. */
-export function OrderStageStepper({ stage }: { stage: OrderDeliveryStage }) {
+/** Order delivery lifecycle in one line: Pending → … → Delivered. Phones and tablets show the current step only. */
+export function OrderStageStepper({ stage, className }: { stage: OrderDeliveryStage; className?: string }) {
   const at = ORDER_STEPS.findIndex((s) => s.key === stage);
+  const arrived = stage === 'delivered';
   return (
-    <ol className="flex flex-wrap items-center gap-2" aria-label={tx('Delivery status')}>
+    <ol className={cn('flex min-w-0 items-center gap-1.5 text-xs', className)} aria-label={tx('Delivery status')}>
       {ORDER_STEPS.map((s, i) => {
-        const Icon = s.icon;
-        const done = i < at || stage === 'delivered';
         const current = i === at;
+        const done = i < at || arrived;
+        const Icon = done ? CheckCircle2 : s.icon;
         return (
-          <li key={s.key} aria-current={current ? 'step' : undefined}
-            className={cn('flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm transition-colors',
-              current && stage !== 'delivered' && 'border-primary bg-primary text-primary-foreground shadow-sm',
-              current && stage === 'delivered' && 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
-              !current && done && 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300',
-              !current && !done && 'bg-card text-muted-foreground')}>
-            <Icon className="h-4 w-4" />
-            <span className="font-medium">{s.label}</span>
+          <li key={s.key} aria-current={current ? 'step' : undefined} className={cn('items-center gap-1.5', current ? 'flex' : 'hidden lg:flex')}>
+            {i > 0 && <span aria-hidden className={cn('hidden h-px w-3 lg:block xl:w-6', i <= at ? 'bg-emerald-400' : 'bg-border')} />}
+            <span className={cn('inline-flex items-center gap-1 whitespace-nowrap rounded-full font-medium',
+              current && 'border px-2 py-0.5',
+              current && !arrived && 'border-primary bg-primary text-primary-foreground',
+              current && arrived && 'border-emerald-600 bg-emerald-600 text-white',
+              !current && done && 'text-emerald-700 dark:text-emerald-400',
+              !current && !done && 'text-muted-foreground')}>
+              <Icon className="h-3.5 w-3.5" />{s.label}
+            </span>
           </li>
         );
       })}
@@ -82,13 +85,58 @@ export function OrderStageStepper({ stage }: { stage: OrderDeliveryStage }) {
   );
 }
 
+/** Delivery method as a segmented control (two by two on small screens). */
+export function MethodSelect({ value, onChange, methods, disabled }: {
+  value: DeliveryMethod; onChange: (m: DeliveryMethod) => void; methods: DeliveryMethod[]; disabled?: boolean;
+}) {
+  return (
+    <div role="radiogroup" aria-label={tx('Delivery method')} className="grid grid-cols-2 gap-1 rounded-lg border bg-muted/50 p-1 lg:inline-flex">
+      {methods.map((m) => {
+        const { icon: Icon, label, hint } = METHOD_META[m];
+        const on = m === value;
+        return (
+          <button key={m} type="button" role="radio" aria-checked={on} title={hint} disabled={disabled} onClick={() => onChange(m)}
+            className={cn('inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default',
+              on ? 'bg-background font-semibold text-primary shadow-sm ring-1 ring-primary/40' : 'text-muted-foreground enabled:hover:text-foreground', disabled && !on && 'opacity-50')}>
+            <Icon className="h-4 w-4 shrink-0" />{label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * One expandable row of a section list: title, a live summary, and the details on demand. The details stay mounted
+ * after the first opening, so half-typed input survives folding the row.
+ */
+export function DisclosureRow({ icon: Icon, title, summary, tone, children, ...rest }: {
+  icon: LucideIcon; title: string; summary?: ReactNode; tone?: 'amber'; children: ReactNode; 'data-tour'?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(false);
+  const id = useId();
+  return (
+    <div {...rest}>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => { setOpen(!open); setSeen(true); }}
+        className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="shrink-0 font-medium">{title}</span>
+        <span className={cn('ml-auto min-w-0 truncate pl-3 text-xs', tone === 'amber' ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}>{summary}</span>
+      </button>
+      <div id={id} hidden={!open} className="px-4 pb-4 pt-1">{seen && children}</div>
+    </div>
+  );
+}
+
 /** A titled card section. */
-export function Section({ icon: Icon, title, actions, children, className, bodyClassName }: {
-  icon?: LucideIcon; title: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string;
+export function Section({ icon: Icon, title, actions, children, className, headerClassName, bodyClassName }: {
+  icon?: LucideIcon; title: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; headerClassName?: string; bodyClassName?: string;
 }) {
   return (
     <section className={cn('rounded-xl border bg-card shadow-sm', className)}>
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+      <header className={cn('flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3', headerClassName)}>
         <h3 className="flex items-center gap-2 text-sm font-semibold">{Icon && <Icon className="h-4 w-4 text-primary" />}{title}</h3>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </header>
@@ -139,8 +187,9 @@ export function LineBar({ ordered, delivered, dispatched, scheduled }: { ordered
   );
 }
 
-/** Label / value pair of a details grid. */
-export function Detail({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+/** Label / value pair of a details grid. {@code hideEmpty} leaves out a field nobody filled in. */
+export function Detail({ label, children, className, hideEmpty }: { label: string; children: ReactNode; className?: string; hideEmpty?: boolean }) {
+  if (hideEmpty && (children == null || children === '')) return null;
   return (
     <div className={cn('min-w-0', className)}>
       <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>

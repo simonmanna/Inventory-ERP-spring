@@ -13,7 +13,7 @@ import type { LineAtp } from '@/features/sales/api';
 import {
   useDeliveryAction, useOrderDeliveries, type DeliveryMethod, type DeliveryPlan, type SalesDelivery, type SummaryLine,
 } from '@/features/sales/delivery-api';
-import { METHOD_META, PLAN_TO_METHOD, fromLocalInput, n, qty, toLocalInput } from './delivery-ui';
+import { METHOD_META, MethodSelect, PLAN_TO_METHOD, fromLocalInput, n, qty, toLocalInput } from './delivery-ui';
 import { SourceLocationPicker } from './SourceLocationPicker';
 import { coverage, rankSources, servable, stockAt, suggestSource } from './source-location';
 import { distinct, fillTransport, knownVehicles, lastTransport, plateKey, type TransportDetails } from './transport-memory';
@@ -278,20 +278,8 @@ export function DeliveryEditorDialog({ orderId, mode, lines, plan, fallbackLocat
 
         <div className="space-y-5">
           <Group icon={Truck} title={tx('Delivery method')}>
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-              {(Object.keys(METHOD_META) as DeliveryMethod[]).map((m) => {
-                const meta = METHOD_META[m];
-                const Icon = meta.icon;
-                const on = method === m;
-                return (
-                  <button key={m} type="button" disabled={!allowed('deliveryMethod')} onClick={() => set('deliveryMethod', m)} aria-pressed={on}
-                    className={cn('flex flex-col items-center gap-1 rounded-lg border px-2 py-2.5 text-center text-xs transition-colors disabled:cursor-not-allowed',
-                      on ? 'border-primary bg-primary/5 text-primary ring-1 ring-primary' : 'hover:bg-muted', !allowed('deliveryMethod') && !on && 'opacity-50')}>
-                    <Icon className="h-5 w-5" /><span className="font-medium">{meta.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <MethodSelect value={method} methods={Object.keys(METHOD_META) as DeliveryMethod[]} disabled={!allowed('deliveryMethod')}
+              onChange={(m) => set('deliveryMethod', m)} />
           </Group>
 
           <Group icon={Warehouse} title={sourceLabel}>

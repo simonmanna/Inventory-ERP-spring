@@ -8,10 +8,10 @@ import { tx } from '@/lib/i18n/tx';
 import type { SalesOrder } from '@/features/sales/api';
 import { useDelivery, useDeliveryAction, type DeliveryPlan, type SalesDelivery, type SummaryLine } from '@/features/sales/delivery-api';
 import { ConfirmDeliveryDialog, ReasonDialog } from './DeliveryActionDialogs';
-import { DeliveryDetailDialog, type DeliveryActionKey } from './DeliveryDetailDialog';
+import { DeliveryDetailDialog, type DeliveryActionKey, type DeliveryDetailTab } from './DeliveryDetailDialog';
 import { DeliveryEditorDialog } from './DeliveryEditorDialog';
 
-export type HostAction = { key: DeliveryActionKey | 'add' | 'view'; delivery?: SalesDelivery; initialQty?: Record<string, number> };
+export type HostAction = { key: DeliveryActionKey | 'add' | 'view'; delivery?: SalesDelivery; initialQty?: Record<string, number>; tab?: DeliveryDetailTab };
 
 /** Renders the dialog of the delivery action in progress (view, add, edit, reschedule, dispatch, confirm, …). */
 export function DeliveryActionDialogs({ order, lines, plan, action, onAction, onClose }: {
@@ -23,7 +23,7 @@ export function DeliveryActionDialogs({ order, lines, plan, action, onAction, on
   const orderOpen = order.status === 'confirmed' && !order.onHold;
   switch (action.key) {
     case 'view':
-      return <DeliveryDetailDialog id={d!.id} orderOpen={orderOpen} currency={order.currencyCode} onClose={onClose} onAction={(k, x) => onAction(k, x)} />;
+      return <DeliveryDetailDialog id={d!.id} orderOpen={orderOpen} currency={order.currencyCode} initialTab={action.tab} onClose={onClose} onAction={(k, x) => onAction(k, x)} />;
     case 'add':
       return <DeliveryEditorDialog orderId={order.id} mode={{ kind: 'create', initialQty: action.initialQty }} lines={lines} plan={plan}
         fallbackLocationId={order.locationId} onClose={onClose} />;
