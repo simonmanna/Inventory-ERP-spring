@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { Calculator, Plus, Tags } from 'lucide-react';
+import { Calculator, Tags } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,7 +36,7 @@ export function PricelistsPage() {
       <ListPageHeader icon={Tags} title={tx('Pricelists')} description={tx('Retail, wholesale, contractor and negotiated prices by customer, category, quantity, unit, site zone and branch.')}
         actions={<div className="flex gap-2">
           <Button variant="outline" onClick={() => setSim(true)}><Calculator className="mr-1 h-4 w-4" />{tx('Price simulator')}</Button>
-          {canManage && <Button onClick={() => setCreating(true)}><Plus className="mr-1 h-4 w-4" />{tx('New pricelist')}</Button>}
+          {canManage && <Button onClick={() => setCreating(true)}><AddIcon className="mr-1 h-4 w-4" />{tx('New pricelist')}</Button>}
         </div>} />
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[720px] text-sm">

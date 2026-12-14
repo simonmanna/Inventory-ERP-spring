@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { BadgePercent, FileSignature, Plus, Trash2 } from 'lucide-react';
+import { BadgePercent, FileSignature, Trash2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -84,7 +85,7 @@ function Agreements() {
         <select className={cn(sel, 'w-48')} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">{tx('All statuses')}</option>{['draft', 'active', 'expired', 'closed', 'cancelled'].map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
-        {canManage && <Button onClick={() => setForm({ partnerId: '', name: '', kind: 'blanket', startDate: today, endDate: today, allowOverRelease: false, notes: '', lines: [] })}><Plus className="mr-1 h-4 w-4" />{tx('New agreement')}</Button>}
+        {canManage && <Button onClick={() => setForm({ partnerId: '', name: '', kind: 'blanket', startDate: today, endDate: today, allowOverRelease: false, notes: '', lines: [] })}><AddIcon className="mr-1 h-4 w-4" />{tx('New agreement')}</Button>}
       </div>
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[760px] text-sm">
@@ -125,7 +126,7 @@ function Agreements() {
                   <Button variant="ghost" size="icon" onClick={() => setForm({ ...form, lines: form.lines.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button>
                 </div>
               ))}
-              <Button variant="outline" size="sm" onClick={() => setForm({ ...form, lines: [...form.lines, { productId: '', contractQty: 0, unitPrice: 0 }] })}><Plus className="mr-1 h-4 w-4" />{tx('Add line')}</Button>
+              <Button variant="outline" size="sm" onClick={() => setForm({ ...form, lines: [...form.lines, { productId: '', contractQty: 0, unitPrice: 0 }] })}><AddIcon className="mr-1 h-4 w-4" />{tx('Add line')}</Button>
             </div>
             <Field label={tx('Notes')}><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
             <DialogFooter><Button variant="outline" onClick={() => setForm(null)}>{tx('Cancel')}</Button><Button disabled={!form.partnerId || !form.name || create.isPending} onClick={() => create.mutate(undefined)}>{tx('Save draft')}</Button></DialogFooter>
@@ -183,7 +184,7 @@ function Rebates() {
     <div className="space-y-4">
       {canManage && (
         <div className="flex gap-2">
-          <Button onClick={() => setForm({ name: '', partnerId: '', productId: '', periodType: 'quarter', basis: 'quantity', startDate: new Date().toISOString().slice(0, 10), tiers: [{ from: 0, rate: 0, rateType: 'per_unit' }] })}><Plus className="mr-1 h-4 w-4" />{tx('New programme')}</Button>
+          <Button onClick={() => setForm({ name: '', partnerId: '', productId: '', periodType: 'quarter', basis: 'quantity', startDate: new Date().toISOString().slice(0, 10), tiers: [{ from: 0, rate: 0, rateType: 'per_unit' }] })}><AddIcon className="mr-1 h-4 w-4" />{tx('New programme')}</Button>
           <Button variant="outline" onClick={() => accrue.mutate(undefined)} disabled={accrue.isPending}><BadgePercent className="mr-1 h-4 w-4" />{tx('Accrue now')}</Button>
         </div>
       )}
@@ -234,7 +235,7 @@ function Rebates() {
                   <Button variant="ghost" size="icon" onClick={() => setForm({ ...form, tiers: form.tiers.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button>
                 </div>
               ))}
-              <Button variant="outline" size="sm" onClick={() => setForm({ ...form, tiers: [...form.tiers, { from: 0, rate: 0, rateType: 'per_unit' }] })}><Plus className="mr-1 h-4 w-4" />{tx('Add tier')}</Button>
+              <Button variant="outline" size="sm" onClick={() => setForm({ ...form, tiers: [...form.tiers, { from: 0, rate: 0, rateType: 'per_unit' }] })}><AddIcon className="mr-1 h-4 w-4" />{tx('Add tier')}</Button>
             </div>
             <DialogFooter><Button variant="outline" onClick={() => setForm(null)}>{tx('Cancel')}</Button><Button disabled={!form.name || save.isPending} onClick={() => save.mutate(undefined)}>{tx('Save')}</Button></DialogFooter>
           </DialogContent>
@@ -349,7 +350,7 @@ function Rules() {
   const METHOD: Record<string, string> = { percent_revenue: tx('% of revenue'), percent_margin: tx('% of margin'), per_unit: tx('per unit') };
   return (
     <div className="space-y-2">
-      <Button onClick={() => setEdit({ basis: 'invoiced', method: 'percent_revenue', rate: 0, priority: 0, isActive: true })}><Plus className="mr-1 h-4 w-4" />{tx('New rule')}</Button>
+      <Button onClick={() => setEdit({ basis: 'invoiced', method: 'percent_revenue', rate: 0, priority: 0, isActive: true })}><AddIcon className="mr-1 h-4 w-4" />{tx('New rule')}</Button>
       <ul className="space-y-1 text-sm">
         {(data ?? []).map((r) => <li key={r.id} className="cursor-pointer rounded border p-2 hover:bg-muted/30" onClick={() => setEdit(r)}>
           <b>{r.name}</b> · {r.salespersonName ?? tx('everyone')}{r.teamName && ` · ${r.teamName}`}{r.productCategoryName && ` · ${r.productCategoryName}`} · {r.rate} {METHOD[r.method]} · {r.basis} · P{r.priority}{!r.isActive && ` · ${tx('inactive')}`}</li>)}
@@ -389,7 +390,7 @@ function Targets() {
   return (
     <div className="space-y-2">
       <div className="flex gap-2"><Input type="month" className="w-44" value={month} onChange={(e) => setMonth(e.target.value)} />
-        {canManage && <Button onClick={() => setForm({ salespersonId: '', amount: 0, metric: 'revenue', periodType: 'month' })}><Plus className="mr-1 h-4 w-4" />{tx('New target')}</Button>}</div>
+        {canManage && <Button onClick={() => setForm({ salespersonId: '', amount: 0, metric: 'revenue', periodType: 'month' })}><AddIcon className="mr-1 h-4 w-4" />{tx('New target')}</Button>}</div>
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>

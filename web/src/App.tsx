@@ -1,9 +1,9 @@
-import { lazy } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { installLinkPreload, lazyPage as lazy, registerRoutes } from '@/lib/lazy-page';
+import { createRoutesFromElements, Navigate, Route, Routes } from 'react-router';
 import { useAppLanguage } from '@/lib/i18n/use-app-language';
 import { ProtectedRoute } from '@/components/protected-route';
 import { AppShell } from '@/components/layout/app-shell';
-import { PageSuspense } from '@/components/page-loading';
+import { PageOpeningBar, PageSuspense } from '@/components/page-loading';
 import { crmRoutes } from '@/pages/crm/routes';
 import { salesRoutes } from '@/pages/sales/routes';
 import { dmsRoutes } from '@/pages/dms/routes';
@@ -325,12 +325,8 @@ const SharePage = lazy(() => import('@/pages/public/SharePage').then((m) => ({ d
 const PublicQuotePage = lazy(() => import('@/pages/public/PublicQuotePage').then((m) => ({ default: m.PublicQuotePage })));
 const PublicLeadFormPage = lazy(() => import('@/pages/public/PublicLeadFormPage').then((m) => ({ default: m.PublicLeadFormPage })));
 
-export function App() {
-  // Remount the whole tree when the language changes so tx() re-evaluates.
-  const lang = useAppLanguage();
-  return (
-    <PageSuspense>
-      <Routes key={lang}>
+const appRoutes = (
+  <>
         <Route path="/login" element={<LoginPage />} />
         {procurementPublicRoutes}
         {/* Digital Menu — customer-facing public route (no auth, no shell). */}
@@ -706,7 +702,20 @@ export function App() {
                     </Route>
                   </Route>
                   <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+  </>
+);
+
+// Lets a link fetch its screen's code before it is clicked (lib/lazy-page.ts).
+registerRoutes(createRoutesFromElements(appRoutes));
+installLinkPreload();
+
+export function App() {
+  // Remount the whole tree when the language changes so tx() re-evaluates.
+  const lang = useAppLanguage();
+  return (
+    <PageSuspense>
+      <PageOpeningBar />
+      <Routes key={lang}>{appRoutes}</Routes>
     </PageSuspense>
   );
 }

@@ -86,16 +86,47 @@ export function restore(json: string, sameUserPermissions: boolean, now: number)
   return { ...client, clientState: { ...client.clientState, queries } };
 }
 
-/** A persister whose storage entry follows the signed-in organization + user. */
+export interface ScopedPersister extends Persister {
+  /** Write a waiting copy now (the tab is being hidden or closed). */
+  flush(): Promise<void>;
+}
+
+/**
+ * A persister whose storage entry follows the signed-in organization + user.
+ *
+ * React Query hands over the whole cache on every query event — dozens of times while one page opens — and writing it
+ * means serializing all of it on the main thread. With `throttleMs` only the latest copy is written, once per window.
+ * A waiting copy belongs to the scope it was taken in: it is dropped when someone else signed in meanwhile.
+ */
 export function createScopedPersister(storage: KeyValue, scope: () => CacheScope | null,
-    opts: { capChars?: number; now?: () => number } = {}): Persister {
+    opts: { capChars?: number; now?: () => number; throttleMs?: number } = {}): ScopedPersister {
   const now = opts.now ?? Date.now;
+  let waiting: { client: PersistedClient; scope: CacheScope } | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const drop = () => {
+    waiting = null;
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  const write = async (client: PersistedClient, s: CacheScope) => {
+    const value: Stored = { permHash: permissionHash(s.permissions), savedAt: now(), client: serialize(client, opts.capChars) };
+    await storage.set(cacheKey(s), value);
+  };
+  const flush = async () => {
+    const w = waiting;
+    drop();
+    const s = scope();
+    if (!w || !s || cacheKey(s) !== cacheKey(w.scope)) return;
+    await write(w.client, w.scope);
+  };
   return {
+    flush,
     async persistClient(client) {
       const s = scope();
       if (!s) return;
-      const value: Stored = { permHash: permissionHash(s.permissions), savedAt: now(), client: serialize(client, opts.capChars) };
-      await storage.set(cacheKey(s), value);
+      if (!opts.throttleMs) return write(client, s);
+      waiting = { client, scope: s };
+      timer ??= setTimeout(() => { void flush().catch(() => undefined); }, opts.throttleMs);
     },
     async restoreClient() {
       const s = scope();
@@ -105,6 +136,7 @@ export function createScopedPersister(storage: KeyValue, scope: () => CacheScope
       return restore(stored.client, stored.permHash === permissionHash(s.permissions), now());
     },
     async removeClient() {
+      drop();
       const s = scope();
       if (s) await storage.del(cacheKey(s));
     },

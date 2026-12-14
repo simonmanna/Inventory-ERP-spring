@@ -56,6 +56,46 @@ describe('on-device query cache (ADR-S083 S3 / O3)', () => {
     expect(restore('{broken', true, NOW)).toBeUndefined();
   });
 
+  it('throttled: many query events write once, with the latest copy; hiding the tab writes at once', async () => {
+    vi.useFakeTimers();
+    try {
+      const kv = memory();
+      const set = vi.spyOn(kv, 'set');
+      const p = createScopedPersister(kv, () => ({ organizationId: 'A', userId: 'u1', permissions: [] }), { now: () => NOW, throttleMs: 3_000 });
+      for (let i = 1; i <= 40; i += 1) await p.persistClient(client([q(['products'], i)]));
+      expect(set).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(set).toHaveBeenCalledTimes(1);
+      expect((await p.restoreClient())?.clientState.queries[0].state.data).toBe(40);
+      await p.persistClient(client([q(['products'], 41)]));
+      await p.flush();
+      expect(set).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(10_000); // the waiting timer was cancelled by the flush
+      expect(set).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('throttled: a waiting copy is never written for someone else, nor after a sign-out or a wipe', async () => {
+    const kv = memory();
+    const a: CacheScope = { organizationId: 'A', userId: 'u1', permissions: [] };
+    let scope: CacheScope | null = a;
+    const p = createScopedPersister(kv, () => scope, { now: () => NOW, throttleMs: 3_000 });
+    await p.persistClient(client([q(['invoices'], ['a-secret'])]));
+    scope = { organizationId: 'B', userId: 'u1', permissions: [] };
+    await p.flush();
+    scope = a;
+    await p.persistClient(client([q(['invoices'], ['a-secret'])]));
+    scope = null;
+    await p.flush();
+    scope = a;
+    await p.persistClient(client([q(['invoices'], ['a-secret'])]));
+    await p.removeClient();
+    await p.flush();
+    expect(kv.map.size).toBe(0);
+  });
+
   it('entries are isolated per organization and user, and stamped with the permissions', async () => {
     const kv = memory();
     let scope: CacheScope | null = { organizationId: 'A', userId: 'u1', permissions: ['invoice:read'] };

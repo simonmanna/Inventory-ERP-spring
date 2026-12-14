@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Copy, ExternalLink, Palette as PaletteIcon, Plus, Sparkles } from 'lucide-react';
+import { Copy, ExternalLink, Palette as PaletteIcon, Sparkles } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
@@ -85,7 +86,7 @@ export function AddSlideDialog({ open, slides, defaultAfter, onClose, onAdd }: {
         <div className="grid grid-cols-2 gap-2">
           {CUSTOM_LAYOUTS.map((l) => (
             <Button key={l.key} variant="outline" className="h-auto justify-start whitespace-normal py-2 text-left text-xs" onClick={() => onAdd(l.key, after)}>
-              <Plus className="mr-1 h-3.5 w-3.5 shrink-0" />{tx(l.label)}
+              <AddIcon className="mr-1 h-3.5 w-3.5 shrink-0" />{tx(l.label)}
             </Button>
           ))}
         </div>

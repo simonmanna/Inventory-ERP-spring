@@ -1,14 +1,16 @@
 import { Route } from 'react-router';
 import { PERMISSIONS } from '@erp/shared';
 import { RequirePermission } from '@/components/require-permission';
-import { FuelLogsPage } from './FuelLogsPage';
-import { FuelEntryPage } from './FuelEntryPage';
-import { FuelLogDetailPage } from './FuelLogDetailPage';
-import { FuelAnomaliesPage } from './FuelAnomaliesPage';
-import { FuelCardsPage } from './FuelCardsPage';
-import { FuelTanksPage } from './FuelTanksPage';
-import { FuelTankDetailPage } from './FuelTankDetailPage';
-import { FuelSettingsPage } from './FuelSettingsPage';
+import { lazyPage as lazy } from '@/lib/lazy-page';
+
+const FuelLogsPage = lazy(() => import('./FuelLogsPage').then((m) => ({ default: m.FuelLogsPage })));
+const FuelEntryPage = lazy(() => import('./FuelEntryPage').then((m) => ({ default: m.FuelEntryPage })));
+const FuelLogDetailPage = lazy(() => import('./FuelLogDetailPage').then((m) => ({ default: m.FuelLogDetailPage })));
+const FuelAnomaliesPage = lazy(() => import('./FuelAnomaliesPage').then((m) => ({ default: m.FuelAnomaliesPage })));
+const FuelCardsPage = lazy(() => import('./FuelCardsPage').then((m) => ({ default: m.FuelCardsPage })));
+const FuelTanksPage = lazy(() => import('./FuelTanksPage').then((m) => ({ default: m.FuelTanksPage })));
+const FuelTankDetailPage = lazy(() => import('./FuelTankDetailPage').then((m) => ({ default: m.FuelTankDetailPage })));
+const FuelSettingsPage = lazy(() => import('./FuelSettingsPage').then((m) => ({ default: m.FuelSettingsPage })));
 
 /** Fleet 1.5 — fuel & energy screens (static segments before `:id`). */
 export const fuelRoutes = (

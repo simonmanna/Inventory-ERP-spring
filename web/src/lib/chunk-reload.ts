@@ -11,8 +11,12 @@
  * Guards:
  * - reload only when the server answers, so an offline till keeps the screen it
  *   has instead of reloading into a browser error page;
+ * - never for a chunk fetched ahead of a visit (lazy-page.ts): pointing at a link must not reload a half-filled form;
+ *   opening the screen asks for the chunk again and recovers then;
  * - at most once per minute, so a chunk that is genuinely missing cannot loop.
  */
+import { isPreloading } from '@/lib/lazy-page';
+
 const KEY = 'erp.chunkReloadAt';
 const WINDOW_MS = 60_000;
 
@@ -27,6 +31,7 @@ function lastReload(): number {
 export function installChunkReload() {
   if (typeof window === 'undefined') return;
   window.addEventListener('vite:preloadError', (event) => {
+    if (isPreloading()) return;
     if (Date.now() - lastReload() < WINDOW_MS) return; // just reloaded: let the error surface
     event.preventDefault();
     void fetch(import.meta.env.BASE_URL, { method: 'HEAD', cache: 'no-store' })

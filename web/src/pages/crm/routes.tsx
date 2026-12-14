@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { lazyPage as lazy } from '@/lib/lazy-page';
 import { Navigate, Route, useParams } from 'react-router';
 import { PERMISSIONS } from '@erp/shared';
 import { RequirePermission } from '@/components/require-permission';

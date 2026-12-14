@@ -48,10 +48,11 @@ public class DirectSaleService {
     private final InvoiceService invoices;
     private final PaymentService payments;
     private final AuditService audit;
+    private final SalesHandoverService handovers;
 
     public DirectSaleService(SalesDb db, SalesOrderService orders, SalesSettingsService settings,
             SalesBillingService billing, SalesDeliveryService deliveries, InvoiceService invoices,
-            PaymentService payments, AuditService audit) {
+            PaymentService payments, AuditService audit, SalesHandoverService handovers) {
         this.db = db;
         this.orders = orders;
         this.settings = settings;
@@ -60,6 +61,7 @@ public class DirectSaleService {
         this.invoices = invoices;
         this.payments = payments;
         this.audit = audit;
+        this.handovers = handovers;
     }
 
     /** One tender of a cash (or part-paid credit) sale: a payment mode of {@code GET /sales/orders/payment-modes}. */
@@ -68,18 +70,16 @@ public class DirectSaleService {
 
     /**
      * Register a direct sale: the order body of {@code POST /sales/orders} (customer, lines, paymentMode, payment terms,
-     * warehouse …) plus {@code deliverLater} and {@code tenders: [{paymentModeId, amount, reference}]}. Returns the sale
-     * with {@code directSale: {stage, invoiceId, receipts, change}}.
+     * warehouse …) plus {@code deliverLater}, {@code tenders: [{paymentModeId, amount, reference}]} and {@code handover}
+     * (the delivery details of {@code PATCH /sales/orders/{id}/handover}). Returns the sale with {@code directSale: {stage, invoiceId, receipts, change}}.
      */
     @Transactional
     public Map<String, Object> register(Map<String, Object> in) {
         Map<String, Object> rules = settings.settings();
         Map<String, Object> body = new LinkedHashMap<>(in);
         Object rawTenders = body.remove("tenders");
-        boolean later = Boolean.TRUE.equals(body.get("deliverLater"));
-        if (later && Boolean.FALSE.equals(rules.get("directSaleDeliverLater"))) {
-            throw ApiException.badRequest("Deliver later is switched off for direct sales");
-        }
+        Object handover = body.remove("handover");
+        deliverLaterAllowed(body, rules);
         body.put("saleType", SalesOrderService.DIRECT);
         body.putIfAbsent("paymentMode", str(rules.get("directSaleDefaultMode")) == null ? "cash"
                 : str(rules.get("directSaleDefaultMode")));
@@ -88,6 +88,13 @@ public class DirectSaleService {
         String id = str(sale.get("id"));
         // the tenders are checked against the saved total before anything else happens
         checkTenders(sale, tenders);
+        saveHandover(id, handover);
+        return confirmAndFinish(id, sale, tenders, rules);
+    }
+
+    /** The draft, confirmed and finished; or left waiting for its commercial or credit approval. */
+    private Map<String, Object> confirmAndFinish(String id, Map<String, Object> sale, List<Tender> tenders,
+            Map<String, Object> rules) {
         if ("required".equals(sale.get("approvalStatus"))) {
             if ("refuse".equals(rules.get("directSaleApproval"))) {
                 throw ApiException.badRequest("This sale needs approval and cannot be registered: "
@@ -103,9 +110,31 @@ public class DirectSaleService {
         return finish(id, tenders);
     }
 
+    private static void deliverLaterAllowed(Map<String, Object> in, Map<String, Object> rules) {
+        if (Boolean.TRUE.equals(in.get("deliverLater")) && Boolean.FALSE.equals(rules.get("directSaleDeliverLater"))) {
+            throw ApiException.badRequest("Deliver later is switched off for direct sales");
+        }
+    }
+
+    /** The delivery details given with the sale, kept as its delivery plan; the status follows the deliveries. */
+    @SuppressWarnings("unchecked")
+    private void saveHandover(String id, Object raw) {
+        if (raw == null) {
+            return;
+        }
+        if (!(raw instanceof Map<?, ?> m)) {
+            throw ApiException.badRequest("handover must be an object");
+        }
+        Map<String, Object> h = new LinkedHashMap<>((Map<String, Object>) m);
+        h.remove("status");
+        handovers.update(SalesHandoverService.SALES_ORDER, id, h);
+    }
+
     /**
-     * Complete an approved direct sale (cash: with its tenders; credit: optional part payment): the steps after the
-     * confirm. Refused once the sale has an invoice.
+     * Complete a direct sale with its payment (cash: tenders for the total; credit: optional part payment) and delivery
+     * details ({@code deliverLater}, {@code handover}). A sale confirmed after its approval runs the steps after the
+     * confirm; a draft (converted from a quotation) is confirmed first, exactly as at registration. Refused once the
+     * sale has an invoice.
      */
     @Transactional
     public Map<String, Object> complete(String id, Map<String, Object> in) {
@@ -113,15 +142,34 @@ public class DirectSaleService {
         if (!SalesOrderService.isDirect(o)) {
             throw ApiException.badRequest("Only a direct sale can be completed");
         }
-        if (!"confirmed".equals(o.get("status"))) {
+        boolean draft = "draft".equals(o.get("status"));
+        if (draft && "pending".equals(o.get("approvalStatus"))) {
+            throw ApiException.badRequest("This sale is waiting for approval");
+        }
+        if (!draft && !"confirmed".equals(o.get("status"))) {
             throw ApiException.badRequest("Direct sale " + o.get("number") + " is " + stage(o) + " and cannot be completed");
         }
         if (invoiceOf(id) != null) {
             throw ApiException.badRequest("Direct sale " + o.get("number") + " is already completed");
         }
-        List<Tender> tenders = tenders(in == null ? null : in.get("tenders"));
-        checkTenders(orders.get(id), tenders);
-        return finish(id, tenders);
+        Map<String, Object> body = in == null ? Map.of() : in;
+        if ((draft || body.get("deliverLater") != null || body.get("handover") != null)
+                && !TenantContext.has(Permissions.SALES__ORDER_WRITE)) {
+            throw ApiException.forbidden("Changing a sale needs the sales:order:write permission");
+        }
+        Map<String, Object> rules = settings.settings();
+        deliverLaterAllowed(body, rules);
+        List<Tender> tenders = tenders(body.get("tenders"));
+        if (body.get("deliverLater") != null) {
+            db.patch("SalesOrder", id, Obj.of("deliverLater", Boolean.TRUE.equals(body.get("deliverLater"))), true);
+        }
+        saveHandover(id, body.get("handover"));
+        if (draft) {
+            orders.evaluateApproval(id); // the approval rules may have changed since the draft was saved
+        }
+        Map<String, Object> sale = orders.get(id);
+        checkTenders(sale, tenders);
+        return draft ? confirmAndFinish(id, sale, tenders, rules) : finish(id, tenders);
     }
 
     /**
@@ -210,9 +258,18 @@ public class DirectSaleService {
                 + " \"organizationId\" = ?", loadId, org())) {
             lines.add(Obj.of("loadLineId", l.get("id"), "deliveredQty", l.get("dispatchedQty")));
         }
+        deliveries.confirm(loadId, Obj.of("receiverName", receiver(id, o), "lines", lines));
+    }
+
+    /** Who took the goods: the name given with the sale, else the customer. */
+    private String receiver(String id, Map<String, Object> o) {
+        Map<String, Object> h = db.row("SELECT \"receivedBy\" FROM \"SalesHandover\" WHERE \"sourceType\" = ? AND"
+                + " \"sourceId\" = ? AND \"organizationId\" = ?", SalesHandoverService.SALES_ORDER, id, org());
+        if (h != null && !blank(str(h.get("receivedBy")))) {
+            return str(h.get("receivedBy"));
+        }
         Map<String, Object> partner = db.row("SELECT name FROM \"Partner\" WHERE id = ?", str(o.get("partnerId")));
-        deliveries.confirm(loadId, Obj.of("receiverName", partner == null ? "Customer" : str(partner.get("name")),
-                "lines", lines));
+        return partner == null ? "Customer" : str(partner.get("name"));
     }
 
     // ------------------------------------------------------------------ tenders

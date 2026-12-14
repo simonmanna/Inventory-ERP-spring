@@ -522,7 +522,8 @@ public class SalesOrderService {
 
     /**
      * Order from a quotation (called by {@link SalesQuotationService#convert} in its transaction): header and lines
-     * are copied with their agreed prices (price source {@code quotation}).
+     * are copied with their agreed prices (price source {@code quotation}). With {@code saleType = direct} it becomes a
+     * draft direct sale, completed with its payment and delivery details by {@link DirectSaleService#complete}.
      */
     @Transactional
     public Map<String, Object> createFromQuotation(Map<String, Object> q, List<Map<String, Object>> quoteLines,
@@ -547,7 +548,20 @@ public class SalesOrderService {
         header.putIfAbsent("notes", q.get("notes"));
         header.putIfAbsent("terms", q.get("terms"));
         header.putIfAbsent("commitmentDate", q.get("commitmentDate"));
-        header.put("number", nextNumber(str(header.get("branchId"))));
+        String type = saleType(in);
+        if (DIRECT.equals(type)) {
+            header.put("saleType", DIRECT);
+            header.put("billingPolicy", "ordered");
+            if (isWalkIn(str(q.get("partnerId")))) {
+                header.put("paymentMode", "cash");
+            } else if (!orgCurrency().equals(header.get("currencyCode"))) {
+                header.putIfAbsent("paymentMode", "credit"); // tenders are taken in the base currency only
+            } else {
+                Object mode = settings.settings().get("directSaleDefaultMode");
+                header.putIfAbsent("paymentMode", blank(str(mode)) ? "cash" : mode);
+            }
+        }
+        header.put("number", nextNumber(str(header.get("branchId")), type));
         header.put("createdById", user());
         header.put("discountLimitPercent", discountLimitFor(user())); // D1: the converter's role limit
         Map<String, Object> row = db.insert("SalesOrder", header);

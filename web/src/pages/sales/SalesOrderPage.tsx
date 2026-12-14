@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { OrderTimeline } from './OrderRecoveryPanels';
 import { RecordChatter } from '@/features/communication/record-chatter';
 import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Copy, FileDown, FileMinus, FileSpreadsheet, MessageCircle, FileSignature, FileText, FolderKanban, History, Pause, Play, Plus, Receipt, Scissors, Trash2, Truck, Undo2, UserPlus, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Copy, FileDown, FileMinus, FileSpreadsheet, MessageCircle, FileSignature, FileText, FolderKanban, History, Pause, Play, Receipt, Scissors, Trash2, Truck, Undo2, UserPlus, XCircle } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PartnerCreateDialog } from '@/pages/partners/PartnerCreateDialog';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
@@ -45,7 +46,7 @@ import { useOrderPreview } from './use-order-preview';
 import { useLinesAvailability } from './use-lines-availability';
 import { FleetDeliveryButton, FulfilmentPanel } from './FulfilmentPanel';
 import { useFeatureAvailable } from '@/lib/use-feature-available';
-import { emptyHandover, saveHandoverDraft, type HandoverForm } from './handover-draft';
+import { emptyHandover, handoverDraftBody, handoverFromSaved, saveHandoverDraft, type HandoverForm } from './handover-draft';
 import { BillingPanel } from './BillingPanel';
 import { useBaseCurrency } from '@/features/sales/deposits';
 import { NewReturnDialog } from './ReturnsPages';
@@ -58,8 +59,8 @@ import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
 import { blankHeader, OrderHeaderFields, useHeaderOptions, type OrderHeader } from './OrderHeaderFields';
 import { FiscalPanel } from './SaleFiscalPanel';
 import { useSalePaymentModes } from '@/features/sales/sale-fiscal-api';
-import { DirectTenderPanel } from './DirectTenderPanel';
-import { checkTenders, firstTender, tenderBody, type DirectSaleResult, type DraftTender } from './direct-sale';
+import { DirectSaleConfirmDialog } from './DirectSaleConfirmDialog';
+import { checkTenders, startTenders, tenderBody, type DirectSaleResult, type DraftTender } from './direct-sale';
 
 /** A draft line with its typed size (ADR-S066: sold by length / area / volume). */
 /** `priceUnknown` (screen only): the unit's conversion is unknown here, so the price was cleared and must be typed. */
@@ -121,6 +122,7 @@ export function SalesOrderPage() {
   const base = direct ? '/sales/direct' : '/sales/orders';
   const [tenders, setTenders] = useState<DraftTender[]>([]);
   const [deliverLater, setDeliverLater] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const products = useProductOptions();
   const taxes = useTaxOptions();
   const has = useAuthStore((s) => s.hasPermission);
@@ -397,18 +399,39 @@ export function SalesOrderPage() {
   // ---- direct sale: register in one call, or complete one confirmed after its approval -------------------------
   const paymentModes = useSalePaymentModes(direct && has(PERMISSIONS.payment.create));
   const saleMode: 'cash' | 'credit' = (o && !dirty ? o.paymentMode : header.paymentMode) === 'credit' ? 'credit' : 'cash';
+  // a sale confirmed after its approval waits for its payment; a draft (converted from a quotation) is confirmed here
   const canComplete = !!o && direct && o.status === 'confirmed' && !o.onHold && (o.relations?.invoices.length ?? 0) === 0
     && has(P.orderConfirm) && has(P.invoiceCreate);
-  const takesTenders = direct && (isNew || canComplete) && has(PERMISSIONS.payment.create);
-  const saleTotal = isNew ? (preview.data ? Number(preview.data.total) : null) : o ? Number(o.total) : null;
+  const canConfirmDraft = !!o && direct && o.status === 'draft' && ['not_required', 'approved', 'required'].includes(o.approvalStatus ?? 'not_required')
+    && has(P.orderWrite) && has(P.orderConfirm) && has(P.invoiceCreate);
+  const confirmable = direct && (isNew || canConfirmDraft || canComplete);
+  const saleCurrency = header.currencyCode || o?.currencyCode || baseCurrency || undefined;
+  const takesTenders = confirmable && has(PERMISSIONS.payment.create) && (!baseCurrency || saleCurrency === baseCurrency);
+  const saleTotal = preview.data ? Number(preview.data.total) : o && !dirty ? Number(o.total) : null;
   const modeOf = (mid: string) => paymentModes.data?.find((m) => m.id === mid);
   const tenderCheck = checkTenders(saleMode, saleTotal ?? 0, tenders, (mid) => modeOf(mid)?.kind === 'cash',
     (mid) => (modeOf(mid)?.requiresReference ? modeOf(mid)!.label : null));
+  // the confirm form offers the exact total on one line until the user types a payment
+  const offered = useRef<number | null>(null);
   useEffect(() => {
-    // a cash sale starts with one cash line; a credit sale with none (the part payment is optional)
-    if (takesTenders && tenders.length === 0 && saleMode === 'cash' && paymentModes.data) setTenders([firstTender(paymentModes.data)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [takesTenders, saleMode, paymentModes.data]);
+    if (!confirmOpen || !takesTenders || !paymentModes.data || saleTotal == null) return;
+    const before = offered.current;
+    offered.current = saleTotal;
+    setTenders((ts) => startTenders(ts, saleMode, saleTotal, paymentModes.data, before));
+  }, [confirmOpen, takesTenders, saleMode, saleTotal, paymentModes.data]);
+  // a saved sale: the delivery details given before (registration, quotation) come back into the form
+  const planQuery = useQuery({
+    queryKey: ['handover', `/sales/orders/${o?.id}/handover`], enabled: confirmOpen && !!o,
+    queryFn: async () => (await api.get<Record<string, unknown>>(`/sales/orders/${o!.id}/handover`)).data,
+  });
+  const savedPlan = planQuery.data;
+  const planLoaded = useRef<string | null>(null);
+  useEffect(() => {
+    if (!o || !savedPlan || planLoaded.current === o.id) return;
+    planLoaded.current = o.id;
+    setHandover(handoverFromSaved(savedPlan));
+    setDeliverLater(o.deliverLater === true);
+  }, [o, savedPlan]);
   const registerKey = useRef<string | null>(null);
   const directCall = useSalesMutation(async (v: { url: string; body: Record<string, unknown>; key: string }) =>
     (await api.post<SalesOrder & { directSale?: DirectSaleResult; completeError?: string }>(v.url, v.body, { headers: { 'Idempotency-Key': v.key } })).data);
@@ -430,30 +453,58 @@ export function SalesOrderPage() {
     const r = (e as { response?: { status?: number; data?: { code?: string } } }).response;
     if (r?.status && r.status >= 400 && r.status < 500 && r.data?.code !== 'OPERATION_PENDING') registerKey.current = null;
   };
-  const doRegister = () => {
-    if (!partnerId) return toast.error(tx('Choose a customer'));
-    const bad = lines.map((l, i) => [i, problemsOf(l)] as const).filter(([, p]) => p.length);
-    if (bad.length || sentLines.length === 0) {
-      setShowErrors(true); setTab('lines');
-      return toast.error(bad.length ? tx('Fix line {{n}}: {{problem}}', { n: bad[0][0] + 1, problem: bad[0][1][0] }) : tx('Add a line'));
+  /** Open the confirm form (payment + delivery) once the sale itself is complete. */
+  const openConfirm = () => {
+    if (editable) {
+      if (!partnerId) return toast.error(tx('Choose a customer'));
+      const bad = lines.map((l, i) => [i, problemsOf(l)] as const).filter(([, p]) => p.length);
+      if (bad.length || sentLines.length === 0) {
+        setShowErrors(true); setTab('lines');
+        return toast.error(bad.length ? tx('Fix line {{n}}: {{problem}}', { n: bad[0][0] + 1, problem: bad[0][1][0] }) : tx('Add a line'));
+      }
+      if (preview.error) return toast.error(preview.error);
     }
-    if (takesTenders && saleTotal == null) return toast.error(tx('Wait for the totals to be calculated'));
-    if (takesTenders && tenderCheck.problem) return toast.error(tenderCheck.problem);
+    setConfirmOpen(true);
+  };
+  // /sales/direct/:id?confirm=1 (a quotation just converted) opens the confirm form by itself
+  const [search, setSearch] = useSearchParams();
+  const askedConfirm = search.get('confirm') === '1';
+  useEffect(() => {
+    if (!askedConfirm || !o) return;
+    setSearch((p) => { const x = new URLSearchParams(p); x.delete('confirm'); return x; }, { replace: true });
+    if (canConfirmDraft || canComplete) setConfirmOpen(true);
+  }, [askedConfirm, o, canConfirmDraft, canComplete, setSearch]);
+  /** Payment and delivery of the confirm form, as the register / complete calls take them. */
+  const confirmBody = () => ({
+    tenders: takesTenders ? tenderBody(tenders) : [],
+    // changing the delivery of a sale takes the write permission; a cashier completing an approved sale keeps its plan
+    ...(has(P.orderWrite) ? {
+      deliverLater,
+      handover: handoverDraftBody(deliverLater ? handover : { ...emptyHandover('pickup'), receivedBy: handover.receivedBy, notes: handover.notes }),
+    } : {}),
+  });
+  const confirmed = () => { registerKey.current = null; offered.current = null; setTenders([]); setConfirmOpen(false); };
+  const doRegister = () => {
     registerKey.current ??= newKey();
-    const body = { ...orderBody(), deliveryMethod: 'collect', deliveryAddress: undefined, deliverLater, tenders: takesTenders ? tenderBody(tenders) : [] };
+    const body = { ...orderBody(), deliveryMethod: 'collect', deliveryAddress: undefined, ...confirmBody() };
     directCall.mutate({ url: '/sales/direct-sales', body, key: registerKey.current }, {
-      onSuccess: (r) => { setDirty(false); registerKey.current = null; setTenders([]); announce(r); navigate(`/sales/direct/${r.id}`, { replace: true }); },
+      onSuccess: (r) => { setDirty(false); confirmed(); announce(r); navigate(`/sales/direct/${r.id}`, { replace: true }); },
       onError: (e) => { freeKeyOn(e); toast.error(apiErrorMessage(e, tx('Could not register the sale'))); },
     });
   };
   const doComplete = () => {
     if (!o) return;
-    if (takesTenders && tenderCheck.problem) return toast.error(tenderCheck.problem);
     registerKey.current ??= newKey();
-    directCall.mutate({ url: `/sales/direct-sales/${o.id}/complete`, body: { tenders: takesTenders ? tenderBody(tenders) : [] }, key: registerKey.current }, {
-      onSuccess: (r) => { registerKey.current = null; setTenders([]); announce(r); },
+    directCall.mutate({ url: `/sales/direct-sales/${o.id}/complete`, body: confirmBody(), key: registerKey.current }, {
+      onSuccess: (r) => { confirmed(); announce(r); },
       onError: (e) => { freeKeyOn(e); toast.error(apiErrorMessage(e, tx('Could not complete the sale'))); },
     });
+  };
+  const doConfirmSale = () => {
+    if (takesTenders && tenderCheck.problem) return toast.error(tenderCheck.problem);
+    if (isNew) doRegister();
+    else if (dirty) doSave(doComplete); // a changed draft is saved first; its total is the previewed one
+    else doComplete();
   };
 
   if (!isNew && isLoading) return <Skeleton className="h-96 w-full" />;
@@ -546,7 +597,7 @@ export function SalesOrderPage() {
   }
   type Primary = { label: string; icon: ReactNode; onClick: () => void };
   let primary: Primary | null = null;
-  if (o && fulfilling && !o.onHold) {
+  if (o && fulfilling && !o.onHold && !canComplete) {
     if (o.status === 'confirmed' && o.deliveryStatus !== 'full' && has(P.deliveryWrite)) primary = { label: tx('Create delivery'), icon: <Truck className="mr-1.5 h-4 w-4" />, onClick: () => setTab('delivery') };
     else if (['to_invoice', 'partial'].includes(o.invoiceStatus) && has(P.invoiceCreate)) primary = { label: tx('Create invoice'), icon: <Receipt className="mr-1.5 h-4 w-4" />, onClick: () => setTab('invoices') };
     else if ((rel?.invoices.length ?? 0) > 0) primary = { label: tx('View invoices'), icon: <Receipt className="mr-1.5 h-4 w-4" />, onClick: () => setTab('invoices') };
@@ -673,7 +724,9 @@ export function SalesOrderPage() {
   // These header fields live in the Other Info tab, beside Order lines and Delivery plan / Deliveries.
   const otherInfoKeys = ['customerRef', 'owner', 'commitmentDate', 'priority', 'warehouse'];
   const otherInfoFields = otherInfoKeys.flatMap((k) => headerFields.filter(([key]) => key === k));
-  const shownHeaderFields = headerFields.filter(([k]) => !otherInfoKeys.includes(k));
+  // Two fixed columns, so Branch stays right under Currency whatever optional field shows (owner 2026-12-14).
+  const headerColumns = [['customer', 'payment', 'source', 'terms'], ['currency', 'branch', 'agreement', 'requestedDate', 'orderDate', 'cancelled']]
+    .map((keys) => keys.flatMap((k) => headerFields.filter(([key]) => key === k)));
 
   // New: lines + delivery plan + other info. Saved: the order's operational view (docs/spec/sales-order-flow.md §Detail).
   const tabs: Array<[string, string]> = !o
@@ -709,6 +762,14 @@ export function SalesOrderPage() {
   return (
     <div className="space-y-4">
       {askDialog}
+      {confirmable && (
+        <DirectSaleConfirmDialog open={confirmOpen} onOpenChange={setConfirmOpen} customer={partnerName ?? o?.partnerName ?? null}
+          total={saleTotal} currency={currency} baseCurrency={baseCurrency || undefined} calculating={preview.loading}
+          mode={saleMode} onMode={editable ? (m) => { setHeader((h) => ({ ...h, paymentMode: m })); setDirty(true); } : undefined} creditAllowed={!isWalkIn}
+          canTakePayment={has(PERMISSIONS.payment.create)} modes={paymentModes.data ?? []} tenders={tenders} onTenders={setTenders} check={tenderCheck}
+          canDeliverLater={salesSettings?.directSaleDeliverLater !== false} deliverLater={deliverLater} onDeliverLater={setDeliverLater}
+          handover={handover} onHandover={setHandover} busy={registering || save.isPending || (!!o && planQuery.isLoading)} onConfirm={doConfirmSale} />
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm">
           <Link to={base} className="font-medium text-primary hover:underline">{direct ? tx('Direct Sales') : tx('Sales Orders')}</Link>
@@ -722,11 +783,10 @@ export function SalesOrderPage() {
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div data-tour="sales.order.actions" className="flex flex-wrap items-center gap-2">
-          {isNew && direct && <Button onClick={doRegister} disabled={busy || registering}>{registering ? tx('Registering…') : tx('Register sale')}</Button>}
-          {canComplete && <Button onClick={doComplete} disabled={busy || registering}>{registering ? tx('Working…') : tx('Complete sale')}</Button>}
-          {editable && !(isNew && direct) && <Button onClick={() => doSave()} disabled={busy}>{save.isPending ? tx('Saving…') : isNew ? tx('Save as draft') : tx('Save')}</Button>}
-          {allowed('confirm') && <Button data-tour="sales.order.confirm" variant="secondary" disabled={busy} onClick={() => dirty ? doSave(() => run('confirm')) : run('confirm')}>{action.isPending ? tx('Working…') : direct ? tx('Confirm sale') : tx('Confirm order')}</Button>}
-          {allowed('submit_approval') && <Button variant="secondary" disabled={busy} onClick={submitForApproval}>{tx('Submit for approval')}</Button>}
+          {confirmable && <Button onClick={openConfirm} disabled={busy || registering}><CheckCircle2 className="mr-1.5 h-4 w-4" />{tx('Confirm sale')}</Button>}
+          {editable && !(isNew && direct) && <Button variant={canConfirmDraft ? 'outline' : 'default'} onClick={() => doSave()} disabled={busy}>{save.isPending ? tx('Saving…') : isNew ? tx('Save as draft') : tx('Save')}</Button>}
+          {allowed('confirm') && !canConfirmDraft && <Button data-tour="sales.order.confirm" variant="secondary" disabled={busy} onClick={() => dirty ? doSave(() => run('confirm')) : run('confirm')}>{action.isPending ? tx('Working…') : direct ? tx('Confirm sale') : tx('Confirm order')}</Button>}
+          {allowed('submit_approval') && !canConfirmDraft && <Button variant="secondary" disabled={busy} onClick={submitForApproval}>{tx('Submit for approval')}</Button>}
           {allowed('withdraw_approval') && <Button variant="outline" disabled={busy} onClick={() => run('withdraw-approval', {})}>{tx('Withdraw from approval')}</Button>}
           {allowed('approve') && <Button disabled={busy} onClick={() => run('approve', {})}>{tx('Approve')}</Button>}
           {allowed('reject') && o && <Button variant="destructive" disabled={busy} onClick={async () => { const r = await ask({ title: `${tx('Reject')} ${o.number}?`, label: tx('Reason'), confirmLabel: tx('Reject'), destructive: true }); if (r) run('reject', { reason: r }); }}>{tx('Reject')}</Button>}
@@ -776,8 +836,7 @@ export function SalesOrderPage() {
             // Use the new customer at once (credit / billing panel and agreements follow the selection).
             pickPartner(c.id, c.name);
           }} />
-          {/* the header fields split evenly over the two columns (left takes the extra one when odd) */}
-          {[shownHeaderFields.slice(0, Math.ceil(shownHeaderFields.length / 2)), shownHeaderFields.slice(Math.ceil(shownHeaderFields.length / 2))].map((col, i) => (
+          {headerColumns.map((col, i) => (
             <div key={i}>{col.map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</div>
           ))}
         </div>
@@ -863,22 +922,16 @@ export function SalesOrderPage() {
               </tbody>
             </table>
           </div>
-          {editable && <div className="flex items-center gap-3"><Button variant="outline" size="sm" onClick={addLine}><Plus className="mr-1 h-4 w-4" />{tx('Add a line')}</Button><span className="text-xs text-muted-foreground">{tx('Enter in the last row adds a line')}</span></div>}
+          {editable && <div className="flex items-center gap-3"><Button variant="outline" size="sm" onClick={addLine}><AddIcon className="mr-1 h-4 w-4" />{tx('Add a line')}</Button><span className="text-xs text-muted-foreground">{tx('Enter in the last row adds a line')}</span></div>}
           <div className="grid gap-4 border-t pt-4 md:grid-cols-[minmax(0,1fr)_320px]">
             <Field label={tx('Notes')}><Textarea disabled={!editable} rows={3} value={notes} onChange={(e) => { setNotes(e.target.value); setDirty(true); }} /></Field>
             <div className="space-y-4 text-sm">
               {totals}
-              {takesTenders && (
-                <div className="border-t pt-3">
-                  <DirectTenderPanel mode={saleMode} total={saleTotal} currency={currency} modes={paymentModes.data ?? []} tenders={tenders}
-                    onChange={setTenders} check={tenderCheck} disabled={registering} />
+              {confirmable && (
+                <div className="space-y-2 border-t pt-3">
+                  <Button className="w-full" onClick={openConfirm} disabled={busy || registering}><CheckCircle2 className="mr-1.5 h-4 w-4" />{tx('Confirm sale')}</Button>
+                  <p className="text-center text-xs text-muted-foreground">{tx('Enter the payment and delivery details, then confirm.')}</p>
                 </div>
-              )}
-              {isNew && direct && salesSettings?.directSaleDeliverLater !== false && (
-                <label className="flex items-start gap-2 border-t pt-3">
-                  <input type="checkbox" className="mt-0.5" checked={deliverLater} onChange={(e) => setDeliverLater(e.target.checked)} />
-                  <span>{tx('Deliver later')}<span className="block text-xs text-muted-foreground">{tx('Invoiced and paid now; the goods leave through a delivery later.')}</span></span>
-                </label>
               )}
             </div>
           </div>

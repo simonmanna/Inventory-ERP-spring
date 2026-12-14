@@ -12,21 +12,33 @@
  * the app tree (see `useAppLanguage` + the `key` on <App/>'s root).
  */
 import i18n from './i18n';
-import ti from './phrases/ti.json';
-import lg from './phrases/lg.json';
-import sw from './phrases/sw.json';
-import am from './phrases/am.json';
-import ar from './phrases/ar.json';
 
 type PhraseMap = Record<string, string>;
 
-const MAPS: Record<string, PhraseMap> = {
-  ti: ti as PhraseMap,
-  lg: lg as PhraseMap,
-  sw: sw as PhraseMap,
-  am: am as PhraseMap,
-  ar: ar as PhraseMap,
+/**
+ * The phrase maps weigh about 5 MB together, so a language is fetched only when it is used: English needs none of
+ * them. `main.tsx` waits for the active language before it loads the app, because labels declared at module level
+ * call `tx()` while the module is evaluated.
+ */
+const LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  ti: () => import('./phrases/ti.json'),
+  lg: () => import('./phrases/lg.json'),
+  sw: () => import('./phrases/sw.json'),
+  am: () => import('./phrases/am.json'),
+  ar: () => import('./phrases/ar.json'),
 };
+const MAPS: Record<string, PhraseMap> = {};
+
+/** Load the phrases of a language (once). Never rejects: without them the screens stay in English. */
+export async function loadPhrases(lang: string): Promise<void> {
+  const load = LOADERS[lang];
+  if (!load || MAPS[lang]) return;
+  try {
+    MAPS[lang] = (await load()).default as PhraseMap;
+  } catch (e) {
+    console.warn(`[i18n] could not load the ${lang} phrases`, e);
+  }
+}
 
 export const currentLang = (): string =>
   (i18n.resolvedLanguage ?? i18n.language ?? 'en').slice(0, 2);

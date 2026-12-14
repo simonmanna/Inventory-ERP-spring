@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
-import { Plus, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -80,7 +81,7 @@ export function PricelistPage() {
 
       <div className="rounded-xl border bg-card p-4 shadow-sm">
         <div className="mb-2 flex items-center justify-between"><h2 className="font-semibold">{tx('Price rules')}</h2>
-          {canManage && <Button size="sm" onClick={() => setEdit(blankItem())}><Plus className="mr-1 h-4 w-4" />{tx('Add rule')}</Button>}</div>
+          {canManage && <Button size="sm" onClick={() => setEdit(blankItem())}><AddIcon className="mr-1 h-4 w-4" />{tx('Add rule')}</Button>}</div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] text-sm">
             <thead className="text-left text-xs font-semibold uppercase text-muted-foreground"><tr>

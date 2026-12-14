@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarDays, CheckSquare, Download, Grid2x2, Layers, LayoutGrid, Loader2, Palette, Pencil, Plus, Presentation, RectangleHorizontal, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { CalendarDays, CheckSquare, Download, Grid2x2, Layers, LayoutGrid, Loader2, Palette, Pencil, Presentation, RectangleHorizontal, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -177,7 +178,7 @@ export function PresentationPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="lg" className="border-0 bg-white/15 text-white ring-1 ring-white/30 backdrop-blur hover:bg-white/25" onClick={() => setAskDeck(true)} disabled={!data}><Sparkles className="mr-2 h-4 w-4" />{tx('ChatGPT')}</Button>
-            <Button variant="secondary" size="lg" className="border-0 bg-white/15 text-white ring-1 ring-white/30 backdrop-blur hover:bg-white/25" onClick={() => setAdding(slides[slides.length - 1]?.id ?? '')} disabled={!data}><Plus className="mr-2 h-4 w-4" />{tx('Add slide')}</Button>
+            <Button variant="secondary" size="lg" className="border-0 bg-white/15 text-white ring-1 ring-white/30 backdrop-blur hover:bg-white/25" onClick={() => setAdding(slides[slides.length - 1]?.id ?? '')} disabled={!data}><AddIcon className="mr-2 h-4 w-4" />{tx('Add slide')}</Button>
             <Button size="lg" className="bg-white font-semibold shadow-md hover:bg-white/90" style={{ color: `#${c.navy}` }} onClick={download} disabled={!data || busy || invalid || included === 0}>
               {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
               {tx('Download PowerPoint')}
@@ -254,7 +255,7 @@ export function PresentationPage() {
                     <span className="flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-bold text-white shadow" style={{ background: s.on ? `#${c.blue}` : '#475569' }}>{numbers[i] ?? '—'}</span>
                     <span className="min-w-0 flex-1 truncate text-sm font-medium" title={s.label}>{s.label}</span>
                     <button type="button" title={tx('Add a slide after this one')} aria-label={tx('Add a slide after this one')} onClick={() => setAdding(s.id)}
-                      className={cn('rounded-md p-1 text-slate-400 transition hover:bg-white/10 hover:text-white', size === 'sm' && 'hidden group-hover:block')}><Plus className="h-4 w-4" /></button>
+                      className={cn('rounded-md p-1 text-slate-400 transition hover:bg-white/10 hover:text-white', size === 'sm' && 'hidden group-hover:block')}><AddIcon className="h-4 w-4" /></button>
                     <label className="relative inline-flex cursor-pointer items-center" title={s.on ? tx('Included') : tx('Left out')}>
                       <input type="checkbox" className="peer sr-only" checked={s.on} aria-label={`${tx('Include')} ${s.label}`} onChange={(e) => patch(s.id, { on: e.target.checked })} />
                       <span className="h-5 w-9 rounded-full bg-slate-600 transition peer-checked:bg-emerald-500 peer-focus-visible:ring-2 peer-focus-visible:ring-white/60" />

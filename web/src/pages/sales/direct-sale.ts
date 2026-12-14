@@ -8,6 +8,18 @@ export const newTender = (paymentModeId = ''): DraftTender => ({ key: crypto.ran
 /** A cash sale starts with one line on the first cash payment mode. */
 export const firstTender = (modes: SalePaymentMode[] | undefined): DraftTender => newTender(modes?.find((m) => m.kind === 'cash')?.id ?? '');
 
+/**
+ * The tenders the confirm form starts from: a cash sale offers its exact total on one line (`auto` = the amount offered
+ * before, so a changed total replaces it), a credit sale none. Anything the user typed stays.
+ */
+export function startTenders(tenders: DraftTender[], mode: 'cash' | 'credit', total: number | null, modes: SalePaymentMode[] | undefined, auto: number | null): DraftTender[] {
+  const [only] = tenders;
+  const untouched = tenders.length === 0 || (tenders.length === 1 && !only.reference && (only.amount === '' || only.amount === auto));
+  if (!untouched) return tenders;
+  if (mode === 'credit') return [];
+  return [{ ...(only ?? firstTender(modes)), amount: total ?? '' }];
+}
+
 export interface TenderCheck {
   /** Sum of the tenders. */
   paid: number;

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Plus } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { tx } from '@/lib/i18n/tx';
@@ -26,7 +26,7 @@ export function DeliveryOverviewBar({ order, summary: s, canAdd, onAdd, actions 
         <OrderStageStepper stage={s.stage} />
         <div className="flex flex-wrap items-center gap-2">
           {actions}
-          {canAdd && <Button size="sm" onClick={onAdd}><Plus className="mr-1 h-4 w-4" />{tx('Add delivery')}</Button>}
+          {canAdd && <Button size="sm" onClick={onAdd}><AddIcon className="mr-1 h-4 w-4" />{tx('Add delivery')}</Button>}
         </div>
       </div>
       <dl className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t pt-2.5 text-sm">

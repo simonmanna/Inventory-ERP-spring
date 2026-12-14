@@ -1,4 +1,5 @@
-import { Plus, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { money } from '@/lib/format';
@@ -47,7 +48,7 @@ export function DirectTenderPanel({ mode, total, currency, modes, tenders, onCha
         );
       })}
       <Button type="button" variant="outline" size="sm" className="h-7" disabled={disabled} onClick={() => onChange([...tenders, newTender()])}>
-        <Plus className="mr-1 h-3.5 w-3.5" />{tx('Add payment')}
+        <AddIcon className="mr-1 h-3.5 w-3.5" />{tx('Add payment')}
       </Button>
       <div className="space-y-0.5 border-t pt-2 text-sm">
         <div className="flex justify-between"><span className="text-muted-foreground">{tx('Paid')}</span><span className="tabular-nums">{money(check.paid, currency)}</span></div>

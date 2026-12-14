@@ -603,7 +603,7 @@ export const crmApi = {
   quoteAction: async ({ id, action, body }: { id: string; action: 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'cancel' | 'revise'; body?: Record<string, unknown> }) =>
     (await api.post<Quotation>(`${quoteBase()}/${id}/${action}`, body ?? {})).data,
   /** `idempotencyKey`: keep the same one when retrying the same conversion, so a lost answer is replayed, not redone. */
-  convertQuote: async ({ id, target, allowBackorder, idempotencyKey }: { id: string; target: 'sales_order' | 'order' | 'proforma'; allowBackorder?: boolean; idempotencyKey?: string }) =>
+  convertQuote: async ({ id, target, allowBackorder, idempotencyKey }: { id: string; target: 'sales_order' | 'direct_sale' | 'order' | 'proforma'; allowBackorder?: boolean; idempotencyKey?: string }) =>
     (await api.post<Quotation & { converted: { type: string; id: string; number: string } }>(`${quoteBase()}/${id}/convert`, { target, allowBackorder },
       { headers: { 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() } })).data,
   deleteQuote: async (id: string) => (await api.delete(`${quoteBase()}/${id}`)).data,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { ShieldAlert, Trash2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -75,7 +76,7 @@ function Limits() {
   const err = (e: unknown) => toast.error(apiErrorMessage(e, tx('Could not save')));
   return (
     <div className="space-y-2">
-      {canManage && <Button onClick={() => setEdit(blankLimit())}><Plus className="mr-1 h-4 w-4" />{tx('New credit limit')}</Button>}
+      {canManage && <Button onClick={() => setEdit(blankLimit())}><AddIcon className="mr-1 h-4 w-4" />{tx('New credit limit')}</Button>}
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[700px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>

@@ -1,5 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router';
-import { Plus, ShoppingCart } from 'lucide-react';
+import { ShoppingCart } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -7,6 +8,7 @@ import { DataTablePagination, ListPageHeader, SearchInput } from '@/components/l
 import { useAuthStore } from '@/stores/auth.store';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { usePreloadPages } from '@/lib/lazy-page';
 import { cn } from '@/lib/utils';
 import { useSalesOrders } from '@/features/sales/api';
 import { DELIVERY_LABEL, INVOICE_LABEL, OrderStatusPill, PaymentPill } from './sales-ui';
@@ -31,10 +33,11 @@ export function SalesOrdersPage({ direct = false }: { direct?: boolean }) {
   const base = direct ? '/sales/direct' : '/sales/orders';
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  usePreloadPages(`${base}/new`);
   const has = useAuthStore((s) => s.hasPermission);
   const canWrite = has(PERMISSIONS.sales.orderWrite);
   const canRegister = has(PERMISSIONS.sales.orderConfirm) && has(PERMISSIONS.sales.invoiceCreate);
-  const tabs = direct ? TABS.filter((t) => !['draft', 'confirmed', 'on_hold'].includes(t.key)) : TABS;
+  const tabs = direct ? TABS.filter((t) => !['confirmed', 'on_hold'].includes(t.key)) : TABS;
   const tab = params.get('tab') ?? '';
   const def = tabs.find((t) => t.key === tab);
   const set = (k: string, v: string) => setParams((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); if (k !== 'page') n.delete('page'); return n; }, { replace: true });
@@ -50,7 +53,7 @@ export function SalesOrdersPage({ direct = false }: { direct?: boolean }) {
       <ListPageHeader icon={ShoppingCart}
         title={direct ? tx('Direct Sales') : tx('Sales Orders')}
         description={direct ? tx('Sales registered in one step: cash or credit, invoiced, paid and handed over at once.') : tx('Confirmed customer commitments: delivery, invoicing and changes are tracked per order.')}
-        actions={canWrite && (!direct || canRegister) ? <Button onClick={() => navigate(`${base}/new`)}><Plus className="mr-1 h-4 w-4" />{direct ? tx('New sale') : tx('New order')}</Button> : undefined} />
+        actions={canWrite && (!direct || canRegister) ? <Button onClick={() => navigate(`${base}/new`)}><AddIcon className="mr-1 h-4 w-4" />{direct ? tx('New sale') : tx('New order')}</Button> : undefined} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap rounded-lg border bg-card p-0.5">
           {tabs.map((t) => (

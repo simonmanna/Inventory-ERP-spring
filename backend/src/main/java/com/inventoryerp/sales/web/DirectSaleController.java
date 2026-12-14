@@ -53,7 +53,7 @@ public class DirectSaleController {
         return orders.preview(null, in);
     }
 
-    /** Complete a direct sale confirmed after its approval (cash: with the tenders). */
+    /** Complete a draft (from a quotation) or approved direct sale with its payment and delivery details. */
     @PostMapping("/{id}/complete")
     @ResponseStatus(HttpStatus.OK)
     @Idempotent(required = true)

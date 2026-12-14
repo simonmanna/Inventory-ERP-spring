@@ -1,5 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router';
-import { ChevronDown, FileStack, FileText, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, FileStack, FileText, Trash2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { apiErrorMessage } from '@/lib/api-error';
@@ -10,6 +11,7 @@ import { DataTablePagination, ListPageHeader, SearchInput } from '@/components/l
 import { useAuthStore } from '@/stores/auth.store';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { usePreloadPages } from '@/lib/lazy-page';
 import { cn } from '@/lib/utils';
 import { QUOTE_STATUS_LABEL, crmApi, useCrmLookups, useCrmMutation, useQuotations, useQuoteTemplates, type QuoteStatus } from '@/features/crm/suite-api';
 import { ErrorState, QuoteStatusPill } from './crm-ui';
@@ -32,6 +34,7 @@ export function QuotationsPage() {
   const { data: lk } = useCrmLookups();
   const canWrite = useAuthStore((s) => s.hasPermission(PERMISSIONS.crm.quotationWrite) || s.hasPermission(PERMISSIONS.sales.quotationWrite));
   const base = window.location.pathname.startsWith('/sales') ? '/sales/quotations' : '/crm/quotations';
+  usePreloadPages(`${base}/new`);
   const status = params.get('status') ?? '';
   // "Expiring soon": open offers (approved / sent) whose validity ends within 7 days.
   const expiring = status === 'expiring';
@@ -49,7 +52,7 @@ export function QuotationsPage() {
       <ListPageHeader icon={FileText} title={tx('Quotations')} description={tx('Price, approve and send quotations; convert accepted ones into orders or proforma invoices.')}
         actions={canWrite && (
           <div className="flex items-center">
-            <Button data-tour="sales.quotes.new" className="rounded-r-none" onClick={() => navigate(`${base}/new`)}><Plus className="mr-1 h-4 w-4" />{tx('New quotation')}</Button>
+            <Button data-tour="sales.quotes.new" className="rounded-r-none" onClick={() => navigate(`${base}/new`)}><AddIcon className="mr-1 h-4 w-4" />{tx('New quotation')}</Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button className="rounded-l-none border-l border-primary-foreground/30 px-2" aria-label={tx('New from a template')}><ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[240px]">
