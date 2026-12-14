@@ -48,7 +48,7 @@ public class PosLoyaltyController {
     /** {@code IssueCreditDto}. */
     public record IssueCreditRequest(
             @NotNull(message = STR) String partnerId,
-            @NotNull(message = NUM) @DecimalMin(value = "0.01", message = MIN001) Double amount,
+            @NotNull(message = NUM) @DecimalMin(value = "0.01", message = MIN001) BigDecimal amount,
             @NotNull(message = STR) String source,
             @NotNull(message = STR) String fundingAccountId,
             String notes) {}
@@ -56,7 +56,7 @@ public class PosLoyaltyController {
     /** {@code RedeemCreditDto}. */
     public record RedeemCreditRequest(
             @NotNull(message = STR) String partnerId,
-            @NotNull(message = NUM) @DecimalMin(value = "0.01", message = MIN001) Double amount,
+            @NotNull(message = NUM) @DecimalMin(value = "0.01", message = MIN001) BigDecimal amount,
             String documentId) {}
 
     /** {@code ChargeTabDto}. */
@@ -130,9 +130,13 @@ public class PosLoyaltyController {
         return svc.earnManual(dto.partnerId(), dto.documentId(), dto.amount(), dto.reason());
     }
 
+    /**
+     * Accounting Wave D4 (deviation: Nest has no idempotency here): redeeming points issues store credit with a
+     * journal, so the route requires an {@code Idempotency-Key}; a retried request replays instead of redeeming twice.
+     */
     @PostMapping("/redeem")
     @ResponseStatus(HttpStatus.CREATED)
-    @Idempotent(keepStatus = true)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.POS__CHECKOUT)
     public Map<String, Object> redeem(@Valid @RequestBody RedeemPointsRequest dto) {
         return svc.redeemPoints(dto.partnerId(), dto.points(), dto.documentId());
@@ -144,18 +148,22 @@ public class PosLoyaltyController {
         return svc.getCredit(partnerId);
     }
 
+    /** Accounting Wave D4 (deviation from Nest): a money route, so it requires an {@code Idempotency-Key}. */
     @PostMapping("/credit/issue")
     @ResponseStatus(HttpStatus.CREATED)
-    @Idempotent(keepStatus = true)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.POS__OVERRIDE)
     public Map<String, Object> issueCredit(@Valid @RequestBody IssueCreditRequest dto) {
         return svc.issueCredit(dto.partnerId(), dto.amount(), dto.source(), dto.fundingAccountId(), dto.notes());
     }
 
-    /** R-series (audit P2-16): spending store credit outside a sale is a manager adjustment ({@code pos:override}). */
+    /**
+     * R-series (audit P2-16): spending store credit outside a sale is a manager adjustment ({@code pos:override}).
+     * Accounting Wave D4 (deviation from Nest): it writes the liability off, so it requires an {@code Idempotency-Key}.
+     */
     @PostMapping("/credit/redeem")
     @ResponseStatus(HttpStatus.CREATED)
-    @Idempotent(keepStatus = true)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.POS__OVERRIDE)
     public Map<String, Object> redeemCredit(@Valid @RequestBody RedeemCreditRequest dto) {
         return svc.redeemCredit(dto.partnerId(), dto.amount(), dto.documentId());

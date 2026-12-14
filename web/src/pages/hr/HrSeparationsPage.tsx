@@ -116,7 +116,7 @@ function Detail({ id }: { id: string }) {
                 {(accounts?.data ?? []).filter((a) => a.isPostable !== false).map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}
               </select>
             </Field>
-            <Button disabled={!accountId} onClick={() => post.mutate({ path: `/hr/separations/${id}/pay`, body: { accountId } }, done(tx('Settlement paid')))}>{tx('Record payment')}</Button>
+            <Button disabled={!accountId} onClick={() => post.mutate({ path: `/hr/separations/${id}/pay`, body: { accountId }, money: true }, done(tx('Settlement paid')))}>{tx('Record payment')}</Button>
           </div>
         )}
       </Section>

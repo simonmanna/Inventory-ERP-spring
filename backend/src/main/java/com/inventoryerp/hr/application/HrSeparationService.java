@@ -331,6 +331,11 @@ public class HrSeparationService {
         }
         LocalDate last = HrRows.date(s.get("lastWorkingDay"));
         return hr.inTx(() -> {
+            // Wave D4: approved once. Two submits at once both passed the status check above; the journal's key kept
+            // the ledger to one entry, but the gratuity-provision movement was written twice.
+            rows.jdbc().sql("SELECT id FROM \"HrSeparation\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(id, org()).query(String.class).list();
+            open(id);
             Map<String, Object> journal = posting.post(new PostingRequest("GEN", Instant.now(), "Final settlement "
                     + s.get("separationNumber"), null, null, "hr_separation", id, "primary", "hr_separation:" + id, null,
                     null, null, jl));
@@ -359,18 +364,27 @@ public class HrSeparationService {
         });
     }
 
-    /** Pay the approved settlement: Dr net pay payable, Cr the account. */
+    /**
+     * Pay the approved settlement: Dr net pay payable, Cr the account. Accounting Wave D4: the settlement row is locked
+     * and its status read again under the lock. Before, two submits at once were both answered as paid (the journal's
+     * key, {@code hr_separation_payment:<id>}, kept the ledger to one entry); now the second is refused.
+     */
     public Map<String, Object> pay(String id, Map<String, Object> dto) {
-        Map<String, Object> s = get(id);
-        if (!"APPROVED".equals(s.get("status"))) {
+        if (!"APPROVED".equals(get(id).get("status"))) {
             throw ApiException.badRequest("Only an approved settlement can be paid");
         }
         String accountId = str(dto.get("accountId"));
         if (accountId == null) {
             throw ApiException.badRequest("accountId is required");
         }
-        BigDecimal net = dec(s.get("netAmount"));
         return hr.inTx(() -> {
+            rows.jdbc().sql("SELECT id FROM \"HrSeparation\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(id, org()).query(String.class).list();
+            Map<String, Object> s = get(id);
+            if (!"APPROVED".equals(s.get("status"))) {
+                throw ApiException.badRequest("Only an approved settlement can be paid");
+            }
+            BigDecimal net = dec(s.get("netAmount"));
             Object journalId = null;
             if (net.signum() > 0) {
                 Map<String, Object> j = posting.post(new PostingRequest("GEN", Instant.now(), "Settlement paid "

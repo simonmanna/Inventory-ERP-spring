@@ -1,6 +1,6 @@
 {
   "name": "POS back office: sales reports on a fixed empty range, posting monitor, loyalty, credit, receipts, digital menu",
-  "vars": { "org": "DEMO", "email": "admin@demo.test", "password": "Admin@123", "range": "fromDate=2020-01-01&toDate=2020-01-07" },
+  "vars": { "org": "DEMO", "email": "admin@demo.test", "password": "Admin@123", "range": "fromDate=2020-01-01&toDate=2020-01-07", "kCredit": "7b2e0f1d-2e66-4a7f-8b76-0000000000d4" },
   "steps": [
     { "name": "login", "method": "POST", "path": "/api/v1/auth/login", "body": { "organizationCode": "{{org}}", "email": "{{email}}", "password": "{{password}}" }, "capture": { "token": "$.accessToken" } },
     { "name": "filter options", "method": "GET", "path": "/api/v1/pos/reports/filter-options?{{range}}" },
@@ -24,7 +24,7 @@
     { "name": "posting monitor retry missing", "method": "POST", "path": "/api/v1/pos/posting-monitor/jobs/00000000-0000-4000-8000-000000000000/retry" },
     { "name": "posting monitor resolve no note", "method": "POST", "path": "/api/v1/pos/posting-monitor/exceptions/00000000-0000-4000-8000-000000000000/resolve", "body": { "status": "resolved", "note": " " } },
     { "name": "loyalty program", "method": "GET", "path": "/api/v1/pos/loyalty/program" },
-    { "name": "store credit issue: under min", "method": "POST", "path": "/api/v1/pos/loyalty/credit/issue", "body": { "partnerId": "x", "amount": 0, "source": "gift_card", "fundingAccountId": "x" } },
+    { "name": "store credit issue: under min", "method": "POST", "path": "/api/v1/pos/loyalty/credit/issue", "headers": { "Idempotency-Key": "{{kCredit}}" }, "body": { "partnerId": "x", "amount": 0, "source": "gift_card", "fundingAccountId": "x" } },
     { "name": "open credit", "method": "GET", "path": "/api/v1/pos/credit/open?pageSize=5" },
     { "name": "statement: unknown customer", "method": "GET", "path": "/api/v1/pos/customers/00000000-0000-4000-8000-000000000000/statement" },
     { "name": "receipts page", "method": "GET", "path": "/api/v1/pos/receipts?pageSize=5&dateFrom=2020-01-01&dateTo=2020-01-07" },

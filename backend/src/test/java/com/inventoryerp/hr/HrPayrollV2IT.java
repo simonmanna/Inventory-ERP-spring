@@ -189,10 +189,49 @@ class HrPayrollV2IT extends ApiTestSupport {
 
             String bank = jdbc.sql("SELECT id FROM \"Account\" WHERE \"organizationId\" = ? AND code = '1200'")
                     .param(demoOrg).query(String.class).single();
-            JsonNode paid = checked(201, "POST", "/hr/payroll/runs/" + runId + "/settle", Map.of("accountId", bank));
+            // Accounting Wave D4: paying needs an Idempotency-Key, and two submits at once pay the run once.
+            String settle = "/hr/payroll/runs/" + runId + "/settle";
+            Res noKey = unkeyed("POST", settle, Map.of("accountId", bank));
+            assertThat(noKey.status()).as(noKey.raw().body()).isEqualTo(400);
+            assertThat(noKey.body().get("message").asString()).contains("Idempotency-Key header is required");
+            List<String> keys = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString());
+            List<Res> both = atOnce(2, i -> sendKeyed(keys.get(i), "POST", settle, Map.of("accountId", bank)));
+            assertThat(both.stream().filter(r -> r.status() == 201)).as(both.stream().map(r -> r.raw().body()).toList()
+                    .toString()).hasSize(1);
+            assertThat(both.stream().filter(r -> r.status() != 201)).allMatch(r -> r.status() == 400
+                    && r.raw().body().contains("Only an APPROVED payroll run can be paid"));
+            int winner = both.get(0).status() == 201 ? 0 : 1;
+            JsonNode paid = both.get(winner).body();
             assertThat(dec(paid.get("amount"))).isEqualByComparingTo("813000");
-            assertThat(as("POST", "/hr/payroll/runs/" + runId + "/settle", Map.of("accountId", bank)).status())
-                    .isEqualTo(400);
+            assertThat(jdbc.sql("SELECT \"postingKey\" FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND"
+                    + " \"sourceType\" = 'payroll_payment' AND \"postingKey\" LIKE ?").params(demoOrg, "%" + runId)
+                    .query(String.class).list()).as("one payment journal, keyed on the run")
+                    .containsExactly("payroll_payment:" + runId);
+            assertThat(jdbc.sql("SELECT count(*) FROM \"HrPayrollPayment\" WHERE \"runId\" = ?").param(runId)
+                    .query(Long.class).single()).isEqualTo(1);
+            Res replay = sendKeyed(keys.get(winner), "POST", settle, Map.of("accountId", bank));
+            assertThat(replay.status()).as(replay.raw().body()).isEqualTo(201);
+            assertThat(replay.body().get("id").asString()).as("a retry replays the payment").isEqualTo(
+                    paid.get("id").asString());
+            assertThat(as("POST", settle, Map.of("accountId", bank)).status()).isEqualTo(400);
+
+            // The same for a statutory remittance: one payment per period and code.
+            Map<String, Object> remittance = Map.of("periodId", periodId, "statutoryCode", "NSSF", "accountId", bank);
+            Res remitNoKey = unkeyed("POST", "/hr/payroll/remittances/pay", remittance);
+            assertThat(remitNoKey.status()).as(remitNoKey.raw().body()).isEqualTo(400);
+            assertThat(remitNoKey.body().get("message").asString()).contains("Idempotency-Key header is required");
+            List<Res> remits = atOnce(2, i -> as("POST", "/hr/payroll/remittances/pay", remittance));
+            assertThat(remits.stream().filter(r -> r.status() == 201)).as(remits.stream().map(r -> r.raw().body())
+                    .toList().toString()).hasSize(1);
+            assertThat(remits.stream().filter(r -> r.status() != 201)).allMatch(r -> r.status() == 400
+                    && r.raw().body().contains("NSSF for this period is already paid"));
+            assertThat(jdbc.sql("SELECT \"postingKey\" FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND"
+                    + " \"sourceType\" = 'payroll_remittance' AND \"postingKey\" LIKE ?").params(demoOrg,
+                    "payroll_remittance:" + periodId + ":%").query(String.class).list())
+                    .as("one remittance journal, keyed on the period and code")
+                    .containsExactly("payroll_remittance:" + periodId + ":NSSF");
+            assertThat(dec(remits.stream().filter(r -> r.status() == 201).findFirst().orElseThrow().body()
+                    .get("amount"))).isEqualByComparingTo("165000");
             ok(201, "POST", "/hr/payroll/runs/" + runId + "/reverse", Map.of("reason", "test cleanup"));
             assertThat(jdbc.sql("SELECT status::text FROM \"HrPayrollPeriod\" WHERE id = ?").param(periodId)
                     .query(String.class).single()).isEqualTo("OPEN");

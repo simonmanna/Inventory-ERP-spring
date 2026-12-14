@@ -2,6 +2,7 @@ package com.inventoryerp.hr.web;
 
 import com.inventoryerp.hr.application.HrSeparationService;
 import com.inventoryerp.kernel.modules.RequiresModule;
+import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import java.time.LocalDate;
@@ -94,8 +95,10 @@ public class HrSeparationController {
         return separations.approve(id);
     }
 
+    /** Accounting Wave D4: a money route, so it requires an {@code Idempotency-Key}. */
     @PostMapping("/{id}/pay")
     @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.HR__PAYROLL_SETTINGS)
     public Map<String, Object> pay(@PathVariable String id, @RequestBody Map<String, Object> dto) {
         return separations.pay(id, dto);

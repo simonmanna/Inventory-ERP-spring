@@ -187,7 +187,14 @@ public class HrPayrollOpsService {
         return out;
     }
 
-    /** Pay a statutory payable for a period: Dr the payable, Cr the bank / cash account. */
+    /**
+     * Pay a statutory payable for a period: Dr the payable, Cr the bank / cash account.
+     *
+     * <p>Accounting Wave D4: one payment per period and code. The "already paid" check ran before the transaction, so
+     * of two submits at once the second got as far as the insert and failed on the table's unique index (a generic
+     * 409). Now the period and code are locked and the schedule is read under the lock, so the second submit gets
+     * "already paid"; the journal is keyed {@code payroll_remittance:<period>:<code>} (it was keyed on a random id).
+     */
     public Map<String, Object> payRemittance(Map<String, Object> dto) {
         String periodId = str(dto.get("periodId"));
         String code = str(dto.get("statutoryCode"));
@@ -195,26 +202,29 @@ public class HrPayrollOpsService {
         if (periodId == null || code == null || accountId == null) {
             throw ApiException.badRequest("periodId, statutoryCode and accountId are required");
         }
-        Map<String, Object> schedule = remittances(periodId);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> row = ((List<Map<String, Object>>) schedule.get("rows")).stream()
-                .filter(r -> code.equals(r.get("statutoryCode"))).findFirst()
-                .orElseThrow(() -> ApiException.badRequest("Nothing to remit for " + code + " in this period"));
-        if (row.get("payment") != null) {
-            throw ApiException.badRequest(code + " for this period is already paid");
-        }
-        BigDecimal total = (BigDecimal) row.get("total");
-        Map<String, Object> sample = rows.queryOne("SELECT l.\"payableKey\" FROM \"HrPayrollResultLine\" l JOIN"
-                + " \"HrPayrollRun\" r ON r.id = l.\"runId\" WHERE l.\"organizationId\" = ? AND r.\"periodId\" = ? AND"
-                + " l.\"statutoryCode\" = ? AND l.\"payableKey\" IS NOT NULL LIMIT 1", org(), periodId, code);
-        String payable = accounts.byMapping((String) sample.get("payableKey"));
         LocalDate paidOn = HrRows.date(dto.get("paidOn")) == null ? LocalDate.now(ZoneOffset.UTC)
                 : HrRows.date(dto.get("paidOn"));
         return hr.inTx(() -> {
+            rows.jdbc().sql("SELECT pg_advisory_xact_lock(hashtext(?))").param("hr-remittance:" + org() + ":" + periodId
+                    + ":" + code).query((rs, n) -> 1).list();
+            Map<String, Object> schedule = remittances(periodId);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> row = ((List<Map<String, Object>>) schedule.get("rows")).stream()
+                    .filter(r -> code.equals(r.get("statutoryCode"))).findFirst()
+                    .orElseThrow(() -> ApiException.badRequest("Nothing to remit for " + code + " in this period"));
+            if (row.get("payment") != null) {
+                throw ApiException.badRequest(code + " for this period is already paid");
+            }
+            BigDecimal total = (BigDecimal) row.get("total");
+            Map<String, Object> sample = rows.queryOne("SELECT l.\"payableKey\" FROM \"HrPayrollResultLine\" l JOIN"
+                    + " \"HrPayrollRun\" r ON r.id = l.\"runId\" WHERE l.\"organizationId\" = ? AND r.\"periodId\" = ?"
+                    + " AND l.\"statutoryCode\" = ? AND l.\"payableKey\" IS NOT NULL LIMIT 1", org(), periodId, code);
+            String payable = accounts.byMapping((String) sample.get("payableKey"));
             String id = UUID.randomUUID().toString();
             Map<String, Object> journal = posting.post(new PostingRequest("GEN", HrPayrollEngineV2.utc(paidOn),
-                    code + " remittance", null, null, "payroll_remittance", id, "primary", "payroll_remittance:" + id,
-                    null, null, null, List.of(PostingRequest.Line.debit(payable, total, code + " payable cleared"),
+                    code + " remittance", null, null, "payroll_remittance", id, "primary", "payroll_remittance:"
+                            + periodId + ":" + code, null, null, null, List.of(
+                            PostingRequest.Line.debit(payable, total, code + " payable cleared"),
                             PostingRequest.Line.credit(accountId, total, code + " remittance"))));
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("id", id);
@@ -234,28 +244,40 @@ public class HrPayrollOpsService {
 
     // ------------------------------------------------------------------ net pay settlement (HP-7)
 
-    /** Pay an approved run's net pay from one account: Dr net pay payable, Cr the account; run and payslips PAID. */
+    /**
+     * Pay an approved run's net pay from one account: Dr net pay payable, Cr the account; run and payslips PAID.
+     *
+     * <p>Accounting Wave D4: a run is paid once. The status check ran before the transaction, so of two submits at
+     * once the second got as far as the insert and failed on the table's unique index (a generic 409). Now the run row
+     * is locked and its status is read under the lock, so the second submit gets the status message; the journal is
+     * keyed {@code payroll_payment:<run>} (it was keyed on a random id).
+     */
     public Map<String, Object> settleRun(String runId, Map<String, Object> dto) {
-        Map<String, Object> run = engine.requireRun(runId);
-        if (!"APPROVED".equals(run.get("status"))) {
+        if (!"APPROVED".equals(engine.requireRun(runId).get("status"))) {
             throw ApiException.badRequest("Only an APPROVED payroll run can be paid");
         }
         String accountId = str(dto.get("accountId"));
         if (accountId == null) {
             throw ApiException.badRequest("accountId is required");
         }
-        BigDecimal net = dec(run.get("totalNet"));
-        if (net == null || net.signum() <= 0) {
-            throw ApiException.badRequest("The run has no net pay to settle");
-        }
         LocalDate paidOn = HrRows.date(dto.get("paidOn")) == null ? LocalDate.now(ZoneOffset.UTC)
                 : HrRows.date(dto.get("paidOn"));
-        String netPayable = accounts.byMapping("net_pay_payable");
         return hr.inTx(() -> {
+            rows.jdbc().sql("SELECT id FROM \"HrPayrollRun\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(runId, org()).query(String.class).list();
+            Map<String, Object> run = engine.requireRun(runId);
+            if (!"APPROVED".equals(run.get("status"))) {
+                throw ApiException.badRequest("Only an APPROVED payroll run can be paid");
+            }
+            BigDecimal net = dec(run.get("totalNet"));
+            if (net == null || net.signum() <= 0) {
+                throw ApiException.badRequest("The run has no net pay to settle");
+            }
+            String netPayable = accounts.byMapping("net_pay_payable");
             String id = UUID.randomUUID().toString();
             Map<String, Object> journal = posting.post(new PostingRequest("GEN", HrPayrollEngineV2.utc(paidOn),
                     "Net pay " + run.get("runNumber"), null, null, "payroll_payment", id, "primary",
-                    "payroll_payment:" + id, null, null, null, List.of(
+                    "payroll_payment:" + runId, null, null, null, List.of(
                             PostingRequest.Line.debit(netPayable, net, "Net pay payable cleared"),
                             PostingRequest.Line.credit(accountId, net, "Salaries paid " + run.get("runNumber")))));
             Map<String, Object> data = new LinkedHashMap<>();

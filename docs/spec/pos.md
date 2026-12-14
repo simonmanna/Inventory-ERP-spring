@@ -962,6 +962,34 @@ loyalty money routes become retry-safe"). Items 1–4 and the two ⚑ points awa
 Tests: `PosLineMatchingIT` (2, red before the fix), `PosCloseUnsyncedIT` (2), `PosTabPaymentIT` (4), web
 `cart-guard.test.ts` (3). Adapted: `PosFlows4IT`, `PosLoyaltyReopenIT` (a tab payment needs a shift).
 
+### Accounting Wave D4: store credit and points redemption cannot post twice (2026-12-14, branch `phase/D-acct-d4`)
+
+Deviation from Nest (Nest has no idempotency on these routes). Approved by the owner with the Wave D plan on
+2026-12-14 (step D4, "retry safety"). It tightens item 6 of the section above, where the key was optional.
+
+1. **Three routes now require an `Idempotency-Key`**: `POST /pos/loyalty/redeem`, `POST /pos/loyalty/credit/issue`,
+   `POST /pos/loyalty/credit/redeem`.
+   - Without the header: 400 "An Idempotency-Key header is required for this operation so a retry can never charge
+     twice." (the same answer as every other money route).
+   - The same key with the same body replays the first answer. The same key with another body is refused (409).
+   - Why: each of them posts a journal. The web sent no key, so a double click or a retry after a lost answer issued
+     the credit, wrote it off or redeemed the points a second time.
+   - `earn` and `tab/charge` keep the optional key (they post nothing).
+2. **The journals carry a posting key taken from the row they belong to.** They had none.
+   - Manual issue: `store_credit_issue:<StoreCreditLedger row>`.
+   - Manual write-off: `store_credit_write_off:<StoreCreditLedger row>`.
+   - Points redemption: `store_credit:loyalty_redemption:<LoyaltyLedger row>`.
+   - Credit from a refund or a no-receipt return keeps its key (`store_credit:refund:<document>`).
+3. **Store-credit amounts are exact decimals** (`BigDecimal`) on issue and write-off. They were added up in doubles.
+   The JSON is unchanged: `amount` is still a number, `balance` is still returned as a number.
+4. **Web**: `CustomerProfileDialog` sends both calls through `idempotentPost`, which keeps one key until the server
+   answers. No other client calls these routes (the Android app does not).
+
+Tests: `StoreCreditRetryIT` (3: issue, write-off, points redemption; red before the fix). The test client
+(`ApiTestSupport`) keys these routes automatically, so `PosMoneyIT`, `PosLoyaltyReopenIT`, `PosLoyaltyLockingIT`,
+`PosTabPaymentIT` and `PosFlows4IT` are unchanged. Parity scenario `pos-backoffice.json` sends a key on its
+store-credit step.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

@@ -4,7 +4,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Row } from '@/features/hr/hr-pro-api';
 import { notify } from '@/lib/notify';
-import { apiErrorMessage } from '@/lib/api-error';
+import { describeApiError } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 
 /** Small building blocks shared by the HP-1…HP-10 HR screens. */
@@ -88,10 +88,13 @@ export function PageHeader({ title, subtitle }: { title: string; subtitle: strin
   );
 }
 
-/** Run a mutation with a success toast and the server's error message on failure. */
+/**
+ * Run a mutation with a success toast and, on failure, the server's error message (for a payment sent with an
+ * Idempotency-Key: what is known about an attempt that got no answer).
+ */
 export function done(success: string, failure?: string) {
   return {
     onSuccess: () => notify.success(success),
-    onError: (err: unknown) => notify.error(apiErrorMessage(err, failure ?? tx('The action failed'))),
+    onError: (err: unknown) => notify.error(describeApiError(err, failure ?? tx('The action failed'))),
   };
 }

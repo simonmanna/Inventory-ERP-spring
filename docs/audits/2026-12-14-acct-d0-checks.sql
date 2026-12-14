@@ -137,6 +137,31 @@ SELECT x."expenseCode", x.status::text AS status, x."supplierId" AS expense_supp
         OR x.status::text IN ('VOID', 'CANCELLED'))
  ORDER BY x."expenseCode";
 
+\echo '== D4 retry safety: journals of store credit, loyalty, payroll, deposits and separations by source type, and how many carry no posting key'
+SELECT e."sourceType", count(*) AS entries, count(*) FILTER (WHERE e."postingKey" IS NULL) AS without_key,
+       count(*) FILTER (WHERE e.status::text = 'reversed') AS reversed
+  FROM "JournalEntry" e
+ WHERE e."organizationId" = (SELECT id FROM d0_org)
+   AND (e."sourceType" ILIKE '%store_credit%' OR e."sourceType" ILIKE '%loyal%' OR e."sourceType" ILIKE '%payroll%'
+        OR e."sourceType" ILIKE '%deposit%' OR e."sourceType" ILIKE '%separation%')
+ GROUP BY 1 ORDER BY 1;
+
+\echo '== D4 likely double posts: same source and amount, twice within 2 minutes, neither reversed (review each)'
+SELECT a."sourceType", a."sourceId", a."entryNumber" AS first_entry, b."entryNumber" AS second_entry,
+       a."postingDate"::date AS day, t.amount
+  FROM "JournalEntry" a
+  JOIN "JournalEntry" b ON b."organizationId" = a."organizationId" AND b."sourceType" = a."sourceType"
+   AND b."sourceId" IS NOT DISTINCT FROM a."sourceId" AND b.id <> a.id
+   AND (b."createdAt", b.id) > (a."createdAt", a.id)
+   AND b."createdAt" - a."createdAt" < interval '2 minutes'
+  CROSS JOIN LATERAL (SELECT sum(l."baseDebit") AS amount FROM "JournalLine" l WHERE l."journalEntryId" = a.id) t
+ WHERE a."organizationId" = (SELECT id FROM d0_org) AND a.status::text = 'posted' AND b.status::text = 'posted'
+   AND a."reversalOfId" IS NULL AND b."reversalOfId" IS NULL
+   AND (a."sourceType" ILIKE '%store_credit%' OR a."sourceType" ILIKE '%loyal%' OR a."sourceType" ILIKE '%payroll%'
+        OR a."sourceType" ILIKE '%deposit%' OR a."sourceType" ILIKE '%separation%')
+   AND t.amount = (SELECT sum(l."baseDebit") FROM "JournalLine" l WHERE l."journalEntryId" = b.id)
+ ORDER BY a."createdAt";
+
 \echo '== Open ledger integrity findings (nightly run)'
 SELECT f.*
   FROM "LedgerIntegrityFinding" f

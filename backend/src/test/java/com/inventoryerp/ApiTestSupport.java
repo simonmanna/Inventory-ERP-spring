@@ -166,6 +166,9 @@ public abstract class ApiTestSupport {
                     + "|payments/[^/]+/allocations|payments/mobile-money"
                     // POS readiness 2026-12-08: a tab payment is a money route
                     + "|pos/loyalty/tab/settle"
+                    // Accounting Wave D4: store credit, points redemption and the payroll payments
+                    + "|pos/loyalty/(redeem|credit/(issue|redeem))"
+                    + "|hr/(payroll/(remittances/pay|runs/[^/]+/settle)|separations/[^/]+/pay)"
                     + "|sales/(orders/[^/]+/(confirm|approve|invoices|deposits|apply-deposits|deliveries"
                     + "|milestones/[^/]+/invoice)|change-requests/[^/]+/approve|invoices/(batch|[^/]+/write-off)"
                     + "|credit-notes(/[^/]+/(allocate|refund))?"
@@ -231,6 +234,40 @@ public abstract class ApiTestSupport {
     /** Admin call. */
     protected Res as(String method, String path, Object body) {
         return call(method, path, body, adminToken);
+    }
+
+    /** Admin call carrying the given {@code Idempotency-Key}. */
+    protected Res sendKeyed(String key, String method, String path, Object body) {
+        return call(method, path, body, Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", key));
+    }
+
+    /** Admin call that sends no {@code Idempotency-Key}, also on a route the test client keys automatically. */
+    protected Res unkeyed(String method, String path, Object body) {
+        return call(method, path, body, Map.of("Authorization", "Bearer " + adminToken, NO_IDEMPOTENCY_KEY, "1"));
+    }
+
+    /** {@code n} calls released at the same moment, one thread each; the results in call order. */
+    protected static List<Res> atOnce(int n, java.util.function.IntFunction<Res> body) {
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.CompletableFuture<Res>> calls = new ArrayList<>();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+        for (int i = 0; i < n; i++) {
+            int idx = i;
+            calls.add(java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try {
+                    go.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return body.apply(idx);
+            }, pool));
+        }
+        go.countDown();
+        try {
+            return calls.stream().map(java.util.concurrent.CompletableFuture::join).toList();
+        } finally {
+            pool.shutdown();
+        }
     }
 
     /** Admin GET of a binary response (PDF, XLSX…). */

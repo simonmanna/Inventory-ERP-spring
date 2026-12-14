@@ -72,7 +72,9 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-loyalty-balance', partnerId] }),
   });
   const redeem = useMutation({
-    mutationFn: async (body: { points: number }) => (await api.post('/pos/loyalty/redeem', { partnerId, ...body })).data,
+    // Accounting Wave D4: redeeming points issues store credit. idempotentPost keeps one Idempotency-Key until the
+    // server answers, so a double click or a retry after a lost answer redeems once.
+    mutationFn: (body: { points: number }) => idempotentPost('/pos/loyalty/redeem', { partnerId, ...body }),
     onSuccess: (r: any) => {
       // R-series: redeemed points become store credit; the sale takes them as a Store credit tender.
       if (r?.storeCreditBalance != null) {
@@ -85,21 +87,22 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
       qc.invalidateQueries({ queryKey: ['pos-store-credit', partnerId] });
       setRedeemPoints('');
     },
-    onError: (e: any) => toast.error(e?.response?.data?.message || tx('Redemption failed')),
+    onError: (e: any) => toast.error(idempotencyOf(e)?.message || e?.response?.data?.message || tx('Redemption failed')),
   });
   const issueCredit = useMutation({
     // A-001: issuance is a manager-only, funded, capped operation. The cashier
     // UI requires pos:override and a named funding account (bank/expense) —
     // credit can never be minted out of thin air from the terminal.
-    mutationFn: async (body: { amount: number; source: string; fundingAccountId: string; notes?: string }) =>
-      (await api.post('/pos/loyalty/credit/issue', { partnerId, ...body })).data,
+    // Accounting Wave D4: one Idempotency-Key per issue (idempotentPost), so a retry never issues the credit twice.
+    mutationFn: (body: { amount: number; source: string; fundingAccountId: string; notes?: string }) =>
+      idempotentPost('/pos/loyalty/credit/issue', { partnerId, ...body }),
     onSuccess: (r: any) => {
       toast.success(tx('Issued {{v1}} credit. New balance: {{v2}}', { v1: fmt(body_credit_amount), v2: fmt(r.balance) }));
       qc.invalidateQueries({ queryKey: ['pos-credit', partnerId] });
       setCreditAmount('');
       setCreditFunding('');
     },
-    onError: (e: any) => toast.error(e?.response?.data?.message || tx('Issuance failed')),
+    onError: (e: any) => toast.error(idempotencyOf(e)?.message || e?.response?.data?.message || tx('Issuance failed')),
   });
   const canIssueCredit = usePosAuthStore((s) => s.user?.permissions?.includes('pos:override') ?? false);
   const [creditFunding, setCreditFunding] = useState('');
