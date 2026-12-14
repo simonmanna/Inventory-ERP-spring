@@ -181,6 +181,36 @@ export function useInvoices(params: {
   });
 }
 
+/**
+ * Every posted invoice a customer still owes on, oldest due first, for recording one receipt over several invoices.
+ * `/invoices` is paged newest first, so all pages are read: stopping at the first would hide the oldest debts. POS
+ * sales are returned apart (`pos`): they are settled on the sale itself, which also closes the till order.
+ */
+export function useOpenCustomerInvoices(partnerId: string) {
+  return useQuery({
+    queryKey: ['invoices', 'open-for-receipt', partnerId],
+    enabled: !!partnerId,
+    queryFn: async () => {
+      const rows = new Map<string, Invoice & { source?: string }>();
+      for (const paymentStatus of ['unpaid', 'partially_paid']) {
+        for (let page = 1; ; page += 1) {
+          const { data, meta } = (await api.get<PaginatedResult<Invoice & { source?: string }>>('/invoices', {
+            params: { partnerId, status: 'posted', paymentStatus, page, pageSize: 200 },
+          })).data;
+          data.forEach((d) => rows.set(d.id, d));
+          if (page >= meta.totalPages) break;
+        }
+      }
+      const open = [...rows.values()].filter((d) => Number(d.amountResidual) > 0);
+      const due = (d: Invoice) => String(d.dueDate ?? d.issueDate);
+      return {
+        invoices: open.filter((d) => d.source !== 'pos').sort((a, b) => due(a).localeCompare(due(b))),
+        pos: open.filter((d) => d.source === 'pos'),
+      };
+    },
+  });
+}
+
 export function useInvoice(id: string | undefined) {
   return useQuery({
     queryKey: ['invoice', id],
@@ -284,6 +314,7 @@ export function useCreatePayment() {
   return useMutation({
     mutationFn: (input: CreatePaymentInput) => idempotentPost('/payments', input),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['payments'] });
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['invoice'] });
     },

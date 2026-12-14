@@ -254,6 +254,8 @@ interface PaymentRow {
 }
 
 function TabPayments({ partnerId, direction }: { partnerId: string; direction: 'inbound' | 'outbound' }) {
+  const navigate = useNavigate();
+  const canReceive = useAuthStore((s) => s.hasPermission(PERMISSIONS.payment.create)) && direction === 'inbound';
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [loading, setLoading] = useState(true);
   const endpoint = direction === 'inbound' ? '/payments' : '/supplier-payments';
@@ -269,6 +271,11 @@ function TabPayments({ partnerId, direction }: { partnerId: string; direction: '
 
   return (
     <Card>
+      {canReceive && (
+        <div className="flex justify-end border-b p-3">
+          <Button size="sm" onClick={() => navigate(`/payments/new?partnerId=${partnerId}`)}>{tx('Receive payment')}</Button>
+        </div>
+      )}
       <CardContent className="p-0">
         <Table>
           <TableHeader>

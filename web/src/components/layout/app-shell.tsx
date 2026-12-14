@@ -1197,10 +1197,10 @@ export function AppShell() {
       )
       .sort((a, b) => b.to.length - a.to.length)[0];
   const current = currentItem?.label ?? (location.pathname === '/' ? tx('Dashboard') : '');
-  // Sales Reports has a nav item below it (Customer Reports), so it matches exactly; it still stands for the report
-  // pages that have no item of their own.
+  // Sales Reports and Customer Receipts have a nav item below them (Customer Reports, Mobile Money), so they match
+  // exactly; they still stand for their pages that have no item of their own (a report page, one receipt).
   const matchExact = (to: string) =>
-    EXACT_MATCH_ROUTES.has(to) && !(to === '/sales/reports' && currentItem?.to === to);
+    EXACT_MATCH_ROUTES.has(to) && !((to === '/sales/reports' || to === '/payments') && currentItem?.to === to);
 
   const logout = () => {
     clear();

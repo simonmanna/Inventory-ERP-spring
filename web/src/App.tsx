@@ -165,6 +165,7 @@ const PaymentsPage = lazy(() => import('@/pages/invoicing/payments').then((m) =>
 const MobileMoneyPage = lazy(() => import('@/pages/invoicing/MobileMoneyPage').then((m) => ({ default: m.MobileMoneyPage })));
 const BankImportPage = lazy(() => import('@/pages/money/BankImportPage').then((m) => ({ default: m.BankImportPage })));
 const LabelPrintPage = lazy(() => import('@/pages/labels/LabelPrintPage').then((m) => ({ default: m.LabelPrintPage })));
+const ReceivePaymentPage = lazy(() => import('@/pages/invoicing/receive-payment').then((m) => ({ default: m.ReceivePaymentPage })));
 const PaymentDetailPage = lazy(() => import('@/pages/invoicing/payment-detail').then((m) => ({ default: m.PaymentDetailPage })));
 const ReceiptsPage = lazy(() => import('@/pages/pos/ReceiptsPage').then((m) => ({ default: m.ReceiptsPage })));
 const FiscalQueuePage = lazy(() => import('@/pages/pos/FiscalQueuePage').then((m) => ({ default: m.FiscalQueuePage })));
@@ -412,6 +413,7 @@ export function App() {
             <Route path="/accounts/bank-import" element={<RequirePermission permission={PERMISSIONS.bankAccount.update}><BankImportPage /></RequirePermission>} />
             <Route path="/labels" element={<RequirePermission permission={PERMISSIONS.label.print}><LabelPrintPage /></RequirePermission>} />
             <Route path="/payments/mobile-money" element={<RequirePermission permission={PERMISSIONS.payment.read}><MobileMoneyPage /></RequirePermission>} />
+            <Route path="/payments/new" element={<RequirePermission permission={PERMISSIONS.payment.create}><ReceivePaymentPage /></RequirePermission>} />
             <Route path="/payments/:id" element={<RequirePermission permission={PERMISSIONS.payment.read}><PaymentDetailPage /></RequirePermission>} />
             <Route path="/pos/receipts" element={<ReceiptsPage />} />
             <Route path="/pos/receipts/:invoiceId" element={<ReceiptDetailPage />} />
