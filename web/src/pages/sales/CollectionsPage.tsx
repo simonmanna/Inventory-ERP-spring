@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { HandCoins, Play, Plus } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
@@ -44,6 +45,7 @@ export function CollectionsPage() {
 }
 
 function Worklist() {
+  const canReceive = useAuthStore((s) => s.hasPermission(PERMISSIONS.payment.create));
   const [bucket, setBucket] = useState('');
   const { data } = useQuery({ queryKey: ['sales', 'worklist', bucket], queryFn: async () => (await api.get<WorkRow[]>('/sales/collections/worklist', { params: bucket ? { bucket } : {} })).data });
   return (
@@ -60,7 +62,7 @@ function Worklist() {
           <tbody>
             {(data ?? []).map((r) => (
               <tr key={r.partnerId} className="border-t">
-                <td className="px-3 py-2 font-medium">{r.partnerName}{r.creditHold && <span className="ml-2 rounded bg-rose-600 px-1.5 text-xs text-white">{tx('Hold')}</span>}</td>
+                <td className="px-3 py-2 font-medium">{canReceive ? <Link to={`/payments/new?partnerId=${r.partnerId}`} title={tx('Receive payment')} className="text-primary hover:underline">{r.partnerName}</Link> : r.partnerName}{r.creditHold && <span className="ml-2 rounded bg-rose-600 px-1.5 text-xs text-white">{tx('Hold')}</span>}</td>
                 {[r.open, r.current, r.d30, r.d60, r.d90, r.over90].map((v, i) => <td key={i} className={cn('px-3 py-2 text-right tabular-nums', i === 5 && Number(v) > 0 && 'text-rose-600')}>{Number(v) ? money(v) : '—'}</td>)}
                 <td className="px-3 py-2 text-xs">{r.lastLevel ? `L${r.lastLevel} · ${date(r.lastDunnedAt!)}` : '—'}</td>
                 <td className="px-3 py-2 text-xs">{r.promisedDate ? date(r.promisedDate) : '—'}</td>

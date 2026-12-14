@@ -90,6 +90,23 @@ Improvement beyond Nest parity, web plus one DMS record type; no route, posting 
   a failed upload leaves the payment booked and points to the payment page. The receipt page
   (`/payments/:id`) has an attachments card and shows the tender account. POS invoices file proof on the invoice.
 
+### Receive payment form (owner request, 2026-12-14)
+
+Improvement beyond Nest parity, web only: `POST /payments` already took several allocations.
+
+- **`/payments/new`** (`payment:create`; `?partnerId=` preselects the customer). It opens from Customer Receipts, the
+  dashboard's "Record payment", the customer's Payments tab and a name in the Collections worklist.
+- It lists the customer's posted invoices with a balance, oldest due first. All pages of `GET /invoices` are read, so
+  old debts are not cut off. Typing the amount fills the oldest first; each line can be changed for a part payment.
+  Until an amount is typed, it follows the ticked invoices.
+- Money above the invoices stays unapplied on the receipt, only after the user ticks that it should. It is allocated
+  later from the receipt (`POST /payments/:id/allocations`). An advance for an order is still a customer deposit.
+- One receipt holds one currency. A customer owing in several picks the currency; a blank exchange rate uses the rate
+  table.
+- POS invoices are shown as links, not lines: they are settled on the sale, which also closes the till order.
+- Not included: several methods in one receipt, and tax withheld by the customer (`withholdingAmount` on the route).
+- Tests: `ReceivePaymentIT`, `receipt-allocation.test.ts`.
+
 ### Customer deposits: receipt details, approval gates, release on invoice cancel (owner request, 2026-11-29)
 
 Improvement beyond Nest parity. There is no new route or migration, and the P2, P9 and P10 postings do not change.

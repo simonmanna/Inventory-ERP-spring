@@ -288,7 +288,7 @@ export function DashboardPage() {
     { to: '/sales/quotations/new', label: tx('New quotation'), icon: ClipboardList, ok: hasPermission(PERMISSIONS.sales.quotationWrite) },
     { to: '/sales/orders/new', label: tx('New sales order'), icon: ShoppingCart, ok: hasPermission(PERMISSIONS.sales.orderWrite) },
     { to: '/invoices/new', label: tx('New invoice'), icon: FileText, ok: hasPermission(PERMISSIONS.invoice.create) },
-    { to: '/payments', label: tx('Record payment'), icon: HandCoins, ok: hasPermission(PERMISSIONS.payment.create) },
+    { to: '/payments/new', label: tx('Record payment'), icon: HandCoins, ok: hasPermission(PERMISSIONS.payment.create) },
     { to: '/procurement/purchase-orders/new', label: tx('New purchase'), icon: Truck, ok: hasPermission(PERMISSIONS.procurement.purchaseOrder.create) },
     { to: '/products/new', label: tx('Add product'), icon: Package, ok: hasPermission(PERMISSIONS.product.create) },
     { to: '/partners', label: tx('Add customer'), icon: UserPlus, ok: hasPermission(PERMISSIONS.partner.create) },

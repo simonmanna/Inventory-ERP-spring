@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Search, Eye } from 'lucide-react';
+import { Search, Eye, Plus } from 'lucide-react';
+import { PERMISSIONS } from '@erp/shared';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -9,9 +10,11 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { money, date, statusLabel } from '@/lib/format';
 import { usePayments, type Payment } from '@/features/invoicing/api';
 import { tx } from '@/lib/i18n/tx';
+import { useAuthStore } from '@/stores/auth.store';
 
 export function PaymentsPage() {
   const navigate = useNavigate();
+  const canReceive = useAuthStore((s) => s.permissions.includes(PERMISSIONS.payment.create));
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const search = useDebouncedValue(searchInput, 300);
@@ -50,11 +53,14 @@ export function PaymentsPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">{tx('Customer Receipts')}</h1>
-        <p className="text-sm text-muted-foreground">
-          {tx('Customer payments. Record a new one from an invoice\'s "Register payment".')}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">{tx('Customer Receipts')}</h1>
+          <p className="text-sm text-muted-foreground">
+            {tx('Money received from customers, the invoices it paid and what is still unapplied.')}
+          </p>
+        </div>
+        {canReceive && <Button asChild><Link to="/payments/new"><Plus className="mr-1 h-4 w-4" />{tx('Receive payment')}</Link></Button>}
       </div>
 
       <div className="relative max-w-sm">
