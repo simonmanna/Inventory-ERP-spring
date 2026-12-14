@@ -29,6 +29,11 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>The first two tests reproduce the two kinds of difference the audit found in the demo books; both failed before the
  * fix.
+ *
+ * <p>Accounting Wave D1 (2026-12-14): the unpaid part of a supplier's credit expense is a supplier debt. Its accrual
+ * credits the payable control account with the supplier as partner (ADR-S051), but the sub-ledger measure counted bills
+ * and receipts only, so the tie-out failed for every supplier with an unpaid expense. The two {@code D1} tests failed
+ * before the fix.
  */
 class ArApTieOutIT extends AccountingFixtures {
 
@@ -198,6 +203,160 @@ class ArApTieOutIT extends AccountingFixtures {
         assertThat(row).as("the supplier is in the AP reconciliation").isNotNull();
         assertThat(dec(row.get("values").get("difference"))).isEqualByComparingTo("0");
         assertThat(i8Partners(demoReport())).doesNotContain(supplier);
+    }
+
+    // ------------------------------------------------------------------ D1: supplier expenses are supplier debts
+
+    @Test
+    @DisplayName("D1: a supplier's unpaid credit expense is a supplier debt in the tie-out, the reconciliation, the"
+            + " aging, the supplier balance and the statement; a part-payment and a void follow")
+    void supplierExpenseIsASupplierDebt() {
+        ExpenseBooks x = expenseBooks();
+        Books b = x.b();
+        JsonNode clean = check(report(b), LedgerIntegrityService.AR_AP_TIEOUT);
+        assertThat(clean.get("ok").asBoolean()).as(clean.toString()).isTrue();
+
+        JsonNode exp = creditExpense(x, Map.of("amount", 1000));
+        String id = exp.get("id").asString();
+        String code = exp.get("expenseCode").asString();
+        assertSupplierDebt(x, "1000", code);
+        assertThat(partnerRow(runAs(b, "ap.reconciliation", LocalDate.now().minusDays(2)), x.supplier()))
+                .as("accrued today: no debt two days ago, in the ledger or the sub-ledger").isNull();
+
+        Res part = moneyAs(b, "POST", "/expenses/" + id + "/pay", Map.of("paymentMethod", "BANK_TRANSFER", "accountId",
+                x.bankId(), "amount", 300));
+        assertThat(part.status()).as(part.raw().body()).isEqualTo(200);
+        assertSupplierDebt(x, "700", code);
+
+        Res voided = moneyAs(b, "POST", "/expenses/" + id + "/void", Map.of("voidReason", "D1 duplicate"));
+        assertThat(voided.status()).as(voided.raw().body()).isIn(200, 201);
+        assertSupplierDebt(x, "0", code);
+    }
+
+    @Test
+    @DisplayName("D1: a foreign-currency expense is a supplier debt at its own rate, also after the rate moves and a"
+            + " part-payment at the new rate")
+    void foreignSupplierExpenseAtItsOwnRate() {
+        ExpenseBooks x = expenseBooks();
+        Books b = x.b();
+        String ccy = testCurrency();
+        Res rate = rate(b, ccy, baseCurrency(b.org()), LocalDate.now().minusDays(10).toString(), "3740");
+        assertThat(rate.status()).as(rate.raw().body()).isLessThan(300);
+
+        JsonNode exp = creditExpense(x, Map.of("amount", 374_000, "currencyCode", ccy, "exchangeRate", 3740,
+                "foreignAmount", 100));
+        String id = exp.get("id").asString();
+        String code = exp.get("expenseCode").asString();
+        assertSupplierDebt(x, "374000", code);
+
+        // 40 of the 100 paid from the functional bank at 3,900: the payable is relieved at the expense's 3,740
+        Res part = moneyAs(b, "POST", "/expenses/" + id + "/pay", Map.of("paymentMethod", "BANK_TRANSFER", "accountId",
+                x.bankId(), "foreignAmount", 40, "exchangeRate", 3900));
+        assertThat(part.status()).as(part.raw().body()).isEqualTo(200);
+        assertSupplierDebt(x, "224400", code);
+    }
+
+    /** Fresh books with a funded bank account, an expense category and a supplier. */
+    private record ExpenseBooks(Books b, String bankId, String category, String supplier) {}
+
+    private ExpenseBooks expenseBooks() {
+        Books b = freshBooks();
+        String bank = accountCodeOfCategory(b.org(), "bank");
+        postJe(b, today(), List.of(dr(bank, 10_000_000), cr(accountCodeOfCategory(b.org(), "equity"), 10_000_000)));
+        String sfx = UUID.randomUUID().toString().substring(0, 6);
+        String category = okAs(b, 201, "POST", "/expense-categories", Map.of("name", "D1 " + sfx, "ledgerAccountId",
+                account(b.org(), accountCodeOfSection(b.org(), "operating_expense")))).get("id").asString();
+        String supplier = okAs(b, 201, "POST", "/partners", Map.of("code", "D1-" + sfx, "name", "D1 expense supplier",
+                "isSupplier", true)).get("id").asString();
+        return new ExpenseBooks(b, account(b.org(), bank), category, supplier);
+    }
+
+    /** An approved CREDIT expense for the supplier, dated today; {@code money} adds the amount and any currency. */
+    private JsonNode creditExpense(ExpenseBooks x, Map<String, Object> money) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>(money);
+        body.put("title", "D1 expense " + UUID.randomUUID().toString().substring(0, 4));
+        body.put("expenseDate", today());
+        body.put("paymentType", "CREDIT");
+        body.put("categoryId", x.category());
+        body.put("supplierId", x.supplier());
+        Res r = moneyAs(x.b(), "POST", "/expenses", body);
+        assertThat(r.status()).as(r.raw().body()).isIn(200, 201);
+        return r.body();
+    }
+
+    /**
+     * The supplier is owed {@code expected} (base currency) on the payable control account, and every reader of the
+     * supplier sub-ledger says the same: integrity check I8, the AP reconciliation, the tie-out snapshot, the AP aging
+     * (live and from its snapshot), the supplier balance and list figures, and the supplier statement.
+     */
+    private void assertSupplierDebt(ExpenseBooks x, String expected, String expenseCode) {
+        Books b = x.b();
+        String supplier = x.supplier();
+        boolean owed = new BigDecimal(expected).signum() != 0;
+        assertThat(glOnControl(b.org(), "payable", supplier)).as("the payable control account")
+                .isEqualByComparingTo(new BigDecimal(expected).negate());
+
+        JsonNode i8 = check(report(b), LedgerIntegrityService.AR_AP_TIEOUT);
+        assertThat(i8.get("ok").asBoolean()).as("integrity check I8: " + i8).isTrue();
+
+        JsonNode row = partnerRow(runAs(b, "ap.reconciliation", null), supplier);
+        if (owed) {
+            assertThat(row).as("the supplier is in the AP reconciliation").isNotNull();
+            assertThat(dec(row.get("values").get("subledger"))).isEqualByComparingTo(expected);
+            assertThat(dec(row.get("values").get("gl"))).isEqualByComparingTo(expected);
+            assertThat(dec(row.get("values").get("difference"))).isEqualByComparingTo("0");
+        } else {
+            assertThat(row).as("nothing owed, nothing in the ledger: no row").isNull();
+        }
+
+        // the aging computed live (no snapshot to fall back on), then from the snapshot the tie-out rebuild writes
+        inTenant(b.org(), b.ownerId(), () -> jdbc.sql("DELETE FROM \"ReportApAgingSnapshot\" WHERE \"organizationId\""
+                + " = ?").param(b.org()).update());
+        assertThat(agingTotal(b, supplier, "live")).as("AP aging, live").isEqualByComparingTo(expected);
+        JsonNode tie = tieOut(b);
+        assertThat(tie.get("apBalanced").asBoolean()).as("tie-out snapshot: " + tie).isTrue();
+        assertThat(dec(tie.get("apDetails").get("subLedgerBalance"))).isEqualByComparingTo(expected);
+        assertThat(dec(tie.get("apDetails").get("glBalance"))).isEqualByComparingTo(expected);
+        // (a rebuild with nothing owed writes no row, so the aging stays live)
+        assertThat(agingTotal(b, supplier, owed ? "snapshot" : "live")).as("AP aging, snapshot")
+                .isEqualByComparingTo(expected);
+
+        JsonNode balance = okAs(b, 200, "GET", "/procurement/suppliers/balances?ids=" + supplier, null).get(0);
+        assertThat(dec(balance.get("payable"))).as("supplier balance").isEqualByComparingTo(expected);
+        assertThat(dec(okAs(b, 200, "GET", "/procurement/suppliers/stats", null).get("payable")))
+                .as("suppliers list: the payable book").isEqualByComparingTo(expected);
+
+        JsonNode st = okAs(b, 200, "GET", "/reports/ap/suppliers/" + supplier + "/statement", null);
+        assertThat(dec(st.get("closingBalance"))).as("statement closing balance").isEqualByComparingTo(expected);
+        assertThat(dec(st.get("aging").get("totalOpen"))).as("statement open items").isEqualByComparingTo(expected);
+        if (owed) {
+            assertThat(st.get("aging").get("documents").size()).isEqualTo(1);
+            JsonNode doc = st.get("aging").get("documents").get(0);
+            assertThat(doc.get("documentNumber").asString()).isEqualTo(expenseCode);
+            assertThat(dec(doc.get("residual"))).isEqualByComparingTo(expected);
+            assertThat(st.get("lines").get(0).get("reference").asString())
+                    .as("the accrual line carries the expense code").isEqualTo(expenseCode);
+        } else {
+            assertThat(st.get("aging").get("documents").size()).isZero();
+        }
+    }
+
+    /** The supplier's total in the AP aging of {@code b}'s books (0 when absent), which must come from {@code source}. */
+    private BigDecimal agingTotal(Books b, String supplier, String source) {
+        JsonNode aging = okAs(b, 200, "GET", "/reports/ap/aging", null);
+        assertThat(aging.get("source").asString()).isEqualTo(source);
+        for (JsonNode p : aging.get("partners")) {
+            if (supplier.equals(p.get("partnerId").asString())) {
+                return dec(p.get("total"));
+            }
+        }
+        return BigDecimal.ZERO;
+    }
+
+    /** Run a report in {@code b}'s books as of a date, or as of the organisation's today when {@code asOf} is null. */
+    private JsonNode runAs(Books b, String reportId, LocalDate asOf) {
+        return okAs(b, 200, "POST", "/reports/run/" + reportId, asOf == null ? Map.of() : Map.of("asOf",
+                asOf.toString()));
     }
 
     // ------------------------------------------------------------------ helpers

@@ -20,7 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * AP aging (port of {@code ap-aging.service.ts}): a fresh snapshot (≤ 60 s old, ≤ asOf) when present, else live. In
  * base currency, net of unapplied supplier payments ({@code unapplied}, per partner and in total), so it ties to the
- * payable control accounts ({@link ApOpenItemsSql}, purchase readiness B2).
+ * payable control accounts ({@link ApOpenItemsSql}, purchase readiness B2). Deviation from Nest, accounting Wave D1
+ * (owner decision S1): the unpaid part of a supplier's credit expense is aged with the bills, from its due date.
  */
 @Service
 @Transactional(readOnly = true)
@@ -61,11 +62,14 @@ public class ApAgingService {
         // Purchase readiness B2 (owner-approved 2026-11-27): base currency — bills at their carrying rate, open
         // receipt-voucher payables (stocked lines, as the PO pay route) at the receipts' rate — less unapplied supplier
         // payments as a credit per partner, so the total ties to the payable control accounts (the A5 tie-out measure).
+        // Accounting Wave D1: plus the unpaid part of suppliers' credit expenses, which the same accounts carry.
         Map<String, Map<String, Object>> buckets = new LinkedHashMap<>();
         for (Map<String, Object> bill : SqlRows.list(jdbc.sql("SELECT b.\"partnerId\", b.\"partnerName\", b.\"dueDate\","
                 + " b.\"issueDate\", b.base AS \"amountResidual\" FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b UNION ALL"
                 + " SELECT v.\"partnerId\", v.\"partnerName\", v.\"dueDate\", v.\"issueDate\", round(v.\"amountResidual\" *"
-                + " v.rate, 2) FROM (" + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v").params(org, org, org))) {
+                + " v.rate, 2) FROM (" + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT x.\"partnerId\","
+                + " x.\"partnerName\", x.\"dueDate\", x.\"issueDate\", x.base FROM (" + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES
+                + ") x").params(org, org, org, org))) {
             Instant due = (Instant) (bill.get("dueDate") != null ? bill.get("dueDate") : bill.get("issueDate"));
             long days = Math.max(0, (long) Math.floor((requested.toEpochMilli() - due.toEpochMilli()) / 86_400_000.0));
             String bucket = days <= 0 ? "current" : days <= 30 ? "b1_30" : days <= 60 ? "b31_60" : days <= 90 ? "b61_90"

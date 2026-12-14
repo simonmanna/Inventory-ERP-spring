@@ -167,12 +167,14 @@ public class ReportSnapshotService {
                 .params(org, FiscalPeriodControl.ts(asOf)).update();
         // Purchase readiness B2: the ApAgingService measure — bills at their carrying rate and open receipt-voucher
         // payables at the receipts' rate, in base currency, less unapplied supplier payments (stored as a credit in the
-        // partner's total: total = Σ buckets − unapplied).
+        // partner's total: total = Σ buckets − unapplied). Accounting Wave D1: plus the unpaid part of suppliers' credit
+        // expenses.
         List<Map<String, Object>> bills = SqlRows.list(jdbc.sql("SELECT b.\"partnerId\", b.\"dueDate\", b.\"issueDate\","
                 + " b.base AS \"amountResidual\", b.\"partnerName\" AS pname FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b"
                 + " UNION ALL SELECT v.\"partnerId\", v.\"dueDate\", v.\"issueDate\", round(v.\"amountResidual\" * v.rate, 2),"
-                + " v.\"partnerName\" AS pname FROM (" + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v")
-                .params(org, org, org));
+                + " v.\"partnerName\" AS pname FROM (" + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT"
+                + " x.\"partnerId\", x.\"dueDate\", x.\"issueDate\", x.base, x.\"partnerName\" AS pname FROM ("
+                + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x").params(org, org, org, org));
         Map<Object, Map<String, Object>> buckets = new LinkedHashMap<>();
         for (Map<String, Object> bill : bills) {
             Instant due = (Instant) (bill.get("dueDate") != null ? bill.get("dueDate") : bill.get("issueDate"));

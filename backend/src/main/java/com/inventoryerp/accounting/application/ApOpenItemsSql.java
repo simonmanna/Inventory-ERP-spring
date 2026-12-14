@@ -7,10 +7,24 @@ package com.inventoryerp.accounting.application;
  * vendor bills at their carrying rate, open receipt-voucher payables at the receipts' rate, less unapplied supplier
  * payments at their payment rate — the finance audit A5 tie-out measure, in base currency, which ties to the payable
  * control accounts per partner.
+ *
+ * <p>Accounting Wave D1 (owner decision S1, 2026-12-14): the unpaid part of a supplier's credit expense is a supplier
+ * debt too ({@link #OPEN_EXPENSE_PAYABLES}). Its accrual credits the payable control account with the supplier as
+ * partner (ADR-S051), so without it the ledger owed a supplier more than the aging, the statement and the tie-out
+ * showed. The supplier-overpayment cap leaves expenses out on purpose: a supplier payment is allocated to bills only,
+ * an expense is paid on the expense itself.
  */
 public final class ApOpenItemsSql {
 
     private ApOpenItemsSql() {}
+
+    /**
+     * An expense's currency code when it posted in a foreign currency, else null: a currency other than the
+     * organisation's with a stated rate above zero, as {@code expenses.ExpensesService} decides it. Needs
+     * {@code "Expense" e} and {@code JOIN "Organization" org}.
+     */
+    private static final String EXPENSE_CURRENCY = "(CASE WHEN coalesce(e.\"exchangeRate\", 0) > 0 THEN"
+            + " nullif(upper(nullif(trim(e.\"currencyCode\"), '')), upper(org.\"currencyCode\")) END)";
 
     /**
      * A document's currency code, null for the organisation's base currency. Needs {@code JOIN "Organization" org} and
@@ -87,6 +101,41 @@ public final class ApOpenItemsSql {
             + " pt.id = d.\"partnerId\" LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") WHERE d.\"organizationId\" = ?"
             + " AND d.\"documentType\"::text = 'vendor_bill' AND d.status::text IN ('posted', 'paid') AND"
             + " d.\"amountResidual\" > 0";
+
+    /**
+     * Open supplier payables of credit expenses (accounting Wave D1): expenses that are not void or deleted, name a
+     * supplier, and whose live accrual entry ({@code expense_accrual}, posted, not reversed) credited a payable control
+     * account with that supplier as partner — so an employee-paid expense (reimbursement payable, no partner), a cash
+     * expense and an expense approved before ADR-S051 are left out, as the ledger leaves them out of AP. What is open is
+     * {@code amount − paid}: {@code Expense.amount} is in base currency at the expense's own rate and every payment or
+     * settlement relieves the payable at that rate, so it is what the control account carries.
+     *
+     * <p>Columns: id, number (expense code), title, partnerId, partnerName, dueDate, issueDate (expense date), currency
+     * (null = base), branchId, total and residual (expense currency), rate, base (open amount in base currency, 2 dp).
+     *
+     * @param paid          SQL for what has been paid of expense {@code e}, in base currency
+     * @param accrualFilter SQL appended to the accrual entry's ({@code je}) conditions, or empty
+     * @return the query; parameters in order: those of {@code paid}, the organisation, those of {@code accrualFilter}
+     */
+    public static String openExpensePayables(String paid, String accrualFilter) {
+        return "SELECT x.id, x.number, x.title, x.\"partnerId\", x.\"partnerName\", x.\"dueDate\", x.\"issueDate\","
+                + " x.currency, x.\"branchId\", round(x.amount / x.rate, 6) AS total, round(x.open / x.rate, 6) AS"
+                + " residual, x.rate, round(x.open, 2) AS base FROM (SELECT e.id, e.\"expenseCode\" AS number, e.title,"
+                + " e.\"supplierId\" AS \"partnerId\", pt.name AS \"partnerName\", e.\"dueDate\", e.\"expenseDate\" AS"
+                + " \"issueDate\", " + EXPENSE_CURRENCY + " AS currency, e.\"branchId\", e.amount, e.amount - " + paid
+                + " AS open, (CASE WHEN " + EXPENSE_CURRENCY + " IS NULL THEN 1 ELSE e.\"exchangeRate\" END) AS rate"
+                + " FROM \"Expense\" e JOIN \"Organization\" org ON org.id = e.\"organizationId\" LEFT JOIN \"Partner\" pt"
+                + " ON pt.id = e.\"supplierId\" WHERE e.\"organizationId\" = ? AND e.\"supplierId\" IS NOT NULL AND"
+                + " e.\"deletedAt\" IS NULL AND e.status::text NOT IN ('VOID', 'CANCELLED') AND EXISTS (SELECT 1 FROM"
+                + " \"JournalEntry\" je JOIN \"JournalLine\" jl ON jl.\"journalEntryId\" = je.id JOIN \"Account\" ja ON"
+                + " ja.id = jl.\"accountId\" JOIN \"AccountCategory\" jc ON jc.id = ja.\"categoryId\" WHERE"
+                + " je.\"organizationId\" = e.\"organizationId\" AND je.\"sourceType\" = 'expense_accrual' AND"
+                + " je.\"sourceId\" = e.id AND je.status::text = 'posted' AND jl.credit > 0 AND jc.key = 'payable' AND"
+                + " jl.\"partnerId\" = e.\"supplierId\"" + accrualFilter + ")) x WHERE x.open > 0.005";
+    }
+
+    /** {@link #openExpensePayables} as it stands now (the stored {@code amountPaid}). One organisation parameter. */
+    public static final String OPEN_EXPENSE_PAYABLES = openExpensePayables("e.\"amountPaid\"", "");
 
     /**
      * Unapplied supplier payments now, per partner and payment currency: posted, not voided, not a refund, and posted

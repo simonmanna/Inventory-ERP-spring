@@ -13,10 +13,12 @@ import org.springframework.stereotype.Component;
 
 /**
  * Open receivable and payable items at a date. Receivables: posted sales invoices and debit notes, credit notes as
- * negative items, and POS invoices. Payables: posted vendor bills and receipt-voucher payables (the same measure as
- * the AP aging, P1-7). At today or later the stored residual is used; before today the residual is rebuilt as total
- * less payment allocations and deposit applications made up to the date (a voided payment counts until it was voided).
- * Receipt-voucher payables are always current.
+ * negative items, and POS invoices. Payables: posted vendor bills, receipt-voucher payables (the same measure as
+ * the AP aging, P1-7) and the unpaid part of suppliers' credit expenses (accounting Wave D1: their accrual credits the
+ * payable control account, ADR-S051). At today or later the stored residual is used; before today the residual is
+ * rebuilt as total less payment allocations and deposit applications made up to the date (a voided payment counts until
+ * it was voided), for an expense as amount less the payments posted up to the date. Receipt-voucher payables are always
+ * current.
  *
  * <p>Finance audit A5 (P2-5): the base residual of a foreign-currency document uses its carrying rate, the rate its own
  * journal entry was posted at, when the document stores no stated rate (the default 1 of documents created through the
@@ -129,24 +131,69 @@ public class OpenItems {
                     out.add(item(ctx, r, "pos_invoice", res, null));
                 }
             }
-        } else if (ctx.request().branchIds().isEmpty()) {
-            List<Object> q = new ArrayList<>(List.of(ctx.organizationId(), ctx.organizationId()));
-            for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT * FROM (" + RECEIPT_VOUCHER_PAYABLES + ") rv"
-                    + (ctx.request().partnerIds().isEmpty() ? "" : " WHERE rv.\"partnerId\" = ANY(?::text[])"))
-                    .params(ctx.request().partnerIds().isEmpty() ? q : append(q, ctx.request().partnerIds().toArray(
-                            String[]::new))))) {
-                r.put("id", "PO:" + r.get("po"));
-                r.put("number", r.get("orderNumber"));
-                r.put("total", r.get("amountResidual"));
-                r.put("residual", r.get("amountResidual"));
-                out.add(item(ctx, r, "receipt_voucher", SqlRows.dec(r, "amountResidual"), "/procurement/purchase-orders/"
-                        + r.get("po")));
+        } else {
+            if (ctx.request().branchIds().isEmpty()) {
+                List<Object> q = new ArrayList<>(List.of(ctx.organizationId(), ctx.organizationId()));
+                for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT * FROM (" + RECEIPT_VOUCHER_PAYABLES + ") rv"
+                        + (ctx.request().partnerIds().isEmpty() ? "" : " WHERE rv.\"partnerId\" = ANY(?::text[])"))
+                        .params(ctx.request().partnerIds().isEmpty() ? q : append(q, ctx.request().partnerIds()
+                                .toArray(String[]::new))))) {
+                    r.put("id", "PO:" + r.get("po"));
+                    r.put("number", r.get("orderNumber"));
+                    r.put("total", r.get("amountResidual"));
+                    r.put("residual", r.get("amountResidual"));
+                    out.add(item(ctx, r, "receipt_voucher", SqlRows.dec(r, "amountResidual"),
+                            "/procurement/purchase-orders/" + r.get("po")));
+                }
             }
+            out.addAll(expensePayables(ctx, current, end));
         }
         out.sort((a, b) -> {
             int c = String.valueOf(a.partnerName()).compareToIgnoreCase(String.valueOf(b.partnerName()));
             return c != 0 ? c : String.valueOf(a.dueDate()).compareTo(String.valueOf(b.dueDate()));
         });
+        return out;
+    }
+
+    /**
+     * Accounting Wave D1: what was paid of expense {@code e} before a date — its posted payments and settlements by the
+     * date of their journal entry (a payment without one by when it was recorded). One date parameter.
+     */
+    static final String EXPENSE_PAID_AT = "coalesce((SELECT sum(ep.amount) FROM \"ExpensePayment\" ep LEFT JOIN"
+            + " \"JournalEntry\" pe ON pe.id = ep.\"journalEntryId\" WHERE ep.\"expenseId\" = e.id AND ep.status ="
+            + " 'posted' AND coalesce(pe.\"postingDate\", ep.\"createdAt\") < ?), 0)";
+
+    /**
+     * Accounting Wave D1: the unpaid part of suppliers' credit expenses at the date
+     * ({@link com.inventoryerp.accounting.application.ApOpenItemsSql#openExpensePayables}): accrued by an entry dated up
+     * to the date, less what was paid up to it. {@code baseResidual} is the open amount itself: an expense's amount is
+     * kept in base currency at its own rate, which is what the payable carries.
+     */
+    private List<Item> expensePayables(ReportContext ctx, boolean current, Timestamp end) {
+        List<Object> p = new ArrayList<>();
+        if (!current) {
+            p.add(end);
+        }
+        p.add(ctx.organizationId());
+        p.add(end);
+        String filters = "";
+        if (!ctx.request().partnerIds().isEmpty()) {
+            filters += " AND xp.\"partnerId\" = ANY(?::text[])";
+            p.add(ctx.request().partnerIds().toArray(String[]::new));
+        }
+        if (!ctx.request().branchIds().isEmpty()) {
+            filters += " AND xp.\"branchId\" = ANY(?::text[])";
+            p.add(ctx.request().branchIds().toArray(String[]::new));
+        }
+        List<Item> out = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT * FROM ("
+                + com.inventoryerp.accounting.application.ApOpenItemsSql.openExpensePayables(current
+                        ? "e.\"amountPaid\"" : EXPENSE_PAID_AT, " AND je.\"postingDate\" < ?") + ") xp WHERE true"
+                + filters).params(p))) {
+            Item i = item(ctx, r, "expense", SqlRows.dec(r, "residual"), "/expenses");
+            out.add(new Item(i.id(), i.kind(), i.number(), i.partnerId(), i.partnerName(), i.issueDate(), i.dueDate(),
+                    i.total(), i.residual(), i.currency(), i.branchId(), i.route(), SqlRows.dec(r, "base")));
+        }
         return out;
     }
 

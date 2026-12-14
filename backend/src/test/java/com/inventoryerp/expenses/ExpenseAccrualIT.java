@@ -24,7 +24,8 @@ import tools.jackson.databind.JsonNode;
 /**
  * ADR-S051 accrual recognition: an approved CREDIT expense posts Dr expense / Cr payable (supplier as partner),
  * payments — full or partial — clear the payable, edits re-post the accrual, void and delete reverse it, and an
- * expense approved before ADR-S051 (no accrual) still debits the expense when paid.
+ * expense approved before ADR-S051 (no accrual) still debits the expense when paid. Accounting Wave D1: at every step
+ * the supplier's balance on the suppliers list equals what the payable account carries for the supplier.
  */
 class ExpenseAccrualIT extends ApiTestSupport {
 
@@ -99,6 +100,20 @@ class ExpenseAccrualIT extends ApiTestSupport {
                 .params(accountId, expenseId, expenseId).query(BigDecimal.class).single();
     }
 
+    /**
+     * Accounting Wave D1: what the suppliers list says the supplier is owed (the AP sub-ledger measure, which now counts
+     * unpaid credit expenses) equals the payable account's balance for the supplier.
+     */
+    void assertSupplierTies(String step) {
+        BigDecimal ledger = jdbc.sql("SELECT COALESCE(SUM(l.\"baseCredit\" - l.\"baseDebit\"), 0) FROM \"JournalLine\" l"
+                        + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"accountId\" = ? AND"
+                        + " l.\"partnerId\" = ? AND e.status::text IN ('posted', 'reversed')")
+                .params(payable, supplier).query(BigDecimal.class).single();
+        JsonNode row = ok(200, "GET", "/procurement/suppliers/balances?ids=" + supplier, null).get(0);
+        assertThat(new BigDecimal(row.get("payable").asString())).as("supplier balance = payable ledger, " + step)
+                .isEqualByComparingTo(ledger);
+    }
+
     @Test
     @DisplayName("approved CREDIT expense accrues Dr expense / Cr payable; partial + final payments clear the payable")
     void accrualAndPartialPayments() {
@@ -112,6 +127,7 @@ class ExpenseAccrualIT extends ApiTestSupport {
         assertThat(cr.get("partnerId")).isEqualTo(supplier);
         assertThat(net(expenseAcc, id)).isEqualByComparingTo("100");
         assertThat(net(payable, id)).isEqualByComparingTo("-100");
+        assertSupplierTies("accrued");
 
         JsonNode part = okMoney("/expenses/" + id + "/pay", Map.of("paymentMethod", "BANK_TRANSFER", "accountId", bank,
                 "amount", 30));
@@ -120,6 +136,7 @@ class ExpenseAccrualIT extends ApiTestSupport {
         assertThat(net(payable, id)).isEqualByComparingTo("-70");
         assertThat(net(bank, id)).isEqualByComparingTo("-30");
         assertThat(net(expenseAcc, id)).as("payment does not touch the expense").isEqualByComparingTo("100");
+        assertSupplierTies("part-paid");
 
         Res over = money("/expenses/" + id + "/pay", Map.of("paymentMethod", "BANK_TRANSFER", "accountId", bank,
                 "amount", 80));
@@ -136,6 +153,7 @@ class ExpenseAccrualIT extends ApiTestSupport {
         assertThat(rest.get("payments").size()).isEqualTo(2);
         assertThat(net(payable, id)).isEqualByComparingTo("0");
         assertThat(net(bank, id)).isEqualByComparingTo("-100");
+        assertSupplierTies("paid");
 
         JsonNode voided = okMoney("/expenses/" + id + "/void", Map.of("voidReason", "Duplicate"));
         assertThat(voided.get("status").asString()).isEqualTo("VOID");
@@ -143,6 +161,7 @@ class ExpenseAccrualIT extends ApiTestSupport {
         for (String a : List.of(expenseAcc, payable, bank)) {
             assertThat(net(a, id)).as(a).isEqualByComparingTo("0");
         }
+        assertSupplierTies("voided");
     }
 
     @Test
@@ -154,6 +173,7 @@ class ExpenseAccrualIT extends ApiTestSupport {
         assertThat(acc).extracting(m -> m.get("status")).containsExactly("reversed", "posted");
         assertThat(net(expenseAcc, id)).isEqualByComparingTo("150");
         assertThat(net(payable, id)).isEqualByComparingTo("-150");
+        assertSupplierTies("edited");
         assertThat(ok(200, "PATCH", "/expenses/" + id, Map.of("notes", "No GL effect")).get("notes").asString())
                 .isEqualTo("No GL effect");
         assertThat(accruals(id)).hasSize(2);
@@ -162,6 +182,7 @@ class ExpenseAccrualIT extends ApiTestSupport {
         assertThat(accruals(id)).extracting(m -> m.get("status")).containsOnly("reversed");
         assertThat(net(expenseAcc, id)).isEqualByComparingTo("0");
         assertThat(net(payable, id)).isEqualByComparingTo("0");
+        assertSupplierTies("deleted");
     }
 
     @Test
@@ -175,6 +196,7 @@ class ExpenseAccrualIT extends ApiTestSupport {
                 + " \"sourceId\" = ?").param(id).query(String.class).single();
         assertThat(jdbc.sql("SELECT \"accountId\" FROM \"JournalLine\" WHERE \"journalEntryId\" = ? AND debit > 0")
                 .param(payment).query(String.class).single()).isEqualTo(expenseAcc);
+        assertSupplierTies("paid on the cash basis: no payable, no supplier debt");
     }
 
     @Test
