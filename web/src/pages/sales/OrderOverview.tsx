@@ -77,7 +77,8 @@ export function OrderFinancialSummary({ order: o }: { order: SalesOrder }) {
  */
 export function CustomerSummary({ partnerId }: { partnerId: string }) {
   const has = useAuthStore((s) => s.hasPermission);
-  const { data: e, isError } = useCreditExposure(partnerId);
+  const canSeeCredit = has(PERMISSIONS.credit.read);
+  const { data: e, isError } = useCreditExposure(canSeeCredit ? partnerId : undefined);
   const terms = useHeaderOptions().terms;
   const partner = useQuery({
     queryKey: ['sales', 'order-partner', partnerId],
@@ -85,7 +86,7 @@ export function CustomerSummary({ partnerId }: { partnerId: string }) {
     queryFn: async () => (await api.get<{ status?: string | null; isActive?: boolean | null; paymentTermId?: string | null }>(`/partners/${partnerId}`)).data,
     staleTime: 60_000,
   });
-  if (!partnerId) return null;
+  if (!partnerId || !canSeeCredit) return null;
   const inactive = partner.data && (partner.data.status === 'inactive' || partner.data.isActive === false);
   const term = terms.find((t) => t.id === partner.data?.paymentTermId)?.name;
   if (!e) return isError ? null : <div className="h-16 animate-pulse rounded-lg bg-muted" />;

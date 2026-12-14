@@ -149,7 +149,7 @@ export function SalesOrderPage() {
   const [tab, setTab] = useState('lines');
   const LINE_COLS = lineCols();
   const { cols, show, toggle } = useLineColumns<LineCol>('sales-order-lines.columns.v2', LINE_COLS, LINE_COL_KEYS);
-  const users = useCrmUsers();
+  const users = useCrmUsers(has(PERMISSIONS.user.read));
   const baseCurrency = useBaseCurrency();
 
   // SF-34: a background refetch (window focus, an invalidation) reset the form and silently dropped unsaved edits. The

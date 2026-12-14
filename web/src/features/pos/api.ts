@@ -1,3 +1,5 @@
+import { PERMISSIONS } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { offlineRead } from './offline-reads';
 import { fetchAllPages } from './paging';
@@ -256,8 +258,11 @@ export interface PosNavVisibility {
 }
 
 export function usePosSettings() {
+  // The sidebar asks on every page: without this, a user outside the POS got a "Missing permission" toast each time.
+  const canRead = useAuthStore((st) => st.hasPermission(PERMISSIONS.pos.read));
   return useQuery({
     queryKey: ['pos-settings'],
+    enabled: canRead,
     networkMode: 'always', // offlineRead serves the last good answer (ADR-S083 O2)
     queryFn: () => offlineRead('pos-settings', async () => (await api.get<{
       posMode?: string;

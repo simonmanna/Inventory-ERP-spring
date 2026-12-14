@@ -14,15 +14,16 @@ export const blankHeader: OrderHeader = { branchId: '', locationId: '', paymentT
 type Opt = { id: string; name?: string; code?: string } & Pick<PaymentTermOpt, 'method' | 'netDays' | 'isActive'>;
 const list = (d: unknown): Opt[] => (Array.isArray(d) ? d : ((d as { data?: Opt[] })?.data ?? []));
 
-/** Options a sales document header picks from; a route the user cannot read leaves its list empty. */
+/** Options a sales document header picks from; a list the user cannot read stays empty and is not asked for. */
 export function useHeaderOptions() {
   const get = (path: string) => async () => { try { return list((await api.get(path)).data); } catch { return []; } };
+  const has = useAuthStore((s) => s.hasPermission);
   const opts = { staleTime: 300_000, retry: false } as const;
   return {
-    branches: useQuery({ queryKey: ['header-options', 'branches'], queryFn: get('/branches'), ...opts }).data ?? [],
-    locations: useQuery({ queryKey: ['header-options', 'locations'], queryFn: get('/inventory/locations?pageSize=500'), ...opts }).data ?? [],
-    terms: useQuery({ queryKey: ['header-options', 'terms'], queryFn: get('/payment-terms'), ...opts }).data ?? [],
-    currencies: useQuery({ queryKey: ['header-options', 'currencies'], queryFn: get('/currencies'), ...opts }).data ?? [],
+    branches: useQuery({ queryKey: ['header-options', 'branches'], queryFn: get('/branches'), enabled: has(PERMISSIONS.branch.read), ...opts }).data ?? [],
+    locations: useQuery({ queryKey: ['header-options', 'locations'], queryFn: get('/inventory/locations?pageSize=500'), enabled: has(PERMISSIONS.inventoryLocation.read), ...opts }).data ?? [],
+    terms: useQuery({ queryKey: ['header-options', 'terms'], queryFn: get('/payment-terms'), enabled: has(PERMISSIONS.account.read), ...opts }).data ?? [],
+    currencies: useQuery({ queryKey: ['header-options', 'currencies'], queryFn: get('/currencies'), enabled: has(PERMISSIONS.currency.read), ...opts }).data ?? [],
   };
 }
 

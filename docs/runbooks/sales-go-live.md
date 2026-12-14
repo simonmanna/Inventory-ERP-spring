@@ -45,7 +45,8 @@ nightly sales reconciliation reporting findings. Fire a test alert and confirm i
 ## 4. Roles and separation of duties
 
 Migration V791 created five editable role templates in every organization: **Salesperson**, **Sales Manager**,
-**Dispatcher**, **AR Clerk** and **Credit Controller**. Assign each user one of them (Settings → Staff); keep
+**Dispatcher**, **AR Clerk** and **Credit Controller**. V854 added **Sales Cashier** (direct sales and customer
+receipts) and **Warehouse** (receiving, stock documents and dispatch). Assign each user one of them (Settings → Staff); keep
 Administrator for the owner only. Leave "allow self-approval" off in Sales Settings so an order above the discount limit
 is approved by a second person.
 

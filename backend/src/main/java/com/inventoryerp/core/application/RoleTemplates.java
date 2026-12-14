@@ -2,6 +2,7 @@ package com.inventoryerp.core.application;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
@@ -92,11 +93,39 @@ public final class RoleTemplates {
                     "fiscal_period:lock", "fiscal_period:reopen", "fiscal_period:close_override", "fiscal_year:close",
                     "report:accounting", "report:ar")));
 
+    /**
+     * Operations templates (owner request 2026-12-14, V854): the counter and the store next to the sales and finance
+     * roles. Both only make documents: discounts over the limit, voids, refunds, credit, stock adjustments, write-offs
+     * and transfers are approved by someone else. "Sales Cashier", because "Cashier" is already the POS till role.
+     */
+    public static final List<Template> OPERATIONS = List.of(
+            new Template("Sales Cashier",
+                    "Operations template: registers direct sales, records customer receipts and deposits, reprints"
+                            + " invoices",
+                    List.of("sales:order:read", "sales:order:write", "sales:order:confirm",
+                    "sales:invoice:create", "sales:deposit:record", "sales:customer:read",
+                    "sales:pricing:read", "sales:delivery:read", "invoice:read", "invoice:post",
+                    "payment:read", "payment:create", "payment:allocate", "partner:read",
+                    "partner:create", "product:read", "inventory:read", "inventory_location:read",
+                    "branch:read", "uom:read", "tax:read", "currency:read")),
+            new Template("Warehouse",
+                    "Operations template: receives, issues, transfers and counts stock, dispatches deliveries,"
+                            + " receives returns",
+                    List.of("sales:order:read", "sales:order:read_all", "sales:delivery:read",
+                    "sales:delivery:write", "sales:delivery:dispatch", "sales:delivery:confirm",
+                    "sales:return:read", "sales:return:write", "purchase_order:read",
+                    "goods_receipt:read", "goods_receipt:create", "goods_receipt:post", "inventory:read",
+                    "inventory_location:read", "inventory_doc:read", "inventory_doc:create",
+                    "inventory_doc:update", "inventory_count:read", "inventory_count:count",
+                    "inventory_count:submit", "warehouse:read", "warehouse:operate", "gate_pass:read",
+                    "gate_pass:issue", "product:read", "product_category:read", "uom:read",
+                    "branch:read", "partner:read")));
+
     private RoleTemplates() {}
 
     /** Create the templates the organization does not have yet (by name). */
     public static void seed(JdbcClient jdbc, String orgId) {
-        for (Template t : java.util.stream.Stream.concat(SALES.stream(), FINANCE.stream()).toList()) {
+        for (Template t : Stream.of(SALES, FINANCE, OPERATIONS).flatMap(List::stream).toList()) {
             jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, description, \"isSystem\", permissions,"
                     + " \"updatedAt\") VALUES (?, ?, ?, ?, false, ?, now()) ON CONFLICT (\"organizationId\", name) DO NOTHING")
                     .params(UUID.randomUUID().toString(), orgId, t.name(), t.description(),
