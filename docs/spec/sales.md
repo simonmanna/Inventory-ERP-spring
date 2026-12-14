@@ -1220,6 +1220,13 @@ Deviations (behaviour changes):
   a deposit applied before its invoice was paid keeps that much outstanding on the sale.
 - **Role templates (SF-13, V791).** Salesperson, Sales Manager, Dispatcher, AR Clerk, Credit Controller in every
   organization (editable, not system roles; new organizations get them too). Covered by `RoleTemplatesTest`.
+- **Operations role templates (owner request 2026-12-14, V854).** **Sales Cashier** registers direct sales and records
+  customer receipts and deposits; **Warehouse** receives, issues, transfers and counts stock, dispatches deliveries and
+  receives returns. Neither approves, voids, refunds or overrides anything, and Warehouse has no `inventory:move`
+  (direct stock in / out and the warehouse tablet). The cashier sees only their own sales, but every customer invoice,
+  so they can take payment for any of them; `invoice:post` is there because registering a direct sale posts its
+  invoice. The name is "Sales Cashier" because "Cashier" is the POS till role.
+  Covered by `RoleTemplatesTest` and `OperationsRolesIT`.
 - **Invoice PDF (SF-15).** `/exports/invoice` prints a tax invoice: seller and buyer TIN, currency, unit, discount,
   net / tax / total per line, tax breakdown, amounts in the currency's decimals, due date on its own calendar day
   (it printed a day early). Differs from the Nest layout.

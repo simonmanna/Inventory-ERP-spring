@@ -831,8 +831,9 @@ export function useCategoryOptions(kind: 'partner' | 'product') {
 /** A user of the organization for owner / salesperson pickers (moved from the removed legacy CRM API module). */
 export interface CrmUser { id: string; email: string; name: string }
 
-export function useCrmUsers() {
+export function useCrmUsers(enabled = true) {
   return useQuery<CrmUser[]>({
+    enabled,
     queryKey: ['crm-users'],
     queryFn: async () => {
       const res = await api.get('/users');
