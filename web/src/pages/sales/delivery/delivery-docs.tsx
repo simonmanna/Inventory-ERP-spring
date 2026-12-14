@@ -127,12 +127,14 @@ export interface DeliveryAttachments { resType: string; resId: string; writePerm
  * Delivery documents of a document's delivery details: the printable delivery note(s) — preview, print, PDF — and
  * the uploaded delivery documents (signed delivery note, proof of delivery, waybill, photos).
  */
-export function DeliveryDocuments({ notes, emptyNote, attachments }: {
+export function DeliveryDocuments({ notes, emptyNote, attachments, bare }: {
   notes: NoteDoc[]; emptyNote?: string; attachments?: DeliveryAttachments;
+  /** Without the section card: inside an expandable row that already carries the title. */
+  bare?: boolean;
 }) {
   const [open, setOpen] = useState<NoteDoc | null>(null);
-  return (
-    <Section icon={FolderOpen} title={tx('Delivery documents')}>
+  const body = (
+    <>
       <div className={cn('grid gap-5', attachments && 'lg:grid-cols-2')}>
         <div className="space-y-2">
           <span className="flex items-center gap-1.5 text-sm font-medium"><FileText className="h-4 w-4" />{tx('Delivery note')}</span>
@@ -167,8 +169,9 @@ export function DeliveryDocuments({ notes, emptyNote, attachments }: {
           {open?.preview}
         </DialogContent>
       </Dialog>
-    </Section>
+    </>
   );
+  return bare ? body : <Section icon={FolderOpen} title={tx('Delivery documents')}>{body}</Section>;
 }
 
 const KIND_LABEL: Record<ReturnView['kind'], string> = {

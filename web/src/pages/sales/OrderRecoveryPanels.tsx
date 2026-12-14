@@ -65,9 +65,9 @@ export function SendAgainPanel({ orderId, canWrite }: { orderId: string; canWrit
       .finally(() => setBusy(null));
   };
   return (
-    <div className="rounded-xl border bg-card p-4 text-sm shadow-sm">
-      <h2 className="mb-1 font-semibold">{tx('Lost on delivery')}</h2>
-      <p className="mb-3 text-xs text-muted-foreground">{tx('Damaged or short units that were not credited can be sent again on this order.')}</p>
+    <div className="rounded-lg border p-3 text-sm">
+      <h4 className="mb-1 font-semibold">{tx('Lost on delivery')}</h4>
+      <p className="mb-2 text-xs text-muted-foreground">{tx('Damaged or short units that were not credited can be sent again on this order.')}</p>
       <table className="w-full text-sm">
         <thead className="text-left text-xs text-muted-foreground"><tr><th className="py-1">{tx('Line')}</th><th className="text-right">{tx('Lost')}</th><th className="text-right">{tx('Credited')}</th><th className="text-right">{tx('Sent again')}</th><th /></tr></thead>
         <tbody>
