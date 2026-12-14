@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { GripVertical, ImageOff, Minus, PackageCheck, PackageX, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import { GripVertical, ImageOff, Minus, PackageCheck, PackageX, Search, Sparkles, Trash2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -397,9 +398,9 @@ function CatalogDialog({ open, onOpenChange, products, lines, currency, onAdd }:
                     ? <>
                         <Button type="button" size="icon" variant="outline" className="h-8 w-8" aria-label={tx('Less')} onClick={() => onAdd(x.id, -1)}><Minus className="h-4 w-4" /></Button>
                         <span className="w-10 text-center tabular-nums">{qty}</span>
-                        <Button type="button" size="icon" variant="outline" className="h-8 w-8" aria-label={tx('More')} onClick={() => onAdd(x.id, 1)}><Plus className="h-4 w-4" /></Button>
+                        <Button type="button" size="icon" variant="outline" className="h-8 w-8" aria-label={tx('More')} onClick={() => onAdd(x.id, 1)}><AddIcon className="h-4 w-4" /></Button>
                       </>
-                    : <Button type="button" size="sm" variant="secondary" onClick={() => onAdd(x.id, 1)}><Plus className="mr-1 h-4 w-4" />{tx('Add')}</Button>}
+                    : <Button type="button" size="sm" variant="secondary" onClick={() => onAdd(x.id, 1)}><AddIcon className="mr-1 h-4 w-4" />{tx('Add')}</Button>}
                 </div>
               </div>
             );

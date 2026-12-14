@@ -3,7 +3,8 @@ import { idempotentPost } from '@/lib/idempotent-request';
 import { Link, useSearchParams } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Ban, Plus, Printer, Undo2, Wallet } from 'lucide-react';
+import { Ban, Printer, Undo2, Wallet } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -101,7 +102,7 @@ export function CustomerDepositsList({ partnerId, partnerName, status, unclassif
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">{tx('Open balance')}: <strong className="text-foreground">{money(totalOpen, base || undefined)}</strong></p>
-        {canRecord && <Button size="sm" onClick={() => setAction({ kind: 'new' })}><Plus className="mr-1 h-4 w-4" />{tx('Record advance')}</Button>}
+        {canRecord && <Button size="sm" onClick={() => setAction({ kind: 'new' })}><AddIcon className="mr-1 h-4 w-4" />{tx('Record advance')}</Button>}
       </div>
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[860px] text-sm">

@@ -20,16 +20,32 @@ export const emptyHandover = (method: HandoverForm['method'] = 'pickup'): Handov
   receivedBy: '', notes: '', landmark: '', loadingSite: '', deliveryScope: '', offloadingEquipment: '',
 });
 
+/** The form values of a saved handover (`GET …/handover`), e.g. to show the delivery details of a sale again. */
+export function handoverFromSaved(h: Record<string, unknown>): HandoverForm {
+  const f = emptyHandover((h.method as HandoverForm['method']) ?? 'pickup');
+  for (const k of [...Object.keys(f), 'gpsCoordinates', 'offloadingSite', 'destinationLocationId', 'courierName', 'deadline'] as Array<keyof HandoverForm>) {
+    if (k === 'method') continue;
+    const v = h[k] == null ? '' : String(h[k]);
+    (f as Record<string, string>)[k] = k === 'scheduledDate' || k === 'deadline' ? v.slice(0, 10) : v;
+  }
+  return f;
+}
+
 /**
- * Save the delivery details captured on a new order / invoice once the document exists. Only filled fields are sent,
- * so the server keeps its defaults (customer name / phone) for the rest. Status stays pending.
+ * The request body of the delivery details. Only filled fields are sent, so the server keeps its defaults (customer
+ * name / phone) for the rest.
  */
-export async function saveHandoverDraft(path: string, f: HandoverForm) {
+export function handoverDraftBody(f: HandoverForm): Record<string, unknown> {
   const body: Record<string, unknown> = { method: f.method };
   (Object.keys(f) as Array<keyof HandoverForm>).forEach((k) => {
     if (k === 'method' || !f[k]) return;
     if (f.method === 'pickup' && DELIVERY_ONLY.includes(k)) return;
     body[k] = f[k];
   });
-  await api.patch(path, body);
+  return body;
+}
+
+/** Save the delivery details captured on a new order / invoice once the document exists. Status stays pending. */
+export async function saveHandoverDraft(path: string, f: HandoverForm) {
+  await api.patch(path, handoverDraftBody(f));
 }

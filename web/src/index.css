@@ -563,3 +563,7 @@ html.theme-anim *::after {
   .scroll-thin::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 999px; }
   .scroll-thin::-webkit-scrollbar-thumb:hover { background: hsl(var(--muted-foreground) / .5); }
 }
+
+/* Top bar while the next screen's code loads (components/page-loading.tsx); hidden for the first 120 ms. */
+@keyframes page-opening { from { transform: scaleX(0); } to { transform: scaleX(0.9); } }
+.page-opening-bar { transform: scaleX(0); animation: page-opening 4s cubic-bezier(0.1, 0.7, 0.2, 1) 120ms forwards; }

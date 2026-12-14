@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { HandCoins, Play, Plus } from 'lucide-react';
+import { HandCoins, Play } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -124,7 +125,7 @@ function Levels() {
   });
   return (
     <div className="space-y-2">
-      {canManage && <Button onClick={() => setEdit({ sequence: (data?.length ?? 0) + 1, channel: 'email', daysOverdue: 7, feeAmount: 0, setCreditHold: false, isActive: true, subject: '', body: '' })}><Plus className="mr-1 h-4 w-4" />{tx('New level')}</Button>}
+      {canManage && <Button onClick={() => setEdit({ sequence: (data?.length ?? 0) + 1, channel: 'email', daysOverdue: 7, feeAmount: 0, setCreditHold: false, isActive: true, subject: '', body: '' })}><AddIcon className="mr-1 h-4 w-4" />{tx('New level')}</Button>}
       <ul className="space-y-1 text-sm">
         {(data ?? []).map((l) => <li key={l.id} className="cursor-pointer rounded border p-2 hover:bg-muted/30" onClick={() => canManage && setEdit(l)}>L{l.sequence} · {l.name} · {tx('from')} {l.daysOverdue} {tx('days')} · {l.channel}{Number(l.feeAmount) > 0 && ` · ${tx('fee')} ${money(l.feeAmount)}`}{l.setCreditHold && ` · ${tx('credit hold')}`}{!l.isActive && ` · ${tx('inactive')}`}</li>)}
       </ul>
@@ -163,7 +164,7 @@ function Promises() {
   });
   return (
     <div className="space-y-2">
-      {canManage && <Button onClick={() => setForm({ partnerId: '', amount: 0, promisedDate: new Date().toISOString().slice(0, 10), notes: '' })}><Plus className="mr-1 h-4 w-4" />{tx('Record promise')}</Button>}
+      {canManage && <Button onClick={() => setForm({ partnerId: '', amount: 0, promisedDate: new Date().toISOString().slice(0, 10), notes: '' })}><AddIcon className="mr-1 h-4 w-4" />{tx('Record promise')}</Button>}
       <ul className="space-y-1 text-sm">
         {(data ?? []).map((t) => <li key={t.id} className="rounded border p-2">{t.partnerName} · {money(t.amount)} {tx('by')} {date(t.promisedDate)} · <span className={t.status === 'broken' ? 'text-rose-600' : t.status === 'kept' ? 'text-emerald-600' : ''}>{t.status}</span>{t.notes ? ` · ${t.notes}` : ''}</li>)}
       </ul>

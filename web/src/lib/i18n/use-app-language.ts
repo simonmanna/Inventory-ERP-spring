@@ -6,12 +6,13 @@
  */
 import { useEffect, useState } from 'react';
 import i18n from './i18n';
-import { currentLang } from './tx';
+import { currentLang, loadPhrases } from './tx';
 
 export function useAppLanguage(): string {
   const [lang, setLang] = useState(currentLang);
   useEffect(() => {
-    const onChange = () => setLang(currentLang());
+    // the language's phrases first, so the remount shows them
+    const onChange = () => { void loadPhrases(currentLang()).then(() => setLang(currentLang())); };
     i18n.on('languageChanged', onChange);
     return () => {
       i18n.off('languageChanged', onChange);

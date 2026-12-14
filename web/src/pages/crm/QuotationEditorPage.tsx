@@ -93,7 +93,7 @@ export function QuotationEditorPage() {
   const [dirty, setDirty] = useState(false);
   const [dialog, setDialog] = useState<'reject' | 'decline' | 'convert' | null>(null);
   const [reason, setReason] = useState('');
-  const [target, setTarget] = useState<'sales_order' | 'order' | 'proforma'>('sales_order');
+  const [target, setTarget] = useState<'sales_order' | 'direct_sale' | 'order' | 'proforma'>('sales_order');
   const [backorder, setBackorder] = useState(false);
   const [shortages, setShortages] = useState<string[] | null>(null);
   const [tab, setTab] = useState('lines');
@@ -638,6 +638,8 @@ export function QuotationEditorPage() {
           <div className="space-y-2 text-sm">
             <label data-tour="sales.quote.convert-target" className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'sales_order'} onChange={() => setTarget('sales_order')} />
               <span><strong>{tx('Sales order')}</strong><span className="block text-xs text-muted-foreground">{tx('Creates a B2B sales order with the agreed prices: delivery, invoicing and changes are tracked on it.')}</span></span></label>
+            <label className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'direct_sale'} onChange={() => setTarget('direct_sale')} />
+              <span><strong>{tx('Direct sale')}</strong><span className="block text-xs text-muted-foreground">{tx('Sells the quoted items now: you enter the payment and delivery details and confirm.')}</span></span></label>
             <label className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'order'} onChange={() => setTarget('order')} />
               <span><strong>{tx('Counter order')}</strong><span className="block text-xs text-muted-foreground">{tx('Creates an order; stock is checked and the order is invoiced from Orders.')}</span></span></label>
             <label className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'proforma'} onChange={() => setTarget('proforma')} />
@@ -653,7 +655,10 @@ export function QuotationEditorPage() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialog(null)}>{tx('Cancel')}</Button>
             <Button data-tour="sales.quote.convert-confirm" disabled={convert.isPending} onClick={() => convert.mutate({ id: q!.id, target, allowBackorder: backorder, idempotencyKey: convertKey(target, backorder) }, {
-              onSuccess: (r) => { toast.success(tx('Created') + ' ' + r.converted.number); setDialog(null); },
+              onSuccess: (r) => {
+                toast.success(tx('Created') + ' ' + r.converted.number); setDialog(null);
+                if (r.converted.type === 'direct_sale') navigate(`/sales/direct/${r.converted.id}?confirm=1`);
+              },
               onError: (e) => {
                 const data = (e as { response?: { status?: number; data?: { shortages?: string[] } } }).response;
                 if (data?.status === 409 && data.data?.shortages) setShortages(data.data.shortages);

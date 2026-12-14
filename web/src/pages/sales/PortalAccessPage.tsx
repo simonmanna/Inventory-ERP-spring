@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Copy, Globe, Plus } from 'lucide-react';
+import { Copy, Globe } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -36,7 +37,7 @@ export function PortalAccessPage() {
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Globe} title={tx('Customer portal')} description={tx('Personal links that let a customer see quotations, orders, deliveries, invoices and statements, and pay online.')} />
-      <Button onClick={() => setForm({ partnerId: '', email: '', days: 30, sendEmail: true })}><Plus className="mr-1 h-4 w-4" />{tx('New portal link')}</Button>
+      <Button onClick={() => setForm({ partnerId: '', email: '', days: 30, sendEmail: true })}><AddIcon className="mr-1 h-4 w-4" />{tx('New portal link')}</Button>
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[720px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>

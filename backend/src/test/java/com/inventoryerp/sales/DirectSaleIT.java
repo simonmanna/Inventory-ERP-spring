@@ -215,6 +215,87 @@ class DirectSaleIT extends SaleTestBase {
         ok(200, "PUT", "/sales/settings", Map.of("allowSelfApproval", false));
     }
 
+    private BigDecimal quotedTotal;
+
+    /** A quotation of 1 × 100, approved within policy and converted into a direct sale at the quoted total. */
+    private JsonNode quotedSale(String customer) {
+        JsonNode quote = ok(201, "POST", "/sales/quotations", Map.of("partnerId", customer, "branchId", branch, "lines",
+                List.of(Map.of("productId", goods, "quantity", 1, "unitPrice", 100))));
+        String qid = quote.get("id").asString();
+        quotedTotal = quote.get("total").decimalValue();
+        ok(200, "POST", "/sales/quotations/" + qid + "/submit", null);
+        return ok(200, "POST", "/sales/quotations/" + qid + "/convert", Map.of("target", "direct_sale", "locationId",
+                location));
+    }
+
+    @Test
+    @DisplayName("a quotation converts into a draft direct sale, completed with its payment and delivery details")
+    void fromQuotation() {
+        BigDecimal before = onHand(goods);
+        JsonNode converted = quotedSale(customer());
+        assertThat(converted.get("status").asString()).isEqualTo("converted");
+        assertThat(converted.get("convertedType").asString()).isEqualTo("sales_order");
+        assertThat(converted.get("converted").get("type").asString()).isEqualTo("direct_sale");
+        String id = converted.get("converted").get("id").asString();
+        JsonNode draft = sale(id);
+        assertThat(draft.get("saleType").asString()).isEqualTo("direct");
+        assertThat(draft.get("number").asString()).startsWith("DS-");
+        assertThat(draft.get("status").asString()).isEqualTo("draft");
+        assertThat(draft.get("paymentMode").asString()).isEqualTo("cash");
+        assertThat(draft.get("total").decimalValue()).isEqualByComparingTo(quotedTotal);
+        assertThat(draft.get("lines").get(0).get("priceSource").asString()).isEqualTo("quotation");
+        // a short payment keeps the draft as it was
+        Res refused = call("POST", PATH + "/" + id + "/complete", Map.of("tenders", List.of(tender(mode("cash"), 10)),
+                "handover", Map.of("receivedBy", "Nobody")), key(adminToken));
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(message(refused)).isEqualTo("A cash sale is paid in full: 10.00 of "
+                + quotedTotal.setScale(2) + " tendered");
+        assertThat(sale(id).get("status").asString()).isEqualTo("draft");
+
+        JsonNode done = money(PATH + "/" + id + "/complete", Map.of("tenders", List.of(tender(mode("cash"),
+                quotedTotal.intValueExact() + 2)), "handover", Map.of("method", "pickup", "receivedBy", "Okello James")));
+        assertThat(done.get("directSale").get("stage").asString()).isEqualTo("done");
+        assertThat(done.get("directSale").get("change").decimalValue()).isEqualByComparingTo("2");
+        assertThat(invoice(done.get("directSale").get("invoiceId").asString()).get("status")).isEqualTo("paid");
+        assertThat(onHand(goods)).isEqualByComparingTo(before.subtract(BigDecimal.ONE));
+        assertThat(count("SELECT count(*) FROM \"FleetProofOfDelivery\" WHERE \"receiverName\" = ?", "Okello James"))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a converted sale that needs approval is sent for approval when it is completed")
+    void fromQuotationNeedsApproval() {
+        String id = quotedSale(customer()).get("converted").get("id").asString();
+        ok(200, "PUT", "/sales/settings", Map.of("orderApprovalAmount", 50, "directSaleApproval", "refuse"));
+        Map<String, Object> pay = Map.of("tenders", List.of(tender(mode("cash"), 118)));
+        Res refused = call("POST", PATH + "/" + id + "/complete", pay, key(adminToken));
+        assertThat(message(refused)).startsWith("This sale needs approval and cannot be registered");
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleApproval", "wait"));
+        assertThat(money(PATH + "/" + id + "/complete", pay).get("directSale").get("stage").asString())
+                .isEqualTo("awaiting_approval");
+        assertThat(message(call("POST", PATH + "/" + id + "/complete", pay, key(adminToken))))
+                .isEqualTo("This sale is waiting for approval");
+    }
+
+    @Test
+    @DisplayName("deliver later keeps the delivery details given with the sale as its delivery plan")
+    void deliveryDetails() {
+        Map<String, Object> b = body(customer(), "cash", 1, List.of(tender(mode("cash"), 118)));
+        b.put("deliverLater", true);
+        b.put("handover", Map.of("method", "delivery", "address", "Plot 12, Industrial Area", "contactName", "Sarah",
+                "contactPhone", "0700000000", "scheduledDate", "2030-01-15", "status", "delivered"));
+        JsonNode s = registered(b);
+        assertThat(s.get("directSale").get("stage").asString()).isEqualTo("to_deliver");
+        JsonNode plan = ok(200, "GET", "/sales/orders/" + s.get("id").asString() + "/handover", null);
+        assertThat(plan.get("method").asString()).isEqualTo("delivery");
+        assertThat(plan.get("address").asString()).isEqualTo("Plot 12, Industrial Area");
+        assertThat(plan.get("scheduledDate").asString()).isEqualTo("2030-01-15");
+        assertThat(plan.get("status").asString()).isEqualTo("pending"); // never claimed by the form
+        assertThat(sale(s.get("id").asString()).get("deliveryMethod").asString()).isEqualTo("delivery");
+        b.put("handover", Map.of("method", "drone"));
+        assertThat(message(register(b))).startsWith("method must be one of");
+    }
+
     @Test
     @DisplayName("credit limit settings: refuse keeps nothing, allow registers the sale without a hold")
     void creditLimitSettings() {

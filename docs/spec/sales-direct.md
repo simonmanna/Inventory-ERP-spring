@@ -20,9 +20,10 @@ note, cancel, deliver later) is the sales order's.
 
 | Route | Permissions | Notes |
 |---|---|---|
-| `POST /sales/direct-sales` | `sales:order:write` + `sales:order:confirm` + `sales:invoice:create`; tenders also `payment:create` | `@Idempotent(required)`, 201. Body = sales order body + `deliverLater` + `tenders: [{paymentModeId, amount, reference}]` |
+| `POST /sales/direct-sales` | `sales:order:write` + `sales:order:confirm` + `sales:invoice:create`; tenders also `payment:create` | `@Idempotent(required)`, 201. Body = sales order body + `deliverLater` + `tenders: [{paymentModeId, amount, reference}]` + `handover` |
 | `POST /sales/direct-sales/preview` | `sales:order:write` | the order preview with `saleType = direct`; nothing kept |
-| `POST /sales/direct-sales/{id}/complete` | `sales:order:confirm` + `sales:invoice:create` | `@Idempotent(required)`; an approved direct sale, with its tenders |
+| `POST /sales/direct-sales/{id}/complete` | `sales:order:confirm` + `sales:invoice:create`; a draft, `deliverLater` or `handover` also `sales:order:write` | `@Idempotent(required)`; a draft (from a quotation) or approved direct sale. Body = `tenders`, `deliverLater`, `handover` |
+| `POST /sales/quotations/{id}/convert` `{target: "direct_sale"}` | `sales:quotation:convert` | a draft direct sale at the quoted prices |
 | `GET /sales/orders?saleType=direct\|order` | `sales:order:read` | list filter |
 
 `POST /sales/orders` refuses `saleType = direct` ("Register a direct sale through /sales/direct-sales").
@@ -54,6 +55,26 @@ After an approval (commercial or credit) the sale confirms as usual; a **credit*
 (a refusal leaves it confirmed and is returned as `completeError`); a **cash** one waits at `ready_to_complete` for
 `POST …/complete` with its tenders.
 
+## Payment and delivery details (the Confirm sale form)
+
+Owner request 2026-12-14. **Confirm sale** on a new, draft or approved direct sale opens one form
+(`DirectSaleConfirmDialog`): paid now or on credit, the payments (the exact total is offered on one line; several
+modes, references and change as before), and the delivery — *customer takes the goods now* (received by, notes) or
+*deliver later* (the delivery plan of a sales order: method, address, contact, date …).
+
+`handover` takes the fields of `PATCH /sales/orders/{id}/handover` and is saved in the same transaction; its `status` is
+ignored, since the status follows the deliveries. `receivedBy` becomes the receiver of the counter hand-over (default:
+the customer's name).
+
+## From a quotation
+
+`target = direct_sale` creates a **draft** direct sale (`DS-…`) with the quoted lines, terms and delivery address. It is a
+draft because a cash sale needs its payment before it can be confirmed; the web app opens the Confirm sale form on it at
+once. Payment mode: `cash` for the walk-in customer, `credit` for a foreign-currency quotation (tenders are in the base
+currency only), else `directSaleDefaultMode`. `POST …/{id}/complete` re-evaluates the approval rules, then confirms and
+finishes the sale as at registration. The quotation stores `convertedType = sales_order` (a direct sale is one, and the
+column's CHECK allows no other value); the reply's `converted.type` is `direct_sale`.
+
 ## Settings (`/sales/settings`, group "Direct sales")
 
 `directSaleApproval` (`wait` | `refuse` | `skip`), `directSaleCreditLimit` (`wait` | `refuse` | `allow`),
@@ -75,4 +96,5 @@ report with a channel filter or column (Cash Sales, Credit Sales, invoice regist
 
 `DirectSaleIT` (cash split tenders + change + GL, short / over tenders, credit with terms + part payment, deliver
 later, approval settings, complete after approval, credit-limit settings, walk-in, idempotent replay, list filter,
-preview, permissions, authorization matrix); `CashSaleRetiredIT` (message).
+preview, permissions, authorization matrix, quotation → draft → complete, approval rules changed since the draft,
+delivery details); `CashSaleRetiredIT` (message).

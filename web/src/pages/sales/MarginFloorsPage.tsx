@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Percent, Plus, Trash2 } from 'lucide-react';
+import { Percent, Trash2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,7 +32,7 @@ export function MarginFloorsPage() {
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Percent} title={tx('Margin floors')} description={tx('Quotations and orders priced below the minimum margin go to approval.')}
-        actions={canManage && <Button onClick={() => setEdit(blank())}><Plus className="mr-1 h-4 w-4" />{tx('New floor')}</Button>} />
+        actions={canManage && <Button onClick={() => setEdit(blank())}><AddIcon className="mr-1 h-4 w-4" />{tx('New floor')}</Button>} />
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>

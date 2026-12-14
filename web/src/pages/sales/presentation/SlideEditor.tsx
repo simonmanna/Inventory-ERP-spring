@@ -1,5 +1,6 @@
 import { useState, type ClipboardEvent, type ReactNode } from 'react';
-import { ClipboardPaste, Copy, ExternalLink, ImagePlus, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { ClipboardPaste, Copy, ExternalLink, ImagePlus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -88,8 +89,8 @@ function TableEditor({ t, onChange, columns }: { t: SlideTable; onChange: (t: Sl
         </table>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => onChange({ ...t, rows: [...t.rows, Array.from({ length: cols }, () => '')] })}><Plus className="mr-1 h-3.5 w-3.5" />{tx('Add row')}</Button>
-        {columns && cols < 8 && <Button variant="outline" size="sm" onClick={() => onChange({ header: [...t.header, ''], rows: t.rows.map((r) => [...r, '']), total: t.total && [...t.total, ''] })}><Plus className="mr-1 h-3.5 w-3.5" />{tx('Add column')}</Button>}
+        <Button variant="outline" size="sm" onClick={() => onChange({ ...t, rows: [...t.rows, Array.from({ length: cols }, () => '')] })}><AddIcon className="mr-1 h-3.5 w-3.5" />{tx('Add row')}</Button>
+        {columns && cols < 8 && <Button variant="outline" size="sm" onClick={() => onChange({ header: [...t.header, ''], rows: t.rows.map((r) => [...r, '']), total: t.total && [...t.total, ''] })}><AddIcon className="mr-1 h-3.5 w-3.5" />{tx('Add column')}</Button>}
         {columns && cols > 1 && <Button variant="outline" size="sm" onClick={() => onChange({ header: t.header.slice(0, -1), rows: t.rows.map((r) => r.slice(0, -1)), total: t.total?.slice(0, -1) })}><X className="mr-1 h-3.5 w-3.5" />{tx('Remove last column')}</Button>}
         <PasteBox hint={tx('Paste a table from Excel, CSV or ChatGPT (first row = headings)')} onImport={(text) => {
           const p = parseTable(text);
@@ -263,7 +264,7 @@ export function SlideEditor({ slide: s, n, edited, org, onChange, onReset, onDel
                     <Button variant="ghost" size="icon" className="h-8 w-7" aria-label={tx('Remove')} onClick={() => onChange({ chart: { ...s.chart!, labels: s.chart!.labels.filter((_, j) => j !== i), values: s.chart!.values.filter((_, j) => j !== i), ...(s.chart!.values2 ? { values2: s.chart!.values2.filter((_, j) => j !== i) } : {}) } })}><X className="h-3.5 w-3.5" /></Button>
                   </div>
                 ))}
-                <Button variant="outline" size="sm" onClick={() => onChange({ chart: { ...s.chart!, labels: [...s.chart!.labels, ''], values: [...s.chart!.values, 0], ...(s.chart!.values2 ? { values2: [...s.chart!.values2, 0] } : {}) } })}><Plus className="mr-1 h-3.5 w-3.5" />{tx('Add bar')}</Button>
+                <Button variant="outline" size="sm" onClick={() => onChange({ chart: { ...s.chart!, labels: [...s.chart!.labels, ''], values: [...s.chart!.values, 0], ...(s.chart!.values2 ? { values2: [...s.chart!.values2, 0] } : {}) } })}><AddIcon className="mr-1 h-3.5 w-3.5" />{tx('Add bar')}</Button>
                 <PasteBox hint={tx('Paste two columns: label and value (from Excel, CSV or ChatGPT)')} onImport={(text) => onChange({ chart: { ...s.chart!, values2: undefined, series2: undefined, ...parseChart(text) } })} />
               </Section>
             )}
@@ -281,7 +282,7 @@ export function SlideEditor({ slide: s, n, edited, org, onChange, onReset, onDel
 
             {s.list && (!custom || !['table', 'chart', 'cards', 'image'].includes(layout)) && (
               <Section title={k === 'visits' ? tx('Offices & sites visited') : custom ? tx('Bullet points') : k === 'exec' || k === 'analysis' ? tx('Key points') : tx('Next actions')}
-                action={<Button variant="ghost" size="sm" onClick={() => onChange({ list: [...s.list!, ''] })}><Plus className="h-3.5 w-3.5" /></Button>}>
+                action={<Button variant="ghost" size="sm" onClick={() => onChange({ list: [...s.list!, ''] })}><AddIcon className="h-3.5 w-3.5" /></Button>}>
                 {s.list.map((v, i) => (
                   <div key={i} className="flex gap-1">
                     <Input className="h-8" value={v} onChange={(e) => onChange({ list: s.list!.map((x, j) => (j === i ? e.target.value : x)) })} />

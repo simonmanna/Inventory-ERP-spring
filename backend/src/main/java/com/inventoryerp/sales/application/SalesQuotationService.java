@@ -1000,17 +1000,20 @@ public class SalesQuotationService {
     // ------------------------------------------------------------------ conversion
 
     /**
-     * Convert an accepted (or approved / sent, which accepts it) quote into an Order ({@code target = order}) or a
-     * proforma invoice ({@code target = proforma}). Stock is re-checked: products short of stock are reported, and
+     * Convert an accepted (or approved / sent, which accepts it) quote into an Order ({@code target = order}), a sales
+     * order ({@code sales_order}), a draft direct sale ({@code direct_sale}; stored as {@code convertedType =
+     * sales_order}, which a direct sale is) or a proforma invoice ({@code target = proforma}). Stock is re-checked: products short of stock are reported, and
      * block the conversion unless {@code allowBackorder}.
      */
     @Transactional
     public Map<String, Object> convert(String id, Map<String, Object> in) {
         Map<String, Object> q = lock(id);
         String target = blank(str(in.get("target"))) ? "order" : str(in.get("target"));
-        if (!Set.of("order", "proforma", "sales_order").contains(target)) {
-            throw ApiException.badRequest("target must be one of: order, proforma, sales_order");
+        if (!Set.of("order", "proforma", "sales_order", "direct_sale").contains(target)) {
+            throw ApiException.badRequest("target must be one of: order, proforma, sales_order, direct_sale");
         }
+        boolean direct = "direct_sale".equals(target);
+        String convertedType = direct ? "sales_order" : target;
         if (!Set.of("approved", "sent", "accepted").contains(q.get("status"))) {
             throw ApiException.badRequest("Only approved, sent or accepted quotations can be converted");
         }
@@ -1031,8 +1034,10 @@ public class SalesQuotationService {
         }
         String convertedId;
         String convertedNumber;
-        if ("sales_order".equals(target)) {
-            Map<String, Object> so = salesOrders.getObject().createFromQuotation(q, lines, in);
+        if ("sales_order".equals(convertedType)) {
+            Map<String, Object> header = new LinkedHashMap<>(in);
+            header.put("saleType", direct ? SalesOrderService.DIRECT : "order");
+            Map<String, Object> so = salesOrders.getObject().createFromQuotation(q, lines, header);
             convertedId = str(so.get("id"));
             convertedNumber = str(so.get("number"));
         } else if ("order".equals(target)) {
@@ -1101,12 +1106,12 @@ public class SalesQuotationService {
             convertedNumber = str(doc.get("documentNumber"));
         }
         db.patch("SalesQuotation", id, Obj.of("status", "converted", "acceptedAt", q.get("acceptedAt") == null
-                ? java.time.Instant.now() : q.get("acceptedAt"), "convertedType", target, "convertedId", convertedId,
-                "convertedNumber", convertedNumber, "convertedAt", java.time.Instant.now()), true);
+                ? java.time.Instant.now() : q.get("acceptedAt"), "convertedType", convertedType, "convertedId",
+                convertedId, "convertedNumber", convertedNumber, "convertedAt", java.time.Instant.now()), true);
         audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("status", "converted", "target", target,
                 "convertedId", convertedId)));
         events.publishOnCommit(DomainEvents.CRM_QUOTATION_CONVERTED, Obj.of("organizationId", org(), "quotationId", id,
-                "convertedType", target, "convertedId", convertedId));
+                "convertedType", convertedType, "convertedId", convertedId));
         String dealId = str(q.get("dealId"));
         if (!blank(dealId) && Boolean.TRUE.equals(config.settings().get("autoWinOnConversion"))) {
             QuotationOpportunityPort port = opportunities.getIfAvailable();

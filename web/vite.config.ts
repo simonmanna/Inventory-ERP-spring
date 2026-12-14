@@ -54,7 +54,8 @@ export default defineConfig({
           if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react';
           if (id.includes('@tanstack')) return 'vendor-query';
           if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
-          if (id.includes('jspdf') || id.includes('html2canvas') || id.includes('pdf')) return 'vendor-documents';
+          // Used by one screen or on an export click: left to their dynamic import, never in the first load.
+          if (/[\\/]node_modules[\\/](jspdf|jspdf-autotable|html2canvas|canvg|dompurify|fflate|fast-png|iobuffer|pako|core-js|svg-pathdata|stackblur-canvas|rgbcolor|raf|performance-now|pptxgenjs|jszip|image-size|https|queue|bcryptjs|@superset-ui|@dnd-kit)[\\/]/.test(id)) return undefined;
           if (id.includes('lucide')) return 'vendor-icons';
           return 'vendor';
         },

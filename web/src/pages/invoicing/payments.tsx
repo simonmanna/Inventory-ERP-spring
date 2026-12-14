@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Search, Eye, Plus } from 'lucide-react';
+import { Search, Eye } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -60,7 +61,7 @@ export function PaymentsPage() {
             {tx('Money received from customers, the invoices it paid and what is still unapplied.')}
           </p>
         </div>
-        {canReceive && <Button asChild><Link to="/payments/new"><Plus className="mr-1 h-4 w-4" />{tx('Receive payment')}</Link></Button>}
+        {canReceive && <Button asChild><Link to="/payments/new"><AddIcon className="mr-1 h-4 w-4" />{tx('Receive payment')}</Link></Button>}
       </div>
 
       <div className="relative max-w-sm">

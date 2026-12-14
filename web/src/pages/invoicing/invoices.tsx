@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router';
-import { Eye, Plus, Receipt as ReceiptIcon } from 'lucide-react';
+import { Eye, Receipt as ReceiptIcon } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { DataTable, type Column } from '@/components/data-table';
@@ -221,7 +222,7 @@ export function InvoicesPage() {
             />
             {hasPermission(PERMISSIONS.invoice.create) && (
               <Button onClick={() => navigate('/invoices/new')}>
-                <Plus className="mr-1 h-4 w-4" /> {tx('New Invoice')}
+                <AddIcon className="mr-1 h-4 w-4" /> {tx('New Invoice')}
               </Button>
             )}
           </>

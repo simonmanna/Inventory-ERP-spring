@@ -1,5 +1,5 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { toast } from 'sonner';
+import { tx } from './i18n/tx';
 
 export interface ExportPdfOptions {
   /** Line under the title, e.g. the active filters. */
@@ -11,13 +11,19 @@ export interface ExportPdfOptions {
   foot?: string[][];
 }
 
-export function exportPDF(
+/** Build and download the PDF; the PDF library (about 600 KB) is fetched on the first export. */
+export function exportPDF(...args: Parameters<typeof buildPDF>): void {
+  void buildPDF(...args).catch(() => toast.error(tx('Could not create the PDF')));
+}
+
+async function buildPDF(
   filename: string,
   title: string,
   headers: string[],
   rows: string[][],
   opts: ExportPdfOptions = {},
 ) {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const orientation = opts.orientation ?? (headers.length > 6 ? 'landscape' : 'portrait');
   const doc = new jsPDF({ orientation });
   const pageWidth = doc.internal.pageSize.getWidth();

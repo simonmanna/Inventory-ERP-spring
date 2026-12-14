@@ -52,7 +52,13 @@ function currentScope(): CacheScope | null {
  * The on-device copy behind the read-only offline view: IndexedDB, one entry per organization + user, only what
  * `lib/offline/cache-policy.ts` allows, with per-class retention and a size cap (`lib/offline/query-cache.ts`).
  */
-export const queryPersister = createScopedPersister(storage, currentScope);
+export const queryPersister = createScopedPersister(storage, currentScope, { throttleMs: 3_000 });
+if (typeof document !== 'undefined') {
+  // the last seconds are not lost when the tab is hidden, closed or reloaded
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') void queryPersister.flush().catch(() => undefined);
+  });
+}
 
 /**
  * Keys built at run time are invisible to the source scan in cache-policy.test.ts. In development, name each

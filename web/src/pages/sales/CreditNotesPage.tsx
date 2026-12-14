@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { FileText, Plus, Receipt, Undo2 } from 'lucide-react';
+import { FileText, Receipt, Undo2 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -50,7 +51,7 @@ export function CreditNotesPage() {
   };
   return (
     <div className="space-y-4">
-      <ListPageHeader icon={Receipt} title={tx('Credit Notes')} description={tx('Credit for returns, price changes and goodwill. Open credit can be allocated to invoices or refunded.')} actions={canWrite && <Button onClick={() => setCreate(true)}><Plus className="mr-1 h-4 w-4" />{tx('New credit note')}</Button>} />
+      <ListPageHeader icon={Receipt} title={tx('Credit Notes')} description={tx('Credit for returns, price changes and goodwill. Open credit can be allocated to invoices or refunded.')} actions={canWrite && <Button onClick={() => setCreate(true)}><AddIcon className="mr-1 h-4 w-4" />{tx('New credit note')}</Button>} />
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[760px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr><th className={th}>{tx('Number')}</th><th className={th}>{tx('Customer')}</th><th className={th}>{tx('Type')}</th><th className={th}>{tx('Date')}</th><th className={`${th} text-right`}>{tx('Total')}</th><th className={`${th} text-right`}>{tx('Open credit')}</th><th /></tr></thead>

@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { PERMISSIONS } from '@erp/shared';
 import {
   AlertTriangle, Boxes, CalendarDays, CheckCircle2, ClipboardList, Eye, FileText, Lightbulb, ListChecks, MoreVertical, PackageCheck,
-  Plus, Save, Search, Settings2, Truck, Undo2,
+  Save, Search, Settings2, Truck, Undo2,
 } from 'lucide-react';
+import { AddIcon } from '@/components/ui/add-icon';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -271,7 +272,7 @@ function DeliveriesTable({ rows, loading, error, onRetry, percent, orderOpen, or
             {(Object.keys(STAGE_META) as DeliveryStage[]).map((k) => <option key={k} value={k}>{STAGE_META[k].label}</option>)}
           </select>
           <ColumnPicker columns={cols} className="h-8 w-8" />
-          {canAdd && <Button size="sm" onClick={onAdd}><Plus className="mr-1 h-4 w-4" />{tx('Add delivery')}</Button>}
+          {canAdd && <Button size="sm" onClick={onAdd}><AddIcon className="mr-1 h-4 w-4" />{tx('Add delivery')}</Button>}
         </>
       }>
       {error ? <div className="p-4"><ErrorBox text={error} onRetry={onRetry} /></div> : loading ? <div className="space-y-2 p-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div> : (

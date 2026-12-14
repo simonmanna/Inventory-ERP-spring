@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkTenders, tenderBody, type DraftTender } from './direct-sale';
+import { checkTenders, startTenders, tenderBody, type DraftTender } from './direct-sale';
 
 const t = (paymentModeId: string, amount: number | '', reference = ''): DraftTender => ({ key: paymentModeId + amount, paymentModeId, amount, reference });
 const isCash = (id: string) => id === 'cash';
@@ -31,5 +31,17 @@ describe('direct sale tenders', () => {
   it('rounds to cents; blank lines are not sent', () => {
     expect(checkTenders('cash', 0.3, [t('cash', 0.1), t('cash', 0.2)], isCash).problem).toBeNull();
     expect(tenderBody([t('', ''), t('cash', 5, ' R1 ')])).toEqual([{ paymentModeId: 'cash', amount: 5, reference: 'R1' }]);
+  });
+  it('the confirm form offers the total until a payment is typed', () => {
+    const modes = [{ id: 'momo', label: 'MTN', kind: 'mobile_money' }, { id: 'cash', label: 'Cash', kind: 'cash' }] as unknown as Parameters<typeof startTenders>[3];
+    const [first] = startTenders([], 'cash', 118, modes, null);
+    expect(first).toMatchObject({ paymentModeId: 'cash', amount: 118 });
+    // a changed total replaces the amount offered before; a typed amount, a reference or a second line stays
+    expect(startTenders([first], 'cash', 236, modes, 118)[0].amount).toBe(236);
+    expect(startTenders([t('cash', 200)], 'cash', 236, modes, 118)[0].amount).toBe(200);
+    expect(startTenders([t('momo', 118, 'TX1')], 'cash', 236, modes, 118)[0].amount).toBe(118);
+    expect(startTenders([t('cash', 18), t('momo', 100)], 'cash', 236, modes, 118)).toHaveLength(2);
+    // on credit nothing is paid unless typed
+    expect(startTenders([first], 'credit', 118, modes, 118)).toEqual([]);
   });
 });
