@@ -9,7 +9,7 @@ import { tx } from '@/lib/i18n/tx';
 import type { SalePaymentMode } from '@/features/sales/api';
 import { DirectTenderPanel } from './DirectTenderPanel';
 import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
-import type { DraftTender, TenderCheck } from './direct-sale';
+import type { DirectOutcome, DraftTender, TenderCheck } from './direct-sale';
 import type { HandoverForm } from './handover-draft';
 
 /**
@@ -19,7 +19,7 @@ import type { HandoverForm } from './handover-draft';
 export function DirectSaleConfirmDialog({
   open, onOpenChange, customer, total, currency, baseCurrency, calculating, mode, onMode, creditAllowed,
   canTakePayment, modes, tenders, onTenders, check,
-  canDeliverLater, deliverLater, onDeliverLater, handover, onHandover, busy, onConfirm,
+  canDeliverLater, deliverLater, onDeliverLater, handover, onHandover, busy, outcome, checking, onConfirm,
 }: {
   open: boolean; onOpenChange: (open: boolean) => void;
   customer: string | null; total: number | null; currency?: string; baseCurrency?: string; calculating: boolean;
@@ -28,7 +28,9 @@ export function DirectSaleConfirmDialog({
   canTakePayment: boolean; modes: SalePaymentMode[]; tenders: DraftTender[]; onTenders: (t: DraftTender[]) => void; check: TenderCheck;
   canDeliverLater: boolean; deliverLater: boolean; onDeliverLater: (later: boolean) => void;
   handover: HandoverForm; onHandover: (h: HandoverForm) => void;
-  busy: boolean; onConfirm: () => void;
+  busy: boolean;
+  /** What confirming would do now; null while unknown. */ outcome: DirectOutcome | null; checking: boolean;
+  onConfirm: () => void;
 }) {
   const foreign = !!currency && !!baseCurrency && currency !== baseCurrency;
   const cashBlocked = mode === 'cash' && (foreign || !canTakePayment);
@@ -37,6 +39,8 @@ export function DirectSaleConfirmDialog({
     : mode === 'cash' && foreign ? tx('Payments are taken in {{currency}} only. Sell on credit and record the payment on the invoice.', { currency: baseCurrency })
     : cashBlocked ? tx('A cash sale is paid when it is confirmed, and you may not record payments. Ask a cashier to confirm it.')
     : check.problem ?? (needsAddress ? tx('Enter the delivery address') : null);
+  const waits = outcome?.outcome === 'approval' || outcome?.outcome === 'credit_approval';
+  const refused = outcome?.outcome === 'refused';
   const choice = (on: boolean) => cn('flex flex-1 items-start gap-3 rounded-lg border p-3 text-left transition-colors', on ? 'border-primary ring-2 ring-primary/30' : 'hover:bg-muted/40');
   const card = (later: boolean, Icon: typeof PackageCheck, title: string, hint: string) => (
     <button type="button" role="radio" aria-checked={deliverLater === later} disabled={busy} onClick={() => onDeliverLater(later)} className={choice(deliverLater === later)}>
@@ -71,6 +75,18 @@ export function DirectSaleConfirmDialog({
               </div>
             ) : <span className="text-sm font-medium">{mode === 'cash' ? tx('Paid now') : tx('On credit')}</span>}
           </div>
+
+          {(waits || refused) && (
+            <div role="status" data-testid="direct-sale-outcome" className={cn('rounded-lg border p-3 text-sm dark:bg-transparent', refused ? 'border-rose-200 bg-rose-50 text-rose-900 dark:text-rose-300' : 'border-amber-200 bg-amber-50 text-amber-900 dark:text-amber-300')}>
+              <p className="font-semibold">{refused ? tx('This sale cannot be confirmed') : outcome?.outcome === 'approval' ? tx('This sale needs approval first') : tx('This sale needs a credit approval first')}</p>
+              <ul className="ml-4 list-disc">{outcome?.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+              {waits && <p className="mt-1 text-xs">{mode === 'cash'
+                ? tx('Keep the goods until it is approved. The payment below is kept with the sale; confirm the sale again after the approval to record it.')
+                : check.paid > 0
+                  ? tx('Keep the goods until it is approved. The payment below is kept with the sale and recorded when it is approved.')
+                  : tx('Keep the goods until it is approved. The sale then completes by itself.')}</p>}
+            </div>
+          )}
 
           {canTakePayment && !foreign && (
             <DirectTenderPanel mode={mode} total={total} currency={currency} modes={modes} tenders={tenders} onChange={onTenders} check={check} disabled={busy} />
@@ -110,7 +126,7 @@ export function DirectSaleConfirmDialog({
         <DialogFooter className="items-center gap-2 border-t px-6 py-4">
           {problem && problem !== check.problem && <p className="mr-auto text-xs text-rose-700" role="alert">{problem}</p>}
           <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>{tx('Back')}</Button>
-          <Button disabled={busy || total == null || !!problem} onClick={onConfirm}>{busy ? tx('Working…') : tx('Confirm sale')}</Button>
+          <Button disabled={busy || total == null || !!problem || checking || refused} onClick={onConfirm}>{busy ? tx('Working…') : waits ? tx('Send for approval') : tx('Confirm sale')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

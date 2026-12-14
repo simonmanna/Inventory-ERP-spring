@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checkTenders, startTenders, tenderBody, type DraftTender } from './direct-sale';
+import { waitsForDecision } from '@/features/sales/api';
+import { checkTenders, keptTenders, startTenders, tenderBody, type DraftTender } from './direct-sale';
 
 const t = (paymentModeId: string, amount: number | '', reference = ''): DraftTender => ({ key: paymentModeId + amount, paymentModeId, amount, reference });
 const isCash = (id: string) => id === 'cash';
@@ -43,5 +44,19 @@ describe('direct sale tenders', () => {
     expect(startTenders([t('cash', 18), t('momo', 100)], 'cash', 236, modes, 118)).toHaveLength(2);
     // on credit nothing is paid unless typed
     expect(startTenders([first], 'credit', 118, modes, 118)).toEqual([]);
+  });
+  it('a payment kept for an approval comes back into the form, and the offered total does not replace it', () => {
+    const kept = keptTenders({ tenders: [{ paymentModeId: 'cash', label: 'Cash', amount: '50.00', reference: null }, { paymentModeId: 'momo', label: 'MTN', amount: '20.50', reference: 'MP1' }], takenById: 'u', takenAt: 'x' });
+    expect(tenderBody(kept)).toEqual([{ paymentModeId: 'cash', amount: 50 }, { paymentModeId: 'momo', amount: 20.5, reference: 'MP1' }]);
+    expect(startTenders(kept, 'credit', 118, [], null)).toEqual(kept);
+    expect(startTenders(kept.slice(0, 1), 'credit', 118, [], null)).toEqual(kept.slice(0, 1));
+    expect(keptTenders(null)).toEqual([]);
+  });
+  it('only a draft somebody else decides on is asked again', () => {
+    expect(waitsForDecision({ status: 'draft', approvalStatus: 'pending' })).toBe(true);
+    expect(waitsForDecision({ status: 'draft', approvalStatus: 'not_required', creditRequestPending: true })).toBe(true);
+    expect(waitsForDecision({ status: 'draft', approvalStatus: 'approved', creditRequestPending: false })).toBe(false);
+    expect(waitsForDecision({ status: 'done', approvalStatus: 'approved' })).toBe(false);
+    expect(waitsForDecision(undefined)).toBe(false);
   });
 });

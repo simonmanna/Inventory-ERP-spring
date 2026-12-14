@@ -84,7 +84,7 @@ export function SalesOrdersPage({ direct = false }: { direct?: boolean }) {
                 <td className="px-3 py-2">{o.partnerName}</td>
                 <td className="px-3 py-2 text-xs">{o.paymentMode === 'cash' ? tx('Cash') : tx('Credit')}</td>
                 <td className="px-3 py-2">{direct ? date(o.createdAt) : o.requestedDate ? date(o.requestedDate) : '—'}</td>
-                <td className="px-3 py-2"><OrderStatusPill status={o.stage ?? o.status} approval={o.approvalStatus} onHold={o.onHold} /></td>
+                <td className="px-3 py-2"><OrderStatusPill status={o.stage ?? o.status} approval={o.approvalStatus} onHold={o.onHold} creditPending={o.creditRequestPending} /></td>
                 <td className="px-3 py-2 text-xs">{DELIVERY_LABEL[o.deliveryStatus]}</td>
                 <td className="px-3 py-2 text-xs">{INVOICE_LABEL[o.invoiceStatus]}</td>
                 <td className="px-3 py-2">{o.status !== 'draft' && <PaymentPill status={o.paymentStatus} />}</td>

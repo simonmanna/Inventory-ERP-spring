@@ -1,5 +1,5 @@
 import { tx } from '@/lib/i18n/tx';
-import type { SalePaymentMode } from '@/features/sales/api';
+import type { SalePaymentMode, SalesOrder } from '@/features/sales/api';
 
 /** One payment line of a direct sale (docs/spec/sales-direct.md): a payment mode, an amount, a reference. */
 export interface DraftTender { key: string; paymentModeId: string; amount: number | ''; reference: string }
@@ -19,6 +19,13 @@ export function startTenders(tenders: DraftTender[], mode: 'cash' | 'credit', to
   if (mode === 'credit') return [];
   return [{ ...(only ?? firstTender(modes)), amount: total ?? '' }];
 }
+
+/** The payment kept with a sale that waited for an approval, as form lines. */
+export const keptTenders = (planned: SalesOrder['plannedTenders']): DraftTender[] => (planned?.tenders ?? [])
+  .map((t) => ({ ...newTender(t.paymentModeId), amount: Number(t.amount), reference: t.reference ?? '' }));
+
+/** What confirming would do now (`directSale` of POST /sales/direct-sales/preview). */
+export interface DirectOutcome { outcome: 'complete' | 'approval' | 'credit_approval' | 'refused'; reasons: string[] }
 
 export interface TenderCheck {
   /** Sum of the tenders. */

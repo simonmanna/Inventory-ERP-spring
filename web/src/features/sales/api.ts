@@ -166,6 +166,12 @@ export interface SalesOrder {
   /** V852: `direct` = a direct sale (registered in one step, docs/spec/sales-direct.md). */
   saleType?: 'order' | 'direct';
   deliverLater?: boolean;
+  /** V855: the payment given with a direct sale that still waits for an approval; received when the sale is completed. */
+  plannedTenders?: { tenders: Array<{ paymentModeId: string; label: string; amount: string; reference: string | null }>; takenById: string | null; takenAt: string } | null;
+  /** A draft waiting for a credit decision (list and detail). */
+  creditRequestPending?: boolean;
+  /** The latest credit request of a draft while it waits or after it was rejected (detail only). */
+  creditRequest?: { id: string; status: 'pending' | 'rejected'; reason: string; amount: number; createdAt: string; decisionComment: string | null; requestedByName: string | null } | null;
   orderDiscountPercent?: number | null;
   stockWarnings?: Array<{ lineId: string; productId: string; shortage: number; available: number; fullFillLocation: string | null; earliestDate: string | null }>;
   agreementId?: string | null;
@@ -281,11 +287,22 @@ export function useSalesOrders(params: Record<string, string | number | undefine
   });
 }
 
+/** A draft that somebody else has to decide on: a commercial approval or a credit request. */
+export const waitsForDecision = (o: Pick<SalesOrder, 'status' | 'approvalStatus' | 'creditRequestPending'> | undefined) =>
+  o?.status === 'draft' && (o.approvalStatus === 'pending' || o.creditRequestPending === true);
+
+/**
+ * One sale. Opening it always asks the server (a kept copy only bridges the wait), and while it waits for a decision it
+ * is asked again every 10 seconds, so the seller sees the approval without reloading the page.
+ */
 export function useSalesOrder(id: string | undefined) {
   return useQuery({
     queryKey: ['sales', 'order', id],
     queryFn: async () => (await api.get<SalesOrder>(`/sales/orders/${id}`)).data,
     enabled: !!id,
+    refetchOnMount: 'always',
+    refetchInterval: (q) => (waitsForDecision(q.state.data) ? 10_000 : false),
+    refetchOnWindowFocus: (q) => waitsForDecision(q.state.data) && 'always',
   });
 }
 

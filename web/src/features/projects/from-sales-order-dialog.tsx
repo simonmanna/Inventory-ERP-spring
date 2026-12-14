@@ -28,8 +28,8 @@ interface Props {
 export function FromSalesOrderDialog({ open, onClose, salesOrder }: Props) {
   const navigate = useNavigate();
   const me = useAuthStore((s) => s.user);
-  const { data: users = [] } = useAssignableUsers();
-  const { data: templates = [] } = useProjectBoard({ templates: true });
+  const { data: users = [] } = useAssignableUsers(open); // closed on every saved sale: its readers may hold no project rights
+  const { data: templates = [] } = useProjectBoard({ templates: true }, open);
   const [query, setQuery] = useState('');
   const q = useDebouncedValue(query, 250);
   // Only when the user picks the order themselves (the list needs sales:order:read; callers gate on it).

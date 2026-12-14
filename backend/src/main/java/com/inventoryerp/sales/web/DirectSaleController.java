@@ -4,7 +4,6 @@ import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.sales.application.DirectSaleService;
-import com.inventoryerp.sales.application.SalesOrderService;
 import java.util.HashMap;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -25,11 +24,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class DirectSaleController {
 
     private final DirectSaleService svc;
-    private final SalesOrderService orders;
-
-    public DirectSaleController(DirectSaleService svc, SalesOrderService orders) {
+    public DirectSaleController(DirectSaleService svc) {
         this.svc = svc;
-        this.orders = orders;
     }
 
     /** Register: create, confirm, invoice + post, take the tenders, deliver; or wait for an approval. */
@@ -42,15 +38,15 @@ public class DirectSaleController {
         return svc.register(b == null ? new HashMap<>() : b);
     }
 
-    /** Totals, taxes, prices, stock warnings and approval reasons of a direct sale; nothing is kept. */
+    /**
+     * Totals, taxes, prices, stock warnings and approval reasons of a direct sale, and what confirming it would do
+     * ({@code directSale.outcome}); nothing is kept. {@code orderId} previews a saved draft.
+     */
     @PostMapping("/preview")
     @ResponseStatus(HttpStatus.OK)
     @RequirePermissions(Permissions.SALES__ORDER_WRITE)
     public Map<String, Object> preview(@RequestBody Map<String, Object> b) {
-        Map<String, Object> in = new HashMap<>(b == null ? Map.of() : b);
-        in.remove("tenders");
-        in.put("saleType", SalesOrderService.DIRECT);
-        return orders.preview(null, in);
+        return svc.preview(b == null ? Map.of() : b);
     }
 
     /** Complete a draft (from a quotation) or approved direct sale with its payment and delivery details. */

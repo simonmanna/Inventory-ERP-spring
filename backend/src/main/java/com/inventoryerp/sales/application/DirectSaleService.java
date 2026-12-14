@@ -20,6 +20,7 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Direct sales (V852, docs/spec/sales-direct.md): a sale registered in one step. A direct sale is a sales order
@@ -89,7 +91,75 @@ public class DirectSaleService {
         // the tenders are checked against the saved total before anything else happens
         checkTenders(sale, tenders);
         saveHandover(id, handover);
+        keepTenders(id, tenders);
         return confirmAndFinish(id, sale, tenders, rules);
+    }
+
+    /**
+     * The order preview as a direct sale (nothing kept), plus {@code directSale: {outcome, reasons}}: whether
+     * confirming would complete the sale, send it for approval or be refused. {@code orderId} = a saved draft (with
+     * {@code lines}: its unsaved edits). Not transactional itself: the preview rolls its own transaction back.
+     */
+    public Map<String, Object> preview(Map<String, Object> in) {
+        Map<String, Object> body = new LinkedHashMap<>(in);
+        BigDecimal paid = tendered(body.remove("tenders"));
+        body.remove("handover");
+        String orderId = str(body.remove("orderId"));
+        Map<String, Object> o;
+        if (blank(orderId)) {
+            body.put("saleType", SalesOrderService.DIRECT);
+            o = orders.preview(null, body);
+        } else {
+            o = body.containsKey("lines") ? orders.preview(orderId, body) : orders.get(orderId);
+            if (!SalesOrderService.isDirect(o)) {
+                throw ApiException.badRequest("Only a direct sale can be previewed here");
+            }
+        }
+        o.put("directSale", orders.directOutcome(blank(orderId) ? null : orderId, o, paid));
+        return o;
+    }
+
+    // ------------------------------------------------------------------ the payment of a sale that waits
+
+    /**
+     * Keep the tenders with the sale until it is completed: an approval may come between, and the credit check counts
+     * only what they leave on credit. {@link #finish} turns them into receipts and clears them.
+     */
+    private void keepTenders(String id, List<Tender> tenders) {
+        Object kept = tenders.isEmpty() ? null : SalesDb.jsonb(Obj.of("tenders", tenders.stream().map(t -> Obj.of(
+                "paymentModeId", t.paymentModeId(), "label", t.label(), "amount", t.amount().toPlainString(), "reference",
+                t.reference())).toList(), "takenById", SalesDb.user(), "takenAt", Instant.now().toString()));
+        db.patch("SalesOrder", id, Obj.of("plannedTenders", kept), false);
+    }
+
+    private static List<?> plannedList(Object planned) {
+        return planned instanceof JsonNode n ? SalesDb.jsonList(n.get("tenders")) : List.of();
+    }
+
+    /** Sum of the tenders kept with a sale ({@code SalesOrder.plannedTenders}). */
+    static BigDecimal plannedTotal(Object planned) {
+        return tendered(plannedList(planned));
+    }
+
+    /** Sum of the tender amounts typed so far; a line that is not complete yet counts as nothing. */
+    private static BigDecimal tendered(Object raw) {
+        BigDecimal sum = BigDecimal.ZERO;
+        if (raw instanceof List<?> list) {
+            for (Object t : list) {
+                if (t instanceof Map<?, ?> m && m.get("amount") != null) {
+                    sum = sum.add(amount(m.get("amount")).max(BigDecimal.ZERO));
+                }
+            }
+        }
+        return sum;
+    }
+
+    private static BigDecimal amount(Object v) {
+        try {
+            return dec(v);
+        } catch (NumberFormatException e) {
+            throw ApiException.badRequest("Every tender needs an amount greater than 0");
+        }
     }
 
     /** The draft, confirmed and finished; or left waiting for its commercial or credit approval. */
@@ -159,7 +229,9 @@ public class DirectSaleService {
         }
         Map<String, Object> rules = settings.settings();
         deliverLaterAllowed(body, rules);
-        List<Tender> tenders = tenders(body.get("tenders"));
+        // no tenders given: the payment kept when the sale was sent for approval
+        List<Tender> tenders = body.containsKey("tenders") ? tenders(body.get("tenders"))
+                : resolve(plannedList(o.get("plannedTenders")));
         if (body.get("deliverLater") != null) {
             db.patch("SalesOrder", id, Obj.of("deliverLater", Boolean.TRUE.equals(body.get("deliverLater"))), true);
         }
@@ -169,12 +241,22 @@ public class DirectSaleService {
         }
         Map<String, Object> sale = orders.get(id);
         checkTenders(sale, tenders);
+        BigDecimal paid = tenders.stream().map(Tender::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (!draft && paid.compareTo(plannedTotal(o.get("plannedTenders"))) < 0) {
+            // its credit was checked with the payment kept on the sale: less payment asks for more credit
+            Map<String, Object> now = orders.directOutcome(id, sale, paid);
+            if (!"complete".equals(now.get("outcome"))) {
+                throw ApiException.badRequest("This sale exceeds the customer's credit: " + String.join("; ",
+                        SalesDb.strings(now.get("reasons"))) + ". Take payment or ask for a credit approval.");
+            }
+        }
+        keepTenders(id, tenders);
         return draft ? confirmAndFinish(id, sale, tenders, rules) : finish(id, tenders);
     }
 
     /**
-     * Called when a direct sale was confirmed after an approval: a credit sale finishes at once (no tenders); a cash
-     * sale waits for {@link #complete}. A refusal of the steps after the confirm leaves the sale confirmed (savepoint)
+     * Called when a direct sale was confirmed after an approval: a credit sale finishes at once with the part payment
+     * kept when it was sent for approval; a cash sale waits for {@link #complete}. A refusal of the steps after the confirm leaves the sale confirmed (savepoint)
      * and is returned as {@code completeError}.
      */
     Map<String, Object> finishAfterApproval(String id, Map<String, Object> confirmed) {
@@ -183,7 +265,12 @@ public class DirectSaleService {
         }
         Map<String, Object>[] out = new Map[1];
         try {
-            Savepoints.run(db.jdbc(), () -> out[0] = finish(id, List.of()));
+            Savepoints.run(db.jdbc(), () -> {
+                Map<String, Object> o = orders.lock(id);
+                List<Tender> kept = resolve(plannedList(o.get("plannedTenders")));
+                checkTenders(o, kept);
+                out[0] = finish(id, kept);
+            });
             return out[0];
         } catch (ApiException refused) {
             Map<String, Object> r = result(id, null, List.of(), BigDecimal.ZERO);
@@ -227,8 +314,12 @@ public class DirectSaleService {
             deliverNow(id, o);
         }
         orders.refreshStatus(id);
+        // the receipts carry the person who completed the sale; the audit also names who took the payment
+        String takenBy = o.get("plannedTenders") instanceof JsonNode n ? n.path("takenById").asString(null) : null;
+        db.patch("SalesOrder", id, Obj.of("plannedTenders", null), false);
         audit.recordWithCommand(AuditInput.of("SalesOrder", id, "update", null, Obj.of("directSale", "completed",
-                "invoiceId", invoiceId, "receipts", receipts.size(), "change", JsNumbers.js(change))));
+                "invoiceId", invoiceId, "receipts", receipts.size(), "change", JsNumbers.js(change), "paymentTakenById",
+                takenBy)));
         Map<String, Object> r = result(id, posted, receipts, change);
         return r;
     }
@@ -274,7 +365,6 @@ public class DirectSaleService {
 
     // ------------------------------------------------------------------ tenders
 
-    @SuppressWarnings("unchecked")
     private List<Tender> tenders(Object raw) {
         if (raw == null) {
             return List.of();
@@ -284,6 +374,15 @@ public class DirectSaleService {
         }
         if (!list.isEmpty() && !TenantContext.has(Permissions.PAYMENT__CREATE)) {
             throw ApiException.forbidden("Taking payment for a sale needs the payment:create permission");
+        }
+        return resolve(list);
+    }
+
+    /** The tenders with their payment modes; no permission check (kept tenders were checked when they were given). */
+    @SuppressWarnings("unchecked")
+    private List<Tender> resolve(List<?> list) {
+        if (list.isEmpty()) {
+            return List.of();
         }
         Map<String, Map<String, Object>> modes = new LinkedHashMap<>();
         for (Map<String, Object> m : settings.paymentModes()) {

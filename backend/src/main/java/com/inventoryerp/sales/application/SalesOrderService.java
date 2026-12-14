@@ -67,7 +67,9 @@ public class SalesOrderService {
 
     private static final String SELECT = """
             SELECT o.*, p.name AS "partnerName", q.number AS "quotationNumber", %s AS stage,
-                   COALESCE(NULLIF(trim(concat_ws(' ', u."firstName", u."lastName")), ''), u.email) AS "ownerName"
+                   COALESCE(NULLIF(trim(concat_ws(' ', u."firstName", u."lastName")), ''), u.email) AS "ownerName",
+                   (o.status = 'draft' AND EXISTS (SELECT 1 FROM "SalesCreditRequest" cr WHERE cr."orderId" = o.id
+                       AND cr.status = 'pending')) AS "creditRequestPending"
               FROM "SalesOrder" o
               LEFT JOIN "Partner" p ON p.id = o."partnerId"
               LEFT JOIN "SalesQuotation" q ON q.id = o."quotationId"
@@ -247,6 +249,8 @@ public class SalesOrderService {
         o.put("revenueDeferred", JsNumbers.js(deferrals.deferred(id)));
         if ("draft".equals(o.get("status"))) {
             o.put("stockWarnings", atp.shortages(id));
+            // a draft waiting for (or refused) credit says so; only its request knew
+            o.put("creditRequest", creditRequests.open(id));
         }
         o.put("relations", relations(o));
         // Sales Order settings (V833): Delivery % by lines or by value, one formula for every screen
@@ -1624,6 +1628,46 @@ public class SalesOrderService {
         audit.recordWithCommand(AuditInput.of("SalesOrder", id, "reject", null, Obj.of("via", "approval_engine")));
     }
 
+    /**
+     * What the sale adds to the customer's debt: its total, less the payment given with a direct sale (owner decision
+     * 2026-12-14). That payment is received in the same transaction as the invoice, so it never becomes debt.
+     */
+    static BigDecimal creditAsked(Map<String, Object> o) {
+        BigDecimal paid = isDirect(o) ? DirectSaleService.plannedTotal(o.get("plannedTenders")) : BigDecimal.ZERO;
+        return dec(o.get("total")).subtract(paid).max(BigDecimal.ZERO);
+    }
+
+    /**
+     * What confirming a direct sale would do now, so the Confirm sale form says it before the button is pressed:
+     * {@code complete}, {@code approval}, {@code credit_approval} or {@code refused}, with the reasons. {@code o} is the
+     * sale as read or previewed, {@code id} its id when it is saved, {@code paid} the payment typed so far. Follows the
+     * rules of {@link DirectSaleService} and {@link #finishConfirm}; nothing is recorded.
+     */
+    @Transactional
+    public Map<String, Object> directOutcome(String id, Map<String, Object> o, BigDecimal paid) {
+        Map<String, Object> rules = settings.settings();
+        if (Set.of("required", "pending").contains(String.valueOf(o.get("approvalStatus")))) {
+            return Obj.of("outcome", "refuse".equals(rules.get("directSaleApproval")) ? "refused" : "approval", "reasons",
+                    SalesDb.strings(o.get("approvalReasons")));
+        }
+        if ("cash".equals(o.get("paymentMode")) && Boolean.TRUE.equals(rules.get("cashBypassesCredit"))) {
+            return Obj.of("outcome", "complete", "reasons", List.of());
+        }
+        BigDecimal asked = dec(o.get("total")).subtract(paid).max(BigDecimal.ZERO);
+        CreditService.Decision c = credit.assess(str(o.get("partnerId")), inBase(o, asked), str(o.get("branchId")), id);
+        String outcome = "complete";
+        if ("blocked".equals(c.result())) {
+            outcome = "refused";
+        } else if (!c.passed() && !(id != null && creditRequests.approvedFor(id, asked))) {
+            outcome = switch (String.valueOf(rules.get("directSaleCreditLimit"))) {
+                case "refuse" -> "refused";
+                case "allow" -> "complete";
+                default -> "credit_approval";
+            };
+        }
+        return Obj.of("outcome", outcome, "reasons", "complete".equals(outcome) ? List.of() : c.reasons());
+    }
+
     private Map<String, Object> finishConfirm(String id) {
         Map<String, Object> o = db.row("SELECT * FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE",
                 id, org());
@@ -1635,11 +1679,11 @@ public class SalesOrderService {
         boolean cash = "cash".equals(o.get("paymentMode")) && Boolean.TRUE.equals(policy0.get("cashBypassesCredit"));
         CreditService.Decision c = cash ? new CreditService.Decision(null, "pass", List.of(), Map.of())
                 : credit.check("order_confirm", str(o.get("partnerId")), "sales_order", id, str(o.get("number")),
-                        inBase(o, dec(o.get("total"))), str(o.get("branchId")));
+                        inBase(o, creditAsked(o)), str(o.get("branchId")));
         String reason = String.join("; ", c.reasons());
         // SG-8: a hold on the customer always stops the order; going over the limit follows the organization's policy.
         boolean overLimit = !c.passed() && !"blocked".equals(c.result());
-        boolean covered = overLimit && creditRequests.approvedFor(id, dec(o.get("total")));
+        boolean covered = overLimit && creditRequests.approvedFor(id, creditAsked(o));
         boolean direct = isDirect(o);
         if (direct && !c.passed() && "blocked".equals(c.result())) {
             // a held direct sale could never be delivered or completed: refuse it instead

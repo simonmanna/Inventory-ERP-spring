@@ -310,8 +310,9 @@ const KEY = ['pm'] as const;
 
 // ---- projects ---------------------------------------------------------------------------------------------------------
 
-export function useProjectBoard(params: { filter?: string; status?: string; search?: string; templates?: boolean }) {
+export function useProjectBoard(params: { filter?: string; status?: string; search?: string; templates?: boolean }, enabled = true) {
   return useQuery<ProjectCard[]>({
+    enabled,
     queryKey: [...KEY, 'board', params],
     queryFn: async () => (await api.get('/projects/workspace', { params: clean(params) })).data,
     placeholderData: keepPreviousData,
@@ -334,8 +335,9 @@ export function useOverview(id: string | undefined) {
   });
 }
 
-export function useAssignableUsers() {
+export function useAssignableUsers(enabled = true) {
   return useQuery<UserRef[]>({
+    enabled,
     queryKey: [...KEY, 'users'],
     staleTime: 5 * 60_000,
     queryFn: async () => (await api.get('/projects/assignable-users')).data,
