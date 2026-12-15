@@ -1215,6 +1215,21 @@ public class CashSessionService {
         });
     }
 
+    /**
+     * The notes of a shift after its reconciliation. The notes of a closed shift may only be appended to (database
+     * guard {@code guard_cash_session}). Like Nest, a text that starts with the stored notes replaces them. Any other
+     * text is added on a new line (Wave D9: Nest replaced it, which the guard refused as a server error).
+     */
+    static String reconcileNotes(String stored, String given) {
+        if (given == null) {
+            return stored;
+        }
+        if (stored == null || stored.isEmpty() || given.startsWith(stored)) {
+            return given;
+        }
+        return given.isBlank() ? stored : stored + "\n" + given;
+    }
+
     /** {@code closed → reconciled} (variance approved, Z-report present, not the session cashier). */
     @SuppressWarnings("unchecked")
     public Map<String, Object> reconcile(String sessionId, BigDecimal depositAmount, String notes) {
@@ -1251,7 +1266,7 @@ public class CashSessionService {
                 throw bad(body("message", "Resolve reconciliation differences first", "reconciliation", check));
             }
             jdbc.sql("UPDATE \"CashSession\" SET status = 'reconciled', notes = ?, \"updatedAt\" = now() WHERE id = ?")
-                    .params(notes != null ? notes : s.get("notes"), sessionId).update();
+                    .params(reconcileNotes((String) s.get("notes"), notes), sessionId).update();
             audit.recordInTx(AuditInput.of("CashSession", sessionId, "reconcile", Map.of("status", "closed"),
                     body("status", "reconciled", "depositRecorded", depositAmount != null && depositAmount.signum() != 0)));
             AfterCommit.run(() -> events.publish("cash.session.reconciled", body("organizationId", organizationId,

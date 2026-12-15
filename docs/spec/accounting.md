@@ -1677,6 +1677,43 @@ Web and documents only: no route, posting or migration changes.
 - **Checks:** `pnpm typecheck` and eslint on the changed files. No backend change, so no Gradle run for this step
   beyond the test classes named in the refreshed sections.
 
+### D9 — what the close rehearsal found (till shifts)
+
+The release gates were rehearsed on a restored copy of live before the merge
+([record](../audits/2026-12-15-acct-wave-d-gate-rehearsal.md)). The ledger checks, the data checks and the screens
+passed. The year-end close stopped at one place, which this step fixes.
+
+- **A closed till shift can be reconciled on screen.** A period closes only when every shift opened up to its end
+  is `reconciled` (Nest rule, unchanged). The routes exist (`PATCH /cash-sessions/:id/reconcile`,
+  `POST /cash-sessions/reconcile/daily`), but neither the web nor the Android app called them, so no shift was
+  ever reconciled and no company with a till could close a period.
+  - Cash registers → History: **Reconcile** on a closed shift, for holders of `cash_session:reconcile`, with an
+    optional note. Reconciled shifts show their own status colour.
+  - Cash registers → Reconciliation: **Reconcile the day's closed shifts** (the daily route). Shifts it leaves out
+    are listed with the reason (an open variance, a missing Z-report, a reconciliation difference).
+  - Period close checklist: "Register shifts reconciled" links to the History tab while it is not met.
+  - Rules unchanged, enforced by the server: the shift's own cashier may not reconcile it; a variance must be
+    reviewed first; a reconciled shift is final, so its cash is banked before.
+- **A note given on reconcile is appended (deviation from Nest).** Nest writes `notes ?? stored`. The database guard
+  lets a closed shift's notes only grow, so any note that did not repeat the stored text failed as a server error
+  (500), in Nest as well. Now: no note keeps the stored notes; a text that starts with the stored notes replaces
+  them (as before); any other text is added on a new line.
+- **The after-migrate grants skip sequences the migration owner cannot grant on.** The API role creates and owns
+  the document-number sequences at run time. `GRANT … ON ALL SEQUENCES` then failed for an owner that is neither a
+  superuser nor a member of the API role ("permission denied for sequence …"), and the app did not start. The
+  grant now covers the sequences the owner may grant on; the API role needs none on its own. See
+  `docs/OPERATIONS.md` §4b.
+- **Tests:** `TreasuryIT` (3; `reconcileAppendsANote` was red before the fix with the 500), `CashSessionNotesTest`
+  (3), `SyncCashCloseIT` (3), `PeriodCloseChecklistIT` (7). Web: `pnpm typecheck`, eslint, the i18n phrase check.
+- **In a browser, on the restored copy, as a manager who is not the cashier:** Reconcile on a closed shift made it
+  `reconciled` and added the note under the cashier's; "Reconcile the day's closed shifts" left out a shift with an
+  open variance and named the register and the reason; the checklist link opened the History tab. Zero console
+  errors.
+- **The grants, on the restored copy:** with the owner's membership in the API role removed (111 sequences owned
+  by the API role), the app started; before the change that start failed.
+- **Left for the owner (DEMO data, nothing changed on live):** DEMO's shift opened on 2026-11-08 cannot be closed
+  as it stands; the record above says why and what made it close in the copy.
+
 ### Wave D decisions and sign-off
 
 The owner approved the plan with these decisions on 2026-12-14. "Ships in" names the step; the PRs are stacked and
@@ -1696,10 +1733,12 @@ Still open after Wave D (none of it is code in this module's posting engine):
 
 | Item | Who | State |
 |---|---|---|
-| Release gates: ledger checks clean on a fresh restored copy; D0 script returns no rows | operator | to run after the Wave D PRs are merged |
-| Close rehearsal on the copy: close a month, reopen it, close the year | operator | to run after merge |
-| Browser pass of the finance screens on DEMO, zero console errors | operator | to run after deploy |
+| Release gates: ledger checks clean on a fresh restored copy; D0 script returns no rows | operator | rehearsed 2026-12-15 on a local merge: passed. To repeat on `main` after the merge |
+| Close rehearsal on the copy: close a month, reopen it, close the year | operator | rehearsed 2026-12-15: the year closed, reopened and closed again (DEMO has yearly periods only), after the D9 fixes' API steps and one DEMO data repair in the copy. To repeat after the merge |
+| Browser pass of the finance screens on DEMO, zero console errors | operator | rehearsed 2026-12-15 on the copy: 21 screens, zero console errors. To repeat after the deploy |
 | Volume result | — | recorded in D7: within budget |
 | Point-in-time-recovery drill (`docs/runbooks/wal-pitr.md`) | operator, on the production server | not done; WAL archiving is off on the demo box |
 | Production server checklist: HTTPS, off-site encrypted backup, WAL archiving, alert delivery, disk headroom | owner | open (S2) |
+| DEMO: the till shift opened on 2026-11-08 on the general Cash account cannot be closed, so DEMO cannot close a period | owner | open: a data decision ([record](../audits/2026-12-15-acct-wave-d-gate-rehearsal.md)) |
+| A company with one user: the shift's own cashier may not reconcile it (Nest rule), so that user cannot make a shift final and cannot close a period with a till shift in it | owner | open: keep the rule (a second user is needed), or allow it per company with an audit entry |
 | Sign-off tables: `docs/spec/inventory-accounting-policy.md` (approver and date columns), ADR-S080 | owner | open |

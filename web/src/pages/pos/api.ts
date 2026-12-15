@@ -348,6 +348,44 @@ export function useUpdateVariance() {
   });
 }
 
+/**
+ * Wave D9: mark a closed shift reconciled. A period closes only when every shift up to its end is reconciled, and
+ * no screen offered the step. The cashier of the shift may not do it; an open variance must be reviewed first.
+ */
+export function useReconcileSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { sessionId: string; notes?: string }) =>
+      (await api.patch(`/cash-sessions/${body.sessionId}/reconcile`, body.notes ? { notes: body.notes } : {})).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['cash-session'] });
+      qc.invalidateQueries({ queryKey: ['close-checklist'] });
+    },
+  });
+}
+
+export interface ReconcileDayResult {
+  date: string;
+  totalSessions: number;
+  reconciledCount: number;
+  reconciled: string[];
+  skippedCount: number;
+  skipped: { sessionId: string; reason: string }[];
+}
+
+/** Wave D9: reconcile every closed shift opened on one business day; the answer lists the shifts it left out. */
+export function useReconcileDay() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (date: string) =>
+      (await api.post<ReconcileDayResult>('/cash-sessions/reconcile/daily', { date })).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['cash-session'] });
+      qc.invalidateQueries({ queryKey: ['close-checklist'] });
+    },
+  });
+}
+
 export function useDailyReconciliation(date?: string) {
   return useQuery({
     queryKey: ['cash-session', 'reconciliation', date],
