@@ -32,7 +32,7 @@ import { LineColumnsPicker, useLineColumns, type LineColumn } from '@/components
 import { defaultUnitId, unitPrice as priceForUnit, unitPriceUnknown, withVariantPrices } from '@/features/products/units';
 import { cachedVariantOption, type VariantOption } from '@/features/products/variants-api';
 import {
-  salesApi, useChangeRequests, useOrderRevisions, useSalesMutation, useSalesOrder, useSalesSettings, type ChangeRequest, type SalesOrder, type SalesOrderAction,
+  salesApi, waitsForDecision, useChangeRequests, useOrderRevisions, useSalesMutation, useSalesOrder, useSalesSettings, type ChangeRequest, type SalesOrder, type SalesOrderAction,
   type SalesOrderLine,
 } from '@/features/sales/api';
 import { Field } from '@/pages/crm/crm-ui';
@@ -60,7 +60,8 @@ import { blankHeader, OrderHeaderFields, useHeaderOptions, type OrderHeader } fr
 import { FiscalPanel } from './SaleFiscalPanel';
 import { useSalePaymentModes } from '@/features/sales/sale-fiscal-api';
 import { DirectSaleConfirmDialog } from './DirectSaleConfirmDialog';
-import { checkTenders, startTenders, tenderBody, type DirectSaleResult, type DraftTender } from './direct-sale';
+import { checkTenders, keptTenders, startTenders, tenderBody, type DirectSaleResult, type DraftTender } from './direct-sale';
+import { useDirectOutcome } from './use-direct-outcome';
 
 /** A draft line with its typed size (ADR-S066: sold by length / area / volume). */
 /** `priceUnknown` (screen only): the unit's conversion is unknown here, so the price was cleared and must be typed. */
@@ -411,6 +412,17 @@ export function SalesOrderPage() {
   const modeOf = (mid: string) => paymentModes.data?.find((m) => m.id === mid);
   const tenderCheck = checkTenders(saleMode, saleTotal ?? 0, tenders, (mid) => modeOf(mid)?.kind === 'cash',
     (mid) => (modeOf(mid)?.requiresReference ? modeOf(mid)!.label : null));
+  // a sale that waited for an approval starts from the payment kept with it
+  const keptFrom = useRef<string | null>(null);
+  useEffect(() => {
+    if (!confirmOpen || !takesTenders || !o?.plannedTenders || keptFrom.current === o.plannedTenders.takenAt) return;
+    keptFrom.current = o.plannedTenders.takenAt;
+    setTenders((ts) => (ts.length ? ts : keptTenders(o.plannedTenders)));
+  }, [confirmOpen, takesTenders, o]);
+  // what confirming would do now; a sale already approved and confirmed has nothing left to ask
+  const outcome = useDirectOutcome(confirmOpen && confirmable && !canComplete && has(P.orderWrite) && saleTotal != null
+    ? { ...(isNew || dirty ? orderBody() : {}), ...(o ? { orderId: o.id, ...(dirty ? { version: o.version } : {}) } : {}), tenders: takesTenders ? tenderBody(tenders) : [] }
+    : null);
   // the confirm form offers the exact total on one line until the user types a payment
   const offered = useRef<number | null>(null);
   useEffect(() => {
@@ -476,7 +488,8 @@ export function SalesOrderPage() {
   }, [askedConfirm, o, canConfirmDraft, canComplete, setSearch]);
   /** Payment and delivery of the confirm form, as the register / complete calls take them. */
   const confirmBody = () => ({
-    tenders: takesTenders ? tenderBody(tenders) : [],
+    // without the right to take payments, the payment kept with the sale stays as it is
+    ...(takesTenders ? { tenders: tenderBody(tenders) } : {}),
     // changing the delivery of a sale takes the write permission; a cashier completing an approved sale keeps its plan
     ...(has(P.orderWrite) ? {
       deliverLater,
@@ -768,7 +781,7 @@ export function SalesOrderPage() {
           mode={saleMode} onMode={editable ? (m) => { setHeader((h) => ({ ...h, paymentMode: m })); setDirty(true); } : undefined} creditAllowed={!isWalkIn}
           canTakePayment={has(PERMISSIONS.payment.create)} modes={paymentModes.data ?? []} tenders={tenders} onTenders={setTenders} check={tenderCheck}
           canDeliverLater={salesSettings?.directSaleDeliverLater !== false} deliverLater={deliverLater} onDeliverLater={setDeliverLater}
-          handover={handover} onHandover={setHandover} busy={registering || save.isPending || (!!o && planQuery.isLoading)} onConfirm={doConfirmSale} />
+          handover={handover} onHandover={setHandover} outcome={outcome.outcome} checking={outcome.checking} busy={registering || save.isPending || (!!o && planQuery.isLoading)} onConfirm={doConfirmSale} />
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm">
@@ -776,14 +789,14 @@ export function SalesOrderPage() {
           <span className="mx-1.5 text-muted-foreground">/</span>
           <span className="font-semibold">{o ? o.number : tx('New')}</span>
           {o && o.revision > 0 && <span className="ml-1 text-xs text-muted-foreground">r{o.revision}</span>}
-          {o && <span className="ml-3"><OrderStatusPill status={stage} approval={o.approvalStatus} onHold={o.onHold} /></span>}
+          {o && <span className="ml-3"><OrderStatusPill status={stage} approval={o.approvalStatus} onHold={o.onHold} creditPending={o.creditRequestPending} /></span>}
           {o && o.status !== 'draft' && <span className="ml-1"><PaymentPill status={o.paymentStatus} /></span>}
         </div>
       </div>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div data-tour="sales.order.actions" className="flex flex-wrap items-center gap-2">
-          {confirmable && <Button onClick={openConfirm} disabled={busy || registering}><CheckCircle2 className="mr-1.5 h-4 w-4" />{tx('Confirm sale')}</Button>}
+          {confirmable && <Button variant={o?.creditRequestPending ? 'outline' : 'default'} onClick={openConfirm} disabled={busy || registering}><CheckCircle2 className="mr-1.5 h-4 w-4" />{tx('Confirm sale')}</Button>}
           {editable && !(isNew && direct) && <Button variant={canConfirmDraft ? 'outline' : 'default'} onClick={() => doSave()} disabled={busy}>{save.isPending ? tx('Saving…') : isNew ? tx('Save as draft') : tx('Save')}</Button>}
           {allowed('confirm') && !canConfirmDraft && <Button data-tour="sales.order.confirm" variant="secondary" disabled={busy} onClick={() => dirty ? doSave(() => run('confirm')) : run('confirm')}>{action.isPending ? tx('Working…') : direct ? tx('Confirm sale') : tx('Confirm order')}</Button>}
           {allowed('submit_approval') && !canConfirmDraft && <Button variant="secondary" disabled={busy} onClick={submitForApproval}>{tx('Submit for approval')}</Button>}
@@ -821,6 +834,9 @@ export function SalesOrderPage() {
       {o?.status === 'draft' && o.approvalStatus === 'pending' && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-transparent"><p className="font-semibold">{tx('Waiting for approval')}</p><ul className="ml-4 list-disc">{o.approvalReasons.map((r) => <li key={r}>{r}</li>)}</ul><p className="mt-1 text-xs">{tx('Withdraw it from approval to change its lines, prices or terms.')}</p></div>}
       {o?.status === 'draft' && o.approvalStatus === 'required' && o.approvalReasons?.length > 0 && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-transparent"><p className="font-semibold">{tx('This order needs approval before it can be confirmed')}</p><ul className="ml-4 list-disc">{o.approvalReasons.map((r) => <li key={r}>{r}</li>)}</ul></div>}
       {o?.status === 'draft' && o.approvalStatus === 'rejected' && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 dark:bg-transparent"><p>{o.approvalReasons?.join(' · ')}</p><p className="mt-1 text-xs">{tx('Change the order, or submit it again with a justification.')}</p></div>}
+      {o?.status === 'draft' && o.creditRequest?.status === 'pending' && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-transparent"><p className="font-semibold">{tx('Waiting for credit approval')}</p><p>{o.creditRequest.reason} · {money(o.creditRequest.amount, o.currencyCode)}</p>{has(PERMISSIONS.credit.read) && <Link to="/sales/credit-requests" className="mt-1 inline-block text-xs font-medium underline">{tx('Open credit requests')}</Link>}</div>}
+      {o?.status === 'draft' && o.creditRequest?.status === 'rejected' && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 dark:bg-transparent"><p className="font-semibold">{tx('Credit request rejected')}</p>{o.creditRequest.decisionComment && <p>{o.creditRequest.decisionComment}</p>}</div>}
+      {o && !!o.plannedTenders?.tenders.length && (o.status === 'draft' || canComplete) && <div data-testid="kept-payment" className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900 dark:bg-transparent dark:text-sky-300"><p className="font-semibold">{tx('Payment kept with this sale, not recorded yet')}</p><p>{o.plannedTenders.tenders.map((t) => `${t.label} ${money(t.amount, o.currencyCode)}${t.reference ? ` (${t.reference})` : ''}`).join(' · ')}</p><p className="mt-1 text-xs">{waitsForDecision(o) && o.paymentMode === 'credit' ? tx('It is recorded when the sale is approved. Give it back if the sale does not go ahead.') : tx('It is recorded when you confirm the sale. Give it back if the sale does not go ahead.')}</p></div>}
       {o?.status === 'cancelled' && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 dark:bg-transparent"><p className="font-semibold">{tx('Cancelled')}{o.cancelledAt && ` · ${date(o.cancelledAt)}`}</p>{o.cancelReason && <p className="text-xs">{o.cancelReason}</p>}</div>}
       {o?.onHold && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 dark:bg-transparent">{o.holdKind === 'credit' ? tx('Credit hold') : o.holdKind === 'customer' ? tx('Customer blocked') : tx('On hold')}: {o.holdReason}{o.holdKind === 'credit' && <span className="block text-xs">{tx('Release needs the credit override permission.')}</span>}</div>}
 

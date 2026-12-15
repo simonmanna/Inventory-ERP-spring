@@ -80,7 +80,8 @@ public class SalesCreditRequestService {
         }
         String partner = str(o.get("partnerId"));
         Map<String, Object> e = credit.exposure(partner, str(o.get("branchId")), str(o.get("id")));
-        Map<String, Object> row = db.insert("SalesCreditRequest", Obj.of("orderId", o.get("id"), "partnerId", partner, "amount", o.get("total"),
+        Map<String, Object> row = db.insert("SalesCreditRequest", Obj.of("orderId", o.get("id"), "partnerId", partner, "amount",
+                SalesOrderService.creditAsked(o),
                 "exposureAtRequest", e.get("exposure"), "limitAtRequest", e.get("effectiveLimit"), "reason", reason, "requestedById", user()));
         audit.recordWithCommand(AuditInput.of("SalesCreditRequest", str(row.get("id")), "create", null, Obj.of("order", o.get("number"), "reason", reason)));
         Map<String, Object> p = db.row("SELECT \"creditControllerId\", name FROM \"Partner\" WHERE id = ?"
@@ -159,6 +160,15 @@ public class SalesCreditRequestService {
         }
         decide(r, "rejected", comment);
         return db.row("SELECT * FROM \"SalesCreditRequest\" WHERE id = ? AND \"organizationId\" = ?", id, org());
+    }
+
+    /** The latest request of a draft that is still waiting or was rejected; null when none, or when it was approved. */
+    Map<String, Object> open(String orderId) {
+        Map<String, Object> r = db.row("SELECT r.id, r.status, r.reason, r.amount, r.\"createdAt\", r.\"decisionComment\","
+                + " COALESCE(NULLIF(trim(concat_ws(' ', u.\"firstName\", u.\"lastName\")), ''), u.email) AS"
+                + " \"requestedByName\" FROM \"SalesCreditRequest\" r LEFT JOIN \"User\" u ON u.id = r.\"requestedById\""
+                + " WHERE r.\"orderId\" = ? AND r.\"organizationId\" = ? ORDER BY r.\"createdAt\" DESC LIMIT 1", orderId, org());
+        return r == null || "approved".equals(r.get("status")) ? null : r;
     }
 
     /** An approved request still covering this much of the order. */

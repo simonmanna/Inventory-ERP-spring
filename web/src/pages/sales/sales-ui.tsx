@@ -39,11 +39,12 @@ const APPROVAL_CHIP: Partial<Record<SalesApprovalStatus, [string, string]>> = {
 };
 
 /** A sale's status: the stage (ADR-S094 §4.6) and, on a draft, where its approval stands (§4.2). */
-export function OrderStatusPill({ status, approval, onHold }: { status: SalesOrderStage; approval?: SalesApprovalStatus; onHold?: boolean }) {
+export function OrderStatusPill({ status, approval, onHold, creditPending }: { status: SalesOrderStage; approval?: SalesApprovalStatus; onHold?: boolean; creditPending?: boolean }) {
   const chip = status === 'draft' && approval ? APPROVAL_CHIP[approval] : undefined;
   return (
     <span className="inline-flex items-center gap-1">
       <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium dark:bg-opacity-20', ORDER_TONE[status] ?? ORDER_TONE.draft)}>{ORDER_STATUS_LABEL[status] ?? status}</span>
+      {creditPending && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">{tx('Waiting for credit approval')}</span>}
       {chip && <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', chip[1])}>{chip[0]}</span>}
       {onHold && <span className="rounded-full bg-rose-600 px-2 py-0.5 text-xs font-medium text-white">{tx('On hold')}</span>}
     </span>

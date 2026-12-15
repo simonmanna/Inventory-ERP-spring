@@ -216,7 +216,6 @@ public class CreditService {
 
     /** The same, leaving {@code excludeDocumentId} out of the exposure (the document already exists unbilled). */
     @Transactional
-    @SuppressWarnings("unchecked")
     public Decision check(String checkpoint, String partnerId, String documentType, String documentId,
             String documentNumber, BigDecimal amount, String branchId, String excludeDocumentId) {
         if (!CHECKPOINTS.contains(checkpoint)) {
@@ -245,6 +244,31 @@ public class CreditService {
         // Reservation: one check per customer at a time; the lock holds until this transaction writes its document.
         db.row("SELECT id FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? FOR NO KEY UPDATE", partnerId, org());
         Map<String, Object> e = exposure(partnerId, branchId, excludeDocumentId);
+        Decision d = evaluate(partnerId, p, policy, overdueRule, e, amount);
+        String id = record(partnerId, checkpoint, documentType, documentId, documentNumber, amount,
+                dec(e.get("limit")), d.result(), d.reasons(), e, null);
+        return new Decision(id, d.result(), d.reasons(), e);
+    }
+
+    /**
+     * What {@link #check} would answer at order confirmation, for a screen to say beforehand: no decision is recorded and
+     * the customer is not locked, so the answer may change before the document is confirmed.
+     */
+    @Transactional
+    public Decision assess(String partnerId, BigDecimal amount, String branchId, String excludeDocumentId) {
+        Map<String, Object> p = partner(partnerId);
+        if (p == null) {
+            throw ApiException.notFound("Partner not found");
+        }
+        Map<String, Object> policy = currentPolicy();
+        return evaluate(partnerId, p, policy, CreditDb.strings(policy.get("overdueCheckpoints")).contains(
+                "order_confirm"), exposure(partnerId, branchId, excludeDocumentId), amount);
+    }
+
+    /** The credit rules on an exposure {@code e} plus {@code amount}. */
+    @SuppressWarnings("unchecked")
+    private Decision evaluate(String partnerId, Map<String, Object> p, Map<String, Object> policy, boolean overdueRule,
+            Map<String, Object> e, BigDecimal amount) {
         List<String> reasons = new ArrayList<>();
         String result = "pass";
         BigDecimal add = amount == null ? BigDecimal.ZERO : amount;
@@ -293,9 +317,7 @@ public class CreditService {
                 result = max(result, "hold");
             }
         }
-        String id = record(partnerId, checkpoint, documentType, documentId, documentNumber, amount, limit, result,
-                reasons, e, null);
-        return new Decision(id, result, reasons, e);
+        return new Decision(null, result, reasons, e);
     }
 
     private boolean hasSubLimit(String partnerId) {

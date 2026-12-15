@@ -315,6 +315,157 @@ class DirectSaleIT extends SaleTestBase {
         assertThat(sale(allowed.get("id").asString()).get("onHold").asBoolean()).isFalse();
     }
 
+    /** A customer with a credit limit. */
+    private String limited(int limit) {
+        String c = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"creditLimit\","
+                + " \"updatedAt\") VALUES (?, ?, ?, ?, true, ?, now())").params(c, demoOrg, "DSL-" + rnd(), "Limited "
+                        + c.substring(0, 8), limit).update();
+        return c;
+    }
+
+    /** A cashier: not the administrator, who then may decide the credit request. */
+    private String cashier() {
+        return user("ds-cashier-" + rnd(), branch, "sales:order:read", "sales:order:write", "sales:order:confirm",
+                "sales:invoice:create", "payment:create");
+    }
+
+    private JsonNode registeredBy(String token, Map<String, Object> b) {
+        Res r = call("POST", PATH, b, key(token));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
+        return r.body();
+    }
+
+    private String creditRequestOf(String saleId) {
+        JsonNode rows = ok(200, "GET", "/sales/credit-requests?status=pending&orderId=" + saleId, null);
+        assertThat(rows.size()).isEqualTo(1);
+        return rows.get(0).get("id").asString();
+    }
+
+    @Test
+    @DisplayName("a part payment given before an approval is kept with the sale and received when it is approved")
+    void partPaymentSurvivesApproval() {
+        ok(200, "PUT", "/sales/settings", Map.of("orderApprovalAmount", 100));
+        String c = customer();
+        JsonNode waiting = registeredBy(cashier(), body(c, "credit", 1, List.of(tender(mode("cash"), 50))));
+        String id = waiting.get("id").asString();
+        assertThat(waiting.get("directSale").get("stage").asString()).isEqualTo("awaiting_approval");
+        JsonNode kept = sale(id).get("plannedTenders").get("tenders");
+        assertThat(kept.size()).isEqualTo(1);
+        assertThat(new BigDecimal(kept.get(0).get("amount").asString())).isEqualByComparingTo("50");
+        // nothing is received before the approval
+        assertThat(count("SELECT count(*) FROM \"Payment\" WHERE \"partnerId\" = ?", c)).isZero();
+        Res approved = call("POST", "/sales/orders/" + id + "/approve", Map.of(), key(adminToken));
+        assertThat(approved.status()).as(approved.raw().body()).isEqualTo(200);
+        JsonNode done = sale(id);
+        assertThat(done.get("status").asString()).isEqualTo("done");
+        assertThat(done.get("paymentStatus").asString()).isEqualTo("partially_paid");
+        assertThat(done.get("plannedTenders").isNull()).isTrue();
+        assertThat(count("SELECT count(*) FROM \"Payment\" WHERE \"partnerId\" = ?", c)).isEqualTo(1);
+        assertThat(ledger.balance("accounts_receivable", c)).isEqualByComparingTo("68");
+        ledger.receivableTiesOut(c);
+    }
+
+    @Test
+    @DisplayName("a cash sale approved later is completed with the payment kept, or with another one")
+    void keptCashPayment() {
+        ok(200, "PUT", "/sales/settings", Map.of("orderApprovalAmount", 100));
+        String c = customer();
+        String id = registeredBy(cashier(), body(c, "cash", 1, List.of(tender(mode("mobile_money"), 100),
+                tender(mode("cash"), 20)))).get("id").asString();
+        money("/sales/orders/" + id + "/approve", Map.of());
+        assertThat(sale(id).get("status").asString()).isEqualTo("confirmed"); // a cash sale waits for the cashier
+        JsonNode done = money(PATH + "/" + id + "/complete", Map.of());
+        assertThat(done.get("directSale").get("stage").asString()).isEqualTo("done");
+        assertThat(done.get("directSale").get("receipts").size()).isEqualTo(2);
+        assertThat(done.get("directSale").get("change").decimalValue()).isEqualByComparingTo("2");
+        assertThat(ledger.balance("accounts_receivable", c)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("the credit limit counts what stays on credit; a sale over it shows its credit request and keeps its"
+            + " part payment")
+    void creditLimitCountsPartPayment() {
+        // 118 with 70 paid leaves 48, within the limit of 50
+        JsonNode within = registered(body(limited(50), "credit", 1, List.of(tender(mode("cash"), 70))));
+        assertThat(within.get("directSale").get("stage").asString()).isEqualTo("done");
+        // 60 paid leaves 58: over it
+        String c = limited(50);
+        JsonNode over = registeredBy(cashier(), body(c, "credit", 1, List.of(tender(mode("cash"), 60))));
+        String id = over.get("id").asString();
+        assertThat(over.get("directSale").get("stage").asString()).isEqualTo("awaiting_credit_approval");
+        JsonNode draft = sale(id);
+        assertThat(draft.get("creditRequest").get("status").asString()).isEqualTo("pending");
+        assertThat(draft.get("creditRequest").get("amount").decimalValue()).isEqualByComparingTo("58");
+        JsonNode listed = ok(200, "GET", "/sales/orders?saleType=direct&partnerId=" + c, null).get("data").get(0);
+        assertThat(listed.get("creditRequestPending").asBoolean()).isTrue();
+        ok(200, "POST", "/sales/credit-requests/" + creditRequestOf(id) + "/approve", Map.of("comment", "ok"));
+        JsonNode done = sale(id);
+        assertThat(done.get("status").asString()).isEqualTo("done");
+        assertThat(done.get("creditRequestPending").asBoolean()).isFalse();
+        assertThat(ledger.balance("accounts_receivable", c)).isEqualByComparingTo("58");
+        ledger.receivableTiesOut(c);
+    }
+
+    @Test
+    @DisplayName("a rejected credit request shows on the draft; paying more then completes the sale, paying less than"
+            + " its credit was checked with is refused")
+    void creditRejectedThenPaid() {
+        String c = limited(50);
+        String id = registeredBy(cashier(), body(c, "credit", 1, List.of(tender(mode("cash"), 60)))).get("id").asString();
+        ok(200, "POST", "/sales/credit-requests/" + creditRequestOf(id) + "/reject", Map.of("comment", "Too exposed"));
+        JsonNode rejected = sale(id).get("creditRequest");
+        assertThat(rejected.get("status").asString()).isEqualTo("rejected");
+        assertThat(rejected.get("decisionComment").asString()).isEqualTo("Too exposed");
+        JsonNode done = money(PATH + "/" + id + "/complete", Map.of("tenders", List.of(tender(mode("cash"), 70))));
+        assertThat(done.get("directSale").get("stage").asString()).isEqualTo("done");
+
+        // confirmed on the credit its kept payment leaves: dropping that payment asks for more credit
+        String d = limited(50);
+        String other = registeredBy(cashier(), body(d, "credit", 1, List.of(tender(mode("cash"), 60)))).get("id").asString();
+        jdbc.sql("UPDATE \"Partner\" SET \"creditLimit\" = 58 WHERE id = ?").param(d).update();
+        money("/sales/orders/" + other + "/confirm", Map.of());
+        assertThat(sale(other).get("status").asString()).isEqualTo("confirmed");
+        Res less = call("POST", PATH + "/" + other + "/complete", Map.of("tenders", List.of()), key(adminToken));
+        assertThat(less.status()).isEqualTo(400);
+        assertThat(message(less)).startsWith("This sale exceeds the customer's credit");
+        assertThat(money(PATH + "/" + other + "/complete", Map.of()).get("directSale").get("stage").asString())
+                .isEqualTo("done");
+        assertThat(ledger.balance("accounts_receivable", d)).isEqualByComparingTo("58");
+    }
+
+    private JsonNode outcome(Map<String, Object> b) {
+        return ok(200, "POST", PATH + "/preview", b).get("directSale");
+    }
+
+    @Test
+    @DisplayName("preview says whether confirming completes the sale, needs an approval or is refused, and keeps nothing")
+    void previewOutcome() {
+        String c = limited(50);
+        assertThat(outcome(body(c, "cash", 1, List.of())).get("outcome").asString()).isEqualTo("complete");
+        JsonNode over = outcome(body(c, "credit", 1, List.of(tender(mode("cash"), 60))));
+        assertThat(over.get("outcome").asString()).isEqualTo("credit_approval");
+        assertThat(over.get("reasons").get(0).asString()).isEqualTo("Customer credit limit would be exceeded");
+        assertThat(outcome(body(c, "credit", 1, List.of(tender(mode("cash"), 70)))).get("outcome").asString())
+                .isEqualTo("complete");
+        ok(200, "PUT", "/sales/settings", Map.of("directSaleCreditLimit", "refuse"));
+        assertThat(outcome(body(c, "credit", 1, null)).get("outcome").asString()).isEqualTo("refused");
+        ok(200, "PUT", "/sales/settings", Map.of("orderApprovalAmount", 100));
+        JsonNode approval = outcome(body(c, "cash", 1, null));
+        assertThat(approval.get("outcome").asString()).isEqualTo("approval");
+        assertThat(approval.get("reasons").get(0).asString()).startsWith("Total exceeds");
+        assertThat(count("SELECT count(*) FROM \"SalesOrder\" WHERE \"partnerId\" = ?", c)).isZero();
+        assertThat(count("SELECT count(*) FROM \"CreditDecision\" WHERE \"partnerId\" = ?", c)).isZero();
+
+        // a saved draft, as it is
+        ok(200, "PUT", "/sales/settings", Map.of("orderApprovalAmount", 50));
+        String id = quotedSale(customer()).get("converted").get("id").asString();
+        JsonNode saved = ok(200, "POST", PATH + "/preview", Map.of("orderId", id));
+        assertThat(saved.get("id").asString()).isEqualTo(id);
+        assertThat(saved.get("directSale").get("outcome").asString()).isEqualTo("approval");
+        assertThat(sale(id).get("status").asString()).isEqualTo("draft");
+    }
+
     @Test
     @DisplayName("walk-in customer buys for cash only")
     void walkInCashOnly() {

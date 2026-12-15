@@ -77,8 +77,9 @@ export function useDiscussCounters(enabled = true) {
   });
 }
 
-export function useDirectory() {
+export function useDirectory(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: DK.directory(),
     queryFn: async () => (await api.get<DirectoryResponse>(`${BASE}/directory`)).data,
     staleTime: 60_000,
