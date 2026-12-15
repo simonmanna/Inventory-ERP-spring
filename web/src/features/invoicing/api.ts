@@ -346,9 +346,10 @@ export interface Aging {
   rows: AgingRow[];
 }
 
-export function useArAging(asOf?: string) {
+export function useArAging(asOf?: string, enabled = true) {
   return useQuery({
     queryKey: ['ar-aging', asOf],
+    enabled,
     queryFn: async () =>
       (await api.get<Aging>('/reports/ar/aging', { params: asOf ? { asOf } : {} })).data,
   });
@@ -669,9 +670,10 @@ export interface ApAging {
   source: 'snapshot' | 'live';
 }
 
-export function useApAging(asOf?: string) {
+export function useApAging(asOf?: string, enabled = true) {
   return useQuery({
     queryKey: ['ap-aging', asOf],
+    enabled,
     queryFn: async () => (await api.get<ApAging>('/reports/ap/aging', { params: asOf ? { asOf } : {} })).data,
   });
 }
