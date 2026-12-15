@@ -260,8 +260,8 @@ public final class SettingRegistry {
                 true, null, false, ORG_ONLY);
         def("accounting.futurePostingLimitDays", "accounting", "number", "Furthest Posting Date Ahead (Days)",
                 "A posting dated more than this many days after today is refused, to catch a mistyped year. 0 = no"
-                        + " limit. 366 suits a business that never posts into next year early.",
-                3650, null, false, ORG_ONLY);
+                        + " limit. Raise it for a business that posts further than a year ahead.",
+                366, null, false, ORG_ONLY);
         def("pos.stockLocationId", "inventory", "string", "POS Stock Location",
                 "Location the POS sells stock from. Blank = first active warehouse.", "", null, false, ORG_ONLY);
         def("pos.storeCreditIssueLimit", "accounting", "number", "Store Credit Issue Limit",

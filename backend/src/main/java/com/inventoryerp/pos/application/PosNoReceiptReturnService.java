@@ -171,19 +171,23 @@ public class PosNoReceiptReturnService {
                 }
                 BigDecimal catalog = BigDecimal.valueOf(r.unitPrice());
                 BigDecimal unit = l.unitPrice() == null ? catalog : l.unitPrice().min(catalog);
-                BigDecimal gross = unit.multiply(l.quantity()).setScale(scale, RoundingMode.HALF_UP);
-                Map<String, Object> tax = r.taxId() == null ? null : SqlRows.one(jdbc.sql("SELECT rate, \"accountId\""
-                        + " FROM \"Tax\" WHERE id = ? AND \"organizationId\" = ?").params(r.taxId(), orgId));
-                BigDecimal rate = tax == null ? BigDecimal.ZERO : SqlRows.dec(tax, "rate");
-                BigDecimal net;
-                BigDecimal lineTax;
-                if (Boolean.TRUE.equals(r.taxInclusive())) {
-                    lineTax = gross.multiply(rate).divide(BigDecimal.valueOf(100).add(rate), scale, RoundingMode.HALF_UP);
-                    net = gross.subtract(lineTax);
-                } else {
-                    net = gross;
-                    lineTax = net.multiply(rate).divide(BigDecimal.valueOf(100), scale, RoundingMode.HALF_UP);
-                }
+                // Wave D (D5): priced by the tax engine a sale of the product goes through, so the return gives back
+                // the VAT the sale charged. Before, the tax was worked out here from the tax row's own rate, which for
+                // a group tax (VAT + excise) is not what its child taxes charge.
+                Map<String, Object> input = r.preparedInput();
+                input.put("quantity", l.quantity());
+                input.put("unitPrice", unit);
+                DocumentBuilderService.PreparedLine sold = builder.prepareLines(PosLines.lineInputs(List.of(input)))
+                        .prepared().getFirst();
+                BigDecimal lineTax = sold.taxAmount().setScale(scale, RoundingMode.HALF_UP);
+                BigDecimal net = sold.total().setScale(scale, RoundingMode.HALF_UP).subtract(lineTax);
+                BigDecimal rate = sold.taxes() != null
+                        ? sold.taxes().stream().filter(t -> "tax".equals(t.kind()))
+                                .map(DocumentBuilderService.LineTax::rate).reduce(BigDecimal.ZERO, BigDecimal::add)
+                        : sold.taxId() == null ? BigDecimal.ZERO
+                                : jdbc.sql("SELECT rate FROM \"Tax\" WHERE id = ? AND \"organizationId\" = ? AND"
+                                        + " type::text <> 'withholding'").params(sold.taxId(), orgId)
+                                        .query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);
                 Map<String, Object> product = SqlRows.one(jdbc.sql("SELECT c.\"incomeAccountId\" AS cat,"
                         + " p.\"salesUomId\" FROM \"Product\" p LEFT JOIN \"ProductCategory\" c"
                         + " ON c.id = p.\"categoryId\" WHERE p.id = ?").param(r.productId()));
@@ -192,7 +196,7 @@ public class PosNoReceiptReturnService {
                 String income = determination.incomeAccount(null, (String) product.get("cat"));
                 revenue.merge(income, net, BigDecimal::add);
                 if (lineTax.signum() > 0) {
-                    PosTaxSplit.split(jdbc, determination, orgId, r.taxId(), lineTax, scale)
+                    PosTaxSplit.split(jdbc, determination, orgId, sold.taxId(), lineTax, scale)
                             .forEach((acct, v) -> taxes.merge(acct, v, BigDecimal::add));
                 }
                 subtotal = subtotal.add(net);

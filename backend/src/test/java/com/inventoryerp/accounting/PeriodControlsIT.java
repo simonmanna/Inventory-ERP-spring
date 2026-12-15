@@ -113,14 +113,14 @@ class PeriodControlsIT extends AccountingFixtures {
     }
 
     @Test
-    @DisplayName("GET shows the defaults: no lock, no period required, periods created ahead, ten years ahead at most")
+    @DisplayName("GET shows the defaults: no lock, no period required, periods created ahead, a year ahead at most")
     void defaults() {
         Books b = freshBooks();
         JsonNode c = okAs(b, 200, "GET", CONTROLS, null);
         assertThat(c.get("booksLockDate").isNull()).isTrue();
         assertThat(c.get("requireFiscalPeriod").asBoolean()).isFalse();
         assertThat(c.get("autoCreatePeriods").asBoolean()).isTrue();
-        assertThat(c.get("futurePostingLimitDays").asInt()).isEqualTo(3650);
+        assertThat(c.get("futurePostingLimitDays").asInt()).as("default (Wave D, decision S4)").isEqualTo(366);
         assertThat(c.get("today").asString()).isEqualTo(utcToday().toString());
         assertThat(c.get("periodsThrough").asString()).isEqualTo(utcToday().getYear() + "-12-31");
         assertThat(c.get("openPeriodCoversToday").asBoolean()).isTrue();
@@ -199,13 +199,18 @@ class PeriodControlsIT extends AccountingFixtures {
     @DisplayName("a posting further ahead than the limit is refused; the limit is a setting and 0 removes it")
     void futureLimit() {
         Books b = freshBooks();
+        // Wave D (D5, decision S4): a new company refuses a date more than 366 days ahead without being told to
+        LocalDate nextYear = utcToday().plusDays(367);
+        assertThatThrownBy(() -> post(b, nextYear)).as("default").isInstanceOf(ApiException.class).hasMessage(
+                "Posting date " + nextYear + " is more than 366 days after today (" + utcToday() + "); check the date");
+
+        okAs(b, 200, "PUT", CONTROLS, controls(null, false, true, 3650));
         LocalDate decade = utcToday().plusDays(3651);
         assertThatThrownBy(() -> post(b, decade)).isInstanceOf(ApiException.class).hasMessage("Posting date " + decade
                 + " is more than 3650 days after today (" + utcToday() + "); check the date");
         assertThat(post(b, utcToday().plusDays(3650))).isNotNull();
 
         okAs(b, 200, "PUT", CONTROLS, controls(null, false, true, 366));
-        LocalDate nextYear = utcToday().plusDays(367);
         assertThatThrownBy(() -> post(b, nextYear)).isInstanceOf(ApiException.class).hasMessage("Posting date "
                 + nextYear + " is more than 366 days after today (" + utcToday() + "); check the date");
         Res draft = moneyAs(b, "POST", "/journal-entries", Map.of("journalCode", "GEN", "date", nextYear.toString(),

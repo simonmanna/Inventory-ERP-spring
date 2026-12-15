@@ -130,6 +130,31 @@ class SalesReadinessR6IT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("Wave D (D5): the delivery loss is dated when the goods were delivered, not when the proof of delivery"
+            + " is entered")
+    void lossDatedOnDeliveryDay() {
+        String[] p = stocked(50);
+        String so = confirmed(p[0], p[1], 10);
+        JsonNode d = delivery(so, null);
+        String id = d.get("id").asString();
+        money("/sales/deliveries/" + id + "/issue", null);
+        // the truck left four hours ago and delivered two hours ago; the proof of delivery is entered now
+        jdbc.sql("UPDATE \"FleetLoad\" SET \"dispatchedAt\" = now() - interval '4 hours' WHERE id = ?").param(id).update();
+        java.time.Instant delivered = java.time.Instant.now().minus(java.time.Duration.ofHours(2))
+                .truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        money("/sales/deliveries/" + id + "/confirm", Map.of("receiverName", "Agent", "receivedAt", delivered.toString(),
+                "lines", List.of(Map.of("loadLineId", d.get("lines").get(0).get("id").asString(), "deliveredQty", 9,
+                        "damagedQty", 1))));
+        assertThat(lossDebits(id)).isEqualByComparingTo("20");
+        java.time.Instant posted = jdbc.sql("SELECT e.\"postingDate\" FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON"
+                + " e.id = l.\"journalEntryId\" JOIN \"Account\" a ON a.id = l.\"accountId\" WHERE e.\"sourceId\" = ? AND"
+                + " a.code = '5190'").param(id).query((rs, i) -> rs.getTimestamp(1).toLocalDateTime()
+                        .toInstant(java.time.ZoneOffset.UTC)).single();
+        assertThat(java.time.Duration.between(delivered, posted).abs()).as("dated " + posted + ", delivered "
+                + delivered).isLessThan(java.time.Duration.ofSeconds(2));
+    }
+
+    @Test
     @DisplayName("DEL-9: switched off, rejected goods return to the yard and no loss is posted")
     void lossAndQuarantineOff() {
         ok(200, "PUT", "/sales/settings", Map.of("deliveryLossPosting", false, "rejectedToQuarantine", false));

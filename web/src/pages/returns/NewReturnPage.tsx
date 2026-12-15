@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ListPageHeader } from '@/components/list';
 import { OverrideDialog } from '@/pages/pos/OverrideDialog';
 import { money, date, useOrgCurrency } from '@/lib/format';
+import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { tx } from '@/lib/i18n/tx';
 import { usePosSettings } from '@/features/pos/api';
@@ -143,6 +144,7 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
         ...(posSettings?.retail ? { refundTo } : {}),
       });
       toast.success(`${tx('Return recorded')} · ${money(res.amount, currency)}`);
+      notifyRefundTips(res.tips, (v) => money(v, currency));
       navigate(`/returns/${res.refundId}`, { replace: true });
     } catch (e: any) {
       if (e?.response?.status === 409) {

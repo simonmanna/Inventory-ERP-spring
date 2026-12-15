@@ -195,7 +195,7 @@ final class PosOrderDtos {
     /** {@code RefundLineDto}. */
     public record RefundLineRequest(
             @NotNull(message = STR) String lineId,
-            @NotNull(message = NUM) @DecimalMin(value = "0", message = MIN0) Double quantity) {}
+            @NotNull(message = NUM) @DecimalMin(value = "0", message = MIN0) java.math.BigDecimal quantity) {}
 
     /** {@code RefundInvoiceDto}. */
     public record RefundInvoiceRequest(

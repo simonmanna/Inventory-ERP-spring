@@ -1321,9 +1321,15 @@ public class PosInvoiceService {
         overrides.verifyOperationApproval(overrideById, overridePin, "manual_refund");
         String orgId = org();
         return tx.execute(st -> {
+            // Shifts before the invoice, in id order: the refund's own and (Wave D, D5) the shifts that hold the bill's
+            // tips, which a full refund gives back. One order for every refund, so two of them cannot deadlock.
+            java.util.TreeSet<String> shifts = new java.util.TreeSet<>(tips == null ? List.of() : tips.shiftsOf(invoiceId));
             if (cashSessionId != null) {
+                shifts.add(cashSessionId);
+            }
+            for (String shift : shifts) {
                 jdbc.sql("SELECT id FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
-                        .params(cashSessionId, orgId).query().listOfRows();
+                        .params(shift, orgId).query().listOfRows();
             }
             jdbc.sql("SELECT id FROM \"Invoice\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(invoiceId, orgId)
                     .query().listOfRows();
@@ -1359,8 +1365,9 @@ public class PosInvoiceService {
                 requested.addAll(linesIn);
             } else {
                 for (Map<String, Object> it : invItems) {
-                    double q = SqlRows.dec(it, "quantity").subtract(SqlRows.dec(it, "refundedQty")).doubleValue();
-                    if (q > 0) {
+                    // Wave D (D5): the remaining quantity stays a decimal (it went through a double before)
+                    BigDecimal q = SqlRows.dec(it, "quantity").subtract(SqlRows.dec(it, "refundedQty"));
+                    if (q.signum() > 0) {
                         requested.add(Obj.of("lineId", it.get("id"), "quantity", q));
                     }
                 }
@@ -1601,6 +1608,12 @@ public class PosInvoiceService {
             Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "refundId", refundId,
                     "status", fully ? "refunded" : "partially_refunded", "amount", JsNumbers.dec(total),
                     "amountReturned", JsNumbers.dec(payoutTotal), "payments", paymentLinks, "closed", closed);
+            // Wave D (D5, owner decision S3): a bill refunded in full gives its tip back too (additive `tips`, only
+            // when the bill had one); a partial refund leaves the tip to the manual reversal
+            Map<String, Object> tipsBack = fully && tips != null ? tips.reverseForRefund(invoiceId, reason) : null;
+            if (tipsBack != null) {
+                outcome.put("tips", tipsBack);
+            }
             BusinessOutcome.record(jdbc, outcome, true);
             return outcome;
         });

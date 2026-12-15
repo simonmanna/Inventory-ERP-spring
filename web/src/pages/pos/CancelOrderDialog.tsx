@@ -13,6 +13,8 @@ import { Button } from '@/components/ui/button';
 import { usePosSettings, useVoidSale } from '@/features/pos/api';
 import { OverrideDialog } from './OverrideDialog';
 import { tx } from '@/lib/i18n/tx';
+import { money, useOrgCurrency } from '@/lib/format';
+import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 
 interface Props {
   open: boolean;
@@ -33,6 +35,7 @@ export const CancelOrderDialog: React.FC<Props> = ({
   const [reason, setReason] = useState('');
   const [stockDisposition, setStockDisposition] = useState<'restock' | 'waste' | 'no_return'>('no_return');
   const voidSale = useVoidSale();
+  const currency = useOrgCurrency();
   const [showOverride, setShowOverride] = useState(false);
   const overrideKind: 'discount' | 'void' | 'manual_refund' = 'void';
   // D6: one Idempotency-Key per submit attempt (stable across double-clicks, so
@@ -49,7 +52,7 @@ export const CancelOrderDialog: React.FC<Props> = ({
     if (!invoiceId || !reason.trim() || voidSale.isPending) return;
     // Override retry carries a different body → needs its own key.
     try {
-      await voidSale.mutateAsync({
+      const res = await voidSale.mutateAsync({
         invoiceId,
         reason: reason.trim(),
         overrideById, overridePin, stockDisposition,
@@ -57,6 +60,7 @@ export const CancelOrderDialog: React.FC<Props> = ({
         _idemKey: idemKeyRef.current,
       });
       toast.success(tx('Refund recorded for {{invoiceNumber}}', { invoiceNumber }));
+      notifyRefundTips(res?.tips, (v) => money(v, currency));
       onDone();
       onClose();
     } catch (e: any) {

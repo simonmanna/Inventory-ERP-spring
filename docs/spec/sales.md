@@ -566,7 +566,8 @@ approve):
 - **DEL-9a** Damaged and short quantities at delivery move their issue cost out of cost of goods sold into a
   "Delivery losses" expense account (setting `deliveryLossAccountId`, else 5190 created on first use; switch
   `deliveryLossPosting`, default on). A proof-of-delivery correction posts only the difference
-  (`FleetLoadLine.lossValue`, V680). No carrier claims.
+  (`FleetLoadLine.lossValue`, V680). No carrier claims. Since accounting Wave D (D5) the entry is dated the day the
+  goods were delivered (`receivedAt`), or today when that day's period is closed; before, the moment it was entered.
 - **DEL-9b** Goods the customer rejects (proof of delivery, or a whole-load return for customer_rejected /
   wrong_product / damaged) go into a quarantine location (setting `rejectedQuarantineLocationId`, else the virtual
   location SALES-QUARANTINE; switch `rejectedToQuarantine`, default on), not back into saleable stock. A failed attempt

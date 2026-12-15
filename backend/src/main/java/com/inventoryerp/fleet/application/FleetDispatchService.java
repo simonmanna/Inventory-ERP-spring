@@ -663,7 +663,8 @@ public class FleetDispatchService {
             BigDecimal damagedQ = LoadLineQuantityService.dec(l, "damagedQty");
             BigDecimal shortNow = dispatchedQ.subtract(c.deliveredQty()).subtract(LoadLineQuantityService.dec(l,
                     "returnedQty")).subtract(damagedQ).max(BigDecimal.ZERO);
-            syncDeliveryLoss(k.order(), l, damagedQ.add(shortNow), dispatchedQ, id, code);
+            syncDeliveryLoss(k.order(), l, damagedQ.add(shortNow), dispatchedQ, id, code,
+                    t.get("deliveredAt") instanceof Instant deliveredAt ? deliveredAt : Instant.now());
             adjustOrderLine((String) l.get("deliveryOrderLineId"), null, null, x, null);
             history.record(l, "pod_corrected", "delivered", before, c.deliveredQty(), why, fileIds, "trip", id);
             quantities.refresh((String) l.get("id"));
@@ -1315,7 +1316,7 @@ public class FleetDispatchService {
                         shortQty, p.notes()));
             }
             db.update(FleetLoadLine.class, (String) l.get("id"), data);
-            syncDeliveryLoss(order, l, damaged.add(shortQty.max(BigDecimal.ZERO)), dispatched, id, code);
+            syncDeliveryLoss(order, l, damaged.add(shortQty.max(BigDecimal.ZERO)), dispatched, id, code, receivedAt);
             history.record(l, "pod_recorded", "delivered", BigDecimal.ZERO, delivered, p.reason(), null, "trip", id);
             if (returned.signum() > 0) {
                 history.record(l, "returned", "returned", BigDecimal.ZERO, returned, p.reason(), null, "trip", id);
@@ -1835,10 +1836,12 @@ public class FleetDispatchService {
     /**
      * Sales readiness DEL-9a: book the cost of what was damaged or is missing at delivery out of cost of goods sold
      * into the source's loss account, pro rata of the line's issue value; only the change against what this line
-     * already booked is posted (a corrected proof of delivery reverses part of it).
+     * already booked is posted (a corrected proof of delivery reverses part of it). Wave D (D5): the entry is dated
+     * {@code deliveredAt}, the day the goods were delivered (a proof of delivery is often entered later, and a
+     * correction later still), or today when that day's period is no longer open.
      */
     private void syncDeliveryLoss(Map<String, Object> order, Map<String, Object> l, BigDecimal lossQty,
-            BigDecimal dispatched, String tripId, String code) {
+            BigDecimal dispatched, String tripId, String code, Instant deliveredAt) {
         if (stockPosting == null || l.get("stockLedgerCode") == null || l.get("stockValue") == null
                 || dispatched.signum() <= 0) {
             return;
@@ -1868,7 +1871,8 @@ public class FleetDispatchService {
         long revision = db.jdbc().sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
                 + " AND \"postingKey\" LIKE ? AND \"reversalOfId\" IS NULL").params(FleetDb.org(), prefix + "%")
                 .query(Long.class).single();
-        stockPosting.postDeliveryLoss((String) l.get("productId"), diff, Instant.now(), "fleet_trip", tripId,
+        Instant on = posting == null ? deliveredAt : posting.openDateOrToday(deliveredAt);
+        stockPosting.postDeliveryLoss((String) l.get("productId"), diff, on, "fleet_trip", tripId,
                 prefix + "r" + (revision + 1) + ":" + target.toPlainString(), account, "Delivery loss · trip " + code);
         db.jdbc().sql("UPDATE \"FleetLoadLine\" SET \"lossValue\" = ? WHERE id = ? AND \"organizationId\" = ?")
                 .params(target, lineId, FleetDb.org()).update();
