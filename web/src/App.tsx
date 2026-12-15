@@ -31,6 +31,7 @@ import { AiOperationsRedirect } from '@/pages/ai-operations/AiOperationsRedirect
 
 const LoginPage = lazy(() => import('@/pages/login').then((m) => ({ default: m.LoginPage })));
 const DashboardPage = lazy(() => import('@/pages/dashboard').then((m) => ({ default: m.DashboardPage })));
+const BusinessFlowPage = lazy(() => import('@/pages/flow/BusinessFlowPage').then((m) => ({ default: m.BusinessFlowPage })));
 const PartnersPage = lazy(() => import('@/pages/partners').then((m) => ({ default: m.PartnersPage })));
 const CustomersPage = lazy(() => import('@/pages/customers').then((m) => ({ default: m.CustomersPage })));
 const CustomerDetailPage = lazy(() => import('@/pages/customers').then((m) => ({ default: m.CustomerDetailPage })));
@@ -349,6 +350,8 @@ const appRoutes = (
           <Route path="/inventory/count/:id/sheet" element={<RequirePermission permission={PERMISSIONS.inventoryCount.read}><CountSheetPrintPage /></RequirePermission>} />
           <Route element={<AppShell />}>
             <Route path="/" element={<DashboardPage />} />
+            {/* QuickBooks-style business flow (owner request 2026-12-15); the home page stays the dashboard. */}
+            <Route path="/flow" element={<BusinessFlowPage />} />
             {/* POS terminal — full-screen cashier UI. Renders outside the app shell. */}
             <Route path="/pos/terminal" element={<TerminalWorkspace><TerminalPage /></TerminalWorkspace>} />
             <Route path="/pos/reports" element={<ReportsPage />} />

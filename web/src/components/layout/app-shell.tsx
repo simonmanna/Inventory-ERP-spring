@@ -5,6 +5,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import {
   LayoutDashboard,
+  Workflow,
   FolderOpen,
   LifeBuoy,
   Mail,
@@ -333,6 +334,7 @@ const NAV_SECTIONS: NavSection[] = [
     zone: 'Home',
     items: [
       { to: '/', label: tx('Dashboard'), icon: LayoutDashboard },
+      { to: '/flow', label: tx('Business Flow'), icon: Workflow },
       { to: '/approvals', label: tx('My Approvals'), icon: ShieldCheck, permission: 'approvals:read' },
       // AI Operations Intelligence: alerts & exceptions (ADR-S021) + loss prevention (ADR-S077) on one page. Shown when
       // either module's VITE_ flag is on (pair each with its ENABLE_ flag on the API) and the user may read that module.
