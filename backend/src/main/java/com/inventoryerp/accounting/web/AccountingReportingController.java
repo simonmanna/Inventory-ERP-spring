@@ -122,11 +122,24 @@ public class AccountingReportingController {
 
     /**
      * Spring-only (finance readiness audit A0): the ledger integrity checks — entries balance, FX lines, trial balance,
-     * account classification, period coverage, closed periods, reversal links, VAT settlements, inventory tie-out.
-     * Read-only; at most 5,000 rows per check.
+     * account classification, period coverage, closed periods, reversal links, VAT settlements, the sub-ledger
+     * tie-outs. Wave D (D7): the result of the last run (the nightly job, or {@code POST /integrity/run}), not a scan of
+     * the ledger per request; at most 200 rows per check. Before the first run {@code checkedAt} and {@code ok} are
+     * null and there are no checks.
      */
     @GetMapping("/integrity")
-    public IntegrityReport integrity() {
+    public tools.jackson.databind.JsonNode integrity() {
+        return monitor.latest();
+    }
+
+    /**
+     * Wave D (D7), Spring-only: run the checks now and return the report without recording anything (what
+     * {@code GET /integrity} did before): at most 5,000 rows per check. A heavy read of the whole ledger, so it needs
+     * the period-end permission too, like {@code POST /integrity/run}.
+     */
+    @GetMapping("/integrity/live")
+    @RequirePermissions(Permissions.FISCAL_PERIOD__UPDATE)
+    public IntegrityReport integrityLive() {
         return integrity.run();
     }
 

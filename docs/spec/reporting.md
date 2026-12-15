@@ -93,3 +93,15 @@ current liabilities, capital expenditure, borrowings, equity; reconciles opening
 - Not built (no data in the system): IFRS 16 leases (owner to decide), contingent liabilities, subsequent events,
   financial-instrument classification, accounting estimates register, goods delivered not invoiced.
 - Customer profitability uses today's average product cost (labelled "estimated").
+- VAT reports and POS returns (accounting Wave D, D7, 2026-12-15). The VAT summary, detail, return and reconciliation
+  now count what a POS return gave back, as negative sales rows dated by the return's posting:
+  - a POS refund (`pos_refund`), one row per refunded line, with the base and tax the refund stored (a refund kept
+    before those were stored takes the line's share by quantity);
+  - a POS no-receipt return (`pos_no_receipt_return`), one row per item, under the returned product's tax code.
+  - A fully refunded POS invoice stays in the period it was sold in. Before, it dropped out of the documents once
+    refunded, a part refund was not a document at all, and a no-receipt return never was, so output VAT was overstated
+    and the reports disagreed with the VAT account (which the postings had already corrected).
+  - Not counted: a refund or return whose journal entry was reversed.
+  - Still open: a tax without its own ledger account is left out of the Tax Reconciliation rows (it posts to the
+    mapped `tax_payable` account); a group tax reconciles on the group's account, not on its child accounts.
+  - Test: `TaxPosReturnsReportIT`.

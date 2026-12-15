@@ -204,37 +204,54 @@ public class FinancialReportsService {
                 + range;
         // a stable order, so pages neither repeat nor skip lines posted on the same instant
         String order = " ORDER BY e.\"postingDate\" ASC, e.\"entryNumber\" ASC, l.\"lineNumber\" ASC, l.id ASC";
-        Map<String, Object> totals = SqlRows.one(spec("SELECT count(*) AS n, coalesce(sum(l.\"baseDebit\" -"
-                + " l.\"baseCredit\"), 0) AS net" + inRange, params));
-        long total = ((Number) totals.get("n")).longValue();
-        BigDecimal closing = opening.add(SqlRows.dec(totals, "net"));
         boolean paged = page != null || pageSize != null;
-        if (!paged && total > ACCOUNT_LEDGER_UNPAGED_MAX) {
-            throw ApiException.badRequest("This account has " + total + " ledger lines in the range: narrow the date"
-                    + " range or page through it (page, pageSize)");
-        }
         int size = pageSize == null ? 200 : pageSize;
         int pageNo = page == null ? 1 : page;
         long offset = paged ? (long) (pageNo - 1) * size : 0;
-        BigDecimal running = opening;
-        if (paged && offset > 0) {
-            Map<String, Object> before = new LinkedHashMap<>(params);
-            before.put("skip", offset);
-            running = running.add(spec("SELECT coalesce(sum(d), 0) FROM (SELECT l.\"baseDebit\" - l.\"baseCredit\" AS d"
-                    + inRange + order + " LIMIT :skip) x", before).query(BigDecimal.class).single());
-        }
-        BigDecimal pageOpening = running;
-        Map<String, Object> rowParams = new LinkedHashMap<>(params);
-        String window = "";
+        String lineCols = "l.id, l.\"journalEntryId\", e.\"postingDate\", e.\"entryNumber\", l.description, l.\"baseDebit\","
+                + " l.\"baseCredit\"";
+        List<Map<String, Object>> lines = List.of();
+        Map<String, Object> totals = null;
+        BigDecimal before = BigDecimal.ZERO;
         if (paged) {
-            rowParams.put("lim", size);
-            rowParams.put("off", offset);
-            window = " LIMIT :lim OFFSET :off";
+            // Wave D (D7): one pass gives the page, the totals of the range and the balance the page starts from.
+            // Before, the count, the sum of everything before the page and the page were three scans of the range,
+            // which made a late page of a busy account slow (GlVolumePerfIT).
+            Map<String, Object> pageParams = new LinkedHashMap<>(params);
+            pageParams.put("off", offset);
+            pageParams.put("upto", offset + size);
+            String over = " OVER (" + order.trim() + ")";
+            lines = SqlRows.list(spec("SELECT * FROM (SELECT " + lineCols + ", count(*) OVER () AS n,"
+                    + " sum(l.\"baseDebit\" - l.\"baseCredit\") OVER () AS net, sum(l.\"baseDebit\" - l.\"baseCredit\")"
+                    + " OVER (" + order.trim() + " ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before,"
+                    + " row_number()" + over + " AS rn" + inRange + ") x WHERE rn > :off AND rn <= :upto ORDER BY rn",
+                    pageParams));
+            if (!lines.isEmpty()) {
+                totals = lines.getFirst();
+                before = lines.getFirst().get("before") == null ? BigDecimal.ZERO : SqlRows.dec(lines.getFirst(), "before");
+            }
         }
+        if (totals == null) {
+            // unpaged, or a page past the last line: the totals of the range on their own
+            totals = SqlRows.one(spec("SELECT count(*) AS n, coalesce(sum(l.\"baseDebit\" -"
+                    + " l.\"baseCredit\"), 0) AS net" + inRange, params));
+            if (offset > 0) {
+                before = SqlRows.dec(totals, "net"); // every line of the range is before such a page
+            }
+        }
+        long total = ((Number) totals.get("n")).longValue();
+        BigDecimal closing = opening.add(SqlRows.dec(totals, "net"));
+        if (!paged) {
+            if (total > ACCOUNT_LEDGER_UNPAGED_MAX) {
+                throw ApiException.badRequest("This account has " + total + " ledger lines in the range: narrow the date"
+                        + " range or page through it (page, pageSize)");
+            }
+            lines = SqlRows.list(spec("SELECT " + lineCols + inRange + order, params));
+        }
+        BigDecimal pageOpening = opening.add(before);
+        BigDecimal running = pageOpening;
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> l : SqlRows.list(spec("SELECT l.id, l.\"journalEntryId\", e.\"postingDate\","
-                + " e.\"entryNumber\", l.description, l.\"baseDebit\", l.\"baseCredit\"" + inRange + order + window,
-                rowParams))) {
+        for (Map<String, Object> l : lines) {
             running = running.add(SqlRows.dec(l, "baseDebit")).subtract(SqlRows.dec(l, "baseCredit"));
             rows.add(body("id", l.get("id"), "journalEntryId", l.get("journalEntryId"), "date", l.get("postingDate"),
                     "entryNumber", l.get("entryNumber"), "description", l.get("description"),

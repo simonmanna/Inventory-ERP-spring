@@ -53,8 +53,9 @@ a busy day gives a first estimate.
    recovery_target_action = 'pause'
    ```
 3. Start a second instance on another port (`pg_ctl -D …/pitr -o '-p 5499' start`). Then check the data with
-   `psql -p 5499`: the last journal entries, the open shifts, and `GET /reports/accounting/integrity` from an API
-   pointed at it.
+   `psql -p 5499`: the last journal entries, the open shifts, and `GET /reports/accounting/integrity/live` from an
+   API pointed at it (the live scan; `GET /reports/accounting/integrity` only shows the last recorded run, which is as
+   old as the copy).
 4. If the moment is right, run `SELECT pg_wal_replay_resume();`. Then either switch the API to this instance (stop
    the old cluster, swap the data directories) or `pg_dump` the rows you need from it.
 5. Start the API. The nightly integrity check and the close checklist confirm the ledger. Run **Check now** on the

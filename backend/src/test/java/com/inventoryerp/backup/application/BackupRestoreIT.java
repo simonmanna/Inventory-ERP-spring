@@ -96,6 +96,38 @@ class BackupRestoreIT extends ApiTestSupport {
                 BackupService.m("type", "local", "path", primary.toString(), "label", "Primary", "enabled", true),
                 BackupService.m("type", "external_drive", "path", offsite.toString(), "label", "USB", "enabled", true)));
         service.useConfig(cfg);
+        // Wave D (D7): a ledger to compare: two postings, three hours and one hour old
+        postedEntry(3);
+        postedEntry(1);
+    }
+
+    /**
+     * Wave D (D7): a balanced posted journal entry of DEMO stamped {@code hoursAgo} hours ago. Both lines sit on the
+     * rounding account, so no balance moves.
+     */
+    private void postedEntry(int hoursAgo) {
+        String id = "bkp-" + java.util.UUID.randomUUID();
+        com.inventoryerp.kernel.tenancy.TenantContext.run(
+                com.inventoryerp.kernel.tenancy.TenantContext.TenantStore.organization(demoOrg),
+                () -> new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(st -> {
+                    String journal = jdbc.sql("SELECT id FROM \"Journal\" WHERE \"organizationId\" = ? ORDER BY code LIMIT 1")
+                            .param(demoOrg).query(String.class).single();
+                    String account = jdbc.sql("SELECT id FROM \"Account\" WHERE \"organizationId\" = ? AND code = 'ROUNDING'")
+                            .param(demoOrg).query(String.class).single();
+                    jdbc.sql("INSERT INTO \"JournalEntry\" (id, \"organizationId\", \"journalId\", \"entryNumber\","
+                                    + " \"postingDate\", description, status, \"updatedAt\") VALUES (?, ?, ?, ?, now(),"
+                                    + " 'Backup restore test', 'draft', now())")
+                            .params(id, demoOrg, journal, id).update();
+                    jdbc.sql("INSERT INTO \"JournalLine\" (id, \"organizationId\", \"journalEntryId\", \"accountId\","
+                                    + " \"lineNumber\", debit, credit, \"baseDebit\", \"baseCredit\") SELECT ? || '-' || side,"
+                                    + " ?, ?, ?, side, CASE side WHEN 1 THEN 1 ELSE 0 END, CASE side WHEN 2 THEN 1 ELSE 0 END,"
+                                    + " CASE side WHEN 1 THEN 1 ELSE 0 END, CASE side WHEN 2 THEN 1 ELSE 0 END"
+                                    + " FROM generate_series(1, 2) side")
+                            .params(id, demoOrg, id, account).update();
+                    jdbc.sql("UPDATE \"JournalEntry\" SET status = 'posted', \"postedAt\" = (now() AT TIME ZONE 'UTC')"
+                                    + " - make_interval(hours => ?) WHERE id = ?")
+                            .params(hoursAgo, id).update();
+                }));
     }
 
     @AfterAll
@@ -190,6 +222,23 @@ class BackupRestoreIT extends ApiTestSupport {
         assertThat(r.get("error")).as(String.valueOf(r.get("error"))).isNull();
         assertThat(r.get("status")).isEqualTo("success");
         assertThat(r.get("database").toString()).matches(".*_restoretest_\\d{14}$");
+        assertThat(service.psql("SELECT count(*) FROM pg_database WHERE datname = '" + r.get("database") + "'", null))
+                .isEqualTo("0");
+        // Wave D (D7): the restored ledger was compared with live and equals it
+        assertThat(String.valueOf(r.get("warnings"))).contains("ledger equals live up to ");
+    }
+
+    @Test
+    @Order(7)
+    @EnabledIf("pgToolsMatchServer")
+    @DisplayName("restore test: a ledger that differs from live fails it (Wave D7)")
+    void restoreTestComparesTheLedger() throws Exception {
+        // a posting two hours old that the backup does not hold: live has an entry the restored copy lacks
+        postedEntry(2);
+        Map<String, Object> r = service.runRestoreTest(backupFile);
+        assertThat(r.get("status")).isEqualTo("failed");
+        assertThat(String.valueOf(r.get("error"))).contains("the restored ledger differs from live up to ")
+                .contains(" for 1 organization(s)");
         assertThat(service.psql("SELECT count(*) FROM pg_database WHERE datname = '" + r.get("database") + "'", null))
                 .isEqualTo("0");
     }

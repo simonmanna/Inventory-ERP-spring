@@ -978,10 +978,16 @@ public class BackupService {
                 throw new IOException(String.valueOf(r.get("error") != null ? r.get("error") : r.get("message")));
             }
             Map<String, Object> c = map(r.get("checks"));
+            // Wave D (D7): the restore test also proves the restored ledger is the live ledger as of the backup
+            List<String> ledger = ledgerProblems(c);
+            if (!ledger.isEmpty()) {
+                throw new IOException(String.join("; ", ledger));
+            }
             return record(m("kind", "restore_test", "status", "success", "target", file, "database", target,
                     "durationMs", System.currentTimeMillis() - started, "finishedAt", nowIso(), "warnings",
                     List.of(c.get("tocEntries") + " entries, " + restored(c, "tables") + " tables, " + restored(c,
-                            "migrations") + " migrations, " + restored(c, "organizations") + " organizations restored")),
+                            "migrations") + " migrations, " + restored(c, "organizations") + " organizations restored; "
+                            + ledgerSummary(c))),
                     true);
         } catch (Exception e) {
             Map<String, Object> r = m("kind", "restore_test", "status", "failed");
@@ -1099,7 +1105,134 @@ public class BackupService {
         out.put("tables", m("restored", r[0], "live", l[0]));
         out.put("migrations", m("restored", r[1], "live", l[1]));
         out.put("organizations", m("restored", r[2], "live", l[2]));
+        out.put("ledger", compareLedgerWithLive(target));
         return out;
+    }
+
+    /** Minutes before the newest restored posting where the ledger comparison stops (see {@link #compareLedgerWithLive}). */
+    static final int LEDGER_CUTOFF_MARGIN_MINUTES = 15;
+
+    private static final Pattern LEDGER_CUTOFF = Pattern.compile("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d+)?");
+
+    /**
+     * Wave D (D7, Spring-only): the posted ledger of the restored database against live, per organisation: journal
+     * entries, lines, and the debit and credit totals in base currency (the trial-balance totals). Live keeps moving
+     * after a dump, so both sides are read up to the same moment: {@value #LEDGER_CUTOFF_MARGIN_MINUTES} minutes before
+     * the newest posting in the restored copy (the margin keeps a posting that was still uncommitted when the dump
+     * started out of the comparison). Posted entries never change, so up to that moment the two must be equal. The
+     * result is information on a restore; the restore test fails on a difference ({@link #ledgerProblems}). A
+     * comparison that cannot run is reported, never thrown.
+     */
+    private Map<String, Object> compareLedgerWithLive(String target) {
+        try {
+            String cutoff = psql("SELECT to_char(max(coalesce(e.\"postedAt\", e.\"createdAt\")) - interval '"
+                    + LEDGER_CUTOFF_MARGIN_MINUTES + " minutes', 'YYYY-MM-DD HH24:MI:SS.MS') FROM \"JournalEntry\" e"
+                    + " WHERE e.status::text IN ('posted', 'reversed')", target);
+            if (cutoff.isEmpty()) {
+                return m("skipped", "no posted journal entries in the restored database");
+            }
+            if (!LEDGER_CUTOFF.matcher(cutoff).matches()) {
+                return m("error", "unexpected cutoff \"" + cutoff + "\"");
+            }
+            String sql = "SELECT e.\"organizationId\", count(DISTINCT e.id), count(l.id), coalesce(sum(l.\"baseDebit\"), 0),"
+                    + " coalesce(sum(l.\"baseCredit\"), 0) FROM \"JournalEntry\" e LEFT JOIN \"JournalLine\" l ON"
+                    + " l.\"journalEntryId\" = e.id WHERE e.status::text IN ('posted', 'reversed') AND"
+                    + " coalesce(e.\"postedAt\", e.\"createdAt\") <= '" + cutoff + "'::timestamp GROUP BY 1 ORDER BY 1";
+            return ledgerDiff(cutoff, psql(sql, target), psql(sql, null));
+        } catch (IOException | RuntimeException e) {
+            return m("error", errText(e));
+        }
+    }
+
+    /**
+     * Compares the per-organisation ledger rows ({@code org|entries|lines|debit|credit}, one per line) of the restored
+     * and the live database. An organisation that live no longer has is counted, not a difference; one that only live
+     * has, or whose numbers differ, is.
+     */
+    static Map<String, Object> ledgerDiff(String cutoff, String restoredRows, String liveRows) {
+        Map<String, String[]> restored = ledgerRows(restoredRows);
+        Map<String, String[]> live = ledgerRows(liveRows);
+        List<String> differing = new ArrayList<>();
+        int removed = 0;
+        for (Map.Entry<String, String[]> e : restored.entrySet()) {
+            String[] l = live.get(e.getKey());
+            if (l == null) {
+                removed++;
+            } else if (!sameLedger(e.getValue(), l)) {
+                differing.add(e.getKey());
+            }
+        }
+        for (String org : live.keySet()) {
+            if (!restored.containsKey(org)) {
+                differing.add(org);
+            }
+        }
+        Map<String, Object> out = m("cutoff", cutoff, "organizations", restored.size());
+        String[] keys = {"entries", "lines", "debit", "credit"};
+        for (int i = 0; i < keys.length; i++) {
+            out.put(keys[i], m("restored", ledgerTotal(restored, i + 1), "live", ledgerTotal(live, i + 1)));
+        }
+        out.put("removedFromLive", removed);
+        out.put("differing", differing);
+        return out;
+    }
+
+    private static Map<String, String[]> ledgerRows(String rows) {
+        Map<String, String[]> out = new LinkedHashMap<>();
+        for (String line : rows == null ? new String[0] : rows.split("\\R")) {
+            String[] p = line.trim().split("\\|");
+            if (p.length >= 5) {
+                out.put(p[0], p);
+            }
+        }
+        return out;
+    }
+
+    private static boolean sameLedger(String[] a, String[] b) {
+        for (int i = 1; i <= 4; i++) {
+            if (new java.math.BigDecimal(a[i].trim()).compareTo(new java.math.BigDecimal(b[i].trim())) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String ledgerTotal(Map<String, String[]> rows, int column) {
+        java.math.BigDecimal sum = java.math.BigDecimal.ZERO;
+        for (String[] r : rows.values()) {
+            sum = sum.add(new java.math.BigDecimal(r[column].trim()));
+        }
+        return sum.stripTrailingZeros().toPlainString();
+    }
+
+    /** Problems of the ledger comparison (restore test): a difference from live, or a comparison that could not run. */
+    static List<String> ledgerProblems(Map<String, Object> checks) {
+        Map<String, Object> l = map(checks.get("ledger"));
+        if (l.isEmpty() || l.get("skipped") != null) {
+            return List.of();
+        }
+        if (l.get("error") != null) {
+            return List.of("the ledger comparison could not run: " + l.get("error"));
+        }
+        List<Object> differing = list(l.get("differing"));
+        if (differing.isEmpty()) {
+            return List.of();
+        }
+        return List.of("the restored ledger differs from live up to " + l.get("cutoff") + " (UTC) for " + differing.size()
+                + " organization(s): restored " + map(l.get("entries")).get("restored") + " entries, debit "
+                + map(l.get("debit")).get("restored") + ", credit " + map(l.get("credit")).get("restored") + "; live "
+                + map(l.get("entries")).get("live") + " entries, debit " + map(l.get("debit")).get("live") + ", credit "
+                + map(l.get("credit")).get("live"));
+    }
+
+    private static String ledgerSummary(Map<String, Object> checks) {
+        Map<String, Object> l = map(checks.get("ledger"));
+        if (l.get("skipped") != null || l.isEmpty()) {
+            return "ledger not compared (" + (l.isEmpty() ? "no result" : l.get("skipped")) + ")";
+        }
+        return "ledger equals live up to " + l.get("cutoff") + " UTC (" + map(l.get("entries")).get("restored")
+                + " entries, debit " + map(l.get("debit")).get("restored") + ", credit "
+                + map(l.get("credit")).get("restored") + ")";
     }
 
     private static long[] parseCounts(String s) {

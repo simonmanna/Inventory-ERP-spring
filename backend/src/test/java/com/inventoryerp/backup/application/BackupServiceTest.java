@@ -348,4 +348,30 @@ class BackupServiceTest {
                 "tables", Map.of("restored", 1L, "live", 12L), "organizations", Map.of("restored", 1L, "live", 1L))))
                 .containsExactly("no applied migrations in the restored database");
     }
+
+    @Test
+    @DisplayName("ledger comparison: equal ledgers pass; a missing entry, another total or an organization only live has is a difference (Wave D7)")
+    void ledgerComparison() {
+        String restored = "org-a|10|24|1500.000000|1500.000000\norg-b|2|4|80.50|80.50\norg-gone|1|2|5|5";
+        Map<String, Object> same = BackupService.ledgerDiff("2026-12-15 01:00:00.000", restored,
+                "org-a|10|24|1500|1500\norg-b|2|4|80.500000|80.500000");
+        assertThat(same.get("differing")).isEqualTo(List.of());
+        assertThat(same.get("removedFromLive")).isEqualTo(1);
+        assertThat(same.get("organizations")).isEqualTo(3);
+        assertThat(same.get("debit")).isEqualTo(Map.of("restored", "1585.5", "live", "1580.5"));
+        assertThat(BackupService.ledgerProblems(Map.of("ledger", same))).isEmpty();
+
+        Map<String, Object> diff = BackupService.ledgerDiff("2026-12-15 01:00:00.000", restored,
+                "org-a|11|26|1600|1600\norg-b|2|4|80.5|80.5\norg-new|1|2|9|9");
+        assertThat(diff.get("differing")).isEqualTo(List.of("org-a", "org-new"));
+        assertThat(BackupService.ledgerProblems(Map.of("ledger", diff))).containsExactly(
+                "the restored ledger differs from live up to 2026-12-15 01:00:00.000 (UTC) for 2 organization(s):"
+                        + " restored 13 entries, debit 1585.5, credit 1585.5; live 14 entries, debit 1689.5, credit 1689.5");
+
+        assertThat(BackupService.ledgerProblems(Map.of("ledger", Map.of("skipped", "no posted journal entries"))))
+                .isEmpty();
+        assertThat(BackupService.ledgerProblems(Map.of("ledger", Map.of("error", "psql: connection refused"))))
+                .containsExactly("the ledger comparison could not run: psql: connection refused");
+        assertThat(BackupService.ledgerProblems(Map.of())).isEmpty();
+    }
 }

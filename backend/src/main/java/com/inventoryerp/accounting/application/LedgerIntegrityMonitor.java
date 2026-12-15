@@ -21,6 +21,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Nightly ledger integrity monitor (finance readiness audit 2026-11-23, step A0). Runs {@link LedgerIntegrityService}
@@ -32,6 +35,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * also go out by e-mail when an SMTP transport is configured. The inventory GL tie-out is left to
  * {@link InventoryTieOutMonitor}, which already alerts on it; the AR / AP tie-out (I8, finance audit A5) is one of
  * the checks recorded here. Nothing is corrected.
+ *
+ * <p>Wave D (D7): each run also keeps its report ({@code LedgerIntegrityRun}, one row per organisation), so the Ledger
+ * integrity screen reads the last result instead of scanning the ledger on every request ({@link #latest}).
  */
 @Service
 public class LedgerIntegrityMonitor {
@@ -42,6 +48,9 @@ public class LedgerIntegrityMonitor {
     /** Rows of a failing check kept on its finding. */
     static final int SAMPLE_ROWS = 20;
 
+    /** Rows of a failing check kept on the stored report (Wave D7); {@code failures} keeps the full count. */
+    public static final int STORED_ROWS = 200;
+
     private static final Logger log = LoggerFactory.getLogger(LedgerIntegrityMonitor.class);
 
     /** The report, and the checks whose findings this run opened and resolved. */
@@ -51,13 +60,18 @@ public class LedgerIntegrityMonitor {
     private final NotificationsService notifications;
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
+    private final TransactionTemplate readOnly;
+    private final JsonMapper mapper;
 
     public LedgerIntegrityMonitor(LedgerIntegrityService integrity, NotificationsService notifications, JdbcClient jdbc,
-            PlatformTransactionManager txm) {
+            PlatformTransactionManager txm, JsonMapper mapper) {
         this.integrity = integrity;
         this.notifications = notifications;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txm);
+        this.readOnly = new TransactionTemplate(txm);
+        this.readOnly.setReadOnly(true);
+        this.mapper = mapper;
     }
 
     /** Run the checks for the current organisation (tenant scope set by the caller) and record the findings. */
@@ -92,6 +106,7 @@ public class LedgerIntegrityMonitor {
                     opened.add(c.key());
                 }
             }
+            store(orgId, report);
         });
         if (!opened.isEmpty()) {
             String list = report.checks().stream().filter(c -> opened.contains(c.key()))
@@ -103,6 +118,43 @@ public class LedgerIntegrityMonitor {
         }
         remind(orgId);
         return new Outcome(report, List.copyOf(opened), List.copyOf(resolved));
+    }
+
+    /**
+     * Wave D (D7): the report of the last run of the current organisation, as {@code GET /reports/accounting/integrity}
+     * serves it: the same shape as a live report, each check with at most {@value #STORED_ROWS} rows. Before the first
+     * run (a new company, or one without journal entries, which the nightly job skips) it has no checks and
+     * {@code checkedAt} and {@code ok} are null.
+     */
+    public JsonNode latest() {
+        String orgId = TenantContext.organizationId();
+        String json = readOnly.execute(st -> jdbc.sql("SELECT report::text FROM \"LedgerIntegrityRun\" WHERE"
+                + " \"organizationId\" = ?").param(orgId).query(String.class).optional().orElse(null));
+        if (json == null) {
+            return mapper.createObjectNode().putNull("checkedAt").putNull("ok").put("rowLimit", STORED_ROWS)
+                    .set("checks", mapper.createArrayNode());
+        }
+        return mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json);
+    }
+
+    /** Keep {@code report} as the organisation's last result (inside the run's transaction). */
+    private void store(String orgId, IntegrityReport report) {
+        String json = mapper.writeValueAsString(stored(report));
+        jdbc.sql("INSERT INTO \"LedgerIntegrityRun\" (\"organizationId\", \"checkedAt\", ok, report) VALUES (?, ?, ?,"
+                        + " ?::json) ON CONFLICT (\"organizationId\") DO UPDATE SET \"checkedAt\" = EXCLUDED.\"checkedAt\","
+                        + " ok = EXCLUDED.ok, report = EXCLUDED.report")
+                .params(orgId, FiscalPeriodControl.ts(report.checkedAt()), report.ok(), json).update();
+    }
+
+    /**
+     * The report as it is kept: a check with more than {@value #STORED_ROWS} rows keeps the first ones and says
+     * {@code truncated}; its {@code failures} stays the full count.
+     */
+    static IntegrityReport stored(IntegrityReport report) {
+        List<IntegrityCheck> checks = report.checks().stream().map(c -> c.rows().size() <= STORED_ROWS ? c
+                : new IntegrityCheck(c.key(), c.ok(), c.skipped(), c.invariant(), c.tolerance(), c.failures(), true,
+                        List.copyOf(c.rows().subList(0, STORED_ROWS)), c.note())).toList();
+        return new IntegrityReport(report.checkedAt(), report.ok(), Math.min(report.rowLimit(), STORED_ROWS), checks);
     }
 
     /**
