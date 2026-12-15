@@ -271,6 +271,36 @@ class SalesFlowReadinessIT extends SaleTestBase {
     }
 
     @Test
+    @DisplayName("SF-31: 'today' is the organization's day, not the server's: a receipt dated the org's today is taken")
+    void futureFollowsOrganizationDay() {
+        // A zone whose date differs from the server's (APP_TIMEZONE, UTC in CI) right now: 12 h behind while UTC is before
+        // noon, else 14 h ahead. This is the 21:00-24:00 UTC case of a Kampala org on a UTC server, at any hour.
+        java.time.ZoneId server = com.inventoryerp.kernel.common.BusinessZone.get();
+        java.time.ZoneId behind = java.time.ZoneId.of("Etc/GMT+12");
+        java.time.ZoneId zone = java.time.LocalDate.now(behind).isBefore(java.time.LocalDate.now(server)) ? behind
+                : java.time.ZoneId.of("Etc/GMT-14");
+        java.time.LocalDate today = java.time.LocalDate.now(zone);
+        String was = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(demoOrg).query(String.class)
+                .single();
+        jdbc.sql("UPDATE \"Organization\" SET timezone = ? WHERE id = ?").params(zone.getId(), demoOrg).update();
+        try {
+            String customer = customer();
+            Res tomorrow = call("POST", "/payments", Map.of("partnerId", customer, "paymentDate", today.plusDays(1)
+                    .toString(), "amount", 1000, "paymentMethod", "bank"), key(adminToken));
+            assertThat(tomorrow.status()).as(tomorrow.raw().body()).isEqualTo(400);
+            assertThat(message(tomorrow)).isEqualTo("A receipt cannot be dated in the future (" + today.plusDays(1) + ")");
+            // 14 h ahead on 31 December is next year, which has no fiscal period in the test books
+            if (today.getYear() == java.time.LocalDate.now(server).getYear()) {
+                Res ok = call("POST", "/payments", Map.of("partnerId", customer, "paymentDate", today.toString(),
+                        "amount", 1000, "paymentMethod", "bank"), key(adminToken));
+                assertThat(ok.status()).as(ok.raw().body()).isLessThan(300);
+            }
+        } finally {
+            jdbc.sql("UPDATE \"Organization\" SET timezone = ? WHERE id = ?").params(was, demoOrg).update();
+        }
+    }
+
+    @Test
     @DisplayName("SF-32: a supplier-only partner is not a customer; an absurd quantity is a 400, not a 500")
     void supplierAndHugeQuantityRefused() {
         String supplier = UUID.randomUUID().toString();

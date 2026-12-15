@@ -207,7 +207,7 @@ public class CustomerDepositService {
         String cur = in.currencyCode() == null || in.currencyCode().isBlank() ? base
                 : in.currencyCode().trim().toUpperCase();
         boolean foreign = !cur.equals(base);
-        PaymentService.notInFuture(in.receivedDate(), "A deposit"); // SF-31
+        PaymentService.notInFuture(jdbc, in.receivedDate(), "A deposit"); // SF-31
         LocalDate date = in.receivedDate() == null ? LocalDate.now(BusinessZone.get()) : LocalDate.parse(in.receivedDate().substring(0, 10));
         TenderAccount.Resolved tender = TenderAccount.resolve(jdbc, determination, org, method, in.accountId(), null,
                 foreign ? cur : null);
