@@ -1522,3 +1522,55 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
 - **Tests:** `JournalEntryServiceTest`, `SalesReadinessR6IT.lossDatedOnDeliveryDay`, `PosRetailExtrasIT` (group tax:
   the return's tax and total equal `POST /pos/orders/quote` for the product; red before the fix),
   `PosTipsIT.fullRefundReversesTheTip`, `PeriodControlsIT` (default 366).
+
+### D6 — controls (decision S5)
+- **The close checklist is signed with its own permission.** `PUT /fiscal-periods/{id}/close-checklist/{key}` now
+  needs `fiscal_period:sign_off` (deviation: NestJS gates it with `fiscal_period:update`, which also edits the periods
+  and the posting controls). V860 gives the permission to every role that holds `fiscal_period:update`, so nobody
+  loses the sign-off; the Finance Manager template holds it. To separate preparing the close from signing its steps,
+  take it away from one role or give it to another. The web shows the sign-off controls to holders of the new
+  permission.
+- **Two POS write-off pairs, on for new companies (S5).** Like the pairs of 2026-12-03, an existing company is not
+  changed; it switches them on under Approval controls.
+  - `pos_write_off`: whoever took the order or billed a POS sale cannot write off its unpaid balance
+    (`POST /pos/invoices/{id}/write-off`). Makers: the invoice's `createdBy` and `postedBy`, and the creator of each
+    order on the invoice.
+  - `stored_value_write_off`: whoever sold a gift card, or refunded to it, cannot write off its balance
+    (`POST /pos/gift-cards/{id}/write-off`); whoever put store credit on a customer cannot write it off
+    (`POST /pos/loyalty/credit/redeem`). Store-credit rows now record who made them (`StoreCreditLedger.createdBy`);
+    rows written before D6 name nobody and bar nobody.
+  - A refused write-off answers 403 "Separation of duties: the person who made this document cannot also clear it
+    (…)" and changes nothing. Details in `docs/spec/pos.md`.
+- **Bank sign-off: the auto-match counts.** The `bank_statement_signoff` pair named whoever matched or excluded a
+  statement line by hand. A statement matched only by the auto-match (audited as one run, not line by line) named
+  nobody, so one person could import, auto-match and sign off. Whoever ran an auto-match that matched a line of the
+  statement is now a maker too.
+- **Checked, no new pair.**
+  - *VAT settlement.* A settlement has no single maker: it nets what many posted documents put on the tax accounts.
+    What controls it today: the `tax:settle` permission, the settled period refusing further tax postings, and the
+    `vat_settlement` pair on undoing it. A prepare-then-approve step for the settlement would be a new workflow; it
+    was not built.
+  - *Bank statement import.* An imported line moves no money and posts nothing until it is matched; matching and
+    sign-off are covered by the pair above.
+- **The database refuses two things the application already refused (V861).** They apply to every writer: a raw
+  statement, a seeder, a code path that would skip `PostingService`. Existing rows are not checked (the nightly
+  ledger checks report those).
+  - *A journal line stays in its company.* A line must carry its entry's organization and use an account of that
+    organization, drafts included (`journal_line_same_company`). The foreign keys only checked that both exist.
+  - *No posting into closed books.* An entry that is not a draft cannot be inserted, and a draft cannot be posted,
+    when its date is on or before the books lock date or inside a closed or locked period
+    (`journal_entry_closed_books`). The comparison is the one `FiscalPeriodControl.assertOpen` makes, on the
+    company's wall clock, so the database never refuses what the application accepts. A posted entry's date cannot
+    change (V1 guard), and marking an entry reversed is not checked: the reversal is its own entry with its own date.
+  - Not repeated in the database: the two rules that depend on settings (a required fiscal period, the furthest
+    posting date ahead).
+  - Time zones: UTC when unset; a stored fixed offset (`+03:00`) by arithmetic; an `Area/Location` name through the
+    time zone database. For a zone the database cannot read the same way as the application (a name without `/`, or
+    one its time zone database does not know) the closed-books guard stands aside and the application's check
+    decides.
+  - The supervised bypass of the other ledger guards (`app.evidence_purge` for a member of `erp_evidence_purger`,
+    V513) applies to the closed-books guard too. The API role is not a member.
+- **Migrations:** V860 (permission, grant), V861 (guards). No data repair.
+- **Tests:** `AcctD6IT` (permission; pairs on for a new company; bank sign-off after auto-match; the two guards,
+  books lock, Africa/Kampala wall clock), `PosWriteOffSodIT` (the three write-offs: maker refused, another user
+  passes, pair off unchanged). All red before the fix except the catalogue test.

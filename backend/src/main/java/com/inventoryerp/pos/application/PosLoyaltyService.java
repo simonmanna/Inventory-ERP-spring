@@ -8,6 +8,7 @@ import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.accounting.application.TenderAccount;
+import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
@@ -64,6 +65,14 @@ public class PosLoyaltyService {
         this.determination = determination;
         this.settings = settings;
         this.tx = new TransactionTemplate(txm);
+    }
+
+    private SegregationOfDutiesService sod;
+
+    /** Accounting Wave D6 (setter: keeps the constructor unchanged): the {@code stored_value_write_off} pair. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSod(SegregationOfDutiesService sod) {
+        this.sod = sod;
     }
 
     public Map<String, Object> ensureProgram() {
@@ -275,7 +284,8 @@ public class PosLoyaltyService {
             }
             db.update(StoreCredit.class, data, "id = ?", row.get("id"));
             db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId, "storeCreditId", row.get("id"),
-                    "delta", amount, "balanceAfter", newBalance, "reason", source, "documentId", documentId));
+                    "delta", amount, "balanceAfter", newBalance, "reason", source, "documentId", documentId,
+                    "createdBy", PosSql.user()));
             audit.recordInTx(AuditInput.of("StoreCredit", (String) row.get("id"), "issue", null, Obj.of("partnerId",
                     partnerId, "amount", PosSql.js(amount), "source", source, "documentId", documentId,
                     "balanceAfter", PosSql.js(newBalance))));
@@ -376,7 +386,8 @@ public class PosLoyaltyService {
             String amt = amount.stripTrailingZeros().toPlainString();
             BigDecimal newBalance = SqlRows.dec(row, "balance").add(amount);
             Map<String, Object> ledger = db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId,
-                    "storeCreditId", row.get("id"), "delta", amount, "balanceAfter", newBalance, "reason", source));
+                    "storeCreditId", row.get("id"), "delta", amount, "balanceAfter", newBalance, "reason", source,
+                    "createdBy", PosSql.user()));
             posting.post(new PostingRequest("GEN", Instant.now(), "Store credit issued · " + source
                     + (notes != null && !notes.isEmpty() ? " · " + notes : ""), null, null, "store_credit_issue",
                     (String) row.get("id"), "primary", "store_credit_issue:" + ledger.get("id"), null, null, null,
@@ -420,12 +431,20 @@ public class PosLoyaltyService {
             if (row == null || SqlRows.dec(row, "balance").compareTo(amount) < 0) {
                 throw ApiException.badRequest("Insufficient store credit");
             }
+            // Accounting Wave D6: with the stored_value_write_off pair on, whoever put credit on this customer (issued
+            // it, or refunded to it) cannot write it off. Rows written before D6 name nobody and bar nobody.
+            if (sod != null) {
+                sod.assertSeparated(SegregationOfDutiesService.STORED_VALUE_WRITE_OFF, "StoreCredit",
+                        (String) row.get("id"), jdbc.sql("SELECT DISTINCT \"createdBy\" FROM \"StoreCreditLedger\""
+                                + " WHERE \"storeCreditId\" = ? AND delta > 0 AND \"createdBy\" IS NOT NULL")
+                                .param(row.get("id")).query(String.class).list());
+            }
             BigDecimal newBalance = SqlRows.dec(row, "balance").subtract(amount);
             db.update(StoreCredit.class, Obj.of("balance", newBalance, "isActive", newBalance.signum() > 0), "id = ?",
                     row.get("id"));
             Map<String, Object> ledger = db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId,
                     "storeCreditId", row.get("id"), "delta", amount.negate(), "balanceAfter", newBalance, "reason",
-                    "sale", "documentId", documentId));
+                    "sale", "documentId", documentId, "createdBy", PosSql.user()));
             // Readiness 2026-12-08 (finding 6, deviation: Nest posted nothing): store credit spent on a sale goes
             // through the store_credit tender, which posts. This route is the manager's adjustment outside a sale
             // (pos:override): the liability it releases is income, or the Store Credit account no longer equals the

@@ -197,6 +197,14 @@ public class PosInvoiceService {
         this.rounding = rounding;
     }
 
+    private com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod;
+
+    /** Accounting Wave D6 (setter, as above): the {@code pos_write_off} pair. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSod(com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod) {
+        this.sod = sod;
+    }
+
     private PosTipsService tips;
 
     /** ADR-S100 (setter, as above). */
@@ -1188,6 +1196,17 @@ public class PosInvoiceService {
             BigDecimal residual = SqlRows.dec(invoice, "amountResidual");
             if (residual.compareTo(new BigDecimal("0.001")) <= 0) {
                 throw ApiException.badRequest("Nothing to write off");
+            }
+            // Accounting Wave D6 (deviation: Nest checks the permission only): with the pos_write_off pair on, whoever
+            // took the order or billed the sale cannot write its balance off (a credit sale to a friend, then gone).
+            if (sod != null) {
+                List<String> makers = new ArrayList<>(java.util.Arrays.asList((String) invoice.get("createdBy"),
+                        (String) invoice.get("postedBy")));
+                makers.addAll(jdbc.sql("SELECT \"createdBy\" FROM \"Order\" WHERE \"invoiceId\" = ? AND"
+                        + " \"organizationId\" = ? AND \"createdBy\" IS NOT NULL").params(invoiceId, orgId)
+                        .query(String.class).list());
+                sod.assertSeparated(com.inventoryerp.kernel.approvals.SegregationOfDutiesService.POS_WRITE_OFF,
+                        "Invoice", invoiceId, makers);
             }
             String badDebt = determination.mapped("bad_debt");
             // Control-account policy (V518, "close now"): the bad_debt mapping is configuration, but on a designated

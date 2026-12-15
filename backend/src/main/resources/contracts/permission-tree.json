@@ -81,7 +81,8 @@
     "reopen": "fiscal_period:reopen",
     "closeOverride": "fiscal_period:close_override",
     "close": "fiscal_period:close",
-    "lock": "fiscal_period:lock"
+    "lock": "fiscal_period:lock",
+    "signOff": "fiscal_period:sign_off"
   },
   "fiscalYear": {
     "close": "fiscal_year:close"

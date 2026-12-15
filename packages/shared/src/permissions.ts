@@ -104,6 +104,9 @@ export const PERMISSIONS = {
     // (fiscal_period:update); a lock cannot be undone.
     close: 'fiscal_period:close',
     lock: 'fiscal_period:lock',
+    // Wave D (D6): signing a step of the close checklist off was an ordinary
+    // update (fiscal_period:update, which also edits periods and their controls).
+    signOff: 'fiscal_period:sign_off',
   },
   // Wave C (C5): the year close (posts the closing balances, locks the year).
   fiscalYear: {
