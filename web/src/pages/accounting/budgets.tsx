@@ -8,12 +8,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useCostCenters } from '@/features/accounting/api';
+import { useCostCenters, useAccountingMoney } from '@/features/accounting/api';
 import { useBranchOptions, useBudgets, useCreateBudget } from '@/features/finance/api';
-import { date, money } from '@/lib/format';
+import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 
 export function BudgetsPage() {
+  const money = useAccountingMoney();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const { data, isLoading } = useBudgets({ pageSize: 100 });

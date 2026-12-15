@@ -1116,11 +1116,11 @@ export function useCurrencies() {
 }
 
 /**
- * Minor-unit count of the org base currency: the configured `Currency.decimalPlaces`
- * when the user may read currencies, else the ISO 4217 default for the code, else 2.
+ * Minor-unit count of a currency: the configured `Currency.decimalPlaces` when the user may read currencies, else
+ * the ISO 4217 default for the code, else 2. For amounts held in a currency other than the base one (a foreign
+ * bank account's statement).
  */
-export function useBaseCurrencyDecimals(): number {
-  const code = useAuthStore((s) => s.organization?.currencyCode ?? '');
+export function useCurrencyDecimalsOf(code?: string | null): number {
   const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.currency.read));
   const currencies = useQuery({
     queryKey: ['currencies'],
@@ -1130,6 +1130,14 @@ export function useBaseCurrencyDecimals(): number {
   });
   const configured = currencies.data?.find((c) => c.code === code)?.decimalPlaces;
   return typeof configured === 'number' ? configured : currencyDecimals(code);
+}
+
+/**
+ * Minor-unit count of the org base currency: the configured `Currency.decimalPlaces`
+ * when the user may read currencies, else the ISO 4217 default for the code, else 2.
+ */
+export function useBaseCurrencyDecimals(): number {
+  return useCurrencyDecimalsOf(useAuthStore((s) => s.organization?.currencyCode ?? ''));
 }
 
 /** `money()` bound to the base currency's decimals, for accounting reports. */

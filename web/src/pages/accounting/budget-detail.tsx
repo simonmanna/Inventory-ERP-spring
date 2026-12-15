@@ -8,7 +8,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useAccounts } from '@/features/accounting/api';
+import { useAccounts, useAccountingMoney } from '@/features/accounting/api';
 import {
   useBudget,
   useBudgetAction,
@@ -17,7 +17,6 @@ import {
   useSaveBudgetLines,
   type BudgetLine,
 } from '@/features/finance/api';
-import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 
 function monthsBetween(start: string, end: string): string[] {
@@ -39,6 +38,7 @@ function monthsBetween(start: string, end: string): string[] {
 type GridRow = { accountId: string; amounts: Record<string, string> };
 
 export function BudgetDetailPage() {
+  const money = useAccountingMoney();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: budget, isLoading } = useBudget(id);
@@ -251,6 +251,7 @@ export function BudgetDetailPage() {
 }
 
 function VsActual({ id }: { id: string }) {
+  const money = useAccountingMoney();
   const { data, isLoading } = useBudgetVsActual(id, {});
   if (isLoading || !data) return <Skeleton className="h-40 w-full" />;
   return (

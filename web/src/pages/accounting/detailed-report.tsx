@@ -21,6 +21,7 @@ import {
   useCostCenters,
   useJournals,
   type DetailedReportAccount,
+  useBaseCurrencyDecimals,
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 import { localDayOf } from '@/lib/dates';
@@ -68,6 +69,7 @@ function signed(value: string, normalBalance: string): number {
 export function DetailedAccountingReportPage() {
   const initial = useMemo(defaultRange, []);
   const currency = useOrgCurrency();
+  const decimals = useBaseCurrencyDecimals();
 
   const [from, setFrom] = useState(initial.from);
   const [to, setTo] = useState(initial.to);
@@ -275,7 +277,7 @@ export function DetailedAccountingReportPage() {
           ].map((tile) => (
             <div key={tile.label} className="rounded-lg border bg-card p-3">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{tile.label}</p>
-              <p className="text-lg font-semibold tabular-nums">{money(tile.value, currency)}</p>
+              <p className="text-lg font-semibold tabular-nums">{money(tile.value, currency, decimals)}</p>
             </div>
           ))}
         </div>
@@ -337,12 +339,12 @@ export function DetailedAccountingReportPage() {
                             )}
                           </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums">
-                            {money(signed(account.opening, account.normalBalance), currency)}
+                            {money(signed(account.opening, account.normalBalance), currency, decimals)}
                           </TableCell>
-                          <TableCell className="py-1.5 text-right tabular-nums">{money(account.debit, currency)}</TableCell>
-                          <TableCell className="py-1.5 text-right tabular-nums">{money(account.credit, currency)}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">{money(account.debit, currency, decimals)}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">{money(account.credit, currency, decimals)}</TableCell>
                           <TableCell className="py-1.5 text-right font-medium tabular-nums">
-                            {money(signed(account.closing, account.normalBalance), currency)}
+                            {money(signed(account.closing, account.normalBalance), currency, decimals)}
                           </TableCell>
                         </TableRow>
                         {isOpen && (
@@ -372,13 +374,13 @@ export function DetailedAccountingReportPage() {
                                       <TableCell className="py-1 text-xs">{line.description ?? '—'}</TableCell>
                                       <TableCell className="py-1 text-xs">{line.partnerName ?? '—'}</TableCell>
                                       <TableCell className="py-1 text-right text-xs tabular-nums">
-                                        {Number(line.debit) === 0 ? '—' : money(line.debit, currency)}
+                                        {Number(line.debit) === 0 ? '—' : money(line.debit, currency, decimals)}
                                       </TableCell>
                                       <TableCell className="py-1 text-right text-xs tabular-nums">
-                                        {Number(line.credit) === 0 ? '—' : money(line.credit, currency)}
+                                        {Number(line.credit) === 0 ? '—' : money(line.credit, currency, decimals)}
                                       </TableCell>
                                       <TableCell className="py-1 text-right text-xs tabular-nums">
-                                        {money(signed(line.balance, account.normalBalance), currency)}
+                                        {money(signed(line.balance, account.normalBalance), currency, decimals)}
                                       </TableCell>
                                     </TableRow>
                                   ))}

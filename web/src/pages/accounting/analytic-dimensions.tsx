@@ -20,8 +20,8 @@ import {
   useSetAnalyticAccountRule,
   useUpdateAnalyticDimension,
   useUpdateAnalyticValue,
+  useAccountingMoney,
 } from '@/features/accounting/api';
-import { money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
 
@@ -316,6 +316,7 @@ function RulesTab() {
 }
 
 function ReportTab() {
+  const money = useAccountingMoney();
   const { data: dims } = useAnalyticDimensions();
   const [dimension, setDimension] = useState('');
   const [from, setFrom] = useState('');

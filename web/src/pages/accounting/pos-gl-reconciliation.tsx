@@ -3,12 +3,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { usePosGlReconciliation } from '@/features/accounting/api';
-import { money } from '@/lib/format';
+import { usePosGlReconciliation, useAccountingMoney } from '@/features/accounting/api';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
 
 export function PosGlReconciliationPage() {
+  const money = useAccountingMoney();
   const { data, isLoading, refetch, isRefetching } = usePosGlReconciliation();
 
   return (

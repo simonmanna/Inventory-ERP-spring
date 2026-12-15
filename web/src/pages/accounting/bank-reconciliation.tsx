@@ -26,7 +26,7 @@ import {
   SearchInput,
   useListState,
 } from '@/components/list';
-import { useCashAccounts } from '@/features/accounting/api';
+import { useCashAccounts, useCurrencyDecimalsOf } from '@/features/accounting/api';
 import {
   parseStatementCsv,
   useAutoMatch,
@@ -73,7 +73,15 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
  * ledger (outstanding book items, unrecorded statement lines), then locked. Lock
  * is offered only when the server reports a zero difference.
  */
-function StatementSignOff({ bankAccountId, canUpdate }: { bankAccountId: string; canUpdate: boolean }) {
+function StatementSignOff({
+  bankAccountId,
+  canUpdate,
+  decimals,
+}: {
+  bankAccountId: string;
+  canUpdate: boolean;
+  decimals: number;
+}) {
   const [asOf, setAsOf] = useState(localDay());
   const [closing, setClosing] = useState('');
   const [notes, setNotes] = useState('');
@@ -138,23 +146,23 @@ function StatementSignOff({ bankAccountId, canUpdate }: { bankAccountId: string;
           <div className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
             <div className="flex justify-between rounded border px-3 py-2">
               <span className="text-muted-foreground">{tx('Statement closing balance')}</span>
-              <span className="font-medium">{money(s.closingBalance)}</span>
+              <span className="font-medium">{money(s.closingBalance, undefined, decimals)}</span>
             </div>
             <div className="flex justify-between rounded border px-3 py-2">
               <span className="text-muted-foreground">{tx('+ Outstanding book items')}</span>
-              <span className="font-medium">{money(s.outstandingBook)}</span>
+              <span className="font-medium">{money(s.outstandingBook, undefined, decimals)}</span>
             </div>
             <div className="flex justify-between rounded border px-3 py-2">
               <span className="text-muted-foreground">{tx('Ledger balance')}</span>
-              <span className="font-medium">{money(s.ledgerBalance)}</span>
+              <span className="font-medium">{money(s.ledgerBalance, undefined, decimals)}</span>
             </div>
             <div className="flex justify-between rounded border px-3 py-2">
               <span className="text-muted-foreground">{tx('+ Unrecorded statement lines')}</span>
-              <span className="font-medium">{money(s.unrecordedStatement)}</span>
+              <span className="font-medium">{money(s.unrecordedStatement, undefined, decimals)}</span>
             </div>
             <div className={`flex justify-between rounded border px-3 py-2 ${s.reconciled ? 'border-emerald-300 bg-emerald-50' : 'border-amber-300 bg-amber-50'}`}>
               <span className="font-medium">{tx('Difference')}</span>
-              <span className="font-semibold">{money(s.difference)}</span>
+              <span className="font-semibold">{money(s.difference, undefined, decimals)}</span>
             </div>
             <div className="flex items-center rounded border px-3 py-2">
               <Badge variant={s.reconciled ? 'default' : 'secondary'}>
@@ -178,6 +186,8 @@ export function BankReconciliationPage() {
 
   const { data: accounts = [] } = useCashAccounts();
   const account = accounts.find((a) => a.id === accountId);
+  // Amounts on this page are in the bank account's own currency (review R9), so they take that currency's decimals.
+  const decimals = useCurrencyDecimalsOf(account?.currencyCode ?? account?.baseCurrency ?? org?.currencyCode);
   const summary = useBankReconciliationSummary(accountId);
   const runs = useReconciliationRuns(accountId);
   const lines = useStatementLines({
@@ -210,10 +220,17 @@ export function BankReconciliationPage() {
   };
 
   const submitImport = async () => {
+    // Wave D8: no fixed fallback currency — lines labelled with a currency the account is not held in would
+    // never match.
+    const currencyCode = account?.currencyCode ?? account?.baseCurrency ?? org?.currencyCode;
+    if (!currencyCode) {
+      notify.error(tx('The currency of this account is not known yet. Reload the page and try again.'));
+      return;
+    }
     try {
       const result = await importStatement.mutateAsync({
         bankAccountId: accountId,
-        currencyCode: account?.currencyCode ?? account?.baseCurrency ?? org?.currencyCode ?? 'USD',
+        currencyCode,
         lines: parsed.lines,
       });
       notify.success(tx('{{imported}} imported, {{skipped}} already there', {
@@ -275,7 +292,7 @@ export function BankReconciliationPage() {
     { key: 'postedAt', header: tx('Date'), render: (l) => date(l.postedAt) },
     { key: 'externalRef', header: tx('Reference'), render: (l) => l.externalRef ?? '-' },
     { key: 'description', header: tx('Description') },
-    { key: 'amount', header: tx('Amount'), className: 'text-right', render: (l) => money(l.amount) },
+    { key: 'amount', header: tx('Amount'), className: 'text-right', render: (l) => money(l.amount, undefined, decimals) },
     {
       key: 'status',
       header: tx('Status'),
@@ -385,21 +402,25 @@ export function BankReconciliationPage() {
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Tile label={tx('Book balance')} value={money(summary.data?.bookBalance)} />
-            <Tile label={tx('Statement total')} value={money(summary.data?.statementTotal)} />
+            <Tile label={tx('Book balance')} value={money(summary.data?.bookBalance, undefined, decimals)} />
+            <Tile label={tx('Statement total')} value={money(summary.data?.statementTotal, undefined, decimals)} />
             <Tile
               label={tx('Unmatched lines')}
-              value={money(summary.data?.unmatchedTotal)}
+              value={money(summary.data?.unmatchedTotal, undefined, decimals)}
               hint={tx('{{count}} line(s)', { count: summary.data?.unmatchedCount ?? 0 })}
             />
             <Tile
               label={tx('Payments not on a statement')}
-              value={`${money(summary.data?.outstandingInbound)} / ${money(summary.data?.outstandingOutbound)}`}
+              value={`${money(summary.data?.outstandingInbound, undefined, decimals)} / ${money(summary.data?.outstandingOutbound, undefined, decimals)}`}
               hint={tx('{{count}} payment(s), in / out', { count: summary.data?.outstandingPayments ?? 0 })}
             />
           </div>
 
-          <StatementSignOff bankAccountId={accountId} canUpdate={has(PERMISSIONS.bankReconciliation.approve)} />
+          <StatementSignOff
+            bankAccountId={accountId}
+            canUpdate={has(PERMISSIONS.bankReconciliation.approve)}
+            decimals={decimals}
+          />
 
           {lines.isError && <p className="text-sm text-destructive">{tx('Could not load the statement lines.')}</p>}
 
@@ -446,7 +467,7 @@ export function BankReconciliationPage() {
         </>
       )}
 
-      <AllocateLineDialog line={allocating} onClose={() => setAllocating(null)} />
+      <AllocateLineDialog line={allocating} onClose={() => setAllocating(null)} decimals={decimals} />
 
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent>
@@ -488,7 +509,7 @@ export function BankReconciliationPage() {
           <DialogHeader>
             <DialogTitle>{tx('Match line')}</DialogTitle>
             <DialogDescription>
-              {matching ? `${date(matching.postedAt)} · ${matching.description} · ${money(matching.amount)}` : ''}
+              {matching ? `${date(matching.postedAt)} · ${matching.description} · ${money(matching.amount, undefined, decimals)}` : ''}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">

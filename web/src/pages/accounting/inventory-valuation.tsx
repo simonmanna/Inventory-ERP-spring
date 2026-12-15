@@ -9,13 +9,13 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useInventoryValuation, type InventoryValuationItem } from '@/features/accounting/api';
-import { money } from '@/lib/format';
+import { useInventoryValuation, type InventoryValuationItem, useAccountingMoney } from '@/features/accounting/api';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
 import { localDay } from '@/lib/dates';
 
 export function InventoryValuationPage() {
+  const money = useAccountingMoney();
   const today = localDay();
   const [asOf, setAsOf] = useState(today);
   const { data, isLoading, refetch, isRefetching } = useInventoryValuation(asOf);

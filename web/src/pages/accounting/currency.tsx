@@ -25,9 +25,12 @@ import { tx } from '@/lib/i18n/tx';
 
 export function CurrencyPage() {
   const { data: currencies, isLoading: currLoading } = useCurrencies();
-  // Rates are entered as 1 FROM = rate TO; the default pair is USD → the organisation's functional currency.
-  const baseCode = useAuthStore((s) => s.organization?.currencyCode) || 'USD';
-  const [fromCode, setFromCode] = useState(baseCode === 'USD' ? 'SSP' : 'USD');
+  // Rates are entered as 1 FROM = rate TO; the default pair is USD → the organisation's functional currency. A
+  // company that keeps its books in USD starts from the first other currency it has (Wave D8: no fixed fallback).
+  const baseCode = useAuthStore((s) => s.organization?.currencyCode ?? '');
+  const [fromChoice, setFromCode] = useState<string | null>(null);
+  const fromCode =
+    fromChoice ?? (baseCode !== 'USD' ? 'USD' : (currencies?.find((c) => c.code !== baseCode)?.code ?? ''));
   const [toCode, setToCode] = useState(baseCode);
   const [rate, setRate] = useState('');
   const [asOf, setAsOf] = useState(() => format(new Date(), 'yyyy-MM-dd'));

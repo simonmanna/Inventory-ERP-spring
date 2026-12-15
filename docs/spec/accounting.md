@@ -974,16 +974,20 @@ inventory and stock-posting flows and are ported with P3–P5. Parity scenarios 
 Tests: `CostCenterAccountingIT`. Web: Cost Centers (hierarchy fields), Cost Centre Accounting (P&L, matrix,
 hierarchy, allocation rules / runs, defaults & account rules).
 
-## Phase 4 bank reconciliation (built, unverified)
+## Phase 4 bank reconciliation
 
 FIN-1: `GET /bank-reconciliation/{lines,runs,summary}`, `GET /bank-reconciliation/lines/{id}/candidates` (`bank_account:read`), `POST /bank-reconciliation/lines/{id}/{match,exclude}` (`bank_account:update`). `POST /bank-reconciliation/match` takes an optional `signed` flag; without it the behaviour is unchanged.
-`bankAccountId` on these routes is the GL account id. Screen `/bank-reconciliation`. Test: `BankReconciliationIT`. Nothing was compiled or run.
+`bankAccountId` on these routes is the GL account id. Screen `/bank-reconciliation`. Tests: `BankReconciliationIT` (9), `Acc0BankReconciliationIT` (4),
+`BankLedgerMatchIT` (3); they pass (checked 2026-12-15, Wave D) and run in CI on every push.
 
-## Phase 4 period-close checklist (built, unverified)
+## Phase 4 period-close checklist
 
 FIN-3: `GET /fiscal-periods/{id}/close-checklist` (`fiscal_period:read`), `PUT /fiscal-periods/{id}/close-checklist/{key}` (`fiscal_period:update`), table `PeriodCloseSignOff` (V72). The checklist does not gate `close`.
-Screen `/fiscal-periods/:id/checklist`. Tests: `PeriodCloseChecklistIT`, `FinancialStatementsIT`, `core/TaxesIT`. Nothing was compiled or run.
-## INT-3 bank statement files (Phase 4, built, unverified: nothing compiled or run)
+Screen `/fiscal-periods/:id/checklist`. Tests: `PeriodCloseChecklistIT` (7), `FinancialStatementsIT` (3),
+`core/TaxesIT` (2); they pass (checked 2026-12-15, Wave D) and run in CI on every push. Since Wave A3 an open
+ledger-check finding blocks the close; since Wave D6 the sign-off has its own permission (see D6).
+
+## INT-3 bank statement files (Phase 4)
 
 `POST /bank-reconciliation/import-file` (multipart `file`; `bankAccountId, currencyCode, format` = auto, csv, mt940, camt053;
 `dryRun`; `bank_account:update`) parses with `BankStatementParser` and imports through the unchanged
@@ -991,9 +995,12 @@ Screen `/fiscal-periods/:id/checklist`. Tests: `PeriodCloseChecklistIT`, `Financ
 column or debit + credit columns, day-first dates, thousands in either style. MT940: `:61:` + `:86:`, reversals flipped.
 camt.053: `Ntry` elements, DTDs refused. A line without a bank reference gets a stable hash reference (date, amount, text,
 occurrence in the file), so a repeat import skips it and two identical charges stay. Screen: `/accounts/bank-import`.
+Tests: `BankStatementParserTest` (5), `documents/LabelsAndBankFilesIT` (4); they pass (checked 2026-12-15, Wave D) and
+run in CI on every push.
+
 ## Branch performance (BR-2)
 
-Status: built, not compiled or run. `GET /reports/branches/comparison` (`report:accounting`, `BranchPerformanceService`):
+Status: built; tests pass (checked 2026-12-15, Wave D). `GET /reports/branches/comparison` (`report:accounting`, `BranchPerformanceService`):
 ledger P&L, sales, open receivables, stock value, deliveries and production per branch plus a total. Screen:
 `/reports/branches`. `ReportFilterBar` (`web/src/components/report-filter-bar.tsx`) is the shared filter row. Tests:
 `BranchPerformanceIT`, `AccountingExtensionsIT.budgetByBranch`.
@@ -1634,3 +1641,65 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
   `TaxPosReturnsReportIT` (red before the fix: VAT account 9,000, "per documents" 27,000),
   `BackupRestoreIT` (equal ledger passes; a posting the backup lacks fails the restore test),
   `BackupServiceTest.ledgerComparison`.
+
+### D8 — web and documentation (decision S7)
+
+Web and documents only: no route, posting or migration changes.
+
+- **Account categories are a fixed list on screen (S7).** The API has read routes only, as in the reference
+  (`GET /account-categories`, `/usage`, `/:id`). The page offered New, Edit and Delete, which called routes that
+  exist in neither backend. They are hidden, the page says the list is fixed, and the empty actions column is gone.
+  One switch in `web/src/pages/accounting/account-categories.tsx` (`CATEGORIES_ARE_EDITABLE`) brings them back if
+  such routes are ever built.
+- **Finance screens use the company currency's decimals.** `money()` shows two decimals unless told otherwise, so
+  a company in UGX saw `1,000.00` on some screens and `1,000` on others, and a three-decimal currency lost its last
+  digit. The screens below now format through `useAccountingMoney` / `useBaseCurrencyDecimals`
+  (`Currency.decimalPlaces` of the base currency, else the ISO default), like the trial balance and the statements
+  already did:
+  - POS and ledger reconciliation, Tax report, AR / AP tie-out, Inventory and ledger tie-out, Inventory valuation,
+    Budgets and budget detail, the Analytic report, Deferrals, Recurring entries, Consolidated report, Detailed
+    report, Journal entry detail, Withholding certificates, the Cash-flow report (screen, CSV and PDF), and the
+    base-currency columns of Period end (FX revaluation, VAT settlement).
+  - Bank reconciliation shows amounts in the bank account's own currency, so it takes that currency's decimals
+    (`useCurrencyDecimalsOf`), also in the allocation dialog.
+  - Left as they are: Intercompany, FX treasury, FX report and Opening balances. They mix currencies in one table;
+    the base currency's decimals would be wrong for the foreign amounts. They keep two decimals.
+- **No fixed fallback currency.**
+  - Currency page: the default pair was "USD, or SSP when the company's currency is USD". A company in USD now
+    starts from the first other currency it has; without the company's currency nothing is preselected.
+  - Bank statement import: a missing currency fell back to USD, which would label the lines with a currency the
+    account is not held in. The import now stops with a message instead.
+  - Not changed: `web/src/lib/utils.ts` (`formatCurrency`, used across the app, falls back to UGX) and the POS
+    screens. They are outside the finance screens.
+- **Documents.** The sections "Phase 4 bank reconciliation", "Phase 4 period-close checklist", "INT-3 bank
+  statement files" and "Branch performance" said "built, unverified". Their tests pass and run in CI; the text now
+  says so. `docs/PORT_STATUS.md` has rows for Wave C and Wave D and an updated "later" row.
+- **Checks:** `pnpm typecheck` and eslint on the changed files. No backend change, so no Gradle run for this step
+  beyond the test classes named in the refreshed sections.
+
+### Wave D decisions and sign-off
+
+The owner approved the plan with these decisions on 2026-12-14. "Ships in" names the step; the PRs are stacked and
+go live together.
+
+| # | Question | Decision | Ships in | Proof |
+|---|---|---|---|---|
+| S1 | Unpaid supplier expenses | Supplier debts in AP aging, statements and the tie-out; postings unchanged | D1 | `ArApTieOutIT`, `ExpenseAccrualIT` |
+| S2 | Go-live target | A new production server; the current server stays a demo box | checklist below | — |
+| S3 | Tips on a refund or void | Reversed automatically on a full refund or void; part refunds stay manual | D5 | `PosTipsIT.fullRefundReversesTheTip` |
+| S4 | Far-future posting limit | 366 days by default, adjustable per company | D5 | `PeriodControlsIT` |
+| S5 | New separation-of-duties pairs | On for new companies; existing companies keep them off until switched on | D6 | `AcctD6IT` |
+| S6 | Ledger-check reminders | Daily while a finding is open; e-mail when mail is configured | D3 | `AcctD3IT` |
+| S7 | Account-category buttons | Hidden | D8 | this section |
+
+Still open after Wave D (none of it is code in this module's posting engine):
+
+| Item | Who | State |
+|---|---|---|
+| Release gates: ledger checks clean on a fresh restored copy; D0 script returns no rows | operator | to run after the Wave D PRs are merged |
+| Close rehearsal on the copy: close a month, reopen it, close the year | operator | to run after merge |
+| Browser pass of the finance screens on DEMO, zero console errors | operator | to run after deploy |
+| Volume result | — | recorded in D7: within budget |
+| Point-in-time-recovery drill (`docs/runbooks/wal-pitr.md`) | operator, on the production server | not done; WAL archiving is off on the demo box |
+| Production server checklist: HTTPS, off-site encrypted backup, WAL archiving, alert delivery, disk headroom | owner | open (S2) |
+| Sign-off tables: `docs/spec/inventory-accounting-policy.md` (approver and date columns), ADR-S080 | owner | open |

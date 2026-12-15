@@ -19,6 +19,7 @@ import {
   useSaveBankRule,
   type BankRule,
 } from '@/features/accounting/gl-automation-api';
+import { money } from '@/lib/format';
 
 const errorText = (e: any) => {
   const m = e?.response?.data?.message;
@@ -210,7 +211,16 @@ export function BankRulesPanel({ bankAccountId, canUpdate }: { bankAccountId: st
 }
 
 /** Allocate one statement line to one or several payments, partially if needed (ADR-S073). */
-export function AllocateLineDialog({ line, onClose }: { line: { id: string; amount: string; description: string } | null; onClose: () => void }) {
+export function AllocateLineDialog({
+  line,
+  onClose,
+  decimals = 2,
+}: {
+  line: { id: string; amount: string; description: string } | null;
+  onClose: () => void;
+  /** Decimals of the bank account's currency. */
+  decimals?: number;
+}) {
   const payments = useOpenPayments(line?.id);
   const allocate = useAllocateLine();
   const [amounts, setAmounts] = useState<Record<string, string>>({});
@@ -249,7 +259,7 @@ export function AllocateLineDialog({ line, onClose }: { line: { id: string; amou
           ))}
         </div>
         <DialogFooter className="items-center gap-2">
-          <span className="text-sm text-muted-foreground">{tx('Allocated {{t}}', { t: total.toFixed(2) })}</span>
+          <span className="text-sm text-muted-foreground">{tx('Allocated {{t}}', { t: money(total, undefined, decimals) })}</span>
           <Button onClick={() => void submit()} disabled={allocate.isPending || chosen.length === 0}>{tx('Allocate')}</Button>
         </DialogFooter>
       </DialogContent>
