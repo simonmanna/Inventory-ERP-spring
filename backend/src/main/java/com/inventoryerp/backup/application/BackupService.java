@@ -834,9 +834,22 @@ public class BackupService {
         }
     }
 
-    private static List<Path> envFileCandidates() {
+    /**
+     * The files the config backup captures. Accounting Wave D (D3): {@code BACKUP_ENV_FILE} names the server's
+     * environment file (several: comma-separated) when it is not a {@code .env} beside the application, as on a
+     * systemd install whose unit reads an {@code EnvironmentFile=}. Those come first, the conventional places after.
+     */
+    private List<Path> envFileCandidates() {
         Path cwd = Path.of("").toAbsolutePath();
         LinkedHashSet<Path> list = new LinkedHashSet<>();
+        String configured = envVar("BACKUP_ENV_FILE");
+        if (configured != null) {
+            for (String p : configured.split(",")) {
+                if (!p.isBlank()) {
+                    list.add(Path.of(p.trim()).toAbsolutePath().normalize());
+                }
+            }
+        }
         list.add(cwd.resolve(".env").normalize());
         list.add(cwd.resolve("backend").resolve(".env").normalize());
         if (cwd.getFileName() != null && "backend".equals(cwd.getFileName().toString())) {

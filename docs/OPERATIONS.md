@@ -225,6 +225,8 @@ backup role works.
   Schedule and settings: **Admin → Backups** (`/admin/backups/settings`), stored server-wide.
 - Set `BACKUP_ENCRYPTION_PASSWORD` (kept out of the config backup) and at least one secondary destination
   (USB / NAS / cloud) — `/health/ready` reports `degraded` until both are in place.
+- On a systemd (non-Docker) install set `BACKUP_ENV_FILE` to the unit's environment file (several: comma-separated).
+  The nightly config backup captures it; without it the job fails with "no .env file found".
 - **`PG_BIN` must point at PostgreSQL client tools of the same major version as the server** (16). Newer `pg_restore`
   (17+) emits `SET transaction_timeout`, which a 16 server rejects. The API image ships `postgresql16-client`.
 - Every scheduled full backup is followed by a **restore test** into a throwaway database (row/table/migration counts

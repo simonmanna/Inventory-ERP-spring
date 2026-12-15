@@ -1,5 +1,6 @@
 package com.inventoryerp.accounting.application;
 
+import com.inventoryerp.kernel.health.JobMetrics;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
@@ -61,13 +62,15 @@ public class FxRateFetchService {
     private final String providerName;
     private final String rateType;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    private final JobMetrics metrics;
 
     public FxRateFetchService(JdbcClient jdbc, CurrencyService currencies, AuditService audit,
             org.springframework.transaction.PlatformTransactionManager txm, ObjectMapper json,
             @Value("${FX_RATE_FETCH_ENABLED:false}") boolean enabled,
             @Value("${FX_RATE_PROVIDER_URL:}") String providerUrl,
             @Value("${FX_RATE_PROVIDER_NAME:provider}") String providerName,
-            @Value("${FX_RATE_FETCH_RATE_TYPE:market}") String rateType) {
+            @Value("${FX_RATE_FETCH_RATE_TYPE:market}") String rateType, JobMetrics metrics) {
+        this.metrics = metrics;
         this.jdbc = jdbc;
         this.currencies = currencies;
         this.audit = audit;
@@ -91,12 +94,15 @@ public class FxRateFetchService {
         if (!configured()) {
             return;
         }
-        for (String org : jdbc.sql("SELECT id FROM \"Organization\" WHERE \"currencyCode\" IS NOT NULL")
+        for (String org : jdbc.sql("SELECT id FROM \"Organization\" WHERE \"currencyCode\" IS NOT NULL AND"
+                + " \"deletedAt\" IS NULL")
                 .query(String.class).list()) {
             try {
                 TenantContext.run(TenantContext.TenantStore.organization(org), () -> fetchForCurrentOrg());
             } catch (RuntimeException e) {
                 log.warn("FX rate fetch failed for {}: {}", org, e.toString());
+                // Wave D (D3): a company whose rates could not be fetched counts as a job failure
+                metrics.jobFailed("fx-rate-fetch");
             }
         }
     }

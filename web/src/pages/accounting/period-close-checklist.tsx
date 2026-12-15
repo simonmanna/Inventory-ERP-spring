@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { AlertTriangle, CheckCircle2, CircleSlash } from 'lucide-react';
+import { LedgerFindingsBanner } from '@/features/accounting/LedgerFindingsBanner';
 import { PERMISSIONS } from '@erp/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -91,6 +92,7 @@ export function PeriodCloseChecklistPage() {
 
   return (
     <div className="space-y-4">
+      <LedgerFindingsBanner />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">{tx('Close checklist')}: {data.name}</h1>

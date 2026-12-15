@@ -65,6 +65,10 @@ _None. Any deviation from Nest behaviour must be listed here with the owner's ap
    Testcontainers connection) instead of `DATABASE_URL`; `PGUSER` / `PGPASSWORD` still override the role.
 3. Config backup looks for `.env` in the working directory, `backend/.env`, and `../.env` when started from `backend/`
    (Nest: `apps/api/.env`).
+4. `BACKUP_ENV_FILE` (accounting Wave D, D3; owner-approved 2026-12-14): the path of the server's environment
+   file, or several separated by commas, read before the places of item 3. A systemd install keeps its settings in
+   the unit's `EnvironmentFile=`, not in a `.env` beside the application, so without it the nightly config backup
+   failed with "no .env file found". The encryption password is redacted as before.
 
 ## Notes
 

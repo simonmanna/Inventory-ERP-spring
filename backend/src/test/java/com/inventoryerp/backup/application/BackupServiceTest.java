@@ -325,6 +325,20 @@ class BackupServiceTest {
     }
 
     @Test
+    @DisplayName("D3: BACKUP_ENV_FILE names the server's environment file when no .env sits beside the application")
+    void configBackupReadsTheConfiguredEnvFile() throws IOException {
+        Path serverEnv = backupDir.resolve("etc").resolve("erp.env");
+        Files.createDirectories(serverEnv.getParent());
+        Files.writeString(serverEnv, "DB_HOST=db.internal\nBACKUP_ENCRYPTION_PASSWORD=do-not-copy\n");
+        env.setProperty("BACKUP_ENV_FILE", " " + serverEnv + " , " + backupDir.resolve("missing.env"));
+        Map<String, Object> cfg = service.runConfigBackup();
+        assertThat(cfg.get("status")).as(String.valueOf(cfg.get("error"))).isEqualTo("success");
+        String content = Files.readString(Path.of((String) cfg.get("target")));
+        assertThat(content).contains("=== " + serverEnv + " ===").contains("DB_HOST=db.internal")
+                .doesNotContain("do-not-copy").contains("<redacted - stored separately from backups>");
+    }
+
+    @Test
     @DisplayName("restore checks flag an incomplete restored database")
     void restoreChecks() {
         assertThat(BackupService.checkProblems(Map.of("migrations", Map.of("restored", 5L, "live", 5L),

@@ -33,6 +33,9 @@ class FxReportingIT extends AccountingFixtures {
     @Autowired
     ObjectMapper json;
 
+    @Autowired
+    com.inventoryerp.kernel.health.JobMetrics jobMetrics;
+
     @Test
     @DisplayName("FX-7: a receipt at 3,800 on an invoice at 3,700 shows as realised +10,000 by partner, with drill-down")
     void report() {
@@ -130,7 +133,8 @@ class FxReportingIT extends AccountingFixtures {
         server.start();
         try {
             FxRateFetchService fetch = new FxRateFetchService(jdbc, currencies, audit, txm, json, true,
-                    "http://127.0.0.1:" + server.getAddress().getPort() + "/latest/{base}", "test-provider", "market");
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/latest/{base}", "test-provider", "market",
+                    jobMetrics);
             Map<String, Object> result = inTenant(b.org(), b.ownerId(), fetch::fetchForCurrentOrg);
             assertThat(result.toString()).contains(a).contains("skipped=[" + m + "]").contains("unavailable=[" + gone
                     + "]");
