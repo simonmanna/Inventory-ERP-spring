@@ -4,6 +4,7 @@ import static com.inventoryerp.invoicing.application.DocumentBuilderService.NOW;
 import static com.inventoryerp.invoicing.application.DocumentBuilderService.ts;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
+import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.accounting.application.CashSessionService;
 import com.inventoryerp.accounting.application.CurrencyService;
 import com.inventoryerp.accounting.application.ForeignCash;
@@ -257,14 +258,15 @@ public class PaymentService {
 
     /**
      * SF-31: money is received on or before today (organization zone); a receipt dated a year ahead was accepted and
-     * numbered in that year.
+     * numbered in that year. "Today" is the organization's accounting day ({@code Organization.timezone}, ADR-S070),
+     * not the server's {@code APP_TIMEZONE}: after 21:00 UTC a Kampala receipt dated today was refused on a UTC server.
      */
-    public static void notInFuture(String date, String what) {
+    public static void notInFuture(JdbcClient jdbc, String date, String what) {
         if (date == null || date.length() < 10) {
             return;
         }
         java.time.LocalDate day = java.time.LocalDate.parse(date.substring(0, 10));
-        if (day.isAfter(java.time.LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()))) {
+        if (day.isAfter(java.time.LocalDate.now(AccountingDay.zone(jdbc)))) {
             throw ApiException.badRequest(what + " cannot be dated in the future (" + day + ")");
         }
     }
@@ -272,7 +274,7 @@ public class PaymentService {
     /** Customer receipt: Dr Cash/Bank / Cr AR. */
     @Transactional
     public Map<String, Object> createReceipt(PaymentInput dto, boolean nested, boolean allowSessionOwnerMismatch) {
-        notInFuture(dto.paymentDate(), "A receipt");
+        notInFuture(jdbc, dto.paymentDate(), "A receipt");
         return record(dto, "inbound", null, allowSessionOwnerMismatch, nested);
     }
 
