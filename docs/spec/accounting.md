@@ -1164,7 +1164,8 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
     own currency for a designated foreign account) = the `ledgerBalance` that reconciliation recorded.
 - Not built as checks (a sub-ledger with no single balance to compare): customer deposits, VAT payable against
   unsettled tax, petty cash, payroll liabilities, GRNI, landed-cost clearing, intercompany. They stay on their own
-  reports.
+  reports. *Wave D (D2) added checks for all of these except VAT, statutory payroll payables and
+  the balances between group companies; see "D2 — the remaining sub-ledger tie-outs".*
 - Alerting: when no active user holds `report:accounting`, the alert goes to the holders of `role:update`
   (administrators) instead of nobody. A gauge `erp.ledger.integrity.open` (open findings, all organisations) feeds
   the critical alert `LedgerIntegrityFindingsOpen` in `infra/monitoring/alerts.yml`. A check that could not be
@@ -1383,6 +1384,50 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
 - **Tests:** `ArApTieOutIT.supplierExpenseIsASupplierDebt` (accrue, part-pay, void),
   `ArApTieOutIT.foreignSupplierExpenseAtItsOwnRate`, and `ExpenseAccrualIT` (the supplier balance equals the payable
   account after every step: accrue, pay, void, edit, delete, cash-basis payment).
+
+### D2 — the remaining sub-ledger tie-outs (I21–I28)
+- **Finding.** Eight sub-ledgers had no nightly check (Wave C left them "on their own reports"). A difference between
+  such a register and its account showed only when someone opened the right report.
+- **New checks** in `LedgerIntegrityService` (Spring-only, `GET /reports/accounting/integrity`, after
+  `bank_statements`; the nightly monitor and the close gate use them like every other check). A tie-out reports one row
+  per account with `line`, `accountCode`, `subledger`, `gl`, `difference` (sub-ledger − ledger) when the two differ by
+  more than **one unit of the base currency**. The ledger side leaves out unrealised FX revaluation and its
+  reversals, because these registers are kept at the rate each item was booked at.
+
+  | Key | Account (mapping) | Must equal |
+  |---|---|---|
+  | `customer_deposits` (I21) | `customer_deposit`, `customer_refundable_deposit` | Open part of every customer deposit that is not void, at the rate it was received at: `round(amount × rate, 6) − round((applied + refunded) × rate, 6)`. Advance and refundable deposits each on their own account (one line in total when both keys share an account). |
+  | `grni` (I22) | `grni_accrued` | Received, not yet billed quantity × receipt cost on posted goods receipts **without** a purchase order (the measure of `GET /procurement/reports/grni`). A receipt against a purchase order is vouchered to the supplier and leaves nothing here. |
+  | `employee_reimbursements` (I23) | `employee_reimbursement_payable` | `amount − amountPaid` of employee-paid expenses whose live accrual credited the account (ADR-S051). |
+  | `expense_advances` (I24) | `expense_advance` (an asset) | `disbursed − settled − refunded` of disbursed and settled advances, at the rate each was paid out at. |
+  | `payroll_net_pay` (I25) | `net_pay_payable` | Net pay of `APPROVED` payroll runs + net amount of `APPROVED` final settlements (both become `PAID` when the payment posts). |
+  | `landed_cost` (I26) | `landed_cost_clearing`, `landed_cost_accrual` | Clearing: charges of posted vouchers booked to clearing that no generated supplier bill offsets (no bill, a cancelled bill, or a linked bill), less the supplier bills entered by hand with a line on clearing, at the rate they posted at. Such a bill (customs assessment first, voucher later) puts clearing in debit before its voucher is posted and again after the voucher is reversed; both are explained, not findings. Accrual: `remainingAmount` of posted and partly cleared accruals. |
+  | `petty_cash` (I27) | each fund's account | No fund holds less than nothing, and every accepted count with a difference has its posted cash short / over journal. A fund has no register of its own (its balance **is** the ledger account), so there is no total to tie. |
+  | `intercompany` (I28) | — | Every posted invoice to a group company was mirrored into that company: no `IntercompanyTransaction` left `failed` (older than 15 minutes; a mirror is settled in the request that starts it). |
+
+- **Skipped** (reported `skipped`, never a finding): the account is not mapped; payroll has posted no run and no final
+  settlement (some companies use Net Pay Payable outside payroll); the company has no petty cash fund; the company
+  has no intercompany document.
+- **Left on their reports, and why.**
+  - *VAT.* Settled periods are already tied by `tax_lock` (I11): settlements run in order with no gap or overlap, only
+    the latest can be undone, and the ledger refuses tax postings into a settled period. What is on the VAT accounts
+    is therefore the VAT of the time not yet settled, which the next settlement reads from the ledger itself. The
+    comparison with the documents is the VAT return's own tie (`TIES_TO_GL`) and the Tax Reconciliation report, per
+    period; it is read with the return, not nightly.
+  - *Statutory payroll payables* (PAYE, pension, social security, insurance). Version 1 runs keep no remittance
+    record to tie to.
+  - *Balances between group companies.* They are compared in the parent's intercompany reconciliation, which reads
+    both ledgers; timing and FX differences are normal there.
+- **What a finding means in practice.** A manual journal on one of these accounts, with nothing in the register behind
+  it, is a finding until it is corrected or the close is overridden (audited). Net pay cleared by a manual journal
+  instead of *Settle* shows on `payroll_net_pay`.
+- **Tests.** `AcctD2IT` (4): deposits and employee-paid expenses through the API on a new company; the other
+  registers against manual journals; each check is broken on purpose, reports the account and the difference, and
+  ties again. `LedgerInvariantsCheck` now runs the entry invariants after the test classes of expenses, HR, fixed
+  assets, inventory, manufacturing and fleet too, and ties I21–I27 in every company an accounting test class created.
+- **No migration and no data repair.** The D0 script has one block per check. On live DEMO (read-only, 2026-12-15) all
+  eight are clean: customer deposits 170,000 = 170,000, goods received not invoiced 4,050,000 = 4,050,000, employee
+  reimbursements 75,000 = 75,000; the others are zero on both sides or skipped.
 
 ### D4 — retry safety: a request sent twice posts once
 - **Finding.** Some routes that post a journal accepted a request without an `Idempotency-Key`, and the web sent

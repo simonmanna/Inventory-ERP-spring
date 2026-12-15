@@ -9,6 +9,7 @@ import com.inventoryerp.accounting.application.LedgerIntegrityService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.util.List;
+import java.util.Map;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
@@ -24,8 +25,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * journal entry the class wrote, in every organization, so a test that forgets to call {@link LedgerInvariants} still
  * cannot leave a broken ledger behind. Registered on {@code ApiTestSupport}; it acts on classes under
  * {@code com.inventoryerp.accounting} and, since Wave C (C8), on the modules that post most: POS, invoicing, sales,
- * procurement and rental (the entry invariants there; the register tie-outs stay with the accounting classes). A class
- * that corrupts the ledger on purpose (to prove a detector finds it) opts out with {@link Skip}.
+ * procurement and rental; since Wave D (D2) also expenses, HR, fixed assets, inventory, manufacturing and fleet (the
+ * entry invariants there; the register tie-outs stay with the accounting classes). A class that corrupts the ledger on
+ * purpose (to prove a detector finds it) opts out with {@link Skip}.
  *
  * <p>Checked for posted and reversed entries created since the class started (database clock):
  * <ul>
@@ -45,9 +47,31 @@ public class LedgerInvariantsCheck implements BeforeAllCallback, AfterAllCallbac
 
     private static final ExtensionContext.Namespace NS = ExtensionContext.Namespace.create(LedgerInvariantsCheck.class);
 
-    /** Wave C (C8): modules whose test classes get the entry invariants too. */
+    /** Wave C (C8) and Wave D (D2): modules whose test classes get the entry invariants too. */
     private static final List<String> POSTING_MODULES = List.of("com.inventoryerp.pos", "com.inventoryerp.invoicing",
-            "com.inventoryerp.sales", "com.inventoryerp.procurement", "com.inventoryerp.rental");
+            "com.inventoryerp.sales", "com.inventoryerp.procurement", "com.inventoryerp.rental",
+            "com.inventoryerp.expenses", "com.inventoryerp.hr", "com.inventoryerp.fixedasset",
+            "com.inventoryerp.inventory", "com.inventoryerp.manufacturing", "com.inventoryerp.fleet");
+
+    /**
+     * Wave D (D2): the register each sub-ledger tie-out reads, and its check. A register is tied only in an
+     * organization that holds a row of it.
+     */
+    private static final Map<String, String> REGISTERS = registers();
+
+    private static Map<String, String> registers() {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("\"Asset\"", LedgerIntegrityService.FIXED_ASSETS);
+        m.put("\"CashSession\"", LedgerIntegrityService.CASH_DRAWERS);
+        m.put("\"CustomerDeposit\"", LedgerIntegrityService.CUSTOMER_DEPOSITS);
+        m.put("\"GoodsReceiptNote\"", LedgerIntegrityService.GRNI);
+        m.put("\"Expense\"", LedgerIntegrityService.EMPLOYEE_REIMBURSEMENTS);
+        m.put("\"ExpenseAdvance\"", LedgerIntegrityService.EXPENSE_ADVANCES);
+        m.put("\"HrPayrollRun\"", LedgerIntegrityService.PAYROLL_NET_PAY);
+        m.put("\"LandedCost\"", LedgerIntegrityService.LANDED_COST);
+        m.put("\"PettyCashFund\"", LedgerIntegrityService.PETTY_CASH);
+        return m;
+    }
 
     private static boolean accounting(ExtensionContext context) {
         return context.getRequiredTestClass().getPackageName().startsWith("com.inventoryerp.accounting");
@@ -115,6 +139,7 @@ public class LedgerInvariantsCheck implements BeforeAllCallback, AfterAllCallbac
     /**
      * I10 and I12 (finance audit): in each organization the class created, the fixed-asset register ties to the GL and
      * each closed cash session's journals moved its drawer by its counted movement ({@link LedgerIntegrityService}).
+     * Wave D (D2): the same for the registers of I21–I27 ({@link #REGISTERS}).
      * Organizations created by the class only: the shared DEMO history is not the class's to answer for.
      */
     private static void registersTieOut(ExtensionContext context, Timestamp since) {
@@ -130,12 +155,11 @@ public class LedgerInvariantsCheck implements BeforeAllCallback, AfterAllCallbac
                 // a register is tied only where the class used it: a test may post to an asset or drawer account as
                 // a plain account in an organization with no asset or shift behind it
                 List<String> used = new java.util.ArrayList<>();
-                if (exists(context, "\"Asset\"", org)) {
-                    used.add(LedgerIntegrityService.FIXED_ASSETS);
-                }
-                if (exists(context, "\"CashSession\"", org)) {
-                    used.add(LedgerIntegrityService.CASH_DRAWERS);
-                }
+                REGISTERS.forEach((table, check) -> {
+                    if (exists(context, table, org)) {
+                        used.add(check);
+                    }
+                });
                 for (LedgerIntegrityService.IntegrityCheck c : used.isEmpty() ? List.<LedgerIntegrityService.IntegrityCheck>of()
                         : integrity.run().checks()) {
                     if (used.contains(c.key())) {
