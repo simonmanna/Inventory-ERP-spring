@@ -35,6 +35,7 @@ class SharedFxIT extends ApiTestSupport {
     @org.springframework.beans.factory.annotation.Autowired
     com.inventoryerp.kernel.settings.SettingResolverService billSettings;
 
+    // Fixed codes: the fixtures that invent currency codes (FxPaymentsIT, AccountingFixtures) never take QX*.
     static final String CUR = "QXA";
     static final String NO_RATE = "QXB";
 

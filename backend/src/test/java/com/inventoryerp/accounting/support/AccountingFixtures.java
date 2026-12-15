@@ -281,7 +281,9 @@ public abstract class AccountingFixtures extends ApiTestSupport {
         while (true) {
             int n = (int) (Math.random() * 676) + CCY.incrementAndGet();
             String code = "Q" + (char) ('A' + (n / 26) % 26) + (char) ('A' + n % 26);
-            if (jdbc.sql("SELECT count(*) FROM \"Currency\" WHERE code = ?").param(code).query(Long.class).single() == 0) {
+            // QX* is taken by SharedFxIT (fixed codes; POST /currencies is an upsert, so a clash goes unnoticed)
+            if (!code.startsWith("QX") && jdbc.sql("SELECT count(*) FROM \"Currency\" WHERE code = ?").param(code)
+                    .query(Long.class).single() == 0) {
                 ok(201, "POST", "/currencies", Map.of("code", code, "symbol", code, "name", "ACC-0 " + code));
                 return code;
             }
