@@ -15,6 +15,7 @@ import com.inventoryerp.rental.domain.RentalAgreementLine;
 import com.inventoryerp.rental.domain.RentalBooking;
 import com.inventoryerp.rental.domain.RentalDeposit;
 import com.inventoryerp.shared.web.ApiException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -182,14 +183,14 @@ public class RentalAgreementService {
                 unitRate = product == null ? 0 : PosSql.num(product.get("salePrice"));
             }
             double quantity = RentalRows.numOr(line, "quantity", 1);
-            double lineTotal = unitRate * rateUnits * quantity;
             if (rateUnits != Math.rint(rateUnits)) {
                 throw new IllegalStateException("Argument `rateUnits`: Invalid value provided. Expected Int.");
             }
             db.insert(RentalAgreementLine.class, Obj.of("organizationId", orgId, "agreementId", id,
                     "productId", productId, "unitId", line.get("unitId"), "quantity", RentalRows.dec(quantity),
                     "ratePeriod", period, "rateUnits", (int) rateUnits, "unitRate", RentalRows.dec(unitRate),
-                    "lineTotal", RentalRows.dec(lineTotal), "dueAt", dueAt));
+                    // exact (Wave D11): the decimal product, not the binary one
+                    "lineTotal", RentalMath.times(unitRate, rateUnits, quantity), "dueAt", dueAt));
         }
         for (Map<String, Object> l : db.list(RentalAgreementLine.class, "\"agreementId\" = ?", id)) {
             db.insert(RentalBooking.class, Obj.of("organizationId", orgId, "productId", l.get("productId"),
@@ -292,8 +293,18 @@ public class RentalAgreementService {
         Object policy = settings.resolve("rental.depositPolicy", SettingContext.EMPTY);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> agreementLines = (List<Map<String, Object>>) agreement.get("lines");
-        double depositAmount = dto.get("depositAmount") != null ? RentalRows.num(dto, "depositAmount")
-                : RentalMath.computeDeposit(agreementLines, policy instanceof Map<?, ?> m ? m : null);
+        // A stated amount stays the request number it was read as; the required one is an exact decimal (Wave D11).
+        Object depositAmount;
+        boolean collectDeposit;
+        if (dto.get("depositAmount") != null) {
+            double stated = RentalRows.num(dto, "depositAmount");
+            depositAmount = stated;
+            collectDeposit = stated > 0;
+        } else {
+            BigDecimal required = RentalMath.computeDeposit(agreementLines, policy instanceof Map<?, ?> m ? m : null);
+            depositAmount = required;
+            collectDeposit = required.signum() > 0;
+        }
 
         List<Map<String, Object>> lines = db.list(RentalAgreementLine.class, "\"agreementId\" = ? AND"
                 + " \"organizationId\" = ?", id, orgId);
@@ -304,7 +315,7 @@ public class RentalAgreementService {
         // FX-5: the deposit's kind (refundable security deposit unless stated as prepaid rent)
         deposit.createForAgreement(id, partnerId, dto.get("depositKind") == null ? null
                 : String.valueOf(dto.get("depositKind")));
-        if (depositAmount > 0) {
+        if (collectDeposit) {
             Map<String, Object> collect = new LinkedHashMap<>();
             collect.put("method", dto.get("depositMethod") != null ? dto.get("depositMethod") : "cash");
             collect.put("amount", depositAmount);

@@ -4,6 +4,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.application.PosDb;
 import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.rental.domain.RentalUnit;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -82,22 +83,23 @@ public class RentalReportsService {
                         SELECT "settlementTotal", "lateFeeTotal", "damageTotal" FROM "RentalAgreement"
                         WHERE "organizationId" = ? AND status = 'closed' AND "closedAt" >= ? AND "closedAt" <= ?""")
                 .params(RentalRows.org(), SqlRows.ts(from), SqlRows.ts(to)).query().listOfRows();
-        double rental = 0;
-        double late = 0;
-        double damage = 0;
+        // Summed exactly (Wave D11); the answer stays a JSON number, as in Nest.
+        BigDecimal rental = BigDecimal.ZERO;
+        BigDecimal late = BigDecimal.ZERO;
+        BigDecimal damage = BigDecimal.ZERO;
         for (Map<String, Object> a : agreements) {
-            rental += PosSql.num(a.get("settlementTotal"));
-            late += PosSql.num(a.get("lateFeeTotal"));
-            damage += PosSql.num(a.get("damageTotal"));
+            rental = rental.add(PosSql.dec(a.get("settlementTotal")));
+            late = late.add(PosSql.dec(a.get("lateFeeTotal")));
+            damage = damage.add(PosSql.dec(a.get("damageTotal")));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("from", from);
         out.put("to", to);
         out.put("closedAgreements", agreements.size());
-        out.put("rentalIncome", RentalRows.jsNum(rental));
-        out.put("lateFeeIncome", RentalRows.jsNum(late));
-        out.put("damageRecovery", RentalRows.jsNum(damage));
-        out.put("total", RentalRows.jsNum(rental + late + damage));
+        out.put("rentalIncome", RentalRows.jsNum(rental.doubleValue()));
+        out.put("lateFeeIncome", RentalRows.jsNum(late.doubleValue()));
+        out.put("damageRecovery", RentalRows.jsNum(damage.doubleValue()));
+        out.put("total", RentalRows.jsNum(rental.add(late).add(damage).doubleValue()));
         return out;
     }
 

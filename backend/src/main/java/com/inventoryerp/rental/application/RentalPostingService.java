@@ -7,6 +7,7 @@ import com.inventoryerp.kernel.modules.ModuleRegistry;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.pos.application.PosDb;
 import com.inventoryerp.pos.application.PosInvoiceService;
+import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.pos.domain.Order;
 import com.inventoryerp.pos.domain.OrderItem;
 import com.inventoryerp.shared.web.ApiException;
@@ -27,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class RentalPostingService {
 
     /** One fee line ({@code {productId, description, quantity, unitPrice, rentalFeeType}}). */
-    public record FeeLine(String productId, String description, double quantity, double unitPrice,
+    public record FeeLine(String productId, String description, BigDecimal quantity, BigDecimal unitPrice,
             String rentalFeeType) {}
 
     private final PosDb db;
@@ -63,8 +64,8 @@ public class RentalPostingService {
         String stockLoc = locations.resolve(orgId, "stock");
         String outLoc = locations.resolve(orgId, "out");
         double q = RentalRows.num(lineQuantity);
-        double quantity = q == 0 || Double.isNaN(q) ? 1 : q;
-        if (quantity <= 0) {
+        BigDecimal quantity = q == 0 || Double.isNaN(q) ? BigDecimal.ONE : PosSql.dec(lineQuantity);
+        if (quantity.signum() <= 0) {
             throw ApiException.badRequest("Line quantity must be positive");
         }
         move(productId, unitId, stockLoc, outLoc, quantity, "rental_checkout", agreementId,
@@ -73,13 +74,13 @@ public class RentalPostingService {
 
     /** Return transfer: RENT-OUT → destination by disposition (damaged / repair / otherwise cleaning). */
     @Transactional
-    public void returnTransfer(String agreementId, String productId, double quantity, String disposition) {
+    public void returnTransfer(String agreementId, String productId, BigDecimal quantity, String disposition) {
         returnTransfer(agreementId, productId, quantity, disposition, null);
     }
 
-    /** {@link #returnTransfer(String, String, double, String)} moving the rental unit's variant and serial (R5b). */
+    /** {@link #returnTransfer(String, String, BigDecimal, String)} moving the unit's variant and serial (R5b). */
     @Transactional
-    public void returnTransfer(String agreementId, String productId, double quantity, String disposition,
+    public void returnTransfer(String agreementId, String productId, BigDecimal quantity, String disposition,
             String unitId) {
         returnTransfer(agreementId, productId, quantity, disposition, unitId, false);
     }
@@ -89,7 +90,7 @@ public class RentalPostingService {
      * ({@code fromCleaning}), the disposition moves it on from RENT-CLEAN, so RENT-OUT is not decremented a second time.
      */
     @Transactional
-    public void returnTransfer(String agreementId, String productId, double quantity, String disposition,
+    public void returnTransfer(String agreementId, String productId, BigDecimal quantity, String disposition,
             String unitId, boolean fromCleaning) {
         String orgId = RentalRows.org();
         String from = locations.resolve(orgId, fromCleaning ? "cleaning" : "out");
@@ -104,7 +105,7 @@ public class RentalPostingService {
      * return line ({@code sourceLineId} = the return line, which {@link #counterReturned} reads back at inspection).
      */
     @Transactional
-    public void counterReturnTransfer(String agreementId, String productId, double quantity, String unitId,
+    public void counterReturnTransfer(String agreementId, String productId, BigDecimal quantity, String unitId,
             String returnLineId) {
         String orgId = RentalRows.org();
         move(productId, unitId, locations.resolve(orgId, "out"), locations.resolve(orgId, "cleaning"), quantity,
@@ -113,17 +114,17 @@ public class RentalPostingService {
 
     /** IPR M-7: whether the counter return of this return line moved its stock RENT-OUT → RENT-CLEAN. */
     public boolean counterReturned(String returnLineId) {
-        return counterReturnedQuantity(returnLineId) > 0;
+        return counterReturnedQuantity(returnLineId).signum() > 0;
     }
 
     /** IPR M-7: the quantity the counter return of this return line put into RENT-CLEAN. */
-    public double counterReturnedQuantity(String returnLineId) {
+    public BigDecimal counterReturnedQuantity(String returnLineId) {
         String orgId = RentalRows.org();
         BigDecimal q = db.jdbc().sql("SELECT COALESCE(SUM(\"quantityChange\"), 0) FROM \"InventoryLedger\" WHERE"
                 + " \"organizationId\" = ? AND \"referenceType\" = 'rental_return' AND \"sourceLineId\" = ? AND"
                 + " \"locationId\" = ? AND \"quantityChange\" > 0").params(orgId, returnLineId,
                         locations.resolve(orgId, "cleaning")).query(BigDecimal.class).single();
-        return q.doubleValue();
+        return q;
     }
 
     /**
@@ -131,7 +132,8 @@ public class RentalPostingService {
      * RENT-STOCK (Nest moved RENT-CLEAN → RENT-STOCK, taking another unit's cleaning stock or failing).
      */
     @Transactional
-    public void legacyReturnToStockTransfer(String agreementId, String productId, double quantity, String unitId) {
+    public void legacyReturnToStockTransfer(String agreementId, String productId, BigDecimal quantity,
+            String unitId) {
         String orgId = RentalRows.org();
         move(productId, unitId, locations.resolve(orgId, "out"), locations.resolve(orgId, "stock"), quantity,
                 "rental_inspect", agreementId, "Rental inspection passed " + agreementId, null);
@@ -139,13 +141,13 @@ public class RentalPostingService {
 
     /** Cleaning complete: RENT-CLEAN → RENT-STOCK (inspection passed). */
     @Transactional
-    public void cleaningCompleteTransfer(String agreementId, String productId, double quantity) {
+    public void cleaningCompleteTransfer(String agreementId, String productId, BigDecimal quantity) {
         cleaningCompleteTransfer(agreementId, productId, quantity, null);
     }
 
-    /** {@link #cleaningCompleteTransfer(String, String, double)} moving the rental unit's variant and serial (R5b). */
+    /** {@link #cleaningCompleteTransfer(String, String, BigDecimal)} moving the unit's variant and serial (R5b). */
     @Transactional
-    public void cleaningCompleteTransfer(String agreementId, String productId, double quantity, String unitId) {
+    public void cleaningCompleteTransfer(String agreementId, String productId, BigDecimal quantity, String unitId) {
         String orgId = RentalRows.org();
         String stockLoc = locations.resolve(orgId, "stock");
         String cleanLoc = locations.resolve(orgId, "cleaning");
@@ -158,7 +160,7 @@ public class RentalPostingService {
      * its serial unit first (the engine moves other units only for what the serial does not cover). Without a unit
      * the transfer moves the product's units as before.
      */
-    private void move(String productId, String unitId, String from, String to, double quantity, String sourceType,
+    private void move(String productId, String unitId, String from, String to, BigDecimal quantity, String sourceType,
             String sourceId, String notes, String sourceLineId) {
         move(productId, unitId, from, to, quantity, sourceType, sourceId, notes, sourceLineId, false);
     }
@@ -167,9 +169,9 @@ public class RentalPostingService {
      * {@link #move} that, with {@code honourReservations}, leaves stock reserved for sales orders at {@code from}
      * alone (K1 / F5: a checkout out of rental stock; the moves between the rental custody locations do not).
      */
-    private void move(String productId, String unitId, String from, String to, double quantity, String sourceType,
+    private void move(String productId, String unitId, String from, String to, BigDecimal quantity, String sourceType,
             String sourceId, String notes, String sourceLineId, boolean honourReservations) {
-        StockMove m = StockMove.transfer(productId, from, to, RentalRows.dec(quantity));
+        StockMove m = StockMove.transfer(productId, from, to, quantity);
         if (honourReservations) {
             m.honourReservations(null);
         }
@@ -201,21 +203,20 @@ public class RentalPostingService {
         String feeProductId = requireFeeProduct("RENT-FEE");
         List<FeeLine> fees = new java.util.ArrayList<>();
         for (Map<String, Object> l : lines) {
-            double qty = RentalRows.num(l.get("quantity"));
-            double divisor = qty == 0 || Double.isNaN(qty) ? 1 : qty;
+            BigDecimal qty = PosSql.dec(l.get("quantity"));
+            BigDecimal q = qty.signum() == 0 ? BigDecimal.ONE : qty;
             String description = "Rental " + l.get("ratePeriod") + " — " + agreement.get("agreementNumber");
             // Wave C: a line total that does not divide evenly by its quantity (100,000 over 3 days) is billed as one
             // unit at the exact total; a double unit price of 33,333.33… made the invoice differ from the agreement
-            java.math.BigDecimal total = com.inventoryerp.kernel.common.Money.dec(l.get("lineTotal"));
-            java.math.BigDecimal q = java.math.BigDecimal.valueOf(divisor);
-            java.math.BigDecimal unit = total.divide(q, 10, java.math.RoundingMode.HALF_UP).stripTrailingZeros();
+            BigDecimal total = com.inventoryerp.kernel.common.Money.dec(l.get("lineTotal"));
+            BigDecimal unit = total.divide(q, 10, java.math.RoundingMode.HALF_UP).stripTrailingZeros();
             if (l.get("quantity") != null && unit.multiply(q).compareTo(total) == 0 && unit.scale() <= 6) {
-                fees.add(new FeeLine(feeProductId, description, qty, unit.doubleValue(), "rental"));
+                fees.add(new FeeLine(feeProductId, description, qty, unit, "rental"));
             } else if (l.get("quantity") == null) {
-                fees.add(new FeeLine(feeProductId, description, 1, total.doubleValue(), "rental"));
+                fees.add(new FeeLine(feeProductId, description, BigDecimal.ONE, total, "rental"));
             } else {
-                fees.add(new FeeLine(feeProductId, description + " × " + q.stripTrailingZeros().toPlainString(), 1,
-                        total.doubleValue(), "rental"));
+                fees.add(new FeeLine(feeProductId, description + " × " + q.stripTrailingZeros().toPlainString(),
+                        BigDecimal.ONE, total, "rental"));
             }
         }
         return createFeeInvoice((String) agreement.get("id"), (String) agreement.get("partnerId"),
@@ -263,7 +264,7 @@ public class RentalPostingService {
             db.insert(OrderItem.class, Obj.of("organizationId", orgId, "orderId", order.get("id"),
                     "productId", l.productId(),
                     "description", l.description() != null ? l.description() : "Rental " + feeType,
-                    "quantity", RentalRows.dec(l.quantity()), "unitPrice", RentalRows.dec(l.unitPrice()),
+                    "quantity", l.quantity(), "unitPrice", l.unitPrice(),
                     "discountPercent", BigDecimal.ZERO, "discountType", "percentage", "discountAmount", BigDecimal.ZERO,
                     "taxInclusive", false, "lineNumber", idx++,
                     "rentalFeeType", l.rentalFeeType() != null ? l.rentalFeeType() : feeType));
