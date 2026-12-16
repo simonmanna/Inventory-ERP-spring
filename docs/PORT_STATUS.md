@@ -2370,4 +2370,20 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 - [x] POST /api/v1/pos/loyalty/tab/settle — a real payment in the open shift (`PosTabPaymentService`), Idempotency-Key
   required; loyalty money routes honour a key; POST /api/v1/pos/loyalty/credit/redeem posts its journal (4298)
 - Tests: `PosLineMatchingIT` (2), `PosCloseUnsyncedIT` (2), `PosTabPaymentIT` (4), web `cart-guard.test.ts` (3)
-- [ ] Wave 2 (integration gaps) and Wave 3 (enhancements, drills): see the audit
+- [ ] Wave 2b (till screens) and Wave 3 (enhancements, drills): see the audit
+
+### POS terminals readiness W2a (2026-12-14, branch `phase/R-pos-ready-w2a`; `docs/spec/pos.md` "Terminals readiness W2a")
+- [x] Block-policy items and a till without a stock location are refused before the bill (`PosInvoiceService`)
+- [x] POST /api/v1/cash-sessions/open — refuses a register whose stock location is no longer active; POST / PATCH
+  /api/v1/cash-registers — refuse a location of another branch
+- [x] Till capture check in the base unit and per variant
+- [x] Integrity checks `pos_sold_not_issued`, `pos_stock_abandoned`; GET /api/v1/pos/posting-monitor/counts adds
+  `soldNotIssued`
+- [x] A sale dated in a closed period posts today and is flagged (`offline_closed_period`)
+- [x] Blind close on the server: GET /api/v1/pos/reports/x-report, /cash-sessions/{id}/reconciliation,
+  /cash-sessions/{id}/expected
+- [x] GET /api/v1/reports/accounting/pos-gl-reconciliation — POS entries only, no-receipt returns, rounding, `tenders`
+- [x] GET /api/v1/cash-sessions/tender-settlements/sources — `directToBank`
+- Tests: `PosTillStockGuardIT` (4), `PosSoldNotIssuedIT` (2), `PosClosedPeriodSaleIT` (2),
+  `PosBlindCloseAndLedgerReportIT` (3)
+- [ ] `MenuProduct.variantId` (recipe ingredient as a variant): moved to Wave 3

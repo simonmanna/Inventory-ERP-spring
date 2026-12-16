@@ -230,10 +230,11 @@ public class CashSessionController {
     @GetMapping("/{id}/expected")
     @RequirePermissions(Permissions.CASH_SESSION__READ)
     public Map<String, Object> expected(@PathVariable String id) {
-        BigDecimal value = sessions.expectedCash(id);
+        BigDecimal value = sessions.visibleExpectedCash(id); // null for a cashier who closes blind (W2)
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sessionId", id);
-        out.put("expectedCash", com.inventoryerp.accounting.application.PostingService.plain(value));
+        out.put("expectedCash", value == null ? null
+                : com.inventoryerp.accounting.application.PostingService.plain(value));
         return out;
     }
 

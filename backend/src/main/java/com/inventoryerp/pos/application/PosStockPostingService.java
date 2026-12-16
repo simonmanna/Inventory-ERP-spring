@@ -122,9 +122,13 @@ public class PosStockPostingService {
         out.put("jobs", jobs);
         out.put("exceptions", Obj.of("open", openExceptions));
         out.put("unpaidSales", Obj.of("count", unpaidSales, "oldestInvoice", unpaid == null ? null : unpaid.get("oldest")));
+        // POS readiness W2 (2026-12-14): product lines of posted sales that issued less stock than they sold
+        // (InventoryIntegrityService.POS_SOLD_NOT_ISSUED) — revenue that kept no cost.
+        long soldNotIssued = integrity == null ? 0 : integrity.posSoldNotIssued().failures();
+        out.put("soldNotIssued", Obj.of("count", soldNotIssued));
         out.put("stalled", overdue > 0);
         out.put("health", failed > 0 || overdue > 0 ? "degraded"
-                : openExceptions > 0 || unpaidSales > 0 ? "attention" : "ok");
+                : openExceptions > 0 || unpaidSales > 0 || soldNotIssued > 0 ? "attention" : "ok");
         return out;
     }
 

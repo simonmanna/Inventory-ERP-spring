@@ -1,0 +1,186 @@
+package com.inventoryerp.pos;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.inventoryerp.ApiTestSupport;
+import com.inventoryerp.accounting.application.PostingRequest;
+import com.inventoryerp.accounting.application.PostingService;
+import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * POS readiness W2 (2026-12-14).
+ * <ul>
+ * <li>Blind close is enforced by the server: with the {@code blindClose} capability on, a cashier (no
+ * {@code cash_session:approve_variance}) gets no expected cash for an open shift from the X report, the shift
+ * reconciliation or the expected-cash route. A supervisor still does.</li>
+ * <li>The POS-vs-ledger report compares the POS with the entries the POS posted: a journal from elsewhere no longer
+ * shows as a POS difference, and the till payments are compared with the ledger per tender.</li>
+ * </ul>
+ */
+class PosBlindCloseAndLedgerReportIT extends ApiTestSupport {
+
+    @Autowired
+    PostingService posting;
+
+    String sfx;
+    String adminId;
+    String registerId;
+    String sessionId;
+    String productId;
+
+    @BeforeAll
+    void fixtures() {
+        sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
+        registerId = ok(201, "POST", "/cash-registers", Map.of("code", "BCL-" + sfx, "name", "Blind till " + sfx))
+                .get("id").asString();
+        Res opened = keyed("POST", "/cash-sessions/open", Map.of("cashRegisterId", registerId, "openingFloat", 0));
+        assertThat(opened.status()).as(opened.raw().body()).isEqualTo(200);
+        sessionId = opened.body().get("id").asString();
+        productId = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"trackInventory\","
+                + " \"costingMethod\", \"costPrice\", \"salesPrice\", \"updatedAt\") VALUES (?, ?, ?, ?, 'service', false,"
+                + " 'AVCO', 0, 500, now())").params(productId, demoOrg, "BCL-" + sfx, "Counter sale " + sfx).update();
+    }
+
+    @AfterAll
+    void cleanup() {
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of()));
+        releaseHeldOrders();
+        forceCloseSessions(List.of(registerId));
+    }
+
+    Res keyed(String method, String path, Object body) {
+        Map<String, String> h = new LinkedHashMap<>();
+        h.put("Authorization", "Bearer " + adminToken);
+        h.put("Idempotency-Key", UUID.randomUUID().toString());
+        return call(method, path, body, h);
+    }
+
+    /** One cash sale of 500 in the shift. */
+    void sell() {
+        String orderId = ok(201, "POST", "/pos/orders", Map.of("orderType", "takeaway", "guestCount", 1,
+                "cashSessionId", sessionId, "lines", List.of(Map.of("productId", productId, "description", "Sale",
+                        "quantity", 1, "unitPrice", 500)))).get("id").asString();
+        Res paid = keyed("POST", "/pos/orders/" + orderId + "/settle", Map.of("cashSessionId", sessionId, "tenders",
+                List.of(Map.of("method", "cash", "amount", 500))));
+        assertThat(paid.status()).as(paid.raw().body()).isEqualTo(200);
+    }
+
+    static JsonNode cashRow(JsonNode byMethod) {
+        for (JsonNode r : byMethod) {
+            if ("cash".equals(r.get("method").asString())) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    @DisplayName("blind close: a cashier gets no expected cash for an open shift from any route; a supervisor does")
+    void blindCloseIsServerSide() {
+        sell();
+        String cashier = tokenHolding("cash_session:read", "pos:reports", "pos:read");
+        String x = "/pos/reports/x-report?cashSessionId=" + sessionId;
+        String recon = "/cash-sessions/" + sessionId + "/reconciliation";
+        String expected = "/cash-sessions/" + sessionId + "/expected";
+
+        // Not blind: the cashier sees the figures, as before.
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", false)));
+        JsonNode open = call("GET", x, null, cashier).body();
+        assertThat(new BigDecimal(open.get("totals").get("expectedCash").asString())).isGreaterThanOrEqualTo(
+                new BigDecimal("500"));
+        assertThat(call("GET", expected, null, cashier).body().get("expectedCash").isNull()).isFalse();
+
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", true)));
+        JsonNode blindX = call("GET", x, null, cashier).body();
+        assertThat(blindX.get("totals").get("expectedCash").isNull()).as("x-report expected cash").isTrue();
+        assertThat(blindX.get("totals").get("cashCollected").isNull()).isTrue();
+        assertThat(cashRow(blindX.get("byMethod")).get("total").isNull()).as("cash tender total").isTrue();
+        assertThat(blindX.get("totals").get("saleCount").asInt()).as("the rest of the report stays").isPositive();
+
+        JsonNode blindRecon = call("GET", recon, null, cashier).body();
+        assertThat(blindRecon.get("blind").asBoolean()).isTrue();
+        assertThat(blindRecon.get("ledgerCash").isNull()).isTrue();
+        assertThat(blindRecon.get("report").get("totals").get("expectedCash").isNull()).isTrue();
+        assertThat(blindRecon.has("issues")).as("what the close needs is still there").isTrue();
+        assertThat(call("GET", expected, null, cashier).body().get("expectedCash").isNull()).isTrue();
+
+        // A supervisor (the admin can approve a variance) still sees the drawer.
+        JsonNode supervisor = ok(200, "GET", x, null);
+        assertThat(new BigDecimal(supervisor.get("totals").get("expectedCash").asString())).isGreaterThanOrEqualTo(
+                new BigDecimal("500"));
+        assertThat(ok(200, "GET", recon, null).has("blind")).isFalse();
+    }
+
+    @Test
+    @DisplayName("POS-vs-ledger report: a journal the POS did not post changes nothing; a POS sale moves both sides"
+            + " and its cash payment shows per tender")
+    void ledgerReportFollowsPosEntries() {
+        String path = "/reports/accounting/pos-gl-reconciliation";
+        JsonNode before = ok(200, "GET", path, null);
+        assertThat(before.get("scope").asString()).isEqualTo("pos");
+
+        // Revenue credited by a manual journal: not a POS entry.
+        String revenue = jdbc.sql("SELECT a.id FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                + " WHERE a.\"organizationId\" = ? AND c.\"reportSection\" = 'revenue' AND a.\"isPostable\" = true AND"
+                + " a.\"isActive\" = true AND a.\"deletedAt\" IS NULL ORDER BY a.code LIMIT 1").param(demoOrg)
+                .query(String.class).single();
+        String expense = jdbc.sql("SELECT a.id FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                + " WHERE a.\"organizationId\" = ? AND c.\"reportSection\" = 'operating_expense' AND a.\"isPostable\" = true"
+                + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL ORDER BY a.code LIMIT 1").param(demoOrg)
+                .query(String.class).single();
+        String key = "w2-manual-" + sfx;
+        TenantContext.run(TenantStore.user(demoOrg, adminId), () -> posting.post(new PostingRequest("GEN",
+                Instant.now(), "Manual revenue " + sfx, null, null, "w2_manual", key, null, key, null, null, null,
+                List.of(PostingRequest.Line.debit(expense, "12345", "Manual"),
+                        PostingRequest.Line.credit(revenue, "12345", "Manual")))));
+        JsonNode afterManual = ok(200, "GET", path, null);
+        assertThat(new BigDecimal(afterManual.get("gl").get("actualNetRevenue").asString()))
+                .as("the ledger side ignores what the POS did not post")
+                .isEqualByComparingTo(before.get("gl").get("actualNetRevenue").asString());
+        assertThat(new BigDecimal(afterManual.get("variance").get("revenue").asString()))
+                .isEqualByComparingTo(before.get("variance").get("revenue").asString());
+
+        JsonNode cashBefore = cashRow(afterManual.get("tenders").get("rows"));
+        sell();
+        JsonNode afterSale = ok(200, "GET", path, null);
+        BigDecimal posMoved = new BigDecimal(afterSale.get("pos").get("expectedNetRevenue").asString())
+                .subtract(new BigDecimal(afterManual.get("pos").get("expectedNetRevenue").asString()));
+        BigDecimal glMoved = new BigDecimal(afterSale.get("gl").get("actualNetRevenue").asString())
+                .subtract(new BigDecimal(afterManual.get("gl").get("actualNetRevenue").asString()));
+        assertThat(posMoved.signum()).isPositive();
+        assertThat(glMoved).as("a POS sale moves the POS side and the ledger side alike").isEqualByComparingTo(posMoved);
+
+        JsonNode cashAfter = cashRow(afterSale.get("tenders").get("rows"));
+        assertThat(cashAfter).isNotNull();
+        BigDecimal posCash = new BigDecimal(cashAfter.get("pos").asString())
+                .subtract(cashBefore == null ? BigDecimal.ZERO : new BigDecimal(cashBefore.get("pos").asString()));
+        BigDecimal glCash = new BigDecimal(cashAfter.get("gl").asString())
+                .subtract(cashBefore == null ? BigDecimal.ZERO : new BigDecimal(cashBefore.get("gl").asString()));
+        assertThat(posCash).as("the cash payment of the sale").isEqualByComparingTo("500");
+        assertThat(glCash).as("is on the drawer account in the ledger").isEqualByComparingTo("500");
+        assertThat(cashAfter.get("unposted").asLong()).isZero();
+    }
+
+    @Test
+    @DisplayName("settlement sources say when a card or wallet method is mapped straight to a bank account")
+    void directToBankFlag() {
+        for (JsonNode s : ok(200, "GET", "/cash-sessions/tender-settlements/sources", null).get("sources")) {
+            assertThat(s.get("directToBank").asBoolean()).isEqualTo("bank".equals(s.get("accountType").asString()));
+        }
+    }
+}

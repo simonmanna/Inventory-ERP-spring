@@ -1043,6 +1043,56 @@ Approved by the owner with the Wave D plan on 2026-12-14 (step D6, decision S5).
    switches them off, as with the stock pairs.
 4. **The acting user** is the POS cashier when the request carries an `X-Pos-User` token, as everywhere else in POS.
 
+### Terminals readiness W2a — backend integration (2026-12-14, branch `phase/R-pos-ready-w2a`; audit `docs/audits/2026-12-08-pos-terminals-readiness.md`)
+
+Deviations from Nest, all additions. ⚑ = awaiting the owner's approval.
+
+1. **Block-policy items are refused at the till** (`PosInvoiceService.assertBlockedItemsInStock`). Nest sold the item
+   and the stock job failed after payment. Before the bill is written, the quantities of each stock-tracked product on
+   the order (product lines, recipe ingredients of tracked menu items, combo components) are summed in the base unit.
+   A product with stock policy `block` that the stock engine would refuse (negative stock off for it, or lot-tracked)
+   is refused with the engine's own message, `Insufficient stock for <name>: on hand <a>, requested <b>.`, when the
+   till's location holds less than that, not counting stock reserved for other documents. Whatever
+   `inventory.atpMode` says. An offline replay is never refused (owner decision 1 of the offline work).
+2. **A till without a stock location refuses a sale of stock** (same pass): `This till has no active stock location,
+   so the stock of <name> cannot be issued. Set the register's location or the POS stock location first`. Nest wrote
+   the sale and every stock job failed with "No active warehouse configured". A sale without stock-tracked lines is
+   not affected.
+3. **Register location rules.** `POST /cash-sessions/open` refuses a register whose named stock location is inactive
+   or deleted (`The stock location of register <code> is no longer active. …`). `POST` / `PATCH /cash-registers`
+   refuse a location that belongs to another branch than the register (`The register's stock location belongs to
+   another branch`); a location without a branch is accepted.
+4. **Till capture check in the base unit and per variant** (`assertTillCapture`): the serial count and the unexpired
+   stock are compared with the line quantity converted to the base unit, and the lot sums are read for the line's
+   variant. Nest compared the sales-unit quantity and summed every variant. ⚑ No test of its own (see the audit).
+5. **Sold vs issued** (`InventoryIntegrityService`): two report-only checks. `pos_sold_not_issued` fails for a product
+   line of a POS sale whose stock posting is done and that issued less than it sold (bills since V850, last 90 days;
+   recipe and combo lines are not compared). `pos_stock_abandoned` (informational, always ok) lists the sales whose
+   stock posting was abandoned. `GET /pos/posting-monitor/counts` adds `soldNotIssued.count`, and `health` is
+   `attention` while it is above zero. Abandoning a job already needed `pos:override` and a note.
+6. **Closed period (owner decision 2026-12-08).** A sale, or its payment, whose `occurredAt` is in a period that cannot
+   be posted to (books lock, closed fiscal period, or a settled VAT period: `PostingService.saleDateOpen`) is dated
+   now instead of being refused: `Invoice.issueDate`, its business date, the revenue entry and the payment. One open
+   `InventoryException` of kind `offline_closed_period` per bill records the device time; it is listed by
+   `GET /sync/stock-discrepancies` and never holds a period close. ⚑ The stock movement of such a sale is then also
+   effective today (it follows the bill's date). ⚑ Offline refunds and cash movements dated in a closed period are
+   still refused.
+7. **Blind close on the server.** With the `blindClose` capability on, a caller without
+   `cash_session:approve_variance` gets `null` for the cash figures of an **open** shift: `GET /pos/reports/x-report`
+   (`totals.expectedCash`, `cashCollected`, `cashRefunds`, the cash row of `byMethod`), `GET
+   /cash-sessions/{id}/reconciliation` (the same, plus `ledgerCash`, the drawer account's row, and `blind: true`) and
+   `GET /cash-sessions/{id}/expected` (`expectedCash`). Nest returned the figures and only the screen hid them.
+8. **POS-vs-ledger report** (`GET /reports/accounting/pos-gl-reconciliation`): compares the POS with the journal
+   entries the POS posted, not with the whole ledger (`scope: "pos"`). POS side: bills with an order, their refunds and
+   the no-receipt returns. Ledger side: entries of the POS sale and stock sources and their reversals; the cash-rounding
+   account counts as revenue. New `tenders` section: till payments per tender against their own journal entries.
+   ⚑ Back-office sales invoices (`Document`) are no longer part of this report.
+9. `GET /cash-sessions/tender-settlements/sources`: each source carries `directToBank` (a card or wallet method mapped
+   straight to a bank account, which has nothing to sweep and cannot match the processor's net deposits).
+
+Not done in W2a: a recipe ingredient or combo part as a product variant (`MenuProduct.variantId`). It also needs the
+recipe editor, so it moved to Wave 3.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

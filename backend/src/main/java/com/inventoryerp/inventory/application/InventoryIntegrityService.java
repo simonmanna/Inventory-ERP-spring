@@ -110,17 +110,35 @@ public class InventoryIntegrityService {
      */
     public static final String PICK_ORDERS_ORPHANED = "pick_orders_orphaned";
 
+    /**
+     * POS readiness W2 (2026-12-14): a POS sale whose stock posting is done, with a product line that issued less
+     * stock than it sold (in the base unit, by the order line the issue names) — revenue that kept no cost. Product
+     * lines of bills written since V850 (the invoice line names its order line), last {@link #POS_SOLD_LOOKBACK};
+     * recipe and combo lines are not compared (their failures are per-line exceptions). Report-only, organisation level.
+     */
+    public static final String POS_SOLD_NOT_ISSUED = "pos_sold_not_issued";
+    /**
+     * POS readiness W2 (2026-12-14): the POS sales whose stock-posting job was abandoned (last
+     * {@link #POS_SOLD_LOOKBACK}). Their stock and cost of sales were corrected by hand, if at all, so they are listed
+     * for the stock-to-ledger review. Informational: always ok.
+     */
+    public static final String POS_STOCK_ABANDONED = "pos_stock_abandoned";
+
     /** Every report-only check, in report order. */
     public static final List<String> REPORT_ONLY_CHECKS = List.of(NEGATIVE_QUANTS, ISSUED_SERIAL_LOCATED, OVER_RETURNED,
             UNLINKED_RESTOCKS, GL_TIEOUT_BY_ACCOUNT, STOCK_POSTING_JOBS, TRANSIT_AGE, INVOICE_UNDELIVERED,
             DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT,
-            POS_INVOICE_UNPOSTED, RESERVATIONS_OVERDRAWN, BIN_DRIFT, PICK_ORDERS_ORPHANED);
+            POS_INVOICE_UNPOSTED, RESERVATIONS_OVERDRAWN, BIN_DRIFT, PICK_ORDERS_ORPHANED, POS_SOLD_NOT_ISSUED,
+            POS_STOCK_ABANDONED);
 
     /**
      * Report-only checks that only inform: always ok (so the monitor never raises them), their rows show the scale of a
      * known gap (period-shifted movements: R3). Unlinked restocks left this list in IPR 1d: they fail for new rows.
      */
-    public static final List<String> INFORMATIONAL_CHECKS = List.of(PERIOD_SHIFTED);
+    public static final List<String> INFORMATIONAL_CHECKS = List.of(PERIOD_SHIFTED, POS_STOCK_ABANDONED);
+
+    /** How far back the POS sold-vs-issued checks look. */
+    public static final Duration POS_SOLD_LOOKBACK = Duration.ofDays(90);
 
     /** Age after which a pending or processing stock-posting job is stale. */
     public static final Duration STOCK_JOB_MAX_AGE = Duration.ofHours(6);
@@ -344,7 +362,15 @@ public class InventoryIntegrityService {
         checks.add(reservationsOverdrawn(loc));
         checks.add(binDrift(loc));
         checks.add(pickOrdersOrphaned(loc));
+        checks.add(posSoldNotIssued(loc));
+        checks.add(posStockAbandoned(loc));
         return checks;
+    }
+
+    /** {@link #POS_SOLD_NOT_ISSUED}, organisation level, run now (the posting monitor shows its count). */
+    @Transactional(readOnly = true)
+    public IntegrityCheck posSoldNotIssued() {
+        return posSoldNotIssued(null);
     }
 
     // ------------------------------------------------------------------ checks
@@ -1288,6 +1314,72 @@ public class InventoryIntegrityService {
                                                                     WHERE x."orderId" = o.id)))
                  ORDER BY i."createdAt", i.id""", params(null, null));
         return check(POS_INVOICE_UNPOSTED, invariant, null, f, null);
+    }
+
+    /** See {@link #POS_SOLD_NOT_ISSUED}. */
+    private IntegrityCheck posSoldNotIssued(String loc) {
+        String invariant = "a POS product line whose stock posting is done issued what it sold (base unit, last "
+                + POS_SOLD_LOOKBACK.toDays() + " days)";
+        if (loc != null) {
+            return orgLevelSkipped(POS_SOLD_NOT_ISSUED, invariant, QTY_TOLERANCE);
+        }
+        Map<String, Object> p = params(null, QTY_TOLERANCE);
+        p.put("since", SqlRows.ts(Instant.now().minus(POS_SOLD_LOOKBACK)));
+        Found f = find("""
+                WITH sold AS (
+                    SELECT i.id AS iid, i."invoiceNumber" AS inum, i."orderId" AS oid, ii.id AS line_id,
+                           ii."orderItemId" AS oiid, ii."productId" AS pid, p.code, p.name,
+                           ii.quantity * COALESCE(ii."uomFactor", 1) AS sold
+                      FROM "Invoice" i
+                      JOIN "InvoiceItem" ii ON ii."invoiceId" = i.id AND ii."organizationId" = :org
+                      JOIN "OrderItem" oi ON oi.id = ii."orderItemId" AND oi."organizationId" = :org
+                      JOIN "Product" p ON p.id = ii."productId" AND p."organizationId" = :org
+                     WHERE i."organizationId" = :org AND i."orderId" IS NOT NULL AND i."createdAt" >= :since
+                       AND i.status::text NOT IN ('draft', 'cancelled')
+                       AND ii."lineKind" IS NULL AND ii."menuItemId" IS NULL AND ii.quantity > 0
+                       AND (ii."uomFactor" IS NOT NULL OR ii."uomId" IS NULL)
+                       AND oi."rentalAgreementLineId" IS NULL AND oi."repairOrderLineId" IS NULL
+                       AND oi."rentalFeeType" IS NULL AND oi."comboId" IS NULL
+                       AND p."trackInventory" = true AND p."productType"::text IN ('stockable', 'consumable')
+                       AND EXISTS (SELECT 1 FROM "StockPostingJob" j WHERE j."organizationId" = :org
+                                      AND j.status = 'done' AND (j."invoiceId" = i.id OR j."orderId" = i."orderId"))
+                       AND NOT EXISTS (SELECT 1 FROM "StockPostingJob" j WHERE j."organizationId" = :org
+                                      AND j.status <> 'done' AND (j."invoiceId" = i.id OR j."orderId" = i."orderId")))
+                SELECT s.iid AS "invoiceId", s.inum AS "invoiceNumber", s.oid AS "orderId",
+                       s.line_id AS "invoiceItemId", s.pid AS "productId", s.code, s.name, s.sold,
+                       COALESCE(g.issued, 0) AS issued, s.sold - COALESCE(g.issued, 0) AS "notIssued",
+                       count(*) OVER () AS failures_total
+                  FROM sold s
+                  LEFT JOIN LATERAL (SELECT -SUM(l."quantityChange") AS issued FROM "InventoryLedger" l
+                                      WHERE l."organizationId" = :org
+                                        AND l."referenceType" IN ('pos_invoice', 'pos_order')
+                                        AND l."referenceId" IN (s.iid, s.oid) AND l."sourceLineId" = s.oiid) g ON true
+                 WHERE s.sold - COALESCE(g.issued, 0) > :tol
+                 ORDER BY s.inum, s.line_id""", p);
+        return check(POS_SOLD_NOT_ISSUED, invariant, QTY_TOLERANCE, f, "Report-only: correct the stock and cost of"
+                + " sales of the line with a stock adjustment, then the finding can be closed");
+    }
+
+    /** See {@link #POS_STOCK_ABANDONED}. */
+    private IntegrityCheck posStockAbandoned(String loc) {
+        String invariant = "informational: POS sales whose stock posting was abandoned (last "
+                + POS_SOLD_LOOKBACK.toDays() + " days)";
+        if (loc != null) {
+            return orgLevelSkipped(POS_STOCK_ABANDONED, invariant, null);
+        }
+        Map<String, Object> p = params(null, null);
+        p.put("since", SqlRows.ts(Instant.now().minus(POS_SOLD_LOOKBACK)));
+        Found f = find("""
+                SELECT j.id AS "jobId", j."invoiceId", j."invoiceNumber", j."orderId", j."processedAt" AS "abandonedAt",
+                       left(j."lastError", 300) AS "lastError", i."totalAmount" AS "saleTotal",
+                       count(*) OVER () AS failures_total
+                  FROM "StockPostingJob" j
+                  LEFT JOIN "Invoice" i ON i.id = j."invoiceId" AND i."organizationId" = :org
+                 WHERE j."organizationId" = :org AND j.status = 'abandoned'
+                   AND COALESCE(j."processedAt", j."createdAt") >= :since
+                 ORDER BY j."processedAt" DESC, j.id""", p);
+        return informational(POS_STOCK_ABANDONED, invariant, f, f.total() + " abandoned stock posting(s); each note is"
+                + " in the audit trail of its job");
     }
 
     /** Open transit transfers dispatched more than {@link #TRANSIT_MAX_AGE} ago. */
