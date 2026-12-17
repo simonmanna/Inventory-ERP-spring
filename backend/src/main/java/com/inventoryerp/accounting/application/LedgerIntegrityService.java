@@ -91,12 +91,27 @@ public class LedgerIntegrityService {
     public static final String DEFERRED_REVENUE = "deferred_revenue";
     public static final String UNBILLED_REVENUE = "unbilled_revenue";
     public static final String BANK_STATEMENTS = "bank_statements";
+    public static final String CUSTOMER_DEPOSITS = "customer_deposits";
+    public static final String GRNI = "grni";
+    public static final String EMPLOYEE_REIMBURSEMENTS = "employee_reimbursements";
+    public static final String EXPENSE_ADVANCES = "expense_advances";
+    public static final String PAYROLL_NET_PAY = "payroll_net_pay";
+    public static final String LANDED_COST = "landed_cost";
+    public static final String PETTY_CASH = "petty_cash";
+    public static final String INTERCOMPANY = "intercompany";
 
     /** Every check, in report order. */
     public static final List<String> CHECKS = List.of(ENTRY_BALANCED, ENTRY_CURRENCY_BALANCED, FX_LINES, TRIAL_BALANCE,
             ACCOUNT_CLASSIFICATION, PERIOD_COVERAGE, CLOSED_PERIODS, REVERSAL_LINKS, TAX_LOCK, POSTING_KEY_REUSE,
             CASH_DRAWERS, TIPS_PAYABLE, GIFT_CARDS, STORE_CREDIT, RENTAL_DEPOSITS, DEFERRED_REVENUE, UNBILLED_REVENUE, BANK_STATEMENTS,
-            AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
+            CUSTOMER_DEPOSITS, GRNI, EMPLOYEE_REIMBURSEMENTS, EXPENSE_ADVANCES, PAYROLL_NET_PAY, LANDED_COST, PETTY_CASH,
+            INTERCOMPANY, AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
+
+    /**
+     * Tolerance of the Wave D2 sub-ledger tie-outs (I21–I26): one unit of the base currency. Their sub-ledgers convert
+     * at a stored rate and round at six decimals; the ledger rounds each line at the currency's scale.
+     */
+    public static final BigDecimal UNIT = BigDecimal.ONE;
 
     /** Report sections of profit-and-loss accounts (the ones a period close carries to retained earnings). */
     static final String PNL_SECTIONS = "('revenue', 'contra_revenue', 'cogs', 'operating_expense', 'other_income',"
@@ -170,7 +185,8 @@ public class LedgerIntegrityService {
         return List.of(entryBalanced(), entryCurrencyBalanced(base), fxLines(base), trialBalance(),
                 accountClassification(), periodCoverage(zone), closedPeriods(zone), reversalLinks(), taxLock(zone),
                 postingKeyReuse(), cashDrawers(), tipsPayable(), giftCards(), storeCredit(), rentalDeposits(), deferredRevenue(),
-                unbilledRevenue(zone), bankStatements(zone));
+                unbilledRevenue(zone), bankStatements(zone), customerDeposits(), grni(), employeeReimbursements(),
+                expenseAdvances(), payrollNetPay(), landedCost(), pettyCash(), intercompany());
     }
 
     // ------------------------------------------------------------------ I14–I19: liability / asset sub-ledgers (Wave C)
@@ -339,6 +355,258 @@ public class LedgerIntegrityService {
             }
         }
         return check(BANK_STATEMENTS, invariant, TOLERANCE, new Found(rows.size(), false, rows), null);
+    }
+
+    // ------------------------------------------------------------------ I21–I28: sub-ledgers of the other modules (Wave D2)
+
+    private static final String NOT_MAPPED = "no account is mapped (the feature has not been used)";
+
+    /** Unrealised FX revaluation and its reversals: left out of a tie-out whose sub-ledger is kept at historical rates. */
+    private static final String NOT_REVALUATION = "coalesce(e.\"sourceType\", '') <> 'fx_revaluation' AND NOT EXISTS"
+            + " (SELECT 1 FROM \"JournalEntry\" o WHERE o.id = e.\"reversalOfId\" AND o.\"sourceType\" = 'fx_revaluation')";
+
+    /** One account against its sub-ledger total; {@code asset}: the account carries a debit balance. */
+    private record Side(String line, String accountId, BigDecimal subledger, boolean asset) {}
+
+    /** Credit − debit (base) on {@code accountId} over posted and reversed entries, FX revaluation left out. */
+    private BigDecimal glCreditAtCost(String accountId) {
+        return jdbc.sql("SELECT coalesce(sum(l.\"baseCredit\" - l.\"baseDebit\"), 0) FROM \"JournalLine\" l JOIN"
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND l.\"accountId\" = ?"
+                + " AND " + POSTED + " AND " + NOT_REVALUATION).params(org(), accountId).query(BigDecimal.class).single();
+    }
+
+    /** A row for each side whose account and sub-ledger differ by more than {@link #UNIT} (sub-ledger − ledger). */
+    private IntegrityCheck tieAtCost(String key, String invariant, List<Side> sides, String note) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Side s : sides) {
+            BigDecimal credit = s.accountId() == null ? BigDecimal.ZERO : glCreditAtCost(s.accountId());
+            BigDecimal gl = s.asset() ? credit.negate() : credit;
+            if (s.subledger().subtract(gl).abs().compareTo(UNIT) > 0) {
+                String code = s.accountId() == null ? null : jdbc.sql("SELECT code FROM \"Account\" WHERE id = ?")
+                        .param(s.accountId()).query(String.class).optional().orElse(null);
+                rows.add(render(row("line", s.line(), "accountId", s.accountId(), "accountCode", code, "subledger",
+                        s.subledger(), "gl", gl, "difference", s.subledger().subtract(gl))));
+            }
+        }
+        return check(key, invariant, UNIT, new Found(rows.size(), false, rows), note);
+    }
+
+    private boolean exists(String sql, Object... params) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS (" + sql + ")").params(java.util.Arrays.asList(params))
+                .query(Boolean.class).single());
+    }
+
+    /**
+     * I21: the customer-deposit accounts = what is still open on the customer deposits, each at the rate it was received
+     * at (the value the deposit service relieves the liability by). Advance and refundable deposits have their own
+     * account; a company that maps both keys to one account is tied in total.
+     */
+    private IntegrityCheck customerDeposits() {
+        String invariant = "customer deposit accounts (customer_deposit, customer_refundable_deposit) = the open part of"
+                + " the customer deposits, at the rate each was received at";
+        String advance = mappedAccount("customer_deposit");
+        String refundable = mappedAccount("customer_refundable_deposit");
+        if (advance == null && refundable == null) {
+            return skipped(CUSTOMER_DEPOSITS, invariant, UNIT, NOT_MAPPED);
+        }
+        String open = "SELECT coalesce(sum(round(d.amount * coalesce(d.\"exchangeRate\", 1), 6) - round((d.\"appliedAmount\""
+                + " + d.\"refundedAmount\") * coalesce(d.\"exchangeRate\", 1), 6)), 0) FROM \"CustomerDeposit\" d WHERE"
+                + " d.\"organizationId\" = ? AND d.status::text <> 'void' AND (coalesce(d.kind, '') = 'refundable') = ?";
+        BigDecimal advanceOpen = sum(open, org(), false);
+        BigDecimal refundableOpen = sum(open, org(), true);
+        List<Side> sides = new ArrayList<>();
+        if (refundable == null || refundable.equals(advance)) {
+            sides.add(new Side("customer deposits", advance, advanceOpen.add(refundableOpen), false));
+        } else {
+            if (advance != null || advanceOpen.signum() != 0) {
+                sides.add(new Side("advance deposits", advance, advanceOpen, false));
+            }
+            sides.add(new Side("refundable deposits", refundable, refundableOpen, false));
+        }
+        return tieAtCost(CUSTOMER_DEPOSITS, invariant, sides, "void deposits are not counted; unrealised FX revaluation"
+                + " is left out of the ledger side");
+    }
+
+    /**
+     * I22: Goods Received Not Invoiced = the received, not yet billed quantity at receipt cost on posted receipts
+     * without a purchase order: the measure of the GRNI reconciliation report ({@code GET /procurement/reports/grni}).
+     * A receipt against a purchase order is vouchered to the supplier when it posts, so it leaves nothing on the account.
+     */
+    private IntegrityCheck grni() {
+        String invariant = "Goods Received Not Invoiced (grni_accrued) = received, not yet billed quantity at receipt"
+                + " cost on posted goods receipts without a purchase order";
+        String account = mappedAccount("grni_accrued");
+        if (account == null) {
+            return skipped(GRNI, invariant, UNIT, NOT_MAPPED);
+        }
+        BigDecimal open = sum("SELECT coalesce(sum(greatest(l.quantity - coalesce(l.\"billedQuantity\", 0), 0) *"
+                + " l.\"unitCost\"), 0) FROM \"GoodsReceiptLine\" l JOIN \"GoodsReceiptNote\" g ON g.id ="
+                + " l.\"goodsReceiptId\" WHERE l.\"organizationId\" = ? AND g.status::text = 'posted' AND"
+                + " coalesce(g.\"purchaseOrderId\", '') = ''", org());
+        return tieAtCost(GRNI, invariant, List.of(new Side("goods received not invoiced", account, open, false)),
+                "receipts against a purchase order are vouchered to the supplier at once and are not counted");
+    }
+
+    /**
+     * I23: Employee Reimbursements Payable = the unpaid part of the employee-paid expenses whose live accrual credited
+     * it (ADR-S051). An expense approved before the accrual existed never reached the account and is not counted.
+     */
+    private IntegrityCheck employeeReimbursements() {
+        String invariant = "Employee Reimbursements Payable (employee_reimbursement_payable) = the unpaid part of the"
+                + " accrued employee-paid expenses";
+        String account = mappedAccount("employee_reimbursement_payable");
+        if (account == null) {
+            return skipped(EMPLOYEE_REIMBURSEMENTS, invariant, UNIT, NOT_MAPPED);
+        }
+        BigDecimal open = sum("SELECT coalesce(sum(x.amount - x.\"amountPaid\"), 0) FROM \"Expense\" x WHERE"
+                + " x.\"organizationId\" = ? AND x.\"deletedAt\" IS NULL AND x.\"paidBy\"::text = 'EMPLOYEE' AND"
+                + " x.status::text NOT IN ('VOID', 'CANCELLED', 'REJECTED') AND EXISTS (SELECT 1 FROM \"JournalEntry\" e"
+                + " JOIN \"JournalLine\" l ON l.\"journalEntryId\" = e.id WHERE e.\"organizationId\" = x.\"organizationId\""
+                + " AND e.\"sourceType\" = 'expense_accrual' AND e.\"sourceId\" = x.id AND e.status::text = 'posted' AND"
+                + " l.credit > 0 AND l.\"accountId\" = ?)", org(), account);
+        return tieAtCost(EMPLOYEE_REIMBURSEMENTS, invariant, List.of(new Side("employee reimbursements", account, open,
+                false)), "expenses approved before the accrual (ADR-S051) are not counted");
+    }
+
+    /** I24: Employee Expense Advances = the money still out on disbursed advances, at the rate each was paid out at. */
+    private IntegrityCheck expenseAdvances() {
+        String invariant = "Employee Expense Advances (expense_advance) = disbursed advances less what was settled and"
+                + " refunded, at the rate each was paid out at";
+        String account = mappedAccount("expense_advance");
+        if (account == null) {
+            return skipped(EXPENSE_ADVANCES, invariant, UNIT, NOT_MAPPED);
+        }
+        BigDecimal open = sum("SELECT coalesce(sum((a.\"disbursedAmount\" - a.\"settledAmount\" - a.\"refundedAmount\") *"
+                + " CASE WHEN a.\"currencyCode\" IS NOT NULL AND a.\"disbursedBase\" IS NOT NULL AND"
+                + " a.\"disbursedAmount\" <> 0 THEN a.\"disbursedBase\" / a.\"disbursedAmount\" ELSE 1 END), 0) FROM"
+                + " \"ExpenseAdvance\" a WHERE a.\"organizationId\" = ? AND a.status IN ('disbursed', 'settled')", org());
+        return tieAtCost(EXPENSE_ADVANCES, invariant, List.of(new Side("expense advances", account, open, true)),
+                "unrealised FX revaluation is left out of the ledger side");
+    }
+
+    /**
+     * I25: Net Pay Payable = the net pay of approved payroll runs not yet paid + approved final settlements not yet
+     * paid. Skipped until payroll has posted a run or a settlement: some companies use the account outside payroll.
+     */
+    private IntegrityCheck payrollNetPay() {
+        String invariant = "Net Pay Payable (net_pay_payable) = net pay of approved, unpaid payroll runs + approved,"
+                + " unpaid final settlements";
+        String account = mappedAccount("net_pay_payable");
+        if (account == null) {
+            return skipped(PAYROLL_NET_PAY, invariant, UNIT, NOT_MAPPED);
+        }
+        if (!exists("SELECT 1 FROM \"HrPayrollRun\" WHERE \"organizationId\" = ? AND \"journalEntryId\" IS NOT NULL", org())
+                && !exists("SELECT 1 FROM \"HrSeparation\" WHERE \"organizationId\" = ? AND \"journalEntryId\" IS NOT NULL",
+                        org())) {
+            return skipped(PAYROLL_NET_PAY, invariant, UNIT, "payroll has posted no run and no final settlement");
+        }
+        BigDecimal open = sum("SELECT coalesce(sum(x.amount), 0) FROM (SELECT r.\"totalNet\" AS amount FROM"
+                + " \"HrPayrollRun\" r WHERE r.\"organizationId\" = ? AND r.status::text = 'APPROVED' AND r.\"deletedAt\""
+                + " IS NULL UNION ALL SELECT s.\"netAmount\" FROM \"HrSeparation\" s WHERE s.\"organizationId\" = ? AND"
+                + " s.status::text = 'APPROVED' AND s.\"netAmount\" > 0) x", org(), org());
+        return tieAtCost(PAYROLL_NET_PAY, invariant, List.of(new Side("net pay payable", account, open, false)),
+                "statutory payables (tax, pension, social security) are not tied: version 1 runs keep no remittance"
+                        + " record");
+    }
+
+    /**
+     * I26: the two landed-cost accounts. Clearing = the voucher charges that credited it and are not yet offset by a
+     * supplier bill, less the supplier bills entered by hand that debit it (a bill a charge links is booked first and
+     * stays when its voucher is reversed); accrual = what is still open on posted and partly cleared accruals.
+     */
+    private IntegrityCheck landedCost() {
+        String invariant = "Landed Cost Clearing (landed_cost_clearing) = voucher charges waiting for their supplier"
+                + " bill - supplier bills booked to clearing by hand; Landed Cost Accrual (landed_cost_accrual) = open"
+                + " accruals";
+        String clearing = mappedAccount("landed_cost_clearing");
+        String accrual = mappedAccount("landed_cost_accrual");
+        if (clearing == null && accrual == null) {
+            return skipped(LANDED_COST, invariant, UNIT, NOT_MAPPED);
+        }
+        List<Side> sides = new ArrayList<>();
+        if (clearing != null) {
+            // A charge credits clearing unless it names another account. A bill the voucher generated debits clearing
+            // with the same amount, so the pair is left out; a cancelled bill no longer offsets its charge.
+            BigDecimal charges = sum("SELECT coalesce(sum(coalesce(c.\"baseAmount\", c.amount) + c.\"taxAmount\" *"
+                    + " coalesce(c.\"exchangeRate\", 1)), 0) FROM \"LandedCostCharge\" c JOIN \"LandedCost\" v ON v.id ="
+                    + " c.\"landedCostId\" LEFT JOIN \"Document\" d ON d.id = c.\"vendorBillId\" WHERE"
+                    + " v.\"organizationId\" = ? AND v.status = 'posted' AND v.\"voucherType\" IN ('voucher', 'credit')"
+                    + " AND (c.\"creditAccountId\" IS NULL OR c.\"creditAccountId\" = ?) AND c.treatment IS NOT NULL AND"
+                    + " (c.\"vendorBillId\" IS NULL OR d.status::text = 'cancelled' OR c.\"billMode\" = 'link')", org(),
+                    clearing);
+            // A supplier bill entered by hand with a line on clearing (the bill a charge links): at the rate it
+            // posted at, whether its voucher is posted yet, still posted, or reversed.
+            BigDecimal bills = sum("SELECT coalesce(sum(dl.subtotal * " + ApOpenItemsSql.carryingRate("d") + "), 0) FROM"
+                    + " \"DocumentLine\" dl JOIN \"Document\" d ON d.id = dl.\"documentId\" JOIN \"Organization\" org ON"
+                    + " org.id = d.\"organizationId\" LEFT JOIN \"Currency\" c ON c.id = d.\"currencyId\" WHERE"
+                    + " d.\"organizationId\" = ? AND d.\"documentType\"::text = 'vendor_bill' AND d.status::text IN"
+                    + " ('posted', 'paid') AND dl.\"accountId\" = ? AND NOT EXISTS (SELECT 1 FROM \"LandedCostCharge\" g"
+                    + " WHERE g.\"vendorBillId\" = d.id AND g.\"billMode\" = 'generate')", org(), clearing);
+            sides.add(new Side("landed cost clearing", clearing, charges.subtract(bills), false));
+        }
+        if (accrual != null) {
+            sides.add(new Side("landed cost accrual", accrual, sum("SELECT coalesce(sum(\"remainingAmount\"), 0) FROM"
+                    + " \"LandedCostAccrual\" WHERE \"organizationId\" = ? AND status IN ('posted', 'partially_cleared')",
+                    org()), false));
+        }
+        return tieAtCost(LANDED_COST, invariant, sides, null);
+    }
+
+    /**
+     * I27: petty cash. A fund has no register of its own (its balance is the ledger balance of its account), so there
+     * is nothing to tie in total. What can be wrong is checked: a fund holding less than nothing, and a count that was
+     * accepted with a difference whose cash short / over journal is missing or no longer posted.
+     */
+    private IntegrityCheck pettyCash() {
+        String invariant = "no petty cash fund holds less than nothing, and every accepted count with a difference has"
+                + " its cash short / over journal";
+        if (!exists("SELECT 1 FROM \"PettyCashFund\" WHERE \"organizationId\" = ?", org())) {
+            return skipped(PETTY_CASH, invariant, UNIT, "the organisation has no petty cash fund");
+        }
+        Found negative = find("""
+                SELECT 'negative balance' AS problem, f.id AS "fundId", f.name AS fund, a.code AS "accountCode",
+                       b.balance, NULL::text AS "countId", count(*) OVER () AS rows_total
+                  FROM "PettyCashFund" f JOIN "Account" a ON a.id = f."accountId"
+                  CROSS JOIN LATERAL (
+                       SELECT coalesce(sum(l."baseDebit" - l."baseCredit"), 0) AS balance
+                         FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                        WHERE l."organizationId" = f."organizationId" AND l."accountId" = f."accountId" AND %s AND %s) b
+                 WHERE f."organizationId" = :org AND b.balance < -:tol
+                 ORDER BY f.name""".formatted(POSTED, NOT_REVALUATION), params(UNIT));
+        Found unbooked = find("""
+                SELECT 'count difference not booked' AS problem, f.id AS "fundId", f.name AS fund,
+                       a.code AS "accountCode", c.difference AS balance, c.id AS "countId", count(*) OVER () AS rows_total
+                  FROM "PettyCashCount" c JOIN "PettyCashFund" f ON f.id = c."fundId"
+                  JOIN "Account" a ON a.id = f."accountId"
+                  LEFT JOIN "JournalEntry" e ON e.id = c."journalEntryId"
+                 WHERE c."organizationId" = :org AND c.status = 'posted' AND c.difference <> 0
+                   AND (e.id IS NULL OR e.status::text <> 'posted')
+                 ORDER BY c."countedAt\"""", params(null));
+        return check(PETTY_CASH, invariant, UNIT, merge(negative, unbooked), "a fund's balance is its ledger account;"
+                + " there is no separate register to tie it to");
+    }
+
+    /**
+     * I28: what one company can see of its intercompany postings: a posted invoice to a group company whose bill could
+     * not be created in that company (a {@code failed} mirror: this side is booked, the other is not; it is retried by
+     * hand). The balances between the companies are compared in the parent company's intercompany reconciliation
+     * report, which reads both ledgers; timing and FX differences are normal there, so they are not a nightly finding.
+     */
+    private IntegrityCheck intercompany() {
+        String invariant = "every posted invoice to a group company was mirrored into that company";
+        if (!exists("SELECT 1 FROM \"IntercompanyTransaction\" WHERE \"organizationId\" = ?", org())) {
+            return skipped(INTERCOMPANY, invariant, null, "the organisation has no intercompany document");
+        }
+        // a mirror row starts as failed and is settled in the same request: only one left that way is a finding
+        Found failed = find("""
+                SELECT t.id AS "transactionId", t."sourceDocumentId" AS "documentId", t."sourceDocumentNumber" AS number,
+                       t.amount, t.error, t."updatedAt" AS at, count(*) OVER () AS rows_total
+                  FROM "IntercompanyTransaction" t JOIN "Document" d ON d.id = t."sourceDocumentId"
+                 WHERE t."organizationId" = :org AND t.status = 'failed' AND d.status::text IN ('posted', 'paid')
+                   AND t."updatedAt" < now() - interval '15 minutes'
+                 ORDER BY t."updatedAt\"""", params(null));
+        return check(INTERCOMPANY, invariant, null, failed, "balances between the companies: the intercompany"
+                + " reconciliation report of the parent company");
     }
 
     // ------------------------------------------------------------------ I1–I4: entries and the trial balance

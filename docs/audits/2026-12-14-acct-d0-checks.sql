@@ -137,6 +137,120 @@ SELECT x."expenseCode", x.status::text AS status, x."supplierId" AS expense_supp
         OR x.status::text IN ('VOID', 'CANCELLED'))
  ORDER BY x."expenseCode";
 
+\echo '== D2 sub-ledger tie-outs I21-I26: register against its account (expect difference 0 on every row)'
+\echo '   The measures of LedgerIntegrityService (customer_deposits, grni, employee_reimbursements, expense_advances,'
+\echo '   payroll_net_pay, landed_cost). gl = credit - debit, FX revaluation left out; an asset is shown negative.'
+WITH map AS (
+  SELECT m.key, m."accountId" AS account,
+         coalesce((SELECT sum(l."baseCredit" - l."baseDebit") FROM "JournalLine" l
+                     JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                    WHERE l."organizationId" = m."organizationId" AND l."accountId" = m."accountId"
+                      AND e.status::text IN ('posted', 'reversed') AND coalesce(e."sourceType", '') <> 'fx_revaluation'
+                      AND NOT EXISTS (SELECT 1 FROM "JournalEntry" o WHERE o.id = e."reversalOfId"
+                                         AND o."sourceType" = 'fx_revaluation')), 0) AS gl
+    FROM "AccountMapping" m WHERE m."deletedAt" IS NULL AND m."organizationId" = (SELECT id FROM d0_org)),
+sub AS (
+  SELECT CASE WHEN coalesce(d.kind, '') = 'refundable' THEN 'customer_refundable_deposit' ELSE 'customer_deposit' END AS key,
+         sum(round(d.amount * coalesce(d."exchangeRate", 1), 6)
+             - round((d."appliedAmount" + d."refundedAmount") * coalesce(d."exchangeRate", 1), 6)) AS amount
+    FROM "CustomerDeposit" d
+   WHERE d."organizationId" = (SELECT id FROM d0_org) AND d.status::text <> 'void' GROUP BY 1
+  UNION ALL
+  SELECT 'grni_accrued', sum(greatest(l.quantity - coalesce(l."billedQuantity", 0), 0) * l."unitCost")
+    FROM "GoodsReceiptLine" l JOIN "GoodsReceiptNote" g ON g.id = l."goodsReceiptId"
+   WHERE l."organizationId" = (SELECT id FROM d0_org) AND g.status::text = 'posted'
+     AND coalesce(g."purchaseOrderId", '') = ''
+  UNION ALL
+  SELECT 'employee_reimbursement_payable', sum(x.amount - x."amountPaid")
+    FROM "Expense" x
+   WHERE x."organizationId" = (SELECT id FROM d0_org) AND x."deletedAt" IS NULL AND x."paidBy"::text = 'EMPLOYEE'
+     AND x.status::text NOT IN ('VOID', 'CANCELLED', 'REJECTED')
+     AND EXISTS (SELECT 1 FROM "JournalEntry" e JOIN "JournalLine" l ON l."journalEntryId" = e.id
+                  WHERE e."organizationId" = x."organizationId" AND e."sourceType" = 'expense_accrual'
+                    AND e."sourceId" = x.id AND e.status::text = 'posted' AND l.credit > 0
+                    AND l."accountId" = (SELECT account FROM map WHERE key = 'employee_reimbursement_payable'))
+  UNION ALL
+  SELECT 'expense_advance',
+         -sum((a."disbursedAmount" - a."settledAmount" - a."refundedAmount")
+              * CASE WHEN a."currencyCode" IS NOT NULL AND a."disbursedBase" IS NOT NULL AND a."disbursedAmount" <> 0
+                     THEN a."disbursedBase" / a."disbursedAmount" ELSE 1 END)
+    FROM "ExpenseAdvance" a
+   WHERE a."organizationId" = (SELECT id FROM d0_org) AND a.status IN ('disbursed', 'settled')
+  UNION ALL
+  SELECT 'net_pay_payable', sum(x.amount)
+    FROM (SELECT r."totalNet" AS amount FROM "HrPayrollRun" r
+           WHERE r."organizationId" = (SELECT id FROM d0_org) AND r.status::text = 'APPROVED' AND r."deletedAt" IS NULL
+          UNION ALL
+          SELECT s."netAmount" FROM "HrSeparation" s
+           WHERE s."organizationId" = (SELECT id FROM d0_org) AND s.status::text = 'APPROVED' AND s."netAmount" > 0) x
+  UNION ALL
+  SELECT 'landed_cost_clearing', sum(coalesce(c."baseAmount", c.amount) + c."taxAmount" * coalesce(c."exchangeRate", 1))
+    FROM "LandedCostCharge" c JOIN "LandedCost" v ON v.id = c."landedCostId"
+    LEFT JOIN "Document" d ON d.id = c."vendorBillId"
+   WHERE v."organizationId" = (SELECT id FROM d0_org) AND v.status = 'posted' AND v."voucherType" IN ('voucher', 'credit')
+     AND (c."creditAccountId" IS NULL OR c."creditAccountId" = (SELECT account FROM map WHERE key = 'landed_cost_clearing'))
+     AND c.treatment IS NOT NULL
+     AND (c."vendorBillId" IS NULL OR d.status::text = 'cancelled' OR c."billMode" = 'link')
+  UNION ALL
+  -- less the supplier bills entered by hand that debit clearing (the bill a charge links), at the rate they posted at
+  SELECT 'landed_cost_clearing', -sum(dl.subtotal * (CASE WHEN nullif(upper(coalesce(cur.code, nullif(trim(d."currencyId"), ''))), upper(org."currencyCode")) IS NULL THEN 1
+                WHEN coalesce(d."exchangeRate", 1) <> 1 OR d."journalEntryId" IS NULL THEN coalesce(d."exchangeRate", 1)
+                ELSE coalesce((SELECT r.rate FROM "JournalEntryFxRate" r JOIN "JournalEntry" je ON je.id = r."journalEntryId"
+                                WHERE r."journalEntryId" = d."journalEntryId"
+                                ORDER BY (upper(r."fromCode") = upper(coalesce(je."currencyId", ''))) DESC, r."createdAt" LIMIT 1),
+                              (SELECT sum(jl."baseDebit" + jl."baseCredit") / nullif(sum(jl.debit + jl.credit), 0)
+                                 FROM "JournalLine" jl WHERE jl."journalEntryId" = d."journalEntryId"), 1) END))
+    FROM "DocumentLine" dl JOIN "Document" d ON d.id = dl."documentId"
+    JOIN "Organization" org ON org.id = d."organizationId" LEFT JOIN "Currency" cur ON cur.id = d."currencyId"
+   WHERE d."organizationId" = (SELECT id FROM d0_org) AND d."documentType"::text = 'vendor_bill'
+     AND d.status::text IN ('posted', 'paid')
+     AND dl."accountId" = (SELECT account FROM map WHERE key = 'landed_cost_clearing')
+     AND NOT EXISTS (SELECT 1 FROM "LandedCostCharge" g WHERE g."vendorBillId" = d.id AND g."billMode" = 'generate')
+  UNION ALL
+  SELECT 'landed_cost_accrual', sum(a."remainingAmount")
+    FROM "LandedCostAccrual" a
+   WHERE a."organizationId" = (SELECT id FROM d0_org) AND a.status IN ('posted', 'partially_cleared')),
+keys(key) AS (VALUES ('customer_deposit'), ('customer_refundable_deposit'), ('grni_accrued'),
+                     ('employee_reimbursement_payable'), ('expense_advance'), ('net_pay_payable'),
+                     ('landed_cost_clearing'), ('landed_cost_accrual'))
+SELECT k.key, a.code AS account, round(coalesce(s.amount, 0), 2) AS subledger, round(coalesce(m.gl, 0), 2) AS gl,
+       round(coalesce(s.amount, 0) - coalesce(m.gl, 0), 2) AS difference,
+       CASE WHEN m.account IS NULL THEN 'not mapped: the check is skipped' END AS note
+  FROM keys k LEFT JOIN map m ON m.key = k.key LEFT JOIN "Account" a ON a.id = m.account
+  LEFT JOIN (SELECT key, sum(amount) AS amount FROM sub GROUP BY 1) s ON s.key = k.key
+ ORDER BY abs(coalesce(s.amount, 0) - coalesce(m.gl, 0)) DESC, k.key;
+
+\echo '== D2 net pay payable: payroll runs and final settlements with a journal (none = the check is skipped)'
+SELECT (SELECT count(*) FROM "HrPayrollRun" WHERE "organizationId" = (SELECT id FROM d0_org)
+           AND "journalEntryId" IS NOT NULL) AS payroll_runs,
+       (SELECT count(*) FROM "HrSeparation" WHERE "organizationId" = (SELECT id FROM d0_org)
+           AND "journalEntryId" IS NOT NULL) AS final_settlements;
+
+\echo '== D2 petty cash I27: a fund below zero, or an accepted count whose difference has no posted journal (expect no rows)'
+SELECT f.name AS fund, a.code AS account, round(b.balance, 2) AS balance,
+       (SELECT count(*) FROM "PettyCashCount" c LEFT JOIN "JournalEntry" e ON e.id = c."journalEntryId"
+         WHERE c."fundId" = f.id AND c.status = 'posted' AND c.difference <> 0
+           AND (e.id IS NULL OR e.status::text <> 'posted')) AS counts_not_booked
+  FROM "PettyCashFund" f JOIN "Account" a ON a.id = f."accountId"
+  CROSS JOIN LATERAL (SELECT coalesce(sum(l."baseDebit" - l."baseCredit"), 0) AS balance
+                        FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                       WHERE l."organizationId" = f."organizationId" AND l."accountId" = f."accountId"
+                         AND e.status::text IN ('posted', 'reversed')
+                         AND coalesce(e."sourceType", '') <> 'fx_revaluation'
+                         AND NOT EXISTS (SELECT 1 FROM "JournalEntry" o WHERE o.id = e."reversalOfId"
+                                            AND o."sourceType" = 'fx_revaluation')) b
+ WHERE f."organizationId" = (SELECT id FROM d0_org)
+   AND (b.balance < -1 OR EXISTS (SELECT 1 FROM "PettyCashCount" c LEFT JOIN "JournalEntry" e ON e.id = c."journalEntryId"
+                                   WHERE c."fundId" = f.id AND c.status = 'posted' AND c.difference <> 0
+                                     AND (e.id IS NULL OR e.status::text <> 'posted')))
+ ORDER BY f.name;
+
+\echo '== D2 intercompany I28: posted invoices to a group company whose mirror failed (expect no rows)'
+SELECT t."sourceDocumentNumber" AS invoice, t.amount, t.error, t.attempts, t."updatedAt"
+  FROM "IntercompanyTransaction" t JOIN "Document" d ON d.id = t."sourceDocumentId"
+ WHERE t."organizationId" = (SELECT id FROM d0_org) AND t.status = 'failed' AND d.status::text IN ('posted', 'paid')
+ ORDER BY t."updatedAt";
+
 \echo '== D4 retry safety: journals of store credit, loyalty, payroll, deposits and separations by source type, and how many carry no posting key'
 SELECT e."sourceType", count(*) AS entries, count(*) FILTER (WHERE e."postingKey" IS NULL) AS without_key,
        count(*) FILTER (WHERE e.status::text = 'reversed') AS reversed
