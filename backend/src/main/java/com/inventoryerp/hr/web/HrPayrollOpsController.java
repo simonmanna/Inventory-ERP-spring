@@ -3,6 +3,7 @@ package com.inventoryerp.hr.web;
 import com.inventoryerp.hr.application.HrPayrollEngineV2;
 import com.inventoryerp.hr.application.HrPayrollOpsService;
 import com.inventoryerp.kernel.modules.RequiresModule;
+import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import java.util.List;
@@ -92,15 +93,19 @@ public class HrPayrollOpsController {
         return ops.remittances(periodId);
     }
 
+    /** Accounting Wave D4: a money route, so it requires an {@code Idempotency-Key} (a retry replays, never pays twice). */
     @PostMapping("/payroll/remittances/pay")
     @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.HR__PAYROLL_SETTINGS)
     public Map<String, Object> payRemittance(@RequestBody Map<String, Object> dto) {
         return ops.payRemittance(dto);
     }
 
+    /** Accounting Wave D4: a money route, so it requires an {@code Idempotency-Key}. */
     @PostMapping("/payroll/runs/{id}/settle")
     @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(required = true, keepStatus = true)
     @RequirePermissions(Permissions.HR__PAYROLL_SETTINGS)
     public Map<String, Object> settle(@PathVariable String id, @RequestBody Map<String, Object> dto) {
         return ops.settleRun(id, dto);

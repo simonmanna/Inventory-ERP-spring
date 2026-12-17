@@ -188,6 +188,44 @@ gratuity provision 23:00 on the last day of the month. Permissions `hr:compensat
 `/hr/separations`, `/hr/requests`, `/hr/me/requests`, `/hr/talent`, `/hr/analytics`.
 Tests: `HrPayrollEngineTest`, `HrPayrollV2IT`, `HrPeopleOpsIT`.
 
+### Accounting Wave D4: payroll payments cannot post twice (2026-12-14, branch `phase/D-acct-d4`)
+
+These routes are Track C additions (not in Nest), so this is a contract change of our own, approved by the owner with
+the Wave D plan on 2026-12-14 (step D4, "retry safety").
+
+1. **Three routes now require an `Idempotency-Key`**: `POST /hr/payroll/runs/{id}/settle`,
+   `POST /hr/payroll/remittances/pay`, `POST /hr/separations/{id}/pay`. Without the header: 400 "An Idempotency-Key
+   header is required for this operation so a retry can never charge twice." The same key replays the first answer.
+2. **Two submits at once: the second gets a clear refusal.** Before, the "already paid" check ran before the
+   transaction, so two requests sent at the same moment both passed it. What happened next (measured on the code
+   before the fix):
+   - Net pay and remittance: the second request failed on the unique index of `HrPayrollPayment` (one net-pay row per
+     run, one remittance per period and code) with a generic 409. Nothing was posted twice.
+   - Final settlement, payment: both requests were answered 201 "PAID". The journal's key kept the ledger to one entry.
+   - Final settlement, approval: the journal was posted once (by its key), but the gratuity-provision movement row
+     could be written twice.
+
+   Now:
+   - Net pay: the run row is locked and its status read again under the lock. The journal is keyed
+     `payroll_payment:<run>` (it was keyed on a random id). A run is paid once in its life: a reversed run is never
+     recalculated, the period gets a new run.
+   - Remittance: the period and statutory code are locked and the schedule is read under the lock. The journal is
+     keyed `payroll_remittance:<period>:<code>`.
+   - Final settlement: the separation row is locked and its status read again, on approval and on payment.
+   - The second request gets the existing message ("Only an APPROVED payroll run can be paid", "<code> for this
+     period is already paid", "Only an approved settlement can be paid").
+   - Payments cannot be voided today. If that is ever added, the payment after a void needs a new posting key (a
+     sequence suffix, as expense accruals have), or the ledger would replay the voided entry's key.
+3. **Web**: the three buttons on `/hr/payroll/operations` and `/hr/separations` send `money: true` to `useHrSend`,
+   which uses `idempotentPost` (one key until the server answers).
+
+Not changed: approving a payroll run. Two approvals at once are stopped by the unique payslip per run item (the
+second request fails and rolls back); the journal key `payroll_run:<run>` was already in place.
+
+Tests: `HrPayrollV2IT` (net pay and remittance: no key refused, two at once pay once, replay) and `HrPeopleOpsIT`
+(final settlement). Both were red before the fix: a request without a key was accepted, and two payments of one
+settlement at once were both answered 201.
+
 ## Status
 
 140/140 routes (`HrController`, 11 services in `com.inventoryerp.hr.application`).

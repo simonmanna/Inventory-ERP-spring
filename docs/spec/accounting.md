@@ -1383,3 +1383,33 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
 - **Tests:** `ArApTieOutIT.supplierExpenseIsASupplierDebt` (accrue, part-pay, void),
   `ArApTieOutIT.foreignSupplierExpenseAtItsOwnRate`, and `ExpenseAccrualIT` (the supplier balance equals the payable
   account after every step: accrue, pay, void, edit, delete, cash-basis payment).
+
+### D4 — retry safety: a request sent twice posts once
+- **Finding.** Some routes that post a journal accepted a request without an `Idempotency-Key`, and the web sent
+  none. A double click, or a retry after a lost answer, was a second operation.
+  - Store credit issue, store-credit write-off and points redemption (`/pos/loyalty/credit/issue`,
+    `/credit/redeem`, `/redeem`): the second request really posted again. The journals had no posting key.
+  - Payroll net pay, statutory remittance and final-settlement payment (`/hr/payroll/runs/{id}/settle`,
+    `/hr/payroll/remittances/pay`, `/hr/separations/{id}/pay`): nothing was posted twice (a unique index per run and
+    per period and code, and the settlement's posting key), but a retry got an error instead of the saved result, two
+    payments of one settlement at once were both answered as paid, and a double approval of a settlement could write
+    the gratuity-provision movement twice.
+- **Fix.**
+  - The six routes require an `Idempotency-Key` (400 without one; the same key replays; the same key with another
+    body is refused).
+  - Posting keys come from the business row: `store_credit_issue:<ledger row>`,
+    `store_credit_write_off:<ledger row>`, `store_credit:loyalty_redemption:<points ledger row>`,
+    `payroll_payment:<run>`, `payroll_remittance:<period>:<code>`.
+  - Row locks: the payroll run, the remittance's period and code, and the separation (on approval and on payment);
+    the status is read again under the lock.
+  - Store-credit amounts are exact decimals.
+  - The web sends these calls through `idempotentPost` (one key until the server answers).
+- **Checked and left unchanged.**
+  - `POST /rental/agreements/{id}/deposit/classify` moves no ledger value (an audited change of kind).
+  - `POST /customer-deposits/{id}/classify` already requires a key; under its row lock a repeat is refused.
+  - Approving a payroll run: two at once are stopped by the unique payslip per run item.
+- **Contract.** The POS routes exist in Nest without idempotency: deviation, recorded in `docs/spec/pos.md`. The HR
+  routes are our own additions: `docs/spec/hr.md`.
+- **No migration and no data repair.** The D0 script lists journals of these sources without a posting key and pairs
+  that look like a double post; on live DEMO (read-only, 2026-12-14) it found no double post.
+- **Tests:** `StoreCreditRetryIT` (3), `HrPayrollV2IT`, `HrPeopleOpsIT`. Red before the fix.

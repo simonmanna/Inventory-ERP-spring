@@ -184,13 +184,14 @@ public class PosLoyaltyService {
         // the deduction committed first and a failed credit (no store-credit mapping, a locked period) lost the points.
         return pointsTx(() -> {
             lockCustomer("points", partnerId);
-            Map<String, Object> out = redeemLocked(program, partnerId, pts, documentId);
+            Redemption redemption = redeemLocked(program, partnerId, pts, documentId);
+            Map<String, Object> out = redemption.out();
             // R-series (audit P1-6): the points' value becomes store credit the till takes as a store_credit tender;
             // Wave C: valued in decimals at the base currency's scale, never through a double product.
             BigDecimal value = BigDecimal.valueOf(pts).multiply(Money.dec(program.get("currencyPerPoint")))
                     .setScale(posting.baseScale(), java.math.RoundingMode.HALF_UP);
             if (value.signum() > 0) {
-                Map<String, Object> credited = creditFromLoyalty(partnerId, value, pts);
+                Map<String, Object> credited = creditFromLoyalty(partnerId, value, pts, redemption.ledgerId());
                 out = new java.util.LinkedHashMap<>(out);
                 out.put("storeCreditBalance", credited.get("balance"));
             }
@@ -203,10 +204,16 @@ public class PosLoyaltyService {
         return accounts.ensureByCode("LOYALTY-REWARDS", "Loyalty Rewards", "operating_expense", "loyalty_rewards_expense");
     }
 
-    /** Store credit funded by the loyalty-rewards expense (Dr Loyalty Rewards, Cr store-credit liability). */
-    private Map<String, Object> creditFromLoyalty(String partnerId, BigDecimal amount, double pts) {
+    /**
+     * Store credit funded by the loyalty-rewards expense (Dr Loyalty Rewards, Cr store-credit liability). Wave D4: the
+     * journal is keyed on the redemption's points-ledger row ({@code store_credit:loyalty_redemption:<row>}); it had no
+     * key.
+     */
+    private Map<String, Object> creditFromLoyalty(String partnerId, BigDecimal amount, double pts,
+            String redemptionLedgerId) {
         return creditFunded(partnerId, amount, loyaltyExpenseAccount(), null,
-                "Loyalty points redeemed · " + JsFormat.str(pts) + " points", "loyalty_redemption", null);
+                "Loyalty points redeemed · " + JsFormat.str(pts) + " points", "loyalty_redemption", null,
+                "store_credit:loyalty_redemption:" + redemptionLedgerId);
     }
 
     /**
@@ -216,7 +223,7 @@ public class PosLoyaltyService {
     public Map<String, Object> creditFromRefund(String partnerId, BigDecimal amount, String receivableAccountId,
             String refundId, String invoiceNumber) {
         return creditFunded(partnerId, amount, receivableAccountId, partnerId, "Refund " + invoiceNumber
-                + " to store credit", "refund", refundId);
+                + " to store credit", "refund", refundId, null);
     }
 
     /**
@@ -226,11 +233,12 @@ public class PosLoyaltyService {
     public Map<String, Object> creditFromNoReceiptReturn(String partnerId, BigDecimal amount, String clearingAccountId,
             String returnId, String number) {
         return creditFunded(partnerId, amount, clearingAccountId, null, "No-receipt return " + number
-                + " to store credit", "refund", returnId);
+                + " to store credit", "refund", returnId, null);
     }
 
+    /** {@code postingKey}: the journal's key, or null to key it on {@code documentId} (no key without one). */
     private Map<String, Object> creditFunded(String partnerId, BigDecimal amount, String debitAccountId,
-            String debitPartnerId, String description, String source, String documentId) {
+            String debitPartnerId, String description, String source, String documentId, String postingKey) {
         String orgId = org();
         return tx.execute(st -> {
             lockCustomer("credit", partnerId);
@@ -252,7 +260,8 @@ public class PosLoyaltyService {
             String liability = TenderAccount.resolve(jdbc, determination, orgId, "store_credit", null, null).accountId();
             String amt = amount.stripTrailingZeros().toPlainString();
             // Wave C: a credit from a refund or return is keyed on that document, so a replay cannot issue it twice
-            String key = documentId == null ? null : "store_credit:" + source + ":" + documentId;
+            String key = postingKey != null ? postingKey
+                    : documentId == null ? null : "store_credit:" + source + ":" + documentId;
             posting.post(new PostingRequest("GEN", Instant.now(), description, null, null, "store_credit_issue",
                     (String) row.get("id"), "primary", key, null, null, null, List.of(
                             new PostingRequest.Line(debitAccountId, amt, null, debitPartnerId, description, null, null,
@@ -274,18 +283,21 @@ public class PosLoyaltyService {
         });
     }
 
-    private Map<String, Object> redeemLocked(Map<String, Object> program, String partnerId, double pts,
-            String documentId) {
+    /** A points redemption: its points-ledger row and the response it produces. */
+    private record Redemption(String ledgerId, Map<String, Object> out) {}
+
+    private Redemption redeemLocked(Map<String, Object> program, String partnerId, double pts, String documentId) {
         double current = points(partnerId);
         if (pts > current) {
             throw ApiException.badRequest("Insufficient points — have " + JsFormat.str(current) + ", need " + JsFormat.str(pts));
         }
         double value = pts * num(program.get("currencyPerPoint"));
         double newBalance = current - pts;
-        db.insert(LoyaltyLedger.class, Obj.of("organizationId", org(), "partnerId", partnerId, "delta", PosSql.decOf(-pts),
-                "balanceAfter", PosSql.decOf(newBalance), "reason", "redemption", "documentId", documentId,
-                "createdAt", nextLedgerTime(partnerId)));
-        return Obj.of("redeemed", PosSql.js(pts), "ugxValue", PosSql.js(value), "balance", PosSql.js(newBalance));
+        Map<String, Object> row = db.insert(LoyaltyLedger.class, Obj.of("organizationId", org(), "partnerId", partnerId,
+                "delta", PosSql.decOf(-pts), "balanceAfter", PosSql.decOf(newBalance), "reason", "redemption",
+                "documentId", documentId, "createdAt", nextLedgerTime(partnerId)));
+        return new Redemption((String) row.get("id"), Obj.of("redeemed", PosSql.js(pts), "ugxValue", PosSql.js(value),
+                "balance", PosSql.js(newBalance)));
     }
 
     // ─── store credit ───
@@ -300,11 +312,15 @@ public class PosLoyaltyService {
                 "expiresAt", row.get("expiresAt") == null ? null : JsonConfig.toJsIso((Instant) row.get("expiresAt")));
     }
 
-    /** Manager-issued, funded store credit (A-001). */
-    public Map<String, Object> issueCredit(String partnerId, double amount, String source, String fundingAccountId,
+    /**
+     * Manager-issued, funded store credit (A-001). Accounting Wave D4: exact decimals (the balance was added up in
+     * doubles) and a journal keyed on the issue's ledger row ({@code store_credit_issue:<row>}; it had no key). The
+     * route requires an {@code Idempotency-Key}, so a retried request cannot issue twice.
+     */
+    public Map<String, Object> issueCredit(String partnerId, BigDecimal amount, String source, String fundingAccountId,
             String notes) {
         String orgId = org();
-        if (!Double.isFinite(amount) || amount <= 0) {
+        if (amount == null || amount.signum() <= 0) {
             throw ApiException.badRequest("Amount must be positive");
         }
         Object capRaw = settings.resolve("pos.storeCreditIssueLimit", SettingContext.EMPTY);
@@ -316,7 +332,7 @@ public class PosLoyaltyService {
             throw ApiException.forbidden("Manual store-credit issuance is disabled. Credit is created by refunds to store"
                     + " credit, or ask an accountant to raise the pos.storeCreditIssueLimit setting.");
         }
-        if (amount > cap) {
+        if (amount.compareTo(BigDecimal.valueOf(cap)) > 0) {
             throw ApiException.badRequest("Store credit issue exceeds the configured limit of " + JsFormat.locale(cap));
         }
         if (fundingAccountId == null || fundingAccountId.isEmpty()) {
@@ -357,15 +373,17 @@ public class PosLoyaltyService {
                             "Store credit cannot be funded from a cash drawer account. Use a bank or expense account.");
                 }
             }
-            String amt = JsFormat.str(amount);
+            String amt = amount.stripTrailingZeros().toPlainString();
+            BigDecimal newBalance = SqlRows.dec(row, "balance").add(amount);
+            Map<String, Object> ledger = db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId,
+                    "storeCreditId", row.get("id"), "delta", amount, "balanceAfter", newBalance, "reason", source));
             posting.post(new PostingRequest("GEN", Instant.now(), "Store credit issued · " + source
                     + (notes != null && !notes.isEmpty() ? " · " + notes : ""), null, null, "store_credit_issue",
-                    (String) row.get("id"), "primary", null, null, null, null, List.of(
-                            new PostingRequest.Line((String) funding.get("id"), amt, null, null,
+                    (String) row.get("id"), "primary", "store_credit_issue:" + ledger.get("id"), null, null, null,
+                    List.of(new PostingRequest.Line((String) funding.get("id"), amt, null, null,
                                     "Store credit funding · " + funding.get("name"), null, null, null),
                             new PostingRequest.Line(liability, null, amt, null, "Store credit issued", null, null, null))));
-            double newBalance = num(row.get("balance")) + amount;
-            Map<String, Object> data = Obj.of("balance", PosSql.decOf(newBalance));
+            Map<String, Object> data = Obj.of("balance", newBalance);
             if (reactivate) {
                 // a new issue carries no expiry (as on a new row); the spent credit's old expiry does not apply to it
                 data.put("isActive", true);
@@ -375,8 +393,6 @@ public class PosLoyaltyService {
                 data.put("notes", notes);
             }
             db.update(StoreCredit.class, data, "id = ?", row.get("id"));
-            db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId, "storeCreditId", row.get("id"),
-                    "delta", PosSql.decOf(amount), "balanceAfter", PosSql.decOf(newBalance), "reason", source));
             audit.recordInTx(AuditInput.of("StoreCredit", (String) row.get("id"), "issue", null, Obj.of("partnerId", partnerId,
                     "amount", PosSql.js(amount), "source", source, "fundingAccountId", funding.get("id"), "notes", notes,
                     "balanceAfter", PosSql.js(newBalance))));
@@ -384,9 +400,14 @@ public class PosLoyaltyService {
         });
     }
 
-    public Map<String, Object> redeemCredit(String partnerId, double amount, String documentId) {
+    /**
+     * The manager's store-credit adjustment outside a sale: the released liability is written off to income. Accounting
+     * Wave D4: exact decimals and a journal keyed on the adjustment's ledger row
+     * ({@code store_credit_write_off:<row>}; it had no key). The route requires an {@code Idempotency-Key}.
+     */
+    public Map<String, Object> redeemCredit(String partnerId, BigDecimal amount, String documentId) {
         String orgId = org();
-        if (amount <= 0) {
+        if (amount == null || amount.signum() <= 0) {
             throw ApiException.badRequest("Amount must be positive");
         }
         return tx.execute(st -> {
@@ -396,23 +417,24 @@ public class PosLoyaltyService {
                     .params(orgId, partnerId).query(String.class).list();
             Map<String, Object> row = db.first(StoreCredit.class, "\"organizationId\" = ? AND \"partnerId\" = ?"
                     + " AND \"isActive\" = true", orgId, partnerId);
-            if (row == null || num(row.get("balance")) < amount) {
+            if (row == null || SqlRows.dec(row, "balance").compareTo(amount) < 0) {
                 throw ApiException.badRequest("Insufficient store credit");
             }
-            double newBalance = num(row.get("balance")) - amount;
-            db.update(StoreCredit.class, Obj.of("balance", PosSql.decOf(newBalance), "isActive", newBalance > 0), "id = ?",
+            BigDecimal newBalance = SqlRows.dec(row, "balance").subtract(amount);
+            db.update(StoreCredit.class, Obj.of("balance", newBalance, "isActive", newBalance.signum() > 0), "id = ?",
                     row.get("id"));
-            db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId, "storeCreditId", row.get("id"),
-                    "delta", PosSql.decOf(-amount), "balanceAfter", PosSql.decOf(newBalance), "reason", "sale",
-                    "documentId", documentId));
+            Map<String, Object> ledger = db.insert(StoreCreditLedger.class, Obj.of("organizationId", orgId,
+                    "storeCreditId", row.get("id"), "delta", amount.negate(), "balanceAfter", newBalance, "reason",
+                    "sale", "documentId", documentId));
             // Readiness 2026-12-08 (finding 6, deviation: Nest posted nothing): store credit spent on a sale goes
             // through the store_credit tender, which posts. This route is the manager's adjustment outside a sale
             // (pos:override): the liability it releases is income, or the Store Credit account no longer equals the
             // customers' balances.
-            String amt = JsFormat.str(amount);
+            String amt = amount.stripTrailingZeros().toPlainString();
             posting.post(new PostingRequest("GEN", Instant.now(), "Store credit written off"
                     + (documentId != null && !documentId.isEmpty() ? " · " + documentId : ""), null, null,
-                    "store_credit_write_off", (String) row.get("id"), "primary", null, null, null, null, List.of(
+                    "store_credit_write_off", (String) row.get("id"), "primary", "store_credit_write_off:"
+                            + ledger.get("id"), null, null, null, List.of(
                             new PostingRequest.Line(TenderAccount.resolve(jdbc, determination, orgId, "store_credit", null, null)
                                     .accountId(), amt, null, null,
                                     "Store credit written off", null, null, null),

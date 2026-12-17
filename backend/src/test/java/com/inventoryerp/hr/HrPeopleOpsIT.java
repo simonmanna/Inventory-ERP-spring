@@ -147,8 +147,21 @@ class HrPeopleOpsIT extends ApiTestSupport {
                 .query(BigDecimal.class).single()).isEqualByComparingTo("0");
         String bank = jdbc.sql("SELECT id FROM \"Account\" WHERE \"organizationId\" = ? AND code = '1200'")
                 .param(demoOrg).query(String.class).single();
-        JsonNode paid = ok(201, "POST", "/hr/separations/" + id + "/pay", Map.of("accountId", bank));
+        // Accounting Wave D4: paying needs an Idempotency-Key, and two submits at once pay the settlement once.
+        String pay = "/hr/separations/" + id + "/pay";
+        Res noKey = unkeyed("POST", pay, Map.of("accountId", bank));
+        assertThat(noKey.status()).as(noKey.raw().body()).isEqualTo(400);
+        assertThat(noKey.body().get("message").asString()).contains("Idempotency-Key header is required");
+        List<Res> both = atOnce(2, i -> as("POST", pay, Map.of("accountId", bank)));
+        assertThat(both.stream().filter(r -> r.status() == 201)).as(both.stream().map(r -> r.raw().body()).toList()
+                .toString()).hasSize(1);
+        assertThat(both.stream().filter(r -> r.status() != 201)).allMatch(r -> r.status() == 400
+                && r.raw().body().contains("Only an approved settlement can be paid"));
+        JsonNode paid = both.stream().filter(r -> r.status() == 201).findFirst().orElseThrow().body();
         assertThat(paid.get("status").asString()).isEqualTo("PAID");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
+                + " 'hr_separation_payment' AND \"sourceId\" = ?").params(demoOrg, id).query(Long.class).single())
+                .as("at most one payment journal").isLessThanOrEqualTo(1);
     }
 
     @Test

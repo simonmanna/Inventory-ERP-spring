@@ -104,7 +104,7 @@ function RunReview({ run }: { run: Row }) {
                   {accountRows.filter((a) => a.isPostable !== false).map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}
                 </select>
               </Field>
-              <Button disabled={!accountId || post.isPending} onClick={() => post.mutate({ path: `/hr/payroll/runs/${run.id}/settle`, body: { accountId } }, done(tx('Net pay settled')))}>
+              <Button disabled={!accountId || post.isPending} onClick={() => post.mutate({ path: `/hr/payroll/runs/${run.id}/settle`, body: { accountId }, money: true }, done(tx('Net pay settled')))}>
                 {tx('Record net pay as paid')} ({money(run.totalNet)})
               </Button>
             </div>
@@ -201,7 +201,7 @@ function Remittances({ runs }: { runs: Row[] }) {
         { key: 'total', label: tx('Total'), align: 'right', render: (r) => money(r.total) },
         { key: 'employees', label: tx('Employees'), align: 'right', render: (r) => r.employees?.length ?? 0 },
         { key: 'x', label: '', render: (r) => (r.payment ? <Badge variant="secondary">{tx('Paid')}</Badge>
-          : <Button size="sm" disabled={!accountId} onClick={() => post.mutate({ path: '/hr/payroll/remittances/pay', body: { periodId, statutoryCode: r.statutoryCode, accountId } }, done(tx('Remittance recorded')))}>{tx('Pay')}</Button>) },
+          : <Button size="sm" disabled={!accountId} onClick={() => post.mutate({ path: '/hr/payroll/remittances/pay', body: { periodId, statutoryCode: r.statutoryCode, accountId }, money: true }, done(tx('Remittance recorded')))}>{tx('Pay')}</Button>) },
       ]} />
     </Section>
   );

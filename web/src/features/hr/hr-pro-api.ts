@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { idempotentPost } from '@/lib/idempotent-request';
 
 /**
  * HR & payroll HP-1…HP-10 endpoints. One small read hook and one write hook keep the screens thin; every write
@@ -22,11 +23,19 @@ export function useHrGet<T = Page>(path: string | null, params?: Record<string, 
   });
 }
 
+/**
+ * `money: true` marks a POST that pays out (net pay, a statutory remittance, a final settlement). It is sent with an
+ * Idempotency-Key that stays the same until the server answers, so a double click or a retry after a lost answer
+ * pays once (accounting Wave D4; the server refuses these routes without the key).
+ */
 export function useHrSend<B = unknown, R = Row>(method: 'post' | 'patch' | 'put' | 'delete') {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ path, body }: { path: string; body?: B }) =>
-      method === 'delete' ? (await api.delete<R>(path)).data : (await api[method]<R>(path, body ?? {})).data,
+    mutationFn: async ({ path, body, money }: { path: string; body?: B; money?: boolean }) => {
+      if (method === 'delete') return (await api.delete<R>(path)).data;
+      if (money && method === 'post') return idempotentPost<R>(path, body ?? {});
+      return (await api[method]<R>(path, body ?? {})).data;
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: HR_PRO_KEY });
       qc.invalidateQueries({ queryKey: ['hr', 'payroll'] });
