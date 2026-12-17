@@ -4,6 +4,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.pos.application.PosDb;
 import com.inventoryerp.rental.domain.RentalDeposit;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -78,8 +79,8 @@ public class RentalCronWorker {
                     if (dep == null) {
                         continue;
                     }
-                    double available = RentalDepositService.available(dep);
-                    if (available > 0) {
+                    BigDecimal available = RentalDepositService.availableAmount(dep);
+                    if (available.signum() > 0) {
                         Map<String, Object> dto = new LinkedHashMap<>();
                         dto.put("amount", available);
                         dto.put("note", "Auto-forfeit after 14 days");

@@ -321,7 +321,8 @@ class InventoryReturnsIdentityIT extends ApiTestSupport {
         inTx(() -> stock.receive(StockMove.of(p, warehouse, BigDecimal.valueOf(5)).unitCost(BigDecimal.TEN)));
         ok(200, "PUT", "/settings/pos.stockLocationId", Map.of("value", warehouse));
         Map<String, Object> fee = inTx(() -> rentalPosting.createFeeInvoice("agr-" + sfx(), customer, null, "late",
-                List.of(new RentalPostingService.FeeLine(p, "Late fee", 1, 50, "late")), "cash"));
+                List.of(new RentalPostingService.FeeLine(p, "Late fee", java.math.BigDecimal.ONE,
+                        java.math.BigDecimal.valueOf(50), "late")), "cash"));
         String invoiceId = (String) fee.get("invoiceId");
         for (String job : jdbc.sql("SELECT id FROM \"StockPostingJob\" WHERE \"organizationId\" = ? AND (\"invoiceId\" = ?"
                 + " OR \"orderId\" = ?)").params(demoOrg, invoiceId, fee.get("orderId")).query(String.class).list()) {

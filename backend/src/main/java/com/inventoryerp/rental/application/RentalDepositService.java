@@ -202,18 +202,17 @@ public class RentalDepositService {
 
     /** Apply deposit money to the settlement (liability → receivable). */
     @Transactional
-    public Map<String, Object> apply(String agreementId, double value, String note) {
+    public Map<String, Object> apply(String agreementId, BigDecimal value, String note) {
         return apply(agreementId, value, note, null, null);
     }
 
     /**
-     * {@link #apply(String, double, String)} against the settlement invoice {@code invoiceId} (C7): on a deposit that
-     * is on the GL, the application is a deposit payment on that invoice (Dr deposits / Cr receivable).
+     * {@link #apply(String, BigDecimal, String)} against the settlement invoice {@code invoiceId} (C7): on a deposit
+     * that is on the GL, the application is a deposit payment on that invoice (Dr deposits / Cr receivable).
      */
     @Transactional
-    public Map<String, Object> apply(String agreementId, double value, String note, String invoiceId,
+    public Map<String, Object> apply(String agreementId, BigDecimal amount, String note, String invoiceId,
             String branchId) {
-        BigDecimal amount = RentalRows.dec(value);
         if (amount.signum() <= 0) {
             throw ApiException.badRequest("Amount must be positive");
         }
@@ -288,14 +287,10 @@ public class RentalDepositService {
 
     /** Collected − applied − refunded − forfeited ({@code 0} when there is no deposit). */
     @Transactional(readOnly = true)
-    public double availableFor(String agreementId) {
+    public BigDecimal availableFor(String agreementId) {
         Map<String, Object> deposit = db.first(RentalDeposit.class, "\"organizationId\" = ? AND \"agreementId\" = ?",
                 RentalRows.org(), agreementId);
-        return deposit == null ? 0 : available(deposit);
-    }
-
-    static double available(Map<String, Object> d) {
-        return availableAmount(d).doubleValue();
+        return deposit == null ? BigDecimal.ZERO : availableAmount(deposit);
     }
 
     /** FX-5: the open deposit in exact decimal arithmetic. */

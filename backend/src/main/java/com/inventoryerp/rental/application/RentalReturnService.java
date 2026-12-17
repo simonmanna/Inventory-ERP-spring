@@ -13,6 +13,7 @@ import com.inventoryerp.rental.domain.RentalReturn;
 import com.inventoryerp.rental.domain.RentalReturnLine;
 import com.inventoryerp.rental.domain.RentalUnit;
 import com.inventoryerp.shared.web.ApiException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -141,26 +142,29 @@ public class RentalReturnService {
             if (line == null) {
                 throw ApiException.badRequest("Unknown agreement line " + item.get("agreementLineId"));
             }
-            double quantityMissing = RentalRows.numOr(item, "quantityMissing", 0);
-            double quantity = RentalRows.numOr(item, "quantity", 1);
-            boolean isMissing = quantityMissing >= quantity || quantityMissing == PosSql.num(line.get("quantity"));
-            double back = physicallyBack(quantity, quantityMissing, isMissing);
-            double stillOut = stillOut(line);
-            if (back > stillOut + 1e-9) {
-                throw ApiException.badRequest("Cannot return " + RentalRows.dec(back).stripTrailingZeros().toPlainString()
+            // Read as JavaScript numbers (a value that is not a number is refused as before), exact from here on.
+            double quantityJs = RentalRows.numOr(item, "quantity", 1);
+            BigDecimal quantity = RentalRows.dec(quantityJs);
+            BigDecimal quantityMissing = RentalRows.dec(RentalRows.numOr(item, "quantityMissing", 0));
+            boolean isMissing = quantityMissing.compareTo(quantity) >= 0
+                    || quantityMissing.compareTo(PosSql.dec(line.get("quantity"))) == 0;
+            BigDecimal back = physicallyBack(quantity, quantityMissing, isMissing);
+            BigDecimal stillOut = stillOut(line);
+            if (back.compareTo(stillOut) > 0) {
+                throw ApiException.badRequest("Cannot return " + back.stripTrailingZeros().toPlainString()
                         + " on agreement line " + line.get("id") + ": only "
-                        + RentalRows.dec(Math.max(0, stillOut)).stripTrailingZeros().toPlainString() + " still out");
+                        + stillOut.max(BigDecimal.ZERO).stripTrailingZeros().toPlainString() + " still out");
             }
             int lateDays = RentalMath.lateDays(now, (Instant) line.get("dueAt"));
-            double lateFee = RentalMath.lateFee(lateDays, lateFeePerDay, quantity);
+            BigDecimal lateFee = RentalMath.lateFee(lateDays, lateFeePerDay, quantityJs);
             Map<String, Object> retLine = db.insert(RentalReturnLine.class, Obj.of("organizationId", orgId,
                     "returnId", ret.get("id"),
                     "agreementLineId", line.get("id"), "unitId", line.get("unitId"),
-                    "quantity", RentalRows.dec(quantity), "quantityMissing", RentalRows.dec(quantityMissing),
+                    "quantity", quantity, "quantityMissing", quantityMissing,
                     "returnedAt", isMissing ? null : now, "conditionGrade", item.get("conditionGrade"),
-                    "isMissing", isMissing, "lateDays", lateDays, "lateFeeAmount", RentalRows.dec(lateFee),
+                    "isMissing", isMissing, "lateDays", lateDays, "lateFeeAmount", lateFee,
                     "notes", item.get("notes")));
-            if (back > 0) {
+            if (back.signum() > 0) {
                 // IPR M-7: what came back leaves RENT-OUT now, once (RENT-OUT → RENT-CLEAN); missing units stay out.
                 posting.counterReturnTransfer(agreementId, (String) line.get("productId"), back,
                         (String) line.get("unitId"), (String) retLine.get("id"));
@@ -235,15 +239,15 @@ public class RentalReturnService {
             // before that fix still sits in RENT-OUT and moves from RENT-OUT (so RENT-OUT is decremented once either
             // way). Nest moved clean returns RENT-CLEAN → RENT-STOCK although nothing had left RENT-OUT.
             boolean inCleaning = posting.counterReturned((String) line.get("id"));
-            double quantity = inCleaning ? posting.counterReturnedQuantity((String) line.get("id"))
-                    : PosSql.num(line.get("quantity"));
-            if (!damaged && !missing && quantity > 0) {
+            BigDecimal quantity = inCleaning ? posting.counterReturnedQuantity((String) line.get("id"))
+                    : PosSql.dec(line.get("quantity"));
+            if (!damaged && !missing && quantity.signum() > 0) {
                 if (inCleaning) {
                     posting.cleaningCompleteTransfer(agreementId, productId, quantity, stockUnit);
                 } else {
                     posting.legacyReturnToStockTransfer(agreementId, productId, quantity, stockUnit);
                 }
-            } else if (damaged && !missing && quantity > 0) {
+            } else if (damaged && !missing && quantity.signum() > 0) {
                 // a missing line brought nothing back: it stays in RENT-OUT until a later return finds it, so it is
                 // never moved to RENT-DAMAGED here (that would decrement RENT-OUT twice once it is found)
                 posting.returnTransfer(agreementId, productId, quantity, "damaged", stockUnit, inCleaning);
@@ -273,25 +277,26 @@ public class RentalReturnService {
     }
 
     /** What physically came back on a counter-return line: nothing when the line is missing. */
-    static double physicallyBack(double quantity, double quantityMissing, boolean isMissing) {
-        return isMissing ? 0 : Math.max(0, quantity - Math.max(0, quantityMissing));
+    static BigDecimal physicallyBack(BigDecimal quantity, BigDecimal quantityMissing, boolean isMissing) {
+        return isMissing ? BigDecimal.ZERO
+                : quantity.subtract(quantityMissing.max(BigDecimal.ZERO)).max(BigDecimal.ZERO);
     }
 
     /**
      * IPR M-7 / M-8: what of an agreement line is still out: the quantity checked out (as the checkout transfer reads
      * it: 0 or missing counts as 1) less what earlier counter returns brought back.
      */
-    private double stillOut(Map<String, Object> agreementLine) {
-        double q = agreementLine.get("quantity") == null ? 0 : PosSql.num(agreementLine.get("quantity"));
-        double checkedOut = q == 0 || Double.isNaN(q) ? 1 : q;
-        double back = 0;
+    private BigDecimal stillOut(Map<String, Object> agreementLine) {
+        BigDecimal q = PosSql.dec(agreementLine.get("quantity"));
+        BigDecimal checkedOut = q.signum() == 0 ? BigDecimal.ONE : q;
+        BigDecimal back = BigDecimal.ZERO;
         for (Map<String, Object> l : db.list(RentalReturnLine.class, "\"agreementLineId\" = ? AND"
                 + " \"organizationId\" = ?", agreementLine.get("id"), RentalRows.org())) {
-            double quantity = l.get("quantity") == null ? 1 : PosSql.num(l.get("quantity"));
-            double missing = l.get("quantityMissing") == null ? 0 : PosSql.num(l.get("quantityMissing"));
-            back += physicallyBack(quantity, missing, Boolean.TRUE.equals(l.get("isMissing")));
+            BigDecimal quantity = l.get("quantity") == null ? BigDecimal.ONE : PosSql.dec(l.get("quantity"));
+            back = back.add(physicallyBack(quantity, PosSql.dec(l.get("quantityMissing")),
+                    Boolean.TRUE.equals(l.get("isMissing"))));
         }
-        return checkedOut - back;
+        return checkedOut.subtract(back);
     }
 
     /** The rental unit of an agreement line (null when the line names none). */
@@ -332,55 +337,49 @@ public class RentalReturnService {
             throw ApiException.badRequest("Agreement status '" + status + "' cannot be settled");
         }
         Set<String> waive = new HashSet<>(PosSql.strings(dto.get("waiveDamageIds")));
-        double lateFeeTotal = 0;
-        double damageTotal = 0;
+        BigDecimal lateFeeTotal = BigDecimal.ZERO;
+        BigDecimal damageTotal = BigDecimal.ZERO;
         for (Map<String, Object> line : db.list(RentalReturnLine.class, "\"returnId\" = ?", returnId)) {
-            lateFeeTotal += PosSql.num(line.get("lateFeeAmount"));
+            lateFeeTotal = lateFeeTotal.add(PosSql.dec(line.get("lateFeeAmount")));
             for (Map<String, Object> dmg : db.list(RentalDamage.class, "\"returnLineId\" = ?", line.get("id"))) {
                 if (!waive.contains((String) dmg.get("id"))) {
-                    damageTotal += PosSql.num(dmg.get("chargeAmount"));
+                    damageTotal = damageTotal.add(PosSql.dec(dmg.get("chargeAmount")));
                 }
             }
         }
-        double settlementTotal = lateFeeTotal + damageTotal;
+        BigDecimal settlementTotal = lateFeeTotal.add(damageTotal);
         String returnNumber = (String) ret.get("returnNumber");
 
-        double available = deposit.availableFor(agreementId);
-        double cap = dto.get("depositApplied") != null ? RentalRows.num(dto, "depositApplied") : available;
-        double apply = Double.isNaN(cap) ? Double.NaN : Math.min(available, Math.min(settlementTotal, cap));
+        BigDecimal available = deposit.availableFor(agreementId);
+        // The cap is a request number. `apply` is null where the JavaScript value was NaN (or -Infinity): every
+        // comparison below is then false, and the write at the end refuses it, as before.
+        double cap = dto.get("depositApplied") != null ? RentalRows.num(dto, "depositApplied")
+                : Double.POSITIVE_INFINITY;
+        BigDecimal apply = applied(available, settlementTotal, cap);
         String depositId = deposit.depositIdFor(agreementId);
-        if (depositId != null && deposit.onGl(depositId) && settlementTotal > 0) {
+        if (depositId != null && deposit.onGl(depositId) && settlementTotal.signum() > 0) {
             // Wave C (C7, deviation from Nest approved 2026-12-03): the charges are always invoiced in full (on account
             // when the deposit covers them), and the deposit is applied to that invoice as a payment
             // (Dr deposits / Cr receivable), so the receivable, the invoice and the deposit agree.
             Map<String, Object> billed = billSettlement(agreementId, agreement, returnNumber, lateFeeTotal, damageTotal,
-                    settlementTotal, apply >= settlementTotal ? "credit" : RentalRows.str(dto, "paymentMode"));
-            if (apply > 0) {
+                    settlementTotal, apply != null && apply.compareTo(settlementTotal) >= 0 ? "credit"
+                            : RentalRows.str(dto, "paymentMode"));
+            if (apply != null && apply.signum() > 0) {
                 deposit.apply(agreementId, apply, "Settlement of " + returnNumber, (String) billed.get("invoiceId"),
                         (String) agreement.get("branchId"));
             }
         } else {
-        if (apply > 0) {
+        if (apply != null && apply.signum() > 0) {
             deposit.apply(agreementId, apply, "Settlement of " + returnNumber);
         }
-        if (settlementTotal - apply > 0) {
+        if (apply != null && settlementTotal.subtract(apply).signum() > 0) {
             // R1 (P0-1): a fee line bills its fee product, never the rented product (that would issue it again).
-            List<RentalPostingService.FeeLine> fees = new ArrayList<>();
-            if (lateFeeTotal > 0) {
-                fees.add(new RentalPostingService.FeeLine(posting.requireFeeProduct("RENT-LATE"),
-                        "Late fees — " + returnNumber, 1, lateFeeTotal, "late"));
-            }
-            if (damageTotal > 0) {
-                fees.add(new RentalPostingService.FeeLine(posting.requireFeeProduct("RENT-DAMAGE"),
-                        "Damage charges — " + returnNumber, 1, damageTotal, "damage"));
-            }
-            posting.createFeeInvoice(agreementId, (String) agreement.get("partnerId"),
-                    (String) agreement.get("branchId"), settlementTotal == lateFeeTotal ? "late" : "damage", fees,
+            billSettlement(agreementId, agreement, returnNumber, lateFeeTotal, damageTotal, settlementTotal,
                     RentalRows.str(dto, "paymentMode"));
         }
         }
-        double afterApply = deposit.availableFor(agreementId);
-        if (afterApply > 0) {
+        BigDecimal afterApply = deposit.availableFor(agreementId);
+        if (afterApply.signum() > 0) {
             Map<String, Object> refund = new LinkedHashMap<>();
             refund.put("method", "cash");
             refund.put("amount", afterApply);
@@ -388,8 +387,8 @@ public class RentalReturnService {
             deposit.refund(agreementId, refund);
         }
         db.update(RentalAgreement.class, Obj.of("status", "closed", "closedAt", PosDb.raw(RentalRows.NOW),
-                "settlementTotal", RentalRows.dec(settlementTotal), "lateFeeTotal", RentalRows.dec(lateFeeTotal),
-                "damageTotal", RentalRows.dec(damageTotal), "depositApplied", RentalRows.dec(apply)), BY_ID,
+                "settlementTotal", settlementTotal, "lateFeeTotal", lateFeeTotal,
+                "damageTotal", damageTotal, "depositApplied", apply != null ? apply : RentalRows.dec(cap)), BY_ID,
                 agreementId, orgId);
         lifecycle.transition(RentalLifecycles.AGREEMENT, "rental_agreement", agreementId, status, "closed", "settle",
                 "rental_return", returnId, null);
@@ -400,21 +399,34 @@ public class RentalReturnService {
         return get(returnId);
     }
 
+    /**
+     * {@code Math.min(available, settlementTotal, cap)} with the cap as the JavaScript number it was read as: no cap
+     * for {@code +Infinity}, and {@code null} where the JavaScript result is no decimal ({@code NaN},
+     * {@code -Infinity}).
+     */
+    static BigDecimal applied(BigDecimal available, BigDecimal settlementTotal, double cap) {
+        if (Double.isNaN(cap) || cap == Double.NEGATIVE_INFINITY) {
+            return null;
+        }
+        BigDecimal covered = available.min(settlementTotal);
+        return cap == Double.POSITIVE_INFINITY ? covered : covered.min(RentalRows.dec(cap));
+    }
+
     /** The settlement invoice: one line per charge kind, billed through the POS invoice spine (C7). */
     private Map<String, Object> billSettlement(String agreementId, Map<String, Object> agreement, String returnNumber,
-            double lateFeeTotal, double damageTotal, double settlementTotal, String paymentMode) {
+            BigDecimal lateFeeTotal, BigDecimal damageTotal, BigDecimal settlementTotal, String paymentMode) {
         List<RentalPostingService.FeeLine> fees = new ArrayList<>();
-        if (lateFeeTotal > 0) {
+        if (lateFeeTotal.signum() > 0) {
             fees.add(new RentalPostingService.FeeLine(posting.requireFeeProduct("RENT-LATE"),
-                    "Late fees — " + returnNumber, 1, lateFeeTotal, "late"));
+                    "Late fees — " + returnNumber, BigDecimal.ONE, lateFeeTotal, "late"));
         }
-        if (damageTotal > 0) {
+        if (damageTotal.signum() > 0) {
             fees.add(new RentalPostingService.FeeLine(posting.requireFeeProduct("RENT-DAMAGE"),
-                    "Damage charges — " + returnNumber, 1, damageTotal, "damage"));
+                    "Damage charges — " + returnNumber, BigDecimal.ONE, damageTotal, "damage"));
         }
         return posting.createFeeInvoice(agreementId, (String) agreement.get("partnerId"),
-                (String) agreement.get("branchId"), settlementTotal == lateFeeTotal ? "late" : "damage", fees,
-                paymentMode);
+                (String) agreement.get("branchId"), settlementTotal.compareTo(lateFeeTotal) == 0 ? "late" : "damage",
+                fees, paymentMode);
     }
 
     /** Waive a damage record (the controller requires {@code rental:waive}). */

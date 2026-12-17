@@ -200,6 +200,33 @@ when `app.jobs.enabled` and `app.modules.rental`). Per org in its tenant scope: 
   through the generic journal reversal: refund or forfeit the deposit instead. Test: `RentalIT.depositsPostToTheGl`
   (the lifecycle test now expects every movement to carry its entry).
 
+- **Rental amounts and quantities are exact decimals** (accounting Wave D11, 2026-12-15; the plan item approved
+  with Wave D, decided for D5 and built on its own). Nest computes them as JavaScript numbers, and so did the port:
+  binary floating point. One figure was wrong in a way a customer sees: the deposit requirement
+  `ceil(sum(lineTotal) × percent / 100)`. At 7 %, 100,000 × 0.07 is 7000.000000000001 as a double and rounded
+  up to **7,001**; of the 10,000 round totals from 100 to 1,000,000, 7,804 came out one unit too high. The default
+  10 % and 5, 12.5, 15, 20, 25, 30 and 50 % show no such case. Other sums could differ in the last stored place
+  (three days of a late fee of 0.145 a day stored 0.43 for 0.435).
+
+  | What | Now |
+  |---|---|
+  | Agreement line total (`unitRate × rateUnits × quantity`) | exact decimal product |
+  | Late fee (`lateDays × lateFeePerDay × quantity`) | exact decimal product |
+  | Deposit requirement | exact, then rounded up to the unit |
+  | Extension charge, swap rate delta | exact decimals to the fee invoice line |
+  | Settlement (late fees + damages, deposit applied, deposit refunded) | exact decimals from the rows to the invoice, the deposit ledger and the agreement |
+  | Fee invoice lines (`quantity`, `unitPrice`) | decimals; they went through a `double` |
+  | Returned, missing and still-out quantities; stock transfers | exact decimals; the `1e-9` tolerance of the "still out" check is gone |
+  | Revenue report | summed exactly; the answer is still a JSON number |
+
+  A number in a request is still read the JavaScript way, so the same inputs are refused with the same answers: a
+  value that is not a number fails as before (`Invalid value for argument: Expected decimal, provided NaN.`), a
+  stated deposit amount is passed on as it was read, and a deposit cap that is not a number fails the settlement.
+  Left as they are, on purpose: durations and unit counts (time, not money), the customer score, list paging, and
+  catalogue values that are read and stored without arithmetic (rate price, service cost).
+  Tests: `RentalMathTest.exactDecimals` (red before: `expected 7000 but was 7001.0`), `RentalIT`,
+  `RentalLifecycleIT`, `RentalStockLifecycleIT`.
+
 ## Same as Nest, kept on purpose (owner may want these fixed after parity)
 
 - Settlement bills the **full** late + damage charges whenever the deposit did not cover everything, although the
@@ -240,7 +267,8 @@ diffs, all explained above:
 
 ## Tests
 
-- `RentalMathTest` (unit): rate bands, period units, late days / fees, deposit requirement and status, score/bands.
+- `RentalMathTest` (unit): rate bands, period units, late days / fees, deposit requirement and status, score/bands,
+  exact decimals (Wave D11).
 - `RentalIT` (Postgres): catalog; units; availability (overlap per window, half-open windows, buffer days, cleaning
   units, pooled); reservations; extension overlap; full lifecycle (score gate + override, checkout stock / deposit /
   invoice, deposit ledger, extension, swap, return, inspection, waive, settlement, score, reports) with balanced

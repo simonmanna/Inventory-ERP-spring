@@ -1520,10 +1520,9 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
   mistake. A company with an explicit value keeps it; the setting is on the "Period controls" card.
 - **Refund quantity is an exact decimal** from the request to the posting (it went through a `double`).
 - **Left unchanged, on purpose.**
-  - Rental fees, late fees, damage charges and deposit settlement are added up in `double` and written as the
-    decimal Prisma would write. This mirrors the NestJS code line by line (including its messages for invalid
-    numbers). No wrong figure was reproduced; converting it is a change of the whole rental module and belongs in
-    its own PR.
+  - Rental fees, late fees, damage charges and deposit settlement were added up in `double` and written as the
+    decimal Prisma would write, mirroring the NestJS code line by line (including its messages for invalid
+    numbers). Converting it was left for its own PR: done in Wave D11 below, which did reproduce a wrong figure.
   - The catalogue price of a no-receipt return comes from the POS line resolver, which works in `double` like the
     rest of the POS line model; the amounts from there on are decimals.
 - **No migration and no data repair.**
@@ -1713,6 +1712,22 @@ passed. The year-end close stopped at one place, which this step fixes.
   by the API role), the app started; before the change that start failed.
 - **Left for the owner (DEMO data, nothing changed on live):** DEMO's shift opened on 2026-11-08 cannot be closed
   as it stands; the record above says why and what made it close in the copy.
+
+### D11 — rental amounts are exact decimals
+
+The last item of D5 ("remaining `double` to decimals"). Detail and the table of what changed:
+[rental spec, Deviations](rental.md#deviations-autonomous-decisions-pending-owner-review).
+
+- **A wrong figure, reproduced first:** a 7 % deposit policy on a rental of 100,000 asked for 7,001. As a double,
+  100,000 × 0.07 is 7000.000000000001, and the requirement is rounded up. 7,804 of the 10,000 round totals from
+  100 to 1,000,000 came out one unit too high at 7 %; none at the default 10 %.
+- **Now exact:** line totals, late fees, the deposit requirement, extension and swap charges, the settlement
+  (charges, deposit applied, deposit refunded), fee invoice lines, returned quantities and stock transfers, and the
+  sums of the revenue report.
+- **Unchanged:** how a request number is read and refused (the JavaScript way, so the same inputs get the same
+  answers), durations, the customer score. No migration. Stored rows are not touched.
+- **Tests:** `RentalMathTest` (red before: `expected 7000 but was 7001.0`), `RentalIT`, `RentalLifecycleIT`,
+  `RentalStockLifecycleIT`, `InventoryReturnsIdentityIT`, `InventoryEngineHardeningIT`.
 
 ### Wave D decisions and sign-off
 

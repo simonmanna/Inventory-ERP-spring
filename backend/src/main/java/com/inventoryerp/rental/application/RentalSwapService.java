@@ -4,12 +4,14 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.workflow.LifecycleService;
 import com.inventoryerp.pos.application.PosDb;
+import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.rental.domain.RentalAgreement;
 import com.inventoryerp.rental.domain.RentalAgreementLine;
 import com.inventoryerp.rental.domain.RentalBooking;
 import com.inventoryerp.rental.domain.RentalSwap;
 import com.inventoryerp.rental.domain.RentalUnit;
 import com.inventoryerp.shared.web.ApiException;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -93,15 +95,15 @@ public class RentalSwapService {
             throw ApiException.badRequest("Target unit is '" + toUnit.get("status") + "', not available");
         }
         Map<String, Object> agreement = db.first(RentalAgreement.class, "id = ?", line.get("agreementId"));
-        double delta = RentalRows.numOr(dto, "priceDelta", 0);
+        BigDecimal delta = RentalRows.dec(RentalRows.numOr(dto, "priceDelta", 0));
         Map<String, Object> swap = db.insert(RentalSwap.class, Obj.of("organizationId", orgId,
                 "agreementLineId", line.get("id"), "fromUnitId", fromUnitId, "toUnitId", toUnitId,
-                "reason", dto.get("reason"), "priceDelta", RentalRows.dec(delta), "byUserId", RentalRows.user()));
+                "reason", dto.get("reason"), "priceDelta", delta, "byUserId", RentalRows.user()));
         String swapId = (String) swap.get("id");
 
         // Audit S-6: the line's quantity goes back, as it goes out below (Nest returned 1 whatever the quantity).
-        double lineQty = RentalRows.num(line.get("quantity"));
-        posting.returnTransfer(agreementId, productId, lineQty == 0 || Double.isNaN(lineQty) ? 1 : lineQty, "returned",
+        BigDecimal lineQty = PosSql.dec(line.get("quantity"));
+        posting.returnTransfer(agreementId, productId, lineQty.signum() == 0 ? BigDecimal.ONE : lineQty, "returned",
                 fromUnitId);
         posting.checkoutTransfer(agreementId, productId, line.get("quantity"), toUnitId);
 
@@ -125,13 +127,13 @@ public class RentalSwapService {
         lifecycle.transition(RentalLifecycles.UNIT, "rental_unit", toUnitId, "available", "checked_out", "swap",
                 "rental_swap", swapId, meta);
 
-        if (delta > 0) {
+        if (delta.signum() > 0) {
             // R1 (P0-1): refused when the fee product is missing, instead of swapping without billing the delta.
             String feeProductId = posting.requireFeeProduct("RENT-EXTEND");
             posting.createFeeInvoice(agreementId, (String) agreement.get("partnerId"),
                     (String) agreement.get("branchId"), "rental",
                     List.of(new RentalPostingService.FeeLine(feeProductId, "Swap rate delta — "
-                            + agreement.get("agreementNumber"), 1, delta, "rental")),
+                            + agreement.get("agreementNumber"), BigDecimal.ONE, delta, "rental")),
                     RentalRows.str(dto, "paymentMode"));
         }
         return swap;

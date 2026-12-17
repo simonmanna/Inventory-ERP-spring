@@ -4,11 +4,13 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.workflow.LifecycleService;
 import com.inventoryerp.pos.application.PosDb;
+import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.rental.domain.RentalAgreement;
 import com.inventoryerp.rental.domain.RentalAgreementLine;
 import com.inventoryerp.rental.domain.RentalBooking;
 import com.inventoryerp.rental.domain.RentalExtension;
 import com.inventoryerp.shared.web.ApiException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -92,18 +94,20 @@ public class RentalExtensionService {
             throw ApiException.badRequest("newDueAt must be after the current due date");
         }
         String productId = (String) line.get("productId");
-        double quantity = RentalRows.num(line.get("quantity"));
-        if (availability.countAvailable(productId, dueAt, newDueAt, agreementId) < quantity) {
+        BigDecimal quantity = PosSql.dec(line.get("quantity"));
+        if (BigDecimal.valueOf(availability.countAvailable(productId, dueAt, newDueAt, agreementId))
+                .compareTo(quantity) < 0) {
             throw ApiException.badRequest("Requested extension overlaps an existing booking");
         }
         Map<String, Object> agreement = db.first(RentalAgreement.class, "id = ?", line.get("agreementId"));
         String period = (String) line.get("ratePeriod");
         int units = RentalMath.calcUnits(dueAt, newDueAt, period);
-        double amount = RentalRows.num(line.get("unitRate")) * units * quantity;
+        BigDecimal amount = PosSql.dec(line.get("unitRate")).multiply(BigDecimal.valueOf(units))
+                .multiply(quantity);
 
         Map<String, Object> ext = db.insert(RentalExtension.class, Obj.of("organizationId", orgId,
                 "agreementLineId", line.get("id"), "previousDueAt", dueAt, "newDueAt", newDueAt,
-                "additionalUnits", units, "additionalCharge", RentalRows.dec(amount),
+                "additionalUnits", units, "additionalCharge", amount,
                 "approvedById", RentalRows.user()));
         Map<String, Object> booking = db.first(RentalBooking.class, "\"organizationId\" = ? AND \"sourceType\" ="
                 + " 'agreement' AND \"sourceId\" = ? AND \"productId\" = ? AND status IN ('confirmed', 'active')",
@@ -114,13 +118,13 @@ public class RentalExtensionService {
         db.update(RentalAgreementLine.class, Obj.of("dueAt", newDueAt), "id = ? AND \"organizationId\" = ?",
                 line.get("id"), orgId);
 
-        if (amount > 0) {
+        if (amount.signum() > 0) {
             // R1 (P0-1): refused when the fee product is missing, instead of extending without billing.
             String feeProductId = posting.requireFeeProduct("RENT-EXTEND");
             posting.createFeeInvoice(agreementId, (String) agreement.get("partnerId"),
                     (String) agreement.get("branchId"), "extension",
                     List.of(new RentalPostingService.FeeLine(feeProductId, "Extension (" + units + " " + period
-                            + ") — " + agreement.get("agreementNumber"), 1, amount, "extension")),
+                            + ") — " + agreement.get("agreementNumber"), BigDecimal.ONE, amount, "extension")),
                     RentalRows.str(dto, "paymentMode"));
         }
         Map<String, Object> meta = new LinkedHashMap<>();

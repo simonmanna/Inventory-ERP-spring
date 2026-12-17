@@ -1,15 +1,22 @@
 package com.inventoryerp.rental.application;
 
 import com.inventoryerp.pos.application.PosSql;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Pure rental arithmetic shared by the services, with the JavaScript number semantics of the Nest source: rate-band
- * matching ({@code resolveRate}), rate-period units ({@code calcUnits}), late days and late fees
- * ({@code createReturn}), the deposit requirement ({@code computeDeposit}), the deposit status ({@code deriveStatus})
- * and the customer trust score ({@code recompute}).
+ * Pure rental arithmetic shared by the services: rate-band matching ({@code resolveRate}), rate-period units
+ * ({@code calcUnits}), late days and late fees ({@code createReturn}), the deposit requirement
+ * ({@code computeDeposit}), the deposit status ({@code deriveStatus}) and the customer trust score
+ * ({@code recompute}).
+ *
+ * <p>Durations, unit counts and the score follow the JavaScript number semantics of the Nest source. Money and
+ * quantities do not (Wave D11, deviation from Nest, {@code docs/spec/rental.md}): a request number is read as a
+ * JavaScript number, so the same inputs are refused with the same errors, and from there on amounts are exact
+ * decimals ({@link #times}).
  */
 public final class RentalMath {
 
@@ -53,27 +60,47 @@ public final class RentalMath {
         return (int) Math.max(0, Math.ceil((now.toEpochMilli() - dueAt.toEpochMilli()) / DAY_MS));
     }
 
-    /** {@code lateDays > 0 ? lateDays × lateFeePerDay × quantity : 0}. */
-    public static double lateFee(int lateDays, double lateFeePerDay, double quantity) {
-        return lateDays > 0 ? lateDays * lateFeePerDay * quantity : 0;
+    /**
+     * The exact product of JavaScript numbers, each taken as the decimal it is written as ({@code 3 × 0.1} is
+     * {@code 0.3}, not {@code 0.30000000000000004}). A {@code NaN} or infinite factor is refused like a decimal write
+     * of it ({@link RentalRows#dec(double)}).
+     */
+    static BigDecimal times(double... factors) {
+        BigDecimal product = BigDecimal.ONE;
+        for (double f : factors) {
+            product = product.multiply(RentalRows.dec(f));
+        }
+        return product;
+    }
+
+    /** {@code lateDays > 0 ? lateDays × lateFeePerDay × quantity : 0}, exact. */
+    public static BigDecimal lateFee(int lateDays, double lateFeePerDay, double quantity) {
+        return lateDays > 0 ? times(lateDays, lateFeePerDay, quantity) : BigDecimal.ZERO;
     }
 
     /**
      * Deposit required by the {@code rental.depositPolicy}: a truthy {@code fixedAmount} in {@code fixed} mode, else
      * {@code ceil(sum(lineTotal) × percent / 100)} (10 % when unset). A missing policy is {@code percent 10}.
+     *
+     * <p>Exact (Wave D11): as doubles, 7 % of 100,000 is 7000.000000000001 and rounded up to 7,001. A setting that is
+     * not a number asks for no deposit, as its {@code NaN} did.
      */
-    public static double computeDeposit(List<Map<String, Object>> lines, Map<?, ?> policyIn) {
+    public static BigDecimal computeDeposit(List<Map<String, Object>> lines, Map<?, ?> policyIn) {
         Map<?, ?> policy = policyIn != null ? policyIn : Map.of("mode", "percent", "percent", 10);
         Object mode = policy.get("mode") != null ? policy.get("mode") : "percent";
         if ("fixed".equals(mode) && PosSql.truthy(policy.get("fixedAmount"))) {
-            return PosSql.num(policy.get("fixedAmount"));
+            double fixed = PosSql.num(policy.get("fixedAmount"));
+            return Double.isNaN(fixed) ? BigDecimal.ZERO : RentalRows.dec(fixed);
         }
-        double pct = (policy.get("percent") != null ? PosSql.num(policy.get("percent")) : 10) / 100;
-        double base = 0;
+        double percent = policy.get("percent") != null ? PosSql.num(policy.get("percent")) : 10;
+        if (Double.isNaN(percent)) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal base = BigDecimal.ZERO;
         for (Map<String, Object> l : lines) {
-            base += PosSql.num(l.get("lineTotal"));
+            base = base.add(PosSql.dec(l.get("lineTotal")));
         }
-        return Math.ceil(base * pct);
+        return base.multiply(RentalRows.dec(percent)).movePointLeft(2).setScale(0, RoundingMode.CEILING);
     }
 
     /**
@@ -81,18 +108,12 @@ public final class RentalMath {
      * forfeited reach the collected total it is {@code refunded} / {@code forfeited} when that was the only kind of
      * release, else {@code applied}; in between {@code partially_applied}.
      */
-    public static String depositStatus(double collected, double applied, double refunded, double forfeited) {
-        return depositStatus(java.math.BigDecimal.valueOf(collected), java.math.BigDecimal.valueOf(applied),
-                java.math.BigDecimal.valueOf(refunded), java.math.BigDecimal.valueOf(forfeited));
-    }
-
-    /** FX-5: as above in exact decimal arithmetic (the deposit ledger's own totals). */
-    public static String depositStatus(java.math.BigDecimal collected, java.math.BigDecimal applied,
-            java.math.BigDecimal refunded, java.math.BigDecimal forfeited) {
+    public static String depositStatus(BigDecimal collected, BigDecimal applied, BigDecimal refunded,
+            BigDecimal forfeited) {
         if (collected.signum() == 0) {
             return "held";
         }
-        java.math.BigDecimal consumed = applied.add(refunded).add(forfeited);
+        BigDecimal consumed = applied.add(refunded).add(forfeited);
         if (consumed.compareTo(collected) >= 0) {
             if (refunded.signum() > 0 && applied.signum() == 0 && forfeited.signum() == 0) {
                 return "refunded";
