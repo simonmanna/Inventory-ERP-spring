@@ -1344,3 +1344,42 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
 ### C0 — read-only data checks
 `docs/audits/2026-12-03-acct-c0-checks.sql` sizes each finding on a restored copy of live: `psql -v org_code=DEMO -f …`.
 Every statement is a SELECT. Run it on the copy before any repair; repairs need the owner's OK.
+
+## Accounting readiness Wave D (review 2026-12-14, owner-approved)
+
+Review of `main` 4e903c54: the ledger engine is ready. Wave D closes the remaining gaps around it step by step
+(D0…D8); each step is recorded here when it ships. Behaviour that differs from the NestJS reference is approved by the
+owner (2026-12-14, decisions S1…S7).
+
+### D0 — read-only data checks
+`docs/audits/2026-12-14-acct-d0-checks.sql` sizes each finding on a restored copy of live: `psql -v org_code=DEMO -f …`.
+Every statement is a SELECT. Run it on the copy before any repair; repairs need the owner's OK. Its supplier queries
+are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each later step adds its own blocks.
+
+### D1 — unpaid supplier expenses are supplier debts (decision S1)
+- **Finding.** An approved CREDIT expense credits the payable control account with the supplier as partner
+  (ADR-S051). The supplier sub-ledger measure (`ApOpenItemsSql`) counted vendor bills and receipt-voucher payables
+  only. So the ledger owed a supplier more than the AP aging, the supplier balance and the statement showed, and
+  integrity check `ar_ap_tieout` failed every night for any company with an unpaid supplier expense, which blocks
+  period close.
+- **Fix: the reports catch up, postings are unchanged.** New measure `ApOpenItemsSql.OPEN_EXPENSE_PAYABLES`: an
+  expense that is not void or deleted, names a supplier, and whose live accrual entry credited a payable control
+  account with that supplier as partner. Open amount = `amount − amountPaid`, in base currency at the expense's own
+  rate (every payment and advance settlement relieves the payable at that rate). Left out, as the ledger leaves them
+  out of AP: cash expenses, employee-paid expenses (reimbursement payable, no partner) and expenses approved before
+  ADR-S051.
+- **Readers that now include it** (deviation from Nest, which has no expense accrual):
+  - `GET /reports/ap/aging`, live and from its nightly snapshot: aged from the expense's due date, else its date;
+  - `GET /procurement/suppliers/balances` and `/stats`: payable, overdue, due soon;
+  - `GET /reports/ap/suppliers/:id/statement` (JSON, PDF, e-mail): the open items list the expense by its code, and
+    the accrual and payment lines carry the expense code as reference;
+  - report open items (`reporting.OpenItems`, kind `expense`): AP aging reports, the payment forecast, the
+    `ap.reconciliation` report, the tie-out snapshot and integrity check `ar_ap_tieout`. Before today the open amount
+    is rebuilt from the payments posted up to the date.
+- **Not changed.** The supplier-overpayment cap (`PaymentService.supplierOutstanding`) still counts bills only: a
+  supplier payment is allocated to bills, an expense is paid on the expense itself.
+- **No migration and no data repair.** The ledger was right. On live DEMO (read-only check, 2026-12-14) the measure
+  adds 1,280,000 for the one supplier that differed and every supplier then agrees with the ledger.
+- **Tests:** `ArApTieOutIT.supplierExpenseIsASupplierDebt` (accrue, part-pay, void),
+  `ArApTieOutIT.foreignSupplierExpenseAtItsOwnRate`, and `ExpenseAccrualIT` (the supplier balance equals the payable
+  account after every step: accrue, pay, void, edit, delete, cash-basis payment).

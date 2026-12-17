@@ -16,8 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * What the suppliers list and the supplier page show about money and activity (suppliers readiness SUPP-1, no Nest
  * counterpart). Payables use the one AP measure ({@link ApOpenItemsSql}: open vendor bills at their carrying rate plus
- * open receipt-voucher payables, less unapplied supplier payments), so a supplier's payable equals its row in the AP
- * aging report, and "overdue" is everything the aging puts outside its {@code current} bucket.
+ * open receipt-voucher payables and unpaid credit expenses, less unapplied supplier payments), so a supplier's payable
+ * equals its row in the AP aging report, and "overdue" is everything the aging puts outside its {@code current} bucket.
  */
 @Service
 @Transactional(readOnly = true)
@@ -28,13 +28,16 @@ public class SupplierBalanceService {
             + " 'active')";
 
     /**
-     * Per partner: open (gross open items), overdue (due at least one full day ago, as the aging's buckets),
-     * dueSoon (due within 7 days, not overdue), unapplied (unapplied payments). Four organisation parameters.
+     * Per partner: open (gross open items: bills, receipts not billed yet and, accounting Wave D1, unpaid credit
+     * expenses), overdue (due at least one full day ago, as the aging's buckets), dueSoon (due within 7 days, not
+     * overdue), unapplied (unapplied payments). Five organisation parameters.
      */
     private static final String AP_BY_PARTNER = "WITH items AS (SELECT b.\"partnerId\", b.base AS amt,"
             + " coalesce(b.\"dueDate\", b.\"issueDate\") AS due FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b UNION ALL"
             + " SELECT v.\"partnerId\", round(v.\"amountResidual\" * v.rate, 2), v.\"dueDate\" FROM ("
-            + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v), open AS (SELECT \"partnerId\", sum(amt) AS open,"
+            + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT x.\"partnerId\", x.base,"
+            + " coalesce(x.\"dueDate\", x.\"issueDate\") FROM (" + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x), open AS"
+            + " (SELECT \"partnerId\", sum(amt) AS open,"
             + " coalesce(sum(amt) FILTER (WHERE due <= now() - interval '1 day'), 0) AS overdue, coalesce(sum(amt)"
             + " FILTER (WHERE due > now() - interval '1 day' AND due < now() + interval '7 days'), 0) AS \"dueSoon\""
             + " FROM items GROUP BY 1), un AS (SELECT u.\"partnerId\", sum(u.base) AS unapplied FROM ("
@@ -78,7 +81,7 @@ public class SupplierBalanceService {
                 + " CURRENT_DATE + 30) AS \"certificatesExpiring\" FROM \"Partner\" p LEFT JOIN ap ON ap.\"partnerId\" ="
                 + " p.id LEFT JOIN \"SupplierProfile\" s ON s.\"partnerId\" = p.id AND s.\"organizationId\" ="
                 + " p.\"organizationId\" WHERE p.\"organizationId\" = ? AND p.\"deletedAt\" IS NULL AND p.id ="
-                + " ANY(string_to_array(?, ','))").params(org, org, org, org, org, csv));
+                + " ANY(string_to_array(?, ','))").params(org, org, org, org, org, org, csv));
     }
 
     /** Header figures for the suppliers list: counts by state and qualification, the payable book, open orders. */
@@ -96,7 +99,7 @@ public class SupplierBalanceService {
                 + " coalesce(sum(ap.overdue), 0) AS overdue, coalesce(sum(ap.\"dueSoon\"), 0) AS \"dueSoon\","
                 + " coalesce(sum(ap.unapplied), 0) AS unapplied, count(*) FILTER (WHERE ap.payable > 0.005) AS"
                 + " \"withBalance\", count(*) FILTER (WHERE ap.overdue > 0.005) AS \"withOverdue\" FROM ap")
-                .params(org, org, org, org)));
+                .params(org, org, org, org, org)));
         out.putAll(SqlRows.one(jdbc.sql("SELECT count(*) AS \"openOrders\", coalesce(sum(po.\"totalAmount\" * CASE WHEN"
                 + " po.\"exchangeRate\" > 0 THEN po.\"exchangeRate\" ELSE 1 END), 0) AS \"openOrdersValue\" FROM"
                 + " \"PurchaseOrder\" po WHERE po.\"organizationId\" = ? AND po.status::text IN " + OPEN_PO).param(org)));

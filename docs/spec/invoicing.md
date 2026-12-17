@@ -64,6 +64,12 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+### Unpaid supplier expenses in the AP aging and the supplier statement (accounting Wave D1, 2026-12-14)
+
+Owner decision S1. `GET /reports/ap/aging` and the supplier statement's open items include the unpaid part of a
+supplier's credit expense, because its accrual sits on the payable control account (ADR-S051). Response shapes are
+unchanged. Details and tests: `docs/spec/accounting.md`, "Accounting readiness Wave D", D1.
+
 ### Credit notes on sales-order invoices cannot restock (IIP J2, 2026-11-30)
 
 Spring-only documents (sales-order invoices, ADR-S094); Nest invoices are unaffected. `POST /credit-notes/:id/post`

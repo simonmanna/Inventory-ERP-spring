@@ -83,8 +83,12 @@ public class StatementService {
         }
         StringBuilder sql = new StringBuilder("SELECT e.id AS \"entryId\", e.\"entryNumber\", e.\"postingDate\","
                 + " e.description AS \"entryDescription\", e.\"sourceType\", e.\"sourceId\", l.description,"
-                + " l.\"baseDebit\" AS debit, l.\"baseCredit\" AS credit, d.\"documentNumber\", d.\"dueDate\"" + base
-                .replace("WHERE", "LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\" WHERE"));
+                + " l.\"baseDebit\" AS debit, l.\"baseCredit\" AS credit, coalesce(d.\"documentNumber\","
+                + " x.\"expenseCode\") AS \"documentNumber\", coalesce(d.\"dueDate\", CASE WHEN e.\"sourceType\" ="
+                + " 'expense_accrual' THEN x.\"dueDate\" END) AS \"dueDate\"" + base
+                // Wave D1: an expense's accrual and payments carry the expense code, as a bill's lines its number
+                .replace("WHERE", "LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\" LEFT JOIN \"Expense\" x ON x.id ="
+                        + " e.\"sourceId\" AND e.\"sourceType\" IN ('expense_accrual', 'expense_payment') WHERE"));
         if (from != null) {
             sql.append(" AND e.\"postingDate\" >= :from");
         }
@@ -259,7 +263,8 @@ public class StatementService {
     /**
      * Open documents bucketed by days past due ({@code current}, 1-30, 31-60, 61-90, 90+). A supplier's open items use
      * the one AP measure ({@link ApOpenItemsSql}, STMT-1): open bills at their carrying rate plus receipts not billed
-     * yet, less unapplied payments ({@code unapplied}), so {@code totalOpen} equals the supplier's AP aging row.
+     * yet and unpaid credit expenses (Wave D1), less unapplied payments ({@code unapplied}), so {@code totalOpen}
+     * equals the supplier's AP aging row.
      */
     private Map<String, Object> aging(boolean ar, String partnerId, Instant asOf) {
         List<Map<String, Object>> open = new ArrayList<>();
@@ -279,6 +284,11 @@ public class StatementService {
                     + " \"totalAmount\", round(v.\"amountResidual\" * v.rate, 2) AS \"amountResidual\" FROM ("
                     + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v WHERE v.\"partnerId\" = ?")
                     .params(org(), org(), partnerId)));
+            // Wave D1: the unpaid part of the supplier's credit expenses, in base currency as the bills
+            open.addAll(SqlRows.list(jdbc.sql("SELECT x.number AS \"documentNumber\", x.\"issueDate\", x.\"dueDate\","
+                    + " round(x.total * x.rate, 2) AS \"totalAmount\", x.base AS \"amountResidual\" FROM ("
+                    + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x WHERE x.\"partnerId\" = ? ORDER BY x.\"dueDate\""
+                    + " NULLS LAST").params(org(), partnerId)));
             unapplied = jdbc.sql("SELECT COALESCE(sum(u.base), 0) FROM (" + ApOpenItemsSql.UNAPPLIED_SUPPLIER_PAYMENTS
                     + ") u WHERE u.\"partnerId\" = ?").params(org(), partnerId).query(BigDecimal.class).single();
         }
