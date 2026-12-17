@@ -60,5 +60,6 @@ DEMO has yearly periods only, so "close a month" was not possible; the year was 
 ## Not covered
 
 - The gates on `main` after the merge, and the browser pass on the deployed server.
-- A point-in-time-recovery drill (WAL archiving is off on the demo server).
+- A point-in-time-recovery drill on the server (WAL archiving is off on the demo server). One was run on a scratch
+  copy afterwards: `2026-12-15-acct-wave-d-pitr-drill.md`.
 - Companies other than DEMO.

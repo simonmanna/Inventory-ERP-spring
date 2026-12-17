@@ -1737,7 +1737,7 @@ Still open after Wave D (none of it is code in this module's posting engine):
 | Close rehearsal on the copy: close a month, reopen it, close the year | operator | rehearsed 2026-12-15: the year closed, reopened and closed again (DEMO has yearly periods only), after the D9 fixes' API steps and one DEMO data repair in the copy. To repeat after the merge |
 | Browser pass of the finance screens on DEMO, zero console errors | operator | rehearsed 2026-12-15 on the copy: 21 screens, zero console errors. To repeat after the deploy |
 | Volume result | — | recorded in D7: within budget |
-| Point-in-time-recovery drill (`docs/runbooks/wal-pitr.md`) | operator, on the production server | not done; WAL archiving is off on the demo box |
+| Point-in-time-recovery drill (`docs/runbooks/wal-pitr.md`) | operator, on the production server | drilled 2026-12-15 on a scratch copy of the live backup ([record](../audits/2026-12-15-acct-wave-d-pitr-drill.md)): recovery to the minute works, and the runbook was corrected in three places. Still to do on the production server once archiving is on there |
 | Production server checklist: HTTPS, off-site encrypted backup, WAL archiving, alert delivery, disk headroom | owner | open (S2) |
 | DEMO: the till shift opened on 2026-11-08 on the general Cash account cannot be closed, so DEMO cannot close a period | owner | open: a data decision ([record](../audits/2026-12-15-acct-wave-d-gate-rehearsal.md)) |
 | A company with one user: the shift's own cashier may not reconcile it (Nest rule), so that user cannot make a shift final and cannot close a period with a till shift in it | owner | open: keep the rule (a second user is needed), or allow it per company with an audit entry |
