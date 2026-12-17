@@ -48,6 +48,9 @@ export interface MenuIngredient {
   organizationId: string;
   menuItemId: string;
   productId: string;
+  /** W3: the product variant this ingredient is issued from (null = the product itself). */
+  variantId?: string | null;
+  variant?: { id: string; name: string; sku?: string | null } | null;
   quantity: string;
   product?: MenuIngredientProduct;
 }
@@ -102,6 +105,8 @@ export interface CreateCategoryInput {
 export interface IngredientInput {
   productId: string;
   quantity?: number;
+  /** W3: one variant of the product (optional). */
+  variantId?: string | null;
 }
 
 export interface CreateMenuItemInput {

@@ -75,7 +75,8 @@ export interface ComboFE {
   price: number;
   description: string | null;
   imageUrl: string | null;
-  items: Array<{ productId: string; productName: string; quantity: number }>;
+  /** W3: `variantId` / `variantName` when the component is one variant of its product. */
+  items: Array<{ productId: string; productName: string; quantity: number; variantId?: string | null; variantName?: string | null }>;
 }
 
 export interface PaginatedModifierGroups {
@@ -171,7 +172,7 @@ export function useCreateModifier() {
 export function useCreateCombo() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { name: string; price: number; description?: string; imageUrl?: string; items: Array<{ productId: string; quantity: number }> }) =>
+    mutationFn: async (body: { name: string; price: number; description?: string; imageUrl?: string; items: Array<{ productId: string; quantity: number; variantId?: string }> }) =>
       (await api.post('/pos/modifiers/combos', body)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-combos'] }),
   });
@@ -180,7 +181,7 @@ export function useCreateCombo() {
 export function useUpdateCombo() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { id: string; name?: string; price?: number; description?: string | null; imageUrl?: string | null; items?: Array<{ productId: string; quantity: number }> }) => {
+    mutationFn: async (body: { id: string; name?: string; price?: number; description?: string | null; imageUrl?: string | null; items?: Array<{ productId: string; quantity: number; variantId?: string }> }) => {
       const { id, ...payload } = body;
       return (await api.patch(`/pos/modifiers/combos/${id}`, payload)).data;
     },

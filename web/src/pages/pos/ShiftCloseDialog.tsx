@@ -33,7 +33,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { useCloseShift } from './api';
+import { tillUserCan, useCloseShift } from './api';
 import { TipsPayoutPanel } from './TipsPayoutPanel';
 import {
   buildClosingStatementHtml, buildClosingStatementText, type ClosingStatementInput,
@@ -715,11 +715,13 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
     // one poll behind (a sale settled in the last seconds would be missing from the printed statement). Cashiers
     // without pos:reports fall back to the last polled figures.
     let report: any = recon?.report ?? {};
-    try {
-      const frozen = (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data;
-      if (frozen && typeof frozen === 'object') report = frozen;
-    } catch {
-      /* keep the polled figures */
+    if (tillUserCan('pos:reports')) {  // W3: not asked for when the server would refuse it
+      try {
+        const frozen = (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data;
+        if (frozen && typeof frozen === 'object') report = frozen;
+      } catch {
+        /* keep the polled figures */
+      }
     }
     setStatement({
       openingFloat: session.openingFloat,

@@ -13,6 +13,10 @@ the real deployment shape. ITs alone do not.
   (W2); stream tickets (W3); capability profiles (W4).
 - Demo data: `tools/demo-data/restaurant/run.py --confirm DEMO [--restaurant-mode]` (zones, 18 tables, Kitchen and Bar
   stations with printers, menu, modifiers).
+- **Till roles (W3 browser pass):** every role that opens a shift on the web till needs `cash_register:read`, next
+  to its POS permissions. The seeded Cashier and Waiter roles do not have it: without it the open-shift dialog shows
+  "No active cash registers" for a cashier who signs in herself. Add it in Settings → Roles. See
+  `docs/audits/2026-12-08-pos-terminals-readiness.md`, "New blocker".
 - Every terminal, KDS screen and relay is registered as a device with a branch. The server issues each device a unique
   receipt prefix (`GET /sync/devices` lists them; W5).
 
@@ -65,6 +69,13 @@ Use two waiter terminals (T1, T2), one KDS per station, and the cashier till.
 14. **Close shift** with blind close (if the capability is on). The Z-report matches the payments; with the service
     charge on, it shows `Service charge` in the categories and the service-charge total; with tips, the tips collected
     and paid out on their own.
+
+**Terminals readiness W3, before the close** (drill steps 7.1–7.3). On the terminal open More:
+- Safe drop: amount, the safe, a manager's e-mail and PIN. Expected cash falls; without the manager it is refused.
+- Bank deposit: amount, the bank, the slip number. The cashier of the shift does this alone.
+- Cash In, Cash Out and No sale are in the same dialog. All of them need a connection.
+- A stock-tracked dish shows the servings left on its tile (amber at 5 or fewer, red at zero).
+- Merge two tables, void one line with a manager PIN, settle: one bill, both tables free.
 
 ## 3. Offline drill (web till)
 
@@ -154,6 +165,7 @@ ERP_BASE=http://127.0.0.1:3021/api/v1 DRILL_PASSWORD='<drill users password>' py
   | sarah | cashier |
   | chef | KDS |
 
+  `--waiter2-email` puts another user in the second waiter's place (they need `pos:checkout` and `pos:void`).
   `--cashier-email` puts another user on the till. When that user is the manager, the admin approves the close, and
   the drill gives the admin the reversed manager PIN.
 
@@ -187,24 +199,33 @@ ERP_BASE=http://127.0.0.1:3021/api/v1 DRILL_PASSWORD='<drill users password>' py
 | 2.12 | Service charge: the drill turns it on (10 %, taxable, dine-in) and restores the old setting afterwards, even after a failure. It uses the default sales tax, or the first VAT when none is set. A table bill shows the charge on the quote, the pre-bill and the invoice line (account 4150), in whole UGX; the GL has Cr 4150 = the charge and Cr VAT = the tax on it. A takeaway walk-in gets no charge. Refunding 1 of 2 items reverses half the charge (`refundedQty` 0.5). |
 | 2.13 | Tips. A cash tip: 40,000 handed for 26,000 with a 5,000 tip gives 9,000 change; the drawer grows by bill + tip; GL Dr drawer / Cr 2190. Replaying the same key records one tip. A card tip: Dr card account / Cr 2190, drawer unchanged. A tip on a split bill. Invoices exclude tips; X `tipsCollected` grows by the tips and `salesTotal` by the bills only. |
 | 2.14 | The manager (`cash_session:cash_out`) pays out the outstanding tips on the cashier's shift; the cashier, without that permission, gets 403. One unit more than outstanding is refused (400); the exact amount posts Dr 2190 / Cr drawer, expected cash drops by it, and 2190 for the shift nets to 0. Then close the shift (the manager approves leaving card and MoMo uncounted). Z tenders = payments by tender, net of refunds. Z shows the tips collected and paid out with 0 outstanding, and `serviceChargeTotal` = the service-charge lines of the shift's invoices. |
+| 7.1 | Stock badge (W3): `GET /pos/stock-levels` lists the tracked steak with servings = the ingredient left at the till's stock location (on hand less reserved); a dish that is not stock-tracked gets no figure. |
+| 7.2 | Merge and void (W3): one table is merged into another, a line of the merged order is voided with a manager PIN and the table is settled. One invoice of the lines that were left, paid in full; the merged-away order can no longer be settled; both tables are free. |
+| 7.3 | Safe drop and bank deposit from the till (W3): the drop targets list the safes and banks without balances; a pay-out without a manager is refused; with the manager's PIN the drop posts; the cashier banks cash alone; expected cash falls by both. |
 | 3 | The device is enrolled and gets `devicePrefix` on pull. Two `sale.checkout` ops numbered `OFF-<prefix>-<seq>` are applied; the replay answers `replayed`; each sale is in the shift once. |
 | 4 | A branch relay pulls and acks. Two relays pulling in parallel never get the same job. A branch-B relay sees and acks nothing of branch A. A revoked relay gets 401, and its leased jobs end `uncertain` and listed in print health. |
 | 5 | Replica 2's stream gets replica 1's signal in under 2 s. After replica 2 restarts, the old ticket gets 401, and a new ticket gets `hello` and then signals. |
 | 6 | Each shift invoice has a balanced journal equal to its total. Allocations = invoices and Z = payments. Service-charge lines = GL Cr 4150 on sales = Z, and the refunded share = GL Dr 4150 on refunds. Tips: `PosTip` collected / paid out = Z, and 2190 for the shift = collected − paid out (0). No print job is left failed or uncertain, and no dead letter is open on the drill device. |
+
+Since W3, §2.5 also checks that the unconfirmed ticket raises the `pos_print_failed` alert once (when the alerts module
+is on, `ENABLE_ALERTS=true`), and §6 checks that the drawer's ledger balance equals the cash counted at close after the
+drop and the deposit. The float of a new shift is read from the drawer's ledger when `--psql` is given.
 
 **Still manual:**
 - paper legibility on a real printer;
 - in the browser: the terminal's print banner, the "queued" toast and the "Ready" badge;
 - a browser till offline across a reload (§3.1–3.2), and the update prompt (§3.4);
 - the Android relay and `tools/print-relay` on real hardware;
-- a real load balancer for §5.
+- a real load balancer for §5;
+- the More dialog on the till (Cash In, Cash Out, No sale, Safe drop, Bank deposit) and the stock badge on the tiles,
+  in a browser.
 
 ## Go / no-go
 
 | Gate | Evidence | Go when |
 |---|---|---|
 | No silent failure | §2.4, §2.5, print banner / Printers page | every unprinted ticket was visible and retryable |
-| No financial inconsistency | §2.8–2.9, §3, §6 | one payment per bill; Z = payments = GL |
+| No financial inconsistency | §2.8–2.9, §3, §6, §7.2–7.3 | one payment per bill; Z = payments = GL; drawer ledger = counted cash |
 | Deployment drill | §2–§5 for the chosen mode | all steps pass |
 | Deviations approved | owner sign-off | recorded in `docs/spec/pos.md` |
 

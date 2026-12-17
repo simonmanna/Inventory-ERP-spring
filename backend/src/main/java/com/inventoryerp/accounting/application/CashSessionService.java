@@ -1095,6 +1095,46 @@ public class CashSessionService {
         });
     }
 
+    /**
+     * POS readiness W3: where the cashier of an open shift may send drawer cash from the till. {@code safes} are the
+     * cash and petty-cash accounts that are no register's drawer (a safe drop is a pay-out to one of them);
+     * {@code banks} are the bank accounts (a deposit through {@link #recordBankDeposit}). The cashier holds no
+     * {@code account:read}, so the till cannot list accounts itself. No balance is returned.
+     */
+    public Map<String, Object> dropTargets(String sessionId) {
+        String organizationId = org();
+        Map<String, Object> s = session(sessionId);
+        if (s == null) {
+            throw ApiException.notFound("Cash session not found");
+        }
+        if (!Objects.equals(s.get("userId"), TenantContext.userId()) && !TenantContext.has("cash_session:reconcile")) {
+            throw ApiException.forbidden("This cash session belongs to a different cashier");
+        }
+        String drawer = registerCashAccount(s);
+        List<Map<String, Object>> safes = new ArrayList<>();
+        List<Map<String, Object>> banks = new ArrayList<>();
+        for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, a.\"bankName\", a.\"currencyId\","
+                + " c.key AS cat_key FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                + " WHERE a.\"organizationId\" = ? AND c.key IN ('cash', 'petty_cash', 'bank') AND a.\"isActive\" = true"
+                + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.id <> ?"
+                + " AND NOT EXISTS (SELECT 1 FROM \"CashRegister\" r WHERE r.\"organizationId\" = a.\"organizationId\""
+                + " AND r.\"defaultAccountId\" = a.id AND r.\"deletedAt\" IS NULL)"
+                + " AND NOT EXISTS (SELECT 1 FROM \"CashSession\" o WHERE o.\"organizationId\" = a.\"organizationId\""
+                + " AND o.status = 'open' AND o.\"drawerAccountId\" = a.id)"
+                + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").params(organizationId, drawer == null ? "" : drawer))) {
+            boolean bank = "bank".equals(a.get("cat_key"));
+            Map<String, Object> row = body("id", a.get("id"), "code", a.get("code"), "name", a.get("name"));
+            if (bank) {
+                row.put("bankName", a.get("bankName"));
+                row.put("currencyId", a.get("currencyId"));
+                banks.add(row);
+            } else {
+                safes.add(row);
+            }
+        }
+        return body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks);
+    }
+
     // ------------------------------------------------------------------ banking / variance / reconcile
 
     /** Bank the drawer's cash from an open shift (movement) or after close (journal from the drawer). */

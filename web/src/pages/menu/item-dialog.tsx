@@ -45,6 +45,7 @@ import {
   useAssignAccompanimentGroup,
   useUnassignAccompanimentGroup,
 } from '@/pages/pos/pos-features-api';
+import { ComponentVariantSelect } from '@/components/products/ComponentVariantSelect';
 import { tx } from '@/lib/i18n/tx';
 import { formatCurrency } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
@@ -171,6 +172,7 @@ export function ItemDialog({ open, item, categories, onOpenChange, onSubmit }: P
       item.ingredients && item.ingredients.length > 0
         ? item.ingredients.map((ing) => ({
             productId: ing.productId,
+            variantId: ing.variantId ?? null,
             quantity: Number(ing.quantity ?? 1),
             _key: ing.id ?? Math.random().toString(36).slice(2, 10),
           }))
@@ -198,7 +200,9 @@ export function ItemDialog({ open, item, categories, onOpenChange, onSubmit }: P
     }
   }, [open, item?.id]);
 
-  const ingredientIds = ingredients.map((ingredient) => ingredient.productId).filter(Boolean);
+  // W3: a product may appear once per variant
+  const ingredientIds = ingredients.filter((ingredient) => ingredient.productId)
+    .map((ingredient) => `${ingredient.productId}|${ingredient.variantId ?? ''}`);
   const valid = Boolean(name.trim())
     && (!isInventoryTracked || ingredients.length > 0)
     && ingredients.every((ingredient) => Boolean(ingredient.productId) && Number(ingredient.quantity) > 0)
@@ -263,9 +267,11 @@ export function ItemDialog({ open, item, categories, onOpenChange, onSubmit }: P
                 stationCode: stationCode || null,
                 isAvailable,
                 isInventoryTracked,
-                ingredients: ingredients.map(({ productId, quantity }) => ({
+                ingredients: ingredients.map(({ productId, quantity, variantId }) => ({
                   productId,
                   quantity: quantity ?? 1,
+                  // W3: sent only when a variant is chosen (an older API rejects the unknown field)
+                  ...(variantId ? { variantId } : {}),
                 })),
               });
               onOpenChange(false);
@@ -433,7 +439,7 @@ export function ItemDialog({ open, item, categories, onOpenChange, onSubmit }: P
                   <Select
                     value={ing.productId || '_pick'}
                     onValueChange={(v) => setIngredients((s) =>
-                      s.map((row, i) => i === idx ? { ...row, productId: v === '_pick' ? '' : v } : row))}
+                      s.map((row, i) => i === idx ? { ...row, productId: v === '_pick' ? '' : v, variantId: null } : row))}
                   >
                     <SelectTrigger className="flex-1">
                       <SelectValue placeholder={tx('Pick product')} />
@@ -449,6 +455,9 @@ export function ItemDialog({ open, item, categories, onOpenChange, onSubmit }: P
                       ))}
                     </SelectContent>
                   </Select>
+                  <ComponentVariantSelect productId={ing.productId} value={ing.variantId}
+                    onChange={(variantId) => setIngredients((s) =>
+                      s.map((row, i) => i === idx ? { ...row, variantId } : row))} />
                   <Input
                     type="number" min="0.001" step="0.001"
                     className="w-24"

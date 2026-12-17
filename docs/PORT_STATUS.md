@@ -2400,3 +2400,13 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 - [x] Customer dialog: unpaid sales on account with "Receive payment"
 - Tests: web `w2b-till.test.ts` (10)
 - [ ] Not exercised in a browser yet: the Playwright pass of both tills is Wave 3
+
+### POS terminals readiness W3 (2026-12-17, branch `phase/R-pos-ready-w3`; `docs/spec/pos.md` "Terminals readiness W3"; V863)
+- [x] Recipe ingredient / combo component as a product variant (`MenuProduct.variantId`, `ComboItem.variantId`,
+  `InvoiceItemRecipeIngredient.variantId`); variant picker in the recipe and combo editors
+- [x] `GET /pos/stock-levels` (new route, 256 POS routes) and the stock badge on the tiles of both tills
+- [x] `GET /cash-sessions/{id}/drop-targets` (new route); safe drop and bank deposit on both tills; Cash In, Cash Out
+  and No sale on the cafe / restaurant till
+- [x] Alerts `pos_print_failed`, `pos_fiscal_failed`; four gauges and Prometheus rules
+- Tests: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT` (catalog 15), `PosSaleIT` route matrix; web
+  `w3-till.test.ts` (7)

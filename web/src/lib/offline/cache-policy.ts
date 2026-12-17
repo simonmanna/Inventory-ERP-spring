@@ -43,6 +43,8 @@ export const RULES: readonly Rule[] = [
     'sync-sales-reviews', 'sync-payment-reconciliation', 'gate-pass',
     // R-series POS fiscal outbox: send status changes every minute
     'pos-fiscal', 'pos-fiscal-queue',
+    // W3 till stock badges: on-hand shown as current must not be an old figure
+    'pos-stock-levels',
     // previews and pickers (transient, query-specific)
     /-preview$/, 'search-picker', 'product-picker', 'report-filter', 'mrp-run', 'process-period',
     // files are fetched through signed URLs that expire

@@ -31,7 +31,7 @@ const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString
 
 function componentSummary(c: ComboFE): string {
   return (c.items ?? [])
-    .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}`)
+    .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}${it.variantName ? ` (${it.variantName})` : ''}`)
     .join(' + ');
 }
 

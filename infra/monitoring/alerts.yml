@@ -76,6 +76,38 @@ groups:
           summary: "POS stock-posting jobs failed every attempt"
           description: "On-hand is behind actual sales for those invoices. Retry or abandon them in Inventory → Posting Monitor (Jobs). See runbook: stock-posting."
 
+      - alert: PosPrintJobsFailed
+        expr: max(erp_pos_print_jobs_failed{job="inventory-erp-api"}) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Kitchen tickets failed to print"
+          description: "A kitchen ticket failed or may not have printed. Retry, confirm or reprint it from the terminal or the kitchen screen. See runbook: pos-restaurant-pilot."
+
+      - alert: PosPrintJobsStuck
+        expr: max(erp_pos_print_jobs_stuck{job="inventory-erp-api"}) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Kitchen tickets are waiting for a printer"
+          description: "Print jobs have been queued for more than 10 minutes: a printer or its relay device is off or unreachable. See POS → Printers."
+
+      - alert: PosFiscalQueueFailed
+        expr: max(erp_pos_fiscal_failed{job="inventory-erp-api"}) > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "POS fiscal operations failed"
+          description: "Receipts were issued without a fiscal number. Retry or resolve them in POS → Fiscal queue."
+
+      - alert: PosFiscalQueueStuck
+        expr: max(erp_pos_fiscal_stuck{job="inventory-erp-api"}) > 0
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "POS fiscal operations are unanswered"
+          description: "Fiscal operations have waited more than an hour for the tax authority. Check the connection to the fiscal provider."
+
       - alert: InventoryIntegrityFindingsOpen
         expr: max by (kind) (erp_inventory_integrity_open{job="inventory-erp-api",kind!~"integrity_valuation_.*"}) > 0
         for: 1h

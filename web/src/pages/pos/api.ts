@@ -339,6 +339,94 @@ export function useRecordBankDeposit() {
   });
 }
 
+/** W3: the safe and bank accounts the cashier of a shift may send drawer cash to (no balances). */
+export interface DropTarget { id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null }
+export interface DropTargets { sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[] }
+
+/** `GET /cash-sessions/{id}/drop-targets` (cash_session:open). Read when a till cash dialog opens. */
+export function useDropTargets(sessionId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['cash-session', 'drop-targets', sessionId],
+    queryFn: async () => (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data,
+    enabled: !!sessionId && enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/**
+ * W3: whether the user a till request runs as holds a permission: the till user who PINned in, else the signed-in
+ * user. Used to leave out a request the server would refuse (a refusal shows a message and a console error).
+ */
+export function tillUserCan(permission: string): boolean {
+  const posUser = usePosAuthStore.getState().user;
+  return posUser ? posUser.permissions.includes(permission) : useAuthStore.getState().hasPermission(permission);
+}
+
+/**
+ * W3: the accounts a Cash In / Cash Out may name as its other side, read when the dialog opens. A user holding
+ * `account:read` gets every posting account. A cashier does not hold it: the account list is not requested, and the
+ * list is the safes and banks of the shift's drop targets.
+ */
+export function useCounterpartAccounts(sessionId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['cash-session', 'counterparts', sessionId],
+    enabled: !!sessionId && enabled,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async (): Promise<DropTarget[]> => {
+      if (tillUserCan('account:read')) try {
+        const all: DropTarget[] = [];
+        for (let page = 1; page <= 50; page++) {
+          const res = (await api.get<PaginatedResult<any>>('/accounts', {
+            params: { page, pageSize: 1000 }, silentForbidden: true,
+          } as any)).data;
+          for (const a of res.data ?? []) {
+            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) all.push({ id: a.id, code: a.code, name: a.name });
+          }
+          if (page >= (res.meta?.totalPages ?? 1) || (res.data ?? []).length === 0) break;
+        }
+        return all;
+      } catch (e: any) {
+        if (e?.response?.status !== 403) throw e;
+      }
+      const targets = (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data;
+      return [...targets.safes, ...targets.banks];
+    },
+  });
+}
+
+/** W3: what the till can still sell at its stock location (`GET /pos/stock-levels`, pos:read). */
+export interface TillStockLevels {
+  locationId: string | null;
+  products: Array<{ productId: string; variantId: string | null; available: string }>;
+  menuItems: Array<{ menuItemId: string; servings: number }>;
+}
+
+const NO_LEVELS: TillStockLevels = { locationId: null, products: [], menuItems: [] };
+
+/**
+ * Stock levels for the tile badges, refreshed every minute while the till is open. Tolerates an API that predates
+ * the route (404 → no badges) and never blocks the till: a failed read shows no badge.
+ */
+export function useTillStockLevels(cashSessionId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['pos-stock-levels', cashSessionId ?? null],
+    queryFn: async (): Promise<TillStockLevels> => {
+      try {
+        return (await api.get<TillStockLevels>('/pos/stock-levels', { params: { cashSessionId } })).data ?? NO_LEVELS;
+      } catch (e: any) {
+        if (e?.response?.status === 404) return NO_LEVELS;
+        throw e;
+      }
+    },
+    enabled,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
 export function useUpdateVariance() {
   const qc = useQueryClient();
   return useMutation({

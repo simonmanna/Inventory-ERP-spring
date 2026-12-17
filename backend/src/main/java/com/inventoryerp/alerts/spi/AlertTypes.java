@@ -23,6 +23,10 @@ public final class AlertTypes {
     public static final String EXPIRING_LOT = "expiring_lot";
     /** IIP E8: locations with ABC-classified products due for a cycle count (opt-in setting). */
     public static final String CYCLE_COUNT_DUE = "cycle_count_due";
+    /** POS readiness W3: kitchen print jobs that failed, may have printed, or are stuck in the queue. */
+    public static final String POS_PRINT_FAILED = "pos_print_failed";
+    /** POS readiness W3: POS fiscal operations that failed, or whose outcome has stayed unknown. */
+    public static final String POS_FISCAL_FAILED = "pos_fiscal_failed";
 
     /** Scanned every hour: what the yard should act on today. */
     public static final String HOURLY = "hourly";
@@ -84,7 +88,13 @@ public final class AlertTypes {
                     "Lead days before a lot expires; blank uses the inventory setting Expiry Alert Lead Days (default"
                             + " 30)", REPEAT_WEEKLY, BELL_AND_EMAIL),
             new Definition(CYCLE_COUNT_DUE, "Cycle counts due", DAILY, null, null, null, REPEAT_WEEKLY,
-                    BELL_AND_EMAIL));
+                    BELL_AND_EMAIL),
+            new Definition(POS_PRINT_FAILED, "Kitchen tickets not printed", HOURLY, BigDecimal.ZERO, "hours",
+                    "Alert when a kitchen ticket has been failed, unconfirmed or waiting this many hours (a waiting"
+                            + " ticket always gets 10 minutes)", REPEAT_DAILY, BELL_AND_EMAIL),
+            new Definition(POS_FISCAL_FAILED, "POS fiscal receipts not issued", HOURLY, new BigDecimal("1"), "hours",
+                    "Alert when a fiscal operation has been unanswered this many hours; a failed one alerts at once",
+                    REPEAT_DAILY, BELL_AND_EMAIL));
 
     /** Who receives a type until its rule says otherwise. */
     public static final String DEFAULT_RECIPIENT_PERMISSION = Permissions.ALERTS__READ;
@@ -94,7 +104,9 @@ public final class AlertTypes {
      * who can act on them). A rule's own recipient permission still wins.
      */
     private static final Map<String, String> TYPE_RECIPIENT_PERMISSIONS = Map.of(EXPIRING_LOT,
-            Permissions.INVENTORY_DOC__APPROVE, CYCLE_COUNT_DUE, Permissions.INVENTORY_COUNT__SUBMIT);
+            Permissions.INVENTORY_DOC__APPROVE, CYCLE_COUNT_DUE, Permissions.INVENTORY_COUNT__SUBMIT,
+            // POS readiness W3: the people who can reprint a ticket or retry a fiscal operation
+            POS_PRINT_FAILED, Permissions.POS__OVERRIDE, POS_FISCAL_FAILED, Permissions.POS__OVERRIDE);
 
     /** Who receives {@code type} until its rule says otherwise. */
     public static String defaultRecipientPermission(String type) {

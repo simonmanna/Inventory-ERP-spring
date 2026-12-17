@@ -710,8 +710,8 @@ public class PosInvoiceService {
                 continue; // R1: a fee line needs no stock
             }
             if (it.get("comboId") != null) {
-                List<Map<String, Object>> comps = SqlRows.list(jdbc.sql("SELECT ci.\"productId\", ci.quantity,"
-                        + " p.\"salesUomId\" FROM \"ComboItem\" ci JOIN \"Combo\" c ON c.id = ci.\"comboId\""
+                List<Map<String, Object>> comps = SqlRows.list(jdbc.sql("SELECT ci.\"productId\", ci.\"variantId\","
+                        + " ci.quantity, p.\"salesUomId\" FROM \"ComboItem\" ci JOIN \"Combo\" c ON c.id = ci.\"comboId\""
                         + " LEFT JOIN \"Product\" p ON p.id = ci.\"productId\" AND p.\"organizationId\" = c.\"organizationId\""
                         + " WHERE c.id = ? AND c.\"organizationId\" = ? AND c.\"isActive\" = true").params(it.get("comboId"), orgId));
                 if (comps.isEmpty()) {
@@ -726,19 +726,21 @@ public class PosInvoiceService {
                     if (base == null) {
                         continue;
                     }
-                    atp((String) c.get("productId"), null, warehouse, base, "Low stock for \"" + it.get("description")
+                    atp((String) c.get("productId"), (String) c.get("variantId"), warehouse, base,
+                            "Low stock for \"" + it.get("description")
                             + "\": need " + JsNumbers.dec(base) + " of component, %s available", atpMode, orderId);
                 }
             } else if (it.get("menuItemId") != null) {
-                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
-                        + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(it.get("menuItemId"),
-                                orgId))) {
+                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity,"
+                        + " \"uomId\" FROM \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                        .params(it.get("menuItemId"), orgId))) {
                     BigDecimal q = Money.qtyMul(ing.get("quantity"), it.get("quantity"));
                     BigDecimal base = baseQty((String) ing.get("productId"), (String) ing.get("uomId"), q);
                     if (base == null) {
                         continue;
                     }
-                    atp((String) ing.get("productId"), null, warehouse, base, "Low stock for \"" + it.get("description")
+                    atp((String) ing.get("productId"), (String) ing.get("variantId"), warehouse, base,
+                            "Low stock for \"" + it.get("description")
                             + "\": need " + JsNumbers.dec(base) + " of ingredient, %s available", atpMode, orderId);
                 }
             } else if (it.get("productId") != null) {
@@ -781,11 +783,11 @@ public class PosInvoiceService {
                 continue;
             }
             if (it.get("comboId") != null) {
-                for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT ci.\"productId\", ci.quantity,"
-                        + " p.\"salesUomId\" FROM \"ComboItem\" ci JOIN \"Combo\" c ON c.id = ci.\"comboId\""
+                for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT ci.\"productId\", ci.\"variantId\","
+                        + " ci.quantity, p.\"salesUomId\" FROM \"ComboItem\" ci JOIN \"Combo\" c ON c.id = ci.\"comboId\""
                         + " LEFT JOIN \"Product\" p ON p.id = ci.\"productId\" AND p.\"organizationId\" = c.\"organizationId\""
                         + " WHERE c.id = ? AND c.\"organizationId\" = ?").params(it.get("comboId"), orgId))) {
-                    addNeed(need, (String) c.get("productId"), null, baseQty((String) c.get("productId"),
+                    addNeed(need, (String) c.get("productId"), (String) c.get("variantId"), baseQty((String) c.get("productId"),
                             (String) c.get("salesUomId"), Money.qtyMul(c.get("quantity"), lineQty)));
                 }
             } else if (it.get("menuItemId") != null) {
@@ -804,10 +806,10 @@ public class PosInvoiceService {
                     multiplier = Double.isFinite(mv) && mv > 0 ? mv : 1;
                 }
                 BigDecimal effective = Money.qtyMul(lineQty, multiplier);
-                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
-                        + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(it.get("menuItemId"),
-                                orgId))) {
-                    addNeed(need, (String) ing.get("productId"), null, baseQty((String) ing.get("productId"),
+                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity,"
+                        + " \"uomId\" FROM \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                        .params(it.get("menuItemId"), orgId))) {
+                    addNeed(need, (String) ing.get("productId"), (String) ing.get("variantId"), baseQty((String) ing.get("productId"),
                             (String) ing.get("uomId"), Money.qtyMul(ing.get("quantity"), effective)));
                 }
             } else if (it.get("productId") != null) {
@@ -1871,9 +1873,11 @@ public class PosInvoiceService {
                                 ? Money.div(SqlRows.dec(ing, "totalValue"), SqlRows.dec(ing, "unitCost"))
                                 : SqlRows.dec(ing, "quantity");
                 BigDecimal returnQty = baseQty.multiply(fraction).setScale(6, RoundingMode.HALF_UP);
-                String ingVariant = src.get("menuItemId") == null && ing.get("componentType") == null
-                        && java.util.Objects.equals(ing.get("productId"), src.get("productId"))
-                        ? issuedVariant(inv, src.get("productId"), (String) src.get("variantId")) : null;
+                // W3 (V863): a recipe ingredient or combo component issued from a variant goes back to that variant
+                String ingVariant = ing.get("variantId") != null ? (String) ing.get("variantId")
+                        : src.get("menuItemId") == null && ing.get("componentType") == null
+                                && java.util.Objects.equals(ing.get("productId"), src.get("productId"))
+                                        ? issuedVariant(inv, src.get("productId"), (String) src.get("variantId")) : null;
                 // IPR 1d: never more than the sale still has out of the product (earlier voids, refunds, cancels).
                 returnQty = Money.min(returnQty, stillOut(inv, (String) ing.get("productId"), ingVariant));
                 if (returnQty.signum() <= 0) {
@@ -1882,10 +1886,7 @@ public class PosInvoiceService {
                 BigDecimal returnValue = SqlRows.dec(ing, "totalValue").multiply(fraction);
                 StockMove mv = StockMove.of((String) ing.get("productId"), locId, PosSql.decOf(returnQty.doubleValue()));
                 // A plain product line's snapshot row is the product itself: restock the variant it was sold from.
-                if (src.get("menuItemId") == null && ing.get("componentType") == null
-                        && java.util.Objects.equals(ing.get("productId"), src.get("productId"))) {
-                    mv.variantId = issuedVariant(inv, src.get("productId"), (String) src.get("variantId"));
-                }
+                mv.variantId = ingVariant;
                 mv.unitCost = PosSql.decOf((SqlRows.dec(ing, "totalValue").signum() > 0
                         ? Money.div(returnValue, returnQty) : SqlRows.dec(ing, "unitCost")).doubleValue());
                 mv.reference = "Refund " + refundId;
@@ -2187,9 +2188,9 @@ public class PosInvoiceService {
                 if (!Boolean.TRUE.equals(tracked)) {
                     continue;
                 }
-                List<Map<String, Object>> recipe = SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
-                        + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(it.get("menuItemId"),
-                                orgId));
+                List<Map<String, Object>> recipe = SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity,"
+                        + " \"uomId\" FROM \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                        .params(it.get("menuItemId"), orgId));
                 Set<String> trackedIngredients = trackedProducts(orgId, recipe.stream()
                         .map(r -> (String) r.get("productId")).toList());
                 for (Map<String, Object> ing : recipe) {
@@ -2199,7 +2200,8 @@ public class PosInvoiceService {
                     BigDecimal q = baseQty((String) ing.get("productId"), (String) ing.get("uomId"),
                             Money.qtyMul(ing.get("quantity"), lineQty));
                     if (q != null && q.signum() > 0) {
-                        byCell.merge(java.util.Arrays.asList((String) ing.get("productId"), null), q, BigDecimal::add);
+                        byCell.merge(java.util.Arrays.asList((String) ing.get("productId"), (String) ing.get("variantId")), q,
+                                BigDecimal::add);
                     }
                 }
             } else if (it.get("productId") != null) {
@@ -2925,7 +2927,8 @@ public class PosInvoiceService {
             if (components.isEmpty()) {
                 throw new IllegalStateException("Combo has no immutable stock-component snapshot");
             }
-            for (Object o : StockMove.inLockOrder(components, r -> (String) PosSql.map(r).get("productId"), r -> null)) {
+            for (Object o : StockMove.inLockOrder(components, r -> (String) PosSql.map(r).get("productId"),
+                    r -> (String) PosSql.map(r).get("variantId"))) {
                 Map<String, Object> c = PosSql.map(o);
                 BigDecimal quantity = Money.qtyMul(c.get("quantity"), it.get("quantity"));
                 if (quantity.signum() <= 0) {
@@ -2936,6 +2939,7 @@ public class PosInvoiceService {
                     continue;
                 }
                 StockMove mv = StockMove.of((String) c.get("productId"), warehouse, quantity);
+                mv.variantId = (String) c.get("variantId"); // W3 (V863): a component kept per variant
                 mv.uomId = (String) c.get("uomId");
                 mv.uomFactor = factorOf(c); // U-4: the factor frozen at checkout
                 mv.reference = ref;
@@ -2948,7 +2952,7 @@ public class PosInvoiceService {
                 StockMove.Issued r = stock.issue(mv);
                 if (invoiceItemId != null) {
                     snapshotRow(invoiceItemId, ctx, (String) c.get("productId"), r, quantity, BigDecimal.ONE, "combo",
-                            (String) c.get("id"));
+                            (String) c.get("id"), (String) c.get("variantId"));
                 }
             }
         } else if (it.get("menuItemId") != null) {
@@ -3012,8 +3016,14 @@ public class PosInvoiceService {
 
     private void snapshotRow(String invoiceItemId, Ctx ctx, String productId, StockMove.Issued r, BigDecimal fallbackQty,
             BigDecimal multiplier, String componentType, String componentId) {
+        snapshotRow(invoiceItemId, ctx, productId, r, fallbackQty, multiplier, componentType, componentId, null);
+    }
+
+    /** {@code variantId} (W3, V863): the variant a recipe ingredient or combo component was issued from. */
+    private void snapshotRow(String invoiceItemId, Ctx ctx, String productId, StockMove.Issued r, BigDecimal fallbackQty,
+            BigDecimal multiplier, String componentType, String componentId, String variantId) {
         db.insert(InvoiceItemRecipeIngredient.class, Obj.of("organizationId", org(), "invoiceItemId", invoiceItemId,
-                "invoiceId", ctx.invoiceId(), "productId", productId,
+                "invoiceId", ctx.invoiceId(), "productId", productId, "variantId", variantId,
                 "quantity", r != null && r.baseQuantity() != null ? r.baseQuantity() : fallbackQty,
                 "baseQuantity", r == null ? null : r.baseQuantity(), "baseUomId", r == null ? null : r.baseUomId(),
                 "unitCost", r == null || r.unitCost() == null ? BigDecimal.ZERO : r.unitCost(),
@@ -3048,8 +3058,8 @@ public class PosInvoiceService {
         if (isSnap) {
             recipe.addAll(PosSql.list(snapshot.get("ingredients")));
         } else {
-            recipe.addAll(SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM \"MenuProduct\""
-                    + " WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(menuItemId, orgId)));
+            recipe.addAll(SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity, \"uomId\" FROM"
+                    + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(menuItemId, orgId)));
         }
         if (recipe.isEmpty()) {
             log.warn("[stock] menu item {} is inventory-tracked but has no recipe on {} — no COGS relieved (sale kept)",
@@ -3064,7 +3074,8 @@ public class PosInvoiceService {
         Set<String> stocked = trackedProducts(orgId, recipe.stream().map(r -> (String) PosSql.map(r).get("productId"))
                 .toList());
         // Audit S-2: ingredients in the engine's lock order (one transaction per line issues them all).
-        for (Object o : StockMove.inLockOrder(recipe, r -> (String) PosSql.map(r).get("productId"), r -> null)) {
+        for (Object o : StockMove.inLockOrder(recipe, r -> (String) PosSql.map(r).get("productId"),
+                r -> (String) PosSql.map(r).get("variantId"))) {
             Map<String, Object> ing = PosSql.map(o);
             if (!stocked.contains((String) ing.get("productId"))) {
                 continue;
@@ -3074,6 +3085,7 @@ public class PosInvoiceService {
                 continue;
             }
             StockMove mv = StockMove.of((String) ing.get("productId"), warehouse, qty);
+            mv.variantId = (String) ing.get("variantId"); // W3 (V863): an ingredient kept per variant
             mv.uomId = (String) ing.get("uomId");
             mv.uomFactor = factorOf(ing); // U-4: the factor frozen at checkout
             mv.reference = ref;
@@ -3087,7 +3099,7 @@ public class PosInvoiceService {
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {
                 snapshotRow(invoiceItemId, ctx, (String) ing.get("productId"), r, qty, PosSql.decOf(multiplier), "recipe",
-                        null);
+                        null, (String) ing.get("variantId"));
             }
         }
     }

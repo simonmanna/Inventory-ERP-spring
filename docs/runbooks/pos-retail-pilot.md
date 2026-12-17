@@ -30,6 +30,11 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 | `SalesSettings.fiscalProvider` | `none` | `efris` **only after** the URA sandbox certification below |
 
 - Every till has a manager with a PIN (`POST /pos/override/pin`) for discounts, price changes, voids and no-sale.
+- **Till roles (W3 browser pass):** every role that sells on the web till needs `cash_register:read` (to pick a
+  register when opening a shift), `product:read` and `product_category:read` (the retail product grid) and
+  `user:read`, next to its POS permissions. The seeded Cashier role does not have them: without them the till shows
+  "No active cash registers" and an empty grid for a cashier who signs in herself. Add them in Settings → Roles. See
+  `docs/audits/2026-12-08-pos-terminals-readiness.md`, "New blocker".
 
 ## 1. Scanner and speed drill (web till, ~20 minutes)
 
@@ -59,6 +64,15 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 9. No-receipt return: with `noReceiptReturns = store_credit` a cash refund is refused; to a named customer it asks a
    manager PIN, refunds the catalog price (or the lower price given) as store credit and restocks the item.
 10. Promotions: a 10 % product promotion and a "buy 2 get 1" show on a walk-in bill; the receipt and Z agree.
+11. Safe drop (More → Safe drop): amount, the safe, a manager's e-mail and PIN. Expected cash falls by the amount; the
+    safe account rises. Without the manager it is refused. The list shows safes only, never another till's drawer.
+12. Bank deposit (More → Bank deposit): amount, the bank, the slip number. Expected cash falls; the bank account
+    rises. The cashier of the shift does this alone (the server's existing rule). Both need a connection.
+13. Stock badge: a stock-tracked item shows what is left on its tile; amber at 5 or fewer, red "Out of stock" at
+    zero. Sell one: the figure drops within a minute (it follows the stock ledger, posted up to 30 seconds after the
+    sale). An item that is not stock-tracked has no badge.
+14. Card or mobile money not yet in the bank: Money → Settlements lists the balance; settle it to the bank less the
+    fee. The clearing or wallet account returns to zero.
 
 ## 3. Voids and offline drill
 
@@ -96,7 +110,67 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 4. Fresh install on a tenant with the full catalog: the first sync shows page progress and completes; barcode lookups
    are instant.
 
-## 7. Go / no-go
+## 7. Alerts (POS terminals readiness W3)
 
-Go when §1–§4 and §6 pass on the pilot hardware, §5 passed on the sandbox (if the shop is VAT-registered), the Z report of
-the drill shift balances to the drawer count, and the owner has approved the deviations.
+With `ENABLE_ALERTS=true`, Alerts → Rules lists two POS rules, checked hourly, sent in-app and by e-mail to holders of
+`pos:override` unless other recipients are set:
+
+- **POS print failed**: a kitchen ticket failed, may not have printed, or waited more than 10 minutes. Act on it
+  from the kitchen screen's print panel (retry, or reprint as a copy).
+- **POS fiscal failed**: a fiscal operation failed, or got no answer for an hour. Act on it from POS → Fiscal queue.
+  Silent while `fiscalProvider = none`.
+
+Prometheus has the same four figures (`erp_pos_print_jobs_failed`, `erp_pos_print_jobs_stuck`,
+`erp_pos_fiscal_failed`, `erp_pos_fiscal_stuck`) with rules in `infra/monitoring/alerts.yml`.
+
+## 8. Scripted drill (non-production stack)
+
+`tools/demo-data/retail/drill.py` runs the money path through the HTTP API and checks the release gates. It prints
+PASS, FAIL or SKIP per step with evidence, and exits non-zero when a step fails. Python 3 standard library only.
+
+**Never run it on production.** It sells, refunds, banks cash and closes a shift. It refuses port 3001 and any host
+that is not loopback unless `--i-know-this-is-not-production` is passed. Use a copy of the database on its own port
+with its own API process.
+
+```bash
+cd tools/demo-data/retail
+ERP_BASE=http://127.0.0.1:3021/api/v1 DRILL_PASSWORD='<drill users password>' python3 drill.py --confirm DEMO \
+  --psql "docker exec <db container> psql -U postgres -d erp" [--steps R2,R5] [--cashier-email <till user>]
+```
+
+Accounts used (one password): admin (setup, settlement), manager (PIN approvals, merge), sarah (cashier).
+`--psql` runs read-only checks only. Everything it creates is named `RDRILL-*`; nothing is deleted.
+
+| Step | What it proves |
+|---|---|
+| R0 | A till of its own, two stock-tracked products, a manager PIN, a safe, a bank, a mobile-money wallet method |
+| R1 | Shift opens with the float the drawer's ledger holds; 40 of each product received at the till's location |
+| R2 | Cash sale with change: stock issued = sold; the stock-levels figure drops by the quantity |
+| R3 | Void then settle: the invoice keeps only the line that was left, tied to its order line; payment = bill |
+| R4 | Merge two orders and settle: one invoice; the merged-away order can no longer be settled |
+| R5 | Refund with restock under a manager PIN: unit back on the shelf, cash out of the drawer, one refund on replay |
+| R6 | Mobile-money sale, then settlement to the bank less a fee: wallet back to zero, bank up by the net |
+| R7 | Safe drop refused without a manager, accepted with one; bank deposit; expected cash falls by both |
+| R8 | Close with a sale still queued on the till: 409 `SYNC_PENDING_OPS`; no override without `pos:override`; then a normal close; Z = payments |
+| R9 | Gates: POS revenue and tenders = ledger; on hand = start − net sold; no sold-not-issued finding; drawer ledger = counted cash; no unfinished stock job; no sync dead letter |
+
+Notes:
+- An organisation that never saved a payment method gets a default list worked out from its accounts, and the first
+  saved method replaces that list. R0 saves the defaults first, so the other tills keep cash, card and bank.
+- A card method may only use a bank account or the account mapped as `card_clearing`; the drill uses a mobile-money
+  wallet for the settlement step for that reason.
+- A bank deposit from the till to a bank account that is also a shift-tracked payment account counts in that
+  account's expected balance at the close. With blind close on the expected figure is hidden: the cashier enters the
+  deposited amount for that account, or the close is refused with the difference.
+- The till asks for the PIN again whenever the cashier's sign-in has ended (after 12 hours, or when the cashier was
+  taken off the tills). The shift stays open.
+- Still by hand: scanners, printers, the drawer kick, the browser offline mode (§1, §3, §6).
+
+Last run: 2026-12-17 on a freshly seeded DEMO stack built from `phase/R-pos-ready-w3`: see
+`docs/audits/2026-12-08-pos-terminals-readiness.md`, "Wave 3".
+
+## 9. Go / no-go
+
+Go when §1–§4 and §6 pass on the pilot hardware, §5 passed on the sandbox (if the shop is VAT-registered), the
+scripted drill of §8 passes on a copy of the pilot database, the Z report of the drill shift balances to the drawer
+count, and the owner has approved the deviations.

@@ -184,6 +184,118 @@ Detail and open points: `docs/spec/pos.md`, "Terminals readiness W2b".
 Checks: web type check, 482 web tests (10 new), phrase check, lint without errors, production build. Not exercised in
 a browser: that is the Playwright pass of Wave 3.
 
+## Wave 3 — what was changed (2026-12-17, branch `phase/R-pos-ready-w3`)
+
+Detail and open points: `docs/spec/pos.md`, "Terminals readiness W3". Migration `V863__pos_recipe_combo_variant.sql`.
+
+| Finding | Fix |
+|---|---|
+| No safe drop or bank deposit on the till | Both in the More dialog of both tills; the cafe / restaurant till also gets Cash In, Cash Out and No sale |
+| A cashier cannot list the safes and banks (no `account:read`) | `GET /cash-sessions/{id}/drop-targets` |
+| No stock figure on the tiles | Badge on both tills from `GET /pos/stock-levels`: quantity left, amber at 5 or fewer, red at zero |
+| A failed kitchen ticket or fiscal operation is seen only on its own screen | Alerts `pos_print_failed` and `pos_fiscal_failed`, four gauges and monitoring rules |
+| A recipe or combo cannot use a product kept per variant | `variantId` on recipe ingredients and combo items, used by the stock check, the issue, the snapshot, kitchen waste and the restock refund; picker in both editors |
+
+### Scripted drills
+
+Run on a throwaway stack: a freshly seeded DEMO database, the Wave 3 build, fake network printers. No live data was
+read or changed. Scripts: `tools/demo-data/restaurant/drill.py` and the new `tools/demo-data/retail/drill.py`;
+steps in the two pilot runbooks.
+
+| Drill | Result |
+|---|---|
+| Retail (R0–R9) | 10 passed, 0 failed |
+| Restaurant (§0–§7.3) | 20 passed, 0 failed, 2 skipped (branch relay: DEMO has one branch; two replicas: not provided) |
+
+What the gate steps showed:
+- Retail: Z report = payments by tender; POS revenue moved 43,000 = ledger 43,000; sold-not-issued 0 before and
+  after; drawer ledger = counted cash after a safe drop and a bank deposit; a close with a sale still queued is
+  refused (`SYNC_PENDING_OPS`); wallet settled to the bank less the fee; no open stock job, no dead letter.
+- Restaurant: Z tenders cash 143,159 and card 107,685 = payments; drawer ledger 110,159 = counted 110,159 after 30,000
+  dropped and banked; each drill invoice's ledger = invoice; a ticket caught mid-print by an API stop ends
+  `uncertain`, is never re-sent, and raises one `pos_print_failed` alert (still one after a second scan).
+
+### Browser pass (Playwright, both tills)
+
+Same throwaway stack; an office user signed in to the browser, the cashier signed in by PIN, manager approval by
+e-mail and PIN. Run on the development server, then repeated on the production bundle with the cashier's own login
+(see "New blocker" below: the first run hid it).
+
+| Check | Restaurant till | Retail till |
+|---|---|---|
+| Stock badge on tiles | Only on the stock-tracked dish (99) | On the 44 stock-tracked tiles |
+| Cash sale, receipt | 48,000, receipt opens | 10,000, receipt opens |
+| Badge after the sale | 99 → 98 (about 45 s: settled order, stock posted by the job) | 35 → 33 (about 50 s) |
+| More dialog | Cash In, Cash Out, No sale, Safe drop, Bank deposit | The same, plus Gift card |
+| Safe drop | Refused without a manager; recorded with one | Recorded with a manager |
+| Bank deposit | Recorded by the cashier alone | Recorded by the cashier alone |
+| Shift close | Expected 146,159 = counted; closed | Expected 9,000 = counted; closed |
+
+Recipe editor and combo editor: the variant picker shows for a product with variants and the chosen variant is saved
+(checked in the database).
+
+Three defects found by the pass and fixed in this wave (web only; `docs/spec/pos.md` W3 item 8):
+
+| Defect | Fix |
+|---|---|
+| A cashier saw "Missing required permission(s): account:read" at every shift start (Cash In / Cash Out loaded the chart of accounts at once). On the retail till before this wave; Wave 3 would have brought it to the restaurant till | List loaded when the dialog opens; a cashier gets safes and banks |
+| A cashier's shift close sent a Z-report request the server refused (no `pos:reports`) | Asked only when allowed; the statement uses the polled figures as before |
+| When the PIN cashier's sign-in ended while the till was on screen, no PIN screen showed and the till carried on as the signed-in office user | The PIN screen comes back whenever there is no PIN cashier |
+
+After the fixes the tills load and sell with no console error from the application. Still logged by the browser,
+and expected: a 401 each time the 15-minute access token runs out (renewed without the user noticing); a 400 when a
+close is sent with a wrong wallet figure (shown as a message); on the drill stack only, a 404 from the discussion
+counters because that module is switched off there.
+
+Observed, not changed: with blind close on, the close table hides the expected figure, and a bank deposit made from
+the till to a bank account that is also a shift-tracked payment account counts in that account's expected balance
+(the cashier must enter it, or the close is refused with the difference).
+
+Checks: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT`, `PosSaleIT`, `AccountingIT`; the POS, menu, combo,
+cash-session, alerts, kitchen and treasury classes (320 tests); Modularity and Architecture tests; web type check,
+494 web tests (7 new), phrase check, lint without errors, production build. The full build was not run.
+
+### New blocker found by the browser pass: a cashier-only login (not fixed, owner decision)
+
+The till's lists are read with the permissions of the cashier who signed in by PIN. The seeded Cashier and Waiter
+roles, and the Cashier (4 users) and Waiter (1 user) roles on live DEMO (read-only check, 2026-12-17), lack four
+read permissions, so on the production bundle:
+
+| Till | Refused for such a role | Effect |
+|---|---|---|
+| Both | `GET /cash-registers` (`cash_register:read`) | "No active cash registers": the cashier cannot open a shift at the till |
+| Retail | `GET /products` (`product:read`), `GET /product-categories` (`product_category:read`) | Empty product grid ("All items (0)") |
+| Retail | `GET /users` (`user:read`) | Staff list for the till's pickers is empty |
+
+It works only while the lists were loaded by an office user who signed in to the browser before the cashier's PIN,
+and it breaks again at the next page reload. Every earlier browser check used an administrator, which is why it was
+not seen. The restaurant till's menu, badges and sales are not affected (they use POS routes).
+
+Checked on the throwaway stack: with `cash_register:read`, `product:read`, `product_category:read` and `user:read`
+added to the Cashier role, the cashier's own login loads both tills with no refused request and no console error
+(retail: 132 items, 45 badges; the PIN sign-in is kept across a reload).
+
+Two ways to close it, for the owner to choose:
+1. **Role setup (no code):** add the four permissions to every role that sells on a till. Done in Settings → Roles.
+   The cashier then also sees the product list and the registers in the back office (cost prices included).
+2. **Till routes (code, a further PR):** narrow read routes for the till (`cash_session:open` for the registers,
+   `pos:read` for the sellable products and categories), as this wave did for safes and banks, so a cashier needs no
+   back-office read permission.
+
+The pilot runbooks now list the four permissions as a prerequisite (option 1) until a decision is made.
+
+### What is still open after Wave 3
+
+- **Release-gate run on a copy of live.** The drills ran on a freshly seeded database, not on a non-production copy
+  of live. The gates (Z = payments = ledger, sold = issued, drawer ledger = counted cash, no posting exception, no
+  dead letter, browser drill) are to be repeated on such a copy before go-live.
+- **Cashier-only login** (above): choose role setup or till routes. Until then a till role without the four read
+  permissions cannot open a shift at the till.
+- **Owner side:** review and merge of the three PRs; a yes or no on the ⚑ points of W1, W2a, W2b and W3 in
+  `docs/spec/pos.md`; HTTPS on the server (needs a domain name; without it the till has no offline mode); on-site
+  drills with the real printer, scanner, cash drawer and kitchen screen.
+- **Not built** (enhancements): split by seat, mix-and-match and happy-hour promotions, gift card reload.
+
 ## Live DEMO data check
 
 Run 2026-12-08, read-only (`BEGIN TRANSACTION READ ONLY`), organisation DEMO only. Nothing to repair.

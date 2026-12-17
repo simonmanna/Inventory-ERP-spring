@@ -9,6 +9,7 @@ import { getFoodEmoji } from './food-images';
 import { monogram, softTint } from './retail-tiles';
 import type { Product } from './types';
 import { tx } from '@/lib/i18n/tx';
+import { stockBadge } from '@/features/pos/stock-badge';
 
 interface Props {
   products: Product[];
@@ -16,7 +17,15 @@ interface Props {
   onPick: (p: Product) => void;
   /** Retail look: white card, contained photo (or monogram), centred name, price + "Add" pill. */
   variant?: 'retail';
+  /** W3: units (or servings) the till can still sell of a tile; undefined = not stock-tracked, no badge. */
+  stockOf?: (p: Product) => number | undefined;
 }
+
+/** W3: the stock badge of a tile (bottom-left of its picture). */
+const StockPill: React.FC<{ available: number | undefined }> = ({ available }) => {
+  const badge = stockBadge(available);
+  return badge ? <span className={'pos-stock-pill pos-stock-' + badge.tone}>{badge.text}</span> : null;
+};
 
 const fmt = (n: number | string | null) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
 
@@ -37,7 +46,7 @@ function tileFor(seed: string): string {
   return TILE_GRADIENTS[Math.abs(h) % TILE_GRADIENTS.length];
 }
 
-export const MenuGrid: React.FC<Props> = ({ products, locked, onPick, variant }) => {
+export const MenuGrid: React.FC<Props> = ({ products, locked, onPick, variant, stockOf }) => {
   if (products.length === 0) {
     return (
       <div className="pos-menu-empty-pro">
@@ -47,7 +56,7 @@ export const MenuGrid: React.FC<Props> = ({ products, locked, onPick, variant })
       </div>
     );
   }
-  if (variant === 'retail') return <RetailGrid products={products} locked={locked} onPick={onPick} />;
+  if (variant === 'retail') return <RetailGrid products={products} locked={locked} onPick={onPick} stockOf={stockOf} />;
   return (
     <div className="pos-menus-grid-pro">
       {products.map((p) => {
@@ -92,6 +101,7 @@ export const MenuGrid: React.FC<Props> = ({ products, locked, onPick, variant })
                 />
               ) : null}
               <span className="pos-menu-emoji-pro" style={{ display: p.image ? 'none' : undefined }}>{emoji}</span>
+              {!isCombo && stockOf ? <StockPill available={stockOf(p)} /> : null}
             </div>
             <div className="pos-menu-info-pro">
               <div className="pos-menu-text">
@@ -125,7 +135,7 @@ const showFallback = (e: React.SyntheticEvent<HTMLImageElement>) => {
   if (fallback) fallback.style.display = '';
 };
 
-const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick }) => (
+const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick, stockOf }) => (
   <div className="pos-menus-grid-pro pos-rgrid">
     {products.map((p) => {
       const isCombo = Boolean(p.isCombo);
@@ -145,6 +155,7 @@ const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick
             <span className="pos-rcard-mono" style={{ color: tint.fg, display: p.image ? 'none' : undefined }}>
               {monogram(p.name)}
             </span>
+            {!isCombo && stockOf ? <StockPill available={stockOf(p)} /> : null}
           </span>
           <span className="pos-rcard-name">{p.name}</span>
           {isCombo && p.comboSummary ? <span className="pos-rcard-sub" title={p.comboSummary}>{p.comboSummary}</span> : null}

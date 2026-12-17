@@ -254,6 +254,9 @@ backup role works.
   `erp_sync_dead_letters_open`, `erp_sync_push_ops_total{status}`,
   `erp_sync_lag_seconds_max` (devices active in the last 7 days), `erp_sync_devices_stale` (not heard from for 24 h),
   `erp_event_publications_incomplete`,
+  `erp_pos_print_jobs_failed` (kitchen tickets failed or possibly not printed), `erp_pos_print_jobs_stuck` (queued
+  for more than 10 minutes), `erp_pos_fiscal_failed`, `erp_pos_fiscal_stuck` (POS fiscal operations unanswered for
+  more than an hour),
   `erp_backup_health` (0/1/2), `erp_backup_last_full_age_seconds`, `erp_job_failures_total{task}` (a scheduled job failed
   for one organization: replenishment scan, contract expiry, mobile money poll, alert scans, telematics sync) and
   `erp_provider_failures_total{provider}` (mobile money). These jobs carry on with the next organization, so their
