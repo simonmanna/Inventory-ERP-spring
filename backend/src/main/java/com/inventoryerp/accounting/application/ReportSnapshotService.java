@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.application.AccountResolverService.AccountMeta;
+import com.inventoryerp.kernel.health.JobMetrics;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -41,14 +42,19 @@ public class ReportSnapshotService {
     private final AccountResolverService accounts;
     private final ObjectProvider<SubledgerTieOut> tieOuts;
     private final TransactionTemplate tx;
+    private final JobMetrics metrics;
+
+    /** Name of the nightly job, for the scheduler lock and the job-failure metric. */
+    static final String JOB = "report-snapshots";
 
     public ReportSnapshotService(JdbcClient jdbc, LedgerQueries ledger, AccountResolverService accounts,
-            ObjectProvider<SubledgerTieOut> tieOuts, PlatformTransactionManager txm) {
+            ObjectProvider<SubledgerTieOut> tieOuts, PlatformTransactionManager txm, JobMetrics metrics) {
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.accounts = accounts;
         this.tieOuts = tieOuts;
         this.tx = new TransactionTemplate(txm);
+        this.metrics = metrics;
     }
 
     private static String legacyTypeOf(String classification) {
@@ -60,11 +66,13 @@ public class ReportSnapshotService {
 
     /** Nightly at the configured UTC hour: snapshots then tie-out for every organization. */
     @Scheduled(cron = "0 0 ${SNAPSHOT_RUN_HOUR_UTC:2} * * *", zone = "UTC")
-    @SchedulerLock(name = "report-snapshots", lockAtMostFor = "PT2H")
+    @SchedulerLock(name = JOB, lockAtMostFor = "PT2H")
     public void nightly() {
         long started = System.currentTimeMillis();
         Instant asOf = Instant.now();
-        List<String> orgs = jdbc.sql("SELECT id FROM \"Organization\"").query(String.class).list();
+        // Wave D (D3): deleted organisations are not rebuilt, and a failed rebuild counts as a job failure
+        List<String> orgs = jdbc.sql("SELECT id FROM \"Organization\" WHERE \"deletedAt\" IS NULL").query(String.class)
+                .list();
         for (String orgId : orgs) {
             try {
                 TenantContext.run(TenantContext.TenantStore.organization(orgId), () -> {
@@ -74,6 +82,7 @@ public class ReportSnapshotService {
                 });
             } catch (RuntimeException e) {
                 log.error("Snapshot rebuild failed for org {}: {}", orgId, e.toString());
+                metrics.jobFailed(JOB);
             }
         }
         log.info("Nightly rebuild done: {} orgs in {}ms", orgs.size(), System.currentTimeMillis() - started);

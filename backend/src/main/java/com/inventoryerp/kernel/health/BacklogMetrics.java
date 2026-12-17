@@ -57,8 +57,12 @@ public class BacklogMetrics implements MeterBinder {
         gauge(registry, "erp.outbox.dead", "EventOutbox rows that failed every attempt and need an operator",
                 () -> count("SELECT count(*) FROM \"EventOutbox\" WHERE status = 'dead'"));
         // Wave C (C3): open ledger integrity findings (nightly LedgerIntegrityMonitor), all organisations
+        // Wave D (D3): plus the open inventory-to-GL tie-out variances, which their own monitor records as
+        // InventoryException rows (kind gl_tieout_variance) and which no alert rule counted
         gauge(registry, "erp.ledger.integrity.open", "Open ledger integrity findings (a GL check or sub-ledger tie-out"
-                + " failing)", () -> count("SELECT count(*) FROM \"LedgerIntegrityFinding\" WHERE status = 'open'"));
+                + " failing, the inventory tie-out included)", () -> count("SELECT (SELECT count(*) FROM"
+                + " \"LedgerIntegrityFinding\" WHERE status = 'open') + (SELECT count(*) FROM \"InventoryException\""
+                + " WHERE status = 'open' AND kind = 'gl_tieout_variance')"));
         MultiGauge integrity = MultiGauge.builder(INTEGRITY_OPEN)
                 .description("Open inventory integrity findings (integrity_* InventoryException rows)")
                 .register(registry);

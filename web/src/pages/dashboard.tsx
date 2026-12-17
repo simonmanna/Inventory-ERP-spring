@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useTheme } from '@/components/theme-provider';
 import { usePartnerStats } from '@/features/partners/api';
 import { useProducts } from '@/features/products/api';
+import { LedgerFindingsBanner } from '@/features/accounting/LedgerFindingsBanner';
 import { useAuthStore } from '@/stores/auth.store';
 import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
@@ -298,6 +299,8 @@ export function DashboardPage() {
     <>
       <style>{styles}</style>
       <div className="page-wrap space-y-5">
+        {/* Accounting Wave D (D3): an open ledger finding holds every period close */}
+        <LedgerFindingsBanner />
         {/* ── Hero ── */}
         <div className="page-hero hero-sky dash-in !mb-0">
           <div className="page-hero-inner !py-5">

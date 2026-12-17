@@ -2467,10 +2467,11 @@ export function useLedgerIntegrityReport(enabled: boolean) {
   });
 }
 
-export function useLedgerFindings() {
+export function useLedgerFindings(enabled = true) {
   return useQuery({
     queryKey: ['ledger-integrity-findings'],
     queryFn: async () => (await api.get<LedgerFinding[]>('/reports/accounting/integrity/findings')).data,
+    enabled,
   });
 }
 

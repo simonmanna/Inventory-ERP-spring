@@ -58,7 +58,9 @@ class FxPaymentsIT extends ApiTestSupport {
     String currency() {
         while (true) {
             String code = "Q" + (char) ('A' + (int) (Math.random() * 26)) + (char) ('A' + (int) (Math.random() * 26));
-            if (jdbc.sql("SELECT count(*) FROM \"Currency\" WHERE code = ?").param(code).query(Long.class).single() == 0) {
+            // QX* is taken by SharedFxIT, whose QXB must have no rate: a random hit here gave it one (1 run in ~300)
+            if (!code.startsWith("QX") && jdbc.sql("SELECT count(*) FROM \"Currency\" WHERE code = ?").param(code)
+                    .query(Long.class).single() == 0) {
                 ok(201, "POST", "/currencies", Map.of("code", code, "symbol", code, "name", "FXP " + code));
                 return code;
             }

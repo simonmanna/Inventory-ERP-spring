@@ -59,10 +59,28 @@ public class GlAutomationJob {
                 Map<String, Object> result = TenantContext.run(TenantContext.TenantStore.organization(orgId),
                         () -> body.apply(LocalDate.now(AccountingDay.zone(jdbc))));
                 log.debug("{} org {}: {}", job, orgId, result);
+                // Wave D (D3): an entry or a slice that failed is kept on its own row and the run goes on, so the
+                // job itself never threw; each one still counts as a job failure
+                int failed = failures(result);
+                if (failed > 0) {
+                    log.warn("{} org {}: {} failed (see the run history / the deferral slices)", job, orgId, failed);
+                    for (int i = 0; i < failed; i++) {
+                        metrics.jobFailed(job);
+                    }
+                }
             } catch (RuntimeException err) {
                 log.error("{} failed for org {}: {}", job, orgId, err.toString());
                 metrics.jobFailed(job);
             }
         }
+    }
+
+    /** Failures a job body reports: {@code failed} (a count, recurring entries) or {@code failures} (a list, deferrals). */
+    static int failures(Map<String, Object> result) {
+        if (result == null) {
+            return 0;
+        }
+        int n = result.get("failed") instanceof Number failed ? failed.intValue() : 0;
+        return n + (result.get("failures") instanceof java.util.Collection<?> list ? list.size() : 0);
     }
 }

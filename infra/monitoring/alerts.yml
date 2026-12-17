@@ -98,7 +98,7 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "The general ledger does not tie out (ledger integrity finding open)"
-          description: "The nightly ledger check found an unbalanced entry, a broken period, or a sub-ledger (AR/AP, tips, gift cards, store credit, deferred or unbilled revenue, bank, fixed assets) that no longer matches its GL account. Accounting → Ledger integrity lists it; the period close is held until it is resolved or overridden. Nothing was corrected."
+          description: "The nightly ledger check found an unbalanced entry, a broken period, or a sub-ledger (AR/AP, tips, gift cards, store credit, deferred or unbilled revenue, bank, fixed assets, customer deposits, goods received not invoiced, employee advances and reimbursements, net pay, landed cost, petty cash, inventory) that no longer matches its GL account. Accounting → Ledger integrity lists it; the period close is held until it is resolved or overridden. Nothing was corrected."
 
       - alert: OfflineSyncDeadLetters
         expr: max(erp_sync_dead_letters_open{job="inventory-erp-api"}) > 0

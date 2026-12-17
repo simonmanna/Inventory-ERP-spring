@@ -1429,6 +1429,33 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
   eight are clean: customer deposits 170,000 = 170,000, goods received not invoiced 4,050,000 = 4,050,000, employee
   reimbursements 75,000 = 75,000; the others are zero on both sides or skipped.
 
+### D3 — a ledger finding reaches someone (decision S6)
+- **Finding.** The nightly check alerted once, on the night a finding opened, in the app only. A check that stayed
+  broken was silent afterwards while it went on blocking every period close. Failures inside the nightly GL jobs
+  were logged but never reached the job-failure metric.
+- **Reminders.** While a finding that opened on an earlier day (UTC) is still open, `LedgerIntegrityMonitor` sends
+  one reminder a day to each holder of `report:accounting` (title "Ledger integrity: N check(s) … still failing";
+  each check with its failure count and the day it opened). Running the check by hand
+  (`POST /reports/accounting/integrity/run`) on the same day sends no second reminder. A finding opened today is
+  announced by its own alert, as before.
+- **E-mail.** The alert and the reminder also go to the same users by e-mail when an SMTP transport is configured
+  (`SMTP_HOST`); a user who was not notified in the app that day gets no e-mail either. Without SMTP nothing is
+  e-mailed and nothing claims to have been. New: `NotificationsService.alertPermission`.
+- **Administrators as fallback** only when no user holds `report:accounting` (before, a repeated run on the same
+  day also went to the administrators, because everyone else had already been notified).
+- **Web.** A red banner on the dashboard and on the period close checklist while a finding is open, for users with
+  `report:accounting`; it links to *Ledger Integrity* when that report is shown to the user's role.
+- **Job failures** (`erp_job_failures_total{task}`): each recurring entry and each deferral slice that fails inside
+  the nightly job (`accounting-recurring-entries`, `accounting-deferral-releases`), a failed snapshot rebuild
+  (`report-snapshots`) and a failed FX rate fetch (`fx-rate-fetch`). The snapshot and FX jobs skip deleted companies.
+- **Gauge** `erp.ledger.integrity.open` now includes open inventory-to-GL tie-out variances (they are recorded by
+  their own monitor and no alert rule counted them).
+- **Config backup.** `BACKUP_ENV_FILE` names the server's environment file on a systemd install
+  (`docs/spec/backup.md`, deviation 4).
+- **No migration.** Spring-only behaviour (the ledger monitor is not in NestJS).
+- **Tests:** `AcctD3IT` (reminder once a day, e-mail when configured, resolved finding stops, the gauge; a failed
+  deferral slice counts as a job failure), `GlAutomationJobTest`, `BackupServiceTest` (configured environment file).
+
 ### D4 — retry safety: a request sent twice posts once
 - **Finding.** Some routes that post a journal accepted a request without an `Idempotency-Key`, and the web sent
   none. A double click, or a retry after a lost answer, was a second operation.

@@ -160,9 +160,42 @@ public class NotificationsService {
         return sendToPermissionIds(organizationId, permission, category, title, body, payload, dedupeKey).size();
     }
 
+    /** True when an SMTP transport is configured ({@code SMTP_HOST}); without one an e-mail is only logged. */
+    public boolean emailConfigured() {
+        return smtp != null;
+    }
+
+    /**
+     * {@link #sendToPermission} for an alert that must reach someone (accounting Wave D, D3): each user notified in
+     * the app also gets the same text by e-mail when an SMTP transport is configured. The e-mail follows the in-app
+     * dedupe (a user skipped there gets no e-mail either) and the user's own e-mail preference for the category.
+     * Returns the number of users notified in the app.
+     */
+    public int alertPermission(String organizationId, String permission, String category, String title, String body,
+            Map<String, Object> payload, String dedupeKey) {
+        List<String> notified = new java.util.ArrayList<>();
+        sendToPermission(organizationId, permission, category, title, body, payload, dedupeKey, notified);
+        if (smtp != null) {
+            for (String user : notified) {
+                try {
+                    send(new SendInput(organizationId, user, "email", category, title, body, payload));
+                } catch (RuntimeException e) {
+                    log.warn("Alert e-mail \"{}\" to user {} not sent: {}", title, user, e.toString());
+                }
+            }
+        }
+        return notified.size();
+    }
+
     /** {@link #sendToPermission} returning the ids of the notifications written (IPR OPS-1: callers that log one). */
     public List<String> sendToPermissionIds(String organizationId, String permission, String category, String title,
             String body, Map<String, Object> payload, String dedupeKey) {
+        return sendToPermission(organizationId, permission, category, title, body, payload, dedupeKey, null);
+    }
+
+    /** The fan-out behind {@link #sendToPermissionIds}; {@code notified} collects the users written to, when given. */
+    private List<String> sendToPermission(String organizationId, String permission, String category, String title,
+            String body, Map<String, Object> payload, String dedupeKey, List<String> notified) {
         List<String> users = permissionHolders(organizationId, permission);
         if (users.isEmpty()) {
             log.warn("No active user of org {} holds {}: notification \"{}\" reached nobody", organizationId,
@@ -189,11 +222,19 @@ public class NotificationsService {
             try {
                 Map<String, Object> n = send(new SendInput(organizationId, user, "in_app", category, title, body, p));
                 sent.add(n == null || n.get("id") == null ? null : n.get("id").toString());
+                if (notified != null) {
+                    notified.add(user);
+                }
             } catch (RuntimeException e) {
                 log.warn("Notification \"{}\" to user {} not written: {}", title, user, e.toString());
             }
         }
         return sent;
+    }
+
+    /** How many active users of the org hold {@code permission} (capped at {@link #MAX_PERMISSION_RECIPIENTS}). */
+    public int holdersOf(String organizationId, String permission) {
+        return permissionHolders(organizationId, permission).size();
     }
 
     /** Active, non-deleted users of the org whose roles hold {@code permission} (capped, ordered by id). */
