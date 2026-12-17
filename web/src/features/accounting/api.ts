@@ -2430,9 +2430,10 @@ export interface IntegrityCheck {
   note: string | null;
 }
 
+/** The last recorded run (Wave D7). Before the first run `ok` and `checkedAt` are null and `checks` is empty. */
 export interface IntegrityReport {
-  ok: boolean;
-  checkedAt: string;
+  ok: boolean | null;
+  checkedAt: string | null;
   checks: IntegrityCheck[];
 }
 

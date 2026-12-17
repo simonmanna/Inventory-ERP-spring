@@ -126,7 +126,7 @@ class AssetAndDrawerIntegrityIT extends AccountingFixtures {
     }
 
     private JsonNode report(Books b) {
-        return okAs(b, 200, "GET", "/reports/accounting/integrity", null);
+        return okAs(b, 200, "GET", "/reports/accounting/integrity/live", null);
     }
 
     private static JsonNode check(JsonNode report, String key) {

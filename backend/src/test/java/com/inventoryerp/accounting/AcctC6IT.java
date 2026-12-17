@@ -58,6 +58,14 @@ class AcctC6IT extends AccountingFixtures {
         assertThat(ids).isEqualTo(allIds);
         assertThat(balances).isEqualTo(allBalances);
 
+        // Wave D (D7, the page is one pass now): a page past the last line has no lines, and the balance it starts
+        // from carries every line before it.
+        JsonNode past = okAs(b, 200, "GET", base + "?page=" + ((total + 2) / 3 + 5) + "&pageSize=3", null);
+        assertThat(past.get("lines").size()).isZero();
+        assertThat(past.get("total").asLong()).isEqualTo(total);
+        assertThat(past.get("pageOpeningBalance").asString()).isEqualTo(all.get("closingBalance").asString());
+        assertThat(past.get("closingBalance").asString()).isEqualTo(all.get("closingBalance").asString());
+
         assertThat(as(b, "GET", base + "?page=0", null).status()).isEqualTo(400);
         assertThat(as(b, "GET", base + "?pageSize=5000", null).status()).isEqualTo(400);
     }

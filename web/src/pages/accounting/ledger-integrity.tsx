@@ -34,7 +34,10 @@ export function LedgerIntegrityPage() {
   const conflicts = usePostingKeyConflicts();
   const run = useRunLedgerIntegrity();
   const [showReport, setShowReport] = useState(false);
-  const report = useLedgerIntegrityReport(showReport);
+  // Wave D (D7): the report of the last recorded run (nightly, or "Check now"), not a scan per page view
+  const report = useLedgerIntegrityReport(true);
+  const checkedAt = report.data?.checkedAt ?? null;
+  const stale = checkedAt !== null && isOlderThan(checkedAt, 36);
 
   const open = (findings.data ?? []).filter((f) => f.status === 'open');
   const resolved = (findings.data ?? []).filter((f) => f.status === 'resolved');
@@ -140,7 +143,20 @@ export function LedgerIntegrityPage() {
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle className="text-base">{tx('All checks (live)')}</CardTitle>
+          <div className="space-y-0.5">
+            <CardTitle className="text-base">{tx('All checks (last run)')}</CardTitle>
+            {!report.isLoading && !report.isError && (
+              <p className={stale ? 'text-xs text-amber-700' : 'text-xs text-gray-500'}>
+                {checkedAt === null
+                  ? tx('The check has not run for this company yet. It runs every night.')
+                  : stale
+                    ? tx('Last run {{at}}: more than a day ago. The nightly check may not be running.', {
+                        at: dateTime(checkedAt),
+                      })
+                    : tx('Last run {{at}}', { at: dateTime(checkedAt) })}
+              </p>
+            )}
+          </div>
           {!showReport && (
             <Button variant="outline" size="sm" onClick={() => setShowReport(true)}>
               {tx('Show every check')}
@@ -152,7 +168,7 @@ export function LedgerIntegrityPage() {
             {report.isLoading ? (
               <Skeleton className="h-40 w-full" />
             ) : report.isError ? (
-              <p className="text-sm text-red-600">{apiErrorMessage(report.error, tx('Could not run the checks'))}</p>
+              <p className="text-sm text-red-600">{apiErrorMessage(report.error, tx('Could not load the last run'))}</p>
             ) : (
               <Table>
                 <TableHeader>
@@ -193,6 +209,11 @@ export function LedgerIntegrityPage() {
       </Card>
     </div>
   );
+}
+
+/** True when `iso` is more than `hours` hours in the past. */
+function isOlderThan(iso: string, hours: number): boolean {
+  return Date.now() - new Date(iso).getTime() > hours * 3_600_000;
 }
 
 function FindingCard({ finding }: { finding: LedgerFinding }) {

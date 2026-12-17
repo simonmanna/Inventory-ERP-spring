@@ -970,7 +970,7 @@ class RentalIT extends ApiTestSupport {
         assertThat(forfeit.status()).as(forfeit.raw().body()).isBetween(200, 201);
         assertThat(glCredit("deposit_forfeit_income").subtract(incomeBefore)).isEqualByComparingTo("20");
         assertThat(glCredit("rental_deposit")).isEqualByComparingTo(openDeposits());
-        JsonNode integrity = ok(200, "GET", "/reports/accounting/integrity", null);
+        JsonNode integrity = ok(200, "GET", "/reports/accounting/integrity/live", null);
         for (JsonNode c : integrity.get("checks")) {
             if ("rental_deposits".equals(c.get("key").asString())) {
                 assertThat(c.get("ok").asBoolean()).as(c.toString()).isTrue();

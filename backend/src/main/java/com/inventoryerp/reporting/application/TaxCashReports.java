@@ -30,8 +30,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /**
- * Tax and cash (FR-3). VAT from document and POS invoice lines (sales: invoices and debit notes, credit notes negative;
- * purchases: vendor bills) by tax code and VAT category, a VAT return in the URA layout (standard-rated, zero-rated
+ * Tax and cash (FR-3). VAT from document and POS invoice lines (sales: invoices and debit notes; credit notes, POS
+ * refunds and no-receipt returns negative; purchases: vendor bills and expenses) by tax code and VAT category, a VAT
+ * return in the URA layout (standard-rated, zero-rated
  * and exempt supplies, output and input VAT, net payable) checked against the VAT accounts, withholding tax and its
  * certificate register, PAYE from payroll runs, tax payments, EFRIS fiscalisation status of POS invoices, payment
  * method analysis (cash, bank, MTN MoMo, Airtel Money...), receipts, payments, transfers and undeposited takings.
@@ -150,6 +151,7 @@ public class TaxCashReports implements ReportProvider {
         }
         // ADR-S071: the breakdown branch repeats the document filters.
         p.addAll(new ArrayList<>(p));
+        int posFrom = p.size();
         p.addAll(List.of(ctx.organizationId(), from(ctx), to(ctx)));
         if (!ctx.request().branchIds().isEmpty()) {
             inf += " AND i.\"branchId\" = ANY(?::text[])";
@@ -157,6 +159,19 @@ public class TaxCashReports implements ReportProvider {
         }
         if (!ctx.request().partnerIds().isEmpty()) {
             inf += " AND i.\"partnerId\" = ANY(?::text[])";
+            p.add(ctx.request().partnerIds().toArray(String[]::new));
+        }
+        // Wave D (D7): POS refunds repeat the POS invoice filters (the refunded invoice's branch and customer) ...
+        p.addAll(new ArrayList<>(p.subList(posFrom, p.size())));
+        // ... and no-receipt returns filter by their till's branch and their customer.
+        p.addAll(List.of(ctx.organizationId(), from(ctx), to(ctx)));
+        String nf = "";
+        if (!ctx.request().branchIds().isEmpty()) {
+            nf += " AND (SELECT cs.\"branchId\" FROM \"CashSession\" cs WHERE cs.id = n.\"cashSessionId\") = ANY(?::text[])";
+            p.add(ctx.request().branchIds().toArray(String[]::new));
+        }
+        if (!ctx.request().partnerIds().isEmpty()) {
+            nf += " AND n.\"partnerId\" = ANY(?::text[])";
             p.add(ctx.request().partnerIds().toArray(String[]::new));
         }
         // EXP-R1/R2 (D1): expense input tax, read from the tax_receivable lines its postings made (reversals net out)
@@ -202,12 +217,50 @@ public class TaxCashReports implements ReportProvider {
                 + " pr.name, NULL FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id = ii.\"invoiceId\" LEFT JOIN \"Partner\" pt"
                 + " ON pt.id = i.\"partnerId\" LEFT JOIN \"Product\" pr ON pr.id = ii.\"productId\" WHERE"
                 + " i.\"organizationId\" = ? AND i.\"issueDate\" >= ? AND i.\"issueDate\" < ? AND i.status::text IN"
-                + " ('posted', 'paid')" + inf
+                // Wave D (D7): a refunded invoice stays in the period it was sold in; its refunds are rows of their own.
+                + " ('posted', 'paid', 'refunded')" + inf
+                + " UNION ALL " + posRefundTaxSelect() + inf
+                + " UNION ALL " + noReceiptReturnTaxSelect() + nf
                 + " UNION ALL " + expenseTaxSelect() + ef
                 + ") x LEFT JOIN \"Tax\" t ON t.id = x.\"taxId\" GROUP BY x.side, x.\"docId\","
                 + " x.kind, x.number, x.\"issueDate\", x.partner, x.tin, t.code, t.name, t.\"vatCategory\", t.rate,"
                 + " coalesce(x.\"glAccount\", t.\"accountId\")" + (lineLevel ? ", x.\"lineId\", x.description, x.product" : "")
                 + " ORDER BY x.\"issueDate\", x.number").params(p));
+    }
+
+    /**
+     * Wave D (D7, accounting readiness review 2026-12-14): one negative sales-side row per line of a POS refund, dated
+     * by the refund's posting (the day its entry debited the VAT account) with the base and tax the refund stored for
+     * the line; a refund kept before those were stored takes the line's share by quantity. A refund whose entry was
+     * reversed is not counted. Parameters: organization, from, to (exclusive), then the POS invoice filters.
+     */
+    static String posRefundTaxSelect() {
+        return "SELECT 'S', -1, r.id, 'pos_refund', i.\"invoiceNumber\", je.\"postingDate\", pt.name, pt.\"taxNumber\","
+                + " ii.\"taxId\", coalesce((el->>'subtotal')::numeric, ii.subtotal * (el->>'quantity')::numeric"
+                + " / nullif(ii.quantity, 0), 0), coalesce((el->>'taxAmount')::numeric, coalesce(ii.\"taxAmount\", 0)"
+                + " * (el->>'quantity')::numeric / nullif(ii.quantity, 0), 0), ii.id, ii.description, pr.name, NULL"
+                + " FROM \"PosRefund\" r JOIN \"JournalEntry\" je ON je.id = r.\"journalEntryId\" AND je.status::text ="
+                + " 'posted' JOIN \"Invoice\" i ON i.id = r.\"invoiceId\" CROSS JOIN LATERAL jsonb_array_elements(CASE"
+                + " WHEN jsonb_typeof(r.items) = 'array' THEN r.items ELSE '[]'::jsonb END) el JOIN \"InvoiceItem\" ii ON"
+                + " ii.id = el->>'lineId' LEFT JOIN \"Partner\" pt ON pt.id = i.\"partnerId\" LEFT JOIN \"Product\" pr ON"
+                + " pr.id = ii.\"productId\" WHERE r.\"organizationId\" = ? AND je.\"postingDate\" >= ? AND"
+                + " je.\"postingDate\" < ?";
+    }
+
+    /**
+     * Wave D (D7): one negative sales-side row per item of a POS no-receipt return (no invoice to refund against), dated
+     * by its posting, with the net and tax the return stored; the tax code is the returned product's. Parameters:
+     * organization, from, to (exclusive).
+     */
+    static String noReceiptReturnTaxSelect() {
+        return "SELECT 'S', -1, n.id, 'pos_no_receipt_return', n.number, je.\"postingDate\", pt.name, pt.\"taxNumber\","
+                + " pr.\"taxId\", coalesce((el.item->>'net')::numeric, 0), coalesce((el.item->>'tax')::numeric, 0),"
+                + " n.id || ':' || el.pos, el.item->>'description', pr.name, NULL FROM \"PosNoReceiptReturn\" n JOIN"
+                + " \"JournalEntry\" je ON je.id = n.\"journalEntryId\" AND je.status::text = 'posted' CROSS JOIN LATERAL"
+                + " jsonb_array_elements(CASE WHEN jsonb_typeof(n.items) = 'array' THEN n.items ELSE '[]'::jsonb END)"
+                + " WITH ORDINALITY AS el(item, pos) LEFT JOIN \"Product\" pr ON pr.id = el.item->>'productId' LEFT JOIN"
+                + " \"Partner\" pt ON pt.id = n.\"partnerId\" WHERE n.\"organizationId\" = ? AND je.\"postingDate\" >= ?"
+                + " AND je.\"postingDate\" < ?";
     }
 
     /**

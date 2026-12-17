@@ -451,7 +451,7 @@ class CloseProcessIT extends AccountingFixtures {
 
     /** The VAT check (I11, {@code tax_lock}) of {@code GET /reports/accounting/integrity}. */
     private JsonNode taxLockCheck(Books b) {
-        for (JsonNode check : okAs(b, 200, "GET", "/reports/accounting/integrity", null).get("checks")) {
+        for (JsonNode check : okAs(b, 200, "GET", "/reports/accounting/integrity/live", null).get("checks")) {
             if ("tax_lock".equals(check.get("key").asString())) {
                 return check;
             }

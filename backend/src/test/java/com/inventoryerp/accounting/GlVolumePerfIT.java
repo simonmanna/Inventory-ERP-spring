@@ -14,14 +14,19 @@ import org.junit.jupiter.api.Test;
 /**
  * Accounting readiness Wave C (C6, P2-8): report latency on a large ledger. Seeds {@code -Dgl.volume.entries}
  * (default 100 000) balanced two-line entries spread over the last twelve months, then times the trial balance,
- * profit and loss, balance sheet, a paged account ledger (first and last page) and the live integrity check. Run with
- * {@code ./gradlew perfTest --tests '*GlVolumePerfIT'}; the p95 budget ({@code -Dgl.volume.p95.ms}, default 3000) is
- * asserted only with {@code -Dgl.volume.assert=true}, because a Testcontainers database is not a production box.
+ * profit and loss, balance sheet, a paged account ledger (first and last page), the live integrity check and (Wave D7)
+ * one recorded integrity run and the stored report. Run with
+ * {@code ./gradlew perfTest --tests '*GlVolumePerfIT'}; the p95 budget ({@code -Dgl.volume.p95.ms}, default 3000; five
+ * times that for the live integrity scan) is asserted only with {@code -Dgl.volume.assert=true}, because a
+ * Testcontainers database is not a production box.
  */
 @Tag("perf")
 class GlVolumePerfIT extends AccountingFixtures {
 
     private static final int RUNS = 5;
+
+    /** The live integrity scan may take this many page budgets (15 s by default). */
+    private static final int LIVE_SCAN_FACTOR = 5;
 
     @Test
     void reportsOnALargeLedger() {
@@ -68,30 +73,43 @@ class GlVolumePerfIT extends AccountingFixtures {
                 + "&to=" + to + "&page=1&pageSize=1000");
         routes.put("account ledger, last page", "/reports/accounting/account-ledger/" + cash + "?from=" + from
                 + "&to=" + to + "&page=" + lastPage + "&pageSize=1000");
-        routes.put("integrity (live)", "/reports/accounting/integrity");
+        routes.put("integrity (live)", "/reports/accounting/integrity/live");
 
         List<String> over = new ArrayList<>();
         for (Map.Entry<String, String> r : routes.entrySet()) {
-            okAs(b, 200, "GET", r.getValue(), null); // warm-up
-            long[] ms = new long[RUNS];
-            for (int i = 0; i < RUNS; i++) {
-                long t = System.nanoTime();
-                okAs(b, 200, "GET", r.getValue(), null);
-                ms[i] = (System.nanoTime() - t) / 1_000_000;
-            }
-            java.util.Arrays.sort(ms);
-            long p95 = ms[(int) Math.ceil(0.95 * RUNS) - 1];
-            System.out.printf("GL volume: %-28s p50 %5d ms  p95 %5d ms%n", r.getKey(), ms[RUNS / 2], p95);
-            if (p95 > budget) {
-                over.add(r.getKey() + " " + p95 + " ms");
-            }
+            // Wave D (D7): the live scan is no page read any more (the screen reads the stored report): it is a
+            // deliberate, permissioned action like the nightly run, held to LIVE_SCAN_FACTOR times the page budget.
+            time(b, r.getKey(), r.getValue(), r.getKey().startsWith("integrity (live)") ? budget * LIVE_SCAN_FACTOR
+                    : budget, over);
         }
+        // Wave D (D7): one recorded run (what the nightly job does), then the stored report the screen reads.
+        long t0 = System.nanoTime();
+        okAs(b, 200, "POST", "/reports/accounting/integrity/run", null);
+        System.out.printf("GL volume: %-28s once %5d ms%n", "integrity run (recorded)", (System.nanoTime() - t0) / 1_000_000);
+        time(b, "integrity (stored)", "/reports/accounting/integrity", budget, over);
         // An unpaged ledger past the cap is refused, not loaded.
         if (entries > com.inventoryerp.accounting.application.FinancialReportsService.ACCOUNT_LEDGER_UNPAGED_MAX) {
             assertThat(as(b, "GET", "/reports/accounting/account-ledger/" + cash, null).status()).isEqualTo(400);
         }
         if (Boolean.getBoolean("gl.volume.assert")) {
             assertThat(over).as("p95 over " + budget + " ms").isEmpty();
+        }
+    }
+
+    /** Warm up once, then time {@link #RUNS} requests; a p95 over the budget is added to {@code over}. */
+    private void time(Books b, String name, String path, long budget, List<String> over) {
+        okAs(b, 200, "GET", path, null);
+        long[] ms = new long[RUNS];
+        for (int i = 0; i < RUNS; i++) {
+            long t = System.nanoTime();
+            okAs(b, 200, "GET", path, null);
+            ms[i] = (System.nanoTime() - t) / 1_000_000;
+        }
+        java.util.Arrays.sort(ms);
+        long p95 = ms[(int) Math.ceil(0.95 * RUNS) - 1];
+        System.out.printf("GL volume: %-28s p50 %5d ms  p95 %5d ms%n", name, ms[RUNS / 2], p95);
+        if (p95 > budget) {
+            over.add(name + " " + p95 + " ms");
         }
     }
 }

@@ -69,6 +69,21 @@ _None. Any deviation from Nest behaviour must be listed here with the owner's ap
    file, or several separated by commas, read before the places of item 3. A systemd install keeps its settings in
    the unit's `EnvironmentFile=`, not in a `.env` beside the application, so without it the nightly config backup
    failed with "no .env file found". The encryption password is redacted as before.
+5. Ledger comparison (accounting Wave D, D7; owner-approved 2026-12-14). After a restore, `checks.ledger` compares
+   the posted ledger of the restored database with live, per organisation: journal entries, journal lines, and the
+   debit and credit totals in base currency.
+   - Live keeps moving after a dump, so both sides are read up to the same moment: 15 minutes before the newest
+     posting in the restored copy (`cutoff`, UTC). Posted entries never change, so up to that moment the two must be
+     equal. The margin keeps a posting that was still uncommitted when the dump started out of the comparison.
+   - `checks.ledger` holds `cutoff`, `organizations`, `entries`, `lines`, `debit`, `credit` (each `{restored, live}`),
+     `removedFromLive` (organisations live no longer has; not a difference) and `differing` (organisation ids).
+     Without posted entries in the copy it is `{skipped}`; when the comparison cannot run it is `{error}`.
+   - **The restore test fails on a difference** (or when the comparison cannot run), with the totals of both sides in
+     the error. Its success line now ends with "ledger equals live up to … UTC (… entries, debit …, credit …)".
+   - **A restore itself never fails on it.** A restore is used when live is the damaged side; the comparison is
+     information there.
+   - The backup role needs to read `JournalEntry` and `JournalLine` of every organisation on live (it already does:
+     `pg_read_all_data`, `BYPASSRLS`, see `docs/OPERATIONS.md`).
 
 ## Notes
 

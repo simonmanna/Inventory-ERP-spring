@@ -399,11 +399,11 @@ class ArApTieOutIT extends AccountingFixtures {
     }
 
     private JsonNode demoReport() {
-        return ok(200, "GET", "/reports/accounting/integrity", null);
+        return ok(200, "GET", "/reports/accounting/integrity/live", null);
     }
 
     private JsonNode report(Books b) {
-        return okAs(b, 200, "GET", "/reports/accounting/integrity", null);
+        return okAs(b, 200, "GET", "/reports/accounting/integrity/live", null);
     }
 
     private static JsonNode check(JsonNode report, String key) {

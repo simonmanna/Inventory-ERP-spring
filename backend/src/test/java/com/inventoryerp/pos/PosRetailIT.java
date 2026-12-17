@@ -56,6 +56,9 @@ class PosRetailIT extends ApiTestSupport {
 
     @BeforeAll
     void fixtures() {
+        // Several suites add warehouses to DEMO; without a pinned one the till has no stock location (serial and
+        // restock checks then answer differently). Same convention as the sync and manufacturing suites.
+        pinPosWarehouse();
         suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         previousMode = ok(200, "GET", "/pos/settings", null).path("posMode").asString("cafe");
         ok(200, "PATCH", "/pos/settings", Map.of("posMode", "retail"));

@@ -1066,7 +1066,8 @@ Both are ShedLock-guarded and gated by `app.jobs.enabled`.
 Spring-only: Nest has no counterpart. Audit record: `docs/audits/2026-11-23-finance-accounting-readiness.md`.
 
 **Route.** `GET /reports/accounting/integrity`, under the class-level `report:accounting` of
-`AccountingReportingController`.
+`AccountingReportingController`. Since Wave D (D7) this route serves the report of the last recorded run and the
+live scan described here is `GET /reports/accounting/integrity/live`; see "D7 — evidence and performance".
 - It runs read-only checks I1–I7, I9 and I11 of the audit: entries balance in base and in their own currency, FX lines,
   trial balance, account classification, period coverage, closed periods, reversal links, VAT settlements and the
   inventory tie-out. Since A5 it also runs I8, the AR / AP tie-out per partner, since A6 I13, posting keys replayed
@@ -1574,3 +1575,62 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
 - **Tests:** `AcctD6IT` (permission; pairs on for a new company; bank sign-off after auto-match; the two guards,
   books lock, Africa/Kampala wall clock), `PosWriteOffSodIT` (the three write-offs: maker refused, another user
   passes, pair off unchanged). All red before the fix except the catalogue test.
+
+### D7 — evidence and performance
+
+- **The Ledger integrity screen reads the last run instead of scanning the ledger (V862).**
+  - `GET /reports/accounting/integrity` now returns the report of the last recorded run: the nightly job (03:10
+    UTC) or `POST /reports/accounting/integrity/run`. It is kept per company in `LedgerIntegrityRun` (one row,
+    replaced by each run). Before, every request ran all checks over the whole ledger.
+  - Same shape as before. Each check keeps at most 200 rows (`rowLimit` 200); a longer one says `truncated`, and
+    `failures` stays the full count.
+  - Before the first run (a new company; a company without journal entries, which the nightly job skips):
+    `checkedAt` and `ok` are null and `checks` is empty. Nothing is computed on a read.
+  - `GET /reports/accounting/integrity/live` (new, Spring-only): the live scan the old route did, at most 5,000 rows
+    per check, recording nothing. It also needs `fiscal_period:update`, like the run.
+  - Web: the Ledger integrity page shows "All checks (last run)" with the time of the run, says so when no run
+    exists yet, and warns when the last run is more than 36 hours old (the nightly job may not be running).
+    "Check now" records a new run and refreshes the page.
+- **The restore test compares the ledger with live.** Journal entries, lines and the debit and credit totals per
+  company, up to a common moment; a difference fails the nightly restore test. Details in `docs/spec/backup.md`,
+  deviation 5.
+- **The VAT reports count POS refunds and no-receipt returns.** Found while collecting the evidence for the VAT
+  tie-out: a part refund, a refund in a later period than its sale, and every no-receipt return left the VAT reports
+  different from the VAT account. Details in `docs/spec/reporting.md`, "Deviations and limits".
+- **Account ledger without paging: checked, no change.** The review asked for a date range of at most one year on an
+  unpaged request. The request is already bounded since Wave C (C6): more than 20,000 lines in the range is refused
+  with 400, and the web always pages. A one-year rule on top would refuse the plain request Nest answers and bound
+  nothing the line cap does not.
+- **A paged account ledger is one pass.** The page, the totals of the range and the balance the page starts from
+  come from one statement. Before, they were three scans of the range, which made a late page of a busy account the
+  slowest read in the volume test. Same answer (`AcctC6IT`, now also a page past the last line).
+- **Volume result (2026-12-15).** `GlVolumePerfIT` with its assertion on: 100,000 entries (200,000 lines) over
+  twelve months in one company, all on one cash account, five timed requests per route after a warm-up.
+  Budget: p95 of 3,000 ms per read; 15,000 ms for the live integrity scan (a permissioned action, not a page read).
+  Result: every route within its budget.
+
+  | Route | p50 | p95 |
+  |---|---|---|
+  | Trial balance | 492 ms | 817 ms |
+  | Profit and loss | 1,239 ms | 1,354 ms |
+  | Balance sheet | 393 ms | 583 ms |
+  | Account ledger, first page of 1,000 | 811 ms | 936 ms |
+  | Account ledger, last page (page 100) | 1,609 ms | 1,748 ms |
+  | Integrity, live scan | 3,574 ms | 4,058 ms |
+  | Integrity, stored report | 25 ms | 36 ms |
+  | Integrity run, recorded (once) | 3,971 ms | |
+
+  - Before the one-pass change the last ledger page took 3,163 ms (p50) and 3,700 ms (p95): over the budget.
+  - Where it ran: the development server (11 GB RAM, shared with the live demo stack and other containers), Postgres
+    16 in a container with default settings (`work_mem` 4 MB, so the sorts went to disk). A production server should
+    do better; the test is repeatable there with
+    `./gradlew perfTest --tests '*GlVolumePerfIT' -Dgl.volume.assert=true`.
+  - Not measured: several companies of this size at once, and concurrent users.
+- **Test isolation.** `PosRetailIT` and `PosRetailExtrasIT` pin the POS stock location (`pinPosWarehouse`), like the
+  sync and manufacturing suites. Two of their tests failed in any subset where another class had added a warehouse
+  to the shared test company.
+- **Migration:** V862 (`LedgerIntegrityRun`, standard tenant policy). No data repair.
+- **Tests:** `AcctD7IT` (stored report, live route permission), `LedgerIntegrityStoredReportTest`,
+  `TaxPosReturnsReportIT` (red before the fix: VAT account 9,000, "per documents" 27,000),
+  `BackupRestoreIT` (equal ledger passes; a posting the backup lacks fails the restore test),
+  `BackupServiceTest.ledgerComparison`.
