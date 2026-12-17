@@ -190,7 +190,8 @@ class TreasuryIT extends ApiTestSupport {
         assertThat(banking.body().has("journalEntryId")).isTrue();
         assertThat(ledger(drawer)).isEqualByComparingTo("34000");
 
-        // Like Nest, `notes` replaces the stored value; the DB trigger only lets a closed shift's notes be appended to.
+        // Like Nest, `notes` that start with the stored value replace it; the DB trigger only lets a closed shift's
+        // notes be appended to. A fresh note is appended (Wave D9, reconcileAppendsANote).
         Res reconciled = keyed(manager, "PATCH", "/cash-sessions/" + sessionId + "/reconcile",
                 Map.of("notes", "Morning float | reconciled"), null);
         assertThat(reconciled.status()).as(reconciled.raw().body()).isEqualTo(200);
@@ -207,5 +208,32 @@ class TreasuryIT extends ApiTestSupport {
         BigDecimal debits = jdbc.sql("SELECT coalesce(sum(\"baseDebit\"), 0) - coalesce(sum(\"baseCredit\"), 0) FROM \"JournalLine\""
                 + " WHERE \"organizationId\" = ?").param(demoOrg).query(BigDecimal.class).single();
         assertThat(debits).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("Wave D9: a note given when a shift is reconciled is appended to the notes the shift was closed with")
+    void reconcileAppendsANote() {
+        Res fund = keyed(adminToken, "POST", "/accounts/cash-flow/deposit", Map.of("accountId", accountId("1200"),
+                "counterpartAccountId", accountId("3100"), "operationType", "owner_contribution", "amount", 100000,
+                "description", "Float funding"), UUID.randomUUID().toString());
+        assertThat(fund.status()).as(fund.raw().body()).isEqualTo(200);
+        String code = "REG-" + UUID.randomUUID().toString().substring(0, 6);
+        String registerId = ok(201, "POST", "/cash-registers", Map.of("code", code, "name", "Note till")).get("id").asString();
+        Res opened = keyed(cashier, "POST", "/cash-sessions/open", Map.of("cashRegisterId", registerId, "openingFloat", 20000,
+                "openingSourceAccountId", accountId("1200")), UUID.randomUUID().toString());
+        assertThat(opened.status()).as(opened.raw().body()).isEqualTo(200);
+        String sessionId = opened.body().get("id").asString();
+        Res closed = keyed(cashier, "POST", "/cash-sessions/close", Map.of("sessionId", sessionId, "closingCounted", 20000,
+                "notes", "Counted by the cashier"), UUID.randomUUID().toString());
+        assertThat(closed.status()).as(closed.raw().body()).isEqualTo(200);
+        String closedNotes = closed.body().get("notes").asString();
+        assertThat(closedNotes).contains("Counted by the cashier");
+
+        // Before D9 this was a 500: the service replaced the notes and the database guard refused the change.
+        Res reconciled = keyed(manager, "PATCH", "/cash-sessions/" + sessionId + "/reconcile",
+                Map.of("notes", "Checked by the manager"), null);
+        assertThat(reconciled.status()).as(reconciled.raw().body()).isEqualTo(200);
+        assertThat(reconciled.body().get("status").asString()).isEqualTo("reconciled");
+        assertThat(reconciled.body().get("notes").asString()).isEqualTo(closedNotes + "\n" + "Checked by the manager");
     }
 }

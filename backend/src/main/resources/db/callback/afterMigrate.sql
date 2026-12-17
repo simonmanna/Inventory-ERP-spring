@@ -6,6 +6,7 @@ DECLARE
     -- The space after the opening quote tag matters: a dollar sign right before the placeholder escapes it.
     app text := btrim($q$ ${approle} $q$);
     pw text := substr($q$ ${apppassword}$q$, 2);
+    seq regclass;
 BEGIN
     IF app = '' OR app = current_user THEN
         RETURN;
@@ -22,7 +23,15 @@ BEGIN
     -- CREATE on the schema: document numbering creates one sequence per organization and key at run time.
     EXECUTE format('GRANT USAGE, CREATE ON SCHEMA public TO %I', app);
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', app);
-    EXECUTE format('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO %I', app);
+    -- Only the sequences this role may grant on (Wave D9). The API role creates and owns the document-number
+    -- sequences at run time; "ON ALL SEQUENCES" failed on those ("permission denied for sequence") unless the owner
+    -- was a superuser or a member of the API role, and the app then did not start. The API role needs no grant on
+    -- what it owns.
+    FOR seq IN SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public' AND c.relkind = 'S' AND pg_has_role(current_user, c.relowner, 'USAGE')
+    LOOP
+        EXECUTE format('GRANT USAGE, SELECT, UPDATE ON SEQUENCE %s TO %I', seq, app);
+    END LOOP;
     EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO %I', app);
     EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I',
             app);

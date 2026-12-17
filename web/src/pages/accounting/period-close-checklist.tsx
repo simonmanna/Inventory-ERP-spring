@@ -123,6 +123,12 @@ export function PeriodCloseChecklistPage() {
                   {LABELS[c.key] ?? c.label}
                 </span>
                 <span className="flex items-center gap-2 text-muted-foreground">
+                  {!c.ok && c.key === 'register_shifts' && (
+                    // Wave D9: where the step is done (the shift's own cashier may not reconcile it).
+                    <Link className="text-primary underline" to="/pos/cash-registers?tab=history">
+                      {tx('Reconcile shifts')}
+                    </Link>
+                  )}
                   {!c.ok && <span>{c.count}</span>}
                   {c.blocking && <Badge variant="outline">{tx('Stops the close')}</Badge>}
                 </span>

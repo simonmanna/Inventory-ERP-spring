@@ -20,7 +20,7 @@ const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR'
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
-  ArrowLeftRight, ArrowRight, Banknote, Calculator,
+  ArrowLeftRight, ArrowRight, Banknote, Calculator, CheckCheck,
   CircleDollarSign, ClipboardList, Coins, Eye, ThumbsUp, ThumbsDown,
   History, List, LogOut, Minus, Plus,
   RefreshCw, X,
@@ -32,7 +32,9 @@ import { toast } from 'sonner';
 import {
   useCashRegisters, useDailyReconciliation,
   useOpenSession, useRecordDrawerOpening, useRecordMovement,
+  useReconcileDay, useReconcileSession,
   useRegisterOpenSession, useSessionHistory, useSessionMovements, useUpdateVariance,
+  type ReconcileDayResult,
 } from '../api';
 import { HandoverDialog } from '../HandoverDialog';
 import { BankClosedShiftCard, ForceCloseCard } from './ShiftCustodyPanels';
@@ -44,6 +46,7 @@ import type {
 } from '../types';
 import '../pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { PERMISSIONS } from '@erp/shared';
 
 const fmt = (n: number | string | null | undefined) => (n == null ? '—' : `${orgCur()} ${Number(n).toLocaleString()}`);
 
@@ -598,6 +601,12 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
   );
 };
 
+/** Pill colours of a shift's state: open, closed (counted, waiting for the review) and reconciled (final). */
+const sessionStatusClass = (status: string) =>
+  status === 'open' ? 'bg-emerald-100 text-emerald-800'
+    : status === 'reconciled' ? 'bg-blue-100 text-blue-800'
+      : 'bg-slate-100 text-slate-600';
+
 /* ==========================================================================
    Register Session List (past sessions for a register)
    ========================================================================== */
@@ -661,7 +670,7 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
                   <td className="py-2 pr-3 text-sm font-mono">{new Date(s.openedAt).toLocaleString()}</td>
                   <td className="py-2 pr-3 text-sm font-mono">{s.closedAt ? new Date(s.closedAt).toLocaleString() : '—'}</td>
                   <td className="py-2 pr-3">
-                    <span className={'px-2 py-0.5 rounded-full text-sm font-bold ' + (s.status === 'open' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600')}>
+                    <span className={'px-2 py-0.5 rounded-full text-sm font-bold ' + sessionStatusClass(s.status)}>
                       {s.status}
                     </span>
                   </td>
@@ -724,6 +733,8 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
   const [page, setPage] = useState(1);
   const { data, isLoading } = useSessionHistory(page, 20, registerId);
   const updateVariance = useUpdateVariance();
+  const reconcileSession = useReconcileSession();
+  const canReconcile = useAuthStore((st) => st.hasPermission(PERMISSIONS.cashSession.reconcile));
   const [viewingSessionId, setViewingSessionId] = useState<string | null>(null);
   const { data: viewMovements } = useSessionMovements(viewingSessionId ?? undefined);
 
@@ -746,6 +757,22 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
       toast.success(tx('Variance rejected'));
     } catch (e: any) {
       toast.error(apiErrorMessage(e, tx('Failed to update variance')));
+    }
+  };
+
+  // Wave D9: the review that makes a closed shift final. A period cannot be closed while a shift up to its end
+  // is still only closed. The server refuses the shift's own cashier and a variance that was not reviewed.
+  const handleReconcile = async (sessionId: string) => {
+    const note = window.prompt(
+      tx('Reconcile this shift? It becomes final: bank its cash first. Note (optional):'),
+      '',
+    );
+    if (note == null) return;
+    try {
+      await reconcileSession.mutateAsync({ sessionId, notes: note.trim() || undefined });
+      toast.success(tx('Shift reconciled'));
+    } catch (e: any) {
+      toast.error(apiErrorMessage(e, tx('Failed to reconcile the shift')));
     }
   };
 
@@ -787,7 +814,7 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
                         <td className="py-2 pr-3 text-sm font-mono">{new Date(s.openedAt).toLocaleString()}</td>
                         <td className="py-2 pr-3 text-sm font-mono">{s.closedAt ? new Date(s.closedAt).toLocaleString() : '—'}</td>
                         <td className="py-2 pr-3">
-                          <span className={'px-2 py-0.5 rounded-full text-sm font-bold ' + (s.status === 'open' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600')}>
+                          <span className={'px-2 py-0.5 rounded-full text-sm font-bold ' + sessionStatusClass(s.status)}>
                             {s.status}
                           </span>
                         </td>
@@ -821,6 +848,16 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
                           <button className="p-1 rounded hover:bg-blue-100 text-blue-600" title={tx('View transactions')} onClick={() => setViewingSessionId(s.id)}>
                             <Eye className="h-3.5 w-3.5" />
                           </button>
+                          {canReconcile && s.status === 'closed' && (
+                            <button
+                              className="ml-1 inline-flex items-center gap-1 rounded border border-blue-200 px-1.5 py-0.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                              title={tx('Mark this closed shift reconciled')}
+                              disabled={reconcileSession.isPending}
+                              onClick={() => handleReconcile(s.id)}
+                            >
+                              <CheckCheck className="h-3.5 w-3.5" /> {tx('Reconcile')}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -857,20 +894,54 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
 const ReconciliationView: React.FC = () => {
   const [date, setDate] = useState(todayIso());
   const { data, isLoading, refetch } = useDailyReconciliation(date);
+  const reconcileDay = useReconcileDay();
+  const canReconcile = useAuthStore((st) => st.hasPermission(PERMISSIONS.cashSession.reconcile));
+  const [dayResult, setDayResult] = useState<ReconcileDayResult | null>(null);
 
   const t = data?.totals;
+
+  // Wave D9: reconcile every closed shift opened on this day in one step; the answer names the shifts left out.
+  const handleReconcileDay = async () => {
+    if (!window.confirm(tx('Reconcile every closed shift of this day? Reconciled shifts are final: bank their cash first.'))) return;
+    try {
+      const result = await reconcileDay.mutateAsync(date);
+      setDayResult(result);
+      toast.success(tx('{{n}} shift(s) reconciled, {{s}} left out', { n: result.reconciledCount, s: result.skippedCount }));
+      refetch();
+    } catch (e: any) {
+      toast.error(apiErrorMessage(e, tx('Failed to reconcile the day')));
+    }
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex items-end gap-2">
         <div>
           <Label>{tx('Date')}</Label>
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <Input type="date" value={date} onChange={(e) => { setDate(e.target.value); setDayResult(null); }} />
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()}>
           <RefreshCw className="h-4 w-4 mr-1" /> {tx('Refresh')}
         </Button>
+        {canReconcile && (
+          <Button size="sm" disabled={reconcileDay.isPending || !data || data.sessionCount === 0} onClick={handleReconcileDay}>
+            <CheckCheck className="h-4 w-4 mr-1" /> {tx("Reconcile the day's closed shifts")}
+          </Button>
+        )}
       </div>
+      {dayResult && dayResult.skippedCount > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">{tx('Shifts left out')}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {dayResult.skipped.map((k) => {
+              const shift = data?.sessions.find((x: any) => x.sessionId === k.sessionId);
+              return (
+                <li key={k.sessionId}>{shift?.cashRegisterName ? `${shift.cashRegisterName}: ` : ''}{k.reason}</li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
 
       {isLoading ? (
               <div className="text-slate-500 p-4">{tx('Loading reconciliation…')}</div>

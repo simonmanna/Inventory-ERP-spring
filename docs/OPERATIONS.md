@@ -172,6 +172,10 @@ In production the API must never hold the schema owner's login. Three roles:
   argument, so `SPRING_FLYWAY_ENABLED=false` in a shared env file does not stop it (builds before this fix need
   `SPRING_FLYWAY_ENABLED=true` in `migrate.env`, which is read after `api.env`). Check its log for
   `Successfully applied` or `Schema ... is up to date`, not only the exit code.
+  - The API role creates and owns the document-number sequences (`seq_<org>_<key>`) at run time. Since Wave D9
+    `afterMigrate` grants only on sequences the owner may grant on, so an owner that is not a superuser needs no
+    membership in the API role. On a build before that, such an owner needs `GRANT <API role> TO <owner>` once
+    (as a superuser), or every start after the first document fails with "permission denied for sequence …".
 - **API:** `SPRING_FLYWAY_ENABLED=false`, no `FLYWAY_USER`/`FLYWAY_PASSWORD`, `PGUSER`/`PGPASSWORD` = the backup role.
   An API started against an unmigrated schema stops at Hibernate validation, so a skipped migrate step fails safe.
 - **Backup role:** `afterMigrate` creates it when `DB_BACKUP_USER`/`DB_BACKUP_PASSWORD` are set and the owner is a
