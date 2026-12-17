@@ -990,6 +990,38 @@ Tests: `StoreCreditRetryIT` (3: issue, write-off, points redemption; red before 
 `PosTabPaymentIT` and `PosFlows4IT` are unchanged. Parity scenario `pos-backoffice.json` sends a key on its
 store-credit step.
 
+### Accounting Wave D5: tips on a full refund, no-receipt return tax (2026-12-15, branch `phase/D-acct-d5`)
+
+Approved by the owner with the Wave D plan on 2026-12-14 (step D5, decision S3). Tips and no-receipt returns are our
+own additions (ADR-S100, R-series), so NestJS has no behaviour to compare with.
+
+1. **A bill refunded in full or voided gives its tip back.** When `POST /pos/invoices/{id}/refund` or
+   `POST /pos/sales/{id}/void` (a refund of the whole bill) leaves the invoice `refunded`, every tip of that invoice
+   is reversed in the same transaction, exactly as `POST /pos/tips/{id}/reverse` does: a card or mobile tip reverses its journal entry; a cash tip leaves the drawer of the tip's shift as a
+   `pay_out` (Dr Tips Payable 2190 / Cr drawer). Before, the tip stayed owed to staff until someone reversed it by
+   hand.
+   - A partial refund does not touch the tip (manual decision, as before). When later refunds complete the bill,
+     the tip is reversed then.
+   - A tip that cannot be reversed never blocks the refund. It stays as it is when its shift is closed, when the
+     shift's outstanding tips are lower than the tip (staff were already paid) or when the drawer holds less cash
+     than the tip.
+   - The answer gains `tips: {reversed: [{tipId, amount, method, reversalId}], notReversed: [{tipId, amount, method,
+     reason}]}` only when the bill had a tip. A bill without a tip answers as before.
+   - The cash of a reversed cash tip comes out of the tip's shift, which can be another open shift than the one the
+     refund is paid from.
+   - The refund pay-out (`amountReturned`) is the bill, not the tip. The web tells the cashier what to do with the
+     tip: hand a cash tip back from the drawer; return a card or mobile-money tip by that payment method (its
+     journal is reversed, so the tender account shows it as owed back until that is done).
+   - Locks: a refund locks its own shift and the shifts holding the bill's tips in id order, then the invoice.
+   - An offline refund replayed by sync follows the same rule at replay time.
+2. **No-receipt return tax.** `POST /pos/returns/no-receipt` prices each line through the tax engine a sale uses.
+   With a group tax the return now carries the tax its child taxes charge (it used the group's own rate, usually 0).
+   `taxRate` on a line of a group tax is the sum of its charged child rates. Single taxes are unchanged.
+3. **Refund line quantity** is read as an exact decimal (`RefundLineDto.quantity`; the JSON is unchanged).
+
+Tests: `PosTipsIT.fullRefundReversesTheTip`, `PosRetailExtrasIT` (group-tax return equals the sale's quote; red before
+the fix).
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

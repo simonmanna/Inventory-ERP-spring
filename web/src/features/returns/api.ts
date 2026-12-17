@@ -3,6 +3,7 @@ import type { PaginatedResult } from '@erp/shared';
 import { api } from '@/lib/api';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { tx } from '@/lib/i18n/tx';
+import type { RefundTips } from '@/features/pos/refund-tips';
 
 /** Café/restaurant = sale has menu-item lines; retail = product lines only. */
 export type ReturnChannel = 'retail' | 'restaurant';
@@ -144,6 +145,8 @@ export interface CreateReturnResult {
   status: 'refunded' | 'partially_refunded';
   amount: Money;
   amountReturned: Money;
+  /** Wave D (D5): present only when the bill had a tip and the refund completed it. */
+  tips?: RefundTips;
 }
 
 export const CHANNEL_LABEL: Record<ReturnChannel, string> = { retail: tx('Retail'), restaurant: tx('Café / Restaurant') };

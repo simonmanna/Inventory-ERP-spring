@@ -195,10 +195,14 @@ public class JournalEntryService {
                 branchId, costCenterId, null, lines), adjustment ? reason : null);
     }
 
+    /**
+     * Posts a manual draft. Wave D (D5): one transaction with its audit row (Wave C, C5). Before, the draft was posted
+     * and committed first and the audit row was written afterwards on its own, where a failure was only logged.
+     */
+    @Transactional
     public Map<String, Object> post(String id) {
         Map<String, Object> out = posting.postDraft(id);
-        // Wave C (C5): posting a manual draft is audited
-        audit.recordWithCommand(com.inventoryerp.kernel.audit.AuditService.AuditInput.of("JournalEntry", id, "post",
+        audit.recordInTx(com.inventoryerp.kernel.audit.AuditService.AuditInput.of("JournalEntry", id, "post",
                 null, com.inventoryerp.kernel.common.Obj.of("entryNumber", out.get("entryNumber"))));
         return out;
     }

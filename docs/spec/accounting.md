@@ -765,7 +765,8 @@ Everything below is new; Nest has none of it. Tests: `PeriodControlsIT`, `Fiscal
   - `requireFiscalPeriod` (off by default): a posting on a day no open period covers is refused. Turning it on needs an
     open period covering today.
   - `autoCreatePeriods` (setting `accounting.autoCreatePeriods`, on by default): see the next point.
-  - `futurePostingLimitDays` (setting `accounting.futurePostingLimitDays`, 0–36500, default 3650): see the last point.
+  - `futurePostingLimitDays` (setting `accounting.futurePostingLimitDays`, 0–36500, default 366 since Wave D, D5;
+    3650 before): see the last point.
 
   The response adds `today`, `periodsThrough` (end of the last period), `openPeriodCoversToday` and
   `autoCreateLeadDays`. Each change is audited: the lock date and the switch on `Organization`, the settings by the
@@ -781,9 +782,11 @@ Everything below is new; Nest has none of it. Tests: `PeriodControlsIT`, `Fiscal
   example a year already exists there without periods), it raises an alert instead, at most once a week. An
   organization without periods is left alone.
 - **A posting far in the future is refused.** "Posting date D is more than N days after today (T); check the date".
-  The check sits in `FiscalPeriodControl`, so it covers every posting, reversal and draft. The default of ten years
-  catches a mistyped year (2062 for 2026) without refusing legitimate postings dated ahead. The test suite deliberately
-  posts payroll several years ahead. 366 suits a business that never posts into next year early.
+  The check sits in `FiscalPeriodControl`, so it covers every posting, reversal and draft. The default was ten years:
+  it caught a mistyped decade (2062 for 2026) but not a mistyped year (2027 for 2026). Since Wave D (D5, owner
+  decision S4) the default is 366 days; a company that posts further ahead raises its own limit. The test suite
+  deliberately posts payroll several years ahead, so its shared company DEMO is given 3650 explicitly
+  (`ApiTestSupport`).
 - **Postings outside every period** are already reported nightly: integrity check I5 (`uncovered_day`, A0).
 
 ## Finance readiness audit B2: reversing an opening-balance batch (owner-approved 2026-11-24)
@@ -1485,3 +1488,37 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
 - **No migration and no data repair.** The D0 script lists journals of these sources without a posting key and pairs
   that look like a double post; on live DEMO (read-only, 2026-12-14) it found no double post.
 - **Tests:** `StoreCreditRetryIT` (3), `HrPayrollV2IT`, `HrPeopleOpsIT`. Red before the fix.
+
+### D5 — posting correctness (decisions S3, S4)
+- **Manual journal post in one transaction.** `POST /journal-entries/{id}/post` posted and committed the draft, then
+  wrote its audit row on its own; a failure there was only logged, so a posted manual entry could exist without its
+  audit row. `JournalEntryService.post` is now one transaction with `audit.recordInTx`: both are written or neither.
+- **A delivery loss is dated on the delivery day.** Damaged and short quantities at proof of delivery move their
+  issue cost from cost of goods sold to the delivery-loss account. The entry was dated the moment the proof was
+  entered (or corrected). It is now dated the trip's delivery time (`receivedAt`, stored as `deliveredAt`), through
+  `PostingService.openDateOrToday`: when that day's period is closed or locked, today is used, as for other
+  late-entered documents. The issue of the goods and the proof-of-delivery stock moves keep their dates.
+- **A no-receipt return gives back the VAT a sale charges.** The return worked out its tax from the tax row's own
+  rate. For a group tax (for example VAT and excise) that is not what its child taxes charge, so the return refunded
+  and reversed the wrong amount (with a group whose own rate is 0: no tax at all). The return line is now priced by
+  the tax engine a sale goes through (`DocumentBuilderService.prepareLines`): group, compound and inclusive taxes
+  come out as on the sale; the split over tax accounts is unchanged (`PosTaxSplit`). The line's `taxRate` in the
+  answer is the sum of the charged child rates for a group. A plain single tax gives the same figures as before.
+- **A bill refunded in full or voided gives its tip back (S3).** See `docs/spec/pos.md`. A void
+  (`POST /pos/sales/{id}/void`) is a refund of the whole bill, so one rule covers both. A partial refund leaves the
+  tip to the manual reversal. A tip that cannot be reversed (shift closed, already paid to staff, drawer short) never
+  blocks the refund; it is listed in the answer.
+- **Furthest posting date ahead: default 366 days (S4)**, was 3650. Live DEMO held an entry dated a year ahead by
+  mistake. A company with an explicit value keeps it; the setting is on the "Period controls" card.
+- **Refund quantity is an exact decimal** from the request to the posting (it went through a `double`).
+- **Left unchanged, on purpose.**
+  - Rental fees, late fees, damage charges and deposit settlement are added up in `double` and written as the
+    decimal Prisma would write. This mirrors the NestJS code line by line (including its messages for invalid
+    numbers). No wrong figure was reproduced; converting it is a change of the whole rental module and belongs in
+    its own PR.
+  - The catalogue price of a no-receipt return comes from the POS line resolver, which works in `double` like the
+    rest of the POS line model; the amounts from there on are decimals.
+- **No migration and no data repair.**
+- **Tests:** `JournalEntryServiceTest`, `SalesReadinessR6IT.lossDatedOnDeliveryDay`, `PosRetailExtrasIT` (group tax:
+  the return's tax and total equal `POST /pos/orders/quote` for the product; red before the fix),
+  `PosTipsIT.fullRefundReversesTheTip`, `PeriodControlsIT` (default 366).

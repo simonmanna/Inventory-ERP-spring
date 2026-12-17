@@ -151,8 +151,8 @@ class AcctC4IT extends AccountingFixtures {
                 .query(Boolean.class).single()).isTrue();
         assertThat(jdbc.sql("SELECT value #>> '{}' FROM \"Setting\" WHERE \"organizationId\" = ? AND key ="
                 + " 'accounting.postingKeyReuse'").param(b.org()).query(String.class).single()).isEqualTo("refuse");
-        // A day no period covers is refused.
-        Instant next = Instant.parse((LocalDate.now().getYear() + 3) + "-06-15T09:00:00Z");
+        // A day no period covers is refused (a past one: Wave D5 refuses a day more than 366 days ahead first).
+        Instant next = Instant.parse((LocalDate.now().getYear() - 3) + "-06-15T09:00:00Z");
         String cash = account(b.org(), "1100");
         String rev = account(b.org(), accountCodeOfSection(b.org(), "revenue"));
         assertThatThrownBy(() -> inTenant(b.org(), b.ownerId(), () -> posting.post(PostingRequest.of("GEN", next,

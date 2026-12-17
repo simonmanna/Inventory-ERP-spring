@@ -357,6 +357,95 @@ class PosTipsIT extends ApiTestSupport {
     }
 
     @Test
+    @Order(7)
+    @DisplayName("Wave D (S3): a bill refunded in full or voided gives its tip back (card: entry reversed; cash: out of"
+            + " the drawer); a partial refund leaves the tip; a tip already paid to staff stays and is listed")
+    void fullRefundReversesTheTip() {
+        String till = ok(201, "POST", "/cash-registers", Map.of("code", "TIPF-" + sfx, "name", "Refund till " + sfx))
+                .get("id").asString();
+        String shift = money(200, "POST", "/cash-sessions/open", Map.of("cashRegisterId", till, "openingFloat", 0))
+                .get("id").asString();
+        String adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
+        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4321"));
+        try {
+            // card bill with a card tip, refunded in full: the tip's entry is reversed with it
+            Map<String, Object> card = checkoutBody("card", Map.of("amount", 3000, "method", "card", "accountId",
+                    cardAccount()), null);
+            card.put("cashSessionId", shift);
+            String cardInv = checkout(card, UUID.randomUUID().toString()).get("invoiceId").asString();
+            Map<String, Object> cardTip = tipRows(cardInv).getFirst();
+            JsonNode full = money(200, "POST", "/pos/invoices/" + cardInv + "/refund", refund(adminId, shift, null));
+            assertThat(full.get("status").asString()).isEqualTo("refunded");
+            assertThat(full.get("tips").get("reversed")).hasSize(1);
+            assertThat(dec(full.get("tips").get("reversed").get(0).get("amount"))).isEqualByComparingTo("3000");
+            assertThat(full.get("tips").get("notReversed")).isEmpty();
+            assertThat(jdbc.sql("SELECT status::text FROM \"JournalEntry\" WHERE id = ?")
+                    .param(cardTip.get("journalEntryId")).query(String.class).single()).isEqualTo("reversed");
+            assertThat(tipRows(cardInv)).extracting(r -> r.get("kind")).containsExactlyInAnyOrder("tip", "reversal");
+            assertThat(dec(ok(200, "GET", "/pos/tips?cashSessionId=" + shift, null).get("outstanding")))
+                    .as("nothing is owed to staff for a refunded bill").isEqualByComparingTo("0");
+
+            // a void is a refund of the whole bill: its tip goes back the same way
+            Map<String, Object> toVoid = checkoutBody("card", Map.of("amount", 1000, "method", "card", "accountId",
+                    cardAccount()), null);
+            toVoid.put("cashSessionId", shift);
+            String voidInv = checkout(toVoid, UUID.randomUUID().toString()).get("invoiceId").asString();
+            JsonNode voided = money(200, "POST", "/pos/sales/" + voidInv + "/void", Map.of("reason", "Wrong table",
+                    "overrideById", adminId, "overridePin", "4321", "stockDisposition", "no_return", "cashSessionId",
+                    shift));
+            assertThat(voided.get("status").asString()).isEqualTo("refunded");
+            assertThat(voided.get("tips").get("reversed")).hasSize(1);
+            assertThat(tipRows(voidInv)).extracting(r -> r.get("kind")).containsExactlyInAnyOrder("tip", "reversal");
+
+            // cash bill with a cash tip: one of two burgers refunded leaves the tip; the rest gives it back in cash
+            Map<String, Object> cash = checkoutBody("cash", Map.of("amount", 2000, "method", "cash"), 120000);
+            cash.put("cashSessionId", shift);
+            String cashInv = checkout(cash, UUID.randomUUID().toString()).get("invoiceId").asString();
+            String line = jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE \"invoiceId\" = ?").param(cashInv)
+                    .query(String.class).single();
+            JsonNode part = money(200, "POST", "/pos/invoices/" + cashInv + "/refund", refund(adminId, shift,
+                    List.of(Map.of("lineId", line, "quantity", 1))));
+            assertThat(part.get("status").asString()).isEqualTo("partially_refunded");
+            assertThat(part.has("tips")).as("a partial refund leaves the tip").isFalse();
+            assertThat(tipRows(cashInv)).hasSize(1);
+            BigDecimal drawer = new BigDecimal(ok(200, "GET", "/cash-sessions/" + shift + "/expected", null)
+                    .get("expectedCash").asString());
+            JsonNode rest = money(200, "POST", "/pos/invoices/" + cashInv + "/refund", refund(adminId, shift,
+                    List.of(Map.of("lineId", line, "quantity", 1))));
+            assertThat(rest.get("status").asString()).isEqualTo("refunded");
+            assertThat(rest.get("tips").get("reversed")).hasSize(1);
+            BigDecimal after = new BigDecimal(ok(200, "GET", "/cash-sessions/" + shift + "/expected", null)
+                    .get("expectedCash").asString());
+            assertThat(drawer.subtract(after)).as("59,000 for the burger and the 2,000 tip left the drawer")
+                    .isEqualByComparingTo("61000");
+
+            // the tip was already paid out to staff: the refund goes through, the tip stays and is listed
+            Map<String, Object> paid = checkoutBody("cash", Map.of("amount", 1500, "method", "cash"), 119500);
+            paid.put("cashSessionId", shift);
+            String paidInv = checkout(paid, UUID.randomUUID().toString()).get("invoiceId").asString();
+            money(200, "POST", "/pos/tips/payout", Map.of("cashSessionId", shift, "amount", 1500));
+            JsonNode kept = money(200, "POST", "/pos/invoices/" + paidInv + "/refund", refund(adminId, shift, null));
+            assertThat(kept.get("status").asString()).isEqualTo("refunded");
+            assertThat(kept.get("tips").get("reversed")).isEmpty();
+            assertThat(kept.get("tips").get("notReversed")).hasSize(1);
+            assertThat(kept.get("tips").get("notReversed").get(0).get("reason").asString())
+                    .startsWith("Tips already paid out cannot be reversed");
+            assertThat(tipRows(paidInv)).hasSize(1);
+        } finally {
+            forceCloseSessions(List.of(till));
+        }
+    }
+
+    private static Map<String, Object> refund(String adminId, String shift, List<Map<String, Object>> lines) {
+        Map<String, Object> body = new LinkedHashMap<>(Map.of("reason", "Customer complaint", "overrideById", adminId,
+                "overridePin", "4321", "stockDisposition", "no_return", "cashSessionId", shift));
+        if (lines != null) {
+            body.put("lines", lines);
+        }
+        return body;
+    }
+
+    @Test
     @Order(8)
     @DisplayName("Z-report frozen at close shows tips collected and paid out on their own")
     void zReport() {

@@ -331,19 +331,29 @@ class PosRetailExtrasIT extends ApiTestSupport {
                 "vatCategory", "standard")).get("id").asString();
         String group = ok(201, "POST", "/taxes", Map.of("name", "WC group " + suffix, "type", "vat", "isGroup", true,
                 "children", List.of(excise, vat))).get("id").asString();
-        jdbc.sql("UPDATE \"Tax\" SET rate = 18 WHERE id = ? AND rate = 0").param(group).update();
         String taxed = ok(201, "POST", "/products", Map.of("code", "RXG-" + suffix, "name", "Group taxed " + suffix,
                 "productType", "service", "salesPrice", 10000, "taxId", group)).get("id").asString();
         ok(200, "PATCH", "/pos/settings", Map.of("retail", Map.of("noReceiptReturns", "any")));
+        // Wave D (D5): a group tax carries no rate of its own (0 as created); the return is taxed as a sale of the
+        // product is, over the child taxes: 10 % + 8 % of 10,000
+        JsonNode sale = ok(201, "POST", "/pos/orders/quote", Map.of("lines", List.of(Map.of("productId", taxed,
+                "description", "Group taxed " + suffix, "quantity", 1, "unitPrice", 10000))));
+        assertThat(sale.get("taxAmount").decimalValue()).isEqualByComparingTo("1800");
         JsonNode ret = money(200, "POST", "/pos/returns/no-receipt", Map.of("cashSessionId", sessionId, "reason",
                 "Group VAT", "lines", List.of(Map.of("productId", taxed, "quantity", 1)), "refundTo", "store_credit",
                 "partnerId", customerId, "stockDisposition", "no_return", "overrideById", adminId, "overridePin", PIN));
+        assertThat(ret.get("taxAmount").decimalValue()).as("the VAT a sale of the product charges")
+                .isEqualByComparingTo(sale.get("taxAmount").decimalValue());
+        assertThat(ret.get("amount").decimalValue()).as("price 10,000 + tax 1,800").isEqualByComparingTo("11800");
         String je = jdbc.sql("SELECT \"journalEntryId\" FROM \"PosNoReceiptReturn\" WHERE id = ?")
                 .param(ret.get("id").asString()).query(String.class).single();
         assertBalanced(je);
         List<String> taxAccounts = jdbc.sql("SELECT DISTINCT \"accountId\" FROM \"JournalLine\" WHERE \"journalEntryId\" = ?"
                 + " AND description = 'Output tax reversed' AND debit > 0").param(je).query(String.class).list();
         assertThat(taxAccounts).as("one debit per child tax account").hasSize(2).contains(liability);
+        assertThat(jdbc.sql("SELECT COALESCE(sum(debit), 0) FROM \"JournalLine\" WHERE \"journalEntryId\" = ? AND"
+                + " \"accountId\" = ? AND description = 'Output tax reversed'").params(je, liability)
+                .query(java.math.BigDecimal.class).single()).as("excise, 10 %").isEqualByComparingTo("1000");
         Res replayless = call("POST", "/pos/returns/no-receipt", Map.of("cashSessionId", sessionId, "reason", "x",
                 "lines", List.of(Map.of("productId", taxed, "quantity", 1)), "refundTo", "store_credit", "partnerId",
                 customerId, "stockDisposition", "no_return", "overrideById", adminId, "overridePin", PIN), adminToken);

@@ -71,6 +71,9 @@ public abstract class ApiTestSupport {
     protected com.inventoryerp.kernel.security.PermissionService permissionService;
 
     @Autowired
+    protected com.inventoryerp.kernel.settings.SettingResolverService settingResolver;
+
+    @Autowired
     @Qualifier("requestMappingHandlerMapping")
     protected RequestMappingHandlerMapping mappings;
 
@@ -126,6 +129,7 @@ public abstract class ApiTestSupport {
                                 .forEach(c -> c.seed(demoOrg)));
             }
         }
+        keepDemoPostingHorizon();
         otherOrgCode = "OTHER-" + UUID.randomUUID().toString().substring(0, 8);
         otherOrg = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Organization\" (id, code, name, \"updatedAt\") VALUES (?, ?, 'Other Org', now())")
@@ -138,6 +142,21 @@ public abstract class ApiTestSupport {
         createUser(otherOrg, otherEmail, "Other@12345", role);
         adminToken = login("DEMO", "admin@demo.test", "Admin@123");
         otherToken = login(otherOrgCode, otherEmail, "Other@12345");
+    }
+
+    /**
+     * Accounting Wave D (D5, decision S4): a posting date more than 366 days ahead is refused by default. The DEMO
+     * suites date payroll and fiscal years several years ahead to stay clear of each other, so the shared company keeps
+     * the ten-year horizon they were written under. A company a test creates has the default.
+     */
+    private void keepDemoPostingHorizon() {
+        // a fixed id and ON CONFLICT: written once per database, whatever row-level security lets this session read
+        int added = jdbc.sql("INSERT INTO \"Setting\" (id, \"organizationId\", key, value, \"scopeType\", \"updatedAt\")"
+                + " VALUES (?, ?, 'accounting.futurePostingLimitDays', '3650'::jsonb, 'organization', now())"
+                + " ON CONFLICT (id) DO NOTHING").params("it-posting-horizon-" + demoOrg, demoOrg).update();
+        if (added > 0) {
+            settingResolver.invalidate(demoOrg);
+        }
     }
 
     protected String createUser(String org, String email, String password, String roleId) {
