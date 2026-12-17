@@ -1748,9 +1748,9 @@ Still open after Wave D (none of it is code in this module's posting engine):
 
 | Item | Who | State |
 |---|---|---|
-| Release gates: ledger checks clean on a fresh restored copy; D0 script returns no rows | operator | rehearsed 2026-12-15 on a local merge: passed. To repeat on `main` after the merge |
-| Close rehearsal on the copy: close a month, reopen it, close the year | operator | rehearsed 2026-12-15: the year closed, reopened and closed again (DEMO has yearly periods only), after the D9 fixes' API steps and one DEMO data repair in the copy. To repeat after the merge |
-| Browser pass of the finance screens on DEMO, zero console errors | operator | rehearsed 2026-12-15 on the copy: 21 screens, zero console errors. To repeat after the deploy |
+| Release gates: ledger checks clean on a fresh restored copy; D0 script returns no rows | operator | rehearsed 2026-12-15 on a local merge: passed. Repeated 2026-12-17 on `main` d56f3211 with a copy of the live database of that day: passed (29 checks clean for DEMO, the D0 script as expected); after the deploy the same result on the live server |
+| Close rehearsal on the copy: close a month, reopen it, close the year | operator | rehearsed 2026-12-15: the year closed, reopened and closed again (DEMO has yearly periods only), after the D9 fixes' API steps and one DEMO data repair in the copy. Not repeated on 2026-12-17: the close code on `main` is the rehearsed code, and DEMO cannot close a period on the live server until the shift decision below |
+| Browser pass of the finance screens on DEMO, zero console errors | operator | rehearsed 2026-12-15 on the copy: 21 screens, zero console errors. Repeated 2026-12-17 on the deployed server: 24 screens, zero console errors, no failed request |
 | Volume result | — | recorded in D7: within budget |
 | Point-in-time-recovery drill (`docs/runbooks/wal-pitr.md`) | operator, on the production server | drilled 2026-12-15 on a scratch copy of the live backup ([record](../audits/2026-12-15-acct-wave-d-pitr-drill.md)): recovery to the minute works, and the runbook was corrected in three places. Still to do on the production server once archiving is on there |
 | Production server checklist: HTTPS, off-site encrypted backup, WAL archiving, alert delivery, disk headroom | owner | open (S2) |
