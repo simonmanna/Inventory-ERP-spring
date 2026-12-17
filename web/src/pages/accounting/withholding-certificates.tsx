@@ -13,11 +13,11 @@ import {
   useWithholdingCertificates,
   useWithholdingReport,
   type WithholdingCertificate,
+  useAccountingMoney,
 } from '@/features/accounting/api';
 import { localDay } from '@/features/finance/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { exportCSV } from '@/lib/export-csv';
-import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 
 /**
@@ -25,6 +25,7 @@ import { tx } from '@/lib/i18n/tx';
  * from customers (receipts they withheld from), with the period summary by partner and tax for filing.
  */
 export default function WithholdingCertificatesPage() {
+  const money = useAccountingMoney();
   const now = new Date();
   const [direction, setDirection] = useState<'issued' | 'received'>('issued');
   const [from, setFrom] = useState(localDay(new Date(now.getFullYear(), now.getMonth(), 1)));

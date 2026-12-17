@@ -23,10 +23,11 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Skeleton } from '@/components/ui/skeleton';
-import { money, date } from '@/lib/format';
+import { date } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import {
   useDiscardJournalEntry, useJournalEntry, usePostJournalEntry, useReverseJournalEntry,
+  useAccountingMoney,
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 
@@ -62,6 +63,7 @@ function getSourceLink(sourceType: string, sourceId: string): { path: string; la
 }
 
 export function JournalEntryDetailPage() {
+  const money = useAccountingMoney();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: entry, isLoading } = useJournalEntry(id);

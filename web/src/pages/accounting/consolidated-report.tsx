@@ -5,10 +5,11 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useConsolidated, localDay } from '@/features/finance/api';
-import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { useAccountingMoney } from '@/features/accounting/api';
 
 export function ConsolidatedReportPage() {
+  const money = useAccountingMoney();
   const now = new Date();
   const [from, setFrom] = useState(localDay(new Date(now.getFullYear(), 0, 1)));
   const [to, setTo] = useState(localDay(now));

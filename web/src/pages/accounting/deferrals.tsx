@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DataTable, type Column } from '@/components/data-table';
 import { ListCard, ListPageHeader } from '@/components/list';
-import { isReceivablePayableControl, useAccounts } from '@/features/accounting/api';
+import { isReceivablePayableControl, useAccounts, useAccountingMoney } from '@/features/accounting/api';
 import {
   useApproveDeferral,
   useCancelDeferral,
@@ -21,7 +21,6 @@ import {
   useReleaseDeferral,
   type DeferralSchedule,
 } from '@/features/accounting/gl-automation-api';
-import { money } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
@@ -34,6 +33,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 /** Deferred revenue and prepaid expense schedules (ADR-S073), with the remaining-balance reconciliation. */
 export default function DeferralsPage() {
+  const money = useAccountingMoney();
   const has = useAuthStore((s) => s.hasPermission);
   const canManage = has(PERMISSIONS.deferral.manage);
   // R3 maker-checker: approving needs the journal-entry post permission and a user other than the schedule's author.

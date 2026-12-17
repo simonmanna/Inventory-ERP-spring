@@ -56,6 +56,7 @@ import {
   type CashFlowReportFilters,
   type CashMovementGrouping,
   type CashMovementRow,
+  useBaseCurrencyDecimals,
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 import { localDay } from '@/lib/dates';
@@ -110,8 +111,11 @@ const PRESETS: { key: string; label: string }[] = [
   { key: 'this_year', label: tx('This year') },
 ];
 
-/** One column definition drives the screen table, the CSV and the PDF. */
-const COLUMNS: { header: string; cell: (r: CashMovementRow) => string }[] = [
+/**
+ * One column definition drives the screen table, the CSV and the PDF. Amounts take the company currency's decimals
+ * (Wave D8): two fixed decimals cut the third of a three-decimal currency.
+ */
+const COLUMNS: { header: string; cell: (r: CashMovementRow, decimals: number) => string }[] = [
   { header: tx('Date'), cell: (r) => fmtDate(r.date) },
   { header: tx('Entry #'), cell: (r) => r.entryNumber },
   { header: tx('Account'), cell: (r) => `${r.accountCode} — ${r.accountName}` },
@@ -119,11 +123,12 @@ const COLUMNS: { header: string; cell: (r: CashMovementRow) => string }[] = [
   { header: tx('Category'), cell: (r) => r.categoryLabel },
   { header: tx('Description'), cell: (r) => r.description ?? '' },
   { header: tx('Counterparty'), cell: (r) => r.counterparties.map((c) => c.name).join('; ') },
-  { header: tx('Cash In'), cell: (r) => (Number(r.inflow) ? Number(r.inflow).toFixed(2) : '') },
-  { header: tx('Cash Out'), cell: (r) => (Number(r.outflow) ? Number(r.outflow).toFixed(2) : '') },
+  { header: tx('Cash In'), cell: (r, decimals) => (Number(r.inflow) ? Number(r.inflow).toFixed(decimals) : '') },
+  { header: tx('Cash Out'), cell: (r, decimals) => (Number(r.outflow) ? Number(r.outflow).toFixed(decimals) : '') },
 ];
 
 export function CashFlowReportPage() {
+  const decimals = useBaseCurrencyDecimals();
   const navigate = useNavigate();
   const currency = useOrgCurrency();
   const defaults = useMemo(() => presetRange('this_month'), []);
@@ -197,7 +202,7 @@ export function CashFlowReportPage() {
     setPage(1);
   };
 
-  const exportRows = () => rows.map((r) => COLUMNS.map((c) => c.cell(r)));
+  const exportRows = () => rows.map((r) => COLUMNS.map((c) => c.cell(r, decimals)));
   const stamp = `${from}_${to}`;
 
   return (
@@ -446,7 +451,7 @@ export function CashFlowReportPage() {
           icon={TrendingUp}
           tone="in"
           sub={summary ? (Number(summary.internalMoved ?? 0) > 0
-            ? `Excludes ${money(summary.internalMoved, currency)} moved between your accounts`
+            ? `Excludes ${money(summary.internalMoved, currency, decimals)} moved between your accounts`
             : `${summary.inflowCount} movement${summary.inflowCount !== 1 ? 's' : ''}`) : undefined}
           loading={isLoading}
         />
@@ -572,10 +577,10 @@ export function CashFlowReportPage() {
                               {r.entryNumber}
                             </TableCell>
                             <TableCell className="text-right font-mono text-xs text-emerald-600 font-semibold">
-                              {Number(r.inflow) ? money(r.inflow) : ''}
+                              {Number(r.inflow) ? money(r.inflow, undefined, decimals) : ''}
                             </TableCell>
                             <TableCell className="text-right font-mono text-xs text-rose-600 font-semibold">
-                              {Number(r.outflow) ? money(r.outflow) : ''}
+                              {Number(r.outflow) ? money(r.outflow, undefined, decimals) : ''}
                             </TableCell>
                           </TableRow>
                         ))
@@ -703,6 +708,7 @@ function SummaryCard({
   emphasis?: boolean;
   loading?: boolean;
 }) {
+  const decimals = useBaseCurrencyDecimals();
   return (
     <Card className={cn(emphasis && 'border-slate-800')}>
       <CardHeader className="p-3 pb-1">
@@ -728,7 +734,7 @@ function SummaryCard({
               tone === 'in' ? 'text-emerald-700' : tone === 'out' ? 'text-rose-700' : 'text-slate-900',
             )}
           >
-            {value !== undefined ? money(value, currency) : '—'}
+            {value !== undefined ? money(value, currency, decimals) : '—'}
           </span>
         )}
         {sub && <p className="text-[10px] text-muted-foreground mt-0.5">{sub}</p>}
@@ -759,6 +765,7 @@ function RollupCard({
   rows: RollupRow[];
   loading?: boolean;
 }) {
+  const decimals = useBaseCurrencyDecimals();
   const totals = rows.reduce(
     (acc, r) => ({
       cashIn: acc.cashIn + Number(r.cashIn),
@@ -811,10 +818,10 @@ function RollupCard({
                       {r.count}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs text-emerald-600">
-                      {Number(r.cashIn) ? money(r.cashIn) : '—'}
+                      {Number(r.cashIn) ? money(r.cashIn, undefined, decimals) : '—'}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs text-rose-600">
-                      {Number(r.cashOut) ? money(r.cashOut) : '—'}
+                      {Number(r.cashOut) ? money(r.cashOut, undefined, decimals) : '—'}
                     </TableCell>
                     <TableCell
                       className={cn(
@@ -822,7 +829,7 @@ function RollupCard({
                         Number(r.net) < 0 ? 'text-rose-700' : 'text-emerald-700',
                       )}
                     >
-                      {money(r.net)}
+                      {money(r.net, undefined, decimals)}
                     </TableCell>
                   </TableRow>
                 ))
@@ -834,13 +841,13 @@ function RollupCard({
                   <TableCell className="text-xs">{tx('Total')}</TableCell>
                   <TableCell className="text-right text-xs tabular-nums">{totals.count}</TableCell>
                   <TableCell className="text-right font-mono text-xs text-emerald-700">
-                    {money(totals.cashIn.toFixed(2))}
+                    {money(totals.cashIn, undefined, decimals)}
                   </TableCell>
                   <TableCell className="text-right font-mono text-xs text-rose-700">
-                    {money(totals.cashOut.toFixed(2))}
+                    {money(totals.cashOut, undefined, decimals)}
                   </TableCell>
                   <TableCell className="text-right font-mono text-xs">
-                    {money((totals.cashIn - totals.cashOut).toFixed(2))}
+                    {money(totals.cashIn - totals.cashOut, undefined, decimals)}
                   </TableCell>
                 </TableRow>
               </TableBody>
@@ -864,6 +871,7 @@ function TrendTable({
     movementCount: number;
   }[];
 }) {
+  const decimals = useBaseCurrencyDecimals();
   // Bars are scaled against the biggest single-period gross so the shape of the
   // period is readable without pulling in a chart library.
   const peak = Math.max(1, ...series.map((s) => Math.max(Number(s.cashIn), Number(s.cashOut))));
@@ -895,10 +903,10 @@ function TrendTable({
               </div>
             </TableCell>
             <TableCell className="text-right font-mono text-xs text-emerald-600">
-              {Number(s.cashIn) ? money(s.cashIn) : '—'}
+              {Number(s.cashIn) ? money(s.cashIn, undefined, decimals) : '—'}
             </TableCell>
             <TableCell className="text-right font-mono text-xs text-rose-600">
-              {Number(s.cashOut) ? money(s.cashOut) : '—'}
+              {Number(s.cashOut) ? money(s.cashOut, undefined, decimals) : '—'}
             </TableCell>
             <TableCell
               className={cn(
@@ -906,9 +914,9 @@ function TrendTable({
                 Number(s.net) < 0 ? 'text-rose-700' : 'text-emerald-700',
               )}
             >
-              {money(s.net)}
+              {money(s.net, undefined, decimals)}
             </TableCell>
-            <TableCell className="text-right font-mono text-xs">{money(s.runningBalance)}</TableCell>
+            <TableCell className="text-right font-mono text-xs">{money(s.runningBalance, undefined, decimals)}</TableCell>
           </TableRow>
         ))}
       </TableBody>

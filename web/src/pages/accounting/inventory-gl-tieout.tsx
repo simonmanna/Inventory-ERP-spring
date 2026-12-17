@@ -7,8 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useInventoryGlTieOut } from '@/features/accounting/api';
-import { money } from '@/lib/format';
+import { useInventoryGlTieOut, useAccountingMoney } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 import { localDay } from '@/lib/dates';
 
@@ -40,6 +39,7 @@ const SOURCE_LABELS: Record<string, string> = {
 const label = (s: string) => SOURCE_LABELS[s] ?? s.replace(/_/g, ' ');
 
 export function InventoryGlTieOutPage() {
+  const money = useAccountingMoney();
   const today = localDay();
   const [asOf, setAsOf] = useState(today);
   const { data, isLoading, isError, error, refetch, isRefetching } = useInventoryGlTieOut(asOf === today ? undefined : asOf);

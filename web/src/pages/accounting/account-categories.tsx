@@ -78,11 +78,17 @@ const DEFAULTS: FormValues = {
   sortOrder: 500,
 };
 
+/**
+ * Wave D8 (owner decision S7): account categories are a fixed catalogue. The API has read routes only (as in the
+ * reference), so New, Edit and Delete ended in "not found". They stay hidden until such routes exist.
+ */
+const CATEGORIES_ARE_EDITABLE: boolean = false;
+
 export function AccountCategoriesPage() {
   const auth = useAuthStore();
-  const canCreate = auth.hasPermission(PERMISSIONS.accountCategory.create);
-  const canUpdate = auth.hasPermission(PERMISSIONS.accountCategory.update);
-  const canDelete = auth.hasPermission(PERMISSIONS.accountCategory.delete);
+  const canCreate = CATEGORIES_ARE_EDITABLE && auth.hasPermission(PERMISSIONS.accountCategory.create);
+  const canUpdate = CATEGORIES_ARE_EDITABLE && auth.hasPermission(PERMISSIONS.accountCategory.update);
+  const canDelete = CATEGORIES_ARE_EDITABLE && auth.hasPermission(PERMISSIONS.accountCategory.delete);
 
   const [tab, setTab] = useState<'all' | 'system' | 'custom'>('all');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -142,7 +148,7 @@ export function AccountCategoriesPage() {
     } catch { /* handled in mutation */ }
   });
 
-  const columns: Column<AccountCategory>[] = [
+  const allColumns: Column<AccountCategory>[] = [
     {
       key: 'key',
       header: tx('Key'),
@@ -209,6 +215,7 @@ export function AccountCategoriesPage() {
       ),
     },
   ];
+  const columns = allColumns.filter((c) => CATEGORIES_ARE_EDITABLE || c.key !== 'actions');
 
   const isSystemEdit = !!editing?.isSystem;
   const isSaving = createCategory.isPending || updateCategory.isPending;
@@ -221,6 +228,9 @@ export function AccountCategoriesPage() {
           <p className="text-sm text-gray-500 mt-1">
             {tx('Categories define accounting')} <em>{tx('behavior')}</em> {tx('— normal balance, which statement an account lands on, and which modules can find it automatically. This is separate from the chart-of-accounts hierarchy, which is for reporting and navigation only.')}
           </p>
+          {!CATEGORIES_ARE_EDITABLE && (
+            <p className="text-sm text-gray-500 mt-1">{tx('This list is fixed: categories cannot be added or changed.')}</p>
+          )}
         </div>
         {canCreate && (
           <Button onClick={handleOpenCreate}>

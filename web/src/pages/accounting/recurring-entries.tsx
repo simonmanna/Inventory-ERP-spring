@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DataTable, type Column } from '@/components/data-table';
 import { ListCard, ListPageHeader } from '@/components/list';
-import { isReceivablePayableControl, useAccounts } from '@/features/accounting/api';
+import { isReceivablePayableControl, useAccountingMoney, useAccounts } from '@/features/accounting/api';
 import {
   useApproveRecurringTemplate,
   useDeleteRecurringTemplate,
@@ -22,7 +22,6 @@ import {
   type Frequency,
   type RecurringTemplate,
 } from '@/features/accounting/gl-automation-api';
-import { money } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
@@ -37,6 +36,7 @@ const blankLine = (): LineForm => ({ accountId: '', debit: '', credit: '', descr
 
 /** Recurring journal templates (ADR-S073): post or stage a draft on a schedule, with history. */
 export default function RecurringEntriesPage() {
+  const money = useAccountingMoney();
   const has = useAuthStore((s) => s.hasPermission);
   const canManage = has(PERMISSIONS.recurringEntry.manage);
   // R3 maker-checker: approving needs the journal-entry post permission and a user other than the maker.
@@ -231,7 +231,7 @@ export default function RecurringEntriesPage() {
             <div className="flex items-center justify-between">
               <Button variant="outline" size="sm" onClick={() => setLines((ls) => [...ls, blankLine()])}><Plus className="mr-2 h-4 w-4" />{tx('Add line')}</Button>
               <span className={debit === credit ? 'text-sm text-muted-foreground' : 'text-sm text-destructive'}>
-                {tx('Debit {{d}} / Credit {{c}}', { d: debit.toFixed(2), c: credit.toFixed(2) })}
+                {tx('Debit {{d}} / Credit {{c}}', { d: money(debit), c: money(credit) })}
               </span>
             </div>
           </div>

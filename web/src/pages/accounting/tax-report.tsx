@@ -9,10 +9,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useBranchOptions, useTaxPack, useTaxSummary, type TaxSide, localDay } from '@/features/finance/api';
 import { exportCSV } from '@/lib/export-csv';
-import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { useAccountingMoney } from '@/features/accounting/api';
 
 export function TaxReportPage() {
+  const money = useAccountingMoney();
   const now = new Date();
   const [from, setFrom] = useState(localDay(new Date(now.getFullYear(), now.getMonth(), 1)));
   const [to, setTo] = useState(localDay(now));
@@ -161,6 +162,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
 }
 
 function SideTable({ title, side }: { title: string; side: TaxSide }) {
+  const money = useAccountingMoney();
   return (
     <Card>
       <CardHeader className="pb-2">

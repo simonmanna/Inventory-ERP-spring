@@ -23,6 +23,7 @@ import {
   useTaxSettlementPreview,
   useUndoLatestTaxSettlement,
 } from '@/features/accounting/period-end-api';
+import { useBaseCurrencyDecimals } from '@/features/accounting/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { PERMISSIONS } from '@erp/shared';
 import { money, date } from '@/lib/format';
@@ -55,6 +56,7 @@ export function PeriodEndPage() {
 }
 
 function FxRevaluationCard() {
+  const decimals = useBaseCurrencyDecimals();
   const [asOf, setAsOf] = useState(today());
   const preview = useFxRevaluationPreview(asOf);
   const run = useRunFxRevaluation();
@@ -130,10 +132,10 @@ function FxRevaluationCard() {
                       <TableCell>{l.currencyCode}</TableCell>
                       <TableCell>{l.partnerName ?? '—'}</TableCell>
                       <TableCell className="text-right">{money(l.foreignBalance)}</TableCell>
-                      <TableCell className="text-right">{money(l.carryingBase)}</TableCell>
+                      <TableCell className="text-right">{money(l.carryingBase, undefined, decimals)}</TableCell>
                       <TableCell className="text-right">{String(l.rate)}</TableCell>
-                      <TableCell className="text-right">{money(l.revaluedBase)}</TableCell>
-                      <TableCell className="text-right font-medium">{money(l.toPost)}</TableCell>
+                      <TableCell className="text-right">{money(l.revaluedBase, undefined, decimals)}</TableCell>
+                      <TableCell className="text-right font-medium">{money(l.toPost, undefined, decimals)}</TableCell>
                     </TableRow>
                   ))
                 )}
@@ -239,6 +241,7 @@ function FxAccountSettingsCard() {
 }
 
 function VatSettlementCard() {
+  const decimals = useBaseCurrencyDecimals();
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(today());
   const preview = useTaxSettlementPreview(from, to);
@@ -287,10 +290,10 @@ function VatSettlementCard() {
           <Skeleton className="h-16 w-full" />
         ) : (
           <div className="grid gap-3 sm:grid-cols-3">
-            <Stat label={tx('Output VAT')} value={money(p.outputTax)} />
-            <Stat label={tx('Input VAT')} value={money(p.inputTax)} />
+            <Stat label={tx('Output VAT')} value={money(p.outputTax, undefined, decimals)} />
+            <Stat label={tx('Input VAT')} value={money(p.inputTax, undefined, decimals)} />
             <Stat label={Number(p.netPayable) >= 0 ? tx('Net payable') : tx('Net refundable')}
-              value={money(Math.abs(Number(p.netPayable)))} />
+              value={money(Math.abs(Number(p.netPayable)), undefined, decimals)} />
           </div>
         )}
         {settledThrough && (
