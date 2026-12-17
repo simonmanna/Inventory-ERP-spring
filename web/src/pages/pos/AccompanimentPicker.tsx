@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Coffee, X, Check, ArrowLeft } from 'lucide-react';

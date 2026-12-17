@@ -53,7 +53,7 @@ import { useCombos } from './pos-features-api';
 import { usePosSettings } from '@/features/pos/api';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
 import { isRecordedOffline, type RecordedOfflineError } from '@/features/pos/pos-ops';
-import { resolveCapabilities } from '@/features/pos/capabilities';
+import { isStaleOrderError, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   WedgeBuffer, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
   resolveBarcodeToHit, scanTargetBlocked, cameraScanAvailability, type ScanHit,
@@ -99,7 +99,7 @@ const needsApproval = (msg: string) => /manager (override|approval)/i.test(msg);
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto
   ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
 function cartToReceiptLines(ls: CartLine[]): ReceiptLine[] {
   return ls.map((l) => ({
@@ -955,6 +955,33 @@ const RetailTerminal: React.FC = () => {
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
   };
 
+  /**
+   * POS readiness W2b — the settle was refused because the order or its price moved (another till edited it, a price
+   * changed). Nothing was committed: free the payment, close the dialog, read the order again and let the cashier
+   * check the new total and charge again. Before, the till showed the bare refusal and kept the old cart.
+   */
+  const recoverStaleSettle = async (id: string) => {
+    const key = useCartStore.getState().idempotencyKey;
+    await removePending(key).catch(() => undefined);
+    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
+    setShowPayment(false);
+    if (await recoverClosedOrder(id)) return;
+    try {
+      const view: any = await resumeOrderMut.mutateAsync(id);
+      if (useCartStore.getState().orderId !== id || !view?.id) return;
+      const cartLines = (view.lines ?? []).map(serverLineToCart);
+      flushQtyDrops();
+      useCartStore.getState().load(cartLines, draftRestore(view));
+      setOrderId(id);
+      setTabVersion(view.version);
+      orderSaveSig.current = orderSig(cartLines);
+      void saleQuote.refetch();
+      toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
+    } catch {
+      toast.error(tx('Could not re-read this order. Your cart is preserved — try again.'));
+    }
+  };
+
   const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error(tx('A current server price quote is required before payment'));
     const isCredit = input.settleMode === 'credit';
@@ -1021,8 +1048,11 @@ const RetailTerminal: React.FC = () => {
     // checkout below, replacing that order (`replacesOrderId`), so the till keeps selling.
     const activeOrderId = useCartStore.getState().orderId;
     if (activeOrderId && !serverUnreachable()) {
+      /** True once the cart's latest lines are on the server: only then is a reload safe (nothing local to lose). */
+      let saved = false;
       try {
         await flushCurrentOrder();
+        saved = true;
         const res: any = await settleOrderMut.mutateAsync({
           orderId: activeOrderId,
           tenders: input.tenders,
@@ -1044,6 +1074,7 @@ const RetailTerminal: React.FC = () => {
         return;
       } catch (e: any) {
         if (isRecordedOffline(e)) { finishOfflineSale(e); return; }
+        if (saved && isStaleOrderError(e)) { await recoverStaleSettle(activeOrderId); return; }
         if (!shouldFallbackToCheckout(e)) {
           await releaseAfterRefusal(e);
           const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
@@ -1174,7 +1205,18 @@ const RetailTerminal: React.FC = () => {
 
   return (
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
-      <PendingSaleRecovery />
+      <PendingSaleRecovery onRecovered={(sale) => {
+        // W2b: a payment confirmed after a reload opens its receipt (and prints it when auto-print is on).
+        setShowPayment(false);
+        setCustomer(null);
+        setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
+        if (retail?.autoPrintReceipt && sale.invoiceId) {
+          api.post<{ ok: boolean; message?: string }>(`/pos/receipts/${sale.invoiceId}/print`)
+            .then((r) => { if (r.data?.ok === false) toast.warning(r.data.message ?? tx('Printer error')); })
+            .catch((e: any) => toast.error(e?.response?.data?.message || tx('Print failed')));
+        }
+        refetchSession();
+      }} />
       {showCamera && <CameraScanPanel onCode={onCameraCode} onClose={closeCamera} />}
       <PendingCashOperations />
       {showPosLogin && !posUser ? (
@@ -1356,7 +1398,7 @@ const RetailTerminal: React.FC = () => {
         customerName={customer?.name} creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
         cashTotal={cashTotal !== total ? cashTotal : undefined}
-        giftCardsEnabled offline={serverUnreachable()} />
+        giftCardsEnabled offline={serverUnreachable()} overrideThresholdPercent={discountTier1} />
       <OverrideDialog open={!!overrideKind} kind={overrideKind ?? 'discount'} title={overrideTitle} onClose={() => onOverrideVerified(null)}
         onVerified={onOverrideVerified} />
       <SerialCaptureDialog request={serialRequest} onDone={(serials) => closeSerials(serials)} onCancel={() => closeSerials(null)} />

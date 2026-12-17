@@ -38,7 +38,10 @@ export interface OpenOrderSummary {
 }
 
 export interface SessionReconciliationData {
-  ledgerCash: string;
+  /** null when the server hides the cash figures from this caller (blind close). */
+  ledgerCash: string | null;
+  /** True when the cash figures of this open shift are hidden from the caller (blind close, enforced by the server). */
+  blind?: boolean;
   unsettledOrders: number;
   /** Full count — the blocker. `openOrders` holds at most the first 50. */
   openOrderCount?: number;
@@ -49,6 +52,16 @@ export interface SessionReconciliationData {
   accounts: ReconAccount[];
   byMethod: { method: string; count: number; total: string }[];
   report: any;
+}
+
+/**
+ * A cash figure the server may hide for a blind close: `null` is "hidden", never a zero.
+ * Returns the number, or null when hidden.
+ */
+export function visibleCash(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 /**

@@ -1093,6 +1093,42 @@ Deviations from Nest, all additions. ⚑ = awaiting the owner's approval.
 Not done in W2a: a recipe ingredient or combo part as a product variant (`MenuProduct.variantId`). It also needs the
 recipe editor, so it moved to Wave 3.
 
+### Terminals readiness W2b — till screens (2026-12-16, branch `phase/R-pos-ready-w2b`, on top of W2a; web only)
+
+No route, DTO or server rule changed. ⚑ = awaiting the owner's approval.
+
+1. **Retail till, order changed elsewhere.** A settle refused because the order or its price moved
+   (`isStaleOrderError`) frees the payment, closes the dialog, reads the order again and asks the cashier to check
+   the total, as the restaurant till already did. An order settled or cancelled on another till is handled by the
+   existing `recoverClosedOrder`. A stale refusal of the save before the settle keeps the cart (it holds unsaved edits).
+2. **Receipt after a reload mid-payment.** `PendingSaleRecovery` hands the confirmed sale to the till, which opens
+   its receipt (retail: prints it when auto-print is on). It only showed a toast.
+3. **Cafe / restaurant payment dialog**: cash-rounded total (`rounding.cashTotal` of the quote; the server already
+   invoiced cash bills at it), the gift-card tender, and `expectedTotal` = the amount billed.
+4. ⚑ **Payment reference.** A method with `requiresReference` needs its transaction id before the tender is added.
+   The switch was labelled "prompts only — never blocks a sale"; the label now says the till does not add the
+   payment without it. Off by default per method. Enforced by the web till only (no server rule, Android unchanged).
+5. **Override button** in the payment dialog follows `discountApproval.tier1`, not a fixed 10 %.
+6. **Currency.** The POS screens print the organisation's currency code, or a plain number when it is not known; the
+   `'IDR'` fallback is gone (`features/pos/currency.ts`). The note-by-note count at shift close lists the notes and
+   coins of the organisation's currency. ⚑ The lists are a table in the web app (UGX, KES, TZS, RWF, SSP, ETB, IDR,
+   USD, EUR, GBP, AED, SAR, EGP; other currencies get 1-2-5 steps), not a server setting.
+7. A refund or a no-receipt return re-reads the shift's expected cash. Kitchen-screen bump, bulk and priority
+   failures are shown. A failed payment shows the server's reason before the transport's "Request failed…".
+8. **Blind close on the screens** (the server blanks the figures since W2a): shift close works out no difference
+   before the count, the handover count shows none, the X report and the payment accounts panel print "Hidden until
+   the count" instead of a zero.
+9. **Card and mobile money not yet in the bank**: the daily reconciliation shows the total with a link to Money →
+   Settlements (`UnsettledTenderNotice`, only for `cash_session:reconcile`); the shift close links there; a method
+   posted straight to a bank account (`directToBank`) is warned about there and on the settlement page.
+10. Posting monitor shows the `soldNotIssued` count with a link to the integrity report; `offline_closed_period` has
+    a label on the offline discrepancies page and the posting monitor.
+11. **Customer dialog on the till: sales on account.** It lists the customer's unpaid credit sales
+    (`GET /pos/credit/open?partnerId=`) and takes a payment for each through `POST /pos/invoices/:id/payments`, the
+    route the Receivables page uses. ⚑ The plan said to route this through `PosTabPaymentService` with a higher
+    limit; that would have changed what a tab balance means, so the existing per-invoice route is used and the
+    server is untouched. A tab payment is still limited to the tab balance.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

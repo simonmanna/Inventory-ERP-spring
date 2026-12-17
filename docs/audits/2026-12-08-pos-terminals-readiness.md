@@ -163,6 +163,27 @@ Corrections to the review above:
 
 Moved to Wave 3: `MenuProduct.variantId` (recipe ingredient as a product variant); it needs the recipe editor too.
 
+## Wave 2b — what was changed (2026-12-16, branch `phase/R-pos-ready-w2b`, web only)
+
+Detail and open points: `docs/spec/pos.md`, "Terminals readiness W2b".
+
+| Finding | Fix |
+|---|---|
+| Retail till keeps a stale cart when the order changed elsewhere | Reloads the order and asks the cashier to check the total |
+| No receipt after a reload mid-payment | The confirmed sale opens its receipt |
+| Cafe / restaurant dialog without cash rounding and gift cards | Both passed, as on the retail till |
+| Payment reference only a hint | Required when the method is set up so |
+| Override button at a fixed 10 % | Follows the configured tier |
+| `IDR` fallback; UGX-only cash count | Organisation currency; notes per currency |
+| Refund leaves expected cash stale; silent kitchen-screen errors; transport error shown | Fixed |
+| Blind close figures blanked by the server read as zero | Shown as hidden; no difference before the count |
+| No pointer to unsettled card / mobile money | Notice with total and link at day end; link at shift close; direct-to-bank warning |
+| Sold-not-issued count and closed-period flag not on screen | Posting monitor notice; labels |
+| Customer cannot pay a credit sale from the till's customer dialog | Unpaid sales listed there with "Receive payment" |
+
+Checks: web type check, 482 web tests (10 new), phrase check, lint without errors, production build. Not exercised in
+a browser: that is the Playwright pass of Wave 3.
+
 ## Live DEMO data check
 
 Run 2026-12-08, read-only (`BEGIN TRANSACTION READ ONLY`), organisation DEMO only. Nothing to repair.

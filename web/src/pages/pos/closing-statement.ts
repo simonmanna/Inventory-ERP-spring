@@ -9,7 +9,7 @@ import { tx } from '@/lib/i18n/tx';
  */
 const W = 44;
 
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 const orgName = () => useAuthStore.getState().organization?.name || 'ABILIZ CAFE AND PATISSERIE';
 const money = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
 const cur = (n: number | string | null | undefined) => `${orgCur()} ${money(n)}`;

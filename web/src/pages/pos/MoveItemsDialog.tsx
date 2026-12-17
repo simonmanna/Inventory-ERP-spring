@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Move Items — two-step wizard.
 // Step 1: Select items (with qty adjustment) from the current table.
 // Step 2: Pick destination table. Uses the existing transferItems API.

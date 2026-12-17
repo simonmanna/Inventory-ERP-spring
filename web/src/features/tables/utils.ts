@@ -128,10 +128,10 @@ export const RESERVATION_STATUS_COLOR: Record<string, string> = {
 };
 
 export function fmtMoney(amount: number | string | null | undefined, currency?: string) {
-  const c = currency ?? useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+  const c = currency ?? useAuthStore.getState().organization?.currencyCode ?? '';
   const n = Number(amount ?? 0);
-  if (!Number.isFinite(n)) return `${c} 0`;
-  return `${c} ${n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+  if (!Number.isFinite(n)) return `${c} 0`.trim();
+  return `${c} ${n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`.trim();
 }
 
 export function minutesBetween(from: string | Date, to: string | Date | null): number {

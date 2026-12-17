@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 /**
  * ComboEditDialog — create or edit a Combo bundle.
  *

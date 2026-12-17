@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Held-orders drawer — list of parked tickets + one-tap "Recall".
 import React, { useState } from 'react';
 import { Pause, Play, RefreshCw, Clock, Hash, X } from 'lucide-react';

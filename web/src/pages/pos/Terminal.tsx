@@ -74,6 +74,7 @@ import {
 } from '@/features/tables/utils';
 import { usePosSignals } from '@/features/pos/realtime';
 import { resolveCapabilities, terminalShell, isStaleOrderError } from '@/features/pos/capabilities';
+import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
 import {
@@ -121,7 +122,7 @@ import RentalTerminal from './RentalTerminal';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
 /** Stable signature of an order's line-set — used to detect cart⇄server drift
  * so auto-save only fires on a real change (and never loops with the loader). */
@@ -437,6 +438,8 @@ const TerminalPage: React.FC = () => {
   const estimatedTotal = useCartStore(selectTotal);
   const saleQuote = useSaleQuote();
   const total = saleQuote.data?.total ?? estimatedTotal;
+  /* W2b: cash rounding on the cafe / restaurant till too — the server's cashTotal, or offline the same rounding. */
+  const cashTotal = cashTotalFor(total, saleQuote.data?.rounding, (posSettings as any)?.retail?.cashRounding, serverUnreachable());
   /* ADR-S099: the service charge the server quote carries (restaurant table bills), shown as its own line. */
   const serviceChargeRow = saleQuote.data?.serviceCharge
     ? { label: saleQuote.data.serviceCharge.label, amount: Number(saleQuote.data.serviceCharge.amount) }
@@ -1678,6 +1681,8 @@ const TerminalPage: React.FC = () => {
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
     const isCredit = input.settleMode === 'credit';
+    /* W2b: a bill paid (partly) in cash is invoiced at its cash-rounded total, as on the retail till. */
+    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal);
     /* Credit collects nothing, so there is no change to announce — say who now
      * owes what instead. */
     const settledToast = (invoiceNumber?: string) => {
@@ -1725,7 +1730,7 @@ const TerminalPage: React.FC = () => {
           settleMode: input.settleMode,
           partnerId: customer?.id,
           _idemKey: idemKey,
-          expectedTotal: total,
+          expectedTotal: billed,
           expectedVersion: useCartStore.getState().tabVersion,
         });
         toast.success(isCredit
@@ -1779,7 +1784,7 @@ const TerminalPage: React.FC = () => {
           settleMode: input.settleMode,
           partnerId: customer?.id,
           _idemKey: idemKey,
-          expectedTotal: total,
+          expectedTotal: billed,
           expectedVersion: useCartStore.getState().tabVersion,
         });
         toast.success(isCredit
@@ -1839,7 +1844,7 @@ const TerminalPage: React.FC = () => {
     });
     const payload = {
       lines: checkoutLines,
-      expectedTotal: total,
+      expectedTotal: billed,
       tenders: input.tenders,
       amountTendered: input.amountTendered,
       tip: input.tip,
@@ -2116,7 +2121,14 @@ const TerminalPage: React.FC = () => {
 
   return (
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
-      <PendingSaleRecovery />
+      <PendingSaleRecovery onRecovered={(sale) => {
+        // W2b: a payment confirmed after a reload opens its receipt instead of only a toast.
+        setShowPayment(false);
+        setIsTabSettle(false);
+        setCustomer(null);
+        setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
+        refetchSession();
+      }} />
       <PrintHealthBanner />
       {/* POS PIN Login screen — shown until a cashier authenticates */}
       {showPosLogin && !posUser ? (
@@ -2538,6 +2550,10 @@ const TerminalPage: React.FC = () => {
         creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
         tipsEnabled={caps.tips}
+        cashTotal={cashTotal !== total ? cashTotal : undefined}
+        giftCardsEnabled
+        offline={serverUnreachable()}
+        overrideThresholdPercent={discountTier1}
       />
       <OverrideDialog
         open={!!overrideKind}

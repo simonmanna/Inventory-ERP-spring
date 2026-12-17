@@ -4,8 +4,7 @@ import {
   methodsByKind, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
   type PosPaymentMethod as PosMethod,
 } from '@/features/pos/payment-accounts';
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Multi-tender payment dialog. Maps directly to POST /pos/checkout with `tenders`.
 // Quick-amount buttons, change calculation, manager override for high discounts.
 import React, { useEffect, useMemo, useState } from 'react';
@@ -24,6 +23,7 @@ import { settleWithTip, tipMethodsFor, tipPayload, type TipInput, type TipMethod
 import { giftCardCodeValid, giftCardTenderDefault, giftCardUsed, type GiftCard } from '@/features/pos/retail-extras';
 import { fetchGiftCard } from '@/features/pos/retail-extras-api';
 import { apiErrorMessage } from '@/lib/api-error';
+import { overrideOffered, paymentErrorMessage, referenceMissing } from '@/features/pos/payment-rules';
 
 /** The pay panel offers the tender kinds PLUS a non-tender "settle on account"
  *  mode (credit_settlement) that books the sale to the customer's AR instead of
@@ -90,12 +90,14 @@ interface Props {
   giftCardsEnabled?: boolean;
   /** The server cannot be reached: tenders that need it (gift card) are disabled. */
   offline?: boolean;
+  /** The organisation's discount approval tier (`discountApproval.tier1`); above it the override button shows. */
+  overrideThresholdPercent?: number;
 }
 
 export const PaymentDialog: React.FC<Props> = ({
   open, total, effectiveDiscountPercent = 0, storeCreditBalance = 0, onRequestOverride, onClose, onSettle,
   creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer, tipsEnabled = false, cashTotal,
-  giftCardsEnabled = false, offline = false,
+  giftCardsEnabled = false, offline = false, overrideThresholdPercent,
 }) => {
   const cashDue = cashTotal ?? total;
   const { data: paymentMethods = [] } = usePosPaymentMethods();
@@ -216,9 +218,11 @@ export const PaymentDialog: React.FC<Props> = ({
   const tenderNum = Number(tendered);
   const tenderValid = Number.isFinite(tenderNum) && tenderNum > 0;
   const creditBlocked = activeKind === 'store_credit' && availableCredit <= 0;
-  // A provider transaction id is PROMPTED, never demanded: a sale must never be
-  // blocked on a number the customer has not read off their phone yet.
-  const referenceWanted = !!selectedMethod?.requiresReference && !reference.trim();
+  // POS readiness W2b: a method set up with "reference required" needs its transaction id before the tender is
+  // added (it was only a hint, so card and wallet payments could not be matched to the provider's statement).
+  // The switch is per method and off by default: Money → POS payment methods.
+  const referenceWanted = activeKind !== 'cash' && activeKind !== 'store_credit' && activeKind !== 'gift_card'
+    && activeKind !== 'credit_settlement' && referenceMissing(selectedMethod, reference);
 
   // Why Add is unavailable, in the cashier's words. A disabled button that says
   // nothing reads as a broken terminal — this is what the till shows instead.
@@ -235,6 +239,7 @@ export const PaymentDialog: React.FC<Props> = ({
     if (isGift && !giftCard) return tx('Enter the gift card code and check its balance.');
     if (isGift && giftLeft <= 0) return tx('This gift card has nothing left.');
     if (!tenderValid) return tx('Enter the amount to charge.');
+    if (referenceWanted) return tx('Enter the {{method}} transaction id.', { method: selectedMethod?.label ?? '' });
     return null;
   })();
 
@@ -253,7 +258,7 @@ export const PaymentDialog: React.FC<Props> = ({
   const addTender = () => {
     // credit_settlement is not a tender — it's routed to onCreditSale instead.
     if (activeKind === 'credit_settlement') return;
-    if (!tenderValid || kindRemaining <= 0 || creditBlocked) return;
+    if (!tenderValid || kindRemaining <= 0 || creditBlocked || referenceWanted) return;
     // The tile decides the account. Only ask when a kind has SEVERAL providers
     // and none is picked yet; a kind with nothing configured is disabled upstream.
     if (needsMethod && !selectedMethod) {
@@ -321,7 +326,7 @@ export const PaymentDialog: React.FC<Props> = ({
         tip,
       });
     } catch (e: any) {
-      setError(e?.message || e?.response?.data?.message || tx('Payment failed'));
+      setError(paymentErrorMessage(e, tx('Payment failed')));
     } finally {
       setBusy(false);
     }
@@ -335,7 +340,7 @@ export const PaymentDialog: React.FC<Props> = ({
       setBusy(true); setError(null);
       await onCreditSale();
     } catch (e: any) {
-      setError(e?.message || e?.response?.data?.message || tx('Credit settlement failed'));
+      setError(paymentErrorMessage(e, tx('Credit settlement failed')));
     } finally {
       setBusy(false);
     }
@@ -602,7 +607,7 @@ export const PaymentDialog: React.FC<Props> = ({
             {activeKind !== 'cash' && activeKind !== 'store_credit' && !isGift && !unconfigured ? (
               <div>
                 <Label>
-                  {tx('Reference / transaction id')} {selectedMethod?.requiresReference ? tx('(recommended)') : tx('(optional)')}
+                  {tx('Reference / transaction id')} {selectedMethod?.requiresReference ? tx('(required)') : tx('(optional)')}
                 </Label>
                 <Input
                   value={reference}
@@ -625,10 +630,6 @@ export const PaymentDialog: React.FC<Props> = ({
             {/* Never leave a dead button unexplained. */}
             {blockedReason ? (
               <p className="text-center text-xs font-semibold text-slate-500">{blockedReason}</p>
-            ) : referenceWanted ? (
-              <p className="text-center text-xs text-amber-700">
-                {tx('Add the')} {selectedMethod?.label} {tx('transaction id if the customer has it — you can still take the payment without it.')}
-              </p>
             ) : null}
             </>
 
@@ -721,8 +722,8 @@ export const PaymentDialog: React.FC<Props> = ({
 
         <DialogFooter className="border-t border-slate-200 p-3 bg-slate-50">
           <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
-          {/* Hidden helper — if discount > 10% and no override, allow cashier to request one */}
-          {effectiveDiscountPercent > 10 && !overrideId ? (
+          {/* A discount above the organisation's approval tier and no override yet: let the cashier ask for one. */}
+          {overrideOffered(effectiveDiscountPercent, overrideThresholdPercent) && !overrideId ? (
             <Button onClick={requestOverride} variant="outline" className="border-amber-300 text-amber-700">
               {tx('Request manager override')}
             </Button>

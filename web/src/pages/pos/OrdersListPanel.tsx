@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Odoo-style Orders panel: every OPEN order across all types, resumable in the
 // terminal. Rows show time / ref / customer / type + table badges / amount /
 // status, with search, type filters, pagination and a delete (cancel) action.

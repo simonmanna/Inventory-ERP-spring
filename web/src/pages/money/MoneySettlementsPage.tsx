@@ -195,6 +195,11 @@ export function MoneySettlementsPage() {
                   </div>
                 </div>
               </div>
+              {s.directToBank ? (
+                <p className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-xs text-rose-900" data-testid="direct-to-bank">
+                  {tx('This method posts straight to a bank account. The bank pays in net of fees and later, so the bank statement will not match. Point the method at a clearing account instead.')}
+                </p>
+              ) : null}
               <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-sm">
                 <dt className="text-muted-foreground">{tx('Balance on provider account')}</dt>
                 <dd className="text-right font-semibold"><MoneyAmount value={s.balance} currency={currency} /></dd>

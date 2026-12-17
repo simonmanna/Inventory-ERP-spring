@@ -7,7 +7,7 @@ import { useProductVariantOptions, type VariantOption } from '@/features/product
 import { tx } from '@/lib/i18n/tx';
 
 const fmt = (n: number | string) =>
-  `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+  `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
 interface Props {
   /** The product being sold; `null` closes the dialog. */

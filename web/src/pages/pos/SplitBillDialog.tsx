@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 /**
  * SplitBillDialog — divide a table's open tab into multiple independently-payable
  * bills. Left pane = the order's items with the quantity still unassigned; right

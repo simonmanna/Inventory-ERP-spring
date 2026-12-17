@@ -19,11 +19,10 @@ import { Check, Minus, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { useCashAccounts } from '@/features/accounting/api';
 import { usePaymentAccounts } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation, type ReconAccount } from '@/features/pos/session-reconciliation';
-import { useAuthStore } from '@/stores/auth.store';
 import type { CashSession } from '../types';
 import { tx } from '@/lib/i18n/tx';
 
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 const num = (v: unknown) => {
   const n = Number(v ?? 0);
   return Number.isFinite(n) ? n : 0;
@@ -137,6 +136,8 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
         received,
         refunds,
         expected,
+        // W2b: blind close — the server hides the drawer's figures from this caller.
+        hidden: isDrawer && !!totals && totals.expectedCash == null,
         // Only provider-backed tenders are ever "awaiting settlement"; physical
         // cash settles itself the moment it lands in the drawer.
         pendingSettlement: SETTLES.has(acc.accountType) ? num(r?.pendingSettlement) : 0,
@@ -314,7 +315,9 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
                     <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">
                       {/* An account nobody opened and nobody took money into has no
                           expectation to state — "0" would read as a counted zero. */}
-                      {session && (row.touched || row.openingKnown) ? (
+                      {row.hidden ? (
+                        <span className="font-sans text-xs font-normal text-slate-500">{tx('Hidden until the count')}</span>
+                      ) : session && (row.touched || row.openingKnown) ? (
                         money(row.expected)
                       ) : (
                         <span className="font-normal text-slate-300">{tx('no activity')}</span>
