@@ -9,6 +9,7 @@ import com.inventoryerp.accounting.application.CashSessionService;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.accounting.application.TenderAccount;
+import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
@@ -72,6 +73,14 @@ public class PosGiftCardService {
         this.sessions = sessions;
         this.audit = audit;
         this.tx = new TransactionTemplate(txm);
+    }
+
+    private SegregationOfDutiesService sod;
+
+    /** Accounting Wave D6 (setter: keeps the constructor unchanged): the {@code stored_value_write_off} pair. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSod(SegregationOfDutiesService sod) {
+        this.sod = sod;
     }
 
     /** Gift Cards Outstanding (2195), created with its mapping on first use. */
@@ -223,6 +232,15 @@ public class PosGiftCardService {
             if (card.get("expiresAt") != null && !expired(card)) {
                 throw ApiException.badRequest("Gift card " + mask((String) card.get("code")) + " is valid until "
                         + card.get("expiresAt") + "; it can be written off once it has expired");
+            }
+            // Accounting Wave D6: with the stored_value_write_off pair on, whoever sold the card or put value back on
+            // it (a refund to the card) cannot write its balance off.
+            if (sod != null) {
+                List<String> makers = new java.util.ArrayList<>(jdbc.sql("SELECT \"createdById\" FROM"
+                        + " \"PosGiftCardLedger\" WHERE \"giftCardId\" = ? AND kind IN ('issue', 'refund') AND"
+                        + " \"createdById\" IS NOT NULL").param(cardId).query(String.class).list());
+                makers.add((String) card.get("issuedById"));
+                sod.assertSeparated(SegregationOfDutiesService.STORED_VALUE_WRITE_OFF, "PosGiftCard", cardId, makers);
             }
             String ledgerId = UUID.randomUUID().toString();
             String amt = balance.stripTrailingZeros().toPlainString();

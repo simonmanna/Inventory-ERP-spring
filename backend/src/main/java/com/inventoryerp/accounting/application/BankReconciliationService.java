@@ -567,6 +567,14 @@ public class BankReconciliationService {
                     + " b.\"organizationId\" = ? AND b.\"bankAccountId\" = ? AND b.\"postedAt\" <= ? AND a.\"actorId\""
                     + " IS NOT NULL").params(org, org, bankAccountId, FiscalPeriodControl.ts(asOf)).query(String.class)
                     .list();
+            // Wave D (D6): ... and whoever ran the auto-match that matched them. The run is audited as a run, not line
+            // by line, so one person could import, auto-match and sign off without a second pair of eyes.
+            makers = new java.util.ArrayList<>(makers);
+            makers.addAll(jdbc.sql("SELECT DISTINCT r.\"createdById\" FROM \"BankReconciliationRun\" r JOIN"
+                    + " \"BankStatementLine\" b ON b.\"matchedRunId\" = r.id WHERE r.\"organizationId\" = ? AND"
+                    + " b.\"organizationId\" = ? AND b.\"bankAccountId\" = ? AND b.\"postedAt\" <= ? AND"
+                    + " r.\"createdById\" IS NOT NULL").params(org, org, bankAccountId, FiscalPeriodControl.ts(asOf))
+                    .query(String.class).list());
             sod.assertSeparated(com.inventoryerp.kernel.approvals.SegregationOfDutiesService.BANK_STATEMENT_SIGNOFF,
                     "BankReconciliationStatement", bankAccountId + "@" + asOf, makers);
         }

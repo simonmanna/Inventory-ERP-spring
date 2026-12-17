@@ -1022,6 +1022,27 @@ own additions (ADR-S100, R-series), so NestJS has no behaviour to compare with.
 Tests: `PosTipsIT.fullRefundReversesTheTip`, `PosRetailExtrasIT` (group-tax return equals the sale's quote; red before
 the fix).
 
+### Accounting Wave D6: POS write-offs need a second person (2026-12-15, branch `phase/D-acct-d6`)
+
+Approved by the owner with the Wave D plan on 2026-12-14 (step D6, decision S5). NestJS checks only the permission
+(`pos:write_off`, `pos:override`); gift-card write-off is our own addition.
+
+1. **Pair `pos_write_off` ("POS bill write-off").** With the pair on, `POST /pos/invoices/{id}/write-off` answers 403
+   "Separation of duties: the person who made this document cannot also clear it (POS bill write-off)" when the
+   caller created or posted the invoice, or created an order on it. Nothing is posted and the balance stays.
+   Another user with `pos:write_off` writes it off as before.
+2. **Pair `stored_value_write_off` ("Gift card and store credit write-off").** With the pair on:
+   - `POST /pos/gift-cards/{id}/write-off` is refused for whoever sold the card (`issuedById`, the `issue` ledger
+     row) or refunded to it (`refund` ledger rows).
+   - `POST /pos/loyalty/credit/redeem` (the manager's store-credit write-off) is refused for whoever put credit on
+     that customer: a manual issue or a refund to store credit. `StoreCreditLedger.createdBy` is now written on
+     every row; credit put on before D6 names nobody, so it bars nobody.
+   - Undoing a gift-card write-off (`…/write-off/reverse`) is not part of the pair.
+3. **Defaults.** Both pairs are on for a company created from now on and off for an existing one; either can be
+   switched under Approval controls (`PUT /approval-controls/sod-rules/{pairKey}`). A shop run by one person
+   switches them off, as with the stock pairs.
+4. **The acting user** is the POS cashier when the request carries an `X-Pos-User` token, as everywhere else in POS.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

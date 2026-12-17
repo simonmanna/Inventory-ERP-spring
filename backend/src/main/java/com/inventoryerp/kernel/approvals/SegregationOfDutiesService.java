@@ -127,7 +127,9 @@ public class SegregationOfDutiesService {
             + "," + DOCUMENT_REVERSAL + "," + "journal_reversal" + "," + "vat_settlement" + ","
             + "bank_statement_signoff"
             // EXP-R2 (owner decision D3, 2026-12-04): whoever raises / approves / claims an expense does not pay it
-            + "," + EXPENSE_PAYMENT;
+            + "," + EXPENSE_PAYMENT
+            // Wave D (D6, owner decision S5, 2026-12-14): the POS write-off pairs start switched on too
+            + "," + "pos_write_off" + "," + "stored_value_write_off";
 
     /** Wave C (C5): whoever created or posted a journal entry does not also reverse it. */
     public static final String JOURNAL_REVERSAL = "journal_reversal";
@@ -138,7 +140,17 @@ public class SegregationOfDutiesService {
     /** Wave C (C5): whoever matched or excluded a bank account's statement lines does not also sign off its reconciliation. */
     public static final String BANK_STATEMENT_SIGNOFF = "bank_statement_signoff";
 
+    /** Wave D (D6): whoever rang up a POS sale does not also write off its unpaid balance. */
+    public static final String POS_WRITE_OFF = "pos_write_off";
+
+    /** Wave D (D6): whoever sold a gift card, or put store credit on a customer, does not also write its balance off. */
+    public static final String STORED_VALUE_WRITE_OFF = "stored_value_write_off";
+
     static {
+        PAIRS.put(POS_WRITE_OFF, new Pair(POS_WRITE_OFF, "POS bill write-off", "Rings up or bills the sale",
+                "Writes off its unpaid balance", false));
+        PAIRS.put(STORED_VALUE_WRITE_OFF, new Pair(STORED_VALUE_WRITE_OFF, "Gift card and store credit write-off",
+                "Sells the gift card or issues the store credit", "Writes off the remaining balance", false));
         PAIRS.put(JOURNAL_REVERSAL, new Pair(JOURNAL_REVERSAL, "Journal entry reversal",
                 "Creates or posts the journal entry", "Reverses it", false));
         PAIRS.put(VAT_SETTLEMENT, new Pair(VAT_SETTLEMENT, "VAT settlement reversal", "Settles the VAT period",

@@ -88,7 +88,7 @@ export function PeriodCloseChecklistPage() {
     return <div className="text-sm text-destructive">{tx('Could not load the checklist.')}</div>;
   }
 
-  const editable = data.status === 'open' && has(PERMISSIONS.fiscalPeriod.update);
+  const editable = data.status === 'open' && has(PERMISSIONS.fiscalPeriod.signOff);
 
   return (
     <div className="space-y-4">

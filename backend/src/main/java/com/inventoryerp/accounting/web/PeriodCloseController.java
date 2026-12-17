@@ -40,8 +40,9 @@ public class PeriodCloseController {
         return checklist.checklist(id);
     }
 
+    /** Wave D (D6, deviation): its own permission; Nest gates it with {@code fiscal_period:update}. */
     @PutMapping("/{id}/close-checklist/{key}")
-    @RequirePermissions(Permissions.FISCAL_PERIOD__UPDATE)
+    @RequirePermissions(Permissions.FISCAL_PERIOD__SIGN_OFF)
     public Map<String, Object> signOff(@PathVariable String id, @PathVariable String key,
             @Valid @RequestBody SignOffRequest dto) {
         return checklist.signOff(id, key, dto.signed(), dto.note());

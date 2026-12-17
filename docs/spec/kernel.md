@@ -167,6 +167,9 @@ IPR Phase 3 (2026-11-27, awaiting owner approval; evidence `docs/audits/ipr-evid
 - **S2 (P15-6): default SoD pairs for new organisations.** `POST /organizations/bootstrap` seeds `stock_adjustment`,
   `stock_write_off` and `inventory_valuation` active. The list is set by property `erp.sod.new-org-active-pairs`.
   Existing organisations and the DEMO seed are unchanged; switching them on is an owner decision.
+  Added to the default list since: `document_reversal`, `journal_reversal`, `vat_settlement`,
+  `bank_statement_signoff` (accounting C5), `expense_payment` (EXP-R2), `pos_write_off` and
+  `stored_value_write_off` (accounting D6; `docs/spec/accounting.md`).
 - **OPS-1: notifications without a user.** The fiscal period coverage alert and the fleet reminders are now sent to
   the active holders of `fiscal_period:create` and `fleet:report` (`NotificationsService.sendToPermission`). Before,
   they were one notification row with no `userId`, which reached no inbox. `FleetReminderLog.notificationId` keeps the
