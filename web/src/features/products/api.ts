@@ -142,10 +142,11 @@ export interface CreateProductInput {
   varianceToleranceG?: number;
 }
 
-export function useProducts(params: ListParams) {
+export function useProducts(params: ListParams, enabled = true) {
   return useQuery({
     queryKey: ['products', params],
     queryFn: async () => (await api.get<PaginatedResult<Product>>('/products', { params })).data,
+    enabled,
   });
 }
 

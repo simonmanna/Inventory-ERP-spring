@@ -8,6 +8,7 @@ import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.shared.web.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -48,6 +49,13 @@ public class CashRegisterController {
     @RequirePermissions(Permissions.CASH_REGISTER__READ)
     public PageResult<Map<String, Object>> list(@RequestParam Map<String, String> query) {
         return registers.list(QueryParams.page(query));
+    }
+
+    /** POS readiness W4: the registers a cashier may open a shift on (id, code, name, branch, stock location). */
+    @GetMapping("/for-till")
+    @RequirePermissions(Permissions.CASH_SESSION__OPEN)
+    public List<Map<String, Object>> listForTill() {
+        return registers.listForTill();
     }
 
     @GetMapping("/{id}")

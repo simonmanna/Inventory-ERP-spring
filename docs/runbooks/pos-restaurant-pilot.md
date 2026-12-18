@@ -13,10 +13,14 @@ the real deployment shape. ITs alone do not.
   (W2); stream tickets (W3); capability profiles (W4).
 - Demo data: `tools/demo-data/restaurant/run.py --confirm DEMO [--restaurant-mode]` (zones, 18 tables, Kitchen and Bar
   stations with printers, menu, modifiers).
-- **Till roles (W3 browser pass):** every role that opens a shift on the web till needs `cash_register:read`, next
-  to its POS permissions. The seeded Cashier and Waiter roles do not have it: without it the open-shift dialog shows
-  "No active cash registers" for a cashier who signs in herself. Add it in Settings → Roles. See
-  `docs/audits/2026-12-08-pos-terminals-readiness.md`, "New blocker".
+- **Till roles (W4):** the seeded Cashier and Waiter roles are enough for the web till. Since W4 the till reads its
+  registers through a route of its own, so a till role needs no back-office permission such as `cash_register:read`.
+  Opening a shift needs `cash_session:open` (Cashier has it; a waiter works on the cashier's shift).
+- **Waiter on the web till:** the cashier signs in on the till and opens the shift (or signs in while their shift is
+  open); a waiter who then signs in by PIN on that till takes orders and sends them to the kitchen. The waiter does
+  not see the shift button. A waiter takes payments on the cashier's drawer only when the shared-drawer setting is on;
+  otherwise the till answers "This register is open under another cashier…" and the cashier settles the table. A
+  payment refused that way stays in the till's "Rejected offline sales" list until someone discards it.
 - Every terminal, KDS screen and relay is registered as a device with a branch. The server issues each device a unique
   receipt prefix (`GET /sync/devices` lists them; W5).
 

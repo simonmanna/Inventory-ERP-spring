@@ -564,6 +564,7 @@ class PosSaleIT extends ApiTestSupport {
         // + Wave C C1: POST /pos/tips/{id}/reverse
         // + gift-card write-off: GET /pos/gift-cards, POST /pos/gift-cards/{id}/write-off and .../write-off/reverse
         // + POS readiness W3: GET /pos/stock-levels
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(256);
+        // + POS readiness W4: GET /pos/catalog/products, /categories, /resolve-barcode, /variants
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(260);
     }
 }

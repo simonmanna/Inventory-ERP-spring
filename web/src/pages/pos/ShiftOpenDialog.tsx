@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useCashRegisters, useDrawerBalance, useOpenShift } from './api';
+import { useTillRegisters, useDrawerBalance, useOpenShift } from './api';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 
@@ -23,7 +23,8 @@ interface Props {
 const QUICK_FLOATS = [0, 50000, 100000, 200000, 500000];
 
 export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, preselectedRegisterId }) => {
-  const { data: registers = [] } = useCashRegisters();
+  // W4: the till's own register list; a cashier does not hold the back-office `cash_register:read`.
+  const { data: registers = [] } = useTillRegisters();
   const [registerId, setRegisterId] = useState<string>('');
   // The float starts at what the drawer's ledger says it holds (filled in once the balance loads), not a fixed
   // 50,000: a pre-filled figure the cashier never counted turned every opening into a silent drawer adjustment.

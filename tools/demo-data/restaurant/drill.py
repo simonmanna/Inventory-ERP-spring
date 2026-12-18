@@ -309,6 +309,18 @@ def step(num, title):
     return deco
 
 
+def expected_cash(d, sid):
+    """The cash the drawer should hold now. Where the tills close blind the cashier is not told (the server answers
+    null to a caller who cannot approve a variance); the drill then takes the manager's figure and notes it."""
+    body = d.as_("cashier").ok("GET", f"/cash-sessions/{sid}/expected")
+    if body.get("expectedCash") is None:
+        d.ctx["blind"] = True
+        body = d.as_("manager").ok("GET", f"/cash-sessions/{sid}/expected")
+        if body.get("expectedCash") is None:
+            raise Fail("blind close: neither the cashier nor the manager is told the expected cash")
+    return D(str(body["expectedCash"]))
+
+
 class Drill:
     def __init__(self, args):
         self.args = args
@@ -489,6 +501,7 @@ def s_setup(d):
     if "service_charge_restore" in d.state:  # an interrupted §2.12 left the charge on
         _restore_service_charge(d)
     settings = adm.ok("GET", "/pos/settings")
+    parked = _park_service_charge(d, settings)
     caps = settings.get("capabilities") or {}
     d.ctx["caps"] = caps
     methods = d.as_("cashier").ok("GET", "/pos/payment-methods")
@@ -529,7 +542,9 @@ def s_setup(d):
             "code": "DRILL-TA-" + uuid.uuid4().hex[:4].upper(), "name": "DRILL takeaway juice",
             "productType": "service", "salesPrice": 7000})["id"]
         d.save()
-    return f"mode=restaurant caps={sorted(k for k, v in caps.items() if v)} register={d.state['register'][:8]}"
+    return (f"mode=restaurant caps={sorted(k for k, v in caps.items() if v)} register={d.state['register'][:8]}"
+            + (f"; the organisation's own service charge ({parked.get('percent')} %) is switched off for the run and"
+               " put back at the end (§2.12 tests the charge)" if parked else ""))
 
 
 # ═════════════════════════════════════ §2 service drill ═════════════════════════════════════
@@ -1076,7 +1091,7 @@ def s_drop_and_bank(d):
             d.save()
     targets = cash.ok("GET", f"/cash-sessions/{sid}/drop-targets")
     safes, banks = [x["id"] for x in targets.get("safes", [])], [x["id"] for x in targets.get("banks", [])]
-    expected = lambda: D(str(cash.ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+    expected = lambda: expected_cash(d, sid)
     exp0 = expected()
     drop, deposit = D(10000), D(20000)
     if exp0 < drop + deposit:
@@ -1143,6 +1158,39 @@ def _tax_account(d, tax_id):
 
 def _whole(x, unit=D(1)):
     return D(str(x)) % unit == 0
+
+
+SERVICE_CHARGE_KEYS = ("enabled", "percent", "taxable", "label", "appliesTo", "taxId")
+
+
+def _park_service_charge(d, settings):
+    """An organisation that already adds a service charge: the steps that pay a fixed amount pay menu prices, so the
+    charge is switched off for the run and put back when the run ends (§2.12 tests the charge itself). The original
+    is kept on disk, so an interrupted run still puts it back the next time."""
+    sc = settings.get("serviceCharge") or {}
+    if "service_charge_org" not in d.state and sc.get("enabled"):
+        d.state["service_charge_org"] = {k: sc.get(k) for k in SERVICE_CHARGE_KEYS}
+        d.save()
+    saved = d.state.get("service_charge_org")
+    if saved is None:
+        return None
+    if sc.get("enabled"):
+        body = {k: v for k, v in saved.items() if v is not None}
+        body.update({"enabled": False, "taxId": saved.get("taxId") or ""})
+        d.as_("admin").ok("PATCH", "/pos/settings", {"serviceCharge": body})
+    return saved
+
+
+def _unpark_service_charge(d):
+    saved = d.state.get("service_charge_org")
+    if saved is None:
+        return None
+    body = {k: v for k, v in saved.items() if v is not None}
+    body["taxId"] = saved.get("taxId") or ""
+    d.as_("admin").ok("PATCH", "/pos/settings", {"serviceCharge": body})
+    d.state.pop("service_charge_org", None)
+    d.save()
+    return saved
 
 
 def _restore_service_charge(d):
@@ -1297,7 +1345,7 @@ def s_tips(d):
         raise Skip("needs --psql for the GL checks")
     cash, mgr = d.as_("cashier"), d.as_("manager")
     errs, ev = [], []
-    expected = lambda: D(str(cash.ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+    expected = lambda: expected_cash(d, sid)
     x0 = mgr.ok("GET", f"/pos/reports/x-report?cashSessionId={sid}").get("totals") or {}
     tips_before = D(str(x0.get("tipsCollected") or 0))
     sales_before = D(str(x0.get("salesTotal") or 0))
@@ -1401,7 +1449,7 @@ def _payout_tips(d, sid):
     msg = lambda r: (r.body or {}).get("message") if isinstance(r.body, dict) else r.body
     ev, errs = [], []
     out = D(str(mgr.ok("GET", f"/pos/tips?cashSessionId={sid}")["outstanding"]))
-    expected = lambda: D(str(d.as_("cashier").ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+    expected = lambda: expected_cash(d, sid)
     e0 = expected()
     if USERS["cashier"] != USERS["manager"]:
         own = d.as_("cashier").keyed("POST", "/pos/tips/payout", {"cashSessionId": sid, "amount": 1,
@@ -1755,8 +1803,8 @@ def s_close(d):
     sid = d.session_id()
     cash = d.as_("cashier")
     tips_ev, tips_err = _payout_tips(d, sid)
-    expected = cash.ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]
-    body = {"sessionId": sid, "closingCounted": float(D(str(expected))), "notes": "DRILL close"}
+    expected = expected_cash(d, sid)
+    body = {"sessionId": sid, "closingCounted": float(expected), "notes": "DRILL close"}
     tracked = d.sql('SELECT DISTINCT "accountId" FROM "PosPaymentMethod" WHERE "organizationId" = (SELECT'
                     ' "organizationId" FROM "CashSession" WHERE id = %s) AND "isActive" AND "deletedAt" IS NULL AND'
                     ' "trackInShift" AND "accountId" IS NOT NULL', sid) if d.args.psql else []
@@ -1777,7 +1825,7 @@ def s_close(d):
     d.ctx["z"] = z.body
     zt = _z_tenders(z.body)
     zt_tot = z.body.get("totals") or {} if isinstance(z.body, dict) else {}
-    ev = (tips_ev + f"; expected cash={expected} blindClose={d.ctx['caps'].get('blindClose')}; "
+    ev = (tips_ev + f"; expected cash={expected} blindClose={d.ctx['caps'].get('blindClose')}{' (cashier is not told the figure)' if d.ctx.get('blind') else ''}; "
           f"Z tenders={ {k: str(v) for k, v in zt.items()} }; Z serviceChargeTotal={zt_tot.get('serviceChargeTotal')}"
           f" tipsCollected={zt_tot.get('tipsCollected')} tipsPaidOut={zt_tot.get('tipsPaidOut')}"
           f" tipsOutstanding={zt_tot.get('tipsOutstanding')}")
@@ -1994,6 +2042,13 @@ def main():
             fails += 1
         d.results.append((num, res, title, ev))
         log(f"[{res}] §{num} {title} ({time.time() - t0:.1f}s)\n        {ev}")
+    try:
+        back = _unpark_service_charge(d)
+        if back:
+            log(f"service charge put back: enabled={back.get('enabled')} percent={back.get('percent')}")
+    except Exception as e:  # never lose the run's result over the restore; the state file still holds the original
+        fails += 1
+        log(f"[FAIL] the organisation's service charge was NOT put back: {e!r}")
     for s in ("sse_kds", "sse_waiter"):
         if d.ctx.get(s):
             d.ctx[s].close()

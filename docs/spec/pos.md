@@ -1193,6 +1193,77 @@ Tests: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT` (catalog 15), `Po
 Evidence: the scripted drills and the browser pass, in
 `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 3 — what was changed").
 
+### Terminals readiness W4 — till read routes (2026-12-18, branch `phase/R-pos-ready-w4`, on top of W3)
+
+Deviations from Nest, all additions. ⚑ = awaiting the owner's approval. No migration; no seeded role changed.
+
+**Why.** At the till the server makes the PIN cashier the acting user, permission checks included. The seeded
+Cashier and Waiter roles (as in the Nest seed) hold the POS permissions and none of the back-office reads
+`cash_register:read`, `product:read`, `product_category:read`, `user:read`. The web till read its registers,
+products, categories, variants and staff from the back-office lists, so a cashier who signed in herself could not
+pick a register to open a shift (both tills) and the retail till showed no products. It only worked while the lists
+had been loaded by an office user in the same browser. Owner decision 2026-12-18: the till gets its own read routes;
+a cashier needs no back-office permission and sees no cost price.
+
+1. ⚑ **New read routes** (six; 260 POS routes):
+
+   | Route | Permission | The till used before |
+   |---|---|---|
+   | `GET /cash-registers/for-till` | `cash_session:open` | `GET /cash-registers` (`cash_register:read`) |
+   | `GET /cash-sessions/open-for-till` | `pos:read` | `GET /cash-sessions/open` (`cash_session:read`), for staff without that permission |
+   | `GET /pos/catalog/products` | `pos:read` | `GET /products` (`product:read`) |
+   | `GET /pos/catalog/categories` | `pos:read` | `GET /product-categories` (`product_category:read`) |
+   | `GET /pos/catalog/resolve-barcode` | `pos:read` | `GET /products/resolve-barcode` (`product:read`) |
+   | `GET /pos/catalog/variants` | `pos:read` | `GET /product-variants` (`product:read`) |
+
+   - `/cash-registers/for-till`: a plain array of the organisation's active registers, `id`, `code`, `name`,
+     `branchId`, `locationId`, by code. No drawer account. `cash_session:open` is what opening a shift already needs
+     (and what `GET /cash-registers/{id}/drawer-balance` asks), so a waiter, who does not open shifts, is refused.
+   - `/cash-sessions/open-for-till?registerId=`: the open shift on the named register, else the caller's own; an
+     empty 200 when there is none (as `GET /cash-sessions/open`). Only `id`, `cashRegisterId`, `userId`, `status`,
+     `openedAt` and `cashRegister` (`id`, `code`, `name`, `branchId`, `locationId`): no float, no counted or expected
+     amount, no movements. The seeded Waiter role holds no `cash_session:*` permission, so a waiter who signed in by
+     PIN on a till whose shift a cashier had opened was shown "Open your shift" and could not take an order.
+   - `/pos/catalog/products`: the list envelope, paging, `search` and `categoryId` of `GET /products` (active products
+     only, same order, same `meta`), each row cut down to an allow-list (`PosCatalogService.PRODUCT_FIELDS`): identity,
+     barcode, name, image, category (`id`, `name`), selling units, tax, sales price, tracking flags, packagings. Left
+     out: `costPrice`, `costingMethod`, supplier, purchase unit, the ledger-account overrides, stock re-order levels,
+     rental figures, custom fields. `units[]` keeps only the units the product is sold in, without `purchasePrice`
+     and `isPurchase`.
+   - `/pos/catalog/categories`: a plain array of `id`, `name`, `parentId`, by name (no ledger accounts).
+   - `/pos/catalog/resolve-barcode?code=`: as `GET /products/resolve-barcode` (product, variant or packaging
+     barcode; an empty 200 when nothing matches), with `product` cut down as above.
+   - `/pos/catalog/variants?productId=`: the product's active variants as `GET /product-variants?productId=` lists
+     them, without `costPrice`. No product named: an empty array.
+   - Every route is filtered by the caller's organisation. The back-office routes are unchanged.
+2. **Staff names.** The shift handover dialog read `GET /users` (`user:read`). It now reads the existing
+   `GET /pos/auth/staff` (`pos:read`), the list the PIN screen already uses, and only while the dialog is open.
+   ⚑ The incoming cashier and the approving manager are therefore picked from the staff who may work a till, not from
+   every active user.
+3. **Web.** `ShiftOpenDialog` reads `/cash-registers/for-till` (only for a till user who holds `cash_session:open`);
+   the retail till (`RetailTerminal`, the no-receipt return picker in `RetailExtrasDialogs`, `ProductVariantDialog`)
+   reads the catalogue routes through `useTillProducts`, `useTillCategories`, `useTillVariantOptions`. Back-office
+   screens that share the product picker (orders, rental) keep `GET /products`. The offline catalogue (pulled
+   `products` scope and the last good answer) works as before; the new query keys are classified in
+   `web/src/lib/offline/cache-policy.ts`.
+4. **Waiter on a shared till (web).** The till asks `/cash-sessions/open` when the signed-in staff member holds
+   `cash_session:read` and `/cash-sessions/open-for-till` otherwise. A till that finds a shift remembers its register
+   (as it already did when the shift was opened on it), so staff who sign in by PIN afterwards find the same shift.
+   Staff who cannot open a shift see "No shift is open on this till. Ask a cashier to open the shift…" instead of the
+   open-shift form, and the top bar's shift button is shown only to staff who may open (when closed) or close (when
+   open) a shift. Not changed: whether a waiter may take a payment on the cashier's drawer. That is the existing rule
+   ("This register is open under another cashier…" unless the shared-drawer setting is on).
+5. **Home page.** The dashboard asked `GET /products` for its product count whatever the user's permissions, a
+   refused request on every cashier sign-in. It now asks, and shows the tile, only with `product:read`.
+6. Not changed: the Android till (it reads the catalogue through `/sync/pull`), the cafe / restaurant menu (already
+   POS routes), and what a till role may do. A cashier adding a new customer still needs `partner:create`.
+
+Tests: `PosTillCatalogIT` (6): the seeded Cashier and Waiter roles read every till route and are still refused on
+the back-office lists; no cost in any row; the open shift for a waiter without any amount; refusal without the
+permission; nothing of another organisation.
+`PosSaleIT` route matrix 260.
+Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 4").
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

@@ -11,4 +11,5 @@ ERP_BASE=http://127.0.0.1:3021/api/v1 DRILL_PASSWORD='<drill users password>' py
 
 It reuses the API client, token cache and SQL helper of `../restaurant/drill.py`. Fixtures are recorded in
 `drill-state.<ORG>.json` and tokens in `.drill-tokens.<ORG>.json` (mode 0600); both are git-ignored. Everything it
-creates is named `RDRILL-*`; nothing is deleted.
+creates is named `RDRILL-*`; nothing is deleted. With blind close on, the cashier gets no expected cash for an open
+shift; the drill then reads it with the manager's login and notes it in the evidence (W4).

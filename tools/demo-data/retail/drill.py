@@ -71,7 +71,7 @@ class Drill(R.Drill):
         return sum((D(str(r["available"])) for r in rows), D(0)) if rows else None
 
     def expected_cash(self):
-        return D(str(self.as_("cashier").ok("GET", f"/cash-sessions/{self.session_id()}/expected")["expectedCash"]))
+        return R.expected_cash(self, self.session_id())
 
     def recon(self):
         return self.as_("admin").ok("GET", "/reports/accounting/pos-gl-reconciliation")
@@ -214,7 +214,9 @@ def s_sale(d):
     after = d.wait_on_hand(pa, before - 3)
     badge1, exp1 = d.levels(pa), d.expected_cash()
     ev = (f"invoice={sale.get('invoiceNumber')} change={sale.get('change', sale.get('changeDue'))}; on hand "
-          f"{before} -> {after}; badge {badge0} -> {badge1}; expected cash {exp0} -> {exp1}")
+          f"{before} -> {after}; badge {badge0} -> {badge1}; expected cash {exp0} -> {exp1}"
+          + ("; blind close is on: the cashier is not told the expected cash (manager's figure used)"
+             if d.ctx.get("blind") else ""))
     errs = []
     if before - after != 3:
         errs.append(f"stock issued {before - after}, sold 3")

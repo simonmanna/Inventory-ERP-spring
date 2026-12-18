@@ -78,6 +78,8 @@ export const RULES: readonly Rule[] = [
   ['cache', [
     // catalogue
     'products', 'products-lite', 'all-products', 'product-categories', /^menu-/, 'pos-categories', 'pos-products',
+    // W4: the till's own catalogue reads (pos:read / cash_session:open)
+    'pos-till-products', 'pos-till-categories', 'pos-till-variants', 'pos-till-registers', 'pos-till-staff',
     'pos-variants', 'pos-combos', 'pos-modifier-groups', 'pos-accompaniment-groups', /^pos-menu-item/,
     'pos-group-menu-items', 'pos-product-bundle', 'pos-tables', 'pos-lookup', 'pos-kitchen-stations', 'pos-printers',
     'pos-payment-methods', 'pos-payment-method-config', 'pos-payment-accounts', 'pos-settings', 'receipt-settings',

@@ -34,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { CashSession } from './types';
+import { tillUserCan } from './api';
 import { UserSwitcher } from './UserSwitcher';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { useTranslation } from 'react-i18next';
@@ -220,20 +221,23 @@ export const Topbar: React.FC<Props> = ({
 
       <div className="flex-1" />
 
-      {/* Shift open/close — right cluster, just before Log off */}
-      <button
-        type="button"
-        className={`pos-nav-btn mr-2 ${shiftOpen ? 'pos-nav-btn--open' : 'pos-nav-btn--closed'}`}
-        onClick={shiftOpen ? onCloseShift : onOpenShift}
-        title={shiftOpen ? tx('Close current shift') : tx('Open shift to start selling')}
-      >
-        {shiftOpen ? <PowerCircle className="h-4 w-4" /> : <PowerOff className="h-4 w-4" />}
-        {shiftOpen ? (
-          <span>{t('pos.closeShift')}</span>
-        ) : (
-          <span>{t('pos.openShift')}</span>
-        )}
-      </button>
+      {/* Shift open/close — right cluster, just before Log off. W4: only for staff who may do it (a waiter
+          neither opens nor closes the shift). */}
+      {tillUserCan(shiftOpen ? 'cash_session:close' : 'cash_session:open') ? (
+        <button
+          type="button"
+          className={`pos-nav-btn mr-2 ${shiftOpen ? 'pos-nav-btn--open' : 'pos-nav-btn--closed'}`}
+          onClick={shiftOpen ? onCloseShift : onOpenShift}
+          title={shiftOpen ? tx('Close current shift') : tx('Open shift to start selling')}
+        >
+          {shiftOpen ? <PowerCircle className="h-4 w-4" /> : <PowerOff className="h-4 w-4" />}
+          {shiftOpen ? (
+            <span>{t('pos.closeShift')}</span>
+          ) : (
+            <span>{t('pos.openShift')}</span>
+          )}
+        </button>
+      ) : null}
 
       <LanguageSwitcher className="gap-1 px-2 text-white hover:bg-white/15 hover:text-white" />
 

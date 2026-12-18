@@ -1,0 +1,125 @@
+package com.inventoryerp.pos.application;
+
+import com.inventoryerp.core.application.ProductService;
+import com.inventoryerp.core.application.ProductVariantService;
+import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.shared.web.PageQuery;
+import com.inventoryerp.shared.web.PageResult;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * POS terminals readiness W4: what a till may read of the product catalogue. A cashier or waiter sells with
+ * {@code pos:read} and holds none of the back-office read permissions ({@code product:read},
+ * {@code product_category:read}), so the retail till reads its tiles, category strip, barcode lookup and variant
+ * picker here. The rows are those of the back-office routes cut down to the fields in the allow-lists below:
+ * what a sale needs, and no cost price, purchase unit, supplier or ledger account.
+ */
+@Service
+public class PosCatalogService {
+
+    /** Product fields a till may see. Anything not listed (cost, purchase, supplier, accounts) is left out. */
+    public static final Set<String> PRODUCT_FIELDS = Set.of(
+            "id", "code", "sku", "barcode", "name", "description", "image", "productType", "categoryId", "category",
+            "brandId", "uomId", "uom", "salesUomId", "salesUom", "allowFractionalSale", "minSaleQty", "maxSaleQty",
+            "taxId", "tax", "salesPrice", "trackInventory", "batchTracking", "expiryTracking", "serialTracking",
+            "hasVariants", "station", "stockPolicy", "taxInclusive", "measurementMethod", "containerVolumeMl",
+            "standardPourMl", "doublePourMl", "allowPartialBottle", "weight", "volume", "isRentable", "isActive",
+            "packagings", "units", "createdAt", "updatedAt", "deletedAt");
+
+    /** Fields of one extra selling unit ({@code units[]}); the purchase price and purchase flag are left out. */
+    static final Set<String> UNIT_FIELDS = Set.of("id", "productId", "uomId", "uom", "factor", "isSales", "salePrice",
+            "isActive");
+
+    private static final Set<String> CATEGORY_FIELDS = Set.of("id", "name");
+
+    private static final Set<String> VARIANT_FIELDS = Set.of("id", "productId", "productCode", "productName", "name",
+            "displayName", "sku", "barcode", "salesPrice", "length", "width", "height", "description");
+
+    private final ProductService products;
+    private final ProductVariantService variants;
+    private final JdbcClient jdbc;
+
+    public PosCatalogService(ProductService products, ProductVariantService variants, JdbcClient jdbc) {
+        this.products = products;
+        this.variants = variants;
+        this.jdbc = jdbc;
+    }
+
+    /** {@code GET /pos/catalog/products}: the active products, paged and searched as {@code GET /products}. */
+    @Transactional(readOnly = true)
+    public PageResult<Map<String, Object>> products(PageQuery query, String categoryId) {
+        PageResult<Map<String, Object>> page = products.list(query, categoryId, null);
+        return new PageResult<>(page.data().stream().map(PosCatalogService::tillProduct).toList(), page.meta());
+    }
+
+    /** {@code GET /pos/catalog/categories}: every product category of the organisation, by name. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> categories() {
+        return SqlRows.list(jdbc.sql("SELECT id, name, \"parentId\" FROM \"ProductCategory\" WHERE \"organizationId\" = ?"
+                + " AND \"deletedAt\" IS NULL ORDER BY name ASC, id ASC").param(PosSql.org()));
+    }
+
+    /**
+     * {@code GET /pos/catalog/resolve-barcode}: a scanned code as {@code GET /products/resolve-barcode} resolves it
+     * (product, variant or packaging barcode); {@code null} when nothing matches.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> resolveBarcode(String code) {
+        Map<String, Object> hit = products.resolveBarcode(code);
+        if (hit == null) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>(hit);
+        if (hit.get("product") instanceof Map<?, ?> product) {
+            out.put("product", tillProduct(product));
+        }
+        return out;
+    }
+
+    /** {@code GET /pos/catalog/variants}: the active variants of one product, for the till's variant picker. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> variants(String productId) {
+        if (productId == null || productId.isBlank()) {
+            return List.of();
+        }
+        return variants.search(Map.of("productId", productId, "limit", "500")).stream()
+                .map(v -> pick(v, VARIANT_FIELDS)).toList();
+    }
+
+    // ------------------------------------------------------------------ projection
+
+    static Map<String, Object> tillProduct(Map<?, ?> row) {
+        Map<String, Object> out = pick(row, PRODUCT_FIELDS);
+        if (out.get("category") instanceof Map<?, ?> category) {
+            out.put("category", pick(category, CATEGORY_FIELDS));
+        }
+        if (out.get("units") instanceof List<?> units) {
+            List<Map<String, Object>> selling = new ArrayList<>();
+            for (Object u : units) {
+                // a unit the product is only bought in is of no use to a till
+                if (u instanceof Map<?, ?> unit && !Boolean.FALSE.equals(unit.get("isSales"))) {
+                    selling.add(pick(unit, UNIT_FIELDS));
+                }
+            }
+            out.put("units", selling);
+        }
+        return out;
+    }
+
+    private static Map<String, Object> pick(Map<?, ?> row, Set<String> fields) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        row.forEach((k, v) -> {
+            if (k instanceof String key && fields.contains(key)) {
+                out.put(key, v);
+            }
+        });
+        return out;
+    }
+}
