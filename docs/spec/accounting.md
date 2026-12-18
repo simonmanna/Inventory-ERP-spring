@@ -1729,6 +1729,53 @@ The last item of D5 ("remaining `double` to decimals"). Detail and the table of 
 - **Tests:** `RentalMathTest` (red before: `expected 7000 but was 7001.0`), `RentalIT`, `RentalLifecycleIT`,
   `RentalStockLifecycleIT`, `InventoryReturnsIdentityIT`, `InventoryEngineHardeningIT`.
 
+### D12 — a paid payroll run is not reversed (decision S8, finding N1)
+
+Reversing an APPROVED or PAID run reversed its journal only (as Nest). Since the payroll payouts post their own
+journals (net-pay settlement, statutory remittances), a run reversed after its money went out left net pay payable and
+the statutory payables in debit with nothing to clear them; the nightly `payroll_net_pay` check reported the net-pay
+part. The owner chose on 2026-12-18 to refuse such a reversal; the run is corrected in the next run with a one-off
+earning or deduction.
+
+- **Refused (400):** a run whose net pay went out (status PAID, a net-pay payment, a payslip marked paid, a bank file
+  SENT or PAID), and a run carrying a statutory code that was remitted for its period. The messages name the reason
+  and the way to correct it; detail in
+  [hr spec, D12](hr.md#accounting-wave-d12-a-paid-payroll-run-is-not-reversed-owner-approved-2026-12-18).
+- **Concurrency:** the run row and the period's remittance keys are locked before the check, the same keys
+  `payRemittance` holds, so a payment and a reversal at the same moment cannot both pass.
+- **Unchanged:** DRAFT / CALCULATED runs and APPROVED runs with nothing paid reverse as before.
+- **Tests:** `HrPayrollV2IT.paidRunIsNotReversed`, `HrPayrollV2IT.engineV2Uganda`.
+
+### D13 — a company with one user can reconcile its own till shift (decision S9)
+
+The shift's own cashier may not reconcile it (Nest rule, in code for every company). A period closes only when every
+shift up to its end is reconciled, so a company with a single user could never close a period with a till shift in it.
+
+- **A separation-of-duties pair:** `cash_session_reconcile`, "Till shift reconciliation" (maker: works the shift;
+  checker: reconciles it), listed under Approval controls → Separation of duties. Unlike the other pairs it is **on
+  without a switch row**, so every company, existing or new, keeps Nest's rule until an administrator switches it off
+  (`SegregationOfDutiesService.ON_WITHOUT_A_RULE`). No migration.
+- **While on:** unchanged answer, 403 "The session cashier cannot reconcile their own session"; the refusal is now
+  audited like every pair's (`SodCheck`, `reject`). The day's reconcile (`POST /cash-sessions/reconcile/daily`) skips
+  such a shift with that reason, as before.
+- **While off:** the cashier's reconcile is allowed, and its audit entry (`CashSession`, `reconcile`) carries
+  `selfReconciled: true`, so every such case can be listed. Switching the pair is itself audited (`SodRule`) and goes
+  through configuration approval where the company controls it.
+- **Tests:** `TreasuryIT.ownShiftReconcileFollowsTheCompanySwitch`.
+
+### D14 — the landed-cost reconciliation report measures clearing as the nightly check does (finding N5)
+
+The report's row 2155 (Procurement → Landed cost control) counted voucher charges waiting for a supplier bill, but
+left out the link mode, where the supplier bill is entered first with a line on clearing and the voucher credits
+clearing later, and a reversed voucher leaves its linked bill posted. In both states the books were right and the row
+showed a difference. The nightly check I26 (D2) already measured it correctly.
+
+- **Now:** the row's sub-ledger is I26's measure: charges that credited clearing (also those naming the clearing
+  account and those in link mode) less the supplier bills entered by hand on clearing, at the rate they posted at. The
+  bills are listed in the row's items with a negative amount.
+- **Tests:** `AcctD2IT.registersAgainstTheLedger` asserts the report row next to the check at each step (bill first,
+  linked, voucher reversed, a bill line changed on purpose).
+
 ### Wave D decisions and sign-off
 
 The owner approved the plan with these decisions on 2026-12-14. "Ships in" names the step; the PRs are stacked and
@@ -1743,17 +1790,20 @@ go live together.
 | S5 | New separation-of-duties pairs | On for new companies; existing companies keep them off until switched on | D6 | `AcctD6IT` |
 | S6 | Ledger-check reminders | Daily while a finding is open; e-mail when mail is configured | D3 | `AcctD3IT` |
 | S7 | Account-category buttons | Hidden | D8 | this section |
+| S8 | Reversing a paid payroll run (2026-12-18) | Refused; corrected in the next run | D12 | `HrPayrollV2IT.paidRunIsNotReversed` |
+| S9 | A company with one user and a till (2026-12-18) | A per-company switch, on (Nest's rule) until switched off; each self-reconcile audited | D13 | `TreasuryIT.ownShiftReconcileFollowsTheCompanySwitch` |
 
 Still open after Wave D (none of it is code in this module's posting engine):
 
 | Item | Who | State |
 |---|---|---|
 | Release gates: ledger checks clean on a fresh restored copy; D0 script returns no rows | operator | rehearsed 2026-12-15 on a local merge: passed. Repeated 2026-12-17 on `main` d56f3211 with a copy of the live database of that day: passed (29 checks clean for DEMO, the D0 script as expected); after the deploy the same result on the live server |
-| Close rehearsal on the copy: close a month, reopen it, close the year | operator | rehearsed 2026-12-15: the year closed, reopened and closed again (DEMO has yearly periods only), after the D9 fixes' API steps and one DEMO data repair in the copy. Not repeated on 2026-12-17: the close code on `main` is the rehearsed code, and DEMO cannot close a period on the live server until the shift decision below |
+| Close rehearsal on the copy: close a month, reopen it, close the year | operator | rehearsed 2026-12-15: the year closed, reopened and closed again (DEMO has yearly periods only), after the D9 fixes' API steps and one DEMO data repair in the copy. Not repeated on 2026-12-17: the close code on `main` is the rehearsed code, and until 2026-12-18 DEMO could not close a period on the live server (the shift corrected below) |
 | Browser pass of the finance screens on DEMO, zero console errors | operator | rehearsed 2026-12-15 on the copy: 21 screens, zero console errors. Repeated 2026-12-17 on the deployed server: 24 screens, zero console errors, no failed request |
 | Volume result | — | recorded in D7: within budget |
 | Point-in-time-recovery drill (`docs/runbooks/wal-pitr.md`) | operator, on the production server | drilled 2026-12-15 on a scratch copy of the live backup ([record](../audits/2026-12-15-acct-wave-d-pitr-drill.md)): recovery to the minute works, and the runbook was corrected in three places. Still to do on the production server once archiving is on there |
 | Production server checklist: HTTPS, off-site encrypted backup, WAL archiving, alert delivery, disk headroom | owner | open (S2) |
-| DEMO: the till shift opened on 2026-11-08 on the general Cash account cannot be closed, so DEMO cannot close a period | owner | open: a data decision ([record](../audits/2026-12-15-acct-wave-d-gate-rehearsal.md)) |
-| A company with one user: the shift's own cashier may not reconcile it (Nest rule), so that user cannot make a shift final and cannot close a period with a till shift in it | owner | open: keep the rule (a second user is needed), or allow it per company with an audit entry |
+| DEMO: the till shift opened on 2026-11-08 on the general Cash account cannot be closed, so DEMO cannot close a period | operator | corrected 2026-12-18 on the demo server through the API, after a database backup (the owner allowed DEMO corrections): the two unpaid orders left on the shift cancelled; the customer cash received outside the till, 1,122,746, moved from Cash 1100 to the bank by journal GEN/2026/00043; the shift closed with 88,180 counted (no difference) and reconciled by the manager; the two closed KRD Counter Till shifts reconciled; the Main Counter Register given its own drawer account `DRW-MAIN-REG`, as every till created in the app has, with its 88,180 moved there by GEN/2026/00044. Afterwards the 29 ledger checks were clean and the FY2026 close checklist showed ready to close ([record](../audits/2026-12-15-acct-wave-d-gate-rehearsal.md)) |
+| A company with one user: the shift's own cashier may not reconcile it (Nest rule), so that user cannot make a shift final and cannot close a period with a till shift in it | owner | decided 2026-12-18 (S9), built in D13: a per-company switch |
+| Reversing a paid payroll run left its payments posted (N1) | owner | decided 2026-12-18 (S8), built in D12: refused |
 | Sign-off tables: `docs/spec/inventory-accounting-policy.md` (approver and date columns), ADR-S080 | owner | open |

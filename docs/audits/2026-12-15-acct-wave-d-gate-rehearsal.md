@@ -40,8 +40,8 @@ DEMO has yearly periods only, so "close a month" was not possible; the year was 
 3. **DEMO data: one shift cannot be closed as it stands.** The shift opened on 2026-11-08 uses the company's
    general Cash account (1100) as its drawer. That account holds 1,210,926 while the shift expects 88,180, and two
    orders were still open on it. In the copy the orders were cancelled and the difference (1,122,746) was moved
-   to the bank by a journal, after which the shift closed with no variance. On live this is a data decision for
-   the owner; nothing was changed there.
+   to the bank by a journal, after which the shift closed with no variance. On live this was a data decision for
+   the owner; corrected on the demo server on 2026-12-18 (see the last section).
 
 ## Found while setting up
 
@@ -82,5 +82,24 @@ of that commit was deployed to the demo server.
 | Browser pass as the DEMO administrator, read only | the demo server | 24 finance screens (the 21 of the rehearsal, with the till history, payables aging and the flow page): no crash, zero console errors, no failed request |
 
 Not repeated: the close rehearsal (close, reopen, close). It changes the books, the close code on `main` is the
-rehearsed code, and DEMO cannot close a period on the demo server until the shift of 2026-11-08 is decided
-(finding 3 above). The other companies get their first stored check result from the nightly run.
+rehearsed code, and DEMO could not close a period on the demo server until the shift of 2026-11-08 was decided
+(finding 3 above; corrected 2026-12-18, below). The other companies get their first stored check result from the
+nightly run.
+
+## DEMO till shifts corrected on the demo server (2026-12-18)
+
+The owner allowed corrections of the demo data on 2026-12-18. The steps of the rehearsal were repeated on the live
+database through the API, after a database backup taken just before. Everything is in DEMO.
+
+| Step | Result |
+|---|---|
+| The two unpaid orders left on the shift of 2026-11-08 (ORD-20261204-000001, 371,333; ORD-20261208-000001, 18,000) | cancelled; nothing had been posted for them |
+| The customer cash received outside the till that sat on the till's account, Cash 1100: 1,210,926 on the account, 88,180 expected in the drawer | 1,122,746 moved to the bank by journal GEN/2026/00043 (drafted by the administrator, posted by the manager) |
+| The shift closed by its cashier, the administrator | 88,180 counted, 88,180 expected, no difference |
+| The shift reconciled by the manager (the cashier may not) | reconciled, with the cashier's note kept |
+| The two closed KRD Counter Till shifts of 2026-12-01 (cashier Sarah, no difference) | reconciled by the administrator |
+| The Main Counter Register's own drawer account, as every till created in the app gets | account `DRW-MAIN-REG` "Cash Drawer - Main Counter Register" (cash) created; the 88,180 moved there from 1100 by GEN/2026/00044; the register now uses it, so customer cash on 1100 no longer mixes with the till |
+| Ledger checks for DEMO, run now | 29 checks, none failing; no open finding |
+| The FY2026 close checklist | ready to close; register shifts reconciled |
+
+The period itself was not closed.
