@@ -950,25 +950,49 @@ public class HrPayrollService {
         return out;
     }
 
-    /** Reverse a run: DRAFT/CALCULATED just flip status; APPROVED/PAID also reverse the journal. */
+    /**
+     * Reverse a run: DRAFT/CALCULATED just flip status; APPROVED also reverses the journal.
+     *
+     * <p>Accounting Wave D12 (owner decision 2026-12-18, finding N1; a deviation from Nest, which also reverses the
+     * journal of a PAID run): a run is no longer reversed once money went out for it. Reversing a run whose net pay was
+     * paid (HP-7 settlement, a payslip marked paid, a bank file sent or paid) or whose statutory deductions were
+     * remitted for its period undid the run journal only. The payment and the remittance stayed posted, so net pay
+     * payable and the statutory payables were left in debit with nothing to clear them. Such a run is corrected in the
+     * next run with a one-off earning or deduction. The run row and its period's remittance keys are locked before the
+     * check, so a payment and a reversal sent at the same moment cannot both pass.
+     */
     public Map<String, Object> reverseRun(String id, Map<String, Object> dto) {
         String userId = user();
-        Map<String, Object> run = hr.byId(HrPayrollRun.class, id);
-        if (run == null) {
+        Map<String, Object> found = hr.byId(HrPayrollRun.class, id);
+        if (found == null) {
             throw ApiException.notFound("Payroll run not found");
         }
-        Object status = run.get("status");
-        if ("DRAFT".equals(status) || "CALCULATED".equals(status)) {
+        Object foundStatus = found.get("status");
+        if ("DRAFT".equals(foundStatus) || "CALCULATED".equals(foundStatus)) {
             return hr.inTx(() -> {
                 payrollInputs.releaseRun(id);
                 return hr.update(HrPayrollRun.class, id, Obj.of("status", "REVERSED",
-                        "notes", nz(dto.get("reason"), run.get("notes")), "updatedBy", userId));
+                        "notes", nz(dto.get("reason"), found.get("notes")), "updatedBy", userId));
             });
         }
-        if (!"APPROVED".equals(status) && !"PAID".equals(status)) {
+        if (!"APPROVED".equals(foundStatus) && !"PAID".equals(foundStatus)) {
             throw ApiException.badRequest("Only APPROVED/PAID runs can be reversed");
         }
+        assertNothingPaid(id, found);
         return hr.inTx(() -> {
+            hr.jdbc().sql("SELECT id FROM \"HrPayrollRun\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(id, org()).query(String.class).list();
+            for (String code : statutoryCodes(id)) {
+                // The key HrPayrollOpsService.payRemittance holds while it reads the period's schedule.
+                hr.jdbc().sql("SELECT pg_advisory_xact_lock(hashtext(?))").param("hr-remittance:" + org() + ":"
+                        + found.get("periodId") + ":" + code).query((rs, n) -> 1).list();
+            }
+            Map<String, Object> run = hr.byId(HrPayrollRun.class, id);
+            Object status = run.get("status");
+            if (!"APPROVED".equals(status) && !"PAID".equals(status)) {
+                throw ApiException.badRequest("Only APPROVED/PAID runs can be reversed");
+            }
+            assertNothingPaid(id, run);
             if (run.get("journalEntryId") != null) {
                 posting.reverse((String) run.get("journalEntryId"), null, "Reversal — "
                         + (dto.get("reason") == null ? "payroll run reversal" : PosSql.jsString(dto.get("reason"))));
@@ -984,6 +1008,41 @@ public class HrPayrollService {
                     Obj.of("status", "REVERSED", "glPosted", false, "reason", dto.get("reason"), "reversedBy", userId)));
             return reversed;
         });
+    }
+
+    /** The statutory codes a run carries (engine v2 result lines), in a fixed order for locking. */
+    private List<String> statutoryCodes(String runId) {
+        return hr.jdbc().sql("SELECT DISTINCT \"statutoryCode\" FROM \"HrPayrollResultLine\" WHERE \"runId\" = ? AND"
+                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND \"statutoryCode\" IS NOT NULL"
+                + " AND kind <> 'INFO' ORDER BY 1").params(runId, org()).query(String.class).list();
+    }
+
+    /** Accounting Wave D12: refuse the reversal of a run whose net pay or statutory deductions went out. */
+    private void assertNothingPaid(String runId, Map<String, Object> run) {
+        boolean netPaid = "PAID".equals(run.get("status"))
+                || hr.jdbc().sql("SELECT count(*) FROM \"HrPayrollPayment\" WHERE \"organizationId\" = ? AND"
+                        + " \"runId\" = ? AND \"paymentType\" = 'NET_PAY'").params(org(), runId).query(Long.class)
+                        .single() > 0
+                || hr.jdbc().sql("SELECT count(*) FROM \"HrPayslip\" s JOIN \"HrPayrollItem\" i ON i.id = s.\"itemId\""
+                        + " WHERE i.\"runId\" = ? AND s.\"organizationId\" = ? AND s.status::text = 'PAID'")
+                        .params(runId, org()).query(Long.class).single() > 0
+                || hr.jdbc().sql("SELECT count(*) FROM \"HrBankPayment\" WHERE \"runId\" = ? AND \"organizationId\" = ?"
+                        + " AND \"deletedAt\" IS NULL AND status::text IN ('SENT', 'PAID')").params(runId, org())
+                        .query(Long.class).single() > 0;
+        if (netPaid) {
+            throw ApiException.badRequest("A paid payroll run cannot be reversed: its net pay has been paid or sent to"
+                    + " the bank. Correct it in the next payroll run with a one-off earning or deduction.");
+        }
+        List<String> remitted = hr.jdbc().sql("SELECT DISTINCT p.\"statutoryCode\" FROM \"HrPayrollPayment\" p WHERE"
+                + " p.\"organizationId\" = ? AND p.\"paymentType\" = 'REMITTANCE' AND p.\"periodId\" = ? AND EXISTS"
+                + " (SELECT 1 FROM \"HrPayrollResultLine\" l WHERE l.\"runId\" = ? AND l.\"organizationId\" = ? AND"
+                + " l.\"deletedAt\" IS NULL AND l.\"statutoryCode\" = p.\"statutoryCode\" AND l.kind <> 'INFO')"
+                + " ORDER BY 1").params(org(), run.get("periodId"), runId, org()).query(String.class).list();
+        if (!remitted.isEmpty()) {
+            throw ApiException.badRequest("This payroll run cannot be reversed: " + String.join(", ", remitted)
+                    + " for its period has already been remitted. Correct it in the next payroll run with a one-off"
+                    + " earning or deduction.");
+        }
     }
 
     public Map<String, Object> deleteRun(String id) {
