@@ -54,7 +54,12 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
 
   useEffect(() => {
     if (open) {
-      setRegisterId(preselectedRegisterId ?? registers[0]?.id ?? '');
+      // The register this device sold on last comes first, so a till with several registers does not start on
+      // whichever register sorts first by code.
+      const org = useAuthStore.getState().organization?.id;
+      const remembered = org ? localStorage.getItem(`pos-register:${org}`) : null;
+      const lastUsed = remembered && registers.some((r: any) => r.id === remembered) ? remembered : undefined;
+      setRegisterId(preselectedRegisterId ?? lastUsed ?? registers[0]?.id ?? '');
       setOpeningFloatRaw('');
       setFloatTouched(false);
       setNotes('');

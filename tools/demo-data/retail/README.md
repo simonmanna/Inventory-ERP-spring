@@ -13,3 +13,8 @@ It reuses the API client, token cache and SQL helper of `../restaurant/drill.py`
 `drill-state.<ORG>.json` and tokens in `.drill-tokens.<ORG>.json` (mode 0600); both are git-ignored. Everything it
 creates is named `RDRILL-*`; nothing is deleted. With blind close on, the cashier gets no expected cash for an open
 shift; the drill then reads it with the manager's login and notes it in the evidence (W4).
+
+A run leaves a `RDRILL-*` register, two products, three cash accounts (safe, bank, wallet) holding the drill's money,
+one mobile-money payment method and, when the organisation had no payment method of its own, saved copies of the
+default methods. After a run on a tenant people use, delete the `RDRILL` payment method and switch the register and
+the two products off.

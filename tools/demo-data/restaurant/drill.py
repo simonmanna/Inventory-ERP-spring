@@ -1992,7 +1992,8 @@ def main():
     ap.add_argument("--replica2-start")
     ap.add_argument("--replica2-stop")
     ap.add_argument("--cashier-email", help="the till user (default sarah@demo.test)")
-    ap.add_argument("--waiter2-email", help="the second waiter (default peter.okello@demo.test)")
+    ap.add_argument("--waiter2-email", help="the second waiter (default peter.okello@demo.test); needs the Waiter"
+                                              " role and pos:void (the Supervisor role), or §2.11 and §7.2 fail 403")
     ap.add_argument("--ingredient", help="product id used as the tracked steak's recipe ingredient (§2.11)")
     ap.add_argument("--i-know-this-is-not-production", action="store_true", dest="not_prod")
     args = ap.parse_args()

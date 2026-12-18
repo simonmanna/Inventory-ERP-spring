@@ -137,9 +137,11 @@ def s_setup(d):
     if "wallet_method" not in d.state:
         # An organisation with no payment method of its own gets a default list worked out from its accounts; the
         # first saved method replaces that list. Save the defaults first, so every till keeps cash, card and bank.
+        # The drill's own wallet is left out of that copy: it gets one method of its own just below, and two methods
+        # with the same label showed twice on the payment screen (live test 2026-12-18).
         if not adm.ok("GET", "/accounts/pos-payment-methods"):
             for m in d.as_("cashier").ok("GET", "/pos/payment-methods"):
-                if str(m.get("id", "")).startswith("synthetic:"):
+                if str(m.get("id", "")).startswith("synthetic:") and m.get("accountId") != d.state["clearing"]:
                     body = {k: m[k] for k in ("code", "label", "kind", "provider", "accountId", "sortOrder",
                                               "requiresReference", "trackInShift") if m.get(k) is not None}
                     adm.ok("POST", "/accounts/pos-payment-methods", body)

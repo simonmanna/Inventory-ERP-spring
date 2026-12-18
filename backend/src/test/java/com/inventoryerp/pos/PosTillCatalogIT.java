@@ -129,6 +129,32 @@ class PosTillCatalogIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("a product the lifecycle policy keeps off the till is flagged saleBlocked on the tile list and on a"
+            + " scan; no other product carries the key")
+    void lifecycleBlockedProductIsFlagged() {
+        String tag = "LCB" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String design = UUID.randomUUID().toString();
+        String released = UUID.randomUUID().toString();
+        String designBarcode = "TC4D" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        for (String[] p : new String[][] {{design, "Prototype kerb", designBarcode}, {released, "Kerb", null}}) {
+            jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"trackInventory\","
+                    + " \"costingMethod\", \"costPrice\", \"salesPrice\", barcode, \"updatedAt\") VALUES (?, ?, ?, ?,"
+                    + " 'stockable', true, 'AVCO', 77, 100, ?, now())").params(p[0], demoOrg,
+                            "TC4-" + UUID.randomUUID().toString().substring(0, 8), p[1] + " " + tag, p[2]).update();
+        }
+        ok(201, "POST", "/manufacturing/plm/items", Map.of("productId", design, "lifecycleState", "design"));
+
+        JsonNode till = get("/pos/catalog/products?page=1&pageSize=200&search=" + tag, cashier);
+        assertThat(ids(till.get("data"))).containsExactlyInAnyOrder(design, released);
+        assertThat(row(till.get("data"), design).get(PosCatalogService.SALE_BLOCKED).asBoolean())
+                .as("the till is told not to offer a product still in design").isTrue();
+        assertThat(row(till.get("data"), released).has(PosCatalogService.SALE_BLOCKED))
+                .as("a product the till may sell has no such key").isFalse();
+        JsonNode scan = get("/pos/catalog/resolve-barcode?code=" + designBarcode, cashier);
+        assertThat(scan.get("product").get(PosCatalogService.SALE_BLOCKED).asBoolean()).isTrue();
+    }
+
+    @Test
     @DisplayName("products: paged, searched and filtered as the back-office list, cut down to what a sale needs")
     void productsShowNoCost() {
         JsonNode office = ok(200, "GET", "/products?page=1&pageSize=200&search=" + sfx, null);

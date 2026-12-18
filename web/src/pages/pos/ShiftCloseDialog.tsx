@@ -521,6 +521,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
     }),
     [trackedAccounts, recon, session, accountCounts],
   );
+  // Cash banked from the drawer, settlements and transfers move a wallet or bank balance without being a sale or a
+  // refund. They get a column of their own when there are any: on a blind close the Expected column is hidden, and a
+  // deposit the cashier made showed up as an unexplained variance.
+  const anyOtherMovements = accountRows.some((row) => !!row.otherMovements);
 
   useEffect(() => {
     setAccountCounts((prev) => {
@@ -1072,6 +1076,14 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                         <th className="px-2 py-1 text-right font-bold">{tx('Opening')}</th>
                         <th className="px-2 py-1 text-right font-bold">{tx('Received')}</th>
                         <th className="px-2 py-1 text-right font-bold">{tx('Refunds')}</th>
+                        {anyOtherMovements ? (
+                          <th
+                            className="px-2 py-1 text-right font-bold"
+                            title={tx('Cash banked from the drawer, settlements and transfers during this shift')}
+                          >
+                            {tx('Banked / moved')}
+                          </th>
+                        ) : null}
                         {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Expected')}</th> : null}
                         <th className="px-2 py-1 text-right font-bold">{tx('Provider shows')}</th>
                         <th className="px-3 py-1 text-right font-bold">{tx('Variance')}</th>
@@ -1089,6 +1101,11 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                           <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.opening)}</td>
                           <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">{plain(row.received)}</td>
                           <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.refunds)}</td>
+                          {anyOtherMovements ? (
+                            <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">
+                              {row.otherMovements ? `${row.otherMovements > 0 ? '+' : '−'}${plain(Math.abs(row.otherMovements))}` : plain(0)}
+                            </td>
+                          ) : null}
                           {showClosingAmounts ? (
                             <td
                               className="px-2 py-1 text-right font-mono tabular-nums font-bold text-slate-900"

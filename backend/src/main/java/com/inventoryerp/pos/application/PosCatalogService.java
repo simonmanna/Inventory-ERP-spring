@@ -1,5 +1,6 @@
 package com.inventoryerp.pos.application;
 
+import com.inventoryerp.core.application.ProductLifecycleGuard;
 import com.inventoryerp.core.application.ProductService;
 import com.inventoryerp.core.application.ProductVariantService;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -10,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,21 +44,33 @@ public class PosCatalogService {
     private static final Set<String> VARIANT_FIELDS = Set.of("id", "productId", "productCode", "productName", "name",
             "displayName", "sku", "barcode", "salesPrice", "length", "width", "height", "description");
 
+    /**
+     * Set to {@code true} on a product the lifecycle policy does not let the till sell (ADR-S086 §6: not released
+     * yet, or obsolete). The key is absent on every other product. The till hides such a tile; the order routes
+     * still refuse the product ({@code LIFECYCLE_BLOCKED}).
+     */
+    public static final String SALE_BLOCKED = "saleBlocked";
+
     private final ProductService products;
     private final ProductVariantService variants;
     private final JdbcClient jdbc;
+    private final ObjectProvider<ProductLifecycleGuard> lifecycleGuard;
 
-    public PosCatalogService(ProductService products, ProductVariantService variants, JdbcClient jdbc) {
+    public PosCatalogService(ProductService products, ProductVariantService variants, JdbcClient jdbc,
+            ObjectProvider<ProductLifecycleGuard> lifecycleGuard) {
         this.products = products;
         this.variants = variants;
         this.jdbc = jdbc;
+        this.lifecycleGuard = lifecycleGuard;
     }
 
     /** {@code GET /pos/catalog/products}: the active products, paged and searched as {@code GET /products}. */
     @Transactional(readOnly = true)
     public PageResult<Map<String, Object>> products(PageQuery query, String categoryId) {
         PageResult<Map<String, Object>> page = products.list(query, categoryId, null);
-        return new PageResult<>(page.data().stream().map(PosCatalogService::tillProduct).toList(), page.meta());
+        List<Map<String, Object>> rows = page.data().stream().map(PosCatalogService::tillProduct).toList();
+        markSaleBlocked(rows);
+        return new PageResult<>(rows, page.meta());
     }
 
     /** {@code GET /pos/catalog/categories}: every product category of the organisation, by name. */
@@ -78,7 +92,9 @@ public class PosCatalogService {
         }
         Map<String, Object> out = new LinkedHashMap<>(hit);
         if (hit.get("product") instanceof Map<?, ?> product) {
-            out.put("product", tillProduct(product));
+            Map<String, Object> row = tillProduct(product);
+            markSaleBlocked(List.of(row));
+            out.put("product", row);
         }
         return out;
     }
@@ -91,6 +107,25 @@ public class PosCatalogService {
         }
         return variants.search(Map.of("productId", productId, "limit", "500")).stream()
                 .map(v -> pick(v, VARIANT_FIELDS)).toList();
+    }
+
+    /** Flags the rows the lifecycle policy blocks for the till; without PLM nothing is flagged. */
+    private void markSaleBlocked(List<Map<String, Object>> rows) {
+        ProductLifecycleGuard guard = lifecycleGuard.getIfAvailable();
+        if (guard == null || rows.isEmpty()) {
+            return;
+        }
+        List<String> ids = rows.stream().map(r -> r.get("id")).filter(String.class::isInstance)
+                .map(String.class::cast).toList();
+        Set<String> blocked = guard.blocked(ProductLifecycleGuard.POS, ids);
+        if (blocked == null || blocked.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            if (blocked.contains(row.get("id"))) {
+                row.put(SALE_BLOCKED, true);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ projection
