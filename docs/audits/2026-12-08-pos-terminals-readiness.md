@@ -111,6 +111,7 @@ Web terminals:
 | W1 | Findings 1–6 |
 | W2 | Inventory, accounting / bank and web integration gaps |
 | W3 | Enhancements, drills, runbooks |
+| W4 | Till read routes (cashier-only login), release gates on a copy of live |
 
 One PR per wave, failing test first, owner review after each wave. No merge or deploy without the owner asking.
 
@@ -255,7 +256,7 @@ Checks: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT`, `PosSaleIT`, `A
 cash-session, alerts, kitchen and treasury classes (320 tests); Modularity and Architecture tests; web type check,
 494 web tests (7 new), phrase check, lint without errors, production build. The full build was not run.
 
-### New blocker found by the browser pass: a cashier-only login (not fixed, owner decision)
+### New blocker found by the browser pass: a cashier-only login (closed in Wave 4)
 
 The till's lists are read with the permissions of the cashier who signed in by PIN. The seeded Cashier and Waiter
 roles, and the Cashier (4 users) and Waiter (1 user) roles on live DEMO (read-only check, 2026-12-17), lack four
@@ -282,9 +283,11 @@ Two ways to close it, for the owner to choose:
    `pos:read` for the sellable products and categories), as this wave did for safes and banks, so a cashier needs no
    back-office read permission.
 
-The pilot runbooks now list the four permissions as a prerequisite (option 1) until a decision is made.
+Owner decision 2026-12-18: option 2. Built as Wave 4 (below); the runbooks no longer ask for the four permissions.
 
 ### What is still open after Wave 3
+
+Superseded by "What is still open after Wave 4" below; the first two points are closed there.
 
 - **Release-gate run on a copy of live.** The drills ran on a freshly seeded database, not on a non-production copy
   of live. The gates (Z = payments = ledger, sold = issued, drawer ledger = counted cash, no posting exception, no
@@ -294,6 +297,75 @@ The pilot runbooks now list the four permissions as a prerequisite (option 1) un
 - **Owner side:** review and merge of the three PRs; a yes or no on the ⚑ points of W1, W2a, W2b and W3 in
   `docs/spec/pos.md`; HTTPS on the server (needs a domain name; without it the till has no offline mode); on-site
   drills with the real printer, scanner, cash drawer and kitchen screen.
+- **Not built** (enhancements): split by seat, mix-and-match and happy-hour promotions, gift card reload.
+
+## Wave 4 — what was changed (2026-12-18, branch `phase/R-pos-ready-w4`)
+
+Detail and the ⚑ points: `docs/spec/pos.md` "Terminals readiness W4". No migration, no seeded role changed.
+
+- **Till read routes.** `GET /cash-registers/for-till` (`cash_session:open`), `GET /pos/catalog/products`,
+  `/categories`, `/resolve-barcode`, `/variants` (`pos:read`), `GET /cash-sessions/open-for-till` (`pos:read`). The
+  catalogue rows are an allow-list without cost or purchase fields; the open shift carries no amount. The web tills
+  read them; the handover dialog reads the existing `GET /pos/auth/staff`. Back-office screens are unchanged.
+- **Waiter on a shared till.** Found by the gate run below: the seeded Waiter role holds no `cash_session:*`
+  permission, so a waiter who signed in by PIN after the cashier was shown "Open your shift". Closed with the
+  open-shift route, a till that remembers the register of a shift it finds, a plain message for staff who cannot
+  open a shift, and a shift button shown only to staff who may use it.
+- **Home page.** The dashboard no longer asks for the product count without `product:read` (a refused request on
+  every cashier sign-in).
+- **Drill scripts.** Both drills now run on an organisation with settings of its own: with blind close on they read
+  the expected cash with the manager's login, and the restaurant drill switches the organisation's own service
+  charge off for the run and puts it back at the end.
+
+Checks: `compileJava compileTestJava`; `fastTest` for `PosTillCatalogIT` (6 tests), `PosSaleIT`, `AccountingIT`,
+`CashSessionIT`, `PosTillW3IT` on a fresh test database; `ModularityTests` and `ArchitectureTests`; 507 web tests
+(13 new), type check, phrase check, lint without errors, production build. The full build was not run.
+
+### Release gates on a non-production copy of live (2026-12-18)
+
+Setup: `pg_dump` of the live database (read only on live) restored into a scratch database in the test container;
+the Wave 4 jar and production web bundle on loopback ports; the trial length as on live; no live secret, no
+mail. Migration V863 applied on the copy in 0.5 s. On the copy only: a known password for the DEMO drill users, a
+POS PIN for the cashier and the waiter, and the restaurant demo menu and tables (live DEMO has none). Organisation
+DEMO only. The copy was dropped afterwards. Both drills were run again on the final jar, after the last code change.
+
+| Gate | Result |
+|---|---|
+| Retail drill (`tools/demo-data/retail/drill.py`) | 10 passed, 0 failed, 0 skipped |
+| Z report = payments = ledger | POS 43,000 = ledger 43,000; cash 31,000 / 31,000; mobile money 12,000 / 12,000 |
+| Quantity sold = quantity issued | A: 40 − 5 = 35 on hand; B: 40 − 6 = 34 on hand; sold-not-issued 0 |
+| Drawer ledger = counted cash | 6,000 = 6,000 after 25,000 dropped and banked |
+| Open stock posting jobs, sync dead letters | 0, 0 |
+| Close with a sale still queued on the till | refused (`SYNC_PENDING_OPS`), then a normal close |
+| Restaurant drill (`tools/demo-data/restaurant/drill.py`) | 21 passed, 0 failed, 1 skipped (§5 two replicas: needs a second API replica); payments = bill on every settle, Z report = payments by tender, each invoice's ledger entry = invoice, no failed print job, no dead letter |
+| Browser, restaurant till, cashier's own login | register list, open shift, menu and stock badge, sale with the 10 % service charge and change, receipt, safe drop with manager PIN, bank deposit, close with a difference of 0: no refused request, no console error |
+| Browser, restaurant till, waiter by PIN after the cashier | finds the shift, opens a table, sends to the kitchen: no refused request. A cash payment is refused by rule ("This register is open under another cashier…", shared drawer off); the cashier settles the table |
+| Browser, retail till, cashier's own login | 191 items and categories from the till routes, search, stock badge, two cash sales, receipts, handover dialog with staff names, blind close with a difference of 0, stock down by the 2 sold: no refused request, no console error |
+
+What the copy showed about live DEMO (settings, not defects):
+- **Blind close is on** for the retail till: a cashier is not told the expected cash before the count.
+- **Service charge of 10 % is on** for dine-in.
+- **No restaurant demo data** (no menu, 7 seed tables, no printers) and POS mode retail: the restaurant till was
+  checked on the copy only.
+- **Licence:** live runs on a trial licence. When the trial ends every write is refused ("The trial period has
+  ended…") until a licence is activated; the end date was reported to the owner.
+
+Seen on the copy and left as they are:
+- A payment the server refuses with a rule (the waiter's above) is kept in the till's "Rejected offline sales" list
+  until someone discards it. It does not block the shift close (the refusal is marked safe to retry).
+- A product image whose file is missing answers 500 instead of 404 (the copy has the rows without the files).
+- The stock badge follows a sale after its refresh interval (about half a minute), not at once.
+
+### What is still open after Wave 4
+
+- **Owner side:** a yes or no on the ⚑ points of W1, W2a, W2b, W3 and W4 in `docs/spec/pos.md`; HTTPS on the server
+  (needs a domain name; without it the till has no offline mode); on-site drills with the real printer, scanner,
+  cash drawer and kitchen screen; a licence before the trial ends.
+- **Restaurant till on live:** live DEMO is in retail mode without restaurant data, so the restaurant till has been
+  proven on the copy and on seeded stacks, not on live.
+- **A waiter with a device of their own** (no cashier has signed in on it) finds no shift: the web till knows its
+  register from the cashier's sign-in. Waiters work on a till a cashier has signed in on, or on the Android app.
+- A cashier adding a new customer at the till needs `partner:create`.
 - **Not built** (enhancements): split by seat, mix-and-match and happy-hour promotions, gift card reload.
 
 ## Live DEMO data check

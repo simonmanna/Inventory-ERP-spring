@@ -147,6 +147,13 @@ public class CashSessionController {
         return sessions.findOpen(registerId);
     }
 
+    /** POS readiness W4: the open shift for till staff without {@code cash_session:read}; identity only, no amounts. */
+    @GetMapping("/open-for-till")
+    @RequirePermissions(Permissions.POS__READ)
+    public Map<String, Object> findOpenForTill(@RequestParam(required = false) String registerId) {
+        return sessions.findOpenForTill(registerId);
+    }
+
     @GetMapping("/history")
     @RequirePermissions(Permissions.CASH_SESSION__READ)
     public Map<String, Object> history(@RequestParam(required = false) String page, @RequestParam(required = false) String perPage,

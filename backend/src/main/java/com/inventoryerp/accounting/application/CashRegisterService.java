@@ -155,6 +155,17 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
         return render(current);
     }
 
+    /**
+     * POS readiness W4: the active registers a cashier may open a shift on, for the till's open-shift dialog. Only
+     * what the dialog shows (no drawer account, no custody data), so {@code cash_session:open} is enough to read it.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listForTill() {
+        return SqlRows.list(jdbc.sql("SELECT id, code, name, \"branchId\", \"locationId\" FROM \"CashRegister\""
+                + " WHERE \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL ORDER BY code ASC,"
+                + " id ASC").param(TenantContext.organizationId()));
+    }
+
     /** What the GL says is in this register's drawer. */
     @Transactional(readOnly = true)
     public Map<String, Object> drawerBalance(String id) {

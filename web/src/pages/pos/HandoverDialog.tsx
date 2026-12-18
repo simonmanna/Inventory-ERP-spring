@@ -11,8 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useShiftHandover, useExpectedCash } from './api';
-import { usePosSettings } from '@/features/pos/api';
-import { useUsers } from '@/features/staff/api';
+import { usePosSettings, useTillStaff } from '@/features/pos/api';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation } from '@/features/pos/session-reconciliation';
 import { apiErrorMessage } from '@/lib/api-error';
@@ -45,7 +44,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const handover = useShiftHandover();
   const { data: expected } = useExpectedCash(open && session ? session.id : undefined);
   const { data: posSettings } = usePosSettings();
-  const { data: users } = useUsers({ page: 1, pageSize: 100 });
+  // W4: the till's staff list (`pos:read`); a cashier does not hold the back-office `user:read`.
+  const { data: users } = useTillStaff(open);
   const { data: paymentMethods = [] } = usePosPaymentMethods();
   const trackedAccounts = useMemo(() => shiftTrackedAccounts(paymentMethods), [paymentMethods]);
   const { data: recon } = useSessionReconciliation(open && session ? session.id : undefined, 20_000);
@@ -68,7 +68,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
     }
   }, [open]);
 
-  const staff = useMemo(() => (users?.data ?? []).filter((u) => u.isActive), [users]);
+  const staff = users ?? [];
 
   if (!session) return null;
 

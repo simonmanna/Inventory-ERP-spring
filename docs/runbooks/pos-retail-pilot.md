@@ -30,11 +30,9 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 | `SalesSettings.fiscalProvider` | `none` | `efris` **only after** the URA sandbox certification below |
 
 - Every till has a manager with a PIN (`POST /pos/override/pin`) for discounts, price changes, voids and no-sale.
-- **Till roles (W3 browser pass):** every role that sells on the web till needs `cash_register:read` (to pick a
-  register when opening a shift), `product:read` and `product_category:read` (the retail product grid) and
-  `user:read`, next to its POS permissions. The seeded Cashier role does not have them: without them the till shows
-  "No active cash registers" and an empty grid for a cashier who signs in herself. Add them in Settings → Roles. See
-  `docs/audits/2026-12-08-pos-terminals-readiness.md`, "New blocker".
+- **Till roles (W4):** the seeded Cashier role is enough for the web till. Since W4 the till reads its registers,
+  products, categories, variants and staff names through routes of its own, so a till role needs no back-office
+  permission (`cash_register:read`, `product:read`, `product_category:read`, `user:read`) and sees no cost price.
 
 ## 1. Scanner and speed drill (web till, ~20 minutes)
 

@@ -2410,3 +2410,13 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 - [x] Alerts `pos_print_failed`, `pos_fiscal_failed`; four gauges and Prometheus rules
 - Tests: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT` (catalog 15), `PosSaleIT` route matrix; web
   `w3-till.test.ts` (7)
+
+### POS terminals readiness W4 (2026-12-18, branch `phase/R-pos-ready-w4`; `docs/spec/pos.md` "Terminals readiness W4"; no migration)
+- [x] Till read routes for a till role without back-office permissions: `GET /cash-registers/for-till`
+  (`cash_session:open`), `GET /pos/catalog/products|categories|resolve-barcode|variants` (`pos:read`),
+  `GET /cash-sessions/open-for-till` (`pos:read`); 260 POS routes
+- [x] Web tills read those routes; the handover dialog reads `GET /pos/auth/staff`; a waiter who signs in by PIN on a
+  till whose shift a cashier opened finds that shift
+- [x] Release gates on a non-production copy of live: retail and restaurant drills, browser pass as cashier and waiter
+  (audit document, "Wave 4")
+- Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix

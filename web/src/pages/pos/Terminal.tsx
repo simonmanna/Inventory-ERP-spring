@@ -104,7 +104,7 @@ import { OrdersListPanel } from './OrdersListPanel';
 import { useMenuItemsAvailable } from '@/features/menu/api';
 import { useMenuItemBundle, useCombos } from './pos-features-api';
 import { useTillCashActions } from './cash/TillCashDialogs';
-import { useTillStockLevels } from './api';
+import { tillUserCan, useTillStockLevels } from './api';
 import { menuStockIndex } from '@/features/pos/stock-badge';
 import { api, resolveAssetUrl, serverUnreachable, noteServerReachable } from '@/lib/api';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
@@ -2218,16 +2218,26 @@ const TerminalPage: React.FC = () => {
         {locked ? (
           <div className="pos-lock-overlay-pro">
             <div className="pos-lock-icon"><LockIcon className="h-10 w-10" /></div>
-            <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
-            <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
-            <button
-              type="button"
-              onClick={() => setShowOpenShift(true)}
-              className="pos-action-btn-pro bg-emerald h-12 px-6"
-              style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}
-            >
-              <Coffee className="pos-action-icon" /> {tx('Open shift')}
-            </button>
+            {/* W4: staff who cannot open a shift (a waiter) are told to fetch a cashier instead of being offered the form. */}
+            {tillUserCan('cash_session:open') ? (
+              <>
+                <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
+                <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
+                <button
+                  type="button"
+                  onClick={() => setShowOpenShift(true)}
+                  className="pos-action-btn-pro bg-emerald h-12 px-6"
+                  style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}
+                >
+                  <Coffee className="pos-action-icon" /> {tx('Open shift')}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="pos-lock-title">{tx('No shift is open on this till')}</div>
+                <div className="pos-lock-sub">{tx('Ask a cashier to open the shift on this till, then sign in again.')}</div>
+              </>
+            )}
           </div>
         ) : showOrders ? (
           /* Odoo-style Orders panel (full-page, all order types) */

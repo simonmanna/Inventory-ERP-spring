@@ -129,6 +129,28 @@ export function useCashRegisters() {
   });
 }
 
+/** A register as the till's open-shift dialog lists it. */
+export interface TillRegister {
+  id: string;
+  code: string;
+  name: string;
+  branchId: string | null;
+  locationId: string | null;
+}
+
+/**
+ * W4: the active registers a cashier may open a shift on (`GET /cash-registers/for-till`, `cash_session:open`).
+ * The back-office list above needs `cash_register:read`, which a till role does not hold.
+ */
+export function useTillRegisters(enabled = true) {
+  return useQuery({
+    queryKey: ['pos-till-registers'],
+    queryFn: async () => (await api.get<TillRegister[]>('/cash-registers/for-till')).data ?? [],
+    enabled: enabled && tillUserCan('cash_session:open'),
+    staleTime: 5 * 60_000,
+  });
+}
+
 /** What the GL says is currently in a register's drawer — the figure the open-shift dialog compares against. */
 export function useDrawerBalance(registerId?: string, enabled = true) {
   return useQuery({
@@ -152,7 +174,13 @@ export function useOpenSession() {
       // ADR-S083 O2: a shift opened offline on this device is the open shift until the server has it.
       const local = (await offlineShifts(registerId))[0] as unknown as CashSession | undefined;
       try {
-        const res = await api.get<CashSession | null>('/cash-sessions/open', { params: { registerId } });
+        // W4: staff without cash_session:read (a waiter on a till whose shift a cashier opened) ask the till route,
+        // which names the open shift and carries no amounts.
+        const route = tillUserCan('cash_session:read') ? '/cash-sessions/open' : '/cash-sessions/open-for-till';
+        const res = await api.get<CashSession | null>(route, { params: { registerId } });
+        // W4: the till remembers the register of a shift it finds (as it does when the shift is opened here), so staff
+        // who sign in by PIN after the cashier find the same shift.
+        if (!registerId && org && res.data?.cashRegisterId) localStorage.setItem(`pos-register:${org}`, res.data.cashRegisterId);
         return res.data ?? local ?? null;
       } catch (e: any) {
         if (!e?.response && local) return local;

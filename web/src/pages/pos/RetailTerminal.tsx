@@ -40,14 +40,12 @@ import { loadScannerSettings, saveScannerSettings, type ScanSource, type Scanner
 import { PendingCashOperations } from './PendingCashOperations';
 import { NoSaleButton, CashInOutButton } from './cash/CashRegistersPage';
 import { useTillCashActions } from './cash/TillCashDialogs';
-import { useTillStockLevels } from './api';
+import { tillUserCan, useTillStockLevels } from './api';
 import { productStockIndex } from '@/features/pos/stock-badge';
 import { SerialCaptureDialog, PriceOverrideDialog } from './RetailLineDialogs';
 import { GiftCardButton, NoReceiptReturnButton } from './RetailExtrasDialogs';
-import type { VariantOption } from '@/features/products/variants-api';
 
-import { useProductsForPos } from '@/features/pos/api';
-import { useProductCategories } from '@/features/products/api';
+import { useTillCategories, useTillProducts, type TillVariantOption } from '@/features/pos/api';
 import {
   useOpenSession, useCheckout, useStoreCredit, useReprintReceipt, useCreateOrder, useCreditInfo,
   useOrdersList, useResumeOrder, useSettleOrder, useSaveOrderItems, useCancelOrder, useVoidOrderItem, type OrderLineBody,
@@ -137,14 +135,14 @@ const RetailTerminal: React.FC = () => {
   const searchRef = useRef<HTMLInputElement>(null);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   // R-series: the FULL catalog (every page, offline-cached) — scans and the grid never miss a product past row 200.
-  const { data: allProducts = [] } = useProductsForPos({});
+  const { data: allProducts = [] } = useTillProducts({});
   // Name search: typing (no Enter) searches by name on the server, debounced; never a scan.
   const [nameQuery, setNameQuery] = useState('');
   useEffect(() => {
     const t = setTimeout(() => setNameQuery(search.trim().length >= 2 ? search.trim() : ''), 300);
     return () => clearTimeout(t);
   }, [search]);
-  const { data: searchHits, isError: searchFailed } = useProductsForPos({ search: nameQuery || undefined, categoryId: activeCategory });
+  const { data: searchHits, isError: searchFailed } = useTillProducts({ search: nameQuery || undefined, categoryId: activeCategory });
   const products = useMemo(() => {
     const scoped = activeCategory ? allProducts.filter((p: any) => p.categoryId === activeCategory) : allProducts;
     if (!nameQuery) return scoped;
@@ -153,7 +151,7 @@ const RetailTerminal: React.FC = () => {
     return scoped.filter((p: any) => p.name.toLowerCase().includes(term) || (p.sku ?? '').toLowerCase().includes(term)
       || (p.barcode ?? '') === nameQuery);
   }, [allProducts, activeCategory, nameQuery, searchHits, searchFailed]);
-  const { data: productCategories = [] } = useProductCategories();
+  const { data: productCategories = [] } = useTillCategories();
 
   const categories = useMemo(
     () => productCategories.map((c: any) => ({ id: c.id, name: c.name })),
@@ -675,7 +673,7 @@ const RetailTerminal: React.FC = () => {
     }
   }, [locked, retail?.expiredStock, retail?.serialCapture, requestSerials, addLine]);
 
-  const onPickVariant = useCallback((v: VariantOption) => {
+  const onPickVariant = useCallback((v: TillVariantOption) => {
     const product = variantProduct;
     setVariantProduct(null);
     if (!product) return;
@@ -741,7 +739,7 @@ const RetailTerminal: React.FC = () => {
         if (row) hit = lookupRowToHit(row);
         else {
           // Pack / case and variant barcodes on a server whose lookup does not search them yet.
-          const r2 = await api.get('/products/resolve-barcode', { params: { code } });
+          const r2 = await api.get('/pos/catalog/resolve-barcode', { params: { code } });
           hit = resolveBarcodeToHit(r2.data);
         }
       } catch (e: any) {
@@ -1298,12 +1296,22 @@ const RetailTerminal: React.FC = () => {
         {locked ? (
           <div className="pos-lock-overlay-pro">
             <div className="pos-lock-icon"><LockIcon className="h-10 w-10" /></div>
-            <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
-            <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
-            <button type="button" onClick={() => setShowOpenShift(true)} className="pos-action-btn-pro bg-emerald h-12 px-6"
-              style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}>
-              <ShoppingBag className="pos-action-icon" /> {tx('Open shift')}
-            </button>
+            {/* W4: staff who cannot open a shift (a waiter) are told to fetch a cashier instead of being offered the form. */}
+            {tillUserCan('cash_session:open') ? (
+              <>
+                <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
+                <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
+                <button type="button" onClick={() => setShowOpenShift(true)} className="pos-action-btn-pro bg-emerald h-12 px-6"
+                  style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}>
+                  <ShoppingBag className="pos-action-icon" /> {tx('Open shift')}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="pos-lock-title">{tx('No shift is open on this till')}</div>
+                <div className="pos-lock-sub">{tx('Ask a cashier to open the shift on this till, then sign in again.')}</div>
+              </>
+            )}
           </div>
         ) : showOrders ? (
           <div className="pos-menus-pro">

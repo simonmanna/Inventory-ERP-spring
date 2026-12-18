@@ -998,6 +998,32 @@ public class CashSessionService {
         });
     }
 
+    /**
+     * POS readiness W4: the open shift as a till shows it to staff who do not hold {@code cash_session:read} (a waiter
+     * who signs in by PIN on a till whose shift a cashier opened). The shift on the named register, else the caller's
+     * own. Identity only: no float, no counted or expected amounts, no movements.
+     */
+    public Map<String, Object> findOpenForTill(String cashRegisterId) {
+        return inTx(() -> {
+            String select = "SELECT s.id, s.\"cashRegisterId\", s.\"userId\", s.status, s.\"openedAt\", r.code, r.name,"
+                    + " r.\"branchId\", r.\"locationId\" FROM \"CashSession\" s JOIN \"CashRegister\" r"
+                    + " ON r.id = s.\"cashRegisterId\" WHERE s.\"organizationId\" = ? AND s.status = 'open'";
+            Map<String, Object> s = cashRegisterId != null
+                    ? SqlRows.one(jdbc.sql(select + " AND s.\"cashRegisterId\" = ? LIMIT 1").params(org(), cashRegisterId))
+                    : SqlRows.one(jdbc.sql(select + " AND s.\"userId\" = ? LIMIT 1").params(org(), TenantContext.userId()));
+            if (s == null) {
+                return null;
+            }
+            Map<String, Object> register = new LinkedHashMap<>();
+            register.put("id", s.get("cashRegisterId"));
+            for (String key : List.of("code", "name", "branchId", "locationId")) {
+                register.put(key, s.remove(key));
+            }
+            s.put("cashRegister", register);
+            return s;
+        });
+    }
+
     /** Read-only expected cash. */
     public BigDecimal expectedCash(String sessionId) {
         return inTx(() -> {
