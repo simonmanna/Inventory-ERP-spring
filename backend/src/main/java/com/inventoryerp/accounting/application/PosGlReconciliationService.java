@@ -24,11 +24,28 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code pos-gl-reconciliation.service.ts}). Re-derives both sides from independent sources: POS invoices (+ sales
  * invoices) and refund line fractions vs ledger lines bucketed by report section; stock-ledger issue value vs GL
  * COGS, plus the async stock-posting backlog. Every query is explicitly org-scoped.
+ *
+ * <p>POS readiness W2 (2026-12-14, deviation from Nest): the report compares the POS with the journal entries the POS
+ * wrote, not with the whole ledger. Nest summed every revenue, tax and cost-of-sales line of the window, whatever
+ * posted it, so a manual journal, a back-office invoice's credit note, gift-card breakage, a store-credit write-off or
+ * an FX gain showed as a POS difference. Now: the POS side is the POS bills (an {@code Invoice} with an order), their
+ * refunds and the no-receipt returns; the ledger side is the entries of those sources ({@link #POS_SOURCES}) and their
+ * reversals; cash rounding counts as revenue on both sides. A {@code tenders} section compares the till payments of
+ * the window with what their journal entries put on each tender account. Back-office sales invoices are no longer
+ * part of it ({@code scope: "pos"}).
  */
 @Service
 public class PosGlReconciliationService {
 
     private static final BigDecimal TOLERANCE = new BigDecimal("0.01");
+
+    /**
+     * Journal source types the POS posts a sale, a refund or their stock under (W2): the bill and its refund, a
+     * no-receipt return, and the stock issues / returns of a sale (recipe, combo, extras, order posted before billing,
+     * cancel and void returns).
+     */
+    static final List<String> POS_SOURCES = List.of("pos_invoice", "pos_refund", "pos_no_receipt_return", "pos_order",
+            "pos_invoice_extra", "pos_invoice_combo", "menu_recipe", "pos_order_cancel", "pos_order_void");
 
     private final JdbcClient jdbc;
     private final AccountResolverService accounts;
@@ -65,11 +82,11 @@ public class PosGlReconciliationService {
         Map<String, Object> pos = SqlRows.one(jdbc.sql("SELECT coalesce(sum(subtotal), 0) AS subtotal,"
                 + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(\"discountTotal\"), 0) AS discount, count(*) AS n"
                 + " FROM \"Invoice\" WHERE \"organizationId\" = ? AND \"issueDate\" >= ? AND \"issueDate\" <= ?"
-                + " AND status::text IN ('posted', 'paid', 'refunded')").params(org, f, t));
-        Map<String, Object> doc = SqlRows.one(jdbc.sql("SELECT coalesce(sum(subtotal), 0) AS subtotal,"
-                + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(\"discountTotal\"), 0) AS discount, count(*) AS n"
-                + " FROM \"Document\" WHERE \"organizationId\" = ? AND \"documentType\"::text = 'sales_invoice'"
-                + " AND \"issueDate\" >= ? AND \"issueDate\" <= ? AND status::text IN ('posted', 'paid')").params(org, f, t));
+                + " AND \"orderId\" IS NOT NULL AND status::text IN ('posted', 'paid', 'refunded')").params(org, f, t));
+        // W2: a no-receipt return takes revenue and tax back like a refund, without a PosRefund row
+        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT count(*) AS n, coalesce(sum(subtotal), 0) AS revenue,"
+                + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(amount), 0) AS total FROM \"PosNoReceiptReturn\""
+                + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?").params(org, f, t));
         Map<String, Object> backlog = new LinkedHashMap<>();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT status, count(*) AS n FROM \"StockPostingJob\""
                 + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ? GROUP BY status").params(org, f, t))) {
@@ -77,7 +94,8 @@ public class PosGlReconciliationService {
         }
         BigDecimal stockIssues = jdbc.sql("SELECT coalesce(sum(\"totalValue\"), 0) FROM \"InventoryLedger\""
                 + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?"
-                + " AND \"referenceType\" IN ('pos_invoice', 'pos_order', 'pos_invoice_extra', 'menu_recipe') AND \"quantityChange\" < 0")
+                + " AND \"referenceType\" IN ('pos_invoice', 'pos_order', 'pos_invoice_extra', 'pos_invoice_combo',"
+                + " 'menu_recipe') AND \"quantityChange\" < 0")
                 .params(org, f, t).query(BigDecimal.class).single();
         Map<String, Object> refunds = SqlRows.one(jdbc.sql("SELECT count(*) AS n, coalesce(sum(amount), 0) AS total"
                 + " FROM \"PosRefund\" WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?").params(org, f, t));
@@ -104,15 +122,56 @@ public class PosGlReconciliationService {
         metaIds.addAll(taxAccountIds);
         Map<String, Section> sections = new HashMap<>();
         accounts.meta(metaIds).forEach((id, m) -> sections.put(id, new Section(m.reportSection(), m.normalBalance())));
+        // W2: the cash-rounding line of a bill is part of its subtotal; its account counts as revenue here whatever
+        // category the chart gives it.
+        String rounding = accounts.byMappingOptional("rounding");
+        if (rounding != null && gl.containsKey(rounding)) {
+            sections.put(rounding, new Section("other_income", "credit"));
+        }
 
-        return compute(new Inputs(from, to,
-                SqlRows.dec(pos, "subtotal").add(SqlRows.dec(doc, "subtotal")),
-                SqlRows.dec(pos, "tax").add(SqlRows.dec(doc, "tax")),
-                SqlRows.dec(pos, "discount").add(SqlRows.dec(doc, "discount")),
-                ((Number) pos.get("n")).longValue() + ((Number) doc.get("n")).longValue(),
-                ((Number) refunds.get("n")).longValue(), SqlRows.dec(refunds, "total"),
-                SqlRows.dec(refundSplit, "revenue"), SqlRows.dec(refundSplit, "tax"),
+        Map<String, Object> out = compute(new Inputs(from, to, SqlRows.dec(pos, "subtotal"), SqlRows.dec(pos, "tax"),
+                SqlRows.dec(pos, "discount"), ((Number) pos.get("n")).longValue(),
+                ((Number) refunds.get("n")).longValue() + ((Number) noReceipt.get("n")).longValue(),
+                SqlRows.dec(refunds, "total").add(SqlRows.dec(noReceipt, "total")),
+                SqlRows.dec(refundSplit, "revenue").add(SqlRows.dec(noReceipt, "revenue")),
+                SqlRows.dec(refundSplit, "tax").add(SqlRows.dec(noReceipt, "tax")),
                 gl, sections, taxAccountIds, stockIssues, stockReturns, backlog));
+        out.put("scope", "pos");
+        out.put("tenders", tenders(org, f, t));
+        return out;
+    }
+
+    /**
+     * W2: the till payments of the window (posted, taken in a register shift) per tender, against what their own
+     * journal entries put on the tender account. {@code pos} is receipts less pay-outs; {@code gl} the net debit of the
+     * payment's account in its entry; {@code unposted} counts payments without a posted entry.
+     */
+    private Map<String, Object> tenders(String org, Timestamp f, Timestamp t) {
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        boolean balanced = true;
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("""
+                SELECT p."paymentMethod"::text AS method, count(*) AS n,
+                       coalesce(sum(CASE WHEN p.direction::text = 'outbound' THEN -1 ELSE 1 END
+                                    * p.amount * coalesce(p."exchangeRate", 1)), 0) AS pos,
+                       coalesce(sum(g.net), 0) AS gl,
+                       count(*) FILTER (WHERE g.net IS NULL) AS unposted
+                  FROM "Payment" p
+                  LEFT JOIN LATERAL (SELECT sum(l."baseDebit" - l."baseCredit") AS net
+                                       FROM "JournalEntry" e JOIN "JournalLine" l ON l."journalEntryId" = e.id
+                                      WHERE e.id = p."journalEntryId" AND e."organizationId" = p."organizationId"
+                                        AND e.status::text = 'posted' AND l."accountId" = p."accountId") g ON true
+                 WHERE p."organizationId" = ? AND p."cashSessionId" IS NOT NULL AND p.status::text = 'posted'
+                   AND p."paymentDate" >= ? AND p."paymentDate" <= ?
+                 GROUP BY 1 ORDER BY 1""").params(org, f, t))) {
+            BigDecimal variance = SqlRows.dec(r, "gl").subtract(SqlRows.dec(r, "pos"));
+            long unposted = ((Number) r.get("unposted")).longValue();
+            boolean ok = within(variance) && unposted == 0;
+            balanced &= ok;
+            rows.add(body("method", r.get("method"), "payments", ((Number) r.get("n")).longValue(), "pos",
+                    plain(SqlRows.dec(r, "pos")), "gl", plain(SqlRows.dec(r, "gl")), "variance", plain(variance),
+                    "unposted", unposted, "balanced", ok));
+        }
+        return body("rows", rows, "balanced", balanced);
     }
 
     /** An account's report section and normal balance. */
@@ -205,7 +264,12 @@ public class PosGlReconciliationService {
     private List<Map<String, Object>> grouped(String org, Timestamp f, Timestamp t) {
         return SqlRows.list(jdbc.sql("SELECT l.\"accountId\", coalesce(sum(l.\"baseDebit\"), 0) AS d,"
                 + " coalesce(sum(l.\"baseCredit\"), 0) AS c FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
-                + " WHERE l.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed')"
-                + " AND e.\"postingDate\" >= ? AND e.\"postingDate\" <= ? GROUP BY l.\"accountId\"").params(org, f, t));
+                + " LEFT JOIN \"JournalEntry\" o ON o.id = e.\"reversalOfId\" AND o.\"organizationId\" = e.\"organizationId\""
+                + " WHERE l.\"organizationId\" = :org AND e.status::text IN ('posted', 'reversed')"
+                + " AND e.\"postingDate\" >= :from AND e.\"postingDate\" <= :to"
+                // W2: only what the POS posted (and the reversals of those entries), not the whole ledger
+                + " AND (e.\"sourceType\" IN (:src) OR o.\"sourceType\" IN (:src))"
+                + " GROUP BY l.\"accountId\"").param("org", org).param("from", f).param("to", t)
+                .param("src", POS_SOURCES));
     }
 }

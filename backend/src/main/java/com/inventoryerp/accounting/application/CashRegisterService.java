@@ -65,6 +65,7 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
         if (branchId != null && !branchId.isEmpty()) {
             assertBranch(branchId);
         }
+        assertLocationInBranch(locationId, branchId);
         String code = (String) data.get("code");
         String drawerCode = "DRW-" + code;
         record Existing(String id, boolean isActive, Instant deletedAt, String categoryKey) {}
@@ -135,6 +136,10 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
         CashRegister current = find(id);
         if (current == null) {
             throw ApiException.notFound("CashRegister not found");
+        }
+        if (data.containsKey("locationId") || data.containsKey("branchId")) {
+            assertLocationInBranch(data.containsKey("locationId") ? locationId : current.getLocationId(),
+                    data.containsKey("branchId") ? branchId : current.getBranchId());
         }
         boolean changesCustody = (defaultAccountId != null && !defaultAccountId.isEmpty()
                 && !defaultAccountId.equals(current.getDefaultAccountId()))
@@ -211,6 +216,23 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
                 .params(locationId, TenantContext.organizationId()).query(Long.class).single();
         if (n == 0) {
             throw ApiException.badRequest("Select an active inventory location in this organization");
+        }
+    }
+
+    /**
+     * POS readiness W2 (2026-12-14): a till sells from its own branch. A stock location that belongs to another branch
+     * is refused; a location without a branch (a shared store) is accepted.
+     */
+    private void assertLocationInBranch(String locationId, String branchId) {
+        if (locationId == null || locationId.isEmpty() || branchId == null || branchId.isEmpty()) {
+            return;
+        }
+        String locationBranch = jdbc.sql("SELECT \"branchId\" FROM \"InventoryLocation\" WHERE id = ? AND"
+                        + " \"organizationId\" = ?")
+                .params(locationId, TenantContext.organizationId()).query((rs, n) -> rs.getString(1)).optional()
+                .orElse(null);
+        if (locationBranch != null && !locationBranch.equals(branchId)) {
+            throw ApiException.badRequest("The register's stock location belongs to another branch");
         }
     }
 

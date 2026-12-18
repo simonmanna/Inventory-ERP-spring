@@ -138,6 +138,31 @@ Differences from the approved plan (need the owner's word):
   on-account sale should also show on the tab is an open decision.
 - **Finding 6:** `credit/redeem` is kept and posts a journal, instead of being refused.
 
+## Wave 2a — what was changed (2026-12-14, branch `phase/R-pos-ready-w2a`)
+
+State on 2026-12-14: Wave 1 is merged (PR #180) and live since 2026-12-09. Detail and deviations of this wave:
+`docs/spec/pos.md`, "Terminals readiness W2a".
+
+| Finding | Fix | Proof |
+|---|---|---|
+| `block` items sell and fail afterwards | Refused before the bill, with the engine's message | `PosTillStockGuardIT.blockItemRefusedBeforePayment` |
+| Missing or inactive till location | A sale of stock is refused; a shift does not open on a register whose location is inactive; a register cannot name another branch's location | `PosTillStockGuardIT` (2 tests) |
+| Expiry / serial check in the wrong unit, all variants | Base unit, the line's variant | none of its own; the retail suites still pass |
+| Revenue can stay without its cost | Checks `pos_sold_not_issued` and `pos_stock_abandoned`; count on the posting monitor | `PosSoldNotIssuedIT` (2) |
+| Offline sale dated in a closed period is refused | Posted on the first open day and flagged (owner decision) | `PosClosedPeriodSaleIT` (2) |
+| Blind close only in the UI | The server blanks expected cash for a cashier on an open shift | `PosBlindCloseAndLedgerReportIT.blindCloseIsServerSide` |
+| POS-vs-ledger report gives false differences, no tender section | POS entries only, no-receipt returns, rounding, `tenders` section | `PosBlindCloseAndLedgerReportIT.ledgerReportFollowsPosEntries` |
+| Card mapped straight to a bank account | `directToBank` on the settlement sources | `PosBlindCloseAndLedgerReportIT.directToBankFlag` |
+
+Corrections to the review above:
+- "Nothing shows the unsettled clearing balance at shift or day end" was overstated. The shift close already lists each
+  tracked card / wallet account with its expected balance, and Money → Settlements lists every card and mobile-money
+  account with its ledger balance and a suggested sweep. What is left is a pointer from the close screen to that page
+  (Wave 2b) and the `directToBank` warning.
+- Abandoning a failed stock job already needed `pos:override` and a note of at least 10 characters.
+
+Moved to Wave 3: `MenuProduct.variantId` (recipe ingredient as a product variant); it needs the recipe editor too.
+
 ## Live DEMO data check
 
 Run 2026-12-08, read-only (`BEGIN TRANSACTION READ ONLY`), organisation DEMO only. Nothing to repair.

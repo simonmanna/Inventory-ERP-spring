@@ -339,6 +339,14 @@ public class CashSessionService {
             if (existing > 0) {
                 throw ApiException.badRequest("A session is already open on register " + register.get("code"));
             }
+            // POS readiness W2 (2026-12-14): the location a register names is where its sales issue stock, with no
+            // fallback. One that was switched off or deleted since would fail the stock of every sale of the shift.
+            if (register.get("locationId") != null && jdbc.sql("SELECT count(*) FROM \"InventoryLocation\" WHERE id = ?"
+                    + " AND \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL")
+                    .params(register.get("locationId"), organizationId).query(Long.class).single() == 0) {
+                throw ApiException.badRequest("The stock location of register " + register.get("code")
+                        + " is no longer active. Choose an active location on the register before opening a shift");
+            }
             String drawerId = (String) register.get("defaultAccountId");
             String drawerCategory = drawerId == null ? null : categoryOf(drawerId);
             if (drawerCategory == null || !List.of("cash", "petty_cash").contains(drawerCategory)) {
@@ -1417,7 +1425,36 @@ public class CashSessionService {
             if (s == null) {
                 throw ApiException.notFound("Session not found");
             }
-            return recon.reconcileSession(org(), s);
+            Map<String, Object> evidence = recon.reconcileSession(org(), s);
+            return blindFor(s) ? SessionReconciliation.blind(evidence, s.get("drawerAccountId")) : evidence;
+        });
+    }
+
+    /**
+     * POS readiness W2 (2026-12-14): whether the caller must not be told the cash an open drawer should hold — the
+     * organisation's tills close blind and the caller cannot approve a variance (a supervisor can). A closed shift is
+     * never blind: its count is done.
+     */
+    public boolean blindFor(Map<String, Object> session) {
+        if (session == null || !"open".equals(String.valueOf(session.get("status")))) {
+            return false;
+        }
+        if (TenantContext.permissions().contains(Permissions.CASH_SESSION__APPROVE_VARIANCE)) {
+            return false;
+        }
+        CashSessionHooks h = hooks.getIfAvailable();
+        return h != null && h.blindClose();
+    }
+
+    /** {@link #expectedCash} for the caller: {@code null} when the caller closes blind ({@link #blindFor}). */
+    public BigDecimal visibleExpectedCash(String sessionId) {
+        return inTx(() -> {
+            Map<String, Object> s = SqlRows.one(jdbc.sql("SELECT * FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(sessionId, org()));
+            if (s == null) {
+                throw ApiException.notFound("Cash session not found");
+            }
+            return blindFor(s) ? null : computeExpected(s);
         });
     }
 
