@@ -14,6 +14,9 @@ export function useSaleQuote() {
     transactionDiscountType: cart.transactionDiscountType, transactionDiscountAmount: cart.transactionDiscountAmount,
     // ADR-S099: what the cart is sold as, so the quote carries any service charge the settle will take.
     tableId: cart.tableId || undefined, orderType: quoteOrderType(cart.orderType, cart.tableId),
+    // R-series: the bill's customer, so the quote has the customer's pricelist prices and tax exemption that the
+    // settle applies (without it a wholesale customer's bill was refused with "The price has changed").
+    partnerId: cart.customer?.id || undefined,
   };
   return useQuery({
     queryKey: ['pos-sale-quote', organizationId, body],
