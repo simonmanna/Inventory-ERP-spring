@@ -356,7 +356,29 @@ Seen on the copy and left as they are:
 - A product image whose file is missing answers 500 instead of 404 (the copy has the rows without the files).
 - The stock badge follows a sale after its refresh interval (about half a minute), not at once.
 
+### Merge and deploy (2026-12-18)
+
+- **Merged** with admin rights at the owner's request, in order, as merge commits, after CI was green on all four:
+  #208 (W2a), #209 (W2b), #211 (W3), #213 (W4). `main` = 2f238050; its tree is the Wave 4 tip that passed CI and
+  the gates above. The branches are kept.
+- **Rehearsal** with the release jar on a fresh copy of live with live's database roles: V863 applied in 0.13 s,
+  no failed migration, the API started with no ERROR line. The copy was removed.
+- **Deployed** to the live server at 04:32 server time: database dump, jar, web and settings backed up first
+  (`pre-deploy-20261218-043209.dump`); V863 applied by the migrate unit (head 863); API healthy after 96 s, no ERROR
+  line; web site swapped.
+- **Check on live DEMO with the cashier's own login** (read only): refused on `/products`, `/cash-registers`,
+  `/product-categories` and `/users` (she holds none of the four back-office reads); from the till routes 3
+  registers, 187 products with no cost or purchase field, 17 categories, variants without cost, 10 staff names,
+  stock levels for 150 products. In the browser on the live site: the home page and the till load with no refused
+  request up to the PIN pad (the only console line is the missing `favicon.ico`).
+- **Not done on live:** PIN sign-in, a sale and a shift close as a cashier. The cashier's POS PIN on live is not
+  known to the session that deployed, and no account on live was changed to get one. Those steps passed on the copy
+  of live taken the same day (above).
+
 ### What is still open after Wave 4
+
+- **Cashier PIN check on live:** sign in at the till with a cashier's PIN, sell one item for cash, print the
+  receipt, close the shift.
 
 - **Owner side:** a yes or no on the ⚑ points of W1, W2a, W2b, W3 and W4 in `docs/spec/pos.md`; HTTPS on the server
   (needs a domain name; without it the till has no offline mode); on-site drills with the real printer, scanner,
