@@ -1,7 +1,7 @@
 import { usePaymentAccounts } from '@/features/pos/payment-accounts';
 import { FinancialAccountCounts } from './FinancialAccountCounts';
 import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Shift-open dialog. Cashier picks a register, enters opening float, opens session.
 import React, { useEffect, useState } from 'react';
 import { Power, Calculator, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';

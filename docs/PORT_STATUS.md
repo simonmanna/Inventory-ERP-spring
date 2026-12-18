@@ -2387,3 +2387,16 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 - Tests: `PosTillStockGuardIT` (4), `PosSoldNotIssuedIT` (2), `PosClosedPeriodSaleIT` (2),
   `PosBlindCloseAndLedgerReportIT` (3)
 - [ ] `MenuProduct.variantId` (recipe ingredient as a variant): moved to Wave 3
+
+### POS terminals readiness W2b (2026-12-16, branch `phase/R-pos-ready-w2b`; `docs/spec/pos.md` "Terminals readiness W2b"; web only)
+- [x] Retail till recovers when the order changed on another till; receipt opens after a reload mid-payment
+- [x] Cafe / restaurant payment dialog: cash rounding, gift cards
+- [x] Payment reference required when the method says so; override button follows the configured tier
+- [x] Organisation currency on the POS screens; cash-count notes per currency
+- [x] Refund refreshes expected cash; kitchen-screen errors shown; server reason shown first
+- [x] Blind close on shift close, handover, X report, payment accounts panel
+- [x] Unsettled card / mobile-money notice with link to Settlements; `directToBank` warning; `soldNotIssued` on the
+  posting monitor; `offline_closed_period` label
+- [x] Customer dialog: unpaid sales on account with "Receive payment"
+- Tests: web `w2b-till.test.ts` (10)
+- [ ] Not exercised in a browser yet: the Playwright pass of both tills is Wave 3

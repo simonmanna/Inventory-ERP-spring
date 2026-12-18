@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Order-level discount dialog. Asks for % or fixed amount, calls back with the value.
 // Parent decides whether manager override is required (we don't block here).
 import React, { useEffect, useState } from 'react';

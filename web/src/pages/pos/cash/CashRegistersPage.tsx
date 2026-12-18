@@ -2,8 +2,8 @@ import { apiErrorMessage } from '@/lib/api-error';
 import { isPostingAccount, useAccounts } from '@/features/accounting/api';
 import { ShiftOpenDialog as OpenShiftDialog } from '../ShiftOpenDialog';
 import { ShiftCloseDialog as CloseShiftDialog } from '../ShiftCloseDialog';
+import { orgCur } from '@/features/pos/currency';
 import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
 /**
  * Cash Register Management — full lifecycle page.
  *
@@ -39,6 +39,7 @@ import {
 import { HandoverDialog } from '../HandoverDialog';
 import { BankClosedShiftCard, ForceCloseCard } from './ShiftCustodyPanels';
 import { PaymentAccountsPanel } from './PaymentAccountsPanel';
+import { UnsettledTenderNotice } from '@/components/money/UnsettledTenderNotice';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import type {
   CashMovementItem, CashRegister, CashSession,
@@ -952,6 +953,8 @@ const ReconciliationView: React.FC = () => {
               </div>
             ) : (
               <>
+                {/* W2b: what card and mobile money is still with the provider, and where to settle it. */}
+                <UnsettledTenderNotice />
                 {/* Summary cards */}
                 <div className="pos-report-grid">
                   <ReportCard title={tx('Opening float')} value={fmt(t!.openingFloat)} sub={`${data.sessionCount} session${data.sessionCount === 1 ? '' : 's'}`} />

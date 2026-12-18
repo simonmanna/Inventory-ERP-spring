@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Menu grid — professional, photo-card style layout with gradient tiles,
 // clear pricing, and one-tap "Add item" action. Column count is set
 // explicitly in pos-pro.css (2 → 3 → 4 → 5 as the pane widens) so you

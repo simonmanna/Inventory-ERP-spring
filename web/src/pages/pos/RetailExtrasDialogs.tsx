@@ -21,7 +21,7 @@ import { useNoReceiptReturn, useSellGiftCard, type NoReceiptReturnResult } from 
 import { CustomerDialog } from './CustomerDialog';
 import type { Customer } from './types';
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 const actionBtn = 'inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const sel = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm';
 

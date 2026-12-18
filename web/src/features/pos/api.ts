@@ -136,7 +136,13 @@ export function useRefundSale() {
   return useMutation({
     mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['pos-reports'] }); qc.invalidateQueries({ queryKey: ['pos-store-credit'] }); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['pos-reports'] });
+      qc.invalidateQueries({ queryKey: ['pos-store-credit'] });
+      // W2b: a cash refund leaves the drawer, so the shift's expected cash and movements are read again.
+      qc.invalidateQueries({ queryKey: ['cash-session'] });
+      qc.invalidateQueries({ queryKey: ['session-reconciliation'] });
+    },
   });
 }
 export const useVoidSale = useRefundSale;

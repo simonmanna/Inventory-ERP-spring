@@ -39,7 +39,7 @@ import { sumMoney, fmtDate, fmtTime, humanise } from './report-utils';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 
 /** Money for display. Kept as a function so a currency switch re-reads the org. */
 const fmt = (n: number | string | null | undefined) =>
@@ -323,8 +323,9 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
         <ReportCard title={tx('Gross sales')} value={fmt(t.grossSales)} sub={`incl. tax · ${t.saleCount} sale${t.saleCount === 1 ? '' : 's'}`} />
         <ReportCard title={tx('Net revenue')} value={fmt(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? `ex-tax · after ${fmt(t.refundedRevenue)} refunded` : 'ex-tax'} />
         <ReportCard title={tx('Discounts')} value={fmt(t.discountTotal)} sub="given this shift" />
-        <ReportCard title={tx('Cash collected')} value={fmt(t.cashCollected)} sub="cash tenders into drawer" />
-        <ReportCard title={tx('Expected cash')} value={fmt(t.expectedCash)} sub="float + cash − refunds + ins − outs" accent />
+        {/* W2b: with blind close the server hides the drawer figures of an open shift from a cashier. */}
+        <ReportCard title={tx('Cash collected')} value={t.cashCollected == null ? tx('Hidden until the count') : fmt(t.cashCollected)} sub="cash tenders into drawer" />
+        <ReportCard title={tx('Expected cash')} value={t.expectedCash == null ? tx('Hidden until the count') : fmt(t.expectedCash)} sub="float + cash − refunds + ins − outs" accent />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

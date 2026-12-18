@@ -3,6 +3,8 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { notifyApiError } from '@/lib/api-error';
+import { tx } from '@/lib/i18n/tx';
 
 export interface ModifierGroupFE {
   id: string;
@@ -534,6 +536,8 @@ export function useKdsTransition() {
     mutationFn: async (body: { ticketId: string; action: KdsAction; reason?: string }) =>
       (await api.post(`/pos/kds/tickets/${body.ticketId}/transition`, { action: body.action, reason: body.reason })).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }),
+    // W2b: a refused bump (ticket already moved, no right) was silent; the ticket just stayed where it was.
+    onError: (e) => { notifyApiError(e, tx('The ticket could not be updated')); qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }); },
   });
 }
 
@@ -543,6 +547,7 @@ export function useKdsBulkTransition() {
     mutationFn: async (body: { ids: string[]; action: KdsAction; reason?: string }) =>
       (await api.post('/pos/kds/tickets/bulk-transition', body)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }),
+    onError: (e) => { notifyApiError(e, tx('The tickets could not be updated')); qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }); },
   });
 }
 
@@ -552,6 +557,7 @@ export function useKdsSetPriority() {
     mutationFn: async (body: { ticketId: string; priority: KdsPriorityFE }) =>
       (await api.post(`/pos/kds/tickets/${body.ticketId}/priority`, { priority: body.priority })).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }),
+    onError: (e) => notifyApiError(e, tx('The priority could not be changed')),
   });
 }
 

@@ -135,6 +135,8 @@ export interface SettlementSource {
   suggestedAmount: string;
   lastSettledAt: string | null;
   settlementCount: number;
+  /** A card or wallet method mapped straight to a bank account: nothing to sweep (POS readiness W2a). */
+  directToBank?: boolean;
 }
 
 export interface SettlementSourcesResult {

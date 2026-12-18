@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label';
 import { money, useOrgCurrency } from '@/lib/format';
 import { useOpenSession, useReceivePayment } from '@/pages/pos/api';
 import { tx } from '@/lib/i18n/tx';
+import { paymentErrorMessage } from '@/features/pos/payment-rules';
 
 const METHODS = [
   { value: 'cash', label: tx('Cash') },
@@ -93,7 +94,7 @@ export function RecordCreditPaymentDialog({ target, onClose, onPaid }: Props) {
       onPaid?.(!isPartial);
       onClose();
     } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || tx('Payment failed'));
+      setError(paymentErrorMessage(err, tx('Payment failed')));
     }
   };
 
