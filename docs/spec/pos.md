@@ -1129,6 +1129,70 @@ No route, DTO or server rule changed. ⚑ = awaiting the owner's approval.
     limit; that would have changed what a tab balance means, so the existing per-invoice route is used and the
     server is untouched. A tab payment is still limited to the tab balance.
 
+### Terminals readiness W3 — enhancements and evidence (2026-12-17, branch `phase/R-pos-ready-w3`, on top of W2b)
+
+Deviations from Nest, all additions. ⚑ = awaiting the owner's approval. Migration `V863__pos_recipe_combo_variant.sql`.
+
+1. **Recipe ingredient or combo component as a product variant** (`MenuProduct.variantId`, `ComboItem.variantId`).
+   Both named the product only, so a product kept per variant could not be issued by a recipe or a combo (the stock
+   engine refuses a variant product without its variant).
+   - `POST|PATCH /pos/menu/items` ingredients and `POST|PATCH /pos/modifiers/combos` items accept an optional
+     `variantId`. It must be a live, active variant of that product, else 400
+     `Recipe ingredient variant does not belong to its product` / `Combo component variant does not belong to its
+     product`. The same product may appear once per variant (unique index on product + variant).
+   - Responses add `variantId` and `variant {id, name, sku}` per ingredient; the combo list adds `variantId` and
+     `variantName` per item.
+   - The variant is used by the stock check at the till, the strict-stock need, the bill's reservation, the frozen
+     recipe snapshot, the stock issue and kitchen waste. `InvoiceItemRecipeIngredient.variantId` keeps it, so a
+     restock refund of a recipe line returns the units to the variant they left (the linked-row restock already read
+     the variant from the ledger; the older proportional path now does too).
+   - Unchanged: a combo line is never restocked by a refund (`Cannot restock this line type`); a recipe saved through
+     the menu API still stores no unit per ingredient.
+2. **`GET /pos/stock-levels?cashSessionId=`** (`pos:read`, new route, 256 POS routes). What the till can still sell
+   at its stock location, for the badge on the tiles: `products[] {productId, variantId, available}` = on hand minus
+   active reservations of every active stock-tracked product, in its sales unit; `menuItems[] {menuItemId, servings}`
+   = whole servings the recipe of an inventory-tracked menu item can still make (its scarcest tracked ingredient). A
+   product or recipe whose unit does not convert is left out. Read-only and informative: checkout still applies the
+   stock rules. Without a stock location the lists are empty. The figures follow the stock ledger: a sale shows once
+   its stock is posted (at once for a direct checkout, up to about 30 seconds for a settled order).
+3. **`GET /cash-sessions/{id}/drop-targets`** (`cash_session:open`, new route). The safe accounts (categories `cash`
+   and `petty_cash` that are no register's drawer) and the bank accounts a cashier may send drawer cash to, without
+   balances. Only the shift's cashier or a holder of `cash_session:reconcile`; a cashier holds no `account:read`, so
+   the till could not list accounts.
+4. **Safe drop and bank deposit on both tills** (More dialog). A safe drop is the existing pay-out
+   (`POST /cash-sessions/movement`, reason `Safe drop[: note]`) to a safe, so it needs a manager's e-mail and PIN as
+   every cash-out does. A bank deposit is the existing `POST /cash-sessions/{id}/banking` from the open shift, which
+   the shift's cashier may do alone. ⚑ That difference is the server's existing rule, kept as it is. Both need a
+   connection. The cafe / restaurant till also gets Cash In, Cash Out and No sale, which only the retail till had.
+5. **Stock badge on the tiles** of both tills: the quantity left, amber at 5 or fewer, red "Out of stock" at zero;
+   no badge for an item that is not stock-tracked. Refreshed every minute and after each sale. ⚑ The low level (5) is
+   one constant in the web app (`LOW_STOCK_AT`), not a setting per product.
+6. **Alerts** (alerts module, both hourly, in-app + e-mail, recipients default to holders of `pos:override`):
+   - `pos_print_failed` (`PosPrintAlertSource`): kitchen tickets that failed (critical), may not have printed, or
+     are still queued after the threshold hours (a queued ticket always gets 10 minutes); one alert per printer or
+     station and state.
+   - `pos_fiscal_failed` (`PosFiscalAlertSource`): POS fiscal operations that failed (critical) or are unanswered
+     after the threshold hours (default 1). No rows, no alert, for a shop without a fiscal provider.
+   - Gauges `erp_pos_print_jobs_failed`, `erp_pos_print_jobs_stuck`, `erp_pos_fiscal_failed`, `erp_pos_fiscal_stuck`
+     with four rules in `infra/monitoring/alerts.yml`.
+7. **Recipe and combo editors** (web) show a variant picker next to a product that has variants.
+8. **Found by the browser pass, web only** (no route or rule changed):
+   - Cash In / Cash Out on the till asked for the whole chart of accounts as soon as a shift opened; a cashier holds
+     no `account:read`, so every shift start showed "Missing required permission(s): account:read". The list is now
+     loaded when the dialog opens, and a till user without `account:read` gets the safes and banks of
+     `GET /cash-sessions/{id}/drop-targets` instead (no request to `/accounts`).
+   - The closing statement asks for the frozen Z report only when the till user holds `pos:reports`; a cashier
+     without it got a refused request at every close (the statement already fell back to the last polled figures).
+   - The PIN screen comes back whenever the till has no PIN cashier. When the cashier's sign-in ended while the till
+     was on screen (the 12-hour token ran out, the cashier was taken off the tills, or the POS mode was changed), the
+     till showed no PIN screen and carried on as the signed-in office user: sales were refused with "This register is
+     open under another cashier", or, with a shared drawer, recorded under the office user.
+
+Tests: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT` (catalog 15), `PosSaleIT` route matrix 256; web
+`w3-till.test.ts` (7).
+Evidence: the scripted drills and the browser pass, in
+`docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 3 — what was changed").
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

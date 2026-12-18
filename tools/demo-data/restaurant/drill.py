@@ -547,7 +547,11 @@ def s_open_shift(d):
         hist = cash.ok("GET", f"/cash-sessions/history?registerId={reg}&perPage=1")
         rows = hist.get("data") or hist.get("rows") or hist.get("items") or [] if isinstance(hist, dict) else hist
         last = rows[0] if rows else {}
-        carried = D(str(last.get("closingCounted") or 0)) - D(str(last.get("bankedAmount") or 0))
+        carried = max(D(0), D(str(last.get("closingCounted") or 0)) - D(str(last.get("bankedAmount") or 0)))
+        if d.args.psql:  # exact: what the drawer's ledger account holds (cash banked during a shift is already out)
+            carried = D(d.sql1('SELECT coalesce(sum(l."baseDebit" - l."baseCredit"), 0) FROM "JournalLine" l JOIN'
+                               ' "JournalEntry" e ON e.id = l."journalEntryId" WHERE e.status::text = \'posted\' AND'
+                               ' l."accountId" = (SELECT "defaultAccountId" FROM "CashRegister" WHERE id = %s)', reg))
         d.ctx["session_note"] = f"opened, float={carried} (carried over)"
         r = cash.keyed("POST", "/cash-sessions/open", {"cashRegisterId": reg, "openingFloat": float(carried)})
         if r.status not in (200, 201):
@@ -971,6 +975,142 @@ def s_hold(d):
         raise Fail("recall returned no lines or a hold could be recalled twice | " + ev)
     if isinstance(sale.body, dict) and sale.body.get("invoiceId"):
         d.ctx.setdefault("drill_invoices", []).append(sale.body["invoiceId"])
+    return ev
+
+
+# ═════════════════════════════════════ §7 terminals readiness W3 ════════════════════════════════════════════════════
+
+@step("7.1", "stock badge: the till's stock levels show the tracked steak's servings = ingredient left at the till")
+def s_stock_badge(d):
+    sid = d.session_id()
+    levels = d.as_("cashier").ok("GET", f"/pos/stock-levels?cashSessionId={sid}")
+    row = next((m for m in levels.get("menuItems", []) if m.get("menuItemId") == d.state["item.steak"]), None)
+    untracked = [m for m in levels.get("menuItems", []) if m.get("menuItemId") == d.seed["item.RS-SOUP"]]
+    ev = f"location={str(levels.get('locationId'))[:8]} steak servings={row and row.get('servings')}"
+    if row is None:
+        raise Fail("the tracked steak is not in the stock levels | " + ev)
+    if untracked:
+        raise Fail("a dish that is not stock-tracked got a stock figure | " + ev)
+    if not (d.args.psql and d.args.ingredient):
+        return ev + " (not compared with stock: needs --psql and --ingredient)"
+    left = D(d.sql1('SELECT coalesce((SELECT sum(quantity) FROM "StockItem" WHERE "productId" = %s AND "locationId" ='
+                    ' %s), 0) - coalesce((SELECT sum(quantity) FROM "StockReservation" WHERE "productId" = %s AND'
+                    ' "locationId" = %s AND status::text = \'active\'), 0)', d.args.ingredient, levels["locationId"],
+                    d.args.ingredient, levels["locationId"]))
+    ev += f"; ingredient on hand less reserved={left} (1 per steak)"
+    if D(str(row["servings"])) != left.to_integral_value(rounding="ROUND_FLOOR"):
+        raise Fail("servings != whole steaks the ingredient still makes | " + ev)
+    return ev
+
+
+@step("7.2", "merge two tables, void a line of the merged order, settle: one invoice, payment = bill, both tables free")
+def s_merge_void_settle(d):
+    sid = d.session_id()
+    w, cash = d.as_("waiter1"), d.as_("cashier")
+    (na, ta), (nb, tb) = d.free_table(102), d.free_table(103)
+    a = w.ok("POST", f"/pos/tabs/{ta}/save", {"cashSessionId": sid, "lines": [d.line("RS-SOUP", 1, 1)],
+                                             "guestCount": 2, "newRound": True})
+    b = w.ok("POST", f"/pos/tabs/{tb}/save", {"cashSessionId": sid, "lines": [d.line("RS-SODA", 2, 1),
+                                                                             d.line("RS-CAKE", 1, 1)],
+                                             "guestCount": 2, "newRound": True})
+    m = None
+    for role in ("waiter1", "manager", "admin"):
+        m = d.as_(role).call("POST", f"/pos/orders/{a['id']}/merge", {"sourceOrderId": b["id"]})
+        if m.status in (200, 201):
+            break
+    if m.status not in (200, 201):
+        raise Fail(f"merge: {m}")
+    merged = cash.ok("GET", f"/pos/orders/{a['id']}")
+    items = merged.get("items") or merged.get("lines") or []
+    cake = next((i for i in items if i.get("menuItemId") == d.seed["item.RS-CAKE"]), None)
+    if len(items) != 3 or not cake:
+        raise Fail(f"merged order has {len(items)} lines: {[i.get('description') for i in items]}")
+    approver = d.ctx.get("approver", "manager")
+    v = d.as_("waiter2").keyed("DELETE", f"/pos/orders/{a['id']}/items/{cake['id']}", {
+        "reason": "Customer changed mind", "quantity": 1, "overrideById": d.uid(approver),
+        "overridePin": d.state["pin"] if approver == "manager" else d.state["pin"][::-1]})
+    if v.status not in (200, 201):
+        raise Fail(f"void the cake on the merged order: {v}")
+    total = money(cash.ok("GET", f"/pos/orders/{a['id']}")["totalAmount"])
+    late = cash.keyed("POST", f"/pos/orders/{b['id']}/settle", {"cashSessionId": sid, "tenders": [
+        {"method": "cash", "amount": 6000}]})
+    r = cash.keyed("POST", f"/pos/orders/{a['id']}/settle", {"cashSessionId": sid, "tenders": [
+        {"method": "cash", "amount": float(total)}]})
+    if r.status != 200:
+        raise Fail(f"settle the merged table: {r}")
+    open_a = _open_order(w.call("GET", f"/pos/orders/by-table/{ta}").body)
+    open_b = _open_order(w.call("GET", f"/pos/orders/by-table/{tb}").body)
+    ev = (f"T{nb} merged into T{na} (by {role}); lines after merge=3; cake voided; total={total}; settling the "
+          f"merged-away order -> {late.status}; settle -> 200; open order left on T{na}={bool(open_a)} T{nb}="
+          f"{bool(open_b)}")
+    errs = []
+    if money(total) != money(12000 + 2 * 3000):
+        errs.append("total is not soup + two sodas")
+    if late.status in (200, 201):
+        errs.append("the merged-away order could still be settled")
+    if open_a or open_b:
+        errs.append("a table still has an open order")
+    if d.args.psql:
+        n_inv = d.sql1('SELECT count(*) FROM "Invoice" WHERE "orderId" IN (%s, %s)', a["id"], b["id"])
+        inv = r.body.get("invoiceId")
+        paid = D(d.sql1('SELECT coalesce(sum(amount), 0) FROM "PaymentAllocation" WHERE "invoiceId" = %s', inv))
+        lines = d.sql1('SELECT count(*) FROM "InvoiceItem" WHERE "invoiceId" = %s AND "lineKind" IS NULL', inv)
+        ev += f"; invoices={n_inv} invoice lines={lines} paid={paid}"
+        if n_inv != "1" or money(paid) != money(total) or lines != "2":
+            errs.append("not exactly one invoice of two lines paid in full")
+    if errs:
+        raise Fail("; ".join(errs) + " | " + ev)
+    return ev
+
+
+@step("7.3", "safe drop (manager PIN) and bank deposit from the till: targets listed, expected cash falls by both")
+def s_drop_and_bank(d):
+    sid = d.session_id()
+    cash, adm = d.as_("cashier"), d.as_("admin")
+    for key, body in (("safe", {"code": "DRS" + uuid.uuid4().hex[:4].upper(), "name": "DRILL safe",
+                                "accountType": "cash"}),
+                      ("bank", {"code": "DRB" + uuid.uuid4().hex[:4].upper(), "name": "DRILL bank",
+                                "accountType": "bank", "bankName": "Drill Bank"})):
+        if key not in d.state:
+            d.state[key] = adm.ok("POST", "/accounts/cash-flow", body)["id"]
+            d.save()
+    targets = cash.ok("GET", f"/cash-sessions/{sid}/drop-targets")
+    safes, banks = [x["id"] for x in targets.get("safes", [])], [x["id"] for x in targets.get("banks", [])]
+    expected = lambda: D(str(cash.ok("GET", f"/cash-sessions/{sid}/expected")["expectedCash"]))
+    exp0 = expected()
+    drop, deposit = D(10000), D(20000)
+    if exp0 < drop + deposit:
+        raise Skip(f"the drawer holds {exp0}, less than the {drop + deposit} to drop and bank")
+    approver = d.ctx.get("approver", "manager")
+    nopin = cash.keyed("POST", "/cash-sessions/movement", {
+        "sessionId": sid, "movementType": "pay_out", "amount": float(drop), "counterpartAccountId": d.state["safe"],
+        "reason": "Safe drop"})
+    mv = cash.keyed("POST", "/cash-sessions/movement", {
+        "sessionId": sid, "movementType": "pay_out", "amount": float(drop), "counterpartAccountId": d.state["safe"],
+        "reason": "Safe drop: DRILL bag 1", "approverEmail": USERS[approver],
+        "managerPin": d.state["pin"] if approver == "manager" else d.state["pin"][::-1]})
+    if mv.status not in (200, 201):
+        raise Fail(f"safe drop: {mv} (without a manager: {nopin.status})")
+    dep = cash.keyed("POST", f"/cash-sessions/{sid}/banking", {
+        "destinationAccountId": d.state["bank"], "amount": float(deposit), "bankName": "Drill Bank",
+        "reference": "DRILL-SLIP-" + uuid.uuid4().hex[:6]})
+    if dep.status not in (200, 201):
+        raise Fail(f"bank deposit: {dep}")
+    exp1 = expected()
+    d.ctx["banked"] = drop + deposit
+    ev = (f"targets: safes={len(safes)} banks={len(banks)}; drop without a manager -> {nopin.status}; drop -> "
+          f"{mv.status}; deposit -> {dep.status}; expected cash {exp0} -> {exp1}")
+    errs = []
+    if d.state["safe"] not in safes or d.state["bank"] not in banks:
+        errs.append("the drill safe or bank is not among the drop targets")
+    if "balance" in json.dumps(targets):
+        errs.append("drop targets show a balance")
+    if nopin.status in (200, 201):
+        errs.append("a pay-out went through without a manager")
+    if exp0 - exp1 != drop + deposit:
+        errs.append("expected cash did not fall by the drop and the deposit")
+    if errs:
+        raise Fail("; ".join(errs) + " | " + ev)
     return ev
 
 
@@ -1497,6 +1637,24 @@ def s_kill_mid_print(d):
     ev = f"job={job[:8]} caught printing; API back in {restart:.0f}s; status={st[0]} attempts={st[1]} -> {st2}"
     if st[0] != "uncertain" or st2 != st:
         errs.append("job not uncertain or re-sent by the worker")
+    # W3: a ticket that may not have printed raises the pos_print_failed alert, once in its period.
+    rule = adm.call("PUT", "/alerts/rules/pos_print_failed", {"enabled": True, "threshold": 0, "repeatEvery": "daily",
+                                                              "channels": ["in_app"]})
+    if rule.status == 404:
+        ev += "; alert not checked: the alerts module is off on this stack (ENABLE_ALERTS)"
+    elif rule.status != 200:
+        errs.append(f"alert rule pos_print_failed: {rule}")
+    else:
+        alerts = lambda: int(d.sql1('SELECT count(*) FROM "AlertEvent" WHERE "subjectKey" LIKE \'print:%:uncertain\''
+                                    ' AND "organizationId" = (SELECT "organizationId" FROM "CashSession" WHERE id ='
+                                    ' %s)', d.session_id()))
+        adm.ok("POST", "/alerts/run", {"alertType": "pos_print_failed"})
+        n1 = alerts()
+        adm.ok("POST", "/alerts/run", {"alertType": "pos_print_failed"})
+        n2 = alerts()
+        ev += f"; pos_print_failed alert events={n1}, after a second scan={n2}"
+        if n1 < 1 or n2 != n1:
+            errs.append("the unconfirmed ticket raised no alert, or a second scan raised it again")
     retry = adm.call("POST", f"/pos/print-jobs/{job}/retry")
     ev += f"; retry -> {retry.status}"
     if retry.status != 409:
@@ -1698,6 +1856,16 @@ def s_reconcile(d):
     if dl:
         errs.append(f"sync dead letters open: {dl}")
     extra = []
+    closed = d.sql('SELECT "closingCounted", "drawerAccountId" FROM "CashSession" WHERE id = %s AND status::text <>'
+                   ' \'open\'', sid)
+    if closed and closed[0][0] and closed[0][1]:
+        drawer = D(d.sql1('SELECT coalesce(sum(l."baseDebit" - l."baseCredit"), 0) FROM "JournalLine" l JOIN'
+                          ' "JournalEntry" e ON e.id = l."journalEntryId" WHERE l."accountId" = %s AND e.status::text ='
+                          ' \'posted\'', closed[0][1]))
+        extra.append(f"drawer ledger {drawer} = counted {closed[0][0]} (after {d.ctx.get('banked', 0)} dropped and"
+                     f" banked)")
+        if money(drawer) != money(closed[0][0]):
+            errs.append("drawer ledger balance != counted cash")
     if d.sql1('SELECT count(*) FROM "InvoiceItem" WHERE "lineKind" = \'service_charge\' AND "invoiceId" IN (SELECT'
               ' id FROM "Invoice" WHERE "cashSessionId" = %s)', sid) != "0":
         sc_sql = ('SELECT coalesce(sum(l."baseCredit" - l."baseDebit"), 0) FROM "JournalLine" l JOIN "JournalEntry" e'
@@ -1776,6 +1944,7 @@ def main():
     ap.add_argument("--replica2-start")
     ap.add_argument("--replica2-stop")
     ap.add_argument("--cashier-email", help="the till user (default sarah@demo.test)")
+    ap.add_argument("--waiter2-email", help="the second waiter (default peter.okello@demo.test)")
     ap.add_argument("--ingredient", help="product id used as the tracked steak's recipe ingredient (§2.11)")
     ap.add_argument("--i-know-this-is-not-production", action="store_true", dest="not_prod")
     args = ap.parse_args()
@@ -1791,6 +1960,8 @@ def main():
         raise SystemExit("Set DRILL_PASSWORD (the drill users' password).")
     if args.cashier_email:
         USERS["cashier"] = args.cashier_email
+    if args.waiter2_email:
+        USERS["waiter2"] = args.waiter2_email
     global DRILL_STATE_FILE, TOKEN_FILE
     here = os.path.dirname(os.path.abspath(args.seed_state))
     DRILL_STATE_FILE = os.path.join(here, f"drill-state.{ORG}.json")
@@ -1800,8 +1971,8 @@ def main():
     for role in USERS:
         d.tokens.get(role)
     wanted = set(args.steps.split(",")) if args.steps else None
-    order = ["0", "2.1", "2.2", "2.3", "2.4", "2.6", "2.11", "2.7", "2.8", "2.9", "2.10", "2.12", "2.13", "3", "4",
-             "2.5", "5", "2.14", "6"]
+    order = ["0", "2.1", "2.2", "2.3", "2.4", "2.6", "2.11", "7.1", "2.7", "2.8", "2.9", "2.10", "7.2", "2.12", "2.13",
+             "3", "4", "2.5", "5", "7.3", "2.14", "6"]
     byn = {n: (n, t, f) for n, t, f in STEPS}
     fails = 0
     for n in order:

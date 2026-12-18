@@ -1,0 +1,4 @@
+state.*.json
+drill-state.*.json
+.drill-tokens.*.json
+__pycache__/

@@ -544,6 +544,9 @@ public class PosModifiersService {
         List<Map<String, Object>> items = db.list(ComboItem.class, "\"comboId\" = ?", comboId);
         for (Map<String, Object> it : items) {
             it.put("product", db.first(Product.class, "id = ?", it.get("productId")));
+            // W3: the component's product variant, when it names one
+            it.put("variant", it.get("variantId") == null ? null : SqlRows.one(jdbc.sql("SELECT id, name, sku FROM"
+                    + " \"ProductVariant\" WHERE id = ? AND \"organizationId\" = ?").params(it.get("variantId"), org())));
         }
         return items;
     }
@@ -599,9 +602,17 @@ public class PosModifiersService {
             if (db.first(Product.class, "id = ? AND " + LIVE, it.get("productId"), orgId) == null) {
                 throw ApiException.badRequest("Combo references unknown product: " + it.get("productId"));
             }
+            // POS readiness W3 (deviation from Nest, V863): a component may name one variant of its product
+            Object variantId = it.get("variantId") == null || it.get("variantId").toString().isBlank() ? null
+                    : it.get("variantId");
+            if (variantId != null && jdbc.sql("SELECT count(*) FROM \"ProductVariant\" WHERE id = ? AND \"productId\" = ?"
+                    + " AND \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL")
+                    .params(variantId, it.get("productId"), orgId).query(Long.class).single() == 0) {
+                throw ApiException.badRequest("Combo component variant does not belong to its product");
+            }
             Object q = it.get("quantity");
             db.insert(ComboItem.class, Obj.of("organizationId", orgId, "comboId", comboId, "productId", it.get("productId"),
-                    "quantity", PosSql.truthy(q) ? q : 1));
+                    "variantId", variantId, "quantity", PosSql.truthy(q) ? q : 1));
         }
     }
 
@@ -624,8 +635,11 @@ public class PosModifiersService {
         List<Map<String, Object>> items = new ArrayList<>();
         for (Map<String, Object> it : comboItemsWithProduct(c.get("id"))) {
             Map<String, Object> p = PosSql.map(it.get("product"));
+            Map<String, Object> v = PosSql.map(it.get("variant"));
+            // W3: variantId / variantName are additions (null for a component that names no variant)
             items.add(Obj.of("productId", it.get("productId"), "productName", p == null || p.get("name") == null ? "?"
-                    : p.get("name"), "quantity", it.get("quantity")));
+                    : p.get("name"), "quantity", it.get("quantity"), "variantId", it.get("variantId"),
+                    "variantName", v == null ? null : v.get("name")));
         }
         return Obj.of("id", c.get("id"), "name", c.get("name"), "price", PosSql.js(c.get("price")),
                 "description", c.get("description"), "imageUrl", c.get("imageUrl"), "items", items);

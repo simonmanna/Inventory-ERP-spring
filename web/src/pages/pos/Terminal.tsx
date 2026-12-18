@@ -103,6 +103,9 @@ import {
 import { OrdersListPanel } from './OrdersListPanel';
 import { useMenuItemsAvailable } from '@/features/menu/api';
 import { useMenuItemBundle, useCombos } from './pos-features-api';
+import { useTillCashActions } from './cash/TillCashDialogs';
+import { useTillStockLevels } from './api';
+import { menuStockIndex } from '@/features/pos/stock-badge';
 import { api, resolveAssetUrl, serverUnreachable, noteServerReachable } from '@/lib/api';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
@@ -154,6 +157,12 @@ const TerminalPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const posUser = usePosAuthStore((s) => s.user);
   const [showPosLogin, setShowPosLogin] = useState(!usePosAuthStore.getState().user);
+  /* W3: the PIN screen comes back whenever the till has no PIN cashier. The cashier's sign-in can end while the till
+   * is on screen (token expired, cashier taken off the tills, POS mode changed); the till then carried on as the
+   * signed-in office user with no PIN screen. */
+  useEffect(() => {
+    if (!posUser) setShowPosLogin(true);
+  }, [posUser]);
 
   /* ============== Catalog (menu-based) ============== */
   const [search, setSearch] = useState('');
@@ -205,7 +214,7 @@ const TerminalPage: React.FC = () => {
         image: resolveAssetUrl(c.imageUrl) ?? null,
         isCombo: true,
         comboSummary: c.items
-          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}`)
+          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}${it.variantName ? ` (${it.variantName})` : ''}`)
           .join(' + '),
       }));
   }, [combos, activeCategory, search]);
@@ -215,6 +224,10 @@ const TerminalPage: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  // W3: safe drop, bank deposit and the drawer actions in the More dialog; stock badges on the tiles.
+  const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, basics: true, offline: serverUnreachable() });
+  const stockLevels = useTillStockLevels(session?.id, !!session);
+  const menuStock = useMemo(() => menuStockIndex(stockLevels.data), [stockLevels.data]);
   const [showOpenShift, setShowOpenShift] = useState(false);
   const [showCloseShift, setShowCloseShift] = useState(false);
 
@@ -287,6 +300,9 @@ const TerminalPage: React.FC = () => {
     orderTypeLabel?: string; tableLabel?: string; customerName?: string;
     invoiceNumber?: string; invoiceId?: string; receiptHtml?: string;
   } | null>(null);
+  // W3: a finished sale changes what is left on the shelf; refresh the tile badges.
+  const refetchStockLevels = stockLevels.refetch;
+  useEffect(() => { if (lastCompleted) void refetchStockLevels(); }, [lastCompleted, refetchStockLevels]);
   const canReprint = usePosAuthStore((s) => s.user?.permissions?.includes('pos:reports') ?? false);
   const canDeleteItem = usePosAuthStore((s) => s.user?.permissions?.includes('pos:delete_item') ?? false);
   const canVoidItem = usePosAuthStore((s) => s.user?.permissions?.includes('pos:void') ?? false);
@@ -2130,6 +2146,7 @@ const TerminalPage: React.FC = () => {
         refetchSession();
       }} />
       <PrintHealthBanner />
+      {tillCash.dialogs}
       {/* POS PIN Login screen — shown until a cashier authenticates */}
       {showPosLogin && !posUser ? (
         <PosLoginScreen
@@ -2396,7 +2413,8 @@ const TerminalPage: React.FC = () => {
                 onSelect={setActiveCategory}
               />
               <div className="relative flex-1 flex flex-col min-h-0">
-                <MenuGrid products={gridItems as any} locked={locked} onPick={onPickProduct} />
+                <MenuGrid products={gridItems as any} locked={locked} onPick={onPickProduct}
+                  stockOf={(p) => menuStock.get(p.id)} />
               </div>
             </div>
           </>
@@ -2405,6 +2423,7 @@ const TerminalPage: React.FC = () => {
         {/* OrderPanel — hidden in full-page tables grid + Orders panel modes */}
         {!locked && tableView !== 'grid' && !showOrders && (
           <OrderPanel
+            moreActions={tillCash.actions}
             customerName={customer?.name}
             orderTypeLabel={orderTypeLabel}
             orderType={orderTypeFromStore ?? 'dine-in'}

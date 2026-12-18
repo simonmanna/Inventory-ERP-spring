@@ -265,6 +265,9 @@ public class PosMenuService {
         List<Map<String, Object>> ings = new ArrayList<>();
         for (Map<String, Object> mp : ingredientRows(item.get("id"))) {
             mp.put("product", db.first(Product.class, "id = ?", mp.get("productId")));
+            // W3: the ingredient's product variant, when it names one
+            mp.put("variant", mp.get("variantId") == null ? null : SqlRows.one(jdbc.sql("SELECT id, name, sku FROM"
+                    + " \"ProductVariant\" WHERE id = ? AND \"organizationId\" = ?").params(mp.get("variantId"), org())));
             ings.add(mp);
         }
         r.put("ingredients", ings);
@@ -285,6 +288,7 @@ public class PosMenuService {
     public Map<String, Object> create(Map<String, Object> input) {
         boolean tracked = !Boolean.FALSE.equals(input.get("isInventoryTracked"));
         List<Map<String, Object>> ingredients = validateIngredients(PosSql.list(input.get("ingredients")), tracked);
+        assertIngredientVariants(ingredients);
         String stationCode = normalizeStationCode(input.containsKey("stationCode"), input.get("stationCode"));
         String orgId = org();
         return tx.execute(st -> {
@@ -297,7 +301,8 @@ public class PosMenuService {
                     "displayOrder", input.get("displayOrder") == null ? 0 : input.get("displayOrder")));
             for (Map<String, Object> ing : ingredients) {
                 db.insert(MenuProduct.class, Obj.of("organizationId", orgId, "menuItemId", item.get("id"),
-                        "productId", ing.get("productId"), "quantity", ing.get("quantity")));
+                        "productId", ing.get("productId"), "variantId", ing.get("variantId"),
+                        "quantity", ing.get("quantity")));
             }
             Map<String, Object> created = withIngredientsAndCategory(db.first(MenuItem.class, "id = ?", item.get("id")));
             audit.recordInTx(AuditInput.of("MenuItem", (String) item.get("id"), "create", null, created));
@@ -345,6 +350,7 @@ public class PosMenuService {
                 throw new IllegalStateException("Cannot read properties of null (reading 'length')");
             } else {
                 normalized = validateIngredients(PosSql.list(ingredients), tracked);
+                assertIngredientVariants(normalized);
             }
             if (tracked && normalized.isEmpty()) {
                 throw ApiException.badRequest("Inventory-tracked menu items require at least one recipe ingredient");
@@ -361,7 +367,8 @@ public class PosMenuService {
                         .params(id, orgId).update();
                 for (Map<String, Object> ing : normalized) {
                     db.insert(MenuProduct.class, Obj.of("organizationId", orgId, "menuItemId", id,
-                            "productId", ing.get("productId"), "quantity", ing.get("quantity")));
+                            "productId", ing.get("productId"), "variantId", ing.get("variantId"),
+                            "quantity", ing.get("quantity")));
                 }
             }
             Map<String, Object> updated = withIngredientsAndCategory(db.first(MenuItem.class, "id = ?", id));
@@ -382,12 +389,33 @@ public class PosMenuService {
             if (!Double.isFinite(quantity) || quantity <= 0) {
                 throw ApiException.badRequest("Recipe ingredient quantities must be greater than zero");
             }
-            if (!seen.add(ing.get("productId"))) {
+            // W3: the same product may appear once per variant
+            Object variantId = ing.get("variantId") == null || ing.get("variantId").toString().isBlank() ? null
+                    : ing.get("variantId");
+            if (!seen.add(java.util.Arrays.asList(ing.get("productId"), variantId))) {
                 throw ApiException.badRequest("A product can appear only once in a menu recipe");
             }
-            out.add(Obj.of("productId", ing.get("productId"), "quantity", quantity));
+            out.add(Obj.of("productId", ing.get("productId"), "variantId", variantId, "quantity", quantity));
         }
         return out;
+    }
+
+    /**
+     * POS readiness W3 (deviation from Nest, V863): an ingredient may name one variant of its product. The variant
+     * must be a live, active variant of that product; a product kept per variant is issued from that variant's stock.
+     */
+    private void assertIngredientVariants(List<Map<String, Object>> ingredients) {
+        for (Map<String, Object> ing : ingredients) {
+            if (ing.get("variantId") == null) {
+                continue;
+            }
+            long n = jdbc.sql("SELECT count(*) FROM \"ProductVariant\" WHERE id = ? AND \"productId\" = ?"
+                    + " AND \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL")
+                    .params(ing.get("variantId"), ing.get("productId"), org()).query(Long.class).single();
+            if (n == 0) {
+                throw ApiException.badRequest("Recipe ingredient variant does not belong to its product");
+            }
+        }
     }
 
     /** Empty / null clears; a code must name a live, active station. */

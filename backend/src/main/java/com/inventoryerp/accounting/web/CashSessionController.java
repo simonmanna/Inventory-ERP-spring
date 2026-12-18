@@ -238,6 +238,13 @@ public class CashSessionController {
         return out;
     }
 
+    /** POS readiness W3: the safe and bank accounts a cashier may send drawer cash to (no balances). */
+    @GetMapping("/{id}/drop-targets")
+    @RequirePermissions(Permissions.CASH_SESSION__OPEN)
+    public Map<String, Object> dropTargets(@PathVariable String id) {
+        return sessions.dropTargets(id);
+    }
+
     @PostMapping("/open")
     @Idempotent(required = true)
     @RequirePermissions(Permissions.CASH_SESSION__OPEN)

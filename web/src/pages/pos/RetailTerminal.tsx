@@ -39,6 +39,9 @@ import { useSerialScanner } from './use-serial-scanner';
 import { loadScannerSettings, saveScannerSettings, type ScanSource, type ScannerSettings } from '@/features/pos/hw-scanner';
 import { PendingCashOperations } from './PendingCashOperations';
 import { NoSaleButton, CashInOutButton } from './cash/CashRegistersPage';
+import { useTillCashActions } from './cash/TillCashDialogs';
+import { useTillStockLevels } from './api';
+import { productStockIndex } from '@/features/pos/stock-badge';
 import { SerialCaptureDialog, PriceOverrideDialog } from './RetailLineDialogs';
 import { GiftCardButton, NoReceiptReturnButton } from './RetailExtrasDialogs';
 import type { VariantOption } from '@/features/products/variants-api';
@@ -122,6 +125,12 @@ const RetailTerminal: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const posUser = usePosAuthStore((s) => s.user);
   const [showPosLogin, setShowPosLogin] = useState(!usePosAuthStore.getState().user);
+  /* W3: the PIN screen comes back whenever the till has no PIN cashier. The cashier's sign-in can end while the till
+   * is on screen (token expired, cashier taken off the tills, POS mode changed); the till then carried on as the
+   * signed-in office user with no PIN screen. */
+  useEffect(() => {
+    if (!posUser) setShowPosLogin(true);
+  }, [posUser]);
 
   /* ============== Catalog (product-based) ============== */
   const [search, setSearch] = useState('');
@@ -196,7 +205,7 @@ const RetailTerminal: React.FC = () => {
         image: resolveAssetUrl(c.imageUrl) ?? null,
         isCombo: true,
         comboSummary: c.items
-          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}`)
+          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}${it.variantName ? ` (${it.variantName})` : ''}`)
           .join(' + '),
       }));
   }, [combos, activeCategory, nameQuery]);
@@ -206,6 +215,10 @@ const RetailTerminal: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  // W3: safe drop and bank deposit in the More dialog; stock badges on the tiles.
+  const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, offline: serverUnreachable() });
+  const stockLevels = useTillStockLevels(session?.id, !!session);
+  const productStock = useMemo(() => productStockIndex(stockLevels.data), [stockLevels.data]);
   const [showOpenShift, setShowOpenShift] = useState(false);
   const [showCloseShift, setShowCloseShift] = useState(false);
 
@@ -250,6 +263,9 @@ const RetailTerminal: React.FC = () => {
     customerName?: string; customerId?: string;
     fiscal?: { fdn?: string | null; verificationCode?: string | null; qrCode?: string | null } | null;
   } | null>(null);
+  // W3: a finished sale changes what is left on the shelf; refresh the tile badges.
+  const refetchStockLevels = stockLevels.refetch;
+  useEffect(() => { if (lastCompleted) void refetchStockLevels(); }, [lastCompleted, refetchStockLevels]);
   // The reprint route needs pos:override (PosReceiptsController @RequirePermissions(POS__OVERRIDE)).
   const canReprint = usePosAuthStore((s) => s.user?.permissions?.includes('pos:override') ?? false);
   const canRefund = usePosAuthStore((s) => s.user?.permissions?.includes('pos:refund') ?? false);
@@ -1192,6 +1208,7 @@ const RetailTerminal: React.FC = () => {
     { key: 'cash-in', icon: Plus, label: tx('Cash In'), title: tx('Put cash into the drawer'), onClick: () => setShowCashIn(true) },
     { key: 'cash-out', icon: Minus, label: tx('Cash Out'), title: tx('Take cash out of the drawer'), onClick: () => setShowCashOut(true) },
     { key: 'no-sale', icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setShowNoSale(true) },
+    ...tillCash.actions,
     ...(canCheckout ? [{ key: 'gift-card', icon: Ticket, label: tx('Gift card'), disabled: offlineNow,
       title: offlineNow ? tx('Gift cards need a connection to the server.') : tx('Gift card'),
       onClick: () => setShowGiftCard(true) }] : []),
@@ -1311,7 +1328,8 @@ const RetailTerminal: React.FC = () => {
                 totalCount={allProducts.length}
               />
               <div className="relative flex-1 flex flex-col min-h-0">
-                <MenuGrid variant="retail" products={gridItems as any} locked={locked} onPick={onPickProduct} />
+                <MenuGrid variant="retail" products={gridItems as any} locked={locked} onPick={onPickProduct}
+                  stockOf={(p) => productStock.get(p.id)} />
                 {allGridItems.length > gridItems.length ? (
                   <p className="px-3 py-2 text-center text-xs text-slate-500" data-testid="grid-cap-hint">
                     {tx('Showing {{n}} of {{total}} products — type a name or scan to find the rest.', { n: gridItems.length, total: allGridItems.length })}
@@ -1361,6 +1379,7 @@ const RetailTerminal: React.FC = () => {
             onDone={() => refetchSession()} />
           <CashInOutButton sessionId={session.id} direction="pay_out" open={showCashOut} onOpenChange={setShowCashOut}
             onDone={() => refetchSession()} />
+          {tillCash.dialogs}
           <NoSaleButton sessionId={session.id} open={showNoSale} onOpenChange={setShowNoSale}
             requestApproval={retail?.noSaleRequiresApproval
               ? () => requestOverride('void', tx('Manager approval: open the drawer (no sale)'))

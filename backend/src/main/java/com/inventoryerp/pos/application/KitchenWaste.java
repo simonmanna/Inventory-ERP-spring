@@ -347,11 +347,11 @@ public class KitchenWaste {
                     multiplier = mv;
                 }
             }
-            for (Map<String, Object> r : jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM \"MenuProduct\""
-                    + " WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(menuItemId, organizationId)
-                    .query().listOfRows()) {
+            for (Map<String, Object> r : jdbc.sql("SELECT \"productId\", \"variantId\", quantity, \"uomId\" FROM"
+                    + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                    .params(menuItemId, organizationId).query().listOfRows()) {
                 components.add(new Object[] {r.get("productId"), Money.qtyMul(Money.qtyMul(r.get("quantity"), lineQty),
-                        multiplier), r.get("uomId"), null});
+                        multiplier), r.get("uomId"), r.get("variantId")});
             }
         } else if (productId != null) {
             Map<String, Object> product = SqlRows.one(jdbc.sql("SELECT \"trackInventory\", \"salesUomId\" FROM \"Product\""
