@@ -236,4 +236,55 @@ class TreasuryIT extends ApiTestSupport {
         assertThat(reconciled.body().get("status").asString()).isEqualTo("reconciled");
         assertThat(reconciled.body().get("notes").asString()).isEqualTo(closedNotes + "\n" + "Checked by the manager");
     }
+
+    @Test
+    @DisplayName("Wave D13: the cashier reconciles their own shift only once the company switched the rule off")
+    void ownShiftReconcileFollowsTheCompanySwitch() {
+        Res fund = keyed(adminToken, "POST", "/accounts/cash-flow/deposit", Map.of("accountId", accountId("1200"),
+                "counterpartAccountId", accountId("3100"), "operationType", "owner_contribution", "amount", 100000,
+                "description", "Float funding"), UUID.randomUUID().toString());
+        assertThat(fund.status()).as(fund.raw().body()).isEqualTo(200);
+        String code = "REG-" + UUID.randomUUID().toString().substring(0, 6);
+        String registerId = ok(201, "POST", "/cash-registers", Map.of("code", code, "name", "Solo till")).get("id")
+                .asString();
+        // The manager holds both cash_session:open and cash_session:reconcile, like the one user of a small shop.
+        Res opened = keyed(manager, "POST", "/cash-sessions/open", Map.of("cashRegisterId", registerId, "openingFloat",
+                20000, "openingSourceAccountId", accountId("1200")), UUID.randomUUID().toString());
+        assertThat(opened.status()).as(opened.raw().body()).isEqualTo(200);
+        String sessionId = opened.body().get("id").asString();
+        Res closed = keyed(manager, "POST", "/cash-sessions/close", Map.of("sessionId", sessionId, "closingCounted",
+                20000), UUID.randomUUID().toString());
+        assertThat(closed.status()).as(closed.raw().body()).isEqualTo(200);
+
+        JsonNode rule = null;
+        for (JsonNode r : ok(200, "GET", "/approval-controls/sod-rules", null)) {
+            if ("cash_session_reconcile".equals(r.get("pairKey").asString())) {
+                rule = r;
+            }
+        }
+        assertThat(rule).as("the rule is in the catalogue").isNotNull();
+        assertThat(rule.get("name").asString()).isEqualTo("Till shift reconciliation");
+        assertThat(rule.get("isActive").asBoolean()).as("on without a switch row, as Nest's rule").isTrue();
+
+        Res own = keyed(manager, "PATCH", "/cash-sessions/" + sessionId + "/reconcile", Map.of(), null);
+        assertThat(own.status()).as(own.raw().body()).isEqualTo(403);
+        assertThat(own.body().get("message").asString())
+                .isEqualTo("The session cashier cannot reconcile their own session");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"AuditLog\" WHERE entity = 'SodCheck' AND \"entityId\" = ? AND"
+                + " action::text = 'reject'").param(sessionId).query(Long.class).single()).as("the refusal is audited")
+                .isEqualTo(1);
+
+        try {
+            ok(200, "PUT", "/approval-controls/sod-rules/cash_session_reconcile", Map.of("isActive", false, "notes",
+                    "One-person shop"));
+            Res self = keyed(manager, "PATCH", "/cash-sessions/" + sessionId + "/reconcile", Map.of(), null);
+            assertThat(self.status()).as(self.raw().body()).isEqualTo(200);
+            assertThat(self.body().get("status").asString()).isEqualTo("reconciled");
+            assertThat(jdbc.sql("SELECT (\"newValues\" ->> 'selfReconciled')::boolean FROM \"AuditLog\" WHERE entity ="
+                    + " 'CashSession' AND \"entityId\" = ? AND action::text = 'reconcile'").param(sessionId)
+                    .query(Boolean.class).single()).as("the audit entry says the cashier reconciled it").isTrue();
+        } finally {
+            ok(200, "PUT", "/approval-controls/sod-rules/cash_session_reconcile", Map.of("isActive", true));
+        }
+    }
 }

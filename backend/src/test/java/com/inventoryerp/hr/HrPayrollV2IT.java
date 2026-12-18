@@ -232,10 +232,68 @@ class HrPayrollV2IT extends ApiTestSupport {
                     .containsExactly("payroll_remittance:" + periodId + ":NSSF");
             assertThat(dec(remits.stream().filter(r -> r.status() == 201).findFirst().orElseThrow().body()
                     .get("amount"))).isEqualByComparingTo("165000");
-            ok(201, "POST", "/hr/payroll/runs/" + runId + "/reverse", Map.of("reason", "test cleanup"));
-            assertThat(jdbc.sql("SELECT status::text FROM \"HrPayrollPeriod\" WHERE id = ?").param(periodId)
-                    .query(String.class).single()).isEqualTo("OPEN");
+            // Accounting Wave D12: the run is paid and its NSSF remitted, so it is no longer reversed (its payment and
+            // remittance would stay posted with nothing left to clear); a paid run is corrected in the next run.
+            assertReverseRefused(runId, "A paid payroll run cannot be reversed");
+            assertThat(jdbc.sql("SELECT status::text FROM \"HrPayrollRun\" WHERE id = ?").param(runId)
+                    .query(String.class).single()).isEqualTo("PAID");
         });
+    }
+
+    @Test
+    @DisplayName("Wave D12: a run is not reversed once its pay was sent or paid, or its deductions were remitted")
+    void paidRunIsNotReversed() {
+        isolated(s -> {
+            ok(200, "PUT", "/hr/payroll/settings", Map.of("engine", "v2", "statutoryPack", "UG", "roundingScale", 0,
+                    "requireSeparateApprover", true, "lockPeriodOnApproval", true));
+            String emp = ok(201, "POST", "/hr/employees", Map.of("firstName", "Remitted" + s, "baseSalary", 1,
+                    "hireDate", "2020-01-01", "bankName", "Stanbic", "bankAccountNumber", "9030007654321")).get("id")
+                    .asString();
+            String rev = ok(201, "POST", "/hr/compensation/employees/" + emp + "/revisions", Map.of("effectiveFrom",
+                    "2020-01-01", "basicSalary", 800000)).get("id").asString();
+            checked(201, "POST", "/hr/compensation/revisions/" + rev + "/approve", null);
+            int year = 2100 - (int) (Math.random() * 50);
+            String periodId = ok(201, "POST", "/hr/payroll/periods", Map.of("startDate", year + "-05-01", "endDate",
+                    year + "-05-31", "periodCode", "PRD-D12" + s)).get("id").asString();
+            String runId = ok(201, "POST", "/hr/payroll/runs", Map.of("periodId", periodId)).get("id").asString();
+            ok(201, "POST", "/hr/payroll/runs/" + runId + "/calculate", null);
+            String journal = checked(201, "POST", "/hr/payroll/runs/" + runId + "/approve", null)
+                    .get("journalEntryId").asString();
+
+            // A bank file sent to the bank counts as paid; set back to generated (the bank cancelled it), it does not.
+            String file = ok(201, "POST", "/hr/bank-payments/generate", Map.of("runId", runId)).get("id").asString();
+            ok(200, "PATCH", "/hr/bank-payments/" + file + "/status", Map.of("status", "SENT"));
+            assertReverseRefused(runId, "its net pay has been paid or sent to the bank");
+            ok(200, "PATCH", "/hr/bank-payments/" + file + "/status", Map.of("status", "GENERATED"));
+
+            // So does a payslip marked paid.
+            Map<String, Object> slip = jdbc.sql("SELECT s.id, s.status::text AS status FROM \"HrPayslip\" s JOIN"
+                    + " \"HrPayrollItem\" i ON i.id = s.\"itemId\" WHERE i.\"runId\" = ?").param(runId).query()
+                    .singleRow();
+            ok(201, "POST", "/hr/payslips/" + slip.get("id") + "/paid", Map.of("paymentMethod", "BANK"));
+            assertReverseRefused(runId, "its net pay has been paid or sent to the bank");
+            jdbc.sql("UPDATE \"HrPayslip\" SET status = ?::\"HrPayslipStatus\", \"paidAt\" = NULL WHERE id = ?")
+                    .params(slip.get("status"), slip.get("id")).update();
+
+            // Net pay unpaid, but the period's NSSF remitted: the run carries NSSF, so it stays.
+            String bank = jdbc.sql("SELECT id FROM \"Account\" WHERE \"organizationId\" = ? AND code = '1200'")
+                    .param(demoOrg).query(String.class).single();
+            ok(201, "POST", "/hr/payroll/remittances/pay", Map.of("periodId", periodId, "statutoryCode", "NSSF",
+                    "accountId", bank));
+            assertReverseRefused(runId, "NSSF for its period has already been remitted");
+
+            // Nothing was undone by the refusals.
+            assertThat(jdbc.sql("SELECT status::text FROM \"HrPayrollRun\" WHERE id = ?").param(runId)
+                    .query(String.class).single()).isEqualTo("APPROVED");
+            assertThat(jdbc.sql("SELECT status::text FROM \"JournalEntry\" WHERE id = ?").param(journal)
+                    .query(String.class).single()).isEqualTo("posted");
+        });
+    }
+
+    void assertReverseRefused(String runId, String message) {
+        Res r = as("POST", "/hr/payroll/runs/" + runId + "/reverse", Map.of("reason", "Wave D12"));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(400);
+        assertThat(r.body().get("message").asString()).contains(message);
     }
 
     @Test
