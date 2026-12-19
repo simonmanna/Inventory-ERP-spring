@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import type { ApprovalBlock } from './blocks';
 
 /** Approval hub + rules builder client (ADR-S061). */
 
@@ -31,6 +32,10 @@ export interface InboxCard {
   stage: { stepOrder: number; name: string | null; index: number; total: number };
   decisionCount: number;
   canDecide: boolean;
+  /** A rule administrator may return the request while nobody can approve it. */
+  canSendBack: boolean;
+  /** Set while nobody can approve the request: its rule is incomplete, broken or gone. */
+  blocked: ApprovalBlock | null;
 }
 
 export type StageState =
@@ -43,8 +48,10 @@ export type StageState =
   | 'skipped';
 
 export interface StageAssignee {
-  kind: ApproverScope;
+  kind: ApproverScope | 'nobody';
   label: string;
+  /** With kind `nobody`: why. */
+  reason: ApprovalBlock | null;
   permissions: string[];
   users: PersonRef[];
 }
@@ -71,6 +78,7 @@ export interface Timeline {
   details: { key: string; label: string; value: unknown }[];
   snapshot: Record<string, unknown>;
   canDecide: boolean;
+  canSendBack: boolean;
 }
 
 export interface Summary {
@@ -165,6 +173,8 @@ export interface BuilderMeta {
 
 export interface Simulation {
   needsApproval: boolean;
+  /** Why the request would wait at its first stage with nobody able to approve it. */
+  blocked: ApprovalBlock | null;
   priority: Priority;
   workflow: { id: string; name: string } | null;
   stages: { stepOrder: number; name: string; applies: boolean; requiredCount: number; assignee: StageAssignee }[];

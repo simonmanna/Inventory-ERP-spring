@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
+  AlertTriangle,
   BadgeDollarSign,
   Building2,
   CalendarDays,
@@ -17,6 +18,7 @@ import {
   ShoppingCart,
   SkipForward,
   Truck,
+  Undo2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -43,6 +45,7 @@ import {
   useInbox,
   useTimeline,
 } from '@/features/approvals/api';
+import { blockText } from '@/features/approvals/blocks';
 
 // ---- presentation helpers ----------------------------------------------------------------------------------------
 
@@ -225,7 +228,7 @@ export function ApprovalsPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(300px,380px)_1fr]">
         {/* ---- list ---- */}
         <Card className="flex min-h-0 flex-col lg:max-h-[calc(100vh-11rem)]">
           <div className="space-y-3 border-b p-3">
@@ -382,12 +385,20 @@ function InboxItem({ card, active, onClick }: { card: InboxCard; active: boolean
           active ? 'text-primary-foreground/90' : 'text-muted-foreground',
         )}
       >
-        <span className="inline-flex min-w-0 items-center gap-1 truncate">
-          <Clock className="h-3 w-3 shrink-0" />
-          {card.status === 'pending'
-            ? tx('Stage {{index}}/{{total}}', { index: card.stage.index || 1, total: card.stage.total || 1 }) +
-              (card.stage.name ? ` · ${card.stage.name}` : '')
-            : STATUS_LABEL[card.status]}
+        <span
+          className={cn(
+            'inline-flex min-w-0 items-center gap-1 truncate',
+            card.blocked && !active && 'font-medium text-red-600 dark:text-red-400',
+          )}
+          title={card.blocked ? blockText(card.blocked) : undefined}
+        >
+          {card.blocked ? <AlertTriangle className="h-3 w-3 shrink-0" /> : <Clock className="h-3 w-3 shrink-0" />}
+          {card.blocked
+            ? tx('Blocked: nobody can approve')
+            : card.status === 'pending'
+              ? tx('Stage {{index}}/{{total}}', { index: card.stage.index || 1, total: card.stage.total || 1 }) +
+                (card.stage.name ? ` · ${card.stage.name}` : '')
+              : STATUS_LABEL[card.status]}
         </span>
         <span className="shrink-0">{shortDate(card.createdAt)}</span>
       </div>
@@ -434,14 +445,16 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
 
   const submit = (status: 'approved' | 'rejected') => {
     if (status === 'rejected' && !comment.trim()) {
-      notify.error(tx('Add a comment explaining the rejection'));
+      notify.error(
+        t.canSendBack ? tx('Add a comment saying why you send it back') : tx('Add a comment explaining the rejection'),
+      );
       return;
     }
     decide.mutate(
       { id, status, comment },
       {
         onSuccess: () => {
-          notify.success(status === 'approved' ? tx('Approved') : tx('Rejected'));
+          notify.success(status === 'approved' ? tx('Approved') : t.canSendBack ? tx('Sent back') : tx('Rejected'));
           setComment('');
           onDecided();
         },
@@ -493,6 +506,29 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
           </p>
         )}
       </div>
+
+      {r.blocked && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 border-b bg-red-50 p-5 text-sm text-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div className="space-y-1">
+            <p className="font-semibold">{tx('Nobody can approve this request.')}</p>
+            <p>{blockText(r.blocked)}</p>
+            {t.canSendBack ? (
+              <p>
+                {tx('Repair the approval rule and the request continues, or send it back to the requester.')}{' '}
+                <Link to="/approval-workflows" className="font-medium underline">
+                  {tx('Configure workflows')}
+                </Link>
+              </p>
+            ) : (
+              <p>{tx('A rule administrator has to repair the approval rule or send the request back.')}</p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* details */}
       <div className="space-y-5 p-5">
@@ -572,13 +608,36 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
               </Button>
             </div>
           </div>
+        ) : t.canSendBack ? (
+          <div className="space-y-3">
+            <Textarea
+              rows={2}
+              placeholder={tx('Why do you send it back? (required)')}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+            />
+            <div className="flex justify-end">
+              <Button
+                size="lg"
+                variant="destructive"
+                className="sm:w-44"
+                disabled={decide.isPending}
+                onClick={() => submit('rejected')}
+              >
+                {decide.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Undo2 className="mr-2 h-5 w-5" />}
+                {tx('Send back')}
+              </Button>
+            </div>
+          </div>
         ) : (
           <p className="text-sm text-muted-foreground">
-            {r.status === 'pending'
-              ? tx('Waiting on {{who}}.', {
-                  who: t.stages.find((s) => s.state === 'current')?.assignee.label ?? tx('the next approver'),
-                })
-              : tx('This request is {{status}}.', { status: STATUS_LABEL[r.status].toLowerCase() })}
+            {r.blocked
+              ? tx('Waiting on a rule administrator.')
+              : r.status === 'pending'
+                ? tx('Waiting on {{who}}.', {
+                    who: t.stages.find((s) => s.state === 'current')?.assignee.label ?? tx('the next approver'),
+                  })
+                : tx('This request is {{status}}.', { status: STATUS_LABEL[r.status].toLowerCase() })}
           </p>
         )}
       </div>
@@ -615,14 +674,24 @@ function Stepper({ timeline }: { timeline: Timeline }) {
             title={s.name}
             state={s.state}
             people={peopleFor(s)}
-            caption={captionFor(s)}
-            hint={s.assignee.kind === 'permission' || s.assignee.kind === 'role' ? s.assignee.label : undefined}
+            caption={isBlocked(s) ? tx('Blocked') : captionFor(s)}
+            hint={
+              isBlocked(s)
+                ? tx('Nobody')
+                : s.assignee.kind === 'permission' || s.assignee.kind === 'role'
+                  ? s.assignee.label
+                  : undefined
+            }
+            blocked={isBlocked(s)}
           />
         ))}
       </ol>
     </div>
   );
 }
+
+/** The request waits at this stage and nobody can decide it. */
+const isBlocked = (s: TimelineStage) => s.state === 'current' && s.assignee.kind === 'nobody';
 
 function peopleFor(s: TimelineStage): PersonRef[] {
   if (s.decisions.length > 0) return s.decisions.map((d) => d.approver);
@@ -656,6 +725,7 @@ function StepCard({
   people,
   caption,
   hint,
+  blocked = false,
 }: {
   index: number;
   title: string;
@@ -663,6 +733,7 @@ function StepCard({
   people: PersonRef[];
   caption: string;
   hint?: string;
+  blocked?: boolean;
 }) {
   const current = state === 'current';
   const bar =
@@ -678,7 +749,7 @@ function StepCard({
       <div
         className={cn(
           'flex items-center gap-2 rounded-md px-2 py-1.5',
-          current && 'bg-primary text-primary-foreground shadow',
+          current && (blocked ? 'bg-red-600 text-white shadow' : 'bg-primary text-primary-foreground shadow'),
         )}
       >
         <span
@@ -702,7 +773,12 @@ function StepCard({
           {current && <div className="text-[10px] uppercase tracking-wide opacity-80">{tx('Current stage')}</div>}
           <div className="truncate text-sm font-medium">{title}</div>
         </div>
-        {current && <Loader2 className="h-4 w-4 shrink-0 animate-spin opacity-80" />}
+        {current &&
+          (blocked ? (
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+          ) : (
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin opacity-80" />
+          ))}
       </div>
       <div className={cn('mt-2 h-1 rounded-full', bar)} />
       <div className="mt-2 flex items-center gap-2">
@@ -720,7 +796,11 @@ function StepCard({
           <div
             className={cn(
               'text-xs',
-              current ? 'text-amber-600' : state === 'rejected' ? 'text-red-600' : 'text-muted-foreground',
+              blocked || state === 'rejected'
+                ? 'text-red-600 dark:text-red-400'
+                : current
+                  ? 'text-amber-600'
+                  : 'text-muted-foreground',
             )}
           >
             {caption}

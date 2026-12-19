@@ -2429,3 +2429,15 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   waiter's own device); customer form only with `partner:create`; receipt header without empty lines.
   `PosTillCatalogIT` (7), `PosReceiptHeaderTest`, web `w5-join-till.test.ts`
 - Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix
+
+## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
+
+No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.
+
+- [x] The requester never decides; a stage without a permission list takes holders of `approvals:decide`
+- [x] A rule that is incomplete, broken or removed blocks the request: nobody approves, a second rule administrator can
+  send it back, and it continues once the rule is repaired
+- [x] Documents above the last amount band, and rules without stages, open a blocked request
+- [x] Hub, notifications and the rule Test dialog follow the engine; department heads are now notified
+- [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
+- Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
