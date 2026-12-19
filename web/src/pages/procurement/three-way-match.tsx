@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 interface Match {
   id: string;
@@ -124,7 +125,7 @@ export function ThreeWayMatchPage() {
                       <Badge variant={STATUS_VARIANT[m.status]}>{m.status}</Badge>
                     </td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">
-                      {new Date(m.lastCheckedAt).toLocaleString()}
+                      {dateTime(m.lastCheckedAt)}
                     </td>
                   </tr>
                 ))}

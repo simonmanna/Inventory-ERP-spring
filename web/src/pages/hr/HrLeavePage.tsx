@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { tx } from '@/lib/i18n/tx';
 import { companyClock } from '@/lib/dates';
+import { date } from '@/lib/format';
 
 const STATUS_STYLE: Record<string, string> = {
   PENDING: 'bg-amber-100 text-amber-800',
@@ -84,7 +85,7 @@ export function HrLeavePage() {
                       <div>
                         <p className="text-sm font-medium">{r.requestCode} · {r.employee?.employeeCode} {r.employee?.firstName}</p>
                         <p className="text-xs text-muted-foreground">
-                          {r.leaveType?.name} · {r.startDate} → {r.endDate} ({r.days} {tx('days)')}{r.reason ? ` · ${r.reason}` : ''}
+                          {r.leaveType?.name} · {date(r.startDate)} → {date(r.endDate)} ({r.days} {tx('days)')}{r.reason ? ` · ${r.reason}` : ''}
                         </p>
                       </div>
                     </div>

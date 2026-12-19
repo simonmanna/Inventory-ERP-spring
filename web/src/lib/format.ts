@@ -76,11 +76,22 @@ export function formatMoney(value?: string | number | null, currency?: string): 
   return money(value, currency);
 }
 
+/** A stored time as the API sends it, as a Date, or in milliseconds. */
+type When = string | number | Date | null | undefined;
+
 /** The company's calendar day of a stored time, in this browser's style; a date typed without a time keeps its date. */
-export function date(value?: string | Date | null): string {
+export function date(value?: When, locale?: string): string {
   if (!value) return '-';
-  const d = typeof value === 'string' ? new Date(value) : value;
-  return d.toLocaleDateString(undefined, { timeZone: zoneOfDay(d) });
+  const d = new Date(value);
+  return d.toLocaleDateString(locale, { timeZone: zoneOfDay(d) });
+}
+
+/** A stored time on the company's clock with the parts you choose: `dateAs(at, { day: 'numeric', month: 'short' })`. */
+export function dateAs(value: When, parts: Intl.DateTimeFormatOptions, locale?: string): string {
+  if (!value) return '-';
+  const d = new Date(value);
+  const clock = parts.hour || parts.minute || parts.second || parts.timeStyle;
+  return d.toLocaleString(locale, { ...parts, timeZone: clock ? companyZone() : zoneOfDay(d) });
 }
 
 /**
@@ -100,14 +111,12 @@ export function wallDate(value?: string | null): string {
 }
 
 /** A stored time on the company's clock, in this browser's style. */
-export function dateTime(value?: string | Date | null): string {
-  if (!value) return '-';
-  const d = typeof value === 'string' ? new Date(value) : value;
-  return d.toLocaleString(undefined, { timeZone: companyZone() });
+export function dateTime(value?: When, locale?: string): string {
+  return value ? new Date(value).toLocaleString(locale, { timeZone: companyZone() }) : '-';
 }
 
 /** The hour and minute of a stored time on the company's clock: `08:05`. */
-export function timeOfDay(value?: string | Date | null): string {
+export function timeOfDay(value?: When): string {
   return value ? localDateTimeInput(new Date(value)).slice(11) : '—';
 }
 

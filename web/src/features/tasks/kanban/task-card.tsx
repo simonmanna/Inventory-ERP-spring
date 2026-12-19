@@ -15,6 +15,7 @@ import {
 } from './column-config';
 import { tx } from '@/lib/i18n/tx';
 import { localDay, localDayOf } from '@/lib/dates';
+import { dateAs } from '@/lib/format';
 
 /** Next status in the happy-path flow for the quick-advance button. */
 const NEXT_STATUS: Partial<Record<TaskStatus, TaskStatus>> = {
@@ -115,7 +116,7 @@ export function TaskCard({ task, onClick, onQuickStatus, busy }: TaskCardProps) 
           {task.dueDate && (
             <span className={cn('flex items-center gap-1', isOverdue && 'text-red-500 font-medium')}>
               <Clock className="h-3 w-3" />
-              {new Date(task.dueDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+              {dateAs(task.dueDate, { month: 'short', day: 'numeric' })}
               {task.dueTime && ` ${task.dueTime}`}
             </span>
           )}

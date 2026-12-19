@@ -32,7 +32,7 @@ type Preset = { key: string; label: string; range: () => [string, string] };
 const PRESETS: Preset[] = [
   { key: 'last7', label: tx('Last 7 days'), range: () => { const t = companyClock(); return [iso(addDays(t, -6)), iso(t)]; } },
   { key: 'thisWeek', label: tx('This week'), range: () => { const t = companyClock(); return [iso(mondayOf(t)), iso(t)]; } },
-  { key: 'lastWeek', label: tx('Last week'), range: () => { const m = addDays(mondayOf(new Date()), -7); return [iso(m), iso(addDays(m, 6))]; } },
+  { key: 'lastWeek', label: tx('Last week'), range: () => { const m = addDays(mondayOf(companyClock()), -7); return [iso(m), iso(addDays(m, 6))]; } },
   { key: 'thisMonth', label: tx('This month'), range: () => { const t = companyClock(); return [iso(new Date(t.getFullYear(), t.getMonth(), 1)), iso(t)]; } },
   { key: 'lastMonth', label: tx('Last month'), range: () => { const t = companyClock(); return [iso(new Date(t.getFullYear(), t.getMonth() - 1, 1)), iso(new Date(t.getFullYear(), t.getMonth(), 0))]; } },
 ];

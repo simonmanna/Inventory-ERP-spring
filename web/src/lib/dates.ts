@@ -118,9 +118,13 @@ export function ymdInZone(timeZone: string, at: Date = new Date()): string {
   return `${y}-${pad(m)}-${pad(d)}`;
 }
 
-/** The zone to show a stored time's day in: UTC for a date typed without a time, otherwise the company's. */
+/**
+ * The zone to show a stored time's day in: the company's, or UTC for a typed day. Those are stored as its first moment
+ * (`…T00:00:00.000Z`) or, for the end of a period, as its last (`…T23:59:59.999Z`), and keep their date everywhere.
+ */
 export function zoneOfDay(at: Date): string {
-  return at.getTime() % DAY_MS === 0 ? 'UTC' : companyZone();
+  const time = at.getTime() % DAY_MS;
+  return time === 0 || time === DAY_MS - 1 ? 'UTC' : companyZone();
 }
 
 /** The company's calendar day of a stored time, as YYYY-MM-DD. A text that is only a date stays as it is. */

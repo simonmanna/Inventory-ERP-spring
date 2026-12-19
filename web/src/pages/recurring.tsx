@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 interface Recurring {
   id: string;
@@ -70,12 +71,12 @@ export function RecurringPage() {
             <CardContent className="space-y-3 text-sm">
               <div>
                 <div className="text-xs text-muted-foreground">{tx('Next run')}</div>
-                <div>{new Date(r.nextRunAt).toLocaleString()}</div>
+                <div>{dateTime(r.nextRunAt)}</div>
               </div>
               {r.lastRunAt && (
                 <div>
                   <div className="text-xs text-muted-foreground">{tx('Last run')}</div>
-                  <div>{new Date(r.lastRunAt).toLocaleString()}</div>
+                  <div>{dateTime(r.lastRunAt)}</div>
                 </div>
               )}
               <div className="flex gap-2 border-t pt-3">

@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useTieOut, useAccountingMoney } from '@/features/accounting/api';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 export function TieOutPage() {
   const money = useAccountingMoney();
@@ -23,7 +24,7 @@ export function TieOutPage() {
         <div className="flex items-center gap-2">
           {data?.asOf && (
             <span className="text-xs text-muted-foreground">
-              {tx('As of')} {format(new Date(data.asOf), 'MMM d, yyyy HH:mm')}
+              {tx('As of')} {format(companyClock(new Date(data.asOf)), 'MMM d, yyyy HH:mm')}
             </span>
           )}
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isRefetching} className="gap-1.5">

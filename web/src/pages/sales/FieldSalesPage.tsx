@@ -24,6 +24,7 @@ import {
   type PriceList,
 } from '@/features/sales-field/offline-sales';
 import { localDay } from '@/lib/dates';
+import { dateTime } from '@/lib/format';
 
 type Row = Record<string, unknown>;
 interface Customer { id: string; code?: string; name: string; phone?: string; deletedAt?: string | null }
@@ -252,7 +253,7 @@ export function FieldSalesPage() {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-2xl font-semibold">{tx('Field sales')}</h1>
         <span className="text-sm text-muted-foreground">
-          {data.device.name} · {data.lastSyncAt ? tx('synced {{t}}', { t: new Date(data.lastSyncAt).toLocaleString() }) : tx('not synced yet')}
+          {data.device.name} · {data.lastSyncAt ? tx('synced {{t}}', { t: dateTime(data.lastSyncAt) }) : tx('not synced yet')}
         </span>
       </div>
       <Tabs defaultValue="order">
@@ -278,7 +279,7 @@ export function FieldSalesPage() {
             const who = data.customers.find((c) => c.id === o.payload.partnerId)?.name;
             return (
               <div key={o.opId} className="flex flex-wrap justify-between gap-2 border-b pb-1 text-sm">
-                <span>{number ?? o.type} · {who ?? ''} · {new Date(o.occurredAt).toLocaleString()}</span>
+                <span>{number ?? o.type} · {who ?? ''} · {dateTime(o.occurredAt)}</span>
                 <span className={tone}>{tx(d.label)}{d.detail ? ` — ${d.detail}` : ''}</span>
               </div>
             );

@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import type { Priority, ProjectStatus, UpdateStatus, UserRef, TagRef } from './api';
 import { companyClock } from '@/lib/dates';
+import { dateAs } from '@/lib/format';
 
 /** Colour index (0 = none) used by projects, tasks and tags. */
 export const PM_COLORS = [
@@ -254,9 +255,7 @@ export function shortDay(iso: string): string {
 }
 
 export function shortDate(iso?: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return iso ? dateAs(iso, { day: 'numeric', month: 'short' }) : '';
 }
 
 export function todayIso(): string {

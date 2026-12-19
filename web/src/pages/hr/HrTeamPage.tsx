@@ -13,10 +13,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
-import { timeOfDay } from '@/lib/format';
+import { timeOfDay, date as fmtDate } from '@/lib/format';
 
 const time = timeOfDay;
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '—');
+const date = (d: string | null) => (d ? fmtDate(d, 'id-ID') : '—');
 
 const TODAY_STYLE: Record<string, string> = {
   PRESENT: 'bg-emerald-100 text-emerald-800',

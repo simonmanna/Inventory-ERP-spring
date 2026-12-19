@@ -17,7 +17,7 @@ import {
   qty, useDemand, useDemandForecast, usePlanBoard, usePlanFromDemand, useSaveOrderPlanning, useScheduleBackward, useScheduleOpen,
 } from '@/features/manufacturing/api-planning';
 import { demandTypeLabel, PriorityBadge, priorityOptions } from './planning-ui';
-import { dayFromToday, localDay } from '@/lib/dates';
+import { dayFromToday, localDay, localDayOf } from '@/lib/dates';
 
 /** Demand, shortfall and plan generation, then order priorities and backward scheduling (ADR-S019, 2.5). */
 export function PlanningWorkbenchPage() {
@@ -230,8 +230,8 @@ function OrdersTab() {
                   </TableCell>
                   <TableCell>
                     {canEdit ? (
-                      <Input type="date" className="w-40" defaultValue={o.dueAt ? o.dueAt.slice(0, 10) : ''}
-                        onBlur={(e) => e.target.value && e.target.value !== o.dueAt?.slice(0, 10) && save.mutate({ id: o.id, dueAt: e.target.value }, {
+                      <Input type="date" className="w-40" defaultValue={localDayOf(o.dueAt)}
+                        onBlur={(e) => e.target.value && e.target.value !== localDayOf(o.dueAt) && save.mutate({ id: o.id, dueAt: e.target.value }, {
                           onError: (err) => notify.error(apiMessage(err, tx('Could not save'))),
                         })} />
                     ) : date(o.dueAt)}

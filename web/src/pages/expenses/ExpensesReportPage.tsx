@@ -29,7 +29,7 @@ import { expensesApi } from "@/lib/api/expenses";
 import type { Expense, ExpenseStats } from "@/types/expenses";
 import { money, date } from "@/lib/format";
 import { tx } from '@/lib/i18n/tx';
-import { firstOfMonth, localDay } from '@/lib/dates';
+import { firstOfMonth, localDay, localDayOf } from '@/lib/dates';
 
 interface ExpenseCategory {
   id: string;
@@ -193,7 +193,7 @@ export default function ExpensesReportPage() {
           String(r.amount),
           r.status,
           r.createdBy?.staff ? r.createdBy.staff.firstName : "—",
-          r.paidAt ? r.paidAt.slice(0, 10) : "",
+          localDayOf(r.paidAt),
           r.notes ?? "",
         ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
       }

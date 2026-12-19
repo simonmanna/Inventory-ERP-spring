@@ -22,6 +22,7 @@ import {
 } from '@/features/reports/library-api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 const PRESET_LABELS: Record<string, string> = {
   TODAY: 'Today', YESTERDAY: 'Yesterday', THIS_MONTH: 'This month', LAST_MONTH: 'Last month',
@@ -382,7 +383,7 @@ export function ReportViewerPage() {
               {result.header.postingStatus !== 'POSTED' && <> · {tx('includes drafts')}</>}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-gray-400">
-              <span>{tx('Generated')} {new Date(result.header.generatedAt).toLocaleString()}{result.header.generatedBy ? ` · ${result.header.generatedBy}` : ''}</span>
+              <span>{tx('Generated')} {dateTime(result.header.generatedAt)}{result.header.generatedBy ? ` · ${result.header.generatedBy}` : ''}</span>
               <span title={result.header.resultHash}>{tx('Run')} {result.header.runId.slice(0, 8)}</span>
               <button
                 type="button"

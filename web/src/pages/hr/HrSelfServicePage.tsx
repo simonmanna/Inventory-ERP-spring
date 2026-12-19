@@ -30,9 +30,9 @@ import {
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
-import { timeOfDay } from '@/lib/format';
+import { timeOfDay, date as fmtDate } from '@/lib/format';
 
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '—');
+const date = (d: string | null) => (d ? fmtDate(d, 'id-ID') : '—');
 const time = timeOfDay;
 const money = (n: number | string | null | undefined) =>
   n === null || n === undefined ? '—' : `Rp ${Number(n).toLocaleString('id-ID')}`;

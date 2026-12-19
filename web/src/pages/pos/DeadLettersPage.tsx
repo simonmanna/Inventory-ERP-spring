@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 /** Wave C (C4): an offline sale refused because its fiscal period is closed or locked can be posted dated today. */
 const REDATABLE = ['sale.checkout', 'tab.settle'];
@@ -147,7 +148,7 @@ export function DeadLettersPage() {
                     </CardTitle>
                     <span className="text-xs text-muted-foreground">
                       {dl.deviceName} {tx('· seq')} {dl.deviceSeq} ·{' '}
-                      {dl.occurredAt ? new Date(dl.occurredAt).toLocaleString() : tx('no timestamp')}
+                      {dl.occurredAt ? dateTime(dl.occurredAt) : tx('no timestamp')}
                     </span>
                   </div>
                   <CardDescription className="text-rose-400">
@@ -183,7 +184,7 @@ export function DeadLettersPage() {
                   ) : (
                     <p className="text-xs text-muted-foreground">
                       <span className="font-medium capitalize">{dl.status}</span>
-                      {dl.resolvedAt ? ` on ${new Date(dl.resolvedAt).toLocaleString()}` : ''}
+                      {dl.resolvedAt ? ` on ${dateTime(dl.resolvedAt)}` : ''}
                       {dl.resolutionNote ? ` — "${dl.resolutionNote}"` : ''}
                     </p>
                   )}

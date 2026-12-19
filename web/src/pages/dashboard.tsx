@@ -19,7 +19,7 @@ import { useProducts } from '@/features/products/api';
 import { LedgerFindingsBanner } from '@/features/accounting/LedgerFindingsBanner';
 import { useAuthStore } from '@/stores/auth.store';
 import { api } from '@/lib/api';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, dateAs } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useSalesByHour, useSalesSummary, useTopItems, useItemsByGroup } from '@/pages/pos/api';
 import { tx } from '@/lib/i18n/tx';
@@ -414,7 +414,7 @@ export function DashboardPage() {
                       <div className="min-w-0 flex-1">
                         <Link to={a.href} className="block truncate text-sm hover:underline" title={a.description}>{a.description}</Link>
                         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                          <span>{new Date(a.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                          <span>{dateAs(a.at, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                           {a.amount != null && <span className="font-semibold tabular-nums text-foreground">{formatMoney(a.amount, currency)}</span>}
                         </div>
                       </div>
@@ -579,7 +579,7 @@ export function DashboardPage() {
             {tx('Data')} <strong className="text-foreground">{kpi.isError || sales.isError ? tx('Partly unavailable') : tx('Live')}</strong>
           </span>
           <span className="flex items-center gap-1.5"><RefreshCw className="h-3.5 w-3.5" />{tx('Updated')}
-            <strong className="text-foreground">{updatedAt ? new Date(updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong></span>
+            <strong className="text-foreground">{updatedAt ? dateAs(updatedAt, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong></span>
           <Link to={salesOk ? '/sales/analytics' : '/pos/reports'} className="ml-auto inline-flex items-center gap-1 font-semibold text-primary hover:underline">
             {tx('Full reports')}<ArrowRight className="h-3.5 w-3.5" />
           </Link>

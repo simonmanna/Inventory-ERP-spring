@@ -48,7 +48,8 @@ in force on the day in question.
    calendar days of the company. Several screens counted hours and showed it overdue on the due date itself.
 6. **A period includes its last day.** `to` and `as of` without a time mean the whole company day.
 7. **The web shows and reads the company's time**, whatever the device is set to: `companyClock()` for "now",
-   `localDay()` for today, `companyInstant()` for a typed time.
+   `localDay()` for today, `date()`, `dateTime()` and `dateAs()` for a stored time, `companyInstant()` for a typed time.
+   This includes chat, licence dates and the till's clock, so one moment reads the same on every screen.
 8. **Changing the zone** takes effect at once, in every report; screens that are already open follow with their next token
    refresh. It is refused (409) while it would move a posted journal
    entry into or out of a closed or locked period, or across the books lock date, because figures that were already
@@ -77,11 +78,11 @@ hour earlier, also on a reprinted receipt. Steps:
 - Due dates from a payment term were stored at local midnight and read one day early in another zone. V864 rewrites them
   as plain dates; the date shown does not change.
 - New code must use the functions above. `CompanyDayGuardTest` fails on `LocalDate.now()`, `CURRENT_DATE`, `column::date`
-  and similar, and names the function to use. `company-day-guard.test.ts` does the same for the web.
+  and similar, and names the function to use. `company-day-guard.test.ts` does the same for the web: it refuses a day
+  that is cut, and a stored time that is printed, on the clock of the device or of UTC.
 
-**Limits (next stage, TZ-2)**
+**Limits**
 
-- About 120 places in the web still print a time with the browser's zone. They show a moment; they do not cut a day.
 - The Android app uses the phone's zone for its own lists. What it sends is a moment, and the server cuts the day.
 - A branch can store a time zone, but no report uses it: a company has one calendar.
 - West of UTC, a moment at exactly 00:00:00.000 UTC is read as a typed date and keeps that date. This concerns one

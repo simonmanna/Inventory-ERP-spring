@@ -80,6 +80,7 @@ import { tx } from '@/lib/i18n/tx';
 import { ExpenseExtraFields, extraFromExpense, extraToBody } from './ExpenseExtraFields';
 import { expenseFlowApi } from '@/lib/api/expenseExtras';
 import { localDay } from '@/lib/dates';
+import { dateAs, dateTime } from '@/lib/format';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 interface Supplier {
@@ -227,11 +228,11 @@ function categoryDisplay(e: Expense): string {
 }
 
 function fmtDate(d: string) {
-  return new Date(d).toLocaleDateString("en-UG", {
+  return dateAs(d, {
     day: "2-digit",
     month: "short",
     year: "numeric",
-  });
+  }, "en-UG");
 }
 
 function staffName(
@@ -901,7 +902,7 @@ function ExpenseAuditSection({ expenseId }: { expenseId: string }) {
                     </span>
                   </p>
                   <p className="text-xs text-slate-400">
-                    {new Date(r.createdAt).toLocaleString("en-UG")}
+                    {dateTime(r.createdAt, "en-UG")}
                   </p>
                   {r.reason && (
                     <p className="text-xs text-slate-500 italic mt-0.5">

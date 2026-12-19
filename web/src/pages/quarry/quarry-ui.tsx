@@ -5,7 +5,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { StatusPill, type Tone } from '@/components/list';
 import { notify, apiMessage } from '@/lib/notify';
-import { money } from '@/lib/format';
+import { money, localDateTimeInput } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { Field, OptionalSelect, RemotePicker } from '@/pages/fleet/fleet-ui';
 import {
@@ -178,7 +178,7 @@ export function initialValues(fields: FieldSpec[], row?: object | null, defaults
     const v = r[f.name];
     if (f.type === 'checkbox') out[f.name] = v === undefined || v === null ? (defaults[f.name] ?? false) : Boolean(v);
     else if (v === undefined || v === null) out[f.name] = defaults[f.name] ?? '';
-    else if (f.type === 'datetime') out[f.name] = String(v).slice(0, 16);
+    else if (f.type === 'datetime') out[f.name] = localDateTimeInput(new Date(String(v)));
     else if (f.type === 'date') out[f.name] = String(v).slice(0, 10);
     else out[f.name] = String(v);
   }

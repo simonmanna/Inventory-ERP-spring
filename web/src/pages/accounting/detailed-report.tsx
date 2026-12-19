@@ -14,7 +14,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
-import { money, useOrgCurrency } from '@/lib/format';
+import { money, useOrgCurrency, date } from '@/lib/format';
 import { exportCSV } from '@/lib/export-csv';
 import {
   useDetailedAccountingReport,
@@ -367,7 +367,7 @@ export function DetailedAccountingReportPage() {
                                   {account.lines.map((line) => (
                                     <TableRow key={line.id}>
                                       <TableCell className="py-1 text-xs">
-                                        {new Date(line.date).toLocaleDateString()}
+                                        {date(line.date)}
                                       </TableCell>
                                       <TableCell className="py-1 font-mono text-xs">{line.entryNumber}</TableCell>
                                       <TableCell className="py-1 text-xs">{line.journalCode ?? '—'}</TableCell>

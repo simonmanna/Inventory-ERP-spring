@@ -4,6 +4,7 @@ import { CalendarClock, KeyRound, Plus } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { date, money, useOrgCurrency } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDayOf } from '@/lib/dates';
 import { compactMoney } from '@/pages/sales/dashboard/utils';
 import { compactNumber } from '@/pages/sales/reports/report-format';
 import { useOps, useOpsBuckets } from '@/components/ops-dashboard/api';
@@ -53,7 +54,7 @@ export function RentalDashboardPage() {
   const openValue = open.reduce((s, a) => s + contractValue(a), 0);
   const rate = numOrNull(utilisation.data?.utilization);
   const fleetSize = units.length;
-  const inPeriod = list.filter((a) => a.startAt.slice(0, 10) >= period.from && a.startAt.slice(0, 10) <= period.to && a.status !== 'cancelled');
+  const inPeriod = list.filter((a) => localDayOf(a.startAt) >= period.from && localDayOf(a.startAt) <= period.to && a.status !== 'cancelled');
 
   const booked = useMemo(() => rollUp(inPeriod, (a) => a.startAt, { value: contractValue }, period, period.grain), [agreements.data, period]); // eslint-disable-line react-hooks/exhaustive-deps
 

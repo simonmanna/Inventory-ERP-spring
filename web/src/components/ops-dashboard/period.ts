@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { tx } from '@/lib/i18n/tx';
-import { companyClock } from '@/lib/dates';
+import { companyClock, localDayOf } from '@/lib/dates';
 
 /** The period filter shared by the operations dashboards; kept in the URL so a view can be linked. */
 export type PeriodKey = '30d' | '90d' | 'ytd' | '12m';
@@ -56,7 +56,7 @@ export function usePeriod(fallback: PeriodKey = '90d') {
 
 /** The bucket a date belongs to: the day, the Monday of its week, or the first of its month. */
 export function bucketKey(value: string, grain: Grain): string {
-  const iso = value.slice(0, 10);
+  const iso = localDayOf(value);
   if (grain === 'day') return iso;
   if (grain === 'month') return `${iso.slice(0, 7)}-01`;
   const d = parse(iso);

@@ -2,6 +2,7 @@ import { AlertTriangle, BadgeCheck, ShieldAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 import { licenseSeverity, useLicense, type LicenseStatus } from '@/features/license/api';
 
 /**
@@ -91,5 +92,5 @@ function describe(status: LicenseStatus, severity: 'info' | 'warn' | 'error') {
 }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  return dateAs(iso, { day: 'numeric', month: 'long', year: 'numeric' });
 }

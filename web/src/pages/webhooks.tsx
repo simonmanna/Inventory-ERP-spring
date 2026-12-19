@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { date, dateTime } from '@/lib/format';
 
 interface Endpoint {
   id: string;
@@ -99,7 +100,7 @@ export function WebhooksPage() {
                     <code className="truncate text-xs">{ep.url}</code>
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground">
-                    {ep.events.length === 0 ? tx('all events') : `${ep.events.length} event(s)`} {tx('· created')} {new Date(ep.createdAt).toLocaleDateString()}
+                    {ep.events.length === 0 ? tx('all events') : `${ep.events.length} event(s)`} {tx('· created')} {date(ep.createdAt)}
                   </div>
                 </div>
                 <div className="flex gap-1">
@@ -131,7 +132,7 @@ export function WebhooksPage() {
                   <div>
                     <div className="font-mono text-xs">{d.eventName}</div>
                     <div className="text-xs text-muted-foreground">
-                      {new Date(d.createdAt).toLocaleString()} {tx('· attempt')} {d.attempts}
+                      {dateTime(d.createdAt)} {tx('· attempt')} {d.attempts}
                     </div>
                   </div>
                   <Badge

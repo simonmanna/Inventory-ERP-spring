@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAuthStore } from '@/stores/auth.store';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 import { useProductOptions } from '@/features/manufacturing/options';
 import {
   type OrderStage,
@@ -193,7 +194,7 @@ export function OrderStagesPanel({ orderId }: { orderId: string }) {
                                   <MfgStatus status={lot.qcStatus} kind="qc" size="xs" />
                                   <span className="text-muted-foreground">{tx('Held')}: <b className="tabular-nums text-foreground">{qty(lot.qtyHeld)}</b></span>
                                   {lot.qcStatus === 'curing' && lot.qcPassDueAt && (
-                                    <span className="text-muted-foreground">· {tx('due')} {new Date(lot.qcPassDueAt).toLocaleString()}</span>
+                                    <span className="text-muted-foreground">· {tx('due')} {dateTime(lot.qcPassDueAt)}</span>
                                   )}
                                 </div>
                                 {decidable && (

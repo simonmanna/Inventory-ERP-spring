@@ -25,6 +25,7 @@ import {
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { date as fmtDate } from '@/lib/format';
 
 const DOCUMENT_TYPES = [
   'CONTRACT',
@@ -37,7 +38,7 @@ const DOCUMENT_TYPES = [
   'OTHER',
 ];
 
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '—');
+const date = (d: string | null) => (d ? fmtDate(d, 'id-ID') : '—');
 
 const daysUntil = (d: string | null) =>
   d ? Math.ceil((new Date(d).getTime() - Date.now()) / 86400000) : null;

@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { tx } from '@/lib/i18n/tx';
 import { companyInstant, localDay } from '@/lib/dates';
-import { timeOfDay } from '@/lib/format';
+import { timeOfDay, date } from '@/lib/format';
 
 const STATUS_STYLE: Record<string, string> = {
   PRESENT: 'bg-emerald-100 text-emerald-800',
@@ -103,7 +103,7 @@ export function HrAttendancePage() {
                       {a.employee?.employeeCode} · {a.employee?.firstName}{a.employee?.lastName ? ' ' + a.employee?.lastName : ''}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {a.date}{a.shift ? ` · ${a.shift.name}` : ''} · {timeOfDay(a.checkInAt)}
+                      {date(a.date)}{a.shift ? ` · ${a.shift.name}` : ''} · {timeOfDay(a.checkInAt)}
                       {a.checkOutAt ? `–${timeOfDay(a.checkOutAt)}` : ''}
                     </p>
                   </div>

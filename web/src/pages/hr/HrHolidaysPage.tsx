@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { tx } from '@/lib/i18n/tx';
 import { companyClock } from '@/lib/dates';
+import { dateAs } from '@/lib/format';
 
 export function HrHolidaysPage() {
   const year = companyClock().getFullYear();
@@ -55,7 +56,7 @@ export function HrHolidaysPage() {
                   <div>
                     <p className="text-sm font-medium">{h.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(h.date).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                      {dateAs(h.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, 'id-ID')}
                     </p>
                   </div>
                 </div>

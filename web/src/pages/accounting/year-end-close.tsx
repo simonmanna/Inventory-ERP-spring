@@ -13,6 +13,8 @@ import { useFiscalPeriods, useClosePeriod, useLockPeriod, useReopenPeriod } from
 import { format } from 'date-fns';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
+import { wallDay } from '@/lib/format';
 
 const STATUS_BADGES: Record<string, { label: string; variant: string }> = {
   open: { label: tx('Open'), variant: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
@@ -107,10 +109,10 @@ export function YearEndClosePage() {
                     <TableRow key={p.id} className="hover:bg-muted/20">
                       <TableCell className="text-xs font-medium">{p.name}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {format(new Date(p.startDate), 'MMM d, yyyy')}
+                        {format(wallDay(p.startDate), 'MMM d, yyyy')}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {format(new Date(p.endDate), 'MMM d, yyyy')}
+                        {format(wallDay(p.endDate), 'MMM d, yyyy')}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className={`text-[10px] font-medium ${badge.variant}`}>
@@ -118,7 +120,7 @@ export function YearEndClosePage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {p.closedAt ? format(new Date(p.closedAt), 'MMM d, yyyy HH:mm') : '—'}
+                        {p.closedAt ? format(companyClock(new Date(p.closedAt)), 'MMM d, yyyy HH:mm') : '—'}
                       </TableCell>
                       <TableCell className="text-right pr-4">
                         <div className="flex items-center justify-end gap-1.5">

@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import {
   companyClock, companyInstant, companyZone, dayFromToday, firstOfMonth, firstOfYear, lastOfMonth, localDay, localDayOf,
 } from '../dates';
+import { date, dateAs, dateTime, timeOfDay } from '../format';
 
 /** The company's zone decides the day, whatever zone the device is set to (ADR-S105). */
 const DEVICES: [string, number][] = [['UTC', 12], ['Africa/Juba', 14], ['Africa/Kampala', 15], ['America/New_York', 8], ['Asia/Kolkata', 17]];
@@ -57,6 +58,27 @@ describe.each(DEVICES)('on a device set to %s', (tz, noonUtc) => {
     company('America/New_York');
     expect(localDayOf('2026-11-30T00:00:00.000Z')).toBe('2026-11-30');
     expect(localDayOf(null)).toBe('');
+  });
+
+  it('keeps the end of a typed period on its last day', () => {
+    company('Africa/Juba');
+    expect(localDayOf('2026-12-31T23:59:59.999Z')).toBe('2026-12-31'); // a fiscal year's end, an as-of date
+    expect(localDayOf('2026-12-31T23:59:59Z')).toBe('2027-01-01'); // a sale at 01:59:59
+  });
+
+  it('prints stored times on the company clock', () => {
+    company('Africa/Juba');
+    const sale = '2026-11-30T22:05:00Z'; // 1 December, 00:05 in Juba
+    expect(date(sale, 'en-GB')).toBe('01/12/2026');
+    expect(dateTime(sale, 'en-GB')).toBe('01/12/2026, 00:05:00');
+    expect(dateAs(sale, { day: 'numeric', month: 'short' }, 'en-GB')).toBe('1 Dec');
+    expect(dateAs(sale, { day: 'numeric', hour: '2-digit', minute: '2-digit' }, 'en-GB')).toMatch(/^1,? (at )?00:05$/);
+    expect(timeOfDay(sale)).toBe('00:05');
+    expect(date(Date.parse(sale), 'en-GB')).toBe('01/12/2026');
+    // a typed day keeps its date, at its start and at its end
+    expect(date('2026-11-30T00:00:00.000Z', 'en-GB')).toBe('30/11/2026');
+    expect(dateAs('2026-11-30T23:59:59.999Z', { day: 'numeric', month: 'short' }, 'en-GB')).toBe('30 Nov');
+    expect([date(null), dateTime(undefined), dateAs('', { month: 'short' })]).toEqual(['-', '-', '-']);
   });
 
   it('turns a typed time into the instant it means in the company, and back', () => {

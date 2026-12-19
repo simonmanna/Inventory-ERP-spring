@@ -50,7 +50,7 @@ import {
 } from '@/features/tables/utils';
 import { tx } from '@/lib/i18n/tx';
 import { companyInstant, localDay } from '@/lib/dates';
-import { localDateTimeInput } from '@/lib/format';
+import { localDateTimeInput, dateAs } from '@/lib/format';
 
 interface FormState {
   tableId: string;
@@ -290,11 +290,11 @@ export const ReservationsPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-xs text-slate-500">
-                      {new Date(r.startAt).toLocaleString([], {
+                      {dateAs(r.startAt, {
                         dateStyle: 'medium',
                         timeStyle: 'short',
                       })}{' '}
-                      – {new Date(r.endAt).toLocaleTimeString([], { timeStyle: 'short' })}{' '}
+                      – {dateAs(r.endAt, { timeStyle: 'short' })}{' '}
                       · {r.partySize} {tx('pax')}
                       {r.phone ? ` · ${r.phone}` : ''}
                     </div>

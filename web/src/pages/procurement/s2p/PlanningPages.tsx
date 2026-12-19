@@ -22,6 +22,7 @@ import {
 } from '@/features/procurement/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { localDayOf } from '@/lib/dates';
 
 /**
  * Replenishment (ADR-PROCUREMENT-001 wave 7): reorder rules per product and store, and what to buy now. Suggestions
@@ -183,7 +184,7 @@ export function PortalLinkButton({ documentType, documentId, partnerId, label }:
       const link = await portalApi.issue({ documentType, documentId, partnerId });
       const url = `${window.location.origin}${link.path}`;
       try { await navigator.clipboard.writeText(url); } catch { /* clipboard may be blocked; the prompt below shows it */ }
-      window.prompt(tx('Send this link to the supplier (copied). It expires on {{d}}.', { d: link.expiresAt.slice(0, 10) }), url);
+      window.prompt(tx('Send this link to the supplier (copied). It expires on {{d}}.', { d: localDayOf(link.expiresAt) }), url);
     } catch (e) {
       notify.error(tx('Could not create the link'), errMsg(e));
     }

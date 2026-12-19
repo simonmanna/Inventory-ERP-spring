@@ -34,7 +34,7 @@ import {
   type Treatment,
 } from '@/features/costing/api';
 import { notify } from '@/lib/notify';
-import { date, money } from '@/lib/format';
+import { date, money, dateAs, dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { localDay } from '@/lib/dates';
 
@@ -262,7 +262,7 @@ export function LandedCostVoucherEditPage() {
     const t = setTimeout(async () => {
       try {
         await save.mutateAsync({ id, body: JSON.parse(bodyKey) });
-        setSavedAt(new Date().toLocaleTimeString());
+        setSavedAt(dateAs(new Date(), { timeStyle: 'medium' }));
       } catch { /* shown on explicit save */ }
     }, 3000);
     return () => clearTimeout(t);
@@ -799,7 +799,7 @@ function PreviewStatus({ preview }: { preview: any }) {
   return (
     <Card className={stale || preview.warnings?.length ? 'border-amber-500' : ''}>
       <CardContent className="space-y-1 pt-4 text-sm">
-        <p className="text-muted-foreground">{tx('Preview computed at {{t}}', { t: new Date(preview.computedAt).toLocaleString() })}
+        <p className="text-muted-foreground">{tx('Preview computed at {{t}}', { t: dateTime(preview.computedAt) })}
           {stale && <Badge variant="destructive" className="ml-2">{tx('Changed since you opened it — review again')}</Badge>}</p>
         {(preview.warnings ?? []).map((w: string) => <p key={w} className="text-amber-700">⚠ {w}</p>)}
       </CardContent>

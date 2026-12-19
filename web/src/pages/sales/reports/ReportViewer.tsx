@@ -14,6 +14,7 @@ import { exportPDF } from '@/lib/export-pdf';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
+import { dateTime } from '@/lib/format';
 import {
   downloadReport, useReportCatalog, useReportLookups, useReportRun, type ReportColumn, type ReportDef, type ReportKpi,
   type ReportParams, type ReportResult, type ReportRow,
@@ -272,7 +273,7 @@ function printReport(report: ReportResult) {
     .k b{display:block;font-size:14px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #e5e5e5;padding:4px 6px;text-align:left}
     th{background:#f4f4f4;font-size:11px;text-transform:uppercase}.r{text-align:right;font-variant-numeric:tabular-nums}tfoot td{font-weight:700;border-top:2px solid #999}
     @page{size:${headers.length > 7 ? 'landscape' : 'portrait'};margin:12mm}</style></head><body>
-    <h1>${esc(report.title)}</h1><p>${esc(report.from)} – ${esc(report.to)} · ${esc(tx('Printed'))} ${new Date().toLocaleString()}</p>
+    <h1>${esc(report.title)}</h1><p>${esc(report.from)} – ${esc(report.to)} · ${esc(tx('Printed'))} ${dateTime(new Date())}</p>
     <div class="k">${report.kpis.map((k) => `<div>${esc(k.label)}<b>${esc(formatCell(k.value, k.type))}</b></div>`).join('')}</div>
     <table><thead><tr>${headers.map((h, i) => `<th class="${num[i] ? 'r' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
     <tbody>${body.map((r) => `<tr>${r.map((c, i) => `<td class="${num[i] ? 'r' : ''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody>

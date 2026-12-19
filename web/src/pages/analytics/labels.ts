@@ -1,5 +1,6 @@
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDayOf } from '@/lib/dates';
 import type { Format } from './api';
 
 /** Every label of the dashboards, by the key the server sends. Unknown keys show as sent. */
@@ -134,7 +135,7 @@ export function formatValue(v: unknown, format: Format): string {
     case 'percent': return `${number(v)}%`;
     case 'count': return number(v, 0);
     case 'qty': return number(v);
-    case 'date': return String(v).slice(0, 10);
+    case 'date': return localDayOf(String(v));
     default: return kpiLabel(String(v));
   }
 }

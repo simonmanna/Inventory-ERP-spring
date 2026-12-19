@@ -14,6 +14,7 @@ import { usePosSettings } from '@/features/pos/api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 function saleAmount(sale: FailedSale): number | null {
   const tenders = sale.payload?.tenders;
@@ -56,7 +57,7 @@ const FailedSaleRow: React.FC<{
     <div className="rounded-md border border-rose-400/30 bg-rose-500/5 p-3 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <span className="font-mono text-xs opacity-70">{sale.idempotencyKey.slice(0, 8).toUpperCase()}</span>
-        <span className="text-xs opacity-70">{new Date(sale.createdAt).toLocaleString()}</span>
+        <span className="text-xs opacity-70">{dateTime(sale.createdAt)}</span>
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
         <span className="truncate">{sale.endpoint ?? '/pos/checkout'}</span>

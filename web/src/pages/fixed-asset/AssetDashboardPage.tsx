@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { formatCurrency } from '@/lib/utils';
 import { useAssetDashboardSummary, useAssetDashboardUpcoming } from '@/features/fixed-asset/api';
 import { tx } from '@/lib/i18n/tx';
+import { date } from '@/lib/format';
 
 export function AssetDashboardPage() {
   const navigate = useNavigate();
@@ -76,7 +77,7 @@ export function AssetDashboardPage() {
             {upcoming?.maintenanceDue?.length ? upcoming.maintenanceDue.map((m: any) => (
               <div key={m.id} className="flex justify-between py-1 text-sm border-b last:border-0">
                 <span>{m.asset?.name ?? m.title}</span>
-                <span className="text-muted-foreground">{m.nextMaintenanceDate ? new Date(m.nextMaintenanceDate).toLocaleDateString() : ''}</span>
+                <span className="text-muted-foreground">{m.nextMaintenanceDate ? date(m.nextMaintenanceDate) : ''}</span>
               </div>
             )) : <p className="text-sm text-muted-foreground">{tx('No upcoming maintenance')}</p>}
           </CardContent>
@@ -87,7 +88,7 @@ export function AssetDashboardPage() {
             {upcoming?.warrantyExpiring?.length ? upcoming.warrantyExpiring.map((w: any) => (
               <div key={w.id} className="flex justify-between py-1 text-sm border-b last:border-0">
                 <span>{w.asset?.name ?? ''}</span>
-                <span className="text-muted-foreground">{new Date(w.warrantyEnd).toLocaleDateString()}</span>
+                <span className="text-muted-foreground">{date(w.warrantyEnd)}</span>
               </div>
             )) : <p className="text-sm text-muted-foreground">{tx('No expiring warranties')}</p>}
           </CardContent>

@@ -18,15 +18,16 @@ import { HrAccessPanel } from './HrAccessPanel';
 import { HrLifecycleActions } from './HrLifecycleActions';
 import { EmployeeSalesTeamsCard } from './EmployeeSalesTeamsCard';
 import { tx } from '@/lib/i18n/tx';
+import { date as fmtDate, dateTime as fmtDateTime } from '@/lib/format';
 
 const fmt = (n: number | string | null | undefined) =>
   n === null || n === undefined ? '—' : `Rp ${Number(n).toLocaleString('id-ID')}`;
 
 const date = (d: string | null | undefined) =>
-  d ? new Date(d).toLocaleDateString('id-ID') : '—';
+  d ? fmtDate(d, 'id-ID') : '—';
 
 const dateTime = (d: string | null | undefined) =>
-  d ? new Date(d).toLocaleString('id-ID') : '—';
+  d ? fmtDateTime(d, 'id-ID') : '—';
 
 const EMP_TYPE_STYLE: Record<string, string> = {
   FULL_TIME: 'bg-emerald-100 text-emerald-800',

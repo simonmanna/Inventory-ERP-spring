@@ -22,6 +22,8 @@ import { apiMessage, notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
+import { localDay, localDayOf } from '@/lib/dates';
+import { wallDay } from '@/lib/format';
 
 export function CurrencyPage() {
   const { data: currencies, isLoading: currLoading } = useCurrencies();
@@ -33,7 +35,7 @@ export function CurrencyPage() {
     fromChoice ?? (baseCode !== 'USD' ? 'USD' : (currencies?.find((c) => c.code !== baseCode)?.code ?? ''));
   const [toCode, setToCode] = useState(baseCode);
   const [rate, setRate] = useState('');
-  const [asOf, setAsOf] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+  const [asOf, setAsOf] = useState(() => localDay());
   const [rateType, setRateType] = useState<RateType>('official');
   const [dialogOpen, setDialogOpen] = useState(false);
   const { data: rates, isLoading: ratesLoading, refetch } = useCurrencyRates({ fromCode, toCode, rateType });
@@ -161,7 +163,7 @@ export function CurrencyPage() {
           <div>
             <p className="font-medium">{tx('No approved exchange rate in the last 3 days for:')}</p>
             <p>
-              {missing.map((m) => `${m.currency} (${m.latestRateDate ? tx('last {{v1}}', { v1: format(new Date(m.latestRateDate), 'MMM d, yyyy') }) : tx('never')})`).join(' · ')}
+              {missing.map((m) => `${m.currency} (${m.latestRateDate ? tx('last {{v1}}', { v1: format(wallDay(localDayOf(m.latestRateDate)), 'MMM d, yyyy') }) : tx('never')})`).join(' · ')}
             </p>
           </div>
         </div>
@@ -248,7 +250,7 @@ export function CurrencyPage() {
                         {Number(r.rate).toLocaleString(undefined, { maximumFractionDigits: 8 })}
                       </TableCell>
                       <TableCell className="text-right text-xs text-muted-foreground pr-4">
-                        {format(new Date(r.asOf), 'MMM d, yyyy')}
+                        {format(wallDay(localDayOf(r.asOf)), 'MMM d, yyyy')}
                       </TableCell>
                     </TableRow>
                   ))
@@ -275,7 +277,7 @@ export function CurrencyPage() {
                     <TableCell className="text-xs font-semibold">
                       {Number(r.rate).toLocaleString(undefined, { maximumFractionDigits: 8 })}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{format(new Date(r.asOf), 'MMM d, yyyy')}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{format(wallDay(localDayOf(r.asOf)), 'MMM d, yyyy')}</TableCell>
                     <TableCell className="text-right pr-4">
                       {canApprove && (
                         <div className="flex justify-end gap-2">

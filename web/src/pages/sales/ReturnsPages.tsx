@@ -125,7 +125,7 @@ export function ReturnDetailPage() {
       <div className="rounded-xl border bg-card p-4 text-sm shadow-sm">
         <p>{tx('Customer')}: {r.partnerName} · {tx('Reason')}: {REASONS[r.reason]} · {r.physicalReturn ? tx('Goods returned') : tx('Claim without goods')}</p>
         {r.creditNoteId && <button className="text-primary hover:underline" onClick={() => navigate(`/credit-notes/${r.creditNoteId}`)}>{r.creditNoteNumber ?? tx('Credit note')}</button>}
-        {r.creditReversed && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800 dark:bg-red-900/40 dark:text-red-200">{tx('Credit note reversed')}{r.creditReversedAt ? ` · ${new Date(r.creditReversedAt).toLocaleDateString()}` : ''}</span>}
+        {r.creditReversed && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800 dark:bg-red-900/40 dark:text-red-200">{tx('Credit note reversed')}{r.creditReversedAt ? ` · ${date(r.creditReversedAt)}` : ''}</span>}
         {r.replacementOrderId && <button className="ml-3 text-primary hover:underline" onClick={() => navigate(`/sales/orders/${r.replacementOrderId}`)}>{tx('Replacement order')}</button>}
         <table className="mt-3 w-full text-sm">
           <thead className="text-left text-xs text-muted-foreground"><tr><th>{tx('Line')}</th><th>{tx('Delivery')}</th><th className="text-right">{tx('Claimed')}</th><th className="text-right">{tx('Received')}</th><th>{tx('Disposition')}</th><th className="text-right">{tx('Credited')}</th></tr></thead>
