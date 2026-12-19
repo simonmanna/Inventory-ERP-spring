@@ -70,7 +70,7 @@ same points as Nest. No subscribers in this module.
 
 - **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Order and receipt
   periods, supplier scorecards, bill ageing and delivery dates use the company's day; a bare end date includes the
-  whole day.
+  whole day. "Overdue" and "due soon" in the supplier list count the same days as the ageing report.
 - **IIP N15 / M-17 (2026-11-30, pending owner review).** A goods-receipt draft created without `receivedAt` is stored
   with `receivedAt` = `createdAt` (one timestamp) and is dated when it is posted (`receivedAt` set to the post time,
   stock, GRNI, FX rate and the backdate limit use it). Nest kept the creation time, so a draft keyed in more than
