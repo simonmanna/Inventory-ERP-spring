@@ -141,6 +141,9 @@ docker compose up -d --build
 curl -fsS http://localhost:3001/api/v1/health/ready
 ```
 
+The `seed` profile is for demos: it creates the company `DEMO` with sample staff whose passwords and PINs are in this
+repository. For real customers leave it out and follow `docs/runbooks/inventory-production-server.md`.
+
 ## 4. Upgrade and rollback
 
 Scripted (Linux/macOS: `scripts/upgrade.sh`, Windows: `scripts/upgrade.ps1`):
@@ -490,7 +493,8 @@ Configuration → *Opening stock import* (`/inventory/opening-stock`); API: `/ap
    base unit; serials separated by `|`), fill it, upload it and **Preview** (`inventory_valuation:manage`). Fix every
    row error; check the journal (Dr stock / Cr opening equity) and the total.
 4. **Approve and import** (`inventory_valuation:post`). Each batch (at most 2,000 rows of one location) posts on its
-   own. For maker-checker, configure an approval workflow for entity type `opening_stock_import` (the approval is bound
+   own. A new company separates duties: whoever previewed the file first cannot import it; a second person opens the
+   same file, previews it and imports it. For a formal approval step as well, configure an approval workflow for entity type `opening_stock_import` (the approval is bound
    to the preview token).
 5. If the run is *partial* or *failed*, open it, read the batch error, fix the cause and **Retry** the batch (a stale
    batch shows its journal as it would post now; approve it again). The same file cannot be imported twice.
