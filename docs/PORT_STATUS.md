@@ -2315,10 +2315,11 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 
 [ADR](adr/ADR-S105-company-time-zone.md). Each company's own time zone cuts its days, weeks, months, quarters and years
 in every report, filter, due date and receipt, in Java, SQL and the web.
-- [x] TZ-1: one rule in Java and SQL, all period bounds and "today", views, due-date repair, web helpers, zone-change
-  lock, guard tests (`CompanyDayFunctionsIT`, `CompanyDayBoundariesIT`, `TimeZoneLockIT`, `CompanyDayGuardTest`)
+- [x] One rule in Java and SQL, all period bounds and "today", views, due-date repair, every date and time on the web
+  screens, zone-change lock, guard tests (`CompanyDayFunctionsIT`, `CompanyDayBoundariesIT`, `TimeZoneLockIT`,
+  `CompanyDayGuardTest`, `company-day-guard.test.ts`)
 - [ ] Owner approval of the deviations, then the zone of each company on live
-- [ ] TZ-2: remaining time displays in the web, own lists of the Android app
+- [ ] The Android app's own lists, which use the phone's zone
 
 ## Fixed-asset ledger (ADR-S103, 2026-12-08: readiness review findings F1–F11, owner decisions D1–D4)
 
