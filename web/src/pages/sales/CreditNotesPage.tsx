@@ -10,13 +10,12 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { ListPageHeader } from '@/components/list';
 import { api } from '@/lib/api';
 import { idempotentPost } from '@/lib/idempotent-request';
-import { apiErrorMessage } from '@/lib/api-error';
+import { apiErrorMessage, notifyApiError } from '@/lib/api-error';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { useAuthStore } from '@/stores/auth.store';
-import { useIdempotencyKey } from '@/lib/idempotency';
 
 interface Row { id: string; documentNumber: string; status: string; issueDate: string; totalAmount: number; amountResidual: number; partnerId: string; partnerName: string | null; creditType: string | null }
 const th = 'px-3 py-2';
@@ -81,18 +80,16 @@ function NewCreditNote({ onClose, onDone }: { onClose: () => void; onDone: () =>
   const [type, setType] = useState('price_adjustment');
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
-  // SF-34: one key per action (kept across a retry after a lost answer), and no second click while it runs.
-  const idem = useIdempotencyKey();
+  // SF-34: idempotentPost keeps one key across a retry after a lost answer; no second click while it runs.
   const [busy, setBusy] = useState(false);
   const submit = () => {
     setBusy(true);
-    api.post('/sales/credit-notes', { partnerId, type, reason, lines: [{ description: reason, quantity: 1, unitPrice: Number(amount) }] }, idem.config())
-      .then((res) => {
-        idem.settle();
-        if ((res.data as { needsApproval?: boolean })?.needsApproval) toast.info(tx('Saved as a draft and sent for approval; post it once approved'));
+    idempotentPost<{ needsApproval?: boolean }>('/sales/credit-notes', { partnerId, type, reason, lines: [{ description: reason, quantity: 1, unitPrice: Number(amount) }] })
+      .then((created) => {
+        if (created?.needsApproval) toast.info(tx('Saved as a draft and sent for approval; post it once approved'));
         onDone(); onClose();
       })
-      .catch((e) => { idem.settle(e); toast.error(apiErrorMessage(e, tx('Could not create the credit note'))); })
+      .catch((e) => notifyApiError(e, tx('Could not create the credit note')))
       .finally(() => setBusy(false));
   };
   return (
@@ -114,13 +111,12 @@ function AllocateDialog({ note, onClose, onDone }: { note: Row; onClose: () => v
   const open = (data ?? []).filter((i) => i.status === 'posted' && Number(i.amountResidual) > 0);
   const [documentId, setDocumentId] = useState('');
   const [amount, setAmount] = useState(String(note.amountResidual));
-  const idem = useIdempotencyKey();
   const [busy, setBusy] = useState(false);
   const submit = () => {
     setBusy(true);
-    api.post(`/sales/credit-notes/${note.id}/allocate`, { documentId, amount: Number(amount) }, idem.config())
-      .then(() => { idem.settle(); onDone(); onClose(); })
-      .catch((e) => { idem.settle(e); toast.error(apiErrorMessage(e, tx('Could not allocate'))); })
+    idempotentPost(`/sales/credit-notes/${note.id}/allocate`, { documentId, amount: Number(amount) })
+      .then(() => { onDone(); onClose(); })
+      .catch((e) => notifyApiError(e, tx('Could not allocate')))
       .finally(() => setBusy(false));
   };
   return (
