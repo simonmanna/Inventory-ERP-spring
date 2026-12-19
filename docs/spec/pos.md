@@ -1131,7 +1131,8 @@ No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026
 
 ### Terminals readiness W3 — enhancements and evidence (2026-12-17, branch `phase/R-pos-ready-w3`, on top of W2b)
 
-Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5). Migration
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5).
+Migration
 `V863__pos_recipe_combo_variant.sql`.
 
 1. **Recipe ingredient or combo component as a product variant** (`MenuProduct.variantId`, `ComboItem.variantId`).
@@ -1263,7 +1264,8 @@ a cashier needs no back-office permission and sees no cost price.
    `GET /pos/catalog/resolve-barcode` carry `saleBlocked: true` on a product the lifecycle policy blocks for the till
    (ADR-S086 §6: not released yet, obsolete). The key is absent on every other product. The retail grid gives such a
    product no tile, no search hit and no place in the category counts (`features/pos/sale-blocked.ts`; the first
-   version filtered the mapped tile objects, which do not carry the flag, and hid nothing on live). The order routes are unchanged: they still refuse it (`LIFECYCLE_BLOCKED`), so a scan or an
+   version filtered the mapped tile objects, which do not carry the flag, and hid nothing on live). The order routes
+   are unchanged: they still refuse it (`LIFECYCLE_BLOCKED`), so a scan or an
    older till gets the same message as before. Before, the tile was shown and the sale refused on the first tap.
 8. **Open shift and close shift (web, live test 2026-12-18).** The open-shift dialog starts on the register this
    device used last (it started on the first register by code). The wallet and bank table of the shift close shows
