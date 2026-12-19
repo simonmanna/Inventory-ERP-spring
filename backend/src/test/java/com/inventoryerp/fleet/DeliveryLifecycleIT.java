@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.inventory.audit.InventoryAuditSupport;
 import com.inventoryerp.invoicing.web.InvoiceController;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +74,7 @@ class DeliveryLifecycleIT extends InventoryAuditSupport {
     }
 
     String today() {
-        return LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).toString();
+        return companyToday().toString();
     }
 
     record Delivered(String invoice, String deliveryOrder, String product, String customer) {}

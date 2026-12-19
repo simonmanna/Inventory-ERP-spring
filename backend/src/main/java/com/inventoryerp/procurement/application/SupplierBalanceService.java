@@ -29,8 +29,8 @@ public class SupplierBalanceService {
 
     /**
      * Per partner: open (gross open items: bills, receipts not billed yet and, accounting Wave D1, unpaid credit
-     * expenses), overdue (due at least one full day ago, as the aging's buckets), dueSoon (due within 7 days, not
-     * overdue), unapplied (unapplied payments). Five organisation parameters.
+     * expenses), overdue (due before the company's today, as the aging's buckets), dueSoon (due today or within 7
+     * days), unapplied (unapplied payments). Five organisation parameters.
      */
     private static final String AP_BY_PARTNER = "WITH items AS (SELECT b.\"partnerId\", b.base AS amt,"
             + " coalesce(b.\"dueDate\", b.\"issueDate\") AS due FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b UNION ALL"
@@ -38,8 +38,8 @@ public class SupplierBalanceService {
             + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT x.\"partnerId\", x.base,"
             + " coalesce(x.\"dueDate\", x.\"issueDate\") FROM (" + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x), open AS"
             + " (SELECT \"partnerId\", sum(amt) AS open,"
-            + " coalesce(sum(amt) FILTER (WHERE due <= now() - interval '1 day'), 0) AS overdue, coalesce(sum(amt)"
-            + " FILTER (WHERE due > now() - interval '1 day' AND due < now() + interval '7 days'), 0) AS \"dueSoon\""
+            + " coalesce(sum(amt) FILTER (WHERE company_day(due) < company_today()), 0) AS overdue, coalesce(sum(amt)"
+            + " FILTER (WHERE company_day(due) BETWEEN company_today() AND company_today() + 7), 0) AS \"dueSoon\""
             + " FROM items GROUP BY 1), un AS (SELECT u.\"partnerId\", sum(u.base) AS unapplied FROM ("
             + ApOpenItemsSql.UNAPPLIED_SUPPLIER_PAYMENTS + ") u GROUP BY 1), ap AS (SELECT coalesce(o.\"partnerId\","
             + " un.\"partnerId\") AS \"partnerId\", coalesce(o.open, 0) - coalesce(un.unapplied, 0) AS payable,"

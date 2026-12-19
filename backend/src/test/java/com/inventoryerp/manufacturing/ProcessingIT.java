@@ -262,7 +262,7 @@ class ProcessingIT extends MfgTestSupport {
         assertThat(balance(wipAccount).subtract(wipBefore)).isCloseTo(new BigDecimal("1200"), cents());
         assertThat(balance(mapped("cogs")).subtract(cogsBefore)).isCloseTo(BigDecimal.ZERO, cents());
 
-        String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        String today = demoToday().toString();
         keyed("/costing/cost-adjustment-runs", Map.of("from", today, "to", today));
 
         // Of the $1,200: 48 t of blocks → 20 t sold ($500 to COGS), 8 t polished and 20 t on hand stay in inventory.
@@ -701,7 +701,7 @@ class ProcessingIT extends MfgTestSupport {
         String customer = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"updatedAt\")"
                 + " VALUES (?, ?, ?, ?, true, now())").params(customer, demoOrg, "PC-" + suffix(), "Buyer " + suffix()).update();
-        String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        String today = demoToday().toString();
         Map<String, Object> invoice = Map.of("partnerId", customer, "issueDate", today, "lines", List.of(Map.of("productId", semi,
                 "quantity", 2, "unitPrice", 50)));
         String id = ok(200, "POST", "/invoices", invoice).get("id").asString();
@@ -806,7 +806,7 @@ class ProcessingIT extends MfgTestSupport {
         String customer = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"updatedAt\")"
                 + " VALUES (?, ?, ?, ?, true, now())").params(customer, demoOrg, "PN-" + suffix(), "Buyer " + suffix()).update();
-        String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        String today = demoToday().toString();
         String ok = ok(200, "POST", "/invoices", Map.of("partnerId", customer, "issueDate", today, "lines", List.of(Map.of("productId", semi,
                 "quantity", 4, "unitPrice", 50)))).get("id").asString();
         ok(200, "POST", "/invoices/" + ok + "/post", null);

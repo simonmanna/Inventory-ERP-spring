@@ -3,7 +3,6 @@ package com.inventoryerp.crm;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -133,7 +132,7 @@ class CrmSuiteIT extends ApiTestSupport {
     @DisplayName("won / lost / reopen; kanban columns, grouped table, list filters; legacy route stays in sync")
     void outcomes() {
         JsonNode a = opportunity("Win me " + sfx, Map.of("priority", 3, "expectedClose",
-                LocalDate.now().plusDays(5).toString()));
+                demoToday().plusDays(5).toString()));
         JsonNode b = opportunity("Lose me " + sfx, Map.of());
         String reason = ok(200, "GET", "/crm/config/lookups", null).get("lostReasons").get(0).get("id").asString();
         JsonNode won = ok(200, "POST", "/crm/opportunities/" + a.get("id").asString() + "/won", null);
@@ -176,7 +175,7 @@ class CrmSuiteIT extends ApiTestSupport {
         JsonNode opp = opportunity("Follow me " + sfx, Map.of());
         String id = opp.get("id").asString();
         JsonNode act = ok(201, "POST", "/crm/planner", Map.of("type", "call", "title", "Call back", "dealId", id,
-                "dueAt", LocalDate.now().minusDays(1).toString(), "remindAt", LocalDate.now().minusDays(2).toString()));
+                "dueAt", demoToday().minusDays(1).toString(), "remindAt", demoToday().minusDays(2).toString()));
         assertThat(ok(200, "GET", "/crm/opportunities/" + id, null).get("activityState").asString())
                 .isEqualTo("overdue");
         assertThat(ok(200, "GET", "/crm/planner?state=overdue", null).get("counts").get("overdue").asInt())
@@ -184,7 +183,7 @@ class CrmSuiteIT extends ApiTestSupport {
         assertThat(as("POST", "/crm/planner", Map.of("type", "fax", "title", "x")).status()).isEqualTo(400);
         JsonNode done = ok(200, "POST", "/crm/planner/" + act.get("id").asString() + "/done", Map.of("outcome",
                 "Interested", "followUp", Map.of("type", "meeting", "title", "Demo", "dueAt",
-                        LocalDate.now().plusDays(3).toString())));
+                        demoToday().plusDays(3).toString())));
         assertThat(done.get("status").asString()).isEqualTo("done");
         assertThat(done.get("followUp").get("dealId").asString()).isEqualTo(id);
         assertThat(ok(200, "GET", "/crm/opportunities/" + id, null).get("activityState").asString())
@@ -299,7 +298,7 @@ class CrmSuiteIT extends ApiTestSupport {
     @DisplayName("reports, dashboard and customers respond with their sections")
     void reports() {
         opportunity("Report me " + sfx, Map.of());
-        JsonNode r = ok(200, "GET", "/crm/reports?from=" + LocalDate.now().minusDays(30) + "&to=" + LocalDate.now(),
+        JsonNode r = ok(200, "GET", "/crm/reports?from=" + demoToday().minusDays(30) + "&to=" + demoToday(),
                 null);
         for (String k : List.of("kpis", "funnel", "byStage", "byOwner", "bySource", "lostReasons", "trend", "forecast",
                 "timeInStage", "quotations", "activities")) {

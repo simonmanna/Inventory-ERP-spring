@@ -90,10 +90,11 @@ public class BiExportService {
             if (last.isBefore(first)) {
                 throw ApiException.badRequest("to must not be before from");
             }
-            sql.append(" AND \"").append(d.dateColumn()).append("\" >= ? AND \"").append(d.dateColumn())
-                    .append("\" < ?");
-            params.add(SqlRows.ts(first.atStartOfDay(BusinessZone.get()).toInstant()));
-            params.add(SqlRows.ts(last.plusDays(1).atStartOfDay(BusinessZone.get()).toInstant()));
+            // Whole company days. Some of these columns are plain dates: compared with a moment, the database cut the
+            // moment to its UTC date and the whole range came out one day early.
+            sql.append(" AND company_between(\"").append(d.dateColumn()).append("\", ?, ?)");
+            params.add(first);
+            params.add(last.plusDays(1));
             sql.append(" ORDER BY \"").append(d.dateColumn()).append("\" DESC");
             suffix = "-" + first + "-" + last;
         }

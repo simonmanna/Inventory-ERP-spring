@@ -8,7 +8,6 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -194,7 +193,7 @@ class ManufacturingReadyIT extends MfgTestSupport {
     void namedBomEffectivity() {
         String flour = product("EFF-FL");
         String bread = product("EFF-BR");
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = demoToday();
         String from = today.plusDays(10).toString();
         String bomId = bom(bread, flour, 10, 1, Map.of("effectiveFrom", from));
         String code = ok(200, "GET", "/manufacturing/boms/" + bomId, null).get("code").asString();
@@ -282,14 +281,14 @@ class ManufacturingReadyIT extends MfgTestSupport {
         String brick = product("PCV-BR");
         stockIn(bakery, ore, 100, 10);
         JsonNode draft = ok(201, "POST", "/inventory/standard-costs", Map.of("productId", brick, "effectiveFrom",
-                LocalDate.now().toString(), "materialCost", 5, "convertMethod", true));
+                demoToday().toString(), "materialCost", 5, "convertMethod", true));
         ok(200, "POST", "/inventory/standard-costs/" + draft.get("id").asString() + "/approve", null);
         keyed("/inventory/standard-costs/" + draft.get("id").asString() + "/activate", null);
         String proc = ok(201, "POST", "/manufacturing/process-costing/processes", Map.of("code", "KILN-" + suffix(),
                 "name", "Kiln", "sequence", 1, "outputProductId", brick, "outputLocationId", warehouse)).get("id")
                 .asString();
         String period = ok(201, "POST", "/manufacturing/process-costing/processes/" + proc + "/periods", Map.of(
-                "periodFrom", LocalDate.now().withDayOfMonth(1).toString(), "periodTo", LocalDate.now().toString()))
+                "periodFrom", demoToday().withDayOfMonth(1).toString(), "periodTo", demoToday().toString()))
                 .get("id").asString();
         keyed("/manufacturing/process-costing/periods/" + period + "/materials", Map.of("productId", ore,
                 "locationId", bakery, "quantity", 100));
@@ -316,7 +315,7 @@ class ManufacturingReadyIT extends MfgTestSupport {
                 "name", "Kiln", "sequence", 1, "outputProductId", brick, "outputLocationId", warehouse)).get("id")
                 .asString();
         String period = ok(201, "POST", "/manufacturing/process-costing/processes/" + proc + "/periods", Map.of(
-                "periodFrom", LocalDate.now().withDayOfMonth(1).toString(), "periodTo", LocalDate.now().toString()))
+                "periodFrom", demoToday().withDayOfMonth(1).toString(), "periodTo", demoToday().toString()))
                 .get("id").asString();
         keyed("/manufacturing/process-costing/periods/" + period + "/materials", Map.of("productId", ore,
                 "locationId", bakery, "quantity", 100));
@@ -453,7 +452,7 @@ class ManufacturingReadyIT extends MfgTestSupport {
         JsonNode created = multistage(block, sand, 20, routingId);
         String s1 = stageId(created, 0);
         String lotA = keyed(STAGES + s1 + "/output", Map.of("qtyGood", 10, "date",
-                LocalDate.now(ZoneOffset.UTC).minusDays(8).toString())).get("posting").get("id").asString();
+                demoToday().minusDays(8).toString())).get("posting").get("id").asString();
         String lotB = keyed(STAGES + s1 + "/output", Map.of("qtyGood", 10, "complete", true)).get("posting").get("id")
                 .asString();
 
@@ -464,7 +463,7 @@ class ManufacturingReadyIT extends MfgTestSupport {
         // Lot B keeps its own due date (today + 7), not a later one.
         java.time.LocalDateTime due = jdbc.sql("SELECT \"qcPassDueAt\" FROM \"ProductionStagePosting\" WHERE id = ?")
                 .param(lotB).query(java.time.LocalDateTime.class).single();
-        assertThat(due.toLocalDate()).isEqualTo(LocalDate.now(ZoneOffset.UTC).plusDays(7));
+        assertThat(due.toLocalDate()).isEqualTo(demoToday().plusDays(7));
     }
 
     // ------------------------------------------------------------------ MR-7

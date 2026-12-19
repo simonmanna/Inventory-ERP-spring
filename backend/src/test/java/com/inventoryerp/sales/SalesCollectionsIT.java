@@ -3,7 +3,6 @@ package com.inventoryerp.sales;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 class SalesCollectionsIT extends ApiTestSupport {
 
     final String sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-    final String today = LocalDate.now().toString();
+    final String today = demoToday().toString();
     String product;
 
     @BeforeAll
@@ -79,9 +78,9 @@ class SalesCollectionsIT extends ApiTestSupport {
         overdueInvoice(c, 30000, 40);
         overdueInvoice(d, 50000, 70);
         ok(201, "POST", "/sales/collections/promises", Map.of("partnerId", c, "amount", 30000, "promisedDate",
-                LocalDate.now().plusDays(5).toString()));
+                demoToday().plusDays(5).toString()));
         assertThat(as("POST", "/sales/collections/promises", Map.of("partnerId", c, "amount", 1, "promisedDate",
-                LocalDate.now().minusDays(1).toString())).status()).isEqualTo(400);
+                demoToday().minusDays(1).toString())).status()).isEqualTo(400);
         JsonNode run = ok(201, "POST", "/sales/collections/runs", Map.of());
         JsonNode ea = entryFor(run, a);
         assertThat(ea.get("levelSequence").asInt()).isEqualTo(2);
@@ -177,7 +176,7 @@ class SalesCollectionsIT extends ApiTestSupport {
         assertThat(call("POST", "/payments", Map.of("partnerId", kept, "paymentDate", today, "amount", 10000,
                 "paymentMethod", "bank", "allocations", List.of(Map.of("documentId", i1, "amount", 10000))), h).status())
                 .isEqualTo(200);
-        ok(200, "POST", "/sales/collections/promises/settle", Map.of("asOf", LocalDate.now().plusDays(1).toString()));
+        ok(200, "POST", "/sales/collections/promises/settle", Map.of("asOf", demoToday().plusDays(1).toString()));
         List<String> statuses = new ArrayList<>();
         for (JsonNode t : ok(200, "GET", "/sales/collections/promises", null)) {
             if (t.get("id").asString().equals(p1)) {

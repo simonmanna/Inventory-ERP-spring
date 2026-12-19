@@ -7,6 +7,9 @@ import com.inventoryerp.biexport.web.BiExportController;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -55,6 +58,32 @@ class BiExportIT extends ApiTestSupport {
                 .params(UUID.randomUUID().toString(), demoOrg, product, location).update();
         assertThat(csv(adminToken, "stock-on-hand").body()).contains(code);
         assertThat(csv(otherToken, "stock-on-hand").body()).doesNotContain(code);
+    }
+
+    String invoice(String customer, LocalDate issued) {
+        String id = ok(200, "POST", "/invoices", Map.of("partnerId", customer, "issueDate", issued.toString(), "lines",
+                List.of(Map.of("description", "Haulage", "quantity", 1, "unitPrice", 40)))).get("id").asString();
+        ok(200, "POST", "/invoices/" + id + "/post", null);
+        return jdbc.sql("SELECT \"documentNumber\" FROM \"Document\" WHERE id = ?").param(id).query(String.class).single();
+    }
+
+    @Test
+    @DisplayName("ADR-S105: a range is whole company days — the last day is in the file, the day before the first is not")
+    void rangeIsWholeDays() throws Exception {
+        String customer = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"updatedAt\") VALUES (?, ?,"
+                + " ?, 'Export customer', true, now())").params(customer, demoOrg, "BIC-" + customer.substring(0, 8))
+                .update();
+        LocalDate today = demoToday();
+        String now = invoice(customer, today);
+        String before = invoice(customer, today.minusDays(1));
+        // sales_lines keeps the date as a timestamp, sales_register as a plain date.
+        for (String dataset : List.of("sales-lines", "sales-register")) {
+            assertThat(get(adminToken, dataset + "/export.csv?from=" + today + "&to=" + today).body()).as(dataset)
+                    .contains(now).doesNotContain(before);
+            assertThat(get(adminToken, dataset + "/export.csv?from=" + today.minusDays(1) + "&to=" + today.minusDays(1))
+                    .body()).as(dataset).contains(before).doesNotContain(now);
+        }
     }
 
     @Test

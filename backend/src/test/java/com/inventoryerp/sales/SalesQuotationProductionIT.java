@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.sales.application.SalesQuotationService;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -169,7 +168,7 @@ class SalesQuotationProductionIT extends ApiTestSupport {
     @Test
     @DisplayName("a draft past its date is not expired, but cannot be submitted until it has a new date")
     void draftsDoNotExpire() {
-        String id = quote("/sales/quotations", Map.of("validUntil", LocalDate.now().minusDays(2).toString()), List.of(
+        String id = quote("/sales/quotations", Map.of("validUntil", demoToday().minusDays(2).toString()), List.of(
                 line(product, 1, 100))).get("id").asString();
         String number = ok(200, "GET", "/sales/quotations/" + id, null).get("number").asString();
         ok(200, "GET", "/sales/quotations?q=" + number, null);
@@ -179,7 +178,7 @@ class SalesQuotationProductionIT extends ApiTestSupport {
         assertThat(d.get("validityDaysLeft").asInt()).isNegative();
         assertThat(as("POST", "/sales/quotations/" + id + "/submit", null).body().get("message").asString())
                 .isEqualTo("The expiration date has passed; set a new one before submitting");
-        ok(200, "PUT", "/sales/quotations/" + id, Map.of("validUntil", LocalDate.now().plusDays(10).toString()));
+        ok(200, "PUT", "/sales/quotations/" + id, Map.of("validUntil", demoToday().plusDays(10).toString()));
         assertThat(ok(200, "POST", "/sales/quotations/" + id + "/submit", null).get("status").asString())
                 .isIn("approved", "pending_approval");
     }
@@ -199,7 +198,7 @@ class SalesQuotationProductionIT extends ApiTestSupport {
     @Test
     @DisplayName("expiring soon: filtered, a validity countdown, one reminder per validity date")
     void expiringFollowUp() {
-        String id = approved(quote("/sales/quotations", Map.of("validUntil", LocalDate.now().plusDays(2).toString()),
+        String id = approved(quote("/sales/quotations", Map.of("validUntil", demoToday().plusDays(2).toString()),
                 List.of(line(product, 1, 100))));
         JsonNode q = ok(200, "GET", "/sales/quotations/" + id, null);
         String number = q.get("number").asString();
@@ -290,7 +289,7 @@ class SalesQuotationProductionIT extends ApiTestSupport {
     @Test
     @DisplayName("a proforma from a quotation keeps its payment term, delivery, currency and rate")
     void proformaKeepsHeader() {
-        String delivery = LocalDate.now().plusDays(9).toString();
+        String delivery = demoToday().plusDays(9).toString();
         Map<String, Object> header = new LinkedHashMap<>(Map.of("deliveryAddress", "Plot 77 " + sfx, "commitmentDate",
                 delivery, "exchangeRate", 1));
         if (term != null) {
