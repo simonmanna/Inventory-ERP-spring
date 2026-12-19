@@ -18,6 +18,7 @@ import com.inventoryerp.hr.domain.HrPayrollPeriod;
 import com.inventoryerp.hr.domain.HrPayrollRun;
 import com.inventoryerp.hr.domain.HrPayslip;
 import com.inventoryerp.hr.domain.HrPerformanceReview;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.application.PosDb;
@@ -26,7 +27,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -73,13 +73,13 @@ public class HrReportsService {
                 "pendingLeave", pendingLeave, "openPeriods", openPeriods, "lastRun", lastRun);
     }
 
-    /** Hires per month for the last {@code months} months (server-local = UTC months). */
+    /** Hires per month for the last {@code months} calendar months of the company. */
     public List<Map<String, Object>> headcountTrend(double months) {
         HrDb.Where w = hr.where(HrEmployee.class).and("\"hireDate\" IS NOT NULL");
         List<Map<String, Object>> rows = SqlRows.list(hr.jdbc().sql("SELECT \"hireDate\", count(*) AS n FROM"
                 + " \"HrEmployee\" WHERE " + w.sql() + " GROUP BY \"hireDate\"").params(w.args()));
         List<Map<String, Object>> buckets = new ArrayList<>();
-        LocalDate now = LocalDate.now(ZoneOffset.UTC);
+        LocalDate now = BusinessZone.today();
         for (double i = months - 1; i >= 0; i--) {
             LocalDate d = now.withDayOfMonth(1).minusMonths((long) i);
             Map<String, Object> b = new LinkedHashMap<>();
@@ -88,8 +88,7 @@ public class HrReportsService {
             buckets.add(b);
         }
         for (Map<String, Object> r : rows) {
-            Instant hire = (Instant) r.get("hireDate");
-            var h = hire.atOffset(ZoneOffset.UTC);
+            LocalDate h = BusinessZone.day((Instant) r.get("hireDate"));
             String key = String.format("%d-%02d", h.getYear(), h.getMonthValue());
             for (Map<String, Object> b : buckets) {
                 if (b.get("month").equals(key)) {
@@ -161,7 +160,7 @@ public class HrReportsService {
 
     /** Leave balances per employee per type for a year. */
     public Map<String, Object> leaveOverview(Map<String, String> query) {
-        double y = query.get("year") != null ? HrDb.jsNumber(query.get("year")) : LocalDate.now(ZoneOffset.UTC).getYear();
+        double y = query.get("year") != null ? HrDb.jsNumber(query.get("year")) : BusinessZone.today().getYear();
         if (Double.isNaN(y) || y != Math.rint(y)) {
             throw new IllegalStateException("Invalid value for argument `year`: Expected Int.");
         }

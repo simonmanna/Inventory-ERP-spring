@@ -6,6 +6,7 @@ import { date } from '@/lib/format';
 import { DataTable, Kpi, KpiGrid, ReportState, money, qty, type Column } from './shared';
 import { FilterBar, type useReportFilters } from './filters';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 type Ctl = ReturnType<typeof useReportFilters>;
 
@@ -54,7 +55,7 @@ export function ReorderReport({ ctl }: { ctl: Ctl }) {
         <DataTable
           rows={rows} columns={columns} rowKey={(r) => r.productId}
           defaultSort={{ key: 'shortfall', dir: 'desc' }}
-          exportName={`inventory-reorder_${new Date().toISOString().slice(0, 10)}`}
+          exportName={`inventory-reorder_${localDay()}`}
           emptyText={tx('Nothing below par. Set a minimum quantity (par) on products to use this report.')}
           onRowClick={(r) => navigate(`/inventory/items/${r.productId}`)}
         />
@@ -111,7 +112,7 @@ export function ExpiringReport({ ctl }: { ctl: Ctl }) {
         <DataTable
           rows={rows} columns={columns} rowKey={(r) => r.id}
           defaultSort={{ key: 'daysToExpiry', dir: 'asc' }}
-          exportName={`inventory-expiring_${new Date().toISOString().slice(0, 10)}`}
+          exportName={`inventory-expiring_${localDay()}`}
           emptyText={tx('No batch-tracked stock expiring in this window.')}
           rowClassName={(r) => (r.expired ? 'bg-red-50/60 dark:bg-red-950/20' : undefined)}
         />
@@ -167,7 +168,7 @@ export function NegativeStockReport({ ctl }: { ctl: Ctl }) {
           rows={report.data?.rows ?? []} columns={columns}
           rowKey={(r) => `${r.productId}|${r.variantKey}|${r.locationId}`}
           defaultSort={{ key: 'valuationExposure', dir: 'desc' }}
-          exportName={`inventory-negative-stock_${new Date().toISOString().slice(0, 10)}`}
+          exportName={`inventory-negative-stock_${localDay()}`}
           emptyText={tx('No negative stock — every sale is covered by a receipt.')}
           onRowClick={(r) => navigate(`/inventory/items/${r.productId}?locationId=${r.locationId}`)}
         />

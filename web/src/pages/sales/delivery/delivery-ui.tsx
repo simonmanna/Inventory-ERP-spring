@@ -3,6 +3,8 @@ import { CalendarClock, CheckCircle2, ChevronRight, CircleDashed, Package, Packa
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import type { DeliveryMethod, DeliveryStage, OrderDeliveryStage, PlanMethod } from '@/features/sales/delivery-api';
+import { companyInstant } from '@/lib/dates';
+import { localDateTimeInput } from '@/lib/format';
 
 /** Quantity with up to 3 decimals, grouped. */
 export const qty = (v: number | string | null | undefined) =>
@@ -206,16 +208,13 @@ export function scheduleLabel(date: string | null, time: string | null) {
   return time ? `${day}, ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : day;
 }
 
-/** ISO instant → value of a `datetime-local` input (local time). */
+/** ISO instant → value of a `datetime-local` input (the company's time). */
 export function toLocalInput(iso: string | null | undefined) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (x: number) => String(x).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return iso ? localDateTimeInput(new Date(iso)) : '';
 }
 
 /** Value of a `datetime-local` input → ISO instant (or null). */
-export const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : null);
+export const fromLocalInput = (v: string) => (v ? companyInstant(v) : null);
 
 export const REASON_OPTIONS = [
   ['site_closed', tx('Site closed / no access')], ['customer_rejected', tx('Customer rejected')], ['damaged', tx('Damaged')],

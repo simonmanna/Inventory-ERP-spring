@@ -32,14 +32,14 @@ export function RentalDashboardPage() {
   const palette = useSeries();
   const { period, setPeriod } = usePeriod();
   const cmoney = (v: unknown) => compactMoney(v, currency);
-  const utcRange = useMemo(() => ({ from: `${period.from}T00:00:00.000Z`, to: `${period.to}T23:59:59.999Z` }), [period]);
+  const utcRange = useMemo(() => ({ from: period.from, to: period.to }), [period]);
 
   const agreements = useOps<AgreementList>('/rental/agreements', { page: 1, pageSize: 200 }, READ);
   const fleet = useOps<FleetReport>('/rental/reports/fleet', undefined, READ);
   const revenue = useOps<Revenue>('/rental/reports/revenue', utcRange, READ);
   const utilisation = useOps<Utilization>('/rental/reports/utilization', utcRange, READ);
   const buckets = useMemo(() => queryBuckets(period), [period]);
-  const toRange = (b: { from: string; to: string }) => ({ from: `${b.from}T00:00:00.000Z`, to: `${b.to}T23:59:59.999Z` });
+  const toRange = (b: { from: string; to: string }) => ({ from: b.from, to: b.to });
   const revenueTrend = useOpsBuckets<Revenue>('/rental/reports/revenue', buckets, toRange, READ);
   const utilTrend = useOpsBuckets<Utilization>('/rental/reports/utilization', buckets, toRange, READ);
 

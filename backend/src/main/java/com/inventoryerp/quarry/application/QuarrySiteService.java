@@ -78,7 +78,7 @@ public class QuarrySiteService {
                       AS "stockpileCount",
                   (SELECT COALESCE(SUM(l."netTonnes"), 0) FROM "QuarryExtractionLog" l WHERE l."siteId" = s.id
                       AND l.status = 'posted' AND l."deletedAt" IS NULL
-                      AND l."extractedOn" >= date_trunc('month', CURRENT_DATE)) AS "monthTonnes"
+                      AND l."extractedOn" >= date_trunc('month', company_today())) AS "monthTonnes"
                 FROM "QuarrySite" s""" + where + " ORDER BY s.code LIMIT ? OFFSET ?").params(pp));
         return PageResult.of(rows, p, size, total);
     }

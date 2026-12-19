@@ -14,6 +14,7 @@ import {
   TASK_TYPE_ICONS,
 } from './column-config';
 import { tx } from '@/lib/i18n/tx';
+import { localDay, localDayOf } from '@/lib/dates';
 
 /** Next status in the happy-path flow for the quick-advance button. */
 const NEXT_STATUS: Partial<Record<TaskStatus, TaskStatus>> = {
@@ -57,7 +58,7 @@ export function TaskCard({ task, onClick, onQuickStatus, busy }: TaskCardProps) 
   const priorityColor = PRIORITY_COLORS[task.priority] ?? '#94a3b8';
   const isDone = task.status === 'COMPLETED' || task.status === 'VERIFIED';
   const isOverdue = task.status !== 'COMPLETED' && task.status !== 'CANCELLED' &&
-    task.status !== 'SKIPPED' && task.dueDate && new Date(task.dueDate) < new Date();
+    task.status !== 'SKIPPED' && task.dueDate && localDayOf(task.dueDate) < localDay();
   const next = NEXT_STATUS[task.status];
 
   return (

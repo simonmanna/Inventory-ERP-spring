@@ -344,10 +344,10 @@ public class SalesCommissionService {
 
     static LocalDate month(String month) {
         if (blank(month)) {
-            return LocalDate.now(BusinessZone.get()).withDayOfMonth(1);
+            return BusinessZone.today().withDayOfMonth(1);
         }
         try {
-            return LocalDate.parse(month.length() == 7 ? month + "-01" : month.substring(0, 10)).withDayOfMonth(1);
+            return BusinessZone.date(month.length() == 7 ? month + "-01" : month).withDayOfMonth(1);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("Invalid month: " + month);
         }

@@ -79,6 +79,7 @@ import { formatCurrency } from "@/lib/utils";
 import { tx } from '@/lib/i18n/tx';
 import { ExpenseExtraFields, extraFromExpense, extraToBody } from './ExpenseExtraFields';
 import { expenseFlowApi } from '@/lib/api/expenseExtras';
+import { localDay } from '@/lib/dates';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 interface Supplier {
@@ -365,7 +366,7 @@ function ExpenseFormDialog({
       amount: expense ? String(expense.amount) : "",
       expenseDate: expense
         ? expense.expenseDate.split("T")[0]
-        : new Date().toISOString().split("T")[0],
+        : localDay(),
       notes: expense?.notes ?? "",
       createdBy: "",
       supplierId: (expense as any)?.supplier?.id ?? "",

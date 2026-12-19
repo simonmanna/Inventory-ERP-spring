@@ -77,7 +77,7 @@ public class FleetReminderService {
      */
     @Transactional
     public Map<String, Object> run(LocalDate asOf) {
-        LocalDate day = asOf == null ? LocalDate.now(BusinessZone.get()) : asOf;
+        LocalDate day = asOf == null ? BusinessZone.today() : asOf;
         String org = FleetDb.org();
         List<Item> items = dueItems(org, day);
         Map<String, Object> sent = new LinkedHashMap<>();
@@ -128,7 +128,7 @@ public class FleetReminderService {
                 + " ON v.id = t.\"vehicleId\" WHERE t.\"organizationId\" = ? AND t.status = 'active' AND"
                 + " t.\"expiresAt\" < ? ORDER BY t.\"expiresAt\"").params(org, SqlRows.ts(until)))) {
             Instant exp = (Instant) t.get("expiresAt");
-            LocalDate expDay = LocalDate.ofInstant(exp, BusinessZone.get());
+            LocalDate expDay = BusinessZone.day(exp);
             String state = exp.isBefore(today) ? "expired" : "expiring";
             items.add(new Item("vehicle_tare", (String) t.get("id"), (String) t.get("id"), state,
                     (String) t.get("vehicleId"), null, expDay,

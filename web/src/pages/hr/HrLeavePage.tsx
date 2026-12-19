@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 const STATUS_STYLE: Record<string, string> = {
   PENDING: 'bg-amber-100 text-amber-800',
@@ -107,7 +108,7 @@ export function HrLeavePage() {
         <TabsContent value="balances" className="space-y-4">
           <Card>
             <CardHeader className="bg-muted/30 border-b rounded-t-lg">
-              <CardTitle className="text-sm">{balanceRows.length} {tx('balances ·')} {new Date().getFullYear()}</CardTitle>
+              <CardTitle className="text-sm">{balanceRows.length} {tx('balances ·')} {companyClock().getFullYear()}</CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               <div className="divide-y">

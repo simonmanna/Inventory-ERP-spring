@@ -59,7 +59,7 @@ import {
   useBaseCurrencyDecimals,
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
-import { localDay } from '@/lib/dates';
+import { companyClock, localDay } from '@/lib/dates';
 
 const PAGE_SIZE = 50;
 
@@ -73,7 +73,7 @@ const ACCOUNT_TYPE_LABELS: Record<string, string> = {
 /** Named ranges — the ones a café manager actually asks for. */
 function presetRange(key: string): { from: string; to: string } {
   const iso = (d: Date) => localDay(d);
-  const now = new Date();
+  const now = companyClock();
   const y = now.getFullYear();
   const m = now.getMonth();
   switch (key) {

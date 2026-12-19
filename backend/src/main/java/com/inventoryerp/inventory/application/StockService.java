@@ -138,7 +138,7 @@ public class StockService {
     }
 
     private static String day(Instant i) {
-        return i.atOffset(ZoneOffset.UTC).toLocalDate().toString();
+        return BusinessZone.day(i).toString();
     }
 
     // ================================================================== receive
@@ -287,7 +287,7 @@ public class StockService {
     private String generateBatchNumber() {
         String format = settings.resolveString("inventory.batchNumberFormat", SettingContext.EMPTY);
         String n = seq.next("batch_no", "", 4);
-        LocalDate d = LocalDate.now(BusinessZone.get());
+        LocalDate d = BusinessZone.today();
         return format.replace("YYYY", String.valueOf(d.getYear()))
                 .replace("MM", String.format("%02d", d.getMonthValue()))
                 .replace("DD", String.format("%02d", d.getDayOfMonth()))
@@ -1324,7 +1324,7 @@ public class StockService {
                     .people(dto.responsibleById, dto.approvedById).moveType("adjustment_in").unitCost(unitCost)
                     .batch(batchTracking ? (dto.batchNumber != null ? dto.batchNumber
                             : lot != null ? str(lot, "batchNumber")
-                            : "ADJ-" + LocalDate.now(ZoneOffset.UTC).toString().replace("-", "")) : null)
+                            : "ADJ-" + BusinessZone.today().toString().replace("-", "")) : null)
                     .expiry(batchTracking ? expiry : null);
             carryCountFields(dto, m, date);
             if (dto.lotId != null && lot != null && dto.lotId.equals(str(lot, "id"))) {
@@ -1988,7 +1988,7 @@ public class StockService {
     /**
      * ADR-S088: the effective time of a back-office document date. A timestamp with a time of day is used as given
      * (later rows of today: now). A date without a time (midnight UTC) means "some time that day": the end of that day
-     * when it is a past day, now when it is today or later. Null = now.
+     * in the company's zone when it is a past day, now when it is today or later. Null = now.
      */
     public static Instant documentEffectiveAt(Instant docDate) {
         if (docDate == null) {
@@ -2003,8 +2003,7 @@ public class StockService {
             return docDate;
         }
         LocalDate d = wall.toLocalDate();
-        return d.isBefore(now.atOffset(ZoneOffset.UTC).toLocalDate())
-                ? d.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).minusMillis(1) : null;
+        return d.isBefore(BusinessZone.today()) ? BusinessZone.end(d).minusMillis(1) : null;
     }
 
     /**
@@ -2026,8 +2025,8 @@ public class StockService {
         if (days <= 0) {
             return;
         }
-        LocalDate oldest = LocalDate.now(ZoneOffset.UTC).minusDays(days);
-        if (docDate.atOffset(ZoneOffset.UTC).toLocalDate().isBefore(oldest)) {
+        LocalDate oldest = BusinessZone.today().minusDays(days);
+        if (BusinessZone.day(docDate).isBefore(oldest)) {
             throw ApiException.badRequest(documentLabel + " date is more than " + days + " days in the past");
         }
     }

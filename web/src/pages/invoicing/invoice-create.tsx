@@ -46,6 +46,7 @@ import { cachedVariantOption, type VariantOption } from '@/features/products/var
 import {
   EMPTY_SIZE, LineSizeFields, hasSize, sizePayload, useProductSizing, type LineSize, type SizingMode,
 } from '@/features/products/sizing';
+import { localDay } from '@/lib/dates';
 
 /** Odoo-style flat field: no box, a hairline underline that turns blue on focus. */
 const fieldClass =
@@ -224,7 +225,7 @@ export function InvoiceCreatePage() {
     const [previewPending, setPreviewPending] = useState(false);
     const defaultJournalApplied = useRef(false);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const { register, control, handleSubmit, watch, setValue, getValues } = useForm<FormValues>({
     defaultValues: {
       partnerId: '',

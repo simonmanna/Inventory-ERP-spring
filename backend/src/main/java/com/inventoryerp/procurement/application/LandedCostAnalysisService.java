@@ -259,7 +259,7 @@ public class LandedCostAnalysisService {
     public List<Map<String, Object>> freightHistory(LocalDate from, LocalDate to) {
         // One row per allocation (charge × received unit); the goods a group of charges landed on are counted once per
         // received unit — receipt, line, product, location, lot — however many charges or vouchers hit it.
-        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("WITH al AS (SELECT to_char(l.date, 'YYYY-MM') AS"
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("WITH al AS (SELECT to_char(company_day(l.date), 'YYYY-MM') AS"
                 + " month, coalesce(pt.name, '(none)') AS supplier, c.kind, c.id AS \"chargeId\", a.\"allocatedAmount\","
                 + " a.\"receivedQty\", CASE WHEN a.\"basisMethod\" = 'value' THEN a.\"basisValue\" ELSE gv.value END AS"
                 + " goods, concat_ws('|', a.\"goodsReceiptId\", a.\"goodsReceiptLineId\", a.\"productId\","

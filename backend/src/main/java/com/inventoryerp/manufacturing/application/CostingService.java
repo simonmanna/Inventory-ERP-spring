@@ -4,6 +4,7 @@ import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
 import com.inventoryerp.core.application.UomConversionService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -290,7 +291,7 @@ public class CostingService {
                 : Money.div(dec(frozen, k), qty)).setScale(6, java.math.RoundingMode.HALF_UP);
         return productStandards.create(new com.inventoryerp.inventory.application.StandardCostService.StandardInput(
                 str(bom, "outputProductId"), effectiveFrom != null ? effectiveFrom
-                        : java.time.LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).toString(),
+                        : BusinessZone.today().toString(),
                 perUnit.apply("materialCost"), perUnit.apply("labourCost"), perUnit.apply("overheadCost"),
                 perUnit.apply("subcontractCost"), "From BOM v" + bom.get("version") + " roll-up", convertMethod,
                 "bom_rollup", str(frozen, "id")));
@@ -422,11 +423,11 @@ public class CostingService {
         }
         if (from != null && !from.isEmpty()) {
             sql.append(" AND o.\"completedAt\" >= ?");
-            params.add(MfgDb.param(EntityPatch.toInstant(from)));
+            params.add(MfgDb.param(BusinessZone.from(EntityPatch.toInstant(from))));
         }
         if (to != null && !to.isEmpty()) {
             sql.append(" AND o.\"completedAt\" <= ?");
-            params.add(MfgDb.param(EntityPatch.toInstant(to)));
+            params.add(MfgDb.param(BusinessZone.until(EntityPatch.toInstant(to))));
         }
         sql.append(" ORDER BY o.\"completedAt\" DESC, v.kind");
         List<Map<String, Object>> rows = SqlRows.list(db.jdbc().sql(sql.toString()).params(params));

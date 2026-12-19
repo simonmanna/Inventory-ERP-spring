@@ -22,6 +22,7 @@ import {
 } from '@/features/fleet/costing-api';
 import { toOptions } from '../fleet-format';
 import { Field, OptionalSelect } from '../fleet-ui';
+import { localDay } from '@/lib/dates';
 
 const FILTERS = { status: '', direction: '' };
 const DIRECTION_LABEL = { outbound: tx('Outbound trips'), inbound: tx('Inbound landed cost') };
@@ -31,7 +32,7 @@ export function FreightStatusPill({ status }: { status: FreightStatus }) {
   return <StatusPill tone={tone}>{FREIGHT_STATUS_LABEL[status]}</StatusPill>;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 const monthStart = () => `${today().slice(0, 8)}01`;
 
 /**

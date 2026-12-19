@@ -47,11 +47,12 @@ import type {
 import '../pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 import { PERMISSIONS } from '@erp/shared';
+import { localDay } from '@/lib/dates';
 
 const fmt = (n: number | string | null | undefined) => (n == null ? '—' : `${orgCur()} ${Number(n).toLocaleString()}`);
 
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => localDay();
 
 type Tab = 'register' | 'history' | 'reconciliation';
 

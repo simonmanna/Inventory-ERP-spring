@@ -34,7 +34,7 @@ public class QcAlertAgingSource implements AlertSource {
         int days = scan.threshold() == null ? 3 : Math.max(0, scan.threshold().intValue());
         List<AlertItem> out = new ArrayList<>();
         for (Map<String, Object> a : SqlRows.list(db.jdbc().sql("SELECT a.id, a.\"alertNumber\", a.title, a.priority,"
-                + " s.name AS \"stageName\", (CURRENT_DATE - a.\"createdAt\"::date) AS age FROM \"QcAlert\" a JOIN"
+                + " s.name AS \"stageName\", (company_today() - company_day(a.\"createdAt\")) AS age FROM \"QcAlert\" a JOIN"
                 + " \"QcAlertStage\" s ON s.id = a.\"stageId\" WHERE a.\"organizationId\" = ? AND NOT s.\"isClosed\" AND"
                 + " a.\"createdAt\" < now() - make_interval(days => ?) ORDER BY a.priority DESC, a.\"createdAt\" LIMIT 200")
                 .params(scan.organizationId(), days))) {

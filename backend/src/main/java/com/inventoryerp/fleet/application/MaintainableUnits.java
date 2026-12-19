@@ -87,7 +87,7 @@ public class MaintainableUnits {
     // ------------------------------------------------------------------ shared helpers of the maintenance services
 
     static LocalDate today() {
-        return LocalDate.now(BusinessZone.get());
+        return BusinessZone.today();
     }
 
     /** A {@code jsonb} parameter. */

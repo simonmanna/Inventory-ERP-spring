@@ -12,6 +12,7 @@ import com.inventoryerp.accounting.application.TenderAccount;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
@@ -108,7 +109,7 @@ public class PosGiftCardService {
         if (code != null && !CODE.matcher(code).matches()) {
             throw ApiException.badRequest("A gift card code is 4 to 40 letters, digits or dashes");
         }
-        if (in.expiresAt() != null && !in.expiresAt().isAfter(LocalDate.now())) {
+        if (in.expiresAt() != null && !in.expiresAt().isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("A gift card expiry date must be in the future");
         }
         return tx.execute(st -> {
@@ -184,7 +185,7 @@ public class PosGiftCardService {
             List<Object> params = new java.util.ArrayList<>();
             params.add(org());
             if ("expired".equals(f)) {
-                params.add(LocalDate.now());
+                params.add(BusinessZone.today());
             }
             String byCode = "";
             if (search != null && !search.isBlank()) {
@@ -364,7 +365,7 @@ public class PosGiftCardService {
     private static boolean expired(Map<String, Object> card) {
         Object v = card.get("expiresAt");
         LocalDate expiresAt = v instanceof java.sql.Date d ? d.toLocalDate() : (LocalDate) v;
-        return expiresAt != null && expiresAt.isBefore(LocalDate.now());
+        return expiresAt != null && expiresAt.isBefore(BusinessZone.today());
     }
 
     /** A card code shown to a manager: its last 4 characters. */

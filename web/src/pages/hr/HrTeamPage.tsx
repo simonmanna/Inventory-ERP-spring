@@ -13,8 +13,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { timeOfDay } from '@/lib/format';
 
-const time = (d: string | null) => (d ? new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '—');
+const time = timeOfDay;
 const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '—');
 
 const TODAY_STYLE: Record<string, string> = {

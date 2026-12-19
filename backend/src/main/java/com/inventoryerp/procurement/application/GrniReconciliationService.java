@@ -3,6 +3,7 @@ package com.inventoryerp.procurement.application;
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -40,11 +41,11 @@ public class GrniReconciliationService {
         this.determination = determination;
     }
 
-    /** The report for {@code asOf} (default now), optionally one supplier and a minimum age in days. */
+    /** The report for {@code asOf} (default now, a bare date: the end of that day), optionally one supplier and a minimum age in days. */
     @Transactional(readOnly = true)
     public Map<String, Object> report(String partnerId, String asOfRaw, Double minAgeDaysRaw) {
         String orgId = org();
-        Instant asOf = asOfRaw != null && !asOfRaw.isEmpty() ? EntityPatch.toInstant(asOfRaw)
+        Instant asOf = asOfRaw != null && !asOfRaw.isEmpty() ? BusinessZone.until(EntityPatch.toInstant(asOfRaw))
                 : Instant.now().truncatedTo(ChronoUnit.MILLIS);
         double minAgeDays = minAgeDaysRaw == null ? 0 : minAgeDaysRaw;
 
@@ -99,7 +100,7 @@ public class GrniReconciliationService {
                 continue;
             }
             Instant receivedAt = (Instant) line.get("r_receivedAt");
-            long ageDays = Math.floorDiv(asOf.toEpochMilli() - receivedAt.toEpochMilli(), 86_400_000L);
+            long ageDays = BusinessZone.daysBetween(receivedAt, asOf);
             if (ageDays < minAgeDays) {
                 continue;
             }

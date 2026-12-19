@@ -8,6 +8,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.procurement.application.ProcurementPolicyRegistry.Definition;
@@ -202,7 +203,7 @@ public class ProcurementPolicyService {
             throw ApiException.badRequest("scopeId is required for a " + scopeType + " policy");
         }
         JsonNode value = ProcurementPolicyRegistry.validate(def.key(), in.value());
-        LocalDate from = in.effectiveFrom() == null || in.effectiveFrom().isBlank() ? LocalDate.now()
+        LocalDate from = in.effectiveFrom() == null || in.effectiveFrom().isBlank() ? BusinessZone.today()
                 : parseDate(in.effectiveFrom());
         String id = UUID.randomUUID().toString();
         tx.executeWithoutResult(st -> {
@@ -282,7 +283,7 @@ public class ProcurementPolicyService {
             throw ApiException.badRequest("Only an approved policy can be activated");
         }
         LocalDate from = toLocalDate(current.get("effectiveFrom"));
-        if (from != null && from.isAfter(LocalDate.now())) {
+        if (from != null && from.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("This policy takes effect on " + from + " and is activated automatically"
                     + " that day");
         }
@@ -320,7 +321,7 @@ public class ProcurementPolicyService {
     public int activateDue() {
         int count = 0;
         for (Map<String, Object> row : SqlRows.list(jdbc.sql("SELECT * FROM \"ProcurementPolicy\" WHERE"
-                + " \"organizationId\" = ? AND status = 'approved' AND \"effectiveFrom\" <= CURRENT_DATE ORDER BY"
+                + " \"organizationId\" = ? AND status = 'approved' AND \"effectiveFrom\" <= company_today() ORDER BY"
                 + " \"effectiveFrom\", version").param(org()))) {
             tx.executeWithoutResult(st -> activateInTx(row));
             count++;
@@ -352,7 +353,7 @@ public class ProcurementPolicyService {
 
     private static LocalDate parseDate(String s) {
         try {
-            return LocalDate.parse(s.length() > 10 ? s.substring(0, 10) : s);
+            return BusinessZone.date(s);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("effectiveFrom must be an ISO date (YYYY-MM-DD)");
         }
@@ -368,6 +369,6 @@ public class ProcurementPolicyService {
         if (v instanceof java.sql.Date d) {
             return d.toLocalDate();
         }
-        return LocalDate.parse(String.valueOf(v).substring(0, 10));
+        return BusinessZone.date(String.valueOf(v));
     }
 }

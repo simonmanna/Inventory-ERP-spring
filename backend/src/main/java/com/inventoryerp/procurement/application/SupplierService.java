@@ -7,6 +7,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.auth.EncryptionService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -137,7 +138,7 @@ public class SupplierService {
                 + " p.\"taxNumber\", p.status::text AS \"partnerStatus\", s.\"lifecycleStatus\", s.\"riskClass\","
                 + " s.categories, s.\"leadTimeDays\", (SELECT count(*) FROM \"SupplierCertificate\" c WHERE"
                 + " c.\"organizationId\" = p.\"organizationId\" AND c.\"partnerId\" = p.id AND c.\"deletedAt\" IS NULL"
-                + " AND c.\"validTo\" < CURRENT_DATE + 30) AS \"certificatesExpiring\"" + from
+                + " AND c.\"validTo\" < company_today() + 30) AS \"certificatesExpiring\"" + from
                 + " ORDER BY p.name ASC LIMIT " + pageSize + " OFFSET " + (long) (page - 1) * pageSize).params(params));
         return PageResult.of(rows, page, pageSize, total);
     }
@@ -173,7 +174,7 @@ public class SupplierService {
                 + " FROM \"SupplierProduct\" sp LEFT JOIN \"Product\" pr ON pr.id = sp.\"productId\" AND"
                 + " pr.\"organizationId\" = sp.\"organizationId\" WHERE sp.\"organizationId\" = ? AND sp.\"partnerId\" = ?"
                 + " ORDER BY pr.name").params(org(), partnerId)));
-        out.put("eligibility", eligibility(partnerId, PolicyContext.ORG, LocalDate.now()).toMap());
+        out.put("eligibility", eligibility(partnerId, PolicyContext.ORG, BusinessZone.today()).toMap());
         return out;
     }
 
@@ -449,7 +450,7 @@ public class SupplierService {
     public List<Map<String, Object>> expiringCertificates(int days) {
         return SqlRows.list(jdbc.sql("SELECT c.*, p.name AS \"partnerName\" FROM \"SupplierCertificate\" c JOIN"
                 + " \"Partner\" p ON p.id = c.\"partnerId\" WHERE c.\"organizationId\" = ? AND c.\"deletedAt\" IS NULL"
-                + " AND c.\"validTo\" IS NOT NULL AND c.\"validTo\" <= CURRENT_DATE + ? ORDER BY c.\"validTo\" ASC LIMIT 500")
+                + " AND c.\"validTo\" IS NOT NULL AND c.\"validTo\" <= company_today() + ? ORDER BY c.\"validTo\" ASC LIMIT 500")
                 .params(org(), Math.max(0, days)));
     }
 
@@ -514,7 +515,7 @@ public class SupplierService {
                 + " ON CONFLICT (\"organizationId\", source, \"sourceId\", \"productId\") WHERE \"sourceId\" IS NOT NULL"
                 + " DO NOTHING RETURNING *")
                 .params(UUID.randomUUID().toString(), org(), partnerId, productId, uomId, currency, unitPrice, quantity,
-                        validFrom != null ? validFrom : LocalDate.now(), validTo, source, sourceId, user()));
+                        validFrom != null ? validFrom : BusinessZone.today(), validTo, source, sourceId, user()));
     }
 
     /** Price history for a product (optionally one supplier), newest first, with per-supplier summary. */
@@ -571,7 +572,7 @@ public class SupplierService {
         }
         List<String> required = policies.list(ProcurementPolicyRegistry.SUPPLIER_CERTIFICATES_REQUIRED, ctx);
         if (!required.isEmpty() && partnerId != null) {
-            LocalDate on = date == null ? LocalDate.now() : date;
+            LocalDate on = date == null ? BusinessZone.today() : date;
             Set<String> valid = new LinkedHashSet<>(jdbc.sql("SELECT type FROM \"SupplierCertificate\" WHERE"
                     + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"deletedAt\" IS NULL AND (\"validFrom\" IS NULL OR"
                     + " \"validFrom\" <= ?) AND (\"validTo\" IS NULL OR \"validTo\" >= ?)").params(org(), partnerId, on, on)
@@ -615,7 +616,7 @@ public class SupplierService {
             return null;
         }
         try {
-            return LocalDate.parse(s.length() > 10 ? s.substring(0, 10) : s);
+            return BusinessZone.date(s);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("Dates must be ISO dates (YYYY-MM-DD)");
         }

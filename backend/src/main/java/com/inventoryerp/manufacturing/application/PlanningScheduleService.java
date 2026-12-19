@@ -3,6 +3,7 @@ package com.inventoryerp.manufacturing.application;
 import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -487,9 +488,9 @@ public class PlanningScheduleService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> gantt(String from, String to, String workCenterId) {
-        Instant f = from != null && !from.isEmpty() ? EntityPatch.toInstant(from)
+        Instant f = from != null && !from.isEmpty() ? BusinessZone.from(EntityPatch.toInstant(from))
                 : LocalDate.now(zone()).atStartOfDay(zone()).toInstant();
-        Instant t = to != null && !to.isEmpty() ? EntityPatch.toInstant(to) : f.plus(14, ChronoUnit.DAYS);
+        Instant t = to != null && !to.isEmpty() ? BusinessZone.until(EntityPatch.toInstant(to)) : f.plus(14, ChronoUnit.DAYS);
         if (t.isBefore(f)) {
             throw ApiException.badRequest("to must not be before from");
         }

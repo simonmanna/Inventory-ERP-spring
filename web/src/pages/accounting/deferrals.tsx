@@ -24,12 +24,13 @@ import {
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const errorText = (e: any) => {
   const m = e?.response?.data?.message;
   return Array.isArray(m) ? m.join(', ') : m ?? tx('Error');
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 
 /** Deferred revenue and prepaid expense schedules (ADR-S073), with the remaining-balance reconciliation. */
 export default function DeferralsPage() {

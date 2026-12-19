@@ -299,12 +299,12 @@ public class SalesReportingService {
         BigDecimal rev = dec(cur.get("revenue"));
         BigDecimal prevRev = dec(prev.get("revenue"));
         Map<String, Object> ar = db.row("SELECT COALESCE(sum(\"amountResidual\" * \"exchangeRate\"), 0) AS outstanding,"
-                + " COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE \"dueDate\" < CURRENT_DATE), 0) AS overdue,"
-                + " count(*) FILTER (WHERE \"dueDate\" < CURRENT_DATE) AS \"overdueCount\" FROM \"Document\" WHERE"
+                + " COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE company_day(\"dueDate\") < company_today()), 0) AS overdue,"
+                + " count(*) FILTER (WHERE company_day(\"dueDate\") < company_today()) AS \"overdueCount\" FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"documentType\" = 'sales_invoice' AND status = 'posted' AND"
                 + " \"amountResidual\" > 0" + arScope, arParams.toArray());
-        Map<String, Object> orders = db.row("SELECT count(*) FILTER (WHERE COALESCE(\"confirmedAt\", \"createdAt\") >= ?"
-                + " AND COALESCE(\"confirmedAt\", \"createdAt\") < ? AND status <> 'cancelled') AS period,"
+        Map<String, Object> orders = db.row("SELECT count(*) FILTER (WHERE company_between(COALESCE(\"confirmedAt\","
+                + " \"createdAt\"), ?, ?) AND status <> 'cancelled') AS period,"
                 + " count(*) FILTER (WHERE status = 'draft') AS pending,"
                 + " count(*) FILTER (WHERE status IN ('confirmed') AND \"deliveryStatus\" <> 'full')"
                 + " AS \"toDeliver\", COALESCE(sum(total) FILTER (WHERE status IN ('confirmed') AND"

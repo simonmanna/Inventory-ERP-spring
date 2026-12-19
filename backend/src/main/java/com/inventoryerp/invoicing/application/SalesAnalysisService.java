@@ -2,9 +2,9 @@ package com.inventoryerp.invoicing.application;
 
 import com.inventoryerp.core.application.BranchScopeService;
 import com.inventoryerp.core.application.BranchScopeService.DataScope;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
-import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -36,13 +36,15 @@ public class SalesAnalysisService {
             "month", new String[] {"to_char(s.day, 'YYYY-MM')", "to_char(s.day, 'YYYY-MM')"});
 
     private static final String LINES = """
-            SELECT l."productId", l.description, d."partnerId", d."branchId", d."salespersonId", d."issueDate" AS day,
+            SELECT l."productId", l.description, d."partnerId", d."branchId", d."salespersonId",
+                   company_day(d."issueDate") AS day,
                    l.quantity, l.subtotal
               FROM "DocumentLine" l JOIN "Document" d ON d.id = l."documentId"
              WHERE d."organizationId" = ? AND d."documentType"::text = 'sales_invoice'
                AND d.status::text IN ('posted', 'paid') AND l."lineType" = 'product'
             UNION ALL
-            SELECT i."productId", i.description, v."partnerId", v."branchId", NULL, v."issueDate", i.quantity, i.subtotal
+            SELECT i."productId", i.description, v."partnerId", v."branchId", NULL, company_day(v."issueDate"),
+                   i.quantity, i.subtotal
               FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId"
              WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid')""";
 
@@ -74,11 +76,11 @@ public class SalesAnalysisService {
         StringBuilder where = new StringBuilder(" WHERE true");
         if (has(f.from())) {
             where.append(" AND s.day >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(f.from())));
+            params.add(BusinessZone.date(f.from()));
         }
         if (has(f.to())) {
-            where.append(" AND s.day < CAST(? AS timestamp) + interval '1 day'");
-            params.add(SqlRows.ts(EntityPatch.toInstant(f.to())));
+            where.append(" AND s.day <= ?");
+            params.add(BusinessZone.date(f.to()));
         }
         if (has(f.branchId())) {
             where.append(" AND s.\"branchId\" = ?");

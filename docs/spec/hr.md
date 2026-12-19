@@ -52,6 +52,9 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Attendance days,
+  leave, contracts and reminders use the company's day.
+
 1. HP-0 (owner-approved plan, 2026-11-02): `POST /hr/payroll/runs` and `POST /hr/payroll/runs/:id/calculate` answer
    400 `Payroll period is locked` when the period status is `LOCKED`; Nest ignored the period status. Maker-checker
    and lock-on-approval apply only after an organisation saves payroll settings.

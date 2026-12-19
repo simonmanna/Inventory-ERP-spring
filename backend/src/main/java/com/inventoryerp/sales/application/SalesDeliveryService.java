@@ -10,7 +10,6 @@ import static com.inventoryerp.sales.application.SalesDb.user;
 import com.inventoryerp.fleet.application.DispatchCommands.FromSourceInput;
 import com.inventoryerp.fleet.application.DispatchCommands.LoadInput;
 import com.inventoryerp.fleet.application.DispatchCommands.LoadLineInput;
-import com.inventoryerp.fleet.application.DispatchCommands.LoadedLineInput;
 import com.inventoryerp.fleet.application.DispatchCommands.PodInput;
 import com.inventoryerp.fleet.application.DispatchCommands.PodLineInput;
 import com.inventoryerp.fleet.application.DispatchCommands.ReturnInput;
@@ -212,11 +211,11 @@ public class SalesDeliveryService {
                     + " l.\"loadId\" = t.id AND (l.\"damagedQty\" > 0 OR l.\"rejectedQty\" > 0 OR l.\"returnedQty\" > 0)))");
         }
         if (!blank(q.get("from"))) {
-            where.append(" AND t.\"createdAt\" >= ?");
+            where.append(" AND t.\"createdAt\" >= company_day_start(?)");
             params.add(SalesDb.date(q.get("from")));
         }
         if (!blank(q.get("to"))) {
-            where.append(" AND t.\"createdAt\" < ?::date + 1");
+            where.append(" AND t.\"createdAt\" < company_day_start(?::date + 1)");
             params.add(SalesDb.date(q.get("to")));
         }
         if (!blank(q.get("search"))) {
@@ -557,7 +556,7 @@ public class SalesDeliveryService {
         if (net != null && lines.size() > 1) {
             throw ApiException.badRequest("A weighed delivery carries one line; split it into one delivery per product");
         }
-        LocalDate planned = in.get("plannedDate") == null ? LocalDate.now(BusinessZone.get()) : SalesDb.date(str(in.get("plannedDate")));
+        LocalDate planned = in.get("plannedDate") == null ? BusinessZone.today() : SalesDb.date(str(in.get("plannedDate")));
         Map<String, Object> load = dispatch.addLoad(deliveryOrder, new LoadInput(planned, lines, "Sales delivery",
                 blank(str(in.get("notes"))) ? null : str(in.get("notes"))));
         String id = str(load.get("id"));

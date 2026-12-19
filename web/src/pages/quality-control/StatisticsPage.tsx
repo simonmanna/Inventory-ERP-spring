@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import {
   useControlPoints, useQcPareto, useQcSpc, useQcSummary, type ParetoDimension, type QcSpc, type SpcPoint,
 } from '@/features/quality-control/api';
+import { dayFromToday } from '@/lib/dates';
 
 const AXIS = { fontSize: 11, fill: 'hsl(var(--muted-foreground))' };
 const GRID = 'hsl(var(--border))';
@@ -27,7 +28,7 @@ const DIMENSIONS: Array<{ value: ParetoDimension; label: string }> = [
   { value: 'team', label: 'Team' },
 ];
 
-const isoDaysAgo = (d: number) => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+const isoDaysAgo = (d: number) => dayFromToday(-d);
 
 /** Quality statistics (ADR-S087 §12): pass rate trend, Pareto of failures, and SPC charts of measure points. */
 export function StatisticsPage() {

@@ -26,11 +26,12 @@ import { exportCSV } from '@/lib/export-csv';
 import { exportPDF } from '@/lib/export-pdf';
 import { tx } from '@/lib/i18n/tx';
 import { formatCurrency } from '@/lib/utils';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 // Wave C (C8): the organisation's currency, not a hard-coded UGX
 const fmt = (n: number | string | null | undefined) => formatCurrency(n);
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => localDay();
 
 function weekStartFromDay(isoDate: string): string {
   const d = new Date(isoDate + 'T12:00:00');
@@ -38,7 +39,7 @@ function weekStartFromDay(isoDate: string): string {
   const dow = d.getDay();
   const diff = d.getDate() - dow + (dow === 0 ? -6 : 1);
   d.setDate(diff);
-  return d.toISOString().slice(0, 10);
+  return localDay(d);
 }
 
 function monthStart(ym: string): string {
@@ -76,11 +77,11 @@ const QuickPresets: React.FC<{
 }> = ({ fromDate, setFromDate, toDate, setToDate }) => {
   const presets = [
     { label: tx('Today'), get: () => { const t = todayIso(); return { f: t, t }; } },
-    { label: tx('Yesterday'), get: () => { const d = new Date(); d.setDate(d.getDate() - 1); const s = d.toISOString().slice(0, 10); return { f: s, t: s }; } },
+    { label: tx('Yesterday'), get: () => { const s = dayFromToday(-1); return { f: s, t: s }; } },
     { label: tx('This Week'), get: () => { const s = weekStartFromDay(todayIso()); return { f: s, t: todayIso() }; } },
     { label: tx('This Month'), get: () => { const s = monthStart(todayIso().slice(0, 7)); return { f: s, t: todayIso() }; } },
-    { label: tx('Last 7 Days'), get: () => { const d = new Date(); d.setDate(d.getDate() - 6); return { f: d.toISOString().slice(0, 10), t: todayIso() }; } },
-    { label: tx('Last 30 Days'), get: () => { const d = new Date(); d.setDate(d.getDate() - 29); return { f: d.toISOString().slice(0, 10), t: todayIso() }; } },
+    { label: tx('Last 7 Days'), get: () => ({ f: dayFromToday(-6), t: todayIso() }) },
+    { label: tx('Last 30 Days'), get: () => ({ f: dayFromToday(-29), t: todayIso() }) },
     { label: tx('This Year'), get: () => { const y = todayIso().slice(0, 4); return { f: `${y}-01-01`, t: todayIso() }; } },
   ];
   return (

@@ -16,6 +16,7 @@ import {
 } from '@/features/fleet/drivers-api';
 import { Field, OptionalSelect } from './fleet-ui';
 import { toOptions } from './fleet-format';
+import { localDay } from '@/lib/dates';
 
 /** Fleet settings: driver allowance rules — per trip / day / night out, effective dates, class / zone scope (1.2). */
 export function AllowanceRulesPage() {
@@ -89,7 +90,7 @@ function RuleDialog({ rule, onClose }: { rule: AllowanceRule | null; onClose: ()
   const lookups = useFleetLookups();
   const create = useCreateRule();
   const update = useUpdateRule();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [code, setCode] = useState(rule?.code ?? '');
   const [name, setName] = useState(rule?.name ?? '');
   const [basis, setBasis] = useState<AllowanceBasis>(rule?.basis ?? 'per_day');

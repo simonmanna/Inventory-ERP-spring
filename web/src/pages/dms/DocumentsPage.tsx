@@ -25,6 +25,7 @@ import {
 import { FilePreviewDialog } from '@/components/dms/FilePreviewDialog';
 import { downloadDocument, fileIcon, filesOf } from '@/components/dms/file-utils';
 import { ShareDialog } from './ShareDialog';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 type QuickFilter = 'all' | 'mine' | 'expiring' | 'pending' | 'archived' | 'trash';
 
@@ -73,9 +74,7 @@ export function DocumentsPage() {
   const folder = folders?.find((f) => f.id === folderId);
 
   const in30 = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
-    return d.toISOString().slice(0, 10);
+    return dayFromToday(30);
   }, []);
 
   const filter: DmsListFilter = {
@@ -485,7 +484,7 @@ function TagChip({ name }: { name: string }) {
 }
 
 function StatusBadge({ doc }: { doc: DmsDocument }) {
-  const expired = doc.expiresOn && doc.expiresOn < new Date().toISOString().slice(0, 10);
+  const expired = doc.expiresOn && doc.expiresOn < localDay();
   return (
     <>
       {doc.status !== 'active' && <Badge variant={doc.status === 'rejected' ? 'destructive' : 'secondary'}

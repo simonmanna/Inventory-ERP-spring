@@ -17,6 +17,7 @@ import { METHOD_META, MethodSelect, PLAN_TO_METHOD, fromLocalInput, n, qty, toLo
 import { SourceLocationPicker } from './SourceLocationPicker';
 import { coverage, rankSources, servable, stockAt, suggestSource } from './source-location';
 import { distinct, fillTransport, knownVehicles, lastTransport, plateKey, type TransportDetails } from './transport-memory';
+import { localDay } from '@/lib/dates';
 
 export function useStockLocations() {
   return useQuery({ queryKey: ['inventory', 'locations', 'handover'], queryFn: () => locationsApi.list({ pageSize: 200 }), staleTime: 60_000 });
@@ -35,7 +36,7 @@ const COSTS: Key[] = ['transportCost', 'tripExpenses'];
 /** Optional extras, folded away under "More details" until needed. */
 const EXTRAS: Key[] = ['expectedArrivalAt', 'route', 'trackingNumber', 'offloadingEquipment', 'transportCost', 'tripExpenses'];
 const TRANSPORT: Array<keyof TransportDetails> = ['vehiclePlate', 'driverName', 'driverPhone', 'vehicleType', 'transportCompany'];
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 const s = (v: unknown) => (v == null ? '' : String(v));
 
 function fromDelivery(d: SalesDelivery, keepSchedule: boolean): Form {

@@ -335,9 +335,9 @@ public class ExpenseScheduleService {
                 .orElse(null))) {
             throw ApiException.badRequest("An expense accrual must debit an active, postable expense account");
         }
-        LocalDate date = LocalDate.parse(in.accrualDate().substring(0, 10));
+        LocalDate date = BusinessZone.date(in.accrualDate());
         LocalDate reversal = in.reversalDate() == null || in.reversalDate().isBlank()
-                ? date.withDayOfMonth(1).plusMonths(1) : LocalDate.parse(in.reversalDate().substring(0, 10));
+                ? date.withDayOfMonth(1).plusMonths(1) : BusinessZone.date(in.reversalDate());
         if (!reversal.isAfter(date)) {
             throw ApiException.badRequest("The reversal date must be after the accrual date");
         }
@@ -484,7 +484,7 @@ public class ExpenseScheduleService {
      */
     public Map<String, Object> runDueByHand(String asOf) {
         LocalDate today = LocalDate.now(AccountingDay.zone(jdbc));
-        LocalDate day = asOf == null || asOf.isBlank() ? today : LocalDate.parse(asOf.substring(0, 10));
+        LocalDate day = asOf == null || asOf.isBlank() ? today : BusinessZone.date(asOf);
         if (day.isAfter(today)) {
             throw ApiException.badRequest("asOf cannot be after today (" + today + ")");
         }

@@ -11,6 +11,7 @@ import com.inventoryerp.hr.domain.HrPayrollPeriod;
 import com.inventoryerp.hr.domain.HrPayrollRun;
 import com.inventoryerp.hr.domain.HrPayrollSettings;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.application.PosSql;
@@ -643,7 +644,7 @@ public class HrPayrollSetupService {
             throw ApiException.badRequest("anchorDate is required for weekly and bi-weekly pay groups");
         }
         try {
-            return LocalDate.parse(String.valueOf(raw).substring(0, Math.min(10, String.valueOf(raw).length())));
+            return BusinessZone.date(String.valueOf(raw));
         } catch (RuntimeException e) {
             throw ApiException.badRequest("anchorDate must be a date (YYYY-MM-DD)");
         }

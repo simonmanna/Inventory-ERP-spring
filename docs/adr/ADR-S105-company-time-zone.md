@@ -1,0 +1,111 @@
+# ADR-S105 — One company time zone cuts every business day
+
+- Status: **proposed** (built on `feat/company-time-zone`; the deviations below wait for the owner's approval)
+- Extends: [ADR-S070](ADR-S070-org-local-accounting-day.md), which did this for the ledger only
+- Migration: **V864**
+- Code: `kernel/common/BusinessZone.java`, `kernel/tenancy/TenantBindingDataSource.java`,
+  `kernel/settings/TimeZoneLock.java`, `web/src/lib/dates.ts`
+
+## Context
+
+The system stores moments in UTC. A day, a week or a month only exists in a time zone, and four were in use:
+
+| Where | Zone that cut the day |
+|---|---|
+| Ledger, periods, cash screens | the company's (`Organization.timezone`, ADR-S070) |
+| Receipts, report days, most filters | the server's (`APP_TIMEZONE`) |
+| SQL with `::date` or `CURRENT_DATE` | UTC |
+| Web screens | the browser's, or UTC (`toISOString().slice(0, 10)`) |
+
+So a sale at 00:30 on 1 July could be a July sale in the ledger and a June sale in the sales report. The hours at risk
+are the first two or three after midnight, which is also when nobody looks at the figures.
+
+A fixed number of hours is no answer either. Juba is UTC+2 today and was UTC+3 until 31 January 2021; Kampala and
+Nairobi are UTC+3. Zones are therefore always named (`Africa/Juba`), and the zone database supplies the offset that was
+in force on the day in question.
+
+## Decision
+
+1. **One zone per company.** `Organization.timezone` decides "today", the day of a moment, weeks, months, quarters and
+   years in every report, filter, due date, receipt, document-number year and daily job. `APP_TIMEZONE` is left with two
+   uses: work that belongs to no company, and the zone a new company starts with.
+2. **Storage does not change.** Moments stay in UTC. A date typed without a time stays at UTC midnight and is *that date*
+   in every zone. The last second of a UTC day (`23:59:59.999`, the way a typed end date or a fiscal period is written)
+   also keeps its date.
+3. **One rule in Java and SQL.**
+
+   | Need | Java (`BusinessZone`) | SQL (V864) |
+   |---|---|---|
+   | today | `today()` | `company_today()` |
+   | day of a stored time | `day(at)` | `company_day(column)` |
+   | first moment of a day | `start(day)`, `end(day)` | `company_day_start(day)` |
+   | filter a column by dates | `from(at)`, `until(at)` | `company_between(column, from, until)` |
+
+   Every database connection carries the zone of the company it works for (`app.time_zone`, set together with
+   `app.org_id`), so a query cannot use another company's. `company_between` still uses an index on the column.
+4. **Views** read many companies at once, so each row uses the zone of its own company (`bi.company_zones`).
+5. **Overdue means after the due date.** A document, task or order is overdue from the day after its due date, counted in
+   calendar days of the company. Several screens counted hours and showed it overdue on the due date itself.
+6. **A period includes its last day.** `to` and `as of` without a time mean the whole company day.
+7. **The web shows and reads the company's time**, whatever the device is set to: `companyClock()` for "now",
+   `localDay()` for today, `companyInstant()` for a typed time.
+8. **Changing the zone** takes effect at once, in every report. It is refused (409) while it would move a posted journal
+   entry into or out of a closed or locked period, or across the books lock date, because figures that were already
+   reported would change. Reopen the period first.
+
+**Kept on purpose**
+
+- The POS trading day starts at 06:00 company time (till reports, Z reports).
+- Daily jobs that walk over all companies run by the server's clock; the day they work out is each company's own.
+- "The last 30 days" in a few activity counts is elapsed time, not calendar days.
+- Fiscal periods, tax settlements and payroll periods are stored as the company's wall time, as before.
+
+## Moving a company to another zone
+
+Switching a company from Kampala to Juba moves the sales, expenses and entries recorded between 00:00 and 01:00 Kampala
+time to the day before. Nothing is rewritten; the stored moments are the same. Steps:
+
+1. Count what would move: rows between 21:00 and 22:00 UTC. Report the number per period.
+2. Set the company's time zone (Settings), and `APP_TIMEZONE` if the whole installation moves.
+3. Compare the month's sales and the profit and loss before and after.
+
+## Consequences
+
+- Reports agree with the ledger and with each other for every hour of the day.
+- Due dates from a payment term were stored at local midnight and read one day early in another zone. V864 rewrites them
+  as plain dates; the date shown does not change.
+- New code must use the functions above. `CompanyDayGuardTest` fails on `LocalDate.now()`, `CURRENT_DATE`, `column::date`
+  and similar, and names the function to use. `company-day-guard.test.ts` does the same for the web.
+
+**Limits (next stage, TZ-2)**
+
+- About 120 places in the web still print a time with the browser's zone. They show a moment; they do not cut a day.
+- The Android app uses the phone's zone for its own lists. What it sends is a moment, and the server cuts the day.
+- West of UTC, a moment at exactly 00:00:00.000 UTC is read as a typed date and keeps that date. This concerns one
+  millisecond a day, and no zone in Africa.
+
+## Verification
+
+| Test | What it proves |
+|---|---|
+| `CompanyDayFunctionsIT` | Java and SQL give the same day for 1,200 moments in 13 zones, among them old offsets, unknown names, clock changes and Juba before and after 2021 |
+| `CompanyDayBoundariesIT` | The same eight moments around midnight fall on the same day, week, month, quarter and year in sales, ledger, purchasing, expenses and production, for companies in Juba, Kampala, UTC and New York. The expected dates are written by hand |
+| `TimeZoneLockIT` | A zone change is refused while it would alter a closed period, and takes effect at once otherwise |
+| `AccountingDayIT`, `AcctC4IT` | The ledger rules of ADR-S070 still hold |
+| `dates.test.ts` | The web gives the company's day on devices in five zones |
+| `CompanyDayGuardTest`, `company-day-guard.test.ts` | No code cuts a day with UTC, the server's clock or the device's clock, except a short list with reasons |
+
+## Deviations from Nest (for the owner's approval)
+
+| # | Nest | Now |
+|---|---|---|
+| 1 | Reports, receipts and filters used the server's zone or UTC | The company's zone |
+| 2 | Overdue from the first hour of the due date in several lists | Overdue from the day after, in all lists, ageing reports, statements and tasks |
+| 3 | A bare end date in some filters left out most of its day | The whole day is included |
+| 4 | Document-number year, kitchen peak hours and the weekday forecast by the server's zone | By the company's zone |
+| 5 | The expiry report counted hours and showed a lot as expired on its expiry date | Calendar days: a lot is good through its expiry date, as at the till and in the alerts |
+| 6 | A new company started in UTC | It starts in the installation's zone |
+| 7 | The zone could change at any time | Refused while it would alter closed figures |
+| 8 | Export stamp "Generated" in UTC | In company time, with the zone's name |
+| 9 | The CRM forecast left out deals closing today | It includes them |
+| 10 | Times typed on a screen meant the device's time | They mean the company's time |

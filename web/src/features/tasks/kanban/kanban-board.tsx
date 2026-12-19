@@ -11,6 +11,7 @@ import {
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { KanbanColumn } from './kanban-column';
 import { COLUMNS } from './column-config';
+import { localDay, localDayOf } from '@/lib/dates';
 import type { Task, TaskStatus } from '../types';
 
 interface KanbanBoardProps {
@@ -30,12 +31,12 @@ export function KanbanBoard({ tasks, onReorder, onTaskClick, onQuickStatus, busy
 
   const columnTasks = useMemo(() => {
     const map = new Map<string, Task[]>();
-    const now = new Date();
+    const today = localDay();
 
     for (const col of COLUMNS) {
       const colTasks = col.id === 'overdue'
         ? tasks.filter((t) =>
-            t.dueDate && new Date(t.dueDate) < now &&
+            t.dueDate && localDayOf(t.dueDate) < today &&
             t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && t.status !== 'SKIPPED')
         : tasks.filter((t) => col.statuses.includes(t.status as TaskStatus));
       map.set(col.id, colTasks);

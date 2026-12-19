@@ -209,7 +209,7 @@ public class SalesReturnsService {
             return null;
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (RuntimeException e) {
             return null;
         }

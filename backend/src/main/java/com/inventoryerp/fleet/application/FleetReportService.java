@@ -783,7 +783,7 @@ public class FleetReportService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> renewals(RenewalQuery q) {
-        LocalDate asOf = q.asOf() == null ? LocalDate.now(BusinessZone.get()) : q.asOf();
+        LocalDate asOf = q.asOf() == null ? BusinessZone.today() : q.asOf();
         int days = q.days() == null ? 30 : q.days();
         if (days < 0 || days > 365) {
             throw ApiException.badRequest("days must be between 0 and 365");
@@ -838,7 +838,7 @@ public class FleetReportService {
                     FROM "FleetVehicleTare" t LEFT JOIN "FleetVehicle" v ON v.id = t."vehicleId"
                     WHERE t."organizationId" = ? AND t.status = 'active' AND t."expiresAt" < ?""")
                     .params(org, SqlRows.ts(until.plusDays(1).atStartOfDay(BusinessZone.get()).toInstant())))) {
-                LocalDate exp = LocalDate.ofInstant((Instant) r.get("expiresAt"), BusinessZone.get());
+                LocalDate exp = BusinessZone.day((Instant) r.get("expiresAt"));
                 rows.add(renewal("tare", (String) r.get("id"), "stored_tare", label(r.get("code"),
                         r.get("registrationPlate")), (String) r.get("vehicleId"), null,
                         SqlRows.dec(r, "tareKg").stripTrailingZeros().toPlainString() + " kg", exp, asOf,

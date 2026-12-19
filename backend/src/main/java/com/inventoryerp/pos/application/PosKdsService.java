@@ -6,6 +6,7 @@ import static com.inventoryerp.pos.application.PosSql.user;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
@@ -19,7 +20,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -106,7 +106,7 @@ public class PosKdsService {
     }
 
     private String nextTicketNo() {
-        String ymd = Instant.now().atOffset(ZoneOffset.UTC).toLocalDate().toString().replace("-", "");
+        String ymd = BusinessZone.today().toString().replace("-", "");
         try {
             return sequence.next("kds_ticket:" + ymd, "K-", 3);
         } catch (RuntimeException e) {
@@ -626,8 +626,8 @@ public class PosKdsService {
     /** KDS performance over a range (default last 7 days). */
     public Map<String, Object> summary(String fromIso, String toIso) {
         String orgId = org();
-        Instant to = toIso != null && !toIso.isEmpty() ? PosSql.date(toIso) : Instant.now();
-        Instant from = fromIso != null && !fromIso.isEmpty() ? PosSql.date(fromIso)
+        Instant to = toIso != null && !toIso.isEmpty() ? BusinessZone.until(PosSql.date(toIso)) : Instant.now();
+        Instant from = fromIso != null && !fromIso.isEmpty() ? BusinessZone.from(PosSql.date(fromIso))
                 : to.minusMillis(7L * 24 * 3600 * 1000);
         List<Map<String, Object>> tickets = SqlRows.list(KitchenTicket.class, jdbc.sql("SELECT * FROM \"KitchenTicket\""
                 + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ? ORDER BY \"createdAt\" ASC")
@@ -644,7 +644,7 @@ public class PosKdsService {
         int recalls = 0;
         for (Map<String, Object> t : tickets) {
             Instant created = (Instant) t.get("createdAt");
-            hours[created.atOffset(ZoneOffset.UTC).getHour()]++;
+            hours[created.atZone(BusinessZone.get()).getHour()]++;
             if ("cancelled".equals(t.get("status"))) {
                 cancelled++;
             }

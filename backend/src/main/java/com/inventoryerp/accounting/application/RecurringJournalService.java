@@ -6,6 +6,7 @@ import com.inventoryerp.accounting.application.GlAutomationCommands.TemplateInpu
 import com.inventoryerp.accounting.application.GlAutomationCommands.TemplateLine;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -534,7 +535,7 @@ public class RecurringJournalService {
 
     static LocalDate day(String raw) {
         try {
-            return LocalDate.parse(raw.substring(0, 10));
+            return BusinessZone.date(raw);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("Invalid date " + raw);
         }

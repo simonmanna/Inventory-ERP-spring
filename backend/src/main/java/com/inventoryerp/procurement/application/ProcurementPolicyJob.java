@@ -73,7 +73,7 @@ public class ProcurementPolicyJob {
             }
             List<Map<String, Object>> expiring = SqlRows.list(jdbc.sql("SELECT id, \"partnerId\", type, \"validTo\" FROM"
                     + " \"SupplierCertificate\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND \"validTo\""
-                    + " BETWEEN CURRENT_DATE AND CURRENT_DATE + 30").param(orgId));
+                    + " BETWEEN company_today() AND company_today() + 30").param(orgId));
             for (Map<String, Object> c : expiring) {
                 events.publish("supplier.certificate_expiring", Obj.of("organizationId", orgId, "partnerId",
                         c.get("partnerId"), "certificateId", c.get("id"), "type", c.get("type"), "validTo",

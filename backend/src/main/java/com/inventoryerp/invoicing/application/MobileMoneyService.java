@@ -25,7 +25,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -298,7 +297,7 @@ public class MobileMoneyService {
             allocations = List.of(new AllocationInput((String) c.get("documentId"), (String) c.get("invoiceId"),
                     amount));
         }
-        return new PaymentInput((String) c.get("partnerId"), LocalDate.now(BusinessZone.get()).toString(), amount,
+        return new PaymentInput((String) c.get("partnerId"), BusinessZone.today().toString(), amount,
                 "mobile_money", (String) c.get("accountId"), (String) c.get("reference"), null, allocations, null, null,
                 null, null);
     }

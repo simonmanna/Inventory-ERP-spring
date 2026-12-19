@@ -19,7 +19,7 @@ import {
 } from '@/features/loss-prevention/vision-api';
 import {
   ACCESS_LABELS, CASE_STATE_LABELS, EVIDENCE_KIND_LABELS, EVIDENCE_ORIGIN_LABELS, EVIDENCE_STATE_LABELS, SELECT, TABLE,
-  cameraChoices, clipLength, labelOf, toLocalInput, toNumber, useObjectUrl,
+  cameraChoices, clipLength, fromLocalInput, labelOf, toLocalInput, toNumber, useObjectUrl,
 } from './vision-ui';
 import { EvidenceStateBadge } from './vision-shared';
 
@@ -362,8 +362,8 @@ export function RangeClipForm({ cameras, caseId, defaultCameraId, defaultFrom, d
   const [to, setTo] = useState(() => toLocalInput(defaultTo ?? new Date(start.getTime() + 3 * 60_000)));
   const [reason, setReason] = useState(defaultReason ?? '');
   const clip = useLpRangeClip();
-  const f = new Date(from);
-  const t = new Date(to);
+  const f = fromLocalInput(from);
+  const t = fromLocalInput(to);
   const minutes = (t.getTime() - f.getTime()) / 60_000;
   const problem = !cameraId.trim() ? tx('Choose a camera.')
     : Number.isNaN(f.getTime()) || Number.isNaN(t.getTime()) ? tx('Enter the start and the end.')
@@ -443,7 +443,7 @@ export function StillForm({ cameras, caseId, defaultCameraId, defaultAt, default
   const [at, setAt] = useState(() => toLocalInput(defaultAt ?? new Date()));
   const [reason, setReason] = useState(defaultReason ?? '');
   const still = useLpStill();
-  const t = new Date(at);
+  const t = fromLocalInput(at);
   const problem = !cameraId.trim() ? tx('Choose a camera.')
     : !now && Number.isNaN(t.getTime()) ? tx('Enter the moment.')
       : !now && t.getTime() > Date.now() + 5_000 ? tx('The moment cannot be in the future: the still is taken from recorded video.')

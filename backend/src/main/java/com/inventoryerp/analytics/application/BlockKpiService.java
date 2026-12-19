@@ -14,7 +14,6 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.manufacturing.application.PrecastReportService;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -105,7 +104,7 @@ public class BlockKpiService {
                 + " o.\"outputProductId\" WHERE o.\"organizationId\" = ? AND o.status <> 'cancelled'"
                 + " AND o.\"createdAt\" >= ? AND o.\"createdAt\" < ?");
         List<Object> params = new ArrayList<>(List.of(TenantContext.organizationId(),
-                Timestamp.valueOf(v.from().atStartOfDay()), Timestamp.valueOf(v.to().plusDays(1).atStartOfDay())));
+                v.start(), v.end()));
         AnalyticsView.equal(from, params, "o.\"outputProductId\"", f.productId());
         if (v.limited()) {
             from.append(" AND o.\"locationId\" IN (SELECT l.id FROM \"InventoryLocation\" l WHERE"

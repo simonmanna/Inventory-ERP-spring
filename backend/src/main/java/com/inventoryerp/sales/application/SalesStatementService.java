@@ -203,7 +203,7 @@ public class SalesStatementService {
             params.add(q.get("branchId"));
         }
         return db.rows("SELECT d.\"partnerId\", p.name AS \"partnerName\", p.email, count(*) AS documents, COALESCE(sum(d.\"amountResidual\" * d.\"exchangeRate\"), 0) AS outstanding,"
-                + " COALESCE(sum(d.\"amountResidual\" * d.\"exchangeRate\") FILTER (WHERE d.\"dueDate\" < now()), 0) AS overdue, min(d.\"dueDate\") AS \"oldestDue\", (SELECT max(l.\"createdAt\")"
+                + " COALESCE(sum(d.\"amountResidual\" * d.\"exchangeRate\") FILTER (WHERE company_day(d.\"dueDate\") < company_today()), 0) AS overdue, min(d.\"dueDate\") AS \"oldestDue\", (SELECT max(l.\"createdAt\")"
                 + " FROM \"SalesStatementLog\" l WHERE l.\"partnerId\" = d.\"partnerId\") AS \"lastSentAt\" FROM \"Document\" d JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = ?"
                 + " AND d.\"documentType\"::text = 'sales_invoice' AND d.status::text = 'posted' AND d.\"amountResidual\" > 0" + scope
                 + " GROUP BY d.\"partnerId\", p.name, p.email ORDER BY overdue DESC, outstanding DESC LIMIT 1000", params);

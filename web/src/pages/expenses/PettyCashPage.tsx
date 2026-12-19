@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { fmt, lookupsApi, pettyCashApi, userName, type Row } from '@/lib/api/expenseExtras';
 import { tx } from '@/lib/i18n/tx';
 import { act, DataTable, ErrorBox, fieldLabel, FormDialog, PageShell, selectCls, Spinner, useLoad } from './expense-ui';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: () => void; onSaved: () => void }) {
   const [accounts, setAccounts] = useState<Row[]>([]);
@@ -67,8 +68,8 @@ function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: ()
 
 function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const fund = useLoad(() => pettyCashApi.get(id), [id]);
-  const [from, setFrom] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]);
-  const [to, setTo] = useState(() => new Date().toISOString().split('T')[0]);
+  const [from, setFrom] = useState(() => firstOfMonth());
+  const [to, setTo] = useState(() => localDay());
   const st = useLoad(() => pettyCashApi.statement(id, from, to), [id, from, to]);
   const [mode, setMode] = useState<'replenish' | 'count' | 'edit' | null>(null);
   const [accounts, setAccounts] = useState<Row[]>([]);

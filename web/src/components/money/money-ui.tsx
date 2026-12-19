@@ -11,6 +11,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { tx } from '@/lib/i18n/tx';
+import { addDays, useOrgTimezone, ymdInZone } from '@/lib/dates';
 
 // ───────────────────────────── Amounts ─────────────────────────────
 
@@ -56,27 +57,7 @@ export { money };
 
 // ───────────────────────────── Organisation calendar ─────────────────────────────
 
-/** The organisation's IANA time zone; falls back to the browser's. */
-export function useOrgTimezone(): string {
-  const tz = useAuthStore((st) => st.organization?.timezone);
-  return validTimezone(tz) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
-function validTimezone(tz?: string | null): string | null {
-  if (!tz) return null;
-  try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return tz; } catch { return null; }
-}
-
-/** Calendar date (YYYY-MM-DD) of an instant in a time zone. */
-export function ymdInZone(timeZone: string, at: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
-}
-
-/** Add whole days to a YYYY-MM-DD date (calendar arithmetic, no time zone). */
-export function addDays(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
+export { addDays, useOrgTimezone };
 
 /**
  * Today in the organisation's calendar. "Today" everywhere in Money & Accounts

@@ -111,12 +111,12 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 ,
                      tax AS (SELECT DISTINCT "accountId" AS id FROM "Tax" WHERE "organizationId" = ? AND "accountId" IS NOT NULL),
                      docs AS (SELECT d.id, d."documentNumber" AS number, d."documentType"::text AS type,
-                                     d."issueDate"::date AS date, d."sourceKind" AS kind,
+                                     company_day(d."issueDate") AS date, d."sourceKind" AS kind,
                                      CASE WHEN d."documentType" = 'credit_note' THEN -1 ELSE 1 END AS sg,
                                      d."exchangeRate" AS rate
                                 FROM "Document" d
                                WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
-                                 AND d.status IN ('posted', 'paid') AND d."issueDate" >= ? AND d."issueDate" < ?),
+                                 AND d.status IN ('posted', 'paid') AND company_between(d."issueDate", ?, ?)),
                      rep AS (SELECT x.id,
                                     sum(x.sg * l.subtotal * x.rate)
                                         FILTER (WHERE l."accountId" IS NULL OR a.classification = 'revenue') AS revenue,
@@ -132,7 +132,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                                        FILTER (WHERE a.classification = 'revenue') AS revenue,
                                    sum(jl."baseCredit" - jl."baseDebit")
                                        FILTER (WHERE a.classification = 'revenue'
-                                                 AND (n."postingDate" < ? OR n."postingDate" >= ?)) AS outside,
+                                                 AND NOT company_between(n."postingDate", ?, ?)) AS outside,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE jl."accountId" IN (SELECT id FROM tax)) AS tax
                               FROM ent n JOIN "JournalLine" jl ON jl."journalEntryId" = n.entry
                               LEFT JOIN acc a ON a.id = jl."accountId"
@@ -155,26 +155,26 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                      tax AS (SELECT "accountId" AS id FROM "Tax" WHERE "organizationId" = ? AND "accountId" IS NOT NULL
                              UNION
                              SELECT "taxAccountId" FROM "InvoiceItem" WHERE "organizationId" = ? AND "taxAccountId" IS NOT NULL),
-                     pos AS (SELECT v.id, v."invoiceNumber" AS number, 'pos_invoice' AS type, v."issueDate"::date AS date,
+                     pos AS (SELECT v.id, v."invoiceNumber" AS number, 'pos_invoice' AS type, company_day(v."issueDate") AS date,
                                     COALESCE(sum(i.subtotal), 0) * v."exchangeRate" AS revenue,
                                     COALESCE(sum(COALESCE(i."taxAmount", 0)), 0) * v."exchangeRate" AS tax
                                FROM "Invoice" v LEFT JOIN "InvoiceItem" i ON i."invoiceId" = v.id
                               WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid', 'refunded')
-                                AND v."issueDate" >= ? AND v."issueDate" < ?
+                                AND company_between(v."issueDate", ?, ?)
                               GROUP BY v.id
                              UNION ALL
-                             SELECT r.id, v."invoiceNumber", 'pos_refund', r."createdAt"::date,
+                             SELECT r.id, v."invoiceNumber", 'pos_refund', company_day(r."createdAt"),
                                     -COALESCE((SELECT sum(COALESCE((e ->> 'subtotal')::numeric, 0))
                                                  FROM jsonb_array_elements(r.items::jsonb) e), 0) * rr.rate,
                                     -COALESCE((SELECT sum(COALESCE((e ->> 'taxAmount')::numeric, 0))
                                                  FROM jsonb_array_elements(r.items::jsonb) e), 0) * rr.rate
                                FROM "PosRefund" r JOIN "Invoice" v ON v.id = r."invoiceId"
                               CROSS JOIN LATERAL (SELECT {refundRate} AS rate) rr
-                              WHERE r."organizationId" = ? AND r."createdAt" >= ? AND r."createdAt" < ?),
+                              WHERE r."organizationId" = ? AND company_between(r."createdAt", ?, ?)),
                      gl AS (SELECT x.id,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE a.classification = 'revenue') AS revenue,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE a.classification = 'revenue'
-                                       AND (e."postingDate" < ? OR e."postingDate" >= ?)) AS outside,
+                                       AND NOT company_between(e."postingDate", ?, ?)) AS outside,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE jl."accountId" IN (SELECT id FROM tax)) AS tax
                               FROM pos x JOIN "JournalEntry" e ON e."sourceType" = x.type AND e."sourceId" = x.id
                                AND e."reversedEntryId" IS NULL
@@ -197,14 +197,14 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         String sql = """
                 WITH r AS (SELECT p.id, p."paymentNumber" AS number,
                                   CASE WHEN p.direction::text = 'inbound' THEN 'receipt' ELSE 'refund' END AS type,
-                                  p."paymentDate"::date AS date, p."paymentMethod"::text AS method,
+                                  company_day(p."paymentDate") AS date, p."paymentMethod"::text AS method,
                                   CASE WHEN p.direction::text = 'inbound' THEN 1 ELSE -1 END
                                       * (p.amount - COALESCE(p."withholdingAmount", 0)) * COALESCE(p."exchangeRate", 1) AS amount,
                                   p."accountId", p."journalEntryId" AS entry
                              FROM "Payment" p
                             WHERE p."organizationId" = ? AND p.status::text = 'posted'
                               AND (p.direction::text = 'inbound' OR p."refundOfId" IS NOT NULL)
-                              AND p."paymentDate" >= ? AND p."paymentDate" < ?
+                              AND company_between(p."paymentDate", ?, ?)
                            UNION ALL
                            SELECT c.id, c.number, 'deposit', c."receivedDate", c."paymentMethod"::text,
                                   c.amount * COALESCE(c."exchangeRate", 1), c."accountId", c."journalEntryId"
@@ -226,8 +226,8 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 ,
                      refs AS (SELECT DISTINCT il."referenceType" AS type, il."referenceId" AS id FROM "InventoryLedger" il
                                WHERE il."organizationId" = ? AND il."referenceType" IN (%1$s)
-                                 AND il."createdAt" >= ? AND il."createdAt" < ?),
-                     m AS (SELECT r.type, r.id, min(il."createdAt")::date AS date,
+                                 AND company_between(il."createdAt", ?, ?)),
+                     m AS (SELECT r.type, r.id, company_day(min(il."createdAt")) AS date,
                                   sum(CASE WHEN il."quantityChange" < 0 THEN il."totalValue" ELSE -il."totalValue" END) AS cost
                              FROM refs r JOIN "InventoryLedger" il ON il."referenceType" = r.type AND il."referenceId" = r.id
                             GROUP BY 1, 2),
@@ -256,9 +256,9 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
     List<Map<String, Object>> advanceVat(Filter f) {
         String sql = "WITH " + ACCOUNTS + """
                 ,
-                     sales AS (SELECT so.id, so.number, so."doneAt"::date AS date FROM "SalesOrder" so
+                     sales AS (SELECT so.id, so.number, company_day(so."doneAt") AS date FROM "SalesOrder" so
                                 WHERE so."organizationId" = ? AND so.status = 'done'
-                                  AND so."doneAt" >= ? AND so."doneAt" < ?),
+                                  AND company_between(so."doneAt", ?, ?)),
                      docs AS (SELECT s.id AS sale, d.id, CASE WHEN d."documentType" = 'credit_note' THEN -1 ELSE 1 END AS sg,
                                      d."exchangeRate" AS rate
                                 FROM sales s JOIN "Document" d ON d."sourceType" = 'sales_order' AND d."sourceId" = s.id
@@ -291,15 +291,15 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                      e AS (SELECT e.id, e."sourceType" AS st, e."sourceId" AS sid, e."reversedEntryId" AS rev,
                                   o."sourceType" AS ost
                              FROM "JournalEntry" e LEFT JOIN "JournalEntry" o ON o.id = e."reversalOfId"
-                            WHERE e."organizationId" = ? AND e."postingDate" >= ? AND e."postingDate" < ?
+                            WHERE e."organizationId" = ? AND company_between(e."postingDate", ?, ?)
                               AND (e."sourceType" IN (%1$s) OR (e."sourceType" = 'reversal' AND o."sourceType" IN (%1$s)))),
                      cls AS (SELECT e.id, CASE
                                WHEN e.st IN ('invoice', 'credit_note') AND e.rev IS NULL AND d.id IS NOT NULL
-                                    THEN CASE WHEN d."issueDate" >= ? AND d."issueDate" < ? THEN 'doc_in' ELSE 'doc_out' END
+                                    THEN CASE WHEN company_between(d."issueDate", ?, ?) THEN 'doc_in' ELSE 'doc_out' END
                                WHEN e.st = 'pos_invoice' AND e.rev IS NULL AND v.id IS NOT NULL
-                                    THEN CASE WHEN v."issueDate" >= ? AND v."issueDate" < ? THEN 'doc_in' ELSE 'doc_out' END
+                                    THEN CASE WHEN company_between(v."issueDate", ?, ?) THEN 'doc_in' ELSE 'doc_out' END
                                WHEN e.st = 'pos_refund' AND e.rev IS NULL AND r.id IS NOT NULL
-                                    THEN CASE WHEN r."createdAt" >= ? AND r."createdAt" < ? THEN 'doc_in' ELSE 'doc_out' END
+                                    THEN CASE WHEN company_between(r."createdAt", ?, ?) THEN 'doc_in' ELSE 'doc_out' END
                                WHEN COALESCE(e.ost, e.st) IN ('invoice', 'credit_note', 'pos_invoice', 'pos_refund') THEN 'other'
                                WHEN COALESCE(e.ost, e.st) = 'sales_revenue_deferral' THEN 'deferral'
                                WHEN COALESCE(e.ost, e.st) = 'sales_revenue_release' THEN 'release'

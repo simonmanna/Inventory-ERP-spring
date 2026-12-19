@@ -12,7 +12,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -47,7 +46,7 @@ public class SupplierPaymentScheduleService {
     public Map<String, Object> schedule(String partnerId, String from, String to) {
         LocalDate fromDate = parseDate(from);
         LocalDate toDate = parseDate(to);
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         List<Object> params = new ArrayList<>(List.of(TenantContext.organizationId()));
         StringBuilder where = new StringBuilder(" WHERE d.\"organizationId\" = ? AND d.\"documentType\" = 'vendor_bill'"
                 + " AND d.status IN ('posted', 'paid') AND d.\"amountResidual\" > 0");
@@ -146,7 +145,7 @@ public class SupplierPaymentScheduleService {
             return LocalDate.parse((String) row.get("plannedDate"));
         }
         Object due = row.get("dueDate") != null ? row.get("dueDate") : row.get("issueDate");
-        return ((Instant) due).atZone(ZoneOffset.UTC).toLocalDate();
+        return BusinessZone.day((Instant) due);
     }
 
     private static LocalDate parseDate(String raw) {
@@ -154,7 +153,7 @@ public class SupplierPaymentScheduleService {
             return null;
         }
         try {
-            return LocalDate.parse(raw.length() > 10 ? raw.substring(0, 10) : raw);
+            return BusinessZone.date(raw);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest("Invalid date: " + raw);
         }

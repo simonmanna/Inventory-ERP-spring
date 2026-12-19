@@ -1,5 +1,6 @@
 package com.inventoryerp.reporting.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.reporting.application.ReportEngine.Header;
 import com.inventoryerp.reporting.application.ReportEngine.ReportResult;
 import com.inventoryerp.reporting.spi.ReportBody;
@@ -11,7 +12,6 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,8 +45,7 @@ public class ReportExporter {
 
     public static final List<String> FORMATS = List.of("csv", "xlsx", "pdf");
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'")
-            .withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z", Locale.ENGLISH);
 
     public Export render(ReportResult r, String format) {
         String base = r.header().reportId().replace('.', '-') + "-" + (r.header().asOf() != null ? r.header().asOf()
@@ -67,7 +66,7 @@ public class ReportExporter {
         out.add((h.asOf() != null ? "As of " + h.asOf() : "Period " + h.from() + " to " + h.to()) + " · Amounts in "
                 + h.currency() + " · " + h.basis() + " basis · " + h.postingStatus() + " entries");
         out.add("Branches: " + (h.branches().isEmpty() ? "All" : String.join(", ", h.branches())));
-        out.add("Generated " + STAMP.format(h.generatedAt()) + (h.generatedBy() == null ? "" : " by "
+        out.add("Generated " + STAMP.format(h.generatedAt().atZone(BusinessZone.get())) + (h.generatedBy() == null ? "" : " by "
                 + h.generatedBy()) + " · Run " + h.runId());
         return out;
     }

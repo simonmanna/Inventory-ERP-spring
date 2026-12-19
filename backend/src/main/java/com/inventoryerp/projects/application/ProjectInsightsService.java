@@ -7,13 +7,13 @@ import static com.inventoryerp.projects.application.PmSupport.oneOf;
 import static com.inventoryerp.projects.application.PmSupport.org;
 import static com.inventoryerp.projects.application.PmSupport.sqlDate;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,17 +46,18 @@ public class ProjectInsightsService {
     @Transactional(readOnly = true)
     public Map<String, Object> dashboard() {
         String user = String.valueOf(me());
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         List<Object> args = new ArrayList<>();
         args.add(org());
         String vis = ProjectTaskService.visibility(args);
         args.add(user);
         Map<String, Object> mine = SqlRows.one(pm.jdbc.sql("SELECT count(*) FILTER (WHERE NOT t.\"isClosed\") AS open,"
-                + " count(*) FILTER (WHERE NOT t.\"isClosed\" AND t.deadline < CURRENT_DATE) AS overdue, count(*) FILTER"
-                + " (WHERE NOT t.\"isClosed\" AND t.deadline = CURRENT_DATE) AS \"dueToday\", count(*) FILTER (WHERE NOT"
-                + " t.\"isClosed\" AND t.deadline > CURRENT_DATE AND t.deadline <= CURRENT_DATE + 7) AS \"dueThisWeek\","
-                + " count(*) FILTER (WHERE t.\"isClosed\" AND t.\"closedAt\" >= date_trunc('week', now())) AS"
+                + " count(*) FILTER (WHERE NOT t.\"isClosed\" AND t.deadline < company_today()) AS overdue, count(*) FILTER"
+                + " (WHERE NOT t.\"isClosed\" AND t.deadline = company_today()) AS \"dueToday\", count(*) FILTER (WHERE NOT"
+                + " t.\"isClosed\" AND t.deadline > company_today() AND t.deadline <= company_today() + 7) AS \"dueThisWeek\","
+                + " count(*) FILTER (WHERE t.\"isClosed\" AND t.\"closedAt\" >="
+                + " company_day_start(date_trunc('week', company_today())::date)) AS"
                 + " \"doneThisWeek\", count(*) FILTER (WHERE NOT t.\"isClosed\" AND t.\"kanbanState\" = 'blocked') AS"
                 + " blocked FROM \"ProjectTask\" t LEFT JOIN \"Project\" p ON p.id = t.\"projectId\" WHERE"
                 + " t.\"organizationId\" = ? AND t.\"deletedAt\" IS NULL AND " + vis + " AND (p.id IS NULL OR NOT"
@@ -76,13 +77,13 @@ public class ProjectInsightsService {
         pargs.add(user);
         List<Map<String, Object>> atRisk = SqlRows.list(pm.jdbc.sql("SELECT p.id, p.code, p.name, p.\"lastUpdateStatus\","
                 + " p.\"endDate\", (SELECT count(*) FROM \"ProjectTask\" t WHERE t.\"projectId\" = p.id AND t.\"deletedAt\""
-                + " IS NULL AND NOT t.\"isClosed\" AND t.deadline < CURRENT_DATE) AS overdue FROM \"Project\" p WHERE"
+                + " IS NULL AND NOT t.\"isClosed\" AND t.deadline < company_today()) AS overdue FROM \"Project\" p WHERE"
                 + " p.\"organizationId\" = ? AND " + PmSupport.visibleSql() + " AND NOT p.\"isTemplate\" AND p.status NOT IN"
                 + " ('completed', 'closed', 'cancelled') AND (p.\"managerId\" = ? OR EXISTS (SELECT 1 FROM \"ProjectMember\""
                 + " m WHERE m.\"projectId\" = p.id AND m.\"userId\" = ?)) AND (p.\"lastUpdateStatus\" IN ('at_risk',"
-                + " 'off_track') OR p.\"endDate\" < CURRENT_DATE OR EXISTS (SELECT 1 FROM \"ProjectTask\" t WHERE"
+                + " 'off_track') OR p.\"endDate\" < company_today() OR EXISTS (SELECT 1 FROM \"ProjectTask\" t WHERE"
                 + " t.\"projectId\" = p.id AND t.\"deletedAt\" IS NULL AND NOT t.\"isClosed\" AND t.deadline <"
-                + " CURRENT_DATE)) ORDER BY p.code LIMIT 20").params(pargs));
+                + " company_today())) ORDER BY p.code LIMIT 20").params(pargs));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> focus = (List<Map<String, Object>>) tasks.list(new ProjectTaskService.TaskQuery(null,
                 null, "me", null, null, null, "open", null, today.plusDays(7).toString(), null, null, null, null, null,
@@ -129,7 +130,7 @@ public class ProjectInsightsService {
                 label = "coalesce(max(m.name), 'No milestone')";
             }
             case "month" -> {
-                key = "to_char(t.\"createdAt\", 'YYYY-MM')";
+                key = "to_char(company_day(t.\"createdAt\"), 'YYYY-MM')";
                 label = key;
             }
             default -> {
@@ -158,8 +159,8 @@ public class ProjectInsightsService {
         }
         return SqlRows.list(pm.jdbc.sql("SELECT " + key + " AS key, " + label + " AS label, count(*) AS total, count(*)"
                 + " FILTER (WHERE NOT t.\"isClosed\") AS open, count(*) FILTER (WHERE t.\"isClosed\") AS closed, count(*)"
-                + " FILTER (WHERE NOT t.\"isClosed\" AND t.deadline < CURRENT_DATE) AS overdue, count(*) FILTER (WHERE"
-                + " t.\"isClosed\" AND t.deadline IS NOT NULL AND t.\"closedAt\"::date > t.deadline) AS \"closedLate\","
+                + " FILTER (WHERE NOT t.\"isClosed\" AND t.deadline < company_today()) AS overdue, count(*) FILTER (WHERE"
+                + " t.\"isClosed\" AND t.deadline IS NOT NULL AND company_day(t.\"closedAt\") > t.deadline) AS \"closedLate\","
                 + " coalesce(sum(t.\"plannedHours\"), 0) AS \"plannedHours\", coalesce(sum(t.\"effectiveHours\"), 0) AS"
                 + " \"effectiveHours\", round(avg(EXTRACT(EPOCH FROM (t.\"closedAt\" - t.\"createdAt\")) / 86400.0)"
                 + " FILTER (WHERE t.\"isClosed\")::numeric, 1) AS \"avgDaysToClose\"" + ProjectTaskService.TASK_FROM
@@ -250,7 +251,7 @@ public class ProjectInsightsService {
         }
         return SqlRows.list(pm.jdbc.sql("SELECT a.\"userId\", max(trim(coalesce(u.\"firstName\", '') || ' ' ||"
                 + " coalesce(u.\"lastName\", ''))) AS name, count(*) AS open, count(*) FILTER (WHERE t.deadline <"
-                + " CURRENT_DATE) AS overdue, count(*) FILTER (WHERE t.deadline BETWEEN CURRENT_DATE AND CURRENT_DATE + 7)"
+                + " company_today()) AS overdue, count(*) FILTER (WHERE t.deadline BETWEEN company_today() AND company_today() + 7)"
                 + " AS \"dueThisWeek\", coalesce(sum(t.\"plannedHours\" - least(t.\"effectiveHours\", t.\"plannedHours\")),"
                 + " 0) AS \"remainingHours\", count(DISTINCT t.\"projectId\") AS projects FROM \"ProjectTask\" t LEFT JOIN"
                 + " \"Project\" p ON p.id = t.\"projectId\" JOIN \"ProjectTaskAssignee\" a ON a.\"taskId\" = t.id LEFT JOIN"
@@ -265,7 +266,7 @@ public class ProjectInsightsService {
         Map<String, Object> p = pm.visibleProject(PmSupport.required(projectId, "projectId"), false);
         List<Map<String, Object>> rows = tasks.decorate(SqlRows.list(pm.jdbc.sql("SELECT " + ProjectTaskService.TASK_COLUMNS
                 + ProjectTaskService.TASK_FROM + " WHERE t.\"projectId\" = ? AND t.\"deletedAt\" IS NULL ORDER BY"
-                + " coalesce(t.\"plannedStart\", t.deadline, t.\"createdAt\"::date), t.sequence").param(projectId)));
+                + " coalesce(t.\"plannedStart\", t.deadline, company_day(t.\"createdAt\")), t.sequence").param(projectId)));
         List<Map<String, Object>> deps = SqlRows.list(pm.jdbc.sql("SELECT d.\"taskId\", d.\"dependsOnId\" FROM"
                 + " \"ProjectTaskDependency\" d JOIN \"ProjectTask\" t ON t.id = d.\"taskId\" WHERE t.\"projectId\" = ? AND"
                 + " t.\"deletedAt\" IS NULL").param(projectId));

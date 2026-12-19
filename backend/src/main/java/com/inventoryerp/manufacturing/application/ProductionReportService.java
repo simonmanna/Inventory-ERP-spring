@@ -3,6 +3,7 @@ package com.inventoryerp.manufacturing.application;
 import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -15,7 +16,6 @@ import com.inventoryerp.manufacturing.domain.WorkCenter;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -186,7 +186,7 @@ public class ProductionReportService {
         return out;
     }
 
-    /** Throughput + cost per UTC day. */
+    /** Throughput + cost per day of the company. */
     public List<Map<String, Object>> trends(String from, String to) {
         List<Map<String, Object>> orders = completedInWindow(Window.of(from, to),
                 "\"completedAt\", \"producedQty\", \"scrapQty\", \"totalCost\"");
@@ -194,7 +194,7 @@ public class ProductionReportService {
         Map<String, Integer> counts = new HashMap<>();
         for (Map<String, Object> o : orders) {
             Instant at = o.get("completedAt") instanceof Instant i ? i : Instant.now();
-            String day = at.atOffset(ZoneOffset.UTC).toLocalDate().toString();
+            String day = BusinessZone.day(at).toString();
             BigDecimal[] b = buckets.computeIfAbsent(day,
                     k -> new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
             b[0] = b[0].add(dec(o, "producedQty"));
@@ -325,11 +325,15 @@ public class ProductionReportService {
 
     // ---- internals
 
-    /** {@code completedAt} window of the completed-order reports. */
+    /**
+     * {@code completedAt} window of the completed-order reports. A bare date is a whole day of the company, at the end of
+     * the window too; a full timestamp is taken as it is.
+     */
     private record Window(Instant from, Instant to) {
 
         static Window of(String from, String to) {
-            return new Window(has(from) ? EntityPatch.toInstant(from) : null, has(to) ? EntityPatch.toInstant(to) : null);
+            return new Window(has(from) ? BusinessZone.from(EntityPatch.toInstant(from)) : null,
+                    has(to) ? BusinessZone.until(EntityPatch.toInstant(to)) : null);
         }
 
         void append(StringBuilder sql, List<Object> params, String alias) {

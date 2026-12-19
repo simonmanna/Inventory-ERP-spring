@@ -3,6 +3,7 @@ package com.inventoryerp.hr.application;
 import com.inventoryerp.hr.domain.HrPayrollInput;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventOutboxService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -180,7 +181,7 @@ public class HrPayrollInputService {
 
     /** Pending inputs not yet in a run, earned on or before the period end (any earlier backlog included). */
     List<Map<String, Object>> pendingUntil(Instant periodEnd) {
-        LocalDate until = periodEnd == null ? LocalDate.now(ZoneOffset.UTC)
+        LocalDate until = periodEnd == null ? BusinessZone.today()
                 : periodEnd.atOffset(ZoneOffset.UTC).toLocalDate();
         return SqlRows.list(HrPayrollInput.class, jdbc.sql("SELECT * FROM \"HrPayrollInput\" WHERE \"organizationId\" ="
                 + " ? AND status = 'pending' AND \"runId\" IS NULL AND \"earnedOn\" <= ? ORDER BY \"earnedOn\", id")

@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant, dayFromToday, localDay } from '@/lib/dates';
 
 const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
 
@@ -27,8 +28,8 @@ export function RentalAgreementCreatePage() {
 
   const [partnerId, setPartnerId] = useState('');
   const [partnerName, setPartnerName] = useState('');
-  const [startAt, setStartAt] = useState(() => new Date().toISOString().slice(0, 10));
-  const [dueAt, setDueAt] = useState(() => new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10));
+  const [startAt, setStartAt] = useState(() => localDay());
+  const [dueAt, setDueAt] = useState(() => dayFromToday(3));
   const [lines, setLines] = useState<Line[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -81,7 +82,7 @@ export function RentalAgreementCreatePage() {
       const agreement = await create.mutateAsync({
         partnerId,
         startAt: new Date(startAt).toISOString(),
-        dueAt: new Date(dueAt + 'T23:59:59').toISOString(),
+        dueAt: companyInstant(`${dueAt}T23:59:59`),
         lines: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, ratePeriod: l.ratePeriod, unitRate: l.unitRate })),
       });
       toast.success(tx('Agreement created'));

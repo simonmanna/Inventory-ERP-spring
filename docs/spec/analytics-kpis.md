@@ -8,7 +8,7 @@ Track C Phase 5, requirements §10 and §2.7. Module `com.inventoryerp.analytics
 
 ## Rules common to every KPI
 
-- **Period.** `from` and `to` are ISO business dates; the default is the month to date in `APP_TIMEZONE`. `from` after
+- **Period.** `from` and `to` are ISO business dates; the default is the month to date in the company's time zone. `from` after
   `to`, or a period of two years or more, is a 400.
 - **Missing denominator.** A ratio with a zero or negative denominator is null and shows as a dash, never as 0.
 - **Rounding.** `BigDecimal`, `HALF_UP`. Percentages have 2 decimals and rates 4, unless the source report rounds first.

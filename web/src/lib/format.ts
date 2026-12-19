@@ -1,5 +1,6 @@
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock, companyZone, localDay, zoneOfDay } from './dates';
 
 /**
  * Org base currency, set in Settings → Company. Never guesses a currency: when
@@ -75,10 +76,11 @@ export function formatMoney(value?: string | number | null, currency?: string): 
   return money(value, currency);
 }
 
+/** The company's calendar day of a stored time, in this browser's style; a date typed without a time keeps its date. */
 export function date(value?: string | Date | null): string {
   if (!value) return '-';
   const d = typeof value === 'string' ? new Date(value) : value;
-  return d.toLocaleDateString();
+  return d.toLocaleDateString(undefined, { timeZone: zoneOfDay(d) });
 }
 
 /**
@@ -97,10 +99,16 @@ export function wallDate(value?: string | null): string {
   return wallDay(value).toLocaleDateString();
 }
 
+/** A stored time on the company's clock, in this browser's style. */
 export function dateTime(value?: string | Date | null): string {
   if (!value) return '-';
   const d = typeof value === 'string' ? new Date(value) : value;
-  return d.toLocaleString();
+  return d.toLocaleString(undefined, { timeZone: companyZone() });
+}
+
+/** The hour and minute of a stored time on the company's clock: `08:05`. */
+export function timeOfDay(value?: string | Date | null): string {
+  return value ? localDateTimeInput(new Date(value)).slice(11) : '—';
 }
 
 export function relativeTime(value?: string | Date | null): string {
@@ -118,7 +126,7 @@ export function relativeTime(value?: string | Date | null): string {
   if (hr < 24) return fmt(hr, 'h');
   const days = Math.floor(hr / 24);
   if (days < 30) return fmt(days, 'd');
-  return d.toLocaleDateString();
+  return date(d);
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -143,12 +151,13 @@ export function formatBytes(n: number | null | undefined): string {
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-/** `YYYY-MM-DD` in the browser's local time (an `<input type="date">` value; `toISOString` would give the UTC day). */
-export function localDateInput(d: Date = new Date()): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+/** `YYYY-MM-DD` of a Date's local fields, for an `<input type="date">`: today in the company when omitted. */
+export function localDateInput(d: Date = companyClock()): string {
+  return localDay(d);
 }
 
-/** `YYYY-MM-DDTHH:mm` in local time, for `<input type="datetime-local">` defaults. */
-export function localDateTimeInput(d: Date = new Date()): string {
-  return `${localDateInput(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+/** `YYYY-MM-DDTHH:mm` on the company's clock for an instant (now when omitted), for `<input type="datetime-local">`. */
+export function localDateTimeInput(at: Date = new Date()): string {
+  const d = companyClock(at);
+  return `${localDay(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }

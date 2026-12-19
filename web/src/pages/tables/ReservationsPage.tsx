@@ -49,6 +49,8 @@ import {
   zoneLabel,
 } from '@/features/tables/utils';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant, localDay } from '@/lib/dates';
+import { localDateTimeInput } from '@/lib/format';
 
 interface FormState {
   tableId: string;
@@ -74,11 +76,11 @@ const EMPTY_FORM: FormState = {
 
 function toIso(local: string): string {
   if (!local) return '';
-  return new Date(local).toISOString();
+  return companyInstant(local);
 }
 
 export const ReservationsPage: React.FC = () => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [date, setDate] = useState<string>(today);
   const [status, setStatus] = useState<string>('all');
   const { data: reservations = [], isLoading, refetch } = useReservations({ date, status });
@@ -482,9 +484,8 @@ const Field: React.FC<{ label: string; className?: string; children: React.React
   </div>
 );
 
-function toLocal(d: Date): string {
-  const tz = d.getTimezoneOffset() * 60_000;
-  return new Date(d.getTime() - tz).toISOString().slice(0, 16);
+function toLocal(at: Date): string {
+  return localDateTimeInput(at);
 }
 
 export default ReservationsPage;

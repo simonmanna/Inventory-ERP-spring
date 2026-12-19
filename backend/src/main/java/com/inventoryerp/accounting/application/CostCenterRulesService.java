@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.application.PostingMath.NormalizedLine;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -8,7 +9,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -150,8 +150,7 @@ public class CostCenterRulesService {
         if (ids.isEmpty()) {
             return;
         }
-        LocalDate day = postingDate == null ? LocalDate.now(ZoneOffset.UTC) : postingDate.atOffset(ZoneOffset.UTC)
-                .toLocalDate();
+        LocalDate day = postingDate == null ? BusinessZone.today() : BusinessZone.day(postingDate);
         Map<String, Map<String, Object>> found = new HashMap<>();
         for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT id, code, name, \"isActive\", \"validFrom\","
                 + " \"validTo\" FROM \"CostCenter\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL"

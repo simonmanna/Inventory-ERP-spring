@@ -12,6 +12,7 @@ import com.inventoryerp.core.application.UomConversionService;
 import com.inventoryerp.inventory.application.CostLineageService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -205,7 +206,7 @@ public class LandedCostAccrualService {
             return null;
         }
         try {
-            return java.time.LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string");
         }
@@ -279,7 +280,7 @@ public class LandedCostAccrualService {
         BigDecimal basis = BigDecimal.ZERO;
         BigDecimal total = BigDecimal.ZERO;
         Instant received = grn.get("receivedAt") instanceof Instant i ? i : Instant.now();
-        java.time.LocalDate day = received.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        java.time.LocalDate day = BusinessZone.day(received);
         String base = posting.baseCurrency();
         int settlementDays = 0;
         java.util.Set<String> missing = new java.util.TreeSet<>();
@@ -741,7 +742,7 @@ public class LandedCostAccrualService {
     public Map<String, Object> monitor() {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT a.id, a.number, g.\"receiptNumber\", a.status,"
                 + " a.amount AS estimate, a.\"clearedAmount\" AS cleared, a.\"remainingAmount\" AS remaining,"
-                + " a.\"expectedSettlementDate\", (current_date - a.\"createdAt\"::date) AS \"ageDays\","
+                + " a.\"expectedSettlementDate\", (company_today() - company_day(a.\"createdAt\")) AS \"ageDays\","
                 + " coalesce((SELECT sum(c.\"actualFunctional\") FROM \"LandedCostAccrualClearing\" c WHERE c.\"accrualId\" ="
                 + " a.id), 0) AS actual, coalesce((SELECT sum(c.variance) FROM \"LandedCostAccrualClearing\" c WHERE"
                 + " c.\"accrualId\" = a.id), 0) AS variance FROM \"LandedCostAccrual\" a JOIN \"GoodsReceiptNote\" g ON g.id ="
@@ -758,8 +759,8 @@ public class LandedCostAccrualService {
             r.put("bucket", bucket);
             buckets.merge(bucket, SqlRows.dec(r, "remaining"), BigDecimal::add);
             Object due = r.get("expectedSettlementDate");
-            boolean late = due != null && java.time.LocalDate.parse(due.toString().substring(0, 10))
-                    .isBefore(java.time.LocalDate.now(java.time.ZoneOffset.UTC));
+            boolean late = due != null && BusinessZone.date(due.toString())
+                    .isBefore(BusinessZone.today());
             r.put("overdue", late);
             if (late) {
                 overdue++;

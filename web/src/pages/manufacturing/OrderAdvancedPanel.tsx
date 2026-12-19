@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { useAvailability, useRework, useScheduleOrder, useVariances } from '@/features/manufacturing/api-advanced';
+import { companyInstant } from '@/lib/dates';
 
 const errMsg = (e: any) => {
   const m = e?.response?.data?.message ?? e?.message;
@@ -85,7 +86,7 @@ export function OrderAdvancedPanel({ order }: {
                 <Input className="w-56" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
                 <Button variant="outline" disabled={schedule.isPending} onClick={async () => {
                   try {
-                    await schedule.mutateAsync({ orderId: order.id, startAt: startAt ? new Date(startAt).toISOString() : undefined });
+                    await schedule.mutateAsync({ orderId: order.id, startAt: startAt ? companyInstant(startAt) : undefined });
                     notify.success(tx('Work orders scheduled.'));
                   } catch (e: any) {
                     notify.error(tx('Failed'), errMsg(e));

@@ -80,7 +80,8 @@ public class SalesCustomerService {
         Map<String, Object> ar = db.row("SELECT COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE \"documentType\"::text"
                 + " IN ('sales_invoice', 'debit_note')), 0) - COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE"
                 + " \"documentType\"::text = 'credit_note'), 0) AS outstanding, COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER"
-                + " (WHERE \"documentType\"::text IN ('sales_invoice', 'debit_note') AND \"dueDate\" < now()), 0) AS overdue,"
+                + " (WHERE \"documentType\"::text IN ('sales_invoice', 'debit_note') AND"
+                + " company_day(\"dueDate\") < company_today()), 0) AS overdue,"
                 + " COALESCE(sum(\"totalAmount\" * \"exchangeRate\") FILTER (WHERE \"documentType\"::text = 'sales_invoice'), 0) AS"
                 + " \"lifetimeSales\", count(*) FILTER (WHERE \"documentType\"::text = 'sales_invoice') AS invoices, max(\"issueDate\") AS"
                 + " \"lastInvoiceDate\" FROM \"Document\" WHERE \"organizationId\" = ? AND \"partnerId\" = ANY(?::text[]) AND"
@@ -100,7 +101,7 @@ public class SalesCustomerService {
                     ('sales_invoice', 'debit_note')), 0) - COALESCE(sum(d."amountResidual" * d."exchangeRate") FILTER
                     (WHERE d."documentType"::text = 'credit_note'), 0) AS outstanding,
                 COALESCE(sum(d."amountResidual" * d."exchangeRate") FILTER (WHERE d."documentType"::text IN
-                    ('sales_invoice', 'debit_note') AND d."dueDate" < now()), 0) AS overdue,
+                    ('sales_invoice', 'debit_note') AND company_day(d."dueDate") < company_today()), 0) AS overdue,
                 max(d."issueDate") FILTER (WHERE d."documentType"::text = 'sales_invoice') AS "lastInvoiceDate"
             FROM "Document" d WHERE d."organizationId" = ? AND d.status::text = 'posted'""";
 
@@ -134,7 +135,8 @@ public class SalesCustomerService {
                     count(*) FILTER (WHERE status::text <> 'active') AS inactive,
                     count(*) FILTER (WHERE "suspendedAt" IS NOT NULL) AS suspended,
                     count(*) FILTER (WHERE COALESCE("creditHold", false)) AS "onCreditHold",
-                    count(*) FILTER (WHERE "createdAt" >= date_trunc('month', now())) AS "newThisMonth"
+                    count(*) FILTER (WHERE company_day("createdAt") >= date_trunc('month', company_today()))
+                        AS "newThisMonth"
                 FROM "Partner" WHERE "organizationId" = ? AND "deletedAt" IS NULL AND "isCustomer" = true""", org()));
         out.putAll(db.row("WITH ar AS (" + AR_BY_PARTNER + " GROUP BY d.\"partnerId\") SELECT COALESCE(sum(ar.outstanding), 0)"
                 + " AS outstanding, COALESCE(sum(ar.overdue), 0) AS overdue, count(*) FILTER (WHERE ar.outstanding > 0) AS"

@@ -13,6 +13,7 @@ import { formatMoney } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
 import { SupplierBankAccountSelect } from '@/features/procurement/supplier-bank-account-select';
+import { localDay } from '@/lib/dates';
 
 interface PO {
   id: string; orderNumber: string; status: string; partnerId?: string;
@@ -37,7 +38,7 @@ interface Payable {
 
 interface Register { id: string; code?: string; name: string; isActive?: boolean }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 
 export function PurchaseOrderPayPage() {
   const { id } = useParams<{ id: string }>();

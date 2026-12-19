@@ -69,7 +69,7 @@ public class BiExportService {
 
     private static LocalDate day(String v, String field) {
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be an ISO date (YYYY-MM-DD)");
         }
@@ -85,7 +85,7 @@ public class BiExportService {
         List<Object> params = new ArrayList<>(List.of(TenantContext.organizationId()));
         String suffix = "";
         if (d.dateColumn() != null) {
-            LocalDate last = to == null || to.isBlank() ? LocalDate.now(BusinessZone.get()) : day(to, "to");
+            LocalDate last = to == null || to.isBlank() ? BusinessZone.today() : day(to, "to");
             LocalDate first = from == null || from.isBlank() ? last.withDayOfMonth(1) : day(from, "from");
             if (last.isBefore(first)) {
                 throw ApiException.badRequest("to must not be before from");

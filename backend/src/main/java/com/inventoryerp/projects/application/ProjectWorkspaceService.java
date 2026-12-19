@@ -11,6 +11,7 @@ import static com.inventoryerp.projects.application.PmSupport.sqlDate;
 import com.inventoryerp.dms.spi.DmsAttachments;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.web.EntityJson;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -22,7 +23,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -133,7 +133,7 @@ public class ProjectWorkspaceService {
                 + " (SELECT count(*) FROM \"ProjectTask\" t WHERE t.\"projectId\" = p.id AND t.\"deletedAt\" IS NULL AND"
                 + " NOT t.\"isClosed\") AS \"openTaskCount\","
                 + " (SELECT count(*) FROM \"ProjectTask\" t WHERE t.\"projectId\" = p.id AND t.\"deletedAt\" IS NULL AND"
-                + " NOT t.\"isClosed\" AND t.deadline < CURRENT_DATE) AS \"overdueTaskCount\","
+                + " NOT t.\"isClosed\" AND t.deadline < company_today()) AS \"overdueTaskCount\","
                 + " (SELECT count(*) FROM \"ProjectTask\" t JOIN \"ProjectTaskAssignee\" a ON a.\"taskId\" = t.id WHERE"
                 + " t.\"projectId\" = p.id AND t.\"deletedAt\" IS NULL AND NOT t.\"isClosed\" AND a.\"userId\" = ?) AS"
                 + " \"myOpenTaskCount\","
@@ -580,7 +580,7 @@ public class ProjectWorkspaceService {
                 .param(projectId)));
         List<Map<String, Object>> byAssignee = SqlRows.list(pm.jdbc.sql("SELECT a.\"userId\", count(*) FILTER (WHERE NOT"
                 + " t.\"isClosed\") AS open, count(*) FILTER (WHERE t.\"isClosed\") AS closed, count(*) FILTER (WHERE NOT"
-                + " t.\"isClosed\" AND t.deadline < CURRENT_DATE) AS overdue, coalesce(sum(t.\"plannedHours\") FILTER"
+                + " t.\"isClosed\" AND t.deadline < company_today()) AS overdue, coalesce(sum(t.\"plannedHours\") FILTER"
                 + " (WHERE NOT t.\"isClosed\"), 0) AS \"plannedHours\" FROM \"ProjectTask\" t JOIN \"ProjectTaskAssignee\" a"
                 + " ON a.\"taskId\" = t.id WHERE t.\"projectId\" = ? AND t.\"deletedAt\" IS NULL GROUP BY a.\"userId\""
                 + " ORDER BY 2 DESC").param(projectId));
@@ -767,7 +767,7 @@ public class ProjectWorkspaceService {
     Map<String, Object> taskStats(String projectId) {
         Map<String, Object> s = SqlRows.one(pm.jdbc.sql("SELECT count(*) AS total, count(*) FILTER (WHERE NOT"
                 + " \"isClosed\") AS open, count(*) FILTER (WHERE \"isClosed\") AS closed, count(*) FILTER (WHERE NOT"
-                + " \"isClosed\" AND deadline < CURRENT_DATE) AS overdue, count(*) FILTER (WHERE \"kanbanState\" ="
+                + " \"isClosed\" AND deadline < company_today()) AS overdue, count(*) FILTER (WHERE \"kanbanState\" ="
                 + " 'blocked' AND NOT \"isClosed\") AS blocked, count(*) FILTER (WHERE NOT \"isClosed\" AND NOT EXISTS"
                 + " (SELECT 1 FROM \"ProjectTaskAssignee\" a WHERE a.\"taskId\" = t.id)) AS unassigned FROM \"ProjectTask\" t"
                 + " WHERE \"projectId\" = ? AND \"deletedAt\" IS NULL").param(projectId));
@@ -795,7 +795,7 @@ public class ProjectWorkspaceService {
         return SqlRows.list(pm.jdbc.sql("SELECT m.*, (SELECT count(*) FROM \"ProjectTask\" t WHERE t.\"milestoneId\" = m.id"
                 + " AND t.\"deletedAt\" IS NULL) AS \"taskCount\", (SELECT count(*) FROM \"ProjectTask\" t WHERE"
                 + " t.\"milestoneId\" = m.id AND t.\"deletedAt\" IS NULL AND t.\"isClosed\") AS \"doneCount\", NOT"
-                + " m.\"isReached\" AND m.deadline < CURRENT_DATE AS late FROM \"ProjectMilestone\" m WHERE"
+                + " m.\"isReached\" AND m.deadline < company_today() AS late FROM \"ProjectMilestone\" m WHERE"
                 + " m.\"projectId\" = ? ORDER BY m.deadline NULLS LAST, m.sequence").param(projectId));
     }
 
@@ -955,6 +955,6 @@ public class ProjectWorkspaceService {
     }
 
     static LocalDate today() {
-        return LocalDate.now(ZoneOffset.UTC);
+        return BusinessZone.today();
     }
 }

@@ -36,7 +36,7 @@ public class LpRiskJob {
     public void tick() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT e.\"organizationId\" FROM \"LpEvent\" e JOIN \"Organization\" o"
                 + " ON o.id = e.\"organizationId\" WHERE e.type = 'sale.completed' AND e.\"businessDate\" >="
-                + " current_date - 31 AND o.\"deletedAt\" IS NULL AND o.status::text = 'active'")
+                + " company_today() - 31 AND o.\"deletedAt\" IS NULL AND o.status::text = 'active'")
                 .query(String.class).list();
         for (String orgId : orgs) {
             try {

@@ -29,6 +29,7 @@ import {
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant } from '@/lib/dates';
 
 const PAGE = 25;
 const STAGES = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected', 'withdrawn'];
@@ -608,7 +609,7 @@ function ApplicantDetail({ id, onClose }: { id: string | null; onClose: () => vo
                     onClick={() =>
                       run(
                         `/hr/recruitment/applicants/${applicant.id}/interviews`,
-                        { scheduledAt: new Date(when).toISOString(), interviewer: interviewer || undefined },
+                        { scheduledAt: companyInstant(when), interviewer: interviewer || undefined },
                         tx('Interview scheduled'),
                       )
                     }

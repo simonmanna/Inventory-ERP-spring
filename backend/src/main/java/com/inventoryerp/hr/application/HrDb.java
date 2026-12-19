@@ -2,6 +2,7 @@ package com.inventoryerp.hr.application;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.BaseCrudService;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -446,16 +447,8 @@ public class HrDb {
 
     /** The organisation's IANA zone, or UTC when unset or invalid. */
     public ZoneId timezone(String orgId) {
-        String tz = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(orgId).query(String.class)
-                .optional().orElse(null);
-        if (tz == null || tz.isEmpty()) {
-            return ZoneOffset.UTC;
-        }
-        try {
-            return ZoneId.of(tz);
-        } catch (RuntimeException e) {
-            return ZoneOffset.UTC;
-        }
+        return BusinessZone.parse(jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(orgId)
+                .query(String.class).optional().orElse(null));
     }
 
     /** The attendance day of an instant or a date input: that calendar day at UTC midnight. */
@@ -470,7 +463,7 @@ public class HrDb {
         } else {
             at = (Instant) value;
         }
-        return at.atZone(zone).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+        return BusinessZone.day(at, zone).atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
     public static Instant addDays(Instant day, long days) {

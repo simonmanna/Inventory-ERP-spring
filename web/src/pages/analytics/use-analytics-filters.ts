@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import type { AnalyticsQuery } from './api';
+import { companyClock } from '@/lib/dates';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const local = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -11,7 +12,7 @@ const FIELDS = ['branchId', 'siteId', 'deliverySiteId', 'productId', 'partnerId'
 export function useAnalyticsFilters() {
   const [params, setParams] = useSearchParams();
   const query = useMemo<AnalyticsQuery>(() => {
-    const now = new Date();
+    const now = companyClock();
     const q: AnalyticsQuery = {
       from: params.get('from') || local(new Date(now.getFullYear(), now.getMonth(), 1)),
       to: params.get('to') || local(now),

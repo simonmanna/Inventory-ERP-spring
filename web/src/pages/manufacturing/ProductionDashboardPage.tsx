@@ -47,7 +47,7 @@ export function ProductionDashboardPage() {
   const { period, setPeriod } = usePeriod();
   const range = { from: period.from, to: period.to };
   // These reports compare completedAt with the bound as an instant: a bare date would cut off the last day.
-  const stamped = { from: `${period.from}T00:00:00.000Z`, to: `${period.to}T23:59:59.999Z` };
+  const stamped = { from: period.from, to: period.to };
   const cmoney = (v: unknown) => compactMoney(v, currency);
 
   const orders = useOps<ProductionOrder[]>('/manufacturing/production-orders', undefined, PERMISSIONS.productionOrder.read);

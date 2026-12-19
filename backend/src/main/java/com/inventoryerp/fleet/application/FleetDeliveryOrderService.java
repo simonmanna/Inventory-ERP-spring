@@ -1051,7 +1051,7 @@ public class FleetDeliveryOrderService {
     }
 
     static LocalDate today() {
-        return LocalDate.now(BusinessZone.get());
+        return BusinessZone.today();
     }
 
     static String blank(String s) {

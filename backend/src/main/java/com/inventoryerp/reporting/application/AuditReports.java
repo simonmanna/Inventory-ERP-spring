@@ -24,7 +24,6 @@ import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.DayOfWeek;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -284,7 +283,7 @@ public class AuditReports implements ReportProvider {
         int min = Math.max(1, ctx.request().intOption("minDays"));
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT * FROM (SELECT e.id, e.\"entryNumber\","
                 + " e.\"postingDate\", e.\"createdAt\", e.\"postedAt\", e.description, e.\"sourceType\","
-                + " (e.\"createdAt\"::date - e.\"postingDate\"::date) AS lag, (SELECT sum(l.\"baseDebit\") FROM"
+                + " (company_day(e.\"createdAt\") - company_day(e.\"postingDate\")) AS lag, (SELECT sum(l.\"baseDebit\") FROM"
                 + " \"JournalLine\" l WHERE l.\"journalEntryId\" = e.id) AS amount, coalesce(nullif(concat_ws(' ',"
                 + " u.\"firstName\", u.\"lastName\"), ''), e.\"createdBy\") AS \"createdBy\" FROM \"JournalEntry\" e LEFT"
                 + " JOIN \"User\" u ON u.id = e.\"createdBy\" WHERE e.\"organizationId\" = ? AND e.status::text IN"

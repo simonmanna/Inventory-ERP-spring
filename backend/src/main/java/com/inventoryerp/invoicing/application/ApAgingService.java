@@ -1,6 +1,7 @@
 package com.inventoryerp.invoicing.application;
 
 import com.inventoryerp.accounting.application.ApOpenItemsSql;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -71,7 +72,7 @@ public class ApAgingService {
                 + " x.\"partnerName\", x.\"dueDate\", x.\"issueDate\", x.base FROM (" + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES
                 + ") x").params(org, org, org, org))) {
             Instant due = (Instant) (bill.get("dueDate") != null ? bill.get("dueDate") : bill.get("issueDate"));
-            long days = Math.max(0, (long) Math.floor((requested.toEpochMilli() - due.toEpochMilli()) / 86_400_000.0));
+            long days = Math.max(0, BusinessZone.daysBetween(due, requested));
             String bucket = days <= 0 ? "current" : days <= 30 ? "b1_30" : days <= 60 ? "b31_60" : days <= 90 ? "b61_90"
                     : "b90p";
             BigDecimal residual = Money.dec(bill.get("amountResidual"));

@@ -3,6 +3,7 @@ package com.inventoryerp.manufacturing.application;
 import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -256,11 +257,11 @@ public class PrecastReportService {
         StringBuilder w = new StringBuilder();
         if (from != null && !from.isBlank()) {
             w.append(" AND o.\"createdAt\" >= ?");
-            params.add(java.sql.Timestamp.valueOf(parse(from).atStartOfDay()));
+            params.add(SqlRows.ts(BusinessZone.start(parse(from))));
         }
         if (to != null && !to.isBlank()) {
             w.append(" AND o.\"createdAt\" < ?");
-            params.add(java.sql.Timestamp.valueOf(parse(to).plusDays(1).atStartOfDay()));
+            params.add(SqlRows.ts(BusinessZone.end(parse(to))));
         }
         if (productId != null && !productId.isBlank()) {
             w.append(" AND o.\"outputProductId\" = ?");
@@ -276,7 +277,7 @@ public class PrecastReportService {
 
     private static LocalDate parse(String d) {
         try {
-            return LocalDate.parse(d.length() > 10 ? d.substring(0, 10) : d);
+            return BusinessZone.date(d);
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest("from / to must be ISO dates (YYYY-MM-DD)");
         }

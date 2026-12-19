@@ -126,7 +126,7 @@ public class QuarryPlanService {
         out.put("actualCostPerTonne", tonnes.signum() > 0 ? cost.divide(tonnes, 4, RoundingMode.HALF_UP) : null);
         out.put("variance", TargetVariance.of(SqlRows.dec(plan, "targetTonnes"), tonnes,
                 (LocalDate) plan.get("periodStart"), (LocalDate) plan.get("periodEnd"),
-                LocalDate.now(BusinessZone.get())));
+                BusinessZone.today()));
         return out;
     }
 

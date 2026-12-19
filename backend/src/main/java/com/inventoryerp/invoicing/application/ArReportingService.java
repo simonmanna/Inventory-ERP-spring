@@ -1,5 +1,6 @@
 package com.inventoryerp.invoicing.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -80,7 +81,7 @@ public class ArReportingService {
         BigDecimal total = Money.ZERO;
         for (Map<String, Object> d : open(true)) {
             Instant due = (Instant) (d.get("dueDate") != null ? d.get("dueDate") : d.get("issueDate"));
-            long days = (long) Math.floor((asOf.toEpochMilli() - due.toEpochMilli()) / 86_400_000.0);
+            long days = BusinessZone.daysBetween(due, asOf);
             String bucket = days <= 0 ? "current" : days <= 30 ? "d1_30" : days <= 60 ? "d31_60" : days <= 90 ? "d61_90"
                     : "d90_plus";
             BigDecimal residual = Money.dec(d.get("amountResidual"));
@@ -127,12 +128,12 @@ public class ArReportingService {
         StringBuilder where = new StringBuilder(" d.\"organizationId\" = ? AND d.\"documentType\" = 'sales_invoice'"
                 + " AND d.status IN ('posted', 'paid')");
         if (from != null && !from.isEmpty()) {
-            where.append(" AND d.\"issueDate\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(from)));
+            where.append(" AND company_day(d.\"issueDate\") >= ?");
+            params.add(BusinessZone.date(from));
         }
         if (to != null && !to.isEmpty()) {
-            where.append(" AND d.\"issueDate\" <= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(to)));
+            where.append(" AND company_day(d.\"issueDate\") <= ?");
+            params.add(BusinessZone.date(to));
         }
         return SqlRows.list(jdbc.sql("SELECT d.\"partnerId\", p.name AS \"partnerName\", d.subtotal, d.\"issueDate\""
                 + " FROM \"Document\" d JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE" + where).params(params));

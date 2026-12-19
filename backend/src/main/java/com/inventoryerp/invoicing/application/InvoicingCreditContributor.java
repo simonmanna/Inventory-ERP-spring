@@ -35,10 +35,11 @@ public class InvoicingCreditContributor implements CreditExposureContributor {
                 SELECT COALESCE(sum("amountResidual" * r.fx) FILTER (WHERE "documentType"::text IN ('sales_invoice',
                            'debit_note') AND status::text IN ('posted', 'paid')), 0) AS receivables,
                        COALESCE(sum("amountResidual" * r.fx) FILTER (WHERE "documentType"::text IN ('sales_invoice',
-                           'debit_note') AND status::text IN ('posted', 'paid') AND "dueDate" < now()), 0) AS overdue,
-                       COALESCE(max(EXTRACT(DAY FROM now() - "dueDate")) FILTER (WHERE "documentType"::text IN
+                           'debit_note') AND status::text IN ('posted', 'paid') AND company_day("dueDate") < company_today()), 0)
+                           AS overdue,
+                       COALESCE(max(company_today() - company_day("dueDate")) FILTER (WHERE "documentType"::text IN
                            ('sales_invoice', 'debit_note') AND status::text IN ('posted', 'paid') AND "amountResidual" > 0
-                           AND "dueDate" < now()), 0) AS days,
+                           AND company_day("dueDate") < company_today()), 0) AS days,
                        COALESCE(sum("totalAmount" * r.fx) FILTER (WHERE "documentType"::text = 'sales_invoice'
                            AND status::text IN ('draft', 'submitted', 'approved')
                            AND COALESCE("sourceType", '') <> 'sales_order' AND id <> ?), 0) AS other,

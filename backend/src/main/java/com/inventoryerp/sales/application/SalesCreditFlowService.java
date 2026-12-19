@@ -24,7 +24,6 @@ import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -154,7 +153,7 @@ public class SalesCreditFlowService {
     }
 
     private Map<String, Object> post(String partner, String invoiceId, String type, String reason, List<LineInput> lines) {
-        Map<String, Object> cn = creditNotes.create(new CreditNoteInput(partner, LocalDate.now(BusinessZone.get()).toString(), null, null, reason,
+        Map<String, Object> cn = creditNotes.create(new CreditNoteInput(partner, BusinessZone.today().toString(), null, null, reason,
                 blank(invoiceId) ? null : invoiceId, lines), new SourceRef.CreditFor(blank(invoiceId) ? null : invoiceId, "sales"));
         String id = str(cn.get("id"));
         markType(id, type);
@@ -273,9 +272,9 @@ public class SalesCreditFlowService {
         String m = blank(method) ? "bank" : method;
         CreditNoteService.ForeignCredit fc = creditNotes.foreignCredit(creditNoteId);
         Map<String, Object> p = fc == null
-                ? payments.createCustomerRefund(new PaymentInput(partnerId, LocalDate.now(BusinessZone.get()).toString(),
+                ? payments.createCustomerRefund(new PaymentInput(partnerId, BusinessZone.today().toString(),
                         amount, m, accountId, reference, null, List.of(), null, true, null, null), true, true)
-                : payments.createForeignCreditRefund(new PaymentInput(partnerId, LocalDate.now(BusinessZone.get())
+                : payments.createForeignCreditRefund(new PaymentInput(partnerId, BusinessZone.today()
                         .toString(), amount, m, accountId, reference, null, List.of(), null, true, null, null,
                         fc.currency(), exchangeRate), fc.carryingRate());
         // SF-28: a void of this refund gives the credit back to the note.

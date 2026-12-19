@@ -28,6 +28,7 @@ import { PlantUnitLink } from './PlantUnitLink';
 import { ImpairmentTab } from './ImpairmentTab';
 import { BookTab, CheckOutTab, Confirm, InspectionsTab, InsuranceTab, RepairsTab, RevaluationTab } from './AssetRecordTabs';
 import { errorText, lastEndedMonth, todayIso } from './fa-ui';
+import { localDay } from '@/lib/dates';
 
 const statusColor: Record<string, string> = { active: 'bg-green-100 text-green-800', under_maintenance: 'bg-yellow-100 text-yellow-800', disposed: 'bg-red-100 text-red-800', lost_stolen: 'bg-red-100 text-red-800', in_repair: 'bg-orange-100 text-orange-800', reserved: 'bg-blue-100 text-blue-800' };
 
@@ -376,7 +377,7 @@ function UsagePanel({ assetId, totalUnits }: { assetId: string; totalUnits: stri
   const canRecord = hasPermission(PERMISSIONS.assetDepreciation.run);
   const { data } = useAssetUsage(assetId);
   const record = useRecordAssetUsage();
-  const form = useForm<{ period: string; units: string; notes: string }>({ defaultValues: { period: new Date().toISOString().slice(0, 7), units: '', notes: '' } });
+  const form = useForm<{ period: string; units: string; notes: string }>({ defaultValues: { period: localDay().slice(0, 7), units: '', notes: '' } });
   const onSubmit = async (values: { period: string; units: string; notes: string }) => {
     try {
       await record.mutateAsync({ assetId, data: { period: values.period, units: Number(values.units), notes: values.notes || undefined } });

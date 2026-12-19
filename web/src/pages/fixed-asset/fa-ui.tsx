@@ -3,6 +3,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useAccounts } from '@/features/accounting/api';
 import { idempotencyOf } from '@/lib/idempotent-request';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 /** The message to show for a failed request: the idempotency note when the outcome is uncertain, else the server's. */
 export function errorText(e: unknown): string {
@@ -17,13 +18,13 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Today as YYYY-MM-DD in the browser's time zone. */
 export function todayIso(): string {
-  const d = new Date();
+  const d = companyClock();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** The month before the current one, YYYY-MM: the latest month that has ended. */
 export function lastEndedMonth(): string {
-  const d = new Date();
+  const d = companyClock();
   d.setDate(1);
   d.setMonth(d.getMonth() - 1);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
@@ -31,7 +32,7 @@ export function lastEndedMonth(): string {
 
 /** The last day of the previous month, YYYY-MM-DD (a typical go-live balance date). */
 export function lastMonthEnd(): string {
-  const d = new Date();
+  const d = companyClock();
   d.setDate(0);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

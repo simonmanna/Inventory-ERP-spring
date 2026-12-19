@@ -9,6 +9,7 @@ import { money, date } from '@/lib/format';
 import { exportCSV } from '@/lib/export-csv';
 import { useArAging, type AgingRow } from '@/features/invoicing/api';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const BUCKETS: { key: keyof import('@/features/invoicing/api').AgingBuckets; label: string }[] = [
   { key: 'current', label: tx('Current') },
@@ -39,7 +40,7 @@ export function ArAgingPage() {
 
   const onExport = () => {
     exportCSV(
-      `ar-aging-${asOf || new Date().toISOString().slice(0, 10)}.csv`,
+      `ar-aging-${asOf || localDay()}.csv`,
       [tx('Invoice'), tx('Customer'), tx('Due'), tx('Days overdue'), tx('Outstanding')],
       rows.map((r) => [r.documentNumber, r.partnerName ?? '', r.dueDate ?? '', String(r.daysOverdue), String(r.residual)]),
     );

@@ -6,6 +6,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -14,8 +15,6 @@ import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -73,7 +72,7 @@ public class IncomingInspectionService {
                 return existing;
             }
             String newId = UUID.randomUUID().toString();
-            int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+            int year = BusinessZone.today().getYear();
             String number = seq.next("inspection:" + year, "QC-" + year + "-", 5);
             jdbc.sql("INSERT INTO \"IncomingInspection\" (id, \"organizationId\", \"inspectionNumber\", \"goodsReceiptId\","
                             + " \"purchaseOrderId\", \"partnerId\", \"createdBy\", \"createdAt\", \"updatedAt\") VALUES (?, ?, ?,"

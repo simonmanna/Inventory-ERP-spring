@@ -299,7 +299,7 @@ public class SalesQuotationService {
             return null;
         }
         Map<String, Object> ar = db.row("SELECT COALESCE(sum(\"amountResidual\"), 0) AS open, COALESCE(sum("
-                + "\"amountResidual\") FILTER (WHERE \"dueDate\" < now()), 0) AS overdue FROM \"Document\" WHERE"
+                + "\"amountResidual\") FILTER (WHERE company_day(\"dueDate\") < company_today()), 0) AS overdue FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"documentType\"::text = 'sales_invoice' AND"
                 + " status::text NOT IN ('draft', 'cancelled', 'rejected') AND \"amountResidual\" > 0", org(), partnerId);
         BigDecimal limit = dec(p.get("creditLimit"));
@@ -980,7 +980,7 @@ public class SalesQuotationService {
 
     /** Today in the business time zone, not the JVM's UTC. */
     static LocalDate today() {
-        return LocalDate.now(BusinessZone.get());
+        return BusinessZone.today();
     }
 
     /** Hard-delete a draft that was never submitted. */
@@ -1232,7 +1232,7 @@ public class SalesQuotationService {
                 "discountPercent", 10, "total", 22500)));
         return SalesQuotationPdf.render(new SalesQuotationPdf.Quote(new SalesQuotationPdf.Company(head.name(),
                 head.lines(), head.logo()), "QT-SAMPLE", List.of(new SalesQuotationPdf.Fact("Customer",
-                        "Sample Customer Ltd"), new SalesQuotationPdf.Fact("Date", java.time.LocalDate.now(BusinessZone.get()).toString())),
+                        "Sample Customer Ltd"), new SalesQuotationPdf.Fact("Date", BusinessZone.today().toString())),
                 lines, orgCurrency(), List.of(new SalesDocumentPdf.Total("Untaxed", new BigDecimal("122500")),
                         new SalesDocumentPdf.Total("Tax", BigDecimal.ZERO), new SalesDocumentPdf.Total("Total",
                                 new BigDecimal("122500"))), "Sample notes.", "Sample terms.", false), l);
@@ -1463,7 +1463,7 @@ public class SalesQuotationService {
     /** Days of validity left on the business calendar ({@code validUntil} − today; null without a date). */
     static Integer daysLeft(Object validUntil) {
         LocalDate v = validUntil instanceof LocalDate d ? d : validUntil == null ? null
-                : LocalDate.parse(validUntil.toString().substring(0, 10));
+                : BusinessZone.date(validUntil.toString());
         return v == null ? null : (int) java.time.temporal.ChronoUnit.DAYS.between(today(), v);
     }
 

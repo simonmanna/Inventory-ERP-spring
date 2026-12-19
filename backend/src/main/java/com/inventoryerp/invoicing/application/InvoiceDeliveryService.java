@@ -2,6 +2,7 @@ package com.inventoryerp.invoicing.application;
 
 import com.inventoryerp.accounting.application.ReportExportService;
 import com.inventoryerp.accounting.application.ReportExportService.Export;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.notifications.NotificationsService;
@@ -65,7 +66,7 @@ public class InvoiceDeliveryService {
         String body = (message != null && !message.isBlank() ? message.trim() + "\n\n" : "")
                 + "Dear " + doc.get("partnerName") + ",\n\nPlease find attached invoice " + doc.get("documentNumber")
                 + ". Amount due: " + StatementService.plain(SqlRows.dec(doc, "amountResidual"))
-                + (doc.get("dueDate") != null ? " (due " + String.valueOf(doc.get("dueDate")).substring(0, 10) + ")" : "")
+                + (doc.get("dueDate") != null ? " (due " + BusinessZone.date(String.valueOf(doc.get("dueDate"))) + ")" : "")
                 + ".\n\n" + company;
         boolean sent = notifications.sendExternalEmail(address, subject, body,
                 new Attachment(pdf.filename(), "application/pdf", pdf.content()));

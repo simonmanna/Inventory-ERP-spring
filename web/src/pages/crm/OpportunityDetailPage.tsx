@@ -12,6 +12,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { apiErrorMessage } from '@/lib/api-error';
 import { date, dateTime, money, relativeTime, statusLabel } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay, localDayOf } from '@/lib/dates';
 import { cn } from '@/lib/utils';
 import {
   FORECAST_LABEL, canReadQuotes, canWriteQuotes, crmApi, quoteUi, useCrmLookups, useCrmMutation, useOpportunity, useTimeline, type OpportunityDetail,
@@ -190,15 +191,15 @@ export function OpportunityDetailPage({ kind: routeKind }: { kind?: 'lead' | 'op
             {o.plannedActivities.length === 0 && <p className="text-xs text-muted-foreground">{tx('Nothing planned. Schedule the next step so the deal does not go cold.')}</p>}
             <div className="space-y-2">
               {o.plannedActivities.map((a) => {
-                const due = a.dueAt ? new Date(a.dueAt) : null;
-                const state = !due ? 'planned' : due < new Date(new Date().toDateString()) ? 'overdue' : due.toDateString() === new Date().toDateString() ? 'today' : 'planned';
+                const day = localDayOf(a.dueAt);
+                const state = !day || day > localDay() ? 'planned' : day < localDay() ? 'overdue' : 'today';
                 return (
                   <div key={a.id} className="flex items-start gap-2 rounded-lg border p-2 text-sm">
                     <ActivityBadge state={state} type={a.type} />
                     <div className="min-w-0 flex-1">
                       <p className="font-medium">{a.title}</p>
                       <p className={cn('text-xs', state === 'overdue' ? 'text-rose-600' : state === 'today' ? 'text-amber-600' : 'text-muted-foreground')}>
-                        {typeLabel(a.type)} · {due ? relativeTime(a.dueAt) : tx('no due date')}{a.assignedToName ? ` · ${a.assignedToName}` : ''}
+                        {typeLabel(a.type)} · {a.dueAt ? relativeTime(a.dueAt) : tx('no due date')}{a.assignedToName ? ` · ${a.assignedToName}` : ''}
                       </p>
                       {a.body && <p className="mt-0.5 text-xs text-muted-foreground">{a.body}</p>}
                     </div>

@@ -7,6 +7,7 @@ import static com.inventoryerp.projects.application.ProjectService.org;
 import com.inventoryerp.invoicing.application.SupplierPaymentGuard;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -14,7 +15,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -318,7 +318,7 @@ public class SubcontractComplianceService implements SupplierPaymentGuard {
         }
         Map<String, Object> s = subcontract(subcontractId);
         String supplier = (String) s.get("supplierId");
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         List<Issue> issues = new ArrayList<>();
         for (String type : TYPES) {
             String mode = modes.get(type);
@@ -349,8 +349,7 @@ public class SubcontractComplianceService implements SupplierPaymentGuard {
             Map<String, Object> previous = previousPayment(subcontractId);
             if (previous != null) {
                 LocalDate paid = previous.get("paymentDate") instanceof java.time.Instant i
-                        ? i.atZone(ZoneOffset.UTC).toLocalDate() : LocalDate.parse(previous.get("paymentDate").toString()
-                                .substring(0, 10));
+                        ? BusinessZone.day(i) : BusinessZone.date(previous.get("paymentDate").toString());
                 long ok = jdbc.sql("SELECT count(*) FROM \"ComplianceDocument\" WHERE \"organizationId\" = ? AND"
                         + " \"subcontractId\" = ? AND \"documentType\" = 'lien_waiver' AND status = 'verified' AND"
                         + " \"waiverType\" = 'unconditional' AND (\"paymentId\" = ? OR \"throughDate\" >= ?::date)")
@@ -550,7 +549,7 @@ public class SubcontractComplianceService implements SupplierPaymentGuard {
         if (p == null) {
             throw ApiException.notFound("Supplier not found");
         }
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         List<Map<String, Object>> docs = documents(partnerId, null, null);
         List<Map<String, Object>> summary = new ArrayList<>();
         for (String t : TYPES) {

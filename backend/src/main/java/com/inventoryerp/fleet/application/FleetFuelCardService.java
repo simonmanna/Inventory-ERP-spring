@@ -232,7 +232,7 @@ public class FleetFuelCardService {
         out.put("employee", r.get("employeeId") == null ? null
                 : Obj.of("id", r.get("employeeId"), "employeeCode", r.get("e_code"), "name",
                         FleetFuelLogService.personName(r.get("e_first"), r.get("e_last"))));
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         String period = (String) r.get("limitPeriod");
         LocalDate start = periodStart(period, today);
         BigDecimal spent = spend((String) r.get("id"), start, periodEnd(period, start));

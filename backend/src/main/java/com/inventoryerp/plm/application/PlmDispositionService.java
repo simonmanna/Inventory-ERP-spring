@@ -8,6 +8,7 @@ import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockDocService.DocLine;
 import com.inventoryerp.inventory.application.VirtualLocationService;
 import com.inventoryerp.inventory.application.StockDocService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.manufacturing.application.EngineeringService;
@@ -384,7 +385,7 @@ public class PlmDispositionService {
         // A replacement of an existing order: a phase-out product may still be made for it (PlmGate#replacing).
         Map<String, Object> created = PlmGate.replacing(() -> production.createOrder(new CreateOrder(newBomId, null,
                 null, str(old, "locationId"), str(old, "outputLocationId"), null, dec(old, "plannedQty"),
-                scheduled == null ? null : scheduled.toString().substring(0, 10), str(old, "batchNumber"), null, null,
+                scheduled == null ? null : BusinessZone.date(scheduled.toString()).toString(), str(old, "batchNumber"), null, null,
                 notes, null, null)));
         String newId = str(created, "id");
         Map<String, Object> links = new LinkedHashMap<>();

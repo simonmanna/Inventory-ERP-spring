@@ -1,5 +1,6 @@
 package com.inventoryerp.repair.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.pos.application.PosDb;
 import com.inventoryerp.pos.application.PosSql;
@@ -14,9 +15,6 @@ import com.inventoryerp.repair.domain.RepairWarranty;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,7 +25,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Dashboard KPIs and operational reports (port of {@code repair-reports.service.ts}). Organization-scoped; date
- * filters default to all time and accept {@code from}/{@code to} ({@code to} inclusive to 23:59:59.999).
+ * filters default to all time and accept {@code from}/{@code to} ({@code to} inclusive to the end of the company's day).
  */
 @Service
 @ConditionalOnProperty(name = "app.modules.repair", havingValue = "true")
@@ -44,13 +42,10 @@ public class RepairReportsService {
     /** {@code dateRange(from, to)} as a SQL condition on {@code column} (empty range = no condition). */
     private static void range(RepairDb.Where w, String column, String from, String to) {
         if (PosSql.truthy(from)) {
-            w.and("\"" + column + "\" >= ?", PosDb.param(RepairDb.jsDate(from)));
+            w.and("\"" + column + "\" >= ?", PosDb.param(BusinessZone.from(RepairDb.jsDate(from))));
         }
         if (PosSql.truthy(to)) {
-            Instant d = RepairDb.jsDate(to);
-            Instant end = LocalDateTime.of(d.atOffset(ZoneOffset.UTC).toLocalDate(),
-                    LocalTime.of(23, 59, 59, 999_000_000)).toInstant(ZoneOffset.UTC);
-            w.and("\"" + column + "\" <= ?", PosDb.param(end));
+            w.and("\"" + column + "\" < ?", PosDb.param(BusinessZone.end(BusinessZone.date(to))));
         }
     }
 

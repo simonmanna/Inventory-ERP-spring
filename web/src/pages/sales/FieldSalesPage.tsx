@@ -23,6 +23,7 @@ import {
   quoteOp, SALES_OP_TYPES, unsyncedOrders, type CustomerCredit, type OpDraft, type OpenInvoice, type OrderLine,
   type PriceList,
 } from '@/features/sales-field/offline-sales';
+import { localDay } from '@/lib/dates';
 
 type Row = Record<string, unknown>;
 interface Customer { id: string; code?: string; name: string; phone?: string; deletedAt?: string | null }
@@ -32,7 +33,7 @@ interface OpenOrder { id: string; number: string; status: string; onHold?: boole
   partnerId: string; partnerName?: string; ownerId?: string | null; total: number; requestedDate?: string | null }
 
 const newId = () => crypto.randomUUID();
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 const money = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
 
 function useFieldData(org: string | undefined, me: string | undefined) {

@@ -9,6 +9,7 @@ import com.inventoryerp.invoicing.application.SalesMobileMoneyService;
 import com.inventoryerp.invoicing.application.StatementService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.security.Permissions;
@@ -19,7 +20,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -116,7 +116,7 @@ public class SalesPortalService {
             emailed = notifications.sendExternalEmail(email, orgName + " — your customer portal", "Dear "
                     + partner.get("name") + ",\n\nFollow this link to see your quotations, orders, deliveries, invoices"
                     + " and statement, and to pay online:\n\n" + url + "\n\nThe link is personal and valid until "
-                    + LocalDate.ofInstant(expires, java.time.ZoneOffset.UTC) + ".\n", null);
+                    + BusinessZone.day(expires) + ".\n", null);
         }
         audit.recordWithCommand(AuditInput.of("CustomerPortalAccess", str(row.get("id")), "create", null, Obj.of("partnerId",
                 partnerId, "email", email, "expiresAt", expires, "emailed", emailed)));
@@ -206,7 +206,7 @@ public class SalesPortalService {
                 + " o.\"currencyCode\" FROM \"Partner\" p JOIN \"Organization\" o ON o.id = p.\"organizationId\" WHERE"
                 + " p.id = ? AND p.\"organizationId\" = ?", partner(), org());
         Map<String, Object> bal = db.row("SELECT COALESCE(sum(\"amountResidual\"), 0) AS open, COALESCE(sum("
-                + "\"amountResidual\") FILTER (WHERE \"dueDate\" < CURRENT_DATE), 0) AS overdue FROM \"Document\" WHERE"
+                + "\"amountResidual\") FILTER (WHERE company_day(\"dueDate\") < company_today()), 0) AS overdue FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"documentType\" = 'sales_invoice' AND status ="
                 + " 'posted'", org(), partner());
         p.put("openBalance", bal.get("open"));

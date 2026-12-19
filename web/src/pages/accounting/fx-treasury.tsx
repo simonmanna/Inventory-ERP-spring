@@ -19,6 +19,7 @@ import { money } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 const errorText = (e: any) => {
   const m = e?.response?.data?.message;
@@ -26,8 +27,7 @@ const errorText = (e: any) => {
 };
 
 const monthStart = () => {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+  return firstOfMonth();
 };
 
 /**
@@ -41,7 +41,7 @@ export default function FxTreasuryPage() {
   const accounts = useFxTreasuryAccounts();
   const designate = useDesignateFxAccount();
   const [from, setFrom] = useState(monthStart());
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [to, setTo] = useState(localDay());
   const summary = useFxSummary(canSummary ? from : '', canSummary ? to : '');
 
   const [target, setTarget] = useState<FxTreasuryAccount | null>(null);

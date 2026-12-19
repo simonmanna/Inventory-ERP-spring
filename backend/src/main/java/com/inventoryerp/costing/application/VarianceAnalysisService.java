@@ -1,6 +1,7 @@
 package com.inventoryerp.costing.application;
 
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -8,7 +9,6 @@ import com.inventoryerp.manufacturing.application.ManufacturingCostingService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,7 +44,7 @@ public class VarianceAnalysisService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> analysis(String fromRaw, String toRaw) {
-        LocalDate to = toRaw == null || toRaw.isBlank() ? LocalDate.now(ZoneOffset.UTC)
+        LocalDate to = toRaw == null || toRaw.isBlank() ? BusinessZone.today()
                 : MaterialLedgerService.day(toRaw, "to");
         LocalDate from = fromRaw == null || fromRaw.isBlank() ? to.withDayOfMonth(1)
                 : MaterialLedgerService.day(fromRaw, "from");
@@ -86,7 +86,7 @@ public class VarianceAnalysisService {
                 + " \"Partner\" pa ON pa.id = g.\"partnerId\" WHERE" + range + " AND v.kind = 'purchase_price' AND"
                 + " v.\"sourceType\" = 'goods_receipt' GROUP BY 1, 2 ORDER BY abs(coalesce(sum(v.amount), 0)) DESC LIMIT"
                 + " 100").params(org(), start, end)), "net");
-        List<Map<String, Object>> byMonth = rows(SqlRows.list(jdbc.sql("SELECT to_char(v.\"createdAt\", 'YYYY-MM') AS"
+        List<Map<String, Object>> byMonth = rows(SqlRows.list(jdbc.sql("SELECT to_char(company_day(v.\"createdAt\"), 'YYYY-MM') AS"
                 + " month, coalesce(sum(v.amount), 0) AS net, coalesce(sum(v.amount) FILTER (WHERE v.kind ="
                 + " 'purchase_price'), 0) AS price, coalesce(sum(v.amount) FILTER (WHERE v.kind <> 'purchase_price'), 0)"
                 + " AS production FROM \"StandardCostVariance\" v WHERE" + range + " GROUP BY 1 ORDER BY 1")

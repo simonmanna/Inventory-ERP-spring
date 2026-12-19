@@ -9,6 +9,7 @@ import { notify } from '@/lib/notify';
 import { formatCurrency } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import { useAssetImpairments, useRecordImpairment } from '@/features/accounting/gl-automation-api';
+import { localDay } from '@/lib/dates';
 
 /** IAS 36 impairment and reversal of one asset (ADR-S073). */
 export function ImpairmentTab({ assetId, canImpair, disposed }: { assetId: string; canImpair: boolean; disposed: boolean }) {
@@ -16,7 +17,7 @@ export function ImpairmentTab({ assetId, canImpair, disposed }: { assetId: strin
   const record = useRecordImpairment();
   const [mode, setMode] = useState<'impairment' | 'reversal' | null>(null);
   const [recoverable, setRecoverable] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(localDay());
   const [reason, setReason] = useState('');
 
   if (isLoading || !data) return <div className="text-muted-foreground">{tx('Loading...')}</div>;

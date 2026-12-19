@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.application.AccountResolverService.AccountMeta;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.BaseCrudService;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -126,9 +127,9 @@ public class BudgetService {
         if (in.fiscalYear() == null) {
             throw ApiException.badRequest("fiscalYear is required");
         }
-        LocalDate start = in.startDate() != null ? LocalDate.parse(in.startDate().substring(0, 10))
+        LocalDate start = in.startDate() != null ? BusinessZone.date(in.startDate())
                 : LocalDate.of(in.fiscalYear(), 1, 1);
-        LocalDate end = in.endDate() != null ? LocalDate.parse(in.endDate().substring(0, 10))
+        LocalDate end = in.endDate() != null ? BusinessZone.date(in.endDate())
                 : LocalDate.of(in.fiscalYear(), 12, 31);
         if (end.isBefore(start)) {
             throw ApiException.badRequest("endDate must be on or after startDate");
@@ -165,9 +166,9 @@ public class BudgetService {
             assertUniqueName(in.name().trim(), id);
         }
         assertScope(in.branchId(), in.costCenterId());
-        LocalDate start = in.startDate() != null ? LocalDate.parse(in.startDate().substring(0, 10))
+        LocalDate start = in.startDate() != null ? BusinessZone.date(in.startDate())
                 : (LocalDate) b.get("startDate");
-        LocalDate end = in.endDate() != null ? LocalDate.parse(in.endDate().substring(0, 10))
+        LocalDate end = in.endDate() != null ? BusinessZone.date(in.endDate())
                 : (LocalDate) b.get("endDate");
         if (end.isBefore(start)) {
             throw ApiException.badRequest("endDate must be on or after startDate");

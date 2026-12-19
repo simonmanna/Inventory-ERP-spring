@@ -1,12 +1,12 @@
 package com.inventoryerp.hr.web;
 
 import com.inventoryerp.hr.application.HrSeparationService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
@@ -57,7 +57,7 @@ public class HrSeparationController {
     @RequirePermissions(Permissions.HR__PAYROLL_SETTINGS)
     public Map<String, Object> accrue(@RequestBody Map<String, Object> dto) {
         Object asOf = dto.get("asOf");
-        return separations.accrueProvision(asOf == null ? LocalDate.now(ZoneOffset.UTC)
+        return separations.accrueProvision(asOf == null ? BusinessZone.today()
                 : LocalDate.parse(String.valueOf(asOf)));
     }
 

@@ -45,11 +45,6 @@ class AnalyticsViewTest {
     }
 
     @Test
-    void ledgerEndCoversTheLastDay() {
-        assertThat(view(AnalyticsFilter.of(Map.of()), null).ledgerTo()).isEqualTo("2026-10-31T23:59:59.999Z");
-    }
-
-    @Test
     void onlyFiltersWithAValueAreReportedAsIgnored() {
         AnalyticsFilter f = AnalyticsFilter.of(Map.of("productId", "p", "branchId", "b"));
         assertThat(view(f, null).ignored(List.of("date", "branch"))).containsExactly("product");

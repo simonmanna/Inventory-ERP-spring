@@ -410,7 +410,7 @@ public class CrushingRunService {
         }
         rows.stockpile(feedPile);
         LocalDate date = CrushingSupport.date(in.runDate());
-        if (date.isAfter(LocalDate.now(BusinessZone.get()))) {
+        if (date.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("The run date cannot be in the future");
         }
         Map<String, Object> d = new LinkedHashMap<>();

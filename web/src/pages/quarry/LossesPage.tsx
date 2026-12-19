@@ -10,6 +10,7 @@ import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { LOSS_LABEL, useDeleteRow, useLosses, useQuarryLookups, useSaveRow, type Loss } from '@/features/quarry/api';
 import { FormDialog, toOptions, tonnes, type FieldSpec } from './quarry-ui';
+import { localDay } from '@/lib/dates';
 
 /** Losses: unusable rock, waste and spillage of extraction logs, plus standalone overburden stripping. */
 export function LossesPage() {
@@ -60,7 +61,7 @@ export function LossesPage() {
       {data?.meta && <DataTablePagination page={data.meta.page} pageSize={list.pageSize} total={data.meta.total} totalPages={data.meta.totalPages}
         onPageChange={list.setPage} onPageSizeChange={list.setPageSize} noun="loss" />}
       {adding && (
-        <FormDialog title={tx('Record loss')} fields={fields} defaults={{ kind: 'overburden', lossOn: new Date().toISOString().slice(0, 10) }}
+        <FormDialog title={tx('Record loss')} fields={fields} defaults={{ kind: 'overburden', lossOn: localDay() }}
           saving={save.isPending} onSave={(body) => save.mutateAsync({ body })} onClose={() => setAdding(false)} />
       )}
     </div>

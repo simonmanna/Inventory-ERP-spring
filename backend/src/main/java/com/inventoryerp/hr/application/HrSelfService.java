@@ -19,10 +19,10 @@ import com.inventoryerp.hr.domain.HrPosition;
 import com.inventoryerp.hr.domain.HrShift;
 import com.inventoryerp.hr.domain.HrShiftAssignment;
 import com.inventoryerp.hr.domain.HrTrainingProgram;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
-import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -150,7 +150,7 @@ public class HrSelfService {
                 "lastName", employee.get("lastName")), "rows", reports, "total", reports.size());
     }
 
-    /** "Who is in today" — server-local (UTC) day start, as in Nest. */
+    /** "Who is in today": attendance of the company's current day. */
     public Map<String, Object> teamToday() {
         Map<String, Object> employee = resolveSelf(true);
         List<Map<String, Object>> reports = findReports((String) employee.get("id"));
@@ -160,7 +160,7 @@ public class HrSelfService {
         }
         List<Object> ids = new ArrayList<>();
         reports.forEach(r -> ids.add(r.get("id")));
-        Object start = SqlRows.ts(LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant());
+        Object start = SqlRows.ts(BusinessZone.today().atStartOfDay(ZoneOffset.UTC).toInstant());
         Map<Object, Map<String, Object>> byEmployee = new HashMap<>();
         hr.where(HrAttendance.class).in("employeeId", ids).and("date = ?", start).list(null)
                 .forEach(a -> byEmployee.put(a.get("employeeId"), a));

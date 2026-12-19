@@ -36,6 +36,7 @@ import {
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'destructive'> = {
   draft: 'outline', submitted: 'secondary', approved: 'secondary', posted: 'default', reversed: 'destructive', cancelled: 'destructive',
@@ -148,7 +149,7 @@ export function LandedCostVoucherEditPage() {
 
   const [shipmentId, setShipmentId] = useState('');
   const [receipts, setReceipts] = useState<string[]>([]);
-  const [voucherDate, setVoucherDate] = useState(new Date().toISOString().slice(0, 10));
+  const [voucherDate, setVoucherDate] = useState(localDay());
   const [costCenterId, setCostCenterId] = useState('');
   const [notes, setNotes] = useState('');
   const [charges, setCharges] = useState<ChargeRow[]>([blankCharge()]);
@@ -279,7 +280,7 @@ export function LandedCostVoucherEditPage() {
       const d = JSON.parse(raw);
       setShipmentId(d.shipmentId ?? '');
       setReceipts(d.receipts ?? []);
-      setVoucherDate(d.voucherDate ?? new Date().toISOString().slice(0, 10));
+      setVoucherDate(d.voucherDate ?? localDay());
       setCostCenterId(d.costCenterId ?? '');
       setNotes(d.notes ?? '');
       if (Array.isArray(d.charges) && d.charges.length) setCharges(d.charges);

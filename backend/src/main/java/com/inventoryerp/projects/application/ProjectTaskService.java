@@ -9,6 +9,7 @@ import static com.inventoryerp.projects.application.PmSupport.required;
 import static com.inventoryerp.projects.application.PmSupport.sqlDate;
 
 import com.inventoryerp.dms.spi.DmsAttachments;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -17,7 +18,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -147,7 +147,7 @@ public class ProjectTaskService {
             args.add(sqlDate(to));
         }
         if (Boolean.TRUE.equals(q.overdue())) {
-            where.append(" AND NOT t.\"isClosed\" AND t.deadline < CURRENT_DATE");
+            where.append(" AND NOT t.\"isClosed\" AND t.deadline < company_today()");
         }
         long total = pm.jdbc.sql("SELECT count(*)" + TASK_FROM + where).params(args).query(Long.class).single();
         int limit = q.limit() == null ? 500 : Math.max(1, Math.min(q.limit(), 2000));
@@ -765,7 +765,7 @@ public class ProjectTaskService {
         Map<String, Object> t = SqlRows.one(pm.jdbc.sql("SELECT * FROM \"ProjectTask\" WHERE id = ?").param(id));
         String rec = (String) t.get("recurrence");
         int interval = t.get("recurrenceInterval") == null ? 1 : ((Number) t.get("recurrenceInterval")).intValue();
-        LocalDate base = t.get("deadline") != null ? (LocalDate) t.get("deadline") : LocalDate.now(ZoneOffset.UTC);
+        LocalDate base = t.get("deadline") != null ? (LocalDate) t.get("deadline") : BusinessZone.today();
         LocalDate next = advance(base, rec, interval);
         LocalDate until = (LocalDate) t.get("recurrenceUntil");
         pm.jdbc.sql("UPDATE \"ProjectTask\" SET recurrence = NULL WHERE id = ?").param(id).update();
@@ -1038,7 +1038,7 @@ public class ProjectTaskService {
                 + " t.id = g.\"tagId\" WHERE g.\"taskId\" = ANY(?) ORDER BY t.name").param(ids).query((rs, n) ->
                 tags.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(Map.of("id", rs.getString(2), "name",
                         rs.getString(3), "color", rs.getInt(4)))).list();
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         for (Map<String, Object> r : rows) {
             String id = (String) r.get("id");
             r.put("assignees", assignees.getOrDefault(id, List.of()).stream().map(u -> Map.of("id", u, "name",

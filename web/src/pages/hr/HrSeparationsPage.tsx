@@ -7,6 +7,7 @@ import { useHrEmployees } from '@/features/hr/api';
 import { day, fullName, money, useHrGet, useHrSend, type Page, type Row } from '@/features/hr/hr-pro-api';
 import { tx } from '@/lib/i18n/tx';
 import { DataTable, Field, PageHeader, Section, done, selectClass } from './hr-ui';
+import { localDay } from '@/lib/dates';
 
 const TYPES = ['RESIGNATION', 'TERMINATION', 'END_OF_CONTRACT', 'RETIREMENT', 'REDUNDANCY', 'DISMISSAL', 'DEATH'];
 
@@ -45,7 +46,7 @@ export function HrSeparationsPage() {
 function NewSeparation({ onCreated }: { onCreated: (id: string) => void }) {
   const { data: emps } = useHrEmployees({ isActive: 'true', pageSize: 200 });
   const post = useHrSend<unknown, Row>('post');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [f, setF] = useState({ employeeId: '', separationType: 'RESIGNATION', noticeDate: today, lastWorkingDay: today, noticeDaysRequired: '30', reason: '' });
   return (
     <Section title={tx('New separation')}>
@@ -127,7 +128,7 @@ function Detail({ id }: { id: string }) {
 function Gratuity() {
   const { data, isLoading } = useHrGet<Page & { liability: number }>('/hr/separations/gratuity');
   const post = useHrSend('post');
-  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
+  const [asOf, setAsOf] = useState(localDay());
   return (
     <Section title={tx('Gratuity provision')} actions={<>
       <Input type="date" className="h-8 w-40" aria-label={tx('As of')} value={asOf} onChange={(e) => setAsOf(e.target.value)} />

@@ -3,6 +3,7 @@ package com.inventoryerp.manufacturing.application;
 import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
@@ -10,7 +11,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Date;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -159,15 +159,15 @@ public class ProcessingReportService {
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> stageMargin(String from, String to) {
-        LocalDate f = day(from, LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1));
-        LocalDate t = day(to, LocalDate.now(ZoneOffset.UTC));
+        LocalDate f = day(from, BusinessZone.today().withDayOfMonth(1));
+        LocalDate t = day(to, BusinessZone.today());
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> r : SqlRows.list(db.jdbc().sql("""
                 WITH cogs AS (
                   SELECT g."productId", sum(-g."quantityChange") AS qty, sum(abs(g."totalValue")) AS cost
                   FROM "InventoryLedger" g
                   WHERE g."organizationId" = ? AND g."quantityChange" < 0 AND g."referenceType" = ANY(?::text[])
-                    AND g."createdAt" >= ? AND g."createdAt" < ?
+                    AND company_between(g."createdAt", ?, ?)
                   GROUP BY g."productId"),
                 rev AS (
                   SELECT l."productId", sum(CASE WHEN d."documentType" = 'credit_note' THEN -1 ELSE 1 END * l.subtotal
@@ -175,7 +175,7 @@ public class ProcessingReportService {
                   FROM "DocumentLine" l JOIN "Document" d ON d.id = l."documentId"
                   WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
                     AND d.status IN ('posted', 'paid') AND l."productId" IS NOT NULL
-                    AND d."issueDate" >= ? AND d."issueDate" < ?
+                    AND company_between(d."issueDate", ?, ?)
                   GROUP BY l."productId")
                 SELECT p.id AS "productId", p.code AS "productCode", p.name AS "productName",
                        p."manufacturingRole"::text AS stage, c.name AS "categoryName", COALESCE(cogs.qty, 0) AS quantity,
@@ -204,8 +204,8 @@ public class ProcessingReportService {
     /** Management view: flows, stock, WIP and yield per template and stage for a period. */
     @Transactional(readOnly = true)
     public Map<String, Object> dashboard(String from, String to) {
-        LocalDate f = day(from, LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1));
-        LocalDate t = day(to, LocalDate.now(ZoneOffset.UTC));
+        LocalDate f = day(from, BusinessZone.today().withDayOfMonth(1));
+        LocalDate t = day(to, BusinessZone.today());
         Date start = Date.valueOf(f);
         Date end = Date.valueOf(t.plusDays(1));
         Map<String, Object> out = new LinkedHashMap<>();
@@ -259,7 +259,7 @@ public class ProcessingReportService {
             return fallback;
         }
         try {
-            return LocalDate.parse(text.substring(0, Math.min(10, text.length())));
+            return BusinessZone.date(text);
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest("Dates must be YYYY-MM-DD");
         }

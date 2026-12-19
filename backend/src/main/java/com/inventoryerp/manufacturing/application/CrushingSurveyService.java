@@ -290,7 +290,7 @@ public class CrushingSurveyService {
      */
     BigDecimal bookAsOf(String productId, String locationId, LocalDate date) {
         BigDecimal now = rows.onHand(productId, locationId);
-        if (date == null || !date.isBefore(LocalDate.now(BusinessZone.get()))) {
+        if (date == null || !date.isBefore(BusinessZone.today())) {
             return now;
         }
         Instant end = date.plusDays(1).atStartOfDay(BusinessZone.get()).toInstant();
@@ -307,7 +307,7 @@ public class CrushingSurveyService {
         if (d instanceof java.sql.Date sd) {
             return sd.toLocalDate();
         }
-        return LocalDate.parse(String.valueOf(d).substring(0, 10));
+        return BusinessZone.date(String.valueOf(d));
     }
 
     /** MV-2d: a gain is valued at the stock's average / the product cost; refused when that is zero. */
@@ -353,7 +353,7 @@ public class CrushingSurveyService {
         rows.product(in.productId());
         rows.requireTonnes(in.productId());
         LocalDate date = CrushingSupport.date(in.surveyDate());
-        if (date.isAfter(LocalDate.now(BusinessZone.get()))) {
+        if (date.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("The survey date cannot be in the future");
         }
         Map<String, Object> d = new LinkedHashMap<>();

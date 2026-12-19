@@ -12,6 +12,7 @@ import {
   BLAST_STATUS_LABEL, ISSUE_STATUS_LABEL, LOG_STATUS_LABEL, useEmployeeSearch, usePartnerSearch, useProductSearch,
   type BlastStatus, type IssueStatus, type JournalEntry, type LogStatus, type Variance,
 } from '@/features/quarry/api';
+import { companyInstant } from '@/lib/dates';
 
 /** Shared bits of the quarry screens (ADR-S012): status pills, stat tiles, pickers, a field-driven form dialog. */
 
@@ -193,7 +194,7 @@ export function bodyOf(fields: FieldSpec[], values: FormValues): Record<string, 
     if (f.type === 'checkbox') body[f.name] = Boolean(v);
     else if (v === '' || v === undefined) body[f.name] = null;
     else if (f.type === 'number') body[f.name] = Number(v);
-    else if (f.type === 'datetime') body[f.name] = new Date(String(v)).toISOString();
+    else if (f.type === 'datetime') body[f.name] = companyInstant(String(v));
     else body[f.name] = typeof v === 'string' ? v.trim() : v;
   }
   return body;

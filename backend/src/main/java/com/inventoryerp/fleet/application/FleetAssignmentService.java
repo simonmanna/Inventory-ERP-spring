@@ -169,7 +169,7 @@ public class FleetAssignmentService {
     }
 
     static LocalDate day(Instant at) {
-        return LocalDate.ofInstant(at, BusinessZone.get());
+        return BusinessZone.day(at);
     }
 
     private static void filter(StringBuilder where, List<Object> params, String column, String value) {

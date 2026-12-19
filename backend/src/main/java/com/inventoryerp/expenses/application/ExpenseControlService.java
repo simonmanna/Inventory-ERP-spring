@@ -2,6 +2,7 @@ package com.inventoryerp.expenses.application;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -81,7 +82,7 @@ public class ExpenseControlService {
         if (mode == null || "none".equals(mode) || accountId == null || amount.signum() <= 0) {
             return;
         }
-        YearMonth month = YearMonth.from(instant(exp.get("expenseDate")).atOffset(ZoneOffset.UTC));
+        YearMonth month = YearMonth.from(BusinessZone.day(instant(exp.get("expenseDate"))));
         List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT b.id, b.name, b.\"branchId\", b.\"costCenterId\","
                         + " l.amount FROM \"BudgetLine\" l JOIN \"Budget\" b ON b.id = l.\"budgetId\" WHERE"
                         + " b.\"organizationId\" = ? AND b.status = 'approved' AND b.\"deletedAt\" IS NULL AND"
@@ -94,8 +95,7 @@ public class ExpenseControlService {
                     + " l.\"organizationId\" = ? AND l.\"accountId\" = ? AND e.status IN ('posted', 'reversed') AND"
                     + " e.\"postingDate\" >= ? AND e.\"postingDate\" < ?");
             List<Object> params = new ArrayList<>(List.of(org(), accountId,
-                    Timestamp.valueOf(month.atDay(1).atStartOfDay()),
-                    Timestamp.valueOf(month.plusMonths(1).atDay(1).atStartOfDay())));
+                    SqlRows.ts(BusinessZone.start(month.atDay(1))), SqlRows.ts(BusinessZone.end(month.atEndOfMonth()))));
             if (b.get("branchId") != null) {
                 sql.append(" AND COALESCE(l.\"branchId\", e.\"branchId\") = ?");
                 params.add(b.get("branchId"));
@@ -138,7 +138,7 @@ public class ExpenseControlService {
     public void checkLimits(Map<String, Object> exp) {
         String subject = exp.get("claimantId") != null ? (String) exp.get("claimantId") : (String) exp.get("createdById");
         BigDecimal amount = Money.dec(exp.get("amount"));
-        YearMonth month = YearMonth.from(instant(exp.get("expenseDate")).atOffset(ZoneOffset.UTC));
+        YearMonth month = YearMonth.from(BusinessZone.day(instant(exp.get("expenseDate"))));
         for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT * FROM \"ExpenseLimit\" WHERE \"organizationId\" = ?"
                 + " AND \"isActive\" AND (\"userId\" IS NULL OR \"userId\" = ?) AND (\"categoryId\" IS NULL OR"
                 + " \"categoryId\" = ?) AND (\"branchId\" IS NULL OR \"branchId\" = ?) ORDER BY \"createdAt\"")
@@ -147,10 +147,9 @@ public class ExpenseControlService {
             if ("monthly".equals(l.get("period"))) {
                 StringBuilder sql = new StringBuilder("SELECT COALESCE(SUM(amount), 0) FROM \"Expense\" WHERE"
                         + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND status::text NOT IN ('VOID',"
-                        + " 'CANCELLED', 'REJECTED') AND id <> ? AND \"expenseDate\" >= ? AND \"expenseDate\" < ?");
+                        + " 'CANCELLED', 'REJECTED') AND id <> ? AND company_between(\"expenseDate\", ?, ?)");
                 List<Object> params = new ArrayList<>(List.of(org(), exp.get("id"),
-                        Timestamp.valueOf(month.atDay(1).atStartOfDay()),
-                        Timestamp.valueOf(month.plusMonths(1).atDay(1).atStartOfDay())));
+                        month.atDay(1), month.plusMonths(1).atDay(1)));
                 if (l.get("userId") != null) {
                     sql.append(" AND COALESCE(\"claimantId\", \"createdById\") = ?");
                     params.add(l.get("userId"));

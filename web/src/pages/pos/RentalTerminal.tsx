@@ -16,6 +16,7 @@ import {
 import { api } from '@/lib/api';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant, dayFromToday, localDay } from '@/lib/dates';
 
 const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString('id-ID')}`;
 
@@ -115,8 +116,8 @@ const RentalTerminal: React.FC = () => {
   const [customer, setCustomer] = useState<{ id: string; name: string } | null>(null);
   const [search, setSearch] = useState('');
   const [lines, setLines] = useState<RentalLine[]>([]);
-  const [startAt, setStartAt] = useState(() => new Date().toISOString().slice(0, 10));
-  const [endAt, setEndAt] = useState(() => new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10));
+  const [startAt, setStartAt] = useState(() => localDay());
+  const [endAt, setEndAt] = useState(() => dayFromToday(3));
   const [depositAmount, setDepositAmount] = useState(0);
   const [paymentMode, setPaymentMode] = useState('cash');
   const [busy, setBusy] = useState(false);
@@ -177,7 +178,7 @@ const RentalTerminal: React.FC = () => {
       const agreement = await createAgreement.mutateAsync({
         partnerId: customer.id,
         startAt: new Date(startAt).toISOString(),
-        dueAt: new Date(endAt + 'T23:59:59').toISOString(),
+        dueAt: companyInstant(`${endAt}T23:59:59`),
         depositPolicy: 'fixed',
         lines: lines.map((l) => ({
           productId: l.productId,

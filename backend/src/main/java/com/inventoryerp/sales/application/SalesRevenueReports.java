@@ -502,9 +502,9 @@ class SalesRevenueReports implements SalesReportSet {
         p.add(org());
         p.add(asOf.plusDays(1));
         p.addAll(partnerIds);
-        for (Map<String, Object> r : db.rows("SELECT \"partnerId\", max(\"issueDate\")::date AS d FROM \"Document\" WHERE"
+        for (Map<String, Object> r : db.rows("SELECT \"partnerId\", company_day(max(\"issueDate\")) AS d FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"documentType\" = 'sales_invoice' AND status IN ('posted', 'paid') AND"
-                + " \"issueDate\" < ? AND \"partnerId\" IN (" + SalesDb.marks(partnerIds.size()) + ") GROUP BY 1", p)) {
+                + " company_day(\"issueDate\") < ? AND \"partnerId\" IN (" + SalesDb.marks(partnerIds.size()) + ") GROUP BY 1", p)) {
             out.put(str(r.get("partnerId")), r.get("d"));
         }
         return out;
@@ -569,7 +569,7 @@ class SalesRevenueReports implements SalesReportSet {
 
     Report acquisition(Filter f) {
         Map<String, LocalDate> first = new HashMap<>();
-        for (Map<String, Object> r : db.rows("SELECT \"partnerId\", min(\"issueDate\")::date AS d FROM \"Document\" WHERE"
+        for (Map<String, Object> r : db.rows("SELECT \"partnerId\", company_day(min(\"issueDate\")) AS d FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"documentType\" = 'sales_invoice' AND status IN ('posted', 'paid') GROUP"
                 + " BY 1", org())) {
             first.put(str(r.get("partnerId")), SalesReportKit.asDate(r.get("d")));

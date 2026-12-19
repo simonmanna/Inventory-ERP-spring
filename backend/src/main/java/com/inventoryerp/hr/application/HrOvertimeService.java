@@ -7,6 +7,7 @@ import static com.inventoryerp.hr.application.HrDb.user;
 
 import com.inventoryerp.hr.domain.HrHoliday;
 import com.inventoryerp.hr.domain.HrOvertimeRule;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
@@ -14,7 +15,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.MonthDay;
-import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -104,7 +104,7 @@ public class HrOvertimeService {
         Set<LocalDate> fixed = new HashSet<>();
         Set<MonthDay> recurring = new HashSet<>();
         for (Map<String, Object> h : hr.where(HrHoliday.class).list(null)) {
-            LocalDate d = ((Instant) h.get("date")).atOffset(ZoneOffset.UTC).toLocalDate();
+            LocalDate d = BusinessZone.day((Instant) h.get("date"));
             fixed.add(d);
             if (Boolean.TRUE.equals(h.get("isRecurring"))) {
                 recurring.add(MonthDay.from(d));
@@ -122,7 +122,7 @@ public class HrOvertimeService {
                 + " date >= ? AND date < ? GROUP BY date ORDER BY date")
                 .params(org(), employeeId, SqlRows.ts(start), SqlRows.ts(end)))) {
             if (r.get("o") != null) {
-                byDay.put(((Instant) r.get("date")).atOffset(ZoneOffset.UTC).toLocalDate(),
+                byDay.put(BusinessZone.day((Instant) r.get("date")),
                         new BigDecimal(r.get("o").toString()));
             }
         }

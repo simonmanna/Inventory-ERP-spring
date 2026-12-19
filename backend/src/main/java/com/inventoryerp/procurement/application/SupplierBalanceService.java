@@ -78,7 +78,7 @@ public class SupplierBalanceService {
                 + " p.id AND po.status::text IN " + OPEN_PO + ") AS \"openOrders\", s.\"lifecycleStatus\","
                 + " s.\"riskClass\", (SELECT count(*) FROM \"SupplierCertificate\" c WHERE c.\"organizationId\" ="
                 + " p.\"organizationId\" AND c.\"partnerId\" = p.id AND c.\"deletedAt\" IS NULL AND c.\"validTo\" <"
-                + " CURRENT_DATE + 30) AS \"certificatesExpiring\" FROM \"Partner\" p LEFT JOIN ap ON ap.\"partnerId\" ="
+                + " company_today() + 30) AS \"certificatesExpiring\" FROM \"Partner\" p LEFT JOIN ap ON ap.\"partnerId\" ="
                 + " p.id LEFT JOIN \"SupplierProfile\" s ON s.\"partnerId\" = p.id AND s.\"organizationId\" ="
                 + " p.\"organizationId\" WHERE p.\"organizationId\" = ? AND p.\"deletedAt\" IS NULL AND p.id ="
                 + " ANY(string_to_array(?, ','))").params(org, org, org, org, org, org, csv));
@@ -89,7 +89,8 @@ public class SupplierBalanceService {
         String org = org();
         Map<String, Object> out = new LinkedHashMap<>(SqlRows.one(jdbc.sql("SELECT count(*) AS total, count(*) FILTER"
                 + " (WHERE p.status::text = 'active') AS active, count(*) FILTER (WHERE p.status::text <> 'active') AS"
-                + " inactive, count(*) FILTER (WHERE p.\"createdAt\" >= date_trunc('month', now())) AS \"newThisMonth\","
+                + " inactive, count(*) FILTER (WHERE p.\"createdAt\" >="
+                + " company_day_start(date_trunc('month', company_today())::date)) AS \"newThisMonth\","
                 + " count(*) FILTER (WHERE s.\"lifecycleStatus\" = 'approved') AS approved, count(*) FILTER (WHERE"
                 + " s.\"lifecycleStatus\" IN ('suspended', 'blacklisted')) AS blocked, count(*) FILTER (WHERE s.id IS NULL"
                 + " OR s.\"lifecycleStatus\" IN ('prospect', 'provisional')) AS unqualified FROM \"Partner\" p LEFT JOIN"
@@ -104,7 +105,7 @@ public class SupplierBalanceService {
                 + " po.\"exchangeRate\" > 0 THEN po.\"exchangeRate\" ELSE 1 END), 0) AS \"openOrdersValue\" FROM"
                 + " \"PurchaseOrder\" po WHERE po.\"organizationId\" = ? AND po.status::text IN " + OPEN_PO).param(org)));
         out.put("certificatesExpiring", jdbc.sql("SELECT count(DISTINCT c.\"partnerId\") FROM \"SupplierCertificate\" c"
-                + " WHERE c.\"organizationId\" = ? AND c.\"deletedAt\" IS NULL AND c.\"validTo\" < CURRENT_DATE + 30")
+                + " WHERE c.\"organizationId\" = ? AND c.\"deletedAt\" IS NULL AND c.\"validTo\" < company_today() + 30")
                 .param(org).query(Long.class).single());
         return out;
     }

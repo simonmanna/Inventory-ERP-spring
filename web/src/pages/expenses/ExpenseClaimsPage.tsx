@@ -11,13 +11,14 @@ import { useAuthStore } from '@/stores/auth.store';
 import {
   act, DataTable, ErrorBox, fieldLabel, FormDialog, MoneyDialog, PageShell, Pill, selectCls, Spinner, Tabs, useLoad,
 } from './expense-ui';
+import { localDay } from '@/lib/dates';
 
 interface Line { title: string; amount: string; expenseDate: string; categoryId: string; receiptNumber: string }
 
 /** FX-4: an advance amount with its currency when it is foreign (`currencyCode` null = functional). */
 const withCurrency = (n: unknown, code?: string | null) => (code ? `${code} ${fmt(n)}` : fmt(n));
 
-const today = () => new Date().toISOString().split('T')[0];
+const today = () => localDay();
 const blankLine = (): Line => ({ title: '', amount: '', expenseDate: today(), categoryId: '', receiptNumber: '' });
 
 function ClaimDialog({ claim, advances, onClose, onSaved }: {

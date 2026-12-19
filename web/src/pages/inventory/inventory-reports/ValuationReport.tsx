@@ -8,6 +8,7 @@ import { date } from '@/lib/format';
 import { DataTable, Kpi, KpiGrid, ReportState, cost, money, qty, type Column } from './shared';
 import { FilterBar, type useReportFilters } from './filters';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 interface ValuationRow {
   productId: string;
@@ -117,7 +118,7 @@ export function ValuationReport({ ctl }: { ctl: ReturnType<typeof useReportFilte
           columns={columns}
           rowKey={(r) => r.productId}
           defaultSort={{ key: 'value', dir: 'desc' }}
-          exportName={`inventory-valuation_${new Date().toISOString().slice(0, 10)}`}
+          exportName={`inventory-valuation_${localDay()}`}
           emptyText={tx('No items match the selected filters.')}
           onRowClick={(r) => navigate(`/inventory/items/${r.productId}`)}
           toolbar={<span className="text-xs">{tx('Current on-hand at running average cost.')}</span>}

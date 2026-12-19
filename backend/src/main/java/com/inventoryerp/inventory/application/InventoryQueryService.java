@@ -9,6 +9,7 @@ import com.inventoryerp.core.application.UomConversionService;
 import com.inventoryerp.inventory.domain.InventoryBatch;
 import com.inventoryerp.inventory.domain.InventoryLedger;
 import com.inventoryerp.inventory.domain.StockItem;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -597,8 +598,7 @@ public class InventoryQueryService {
     private List<Map<String, Object>> expiringBatches(String days, List<String> locs) {
         double d = JsNumbers.number(days);
         int n = (int) Math.max(1, Double.isNaN(d) || d == 0 ? 30 : d);
-        Instant horizon = Instant.now().plusSeconds(86_400L * n);
-        List<Object> params = new ArrayList<>(List.of(org(), SqlRows.ts(horizon)));
+        List<Object> params = new ArrayList<>(List.of(org(), BusinessZone.today().plusDays(n)));
         String loc = "";
         if (locs != null) {
             loc = " AND \"locationId\" = ANY(?::text[])";
@@ -606,8 +606,8 @@ public class InventoryQueryService {
         }
         List<Map<String, Object>> batches = SqlRows.list(InventoryBatch.class, jdbc.sql("SELECT * FROM \"InventoryBatch\""
                 + " WHERE \"organizationId\" = ? AND \"isActive\" = true AND quantity > 0 AND \"expiryDate\" IS NOT NULL"
-                + " AND \"expiryDate\" <= ?" + loc + " ORDER BY \"expiryDate\" ASC").params(params));
-        long now = System.currentTimeMillis();
+                + " AND company_day(\"expiryDate\") <= ?" + loc + " ORDER BY \"expiryDate\" ASC").params(params));
+        Instant now = Instant.now();
         // One query for the products (+ unit) and one for the locations of every batch (was two per batch).
         Map<String, Map<String, Object>> products = byId(SqlRows.list(jdbc.sql("SELECT p.id, p.code, p.name,"
                 + " u.code AS uom FROM \"Product\" p LEFT JOIN \"UnitOfMeasure\" u ON u.id = p.\"uomId\""
@@ -625,8 +625,10 @@ public class InventoryQueryService {
             Map<String, Object> location = locations.get(str(b, "locationId"));
             b.put("location", location == null ? null : new LinkedHashMap<>(location));
             Instant exp = (Instant) b.get("expiryDate");
-            b.put("daysToExpiry", exp == null ? null : (long) Math.ceil((exp.toEpochMilli() - now) / 86_400_000.0));
-            b.put("expired", exp != null && exp.toEpochMilli() < now);
+            // a lot is good through its expiry date, as at the till and in the expiry alert
+            Long days = exp == null ? null : BusinessZone.daysBetween(now, exp);
+            b.put("daysToExpiry", days);
+            b.put("expired", days != null && days < 0);
         }
         if (!CostVisibility.seesCost()) {
             batches.forEach(b -> CostVisibility.hideCost(b, "unitCost"));

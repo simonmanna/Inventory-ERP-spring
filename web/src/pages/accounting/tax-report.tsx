@@ -11,10 +11,11 @@ import { useBranchOptions, useTaxPack, useTaxSummary, type TaxSide, localDay } f
 import { exportCSV } from '@/lib/export-csv';
 import { tx } from '@/lib/i18n/tx';
 import { useAccountingMoney } from '@/features/accounting/api';
+import { companyClock } from '@/lib/dates';
 
 export function TaxReportPage() {
   const money = useAccountingMoney();
-  const now = new Date();
+  const now = companyClock();
   const [from, setFrom] = useState(localDay(new Date(now.getFullYear(), now.getMonth(), 1)));
   const [to, setTo] = useState(localDay(now));
   const [branchId, setBranchId] = useState('');

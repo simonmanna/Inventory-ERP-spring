@@ -3,11 +3,13 @@ package com.inventoryerp.core.application;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.auth.OneTimeTokenService;
 import com.inventoryerp.kernel.auth.PasswordService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.InventoryPostingRuleDefaults;
 import com.inventoryerp.kernel.common.WallClockDays;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.notifications.NotificationsService.SendInput;
 import com.inventoryerp.kernel.security.Permissions;
+import com.inventoryerp.kernel.settings.TimeZoneLock;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
@@ -118,7 +120,8 @@ public class OrganizationsService {
             jdbc.sql("INSERT INTO \"Organization\" (id, code, name, \"currencyCode\", timezone, \"requireFiscalPeriod\","
                             + " \"updatedAt\") VALUES (?, ?, ?, ?, ?, ?, now())")
                     .params(orgId, p.organizationCode(), p.organizationName(), currency,
-                            p.timezone() == null ? "UTC" : requireRegion(p.timezone()), strictPosting)
+                            p.timezone() == null ? BusinessZone.server().getId() : requireRegion(p.timezone()),
+                            strictPosting)
                     .update();
             AccountingBootstrap accounting = accountingBootstrap.getIfAvailable();
             if (accounting != null) {
@@ -145,7 +148,7 @@ public class OrganizationsService {
                     .param(orgId).query(String.class).optional()
                     .ifPresent(roleId -> jdbc.sql("INSERT INTO \"_UserRoles\" (\"A\", \"B\") VALUES (?, ?)")
                             .params(roleId, userId).update());
-            int year = LocalDate.now(ZoneOffset.UTC).getYear();
+            int year = BusinessZone.today().getYear();
             jdbc.sql("INSERT INTO \"FiscalPeriod\" (id, \"organizationId\", name, \"startDate\", \"endDate\", status,"
                             + " \"updatedAt\") VALUES (?, ?, ?, ?, ?, 'open', now())")
                     .params(UUID.randomUUID().toString(), orgId, "FY" + year,
@@ -215,8 +218,10 @@ public class OrganizationsService {
         if (hasTimezone) {
             if (timezone != null) {
                 requireRegion(timezone);
+                TimeZoneLock.assertChangeable(jdbc, orgId, timezone);
             }
             jdbc.sql("UPDATE \"Organization\" SET timezone = ?, \"updatedAt\" = now() WHERE id = ?").params(timezone, orgId).update();
+            TenantContext.current().ifPresent(TenantContext.TenantStore::forgetZone);
         }
         if (hasCurrency) {
             com.inventoryerp.kernel.settings.FunctionalCurrencyLock.assertChangeable(jdbc, orgId, currencyCode);

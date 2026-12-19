@@ -83,6 +83,10 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Receipts, kitchen
+  peak hours, reservations, table reports and order filters use the company's day. The trading day of till reports
+  still starts at 06:00.
+
 R-series — retail till (2026-12-01, audit `docs/audits/2026-12-01-pos-retail-readiness.md`, contract and the full
 deviation list in `docs/spec/pos-retail.md`; **approved by the owner 2026-12-01**): whole-currency bills and refunds with a
 `rounding` line, optional cash rounding, offline discounts / price changes flagged instead of dead-lettered, loyalty
@@ -396,8 +400,8 @@ Post-parity fixes (found in the 2026-10-24 web walkthrough, explicitly labelled)
 - `GET /pos/reports/sales-summary` without `groupBy` answers 400 `Unknown groupBy "undefined"` like Nest (was a 500
   NPE). The same null guard was added where a missing request value reached `List.of(..).contains` (items-by-server,
   cash movement type, tender method, stock-posting movement type, sync pull account roles).
-- `APP_TIMEZONE` (default `UTC`) replaces the host zone wherever Nest reads local time (receipt / bill / KOT date and
-  time, report days, date-only filters) — Nest follows the host `TZ`, Spring pins the JVM to UTC for Prisma parity.
+- The company's time zone (ADR-S105) replaces the host zone wherever Nest reads local time (receipt / bill / KOT date
+  and time, report days, date-only filters). Nest follows the host `TZ`; Spring pins the JVM to UTC for Prisma parity.
 - SSE clients that disconnect (`/pos/tables/stream`, `/pos/kds/stream`) no longer log an ERROR with a stack trace and
   a failed JSON error write per disconnect.
 - Web: `SplitBillDialog` refetches the split state when it opens (the terminal caches the same query when the table
@@ -482,7 +486,7 @@ Same as Nest, kept on purpose:
   `Order_one_open_dine_in_tab_per_table` index rejects. Split bills work through `/pos/tabs/:tableId/split*`.
 - `CreateReservationBody` has no `id`, so the offline client-minted reservation id is rejected by the whitelist.
 - `POST /pos/tables/:id/transfer/:targetId` checks the target's status before the source's open orders.
-- Reports read "local" days in the server time zone (UTC), like the Nest host; `toLocaleTimeString()` /
+- Reports read "local" days in the company's time zone (ADR-S105; Nest: the host's); `toLocaleTimeString()` /
   `toLocaleDateString()` columns use the en-US ICU format of Node 22 (`3:04:05 PM` with U+202F).
 - `GET /pos/posting-monitor/jobs?status=` / `/exceptions?status=` with an unknown status → 500 (Prisma enum/where error).
 - Business timestamps Nest sets with `new Date()` use the database clock (`clock_timestamp()`), as in every module.

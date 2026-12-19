@@ -16,7 +16,8 @@ import { useLocationOptions } from '@/features/manufacturing/options';
 import {
   qty, useDemand, useDemandForecast, usePlanBoard, usePlanFromDemand, useSaveOrderPlanning, useScheduleBackward, useScheduleOpen,
 } from '@/features/manufacturing/api-planning';
-import { addDays, demandTypeLabel, PriorityBadge, priorityOptions, ymd } from './planning-ui';
+import { demandTypeLabel, PriorityBadge, priorityOptions } from './planning-ui';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 /** Demand, shortfall and plan generation, then order priorities and backward scheduling (ADR-S019, 2.5). */
 export function PlanningWorkbenchPage() {
@@ -39,9 +40,8 @@ export function PlanningWorkbenchPage() {
 }
 
 function DemandTab() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(today));
-  const [to, setTo] = useState(ymd(addDays(today, 30)));
+  const [from, setFrom] = useState(localDay());
+  const [to, setTo] = useState(dayFromToday(30));
   const [forecast, setForecast] = useState(false);
   const [smoothed, setSmoothed] = useState(false);
   const [locationId, setLocationId] = useState('');
@@ -141,9 +141,8 @@ const confidenceLabel = (c: string) => (c === 'high' ? tx('High') : c === 'mediu
 
 /** Smoothed weekly sales per product and what they imply for the horizon. Plans nothing by itself. */
 function ForecastTab() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(today));
-  const [to, setTo] = useState(ymd(addDays(today, 30)));
+  const [from, setFrom] = useState(localDay());
+  const [to, setTo] = useState(dayFromToday(30));
   const [family, setFamily] = useState('');
   const { data, isLoading, isError } = useDemandForecast({ from, to, family: family || undefined });
   return (

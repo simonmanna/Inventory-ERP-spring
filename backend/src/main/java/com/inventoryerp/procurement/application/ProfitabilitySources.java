@@ -44,7 +44,7 @@ class ProfitabilitySources {
     /** Net quantity and revenue of one product. */
     record Revenue(BigDecimal quantity, BigDecimal amount) {}
 
-    /** Net revenue per product over {@code [start, end)} (dates or timestamps, as the caller's period uses). */
+    /** Net revenue per product over {@code [start, end)}: the first instants of the company's days. */
     Map<String, Revenue> revenue(Object start, Object end) {
         Map<String, Revenue> out = new LinkedHashMap<>();
         String org = org();

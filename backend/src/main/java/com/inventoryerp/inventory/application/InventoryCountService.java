@@ -522,7 +522,7 @@ public class InventoryCountService {
     }
 
     private static String autoName(String countType) {
-        LocalDate now = LocalDate.now(BusinessZone.get());
+        LocalDate now = BusinessZone.today();
         return LABELS.get(countType) + " Count – " + MONTHS[now.getMonthValue() - 1] + " "
                 + String.format("%02d", now.getDayOfMonth()) + ", " + now.getYear();
     }

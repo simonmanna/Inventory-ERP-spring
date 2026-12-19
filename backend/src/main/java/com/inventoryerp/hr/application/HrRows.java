@@ -1,5 +1,6 @@
 package com.inventoryerp.hr.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.pos.application.PosSql;
@@ -224,14 +225,14 @@ public class HrRows {
             return d;
         }
         if (v instanceof Instant i) {
-            return i.atOffset(java.time.ZoneOffset.UTC).toLocalDate();
+            return BusinessZone.day(i);
         }
         if (v instanceof java.sql.Date d) {
             return d.toLocalDate();
         }
         String s = String.valueOf(v);
         try {
-            return LocalDate.parse(s.length() > 10 ? s.substring(0, 10) : s);
+            return BusinessZone.date(s);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("Invalid date: " + s);
         }

@@ -16,6 +16,7 @@ import com.inventoryerp.kernel.approvals.ControlledActionService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -32,7 +33,6 @@ import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -695,7 +695,7 @@ public class VendorBillService {
         // Dates are stored as UTC wall time of the calendar day; "future" means after today in the company's zone,
         // so a bill dated today in Kampala at 01:00 (still yesterday in UTC) is accepted.
         LocalDate today = LocalDate.now(OrgDates.orgTimezone(jdbc, org()));
-        if (issue.atZone(ZoneOffset.UTC).toLocalDate().isAfter(today)) {
+        if (BusinessZone.day(issue).isAfter(today)) {
             throw ApiException.badRequest("Issue date cannot be in the future");
         }
         if (dueDate != null && EntityPatch.toInstant(dueDate).isBefore(issue)) {

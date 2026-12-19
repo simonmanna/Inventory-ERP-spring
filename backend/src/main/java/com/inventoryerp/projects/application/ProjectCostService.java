@@ -17,6 +17,7 @@ import com.inventoryerp.inventory.application.StockPostingService;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -282,7 +283,7 @@ public class ProjectCostService {
             throw ApiException.badRequest("quantity must be greater than 0");
         }
         Instant date = instant(in.date());
-        LocalDate day = date.atZone(ZoneOffset.UTC).toLocalDate();
+        LocalDate day = BusinessZone.day(date);
         Map<String, Object> rate = plantRates.resolve(in.plantId().trim(), blank(in.unit()), day);
         BigDecimal unitRate;
         if (in.ratePerHour() != null) {
@@ -774,7 +775,7 @@ public class ProjectCostService {
                         + " \"excludeFromProgress\", \"creditAccountId\", \"journalEntryId\", description, \"createdBy\")"
                         + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(id, org(), projectId, wbsId, siteId, element, sourceType, sourceId, sourceLineId,
-                        java.sql.Date.valueOf(date.atZone(ZoneOffset.UTC).toLocalDate()), qty, rate, amount, exclude,
+                        java.sql.Date.valueOf(BusinessZone.day(date)), qty, rate, amount, exclude,
                         creditAccount, je, description, TenantContext.userId())
                 .update();
     }

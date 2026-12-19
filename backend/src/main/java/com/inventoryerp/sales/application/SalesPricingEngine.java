@@ -186,7 +186,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     @SuppressWarnings("unchecked")
     public Map<String, Object> resolve(Map<String, Object> in) {
         String partnerId = blank(str(in.get("partnerId"))) ? null : str(in.get("partnerId"));
-        LocalDate on = in.get("date") == null ? LocalDate.now(BusinessZone.get()) : SalesDb.date(str(in.get("date")));
+        LocalDate on = in.get("date") == null ? BusinessZone.today() : SalesDb.date(str(in.get("date")));
         List<Map<String, Object>> out = new ArrayList<>();
         if (in.get("lines") instanceof List<?> lines) {
             for (Object o : lines) {
@@ -251,7 +251,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             product.put("costPrice", v.get("cost"));
             product.put("name", product.get("name") + " (" + v.get("name") + ")");
         }
-        LocalDate on = c.on() == null ? LocalDate.now(BusinessZone.get()) : c.on();
+        LocalDate on = c.on() == null ? BusinessZone.today() : c.on();
         BigDecimal factor = blank(c.uomId()) ? BigDecimal.ONE : factorToBase(c.productId(), c.uomId());
         BigDecimal list = listPrice(c, dec(product.get("salesPrice")), factor, baseUom, salesUom, !blank(c.variantId()))
                 .setScale(6, RoundingMode.HALF_UP);

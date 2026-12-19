@@ -1,12 +1,11 @@
 package com.inventoryerp.accounting.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
-import com.inventoryerp.kernel.web.JsonConfig;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -69,7 +68,7 @@ public class ReportExportService {
     }
 
     private static String day(Instant i) {
-        return JsonConfig.toJsIso(i).substring(0, 10);
+        return BusinessZone.day(i).toString();
     }
 
     @Transactional(readOnly = true)
@@ -122,10 +121,10 @@ public class ReportExportService {
     }
 
     private static String bucket(Instant due, Instant now) {
-        if (due == null || !due.isBefore(now)) {
+        long diffDays = due == null ? 0 : BusinessZone.daysBetween(due, now);
+        if (diffDays <= 0) {
             return "Current";
         }
-        long diffDays = Duration.between(due, now).toMillis() / 86_400_000L;
         if (diffDays <= 30) {
             return "1-30";
         }
@@ -280,18 +279,15 @@ public class ReportExportService {
     }
 
     /**
-     * SF-15: the calendar day of a document date. Issue dates are stored at midnight UTC, due dates at midnight in the
-     * organization's zone (21:00 UTC the day before in Kampala, printed a day early before this fix).
+     * SF-15: the calendar day of a document date. Typed dates are stored at midnight UTC, due dates worked out before
+     * V864 at midnight in the organization's zone (21:00 UTC the day before in Kampala).
      */
     static String docDay(Instant i) {
         return docDay(i, com.inventoryerp.kernel.common.BusinessZone.get());
     }
 
     static String docDay(Instant i, java.time.ZoneId zone) {
-        if (i.atZone(java.time.ZoneOffset.UTC).toLocalTime().equals(java.time.LocalTime.MIDNIGHT)) {
-            return i.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
-        }
-        return i.atZone(zone).toLocalDate().toString();
+        return BusinessZone.day(i, zone).toString();
     }
 
     /** An amount with thousands separators in the currency's decimals ({@code atLeast}: never fewer than needed). */

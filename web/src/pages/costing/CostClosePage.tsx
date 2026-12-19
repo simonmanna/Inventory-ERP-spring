@@ -19,6 +19,7 @@ import { notify } from '@/lib/notify';
 import { referenceLabel } from '@/lib/ledger-links';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 type Row = Record<string, unknown>;
 type Period = { from: string; to: string };
@@ -28,8 +29,6 @@ interface Gate { seq: number; key: string; label: string; status: string; detail
 interface GatesResponse { from: string; to: string; gates: Gate[]; blocking: Gate | null; ready: boolean }
 interface ReconRow { key: string; label: string; difference: unknown; ok: boolean }
 
-const today = new Date().toISOString().slice(0, 10);
-const monthStart = `${today.slice(0, 8)}01`;
 
 const s = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => {
@@ -209,7 +208,7 @@ export function CostClosePage() {
     next.set('tab', t);
     setParams(next, { replace: true });
   };
-  const [period, setPeriod] = useState<Period>({ from: params.get('from') ?? monthStart, to: params.get('to') ?? today });
+  const [period, setPeriod] = useState<Period>({ from: params.get('from') ?? firstOfMonth(), to: params.get('to') ?? localDay() });
   const validPeriod = !!period.from && !!period.to && period.from <= period.to;
 
   return (

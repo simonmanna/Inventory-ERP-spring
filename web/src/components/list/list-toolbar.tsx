@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 /** Card-like strip that holds the search box, filters and active-filter chips. */
 export function ListToolbar({ children, chips }: { children: ReactNode; chips?: ReactNode }) {
@@ -83,7 +84,7 @@ export function FilterSelect({
 const ymd = (d: Date) => format(d, 'yyyy-MM-dd');
 
 function datePresets(): Array<{ label: string; from: string; to: string }> {
-  const today = new Date();
+  const today = companyClock();
   const lastMonth = subMonths(today, 1);
   return [
     { label: tx('Today'), from: ymd(today), to: ymd(today) },

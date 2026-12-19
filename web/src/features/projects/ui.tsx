@@ -5,6 +5,7 @@ import { StatusPill, type Tone } from '@/components/list/list-page';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import type { Priority, ProjectStatus, UpdateStatus, UserRef, TagRef } from './api';
+import { companyClock } from '@/lib/dates';
 
 /** Colour index (0 = none) used by projects, tasks and tags. */
 export const PM_COLORS = [
@@ -259,7 +260,7 @@ export function shortDate(iso?: string | null): string {
 }
 
 export function todayIso(): string {
-  const d = new Date();
+  const d = companyClock();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 

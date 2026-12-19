@@ -54,9 +54,11 @@ All configuration is environment variables (`.env.example` documents every key).
 Same variable names as POS-CAFE, plus `JDBC_DATABASE_URL`, `DB_USER`, `DB_PASSWORD`,
 `APP_ENCRYPTION_KEY`, S3/SMTP/Twilio/VAPID keys.
 
-Set `APP_TIMEZONE` to the shop's zone (e.g. `Africa/Kampala`). It plays the role of the Nest host's `TZ`:
-receipt/bill/KOT date and time, report "local" days and date-only filters. The JVM and the database session
-stay UTC (stored timestamps do not change). Default `UTC` = a Nest host without `TZ`.
+**Time zones** ([ADR-S105](adr/ADR-S105-company-time-zone.md)). Each company has its own time zone (Settings, stored in
+`Organization.timezone`). It decides "today", report days, weeks and months, due dates and receipts. Set `APP_TIMEZONE`
+to the zone of the installation (e.g. `Africa/Kampala`): a new company starts with it, and work without a company uses
+it. Use a name, never an offset. The JVM and the database session stay UTC; stored times do not change. Changing a
+company's zone is refused while it would move a posted entry into or out of a closed period.
 
 Optional modules load only when their flag is on (`ENABLE_BEVERAGE`, `ENABLE_HR`, ...; mirror with
 `VITE_ENABLE_*` for the web build) and are then gated per tenant by its `OrganizationModule` rows.

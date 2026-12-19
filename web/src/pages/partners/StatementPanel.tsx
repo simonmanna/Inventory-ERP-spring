@@ -11,7 +11,7 @@ import { formatAmount } from '@/components/money/money-ui';
 import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { notify } from '@/lib/notify';
-import { localDay } from '@/lib/dates';
+import { companyClock, localDay } from '@/lib/dates';
 import { date } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
@@ -30,7 +30,7 @@ const PRESETS: Array<{ value: Preset; label: string }> = [
 ];
 
 /** The from / to days (inclusive) a preset stands for; `undefined` means open-ended. */
-export function presetRange(p: Preset, now = new Date()): { from?: string; to?: string } {
+export function presetRange(p: Preset, now = companyClock()): { from?: string; to?: string } {
   const y = now.getFullYear();
   const m = now.getMonth();
   switch (p) {

@@ -42,7 +42,7 @@ public class QualityReportService {
         if (g == null) {
             throw ApiException.badRequest("groupBy must be one of product, batch, work_center, supplier");
         }
-        LocalDate to = q.to() != null ? q.to() : LocalDate.now(BusinessZone.get());
+        LocalDate to = q.to() != null ? q.to() : BusinessZone.today();
         LocalDate from = q.from() != null ? q.from() : to.minusDays(30);
         if (from.isAfter(to)) {
             throw ApiException.badRequest("from must not be after to");

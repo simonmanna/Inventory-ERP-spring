@@ -311,6 +311,10 @@ branch scope.
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Report periods,
+  targets, commissions, agreements, quotation expiry and "overdue" use the company's day; an invoice is overdue from
+  the day after its due date.
+
 ### IIP J2 — sales returns and stock (2026-11-30, inventory integration program)
 
 Spring-only (the sales module has no Nest counterpart); no route, path or JSON field changes.
