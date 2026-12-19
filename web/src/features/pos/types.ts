@@ -88,6 +88,8 @@ export interface PosProduct {
   hasVariants?: boolean;
   serialTracking?: boolean | null;
   taxInclusive?: boolean | null;
+  /** Till catalogue only: the lifecycle policy does not let the point of sale sell this product. */
+  saleBlocked?: boolean | null;
   deletedAt?: string | null;
 }
 
