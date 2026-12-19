@@ -84,7 +84,7 @@ function useLocationNames() {
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {
-      const res = await api.get<{ data: { id: string; code: string; name: string }[] }>('/inventory/locations');
+      const res = await api.get<{ data: { id: string; code: string; name: string }[] }>('/inventory/locations', { params: { pageSize: 1000 } });
       return new Map((res.data?.data ?? []).map((l) => [l.id, l.name || l.code]));
     },
   });

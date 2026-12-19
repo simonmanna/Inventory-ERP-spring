@@ -27,6 +27,7 @@ import { costText } from '@/features/inventory/cost-visibility';
 
 /** IPR S-2: a value the server hides (null) without inventory_valuation:read shows as a dash, never as zero. */
 const costMoney = (v: string | number | null | undefined) => costText(v, true, (x) => formatMoney(Number(x)));
+import { useOrgTimezone, ymdInZone } from '@/components/money/money-ui';
 import { useAuthStore } from '@/stores/auth.store';
 import {
   type StockLevel, fetchAllStockLevels, fmtQty, apiErrorMessage as errMsg,
@@ -107,12 +108,6 @@ const STATUS_COLORS: Record<string, string> = {
 const STATUS_LABELS: Record<string, string> = { completed: 'posted' };
 const isPending = (s: string) => s === 'pending' || s === 'draft';
 
-const toIsoDate = (d: Date) => {
-  const off = d.getTimezoneOffset() * 60_000;
-  return new Date(d.getTime() - off).toISOString().slice(0, 10);
-};
-const monthStart = () => { const d = new Date(); return toIsoDate(new Date(d.getFullYear(), d.getMonth(), 1)); };
-
 let lineSeq = 0;
 const blankLine = (): DraftLine => ({ key: ++lineSeq, productId: '', qty: '', batchNumber: '', isExpiry: false });
 
@@ -127,8 +122,10 @@ export function WastePage() {
   const [status, setStatus] = useState('all');
   const [category, setCategory] = useState('all');
   const [filterLoc, setFilterLoc] = useState('all');
-  const [from, setFrom] = useState(monthStart());
-  const [to, setTo] = useState(toIsoDate(new Date()));
+  // The company's calendar, as the server reads these days: not the browser's.
+  const today = ymdInZone(useOrgTimezone());
+  const [from, setFrom] = useState(`${today.slice(0, 8)}01`);
+  const [to, setTo] = useState(today);
 
   const [showForm, setShowForm] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);
@@ -325,7 +322,7 @@ export function WastePage() {
               <k.icon className="h-8 w-8 shrink-0 text-muted-foreground" />
               <div className="min-w-0">
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">{k.label}</p>
-                {k.value === null ? <Skeleton className="mt-1 h-6 w-20" /> : <p className={`truncate text-lg font-semibold tabular-nums ${k.tone}`}>{k.value}</p>}
+                {k.value === null && summary.isError ? <p className="text-lg">—</p> : k.value === null ? <Skeleton className="mt-1 h-6 w-20" /> : <p className={`truncate text-lg font-semibold tabular-nums ${k.tone}`}>{k.value}</p>}
               </div>
             </CardContent>
           </Card>
@@ -458,7 +455,9 @@ export function WastePage() {
       )}
 
       {tab === 'summary' && (
-        summary.isLoading ? <Skeleton className="h-64 w-full" /> : summary.data && (
+        summary.isLoading ? <Skeleton className="h-64 w-full" /> : summary.isError ? (
+          <Card><CardContent className="p-8 text-center text-destructive">{errMsg(summary.error, tx('Failed to load the summary'))}</CardContent></Card>
+        ) : summary.data && (
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardContent className="space-y-3 p-4">

@@ -14,7 +14,13 @@ import {
 } from '@/components/list';
 import { canConsumeReservation } from '@/features/inventory/cost-visibility';
 import { useAuthStore } from '@/stores/auth.store';
+import { locationOption, useStockLocations, type StockLocation } from '@/features/inventory/locations';
+import { variantStockQuery } from '@/features/inventory/variant-stock';
+import { NO_VARIANT, VariantSelect } from '@/features/products/variant-select';
+import { useProductVariantOptions } from '@/features/products/variants-api';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { api } from '@/lib/api';
+import { idempotentPost } from '@/lib/idempotent-request';
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { dateTime } from '@/lib/format';
@@ -44,20 +50,11 @@ interface Paged {
 }
 
 const FILTERS = { status: '', sourceType: '', locationId: '' };
-const SELECT = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
 const TONE: Record<string, string> = {
   active: 'bg-emerald-100 text-emerald-800',
   released: 'bg-muted text-muted-foreground',
   consumed: 'bg-sky-100 text-sky-800',
 };
-
-function useLocations() {
-  return useQuery({
-    queryKey: ['inventory-locations-options'],
-    queryFn: async () =>
-      (await api.get<{ data: { id: string; code: string; name: string }[] }>('/inventory/locations')).data.data ?? [],
-  });
-}
 
 /** Soft stock reservations: what is held, for which document, and how much is left to promise (INV-1). */
 export function StockReservationsPage() {
@@ -65,7 +62,7 @@ export function StockReservationsPage() {
   const qc = useQueryClient();
   const canMove = useAuthStore((s) => s.hasPermission('inventory:move'));
   const [creating, setCreating] = useState(false);
-  const { data: locations } = useLocations();
+  const { locations } = useStockLocations();
   const { data, isLoading, isError } = useQuery({
     queryKey: ['inventory-reservations', list.page, list.pageSize, list.search, list.filters],
     queryFn: async () =>
@@ -77,7 +74,7 @@ export function StockReservationsPage() {
   });
   const close = useMutation({
     mutationFn: async ({ action, r }: { action: 'release' | 'consume'; r: Reservation }) =>
-      (await api.post(`/inventory/reservations/${action}`, { sourceType: r.sourceType, sourceId: r.sourceId })).data,
+      idempotentPost(`/inventory/reservations/${action}`, { sourceType: r.sourceType, sourceId: r.sourceId }),
     onSuccess: () => {
       notify.success(tx('Reservation updated'));
       qc.invalidateQueries({ queryKey: ['inventory-reservations'] });
@@ -138,38 +135,46 @@ export function StockReservationsPage() {
 }
 
 function NewReservation({ locations, onClose }: {
-  locations: { id: string; code: string; name: string }[];
+  locations: StockLocation[];
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const [locationId, setLocationId] = useState('');
   const [productId, setProductId] = useState('');
+  const [variantId, setVariantId] = useState<string | null>(null);
+  const heldVariant = variantId && variantId !== NO_VARIANT ? variantId : undefined;
+  const { data: variants } = useProductVariantOptions(productId || undefined);
   const [quantity, setQuantity] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [reason, setReason] = useState('');
-  const { data: products } = useQuery({
+  const { data: products, isLoading: productsLoading, isError: productsFailed } = useQuery({
     queryKey: ['inventory-reservation-products', locationId],
     enabled: !!locationId,
     queryFn: () => fetchAllStockLevels(locationId),
   });
+  // Stock of a product with variants is held per variant, so one must be chosen (or the stock without a variant).
+  const needsVariant = !!variants?.length && !variantId;
+  const { data: variantStock } = useQuery({
+    ...variantStockQuery(productId, locationId),
+    enabled: !!productId && !!locationId && !!variants?.length,
+  });
   const { data: atp } = useQuery({
-    queryKey: ['inventory-atp', productId, locationId],
-    enabled: !!productId && !!locationId,
+    queryKey: ['inventory-atp', productId, locationId, heldVariant ?? ''],
+    enabled: !!productId && !!locationId && !needsVariant,
     queryFn: async () =>
       (
         await api.get<{ onHand: number; reserved: number; available: number }>('/inventory/reservations/atp', {
-          params: { productId, locationId },
+          params: { productId, locationId, variantId: heldVariant },
         })
       ).data,
   });
   const over = !!atp && Number(quantity) > Number(atp.available);
   const create = useMutation({
     mutationFn: async () =>
-      (
-        await api.post('/inventory/reservations', {
-          productId, locationId, quantity: Number(quantity), sourceType: 'manual', sourceId, reason: reason || undefined,
-        })
-      ).data,
+      idempotentPost('/inventory/reservations', {
+        productId, locationId, quantity: Number(quantity), sourceType: 'manual', sourceId, reason: reason || undefined,
+        ...(heldVariant ? { variantId: heldVariant } : {}),
+      }),
     onSuccess: () => {
       notify.success(tx('Reservation created'));
       qc.invalidateQueries({ queryKey: ['inventory-reservations'] });
@@ -188,17 +193,18 @@ function NewReservation({ locations, onClose }: {
         <div className="grid gap-3">
           <div className="grid gap-1.5">
             <Label>{tx('Location')}</Label>
-            <select className={SELECT} value={locationId} onChange={(e) => { setLocationId(e.target.value); setProductId(''); }}>
-              <option value="">{tx('Select…')}</option>
-              {locations.map((l) => <option key={l.id} value={l.id}>{l.code} — {l.name}</option>)}
-            </select>
+            <SearchableSelect value={locationId} options={locations.map(locationOption)}
+              placeholder={tx('Select location…')} searchPlaceholder={tx('Search locations…')}
+              onValueChange={(v) => { setLocationId(v); setProductId(''); setVariantId(null); }} />
           </div>
           <div className="grid gap-1.5">
             <Label>{tx('Product')}</Label>
-            <select className={SELECT} value={productId} disabled={!locationId} onChange={(e) => setProductId(e.target.value)}>
-              <option value="">{tx('Select…')}</option>
-              {(products ?? []).map((p) => <option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
-            </select>
+            <SearchableSelect value={productId} disabled={!locationId} loading={productsLoading && !!locationId} wrap
+              options={(products ?? []).map((p) => ({ value: p.id, label: p.name, code: p.code }))}
+              placeholder={tx('Select product…')} searchPlaceholder={tx('Search by code or name…')}
+              onValueChange={(v) => { setProductId(v); setVariantId(null); }} />
+            <VariantSelect productId={productId || null} value={variantId} stock={variantStock} onChange={setVariantId} />
+            {productsFailed && <p className="text-xs text-destructive">{tx('Could not load the products of this location.')}</p>}
           </div>
           {atp ? (
             <p className="rounded-md bg-muted/50 p-2 text-sm">
@@ -224,7 +230,7 @@ function NewReservation({ locations, onClose }: {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button>
-          <Button disabled={create.isPending || !productId || !locationId || !sourceId.trim() || !(Number(quantity) > 0)} onClick={() => create.mutate()}>
+          <Button disabled={create.isPending || !productId || needsVariant || !locationId || !sourceId.trim() || !(Number(quantity) > 0)} onClick={() => create.mutate()}>
             {tx('Create')}
           </Button>
         </DialogFooter>
