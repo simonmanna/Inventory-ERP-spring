@@ -208,7 +208,12 @@ const RetailTerminal: React.FC = () => {
       }));
   }, [combos, activeCategory, nameQuery]);
 
-  const allGridItems = useMemo(() => [...comboCards, ...catalogItems], [comboCards, catalogItems]);
+  // A product the lifecycle policy does not let the till sell (not released yet, obsolete) gets no tile: the server
+  // refuses it on the order anyway (LIFECYCLE_BLOCKED), so a tile would only lead to a refused sale.
+  const allGridItems = useMemo(
+    () => [...comboCards, ...catalogItems.filter((p: any) => p.saleBlocked !== true)],
+    [comboCards, catalogItems],
+  );
   const gridItems = useMemo(() => allGridItems.slice(0, GRID_CAP), [allGridItems]);
 
   /* ============== Shift ============== */

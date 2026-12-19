@@ -7,8 +7,8 @@ Kitchen and Bar stations each with its own printer, a menu with categories, stat
 courses in mind, and modifier groups (doneness, extras). With --restaurant-mode it also switches the POS to the
 restaurant capability profile (courses on, kitchen held until a course is sent); without it the POS mode is untouched.
 
-Printers default to browser delivery (nothing is sent over the network). Set RESTO_KITCHEN_PRINTER /
-RESTO_BAR_PRINTER to host:port to use server delivery to a real ESC/POS printer instead.
+Without a printer address a station gets no printer record (nothing is sent over the network). Set
+RESTO_KITCHEN_PRINTER / RESTO_BAR_PRINTER to host:port for server delivery to a real ESC/POS printer.
 
 Safe to re-run: every step is recorded in state.<ORG>.json and not repeated; delete that file only together with the
 data. No stock moves, no GL postings, no sales. Back up the database first.
@@ -140,12 +140,16 @@ def floor(api):
 
 def stations(api):
     for code, name, colour, connection, kind in STATIONS:
-        printer = once(f"printer.{code}", lambda: api.call("POST", "/pos/printers", {
-            "name": f"{name} printer", "kind": kind,
-            "deliveryMode": "server" if connection else "browser", "connection": connection})["id"])
-        once(f"station.{code}", lambda: api.call("POST", "/pos/kitchen-stations", {
-            "name": name, "code": "resto-" + code, "color": colour, "printerId": printer})["id"])
-    log("stations: Kitchen and Bar, each with its own printer")
+        # The API has no browser delivery for a printer record ("Browser printing is not available yet"), so a
+        # station gets a printer only when an address is given; without one its tickets show on the kitchen screen
+        # and print from the till's browser.
+        body = {"name": name, "code": "resto-" + code, "color": colour}
+        if connection:
+            body["printerId"] = once(f"printer.{code}", lambda: api.call("POST", "/pos/printers", {
+                "name": f"{name} printer", "kind": kind, "deliveryMode": "server", "connection": connection})["id"])
+        once(f"station.{code}", lambda: api.call("POST", "/pos/kitchen-stations", body)["id"])
+    log("stations: Kitchen and Bar" + (", each with its own printer" if all(s[3] for s in STATIONS) else
+                                       " (no printer address given: no printer record)"))
 
 
 def menu(api):

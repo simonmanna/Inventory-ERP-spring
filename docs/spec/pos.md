@@ -1257,8 +1257,17 @@ a cashier needs no back-office permission and sees no cost price.
    refused request on every cashier sign-in. It now asks, and shows the tile, only with `product:read`.
 6. Not changed: the Android till (it reads the catalogue through `/sync/pull`), the cafe / restaurant menu (already
    POS routes), and what a till role may do. A cashier adding a new customer still needs `partner:create`.
+7. ⚑ **Products the till may not sell (live test 2026-12-18).** `GET /pos/catalog/products` and the `product` of
+   `GET /pos/catalog/resolve-barcode` carry `saleBlocked: true` on a product the lifecycle policy blocks for the till
+   (ADR-S086 §6: not released yet, obsolete). The key is absent on every other product. The retail grid gives such a
+   product no tile. The order routes are unchanged: they still refuse it (`LIFECYCLE_BLOCKED`), so a scan or an
+   older till gets the same message as before. Before, the tile was shown and the sale refused on the first tap.
+8. **Open shift and close shift (web, live test 2026-12-18).** The open-shift dialog starts on the register this
+   device used last (it started on the first register by code). The wallet and bank table of the shift close shows
+   cash banked from the drawer, settlements and transfers in a "Banked / moved" column when there are any; on a
+   blind close the Expected column is hidden and banked cash looked like an unexplained bank variance.
 
-Tests: `PosTillCatalogIT` (6): the seeded Cashier and Waiter roles read every till route and are still refused on
+Tests: `PosTillCatalogIT` (7), web `live-test-fixes.test.ts` (3): the seeded Cashier and Waiter roles read every till route and are still refused on
 the back-office lists; no cost in any row; the open shift for a waiter without any amount; refusal without the
 permission; nothing of another organisation.
 `PosSaleIT` route matrix 260.
