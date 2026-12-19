@@ -96,8 +96,8 @@ hour earlier, also on a reprinted receipt. Steps:
 | `CompanyDayBoundariesIT` | The same eight moments around midnight fall on the same day, week, month, quarter and year in sales, ledger, purchasing, expenses and production, for companies in Juba, Kampala, UTC and New York. The expected dates are written by hand |
 | `TimeZoneLockIT` | A zone change is refused while it would alter a closed period, and takes effect at once otherwise |
 | `AccountingDayIT`, `AcctC4IT` | The ledger rules of ADR-S070 still hold |
-| `dates.test.ts` | The web gives the company's day on devices in five zones |
-| `CompanyDayGuardTest`, `company-day-guard.test.ts` | No code cuts a day with UTC, the server's clock or the device's clock, except a short list with reasons |
+| `dates.test.ts` | The web gives the company's day, and prints stored times in company time, on devices in five zones |
+| `CompanyDayGuardTest`, `company-day-guard.test.ts` | No code cuts a day, and no screen prints a stored time, with UTC, the server's clock or the device's clock, except a short list with reasons |
 | `session-zone.test.ts` | A browser that stays signed in follows the company to its new zone |
 
 **Comparison with the previous version.** Both versions answered the same 4,625 requests on two equal copies of a
