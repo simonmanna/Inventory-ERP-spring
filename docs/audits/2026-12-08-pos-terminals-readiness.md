@@ -287,7 +287,7 @@ Owner decision 2026-12-18: option 2. Built as Wave 4 (below); the runbooks no lo
 
 ### What is still open after Wave 3
 
-Superseded by "What is still open after Wave 4" below; the first two points are closed there.
+Superseded by "What is still open after Wave 5" below; the first two points are closed there.
 
 - **Release-gate run on a copy of live.** The drills ran on a freshly seeded database, not on a non-production copy
   of live. The gates (Z = payments = ledger, sold = issued, drawer ledger = counted cash, no posting exception, no
