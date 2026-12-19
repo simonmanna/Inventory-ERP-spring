@@ -626,9 +626,9 @@ public class InventoryQueryService {
             b.put("location", location == null ? null : new LinkedHashMap<>(location));
             Instant exp = (Instant) b.get("expiryDate");
             // a lot is good through its expiry date, as at the till and in the expiry alert
-            Long days = exp == null ? null : BusinessZone.daysBetween(now, exp);
-            b.put("daysToExpiry", days);
-            b.put("expired", days != null && days < 0);
+            Long daysLeft = exp == null ? null : BusinessZone.daysBetween(now, exp);
+            b.put("daysToExpiry", daysLeft);
+            b.put("expired", daysLeft != null && daysLeft < 0);
         }
         if (!CostVisibility.seesCost()) {
             batches.forEach(b -> CostVisibility.hideCost(b, "unitCost"));
