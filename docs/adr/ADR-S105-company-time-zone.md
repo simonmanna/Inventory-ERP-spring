@@ -8,7 +8,7 @@
 
 ## Context
 
-The system stores moments in UTC. A day, a week or a month only exists in a time zone, and four were in use:
+The system stores moments in UTC. A day, a week or a month only exists in a time zone, and five were in use:
 
 | Where | Zone that cut the day |
 |---|---|
@@ -16,6 +16,7 @@ The system stores moments in UTC. A day, a week or a month only exists in a time
 | Receipts, report days, most filters | the server's (`APP_TIMEZONE`) |
 | SQL with `::date` or `CURRENT_DATE` | UTC |
 | Web screens | the browser's, or UTC (`toISOString().slice(0, 10)`) |
+| "Today" and "last month" in the dashboards | the dashboard server's, or the database server's |
 
 So a sale at 00:30 on 1 July could be a July sale in the ledger and a June sale in the sales report. The hours at risk
 are the first two or three after midnight, which is also when nobody looks at the figures.
@@ -27,8 +28,9 @@ in force on the day in question.
 ## Decision
 
 1. **One zone per company.** `Organization.timezone` decides "today", the day of a moment, weeks, months, quarters and
-   years in every report, filter, due date, receipt, document-number year and daily job. `APP_TIMEZONE` is left with two
-   uses: work that belongs to no company, and the zone a new company starts with.
+   years in every report, filter, due date, receipt, document-number year and daily job. `APP_TIMEZONE`, the zone
+   of the installation, is left with three uses: work that belongs to no company, the zone a new company starts with,
+   and "today" in the dashboards (see 4).
 2. **Storage does not change.** Moments stay in UTC. A date typed without a time stays at UTC midnight and is *that date*
    in every zone. The last second of a UTC day (`23:59:59.999`, the way a typed end date or a fiscal period is written)
    also keeps its date.
@@ -43,7 +45,9 @@ in force on the day in question.
 
    Every database connection carries the zone of the company it works for (`app.time_zone`, set together with
    `app.org_id`), so a query cannot use another company's. `company_between` still uses an index on the column.
-4. **Views** read many companies at once, so each row uses the zone of its own company (`bi.company_zones`).
+4. **Views** read many companies at once, so each row uses the zone of its own company (`bi.company_zones`). The time
+   filter of the dashboards ("today", "last month") uses the zone of the installation, because one dashboard server
+   serves every company.
 5. **Overdue means after the due date.** A document, task or order is overdue from the day after its due date, counted in
    calendar days of the company. Several screens counted hours and showed it overdue on the due date itself.
 6. **A period includes its last day.** `to` and `as of` without a time mean the whole company day.
@@ -69,7 +73,8 @@ time to the day before. Nothing is rewritten; the stored moments are the same. E
 hour earlier, also on a reprinted receipt. Steps:
 
 1. Count what would move: rows between 21:00 and 22:00 UTC. Report the number per period.
-2. Set the company's time zone (Settings), and `APP_TIMEZONE` if the whole installation moves.
+2. Set the company's time zone (Settings). If the whole installation moves, set `APP_TIMEZONE` too and start the API and
+   the dashboards again.
 3. Compare the month's sales and the profit and loss before and after.
 
 ## Consequences
@@ -109,6 +114,9 @@ no amount changed.
 **Three devices.** All pages of the web app (739 addresses) were opened on a device in Auckland, one in Los Angeles and
 one in Kampala, fed with the same answers. Text, inputs and chart labels were the same on all three, and no request
 asked for another period.
+
+**Dashboards.** At 21:00 UTC on 19 December the dashboard server gave 19 December as the current day. With the zone set
+to Kampala it gave 20 December, and with Juba 19 December. The database login of the dashboards gave the same days.
 
 ## Deviations from Nest (for the owner's approval)
 
