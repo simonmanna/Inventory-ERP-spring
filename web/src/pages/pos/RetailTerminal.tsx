@@ -41,6 +41,7 @@ import { PendingCashOperations } from './PendingCashOperations';
 import { NoSaleButton, CashInOutButton } from './cash/CashRegistersPage';
 import { useTillCashActions } from './cash/TillCashDialogs';
 import { tillUserCan, useTillStockLevels } from './api';
+import { JoinOpenTill } from './JoinOpenTill';
 import { productStockIndex } from '@/features/pos/stock-badge';
 import { SerialCaptureDialog, PriceOverrideDialog } from './RetailLineDialogs';
 import { GiftCardButton, NoReceiptReturnButton } from './RetailExtrasDialogs';
@@ -1316,6 +1317,10 @@ const RetailTerminal: React.FC = () => {
                 <div className="pos-lock-sub">{tx('Ask a cashier to open the shift on this till, then sign in again.')}</div>
               </>
             )}
+            {/* W5: a device that knows no register (a waiter's own tablet) joins a till whose shift is open. */}
+            <JoinOpenTill label={tillUserCan('cash_session:open')
+              ? tx('Or work on a till whose shift is already open:')
+              : tx('Or pick the till you are working with:')} />
           </div>
         ) : showOrders ? (
           <div className="pos-menus-pro">

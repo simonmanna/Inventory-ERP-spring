@@ -154,6 +154,13 @@ public class CashSessionController {
         return sessions.findOpenForTill(registerId);
     }
 
+    /** POS readiness W5: the open shifts a device without a register of its own may join; identity only, no amounts. */
+    @GetMapping("/open-tills")
+    @RequirePermissions(Permissions.POS__READ)
+    public List<Map<String, Object>> openTills() {
+        return sessions.openTills();
+    }
+
     @GetMapping("/history")
     @RequirePermissions(Permissions.CASH_SESSION__READ)
     public Map<String, Object> history(@RequestParam(required = false) String page, @RequestParam(required = false) String perPage,

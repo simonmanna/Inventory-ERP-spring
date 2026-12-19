@@ -1,3 +1,4 @@
+import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
@@ -5,6 +6,7 @@ import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { submitCashOperation } from '@/features/pos/cash-operation';
 import { useAuthStore } from '@/stores/auth.store';
+import { pointDeviceAtRegister, REGISTER_CHANGED } from '@/features/pos/till-register';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { submitEntitySaleOperation, submitSaleOperation, syncSessionOperations } from '@/features/pos/offline-queue';
 /**
@@ -162,10 +164,48 @@ export function useDrawerBalance(registerId?: string, enabled = true) {
   });
 }
 
+/**
+ * W5: point this device at a register whose shift is already open (a waiter's own tablet, on which no cashier has
+ * signed in). The device remembers the register exactly as it does when a shift is opened or found on it, so every
+ * till screen then works on that shift.
+ */
+export function joinTill(cashRegisterId: string): void {
+  pointDeviceAtRegister(useAuthStore.getState().organization?.id, cashRegisterId);
+}
+
+/** One open shift a device may join: who runs it and on which register; no amounts. */
+export interface OpenTill {
+  id: string;
+  cashRegisterId: string;
+  userId: string;
+  status: string;
+  openedAt: string;
+  cashierName: string | null;
+  cashRegister: { id: string; code: string; name: string; branchId: string | null; locationId: string | null; branchName: string | null };
+}
+
+/** W5: the shifts that are open now (`GET /cash-sessions/open-tills`, `pos:read`), asked for while the till is locked. */
+export function useOpenTills(enabled = true) {
+  return useQuery({
+    queryKey: ['cash-session', 'open-tills'],
+    queryFn: async () => (await api.get<OpenTill[]>('/cash-sessions/open-tills')).data ?? [],
+    enabled,
+    staleTime: 0,
+    refetchInterval: 15_000, // a shift a cashier opens a moment later shows up without signing in again
+    retry: false,
+  });
+}
+
 /** Returns the cashier's currently-open session (across all registers), if any. */
 export function useOpenSession() {
   const org = useAuthStore((s) => s.organization?.id);
   const operator = usePosAuthStore((s) => s.user?.userId);
+  // W5: re-read the remembered register when the device joins another till.
+  const [, registerChanged] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    window.addEventListener(REGISTER_CHANGED, registerChanged);
+    return () => window.removeEventListener(REGISTER_CHANGED, registerChanged);
+  }, []);
   const registerId = localStorage.getItem(`pos-register:${org}`) ?? undefined;
   return useQuery({
     queryKey: ['cash-session', 'open', org, operator, registerId],

@@ -2423,4 +2423,8 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   2026-12-18 (V863). Both tills rehearsed on live DEMO the same day (drills 10/10 and 20/20 run steps, browser
   passes with cashier and waiter PINs); its fixes are #216 and #217, merged and deployed 2026-12-19 (`main`
   cdcf2ead) and checked on live. Left: on-site hardware drills, the owner's sign-offs
+- [x] W5 (2026-12-19, branch `phase/R-pos-ready-w5`; `docs/spec/pos.md` "Terminals readiness W5"; no migration):
+  `GET /cash-sessions/open-tills` (`pos:read`) and the "join an open till" list on the locked till screen (a
+  waiter's own device); customer form only with `partner:create`; receipt header without empty lines.
+  `PosTillCatalogIT` (7), `PosReceiptHeaderTest`, web `w5-join-till.test.ts`
 - Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix

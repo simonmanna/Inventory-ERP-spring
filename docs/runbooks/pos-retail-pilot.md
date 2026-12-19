@@ -12,6 +12,10 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 - Database backup taken.
 - Deviations in `docs/spec/pos-retail.md` → "Deviations": approved by the owner 2026-12-01.
 - `PATCH /pos/settings {"posMode": "retail"}` on the pilot organisation.
+- Receipt header: fill in the company's address and phone (company settings, or POS → Receipt settings). Lines left
+  empty are not printed (W5).
+- Customers at the till: a cashier finds and attaches customers. Adding a new one needs `partner:create` on the
+  cashier's role; without it the till says "Ask a manager to add the customer" (W5).
 - Settings chosen (defaults are the recommended ones; change only what the shop needs):
 
 | Setting | Default | Typical change |

@@ -52,6 +52,7 @@ import { OverrideDialog } from './OverrideDialog';
 import { PinConfirmDialog } from './PinConfirmDialog';
 import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
+import { JoinOpenTill } from './JoinOpenTill';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
@@ -2238,6 +2239,10 @@ const TerminalPage: React.FC = () => {
                 <div className="pos-lock-sub">{tx('Ask a cashier to open the shift on this till, then sign in again.')}</div>
               </>
             )}
+            {/* W5: a device that knows no register (a waiter's own tablet) joins a till whose shift is open. */}
+            <JoinOpenTill label={tillUserCan('cash_session:open')
+              ? tx('Or work on a till whose shift is already open:')
+              : tx('Or pick the till you are working with:')} />
           </div>
         ) : showOrders ? (
           /* Odoo-style Orders panel (full-page, all order types) */
