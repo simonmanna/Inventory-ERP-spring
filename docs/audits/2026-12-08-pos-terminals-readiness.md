@@ -371,20 +371,74 @@ Seen on the copy and left as they are:
   registers, 187 products with no cost or purchase field, 17 categories, variants without cost, 10 staff names,
   stock levels for 150 products. In the browser on the live site: the home page and the till load with no refused
   request up to the PIN pad (the only console line is the missing `favicon.ico`).
-- **Not done on live:** PIN sign-in, a sale and a shift close as a cashier. The cashier's POS PIN on live is not
-  known to the session that deployed, and no account on live was changed to get one. Those steps passed on the copy
-  of live taken the same day (above).
+- **Not done at deploy time:** PIN sign-in, a sale and a shift close as a cashier (no PIN was known and no account on
+  live was changed). Done later the same day with the owner's permission: next section.
+
+### Live test on DEMO (2026-12-18, owner's permission)
+
+The owner allowed PINs and accounts on live DEMO to be used for a full rehearsal. A database dump was taken first
+(`pre-pos-live-test-20261218-081921.dump`). Everything went through the API or the web site; SQL was read-only.
+
+| Test on live DEMO | Result |
+|---|---|
+| Retail drill (`tools/demo-data/retail/drill.py`) | 10 passed, 0 failed, 0 skipped |
+| Retail gates | POS 43,000 = ledger 43,000; cash 31,000 / 31,000; mobile money 12,000 / 12,000; sold = issued for both products; drawer ledger 6,000 = counted 6,000; open stock jobs 0; dead letters 0 |
+| Retail till in the browser, cashier's own login and PIN, existing till KRD-T1 | shift opened on the drawer's ledger balance; cash sale with change and mobile-money sale with reference; receipts; line void with PIN and reason; safe drop with manager PIN; bank deposit; blind close: expected 35,050 = counted 35,050, difference 0; stock of the three products down by what was sold; no refused request apart from finding 1 below |
+| Restaurant drill (`tools/demo-data/restaurant/drill.py`), DEMO switched to restaurant mode for the run | 20 passed, 0 failed, 2 skipped (API kill and second server: not done on live) |
+| Restaurant till in the browser | waiter by PIN on the cashier's till: table, order, "Send items", kitchen and bar tickets on the two printers, kitchen screen over the live proxy with its realtime stream; cashier settled the table (service charge and VAT on the receipt) and closed the shift with difference 0; no refused request, no console error |
+| API log during the run | 2 ERROR lines, both the drill's deliberate second settle of a paid bill ("Invoice is already fully paid") |
+
+The first restaurant run failed 4 steps because the second waiter created for it held no `pos:void`; that is the
+drill's requirement, not a fault of the till. The order it left open was settled, the shift closed with Z = payments,
+and the whole drill was run again on a new shift (the 20 / 0 / 2 above).
+
+**Findings, fixed by #216 and #217 (merged and deployed 2026-12-19, see below):**
+
+1. The retail tile grid showed a product the lifecycle policy does not let the till sell (state "concept"); the
+   sale was refused with a clear message. The till catalogue now flags such a product (`saleBlocked`) and the grid
+   gives it no tile, no search hit and no place in the category counts.
+2. The open-shift dialog started on the first register by code, not on the register the device used last.
+3. On a blind close, cash banked from the drawer showed as a bank variance with nothing in the row to explain it;
+   the table now has a "Banked / moved" column when there is such a movement.
+4. Drill tooling: the retail drill saved two payment methods with one label; the restaurant seeder's default printer
+   mode is one the API refuses; the second waiter's needs were not written down.
+
+**Observations, not changed:** the receipt prints "Tel:" and blank address lines when the company has no address or
+phone; in retail mode saved orders create kitchen tickets (the profile's `autoFireOnSave`), which nobody serves in a
+shop without a kitchen screen.
+
+**Left on live DEMO by the test:** DEMO is back in retail mode with its settings as before. The restaurant demo data
+(18 tables, 14 dishes, two stations) stays. Switched off: the two drill registers, four drill products, the drill
+menu item, the extra waiter login, the two test printers. Deleted: the drill's three payment methods. The kitchen
+tickets of the test were served. Seven `DRILL` / `RDRILL` cash accounts keep the drill's money (they cannot be
+switched off through the API), and the organisation's payment methods are now saved rows instead of the worked-out
+defaults. The cashier and the waiter have new till PINs and the manager a new override PIN; they are in a protected
+file on the server, not in this repository.
+
+**Fixes merged, deployed and checked on live (2026-12-19).** #216 (the fixes above) was merged with admin rights at
+the owner's request after CI was green (`main` b4745773) and deployed at 01:30 server time: database dump first
+(`pre-deploy-20261219-013024.dump`), jar and web, no migration (head 863), API healthy after 105 s, no ERROR line.
+The check on live DEMO as the cashier then showed:
+
+| Fix | On live |
+|---|---|
+| Open-shift dialog | starts on the register the device used last (KRD-T2 remembered, KRD-T1 is first by code) |
+| "Banked / moved" column | a 1,000 bank deposit shows as +1,000 on the bank's row of a blind close; with the bank's figure entered the variance is 0; the shift closed with expected 34,050 = counted 34,050 |
+| Blocked products | the route flags 7 DEMO products, **but the grid still showed their tiles**: the filter ran on the mapped tile objects, which do not carry the flag, and its test only matched source text |
+
+The third row was corrected by #217 (web only): the filter runs on the catalogue rows and covers the grid, the name
+search and the category counts, with a behaviour test. The corrected bundle was tried in the browser against the live
+API before the merge (180 items instead of 187, the four blocked blocks without a tile, the sellable ones with one,
+no hit for a blocked name), then merged after green CI (`main` cdcf2ead) and swapped in at 02:11 server time; the live
+site is file for file the bundle that was tried. The check left one more closed shift on KRD-T1 (difference 0) and
+1,000 moved from that drawer to Bank Account 1.
 
 ### What is still open after Wave 4
-
-- **Cashier PIN check on live:** sign in at the till with a cashier's PIN, sell one item for cash, print the
-  receipt, close the shift.
 
 - **Owner side:** a yes or no on the ⚑ points of W1, W2a, W2b, W3 and W4 in `docs/spec/pos.md`; HTTPS on the server
   (needs a domain name; without it the till has no offline mode); on-site drills with the real printer, scanner,
   cash drawer and kitchen screen; a licence before the trial ends.
-- **Restaurant till on live:** live DEMO is in retail mode without restaurant data, so the restaurant till has been
-  proven on the copy and on seeded stacks, not on live.
+- **Restaurant till on live:** proven on live DEMO on 2026-12-18 (above); DEMO is back in retail mode.
 - **A waiter with a device of their own** (no cashier has signed in on it) finds no shift: the web till knows its
   register from the cashier's sign-in. Waiters work on a till a cashier has signed in on, or on the Android app.
 - A cashier adding a new customer at the till needs `partner:create`.

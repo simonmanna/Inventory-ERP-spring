@@ -2420,5 +2420,7 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 - [x] Release gates on a non-production copy of live: retail and restaurant drills, browser pass as cashier and waiter
   (audit document, "Wave 4")
 - [x] W2a, W2b, W3 and W4 merged (`main` 2f238050, PRs #208, #209, #211, #213) and deployed to the live server
-  2026-12-18 (V863). Left: a cashier PIN check on live, on-site hardware drills, the owner's sign-offs
+  2026-12-18 (V863). Both tills rehearsed on live DEMO the same day (drills 10/10 and 20/20 run steps, browser
+  passes with cashier and waiter PINs); its fixes are #216 and #217, merged and deployed 2026-12-19 (`main`
+  cdcf2ead) and checked on live. Left: on-site hardware drills, the owner's sign-offs
 - Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix
