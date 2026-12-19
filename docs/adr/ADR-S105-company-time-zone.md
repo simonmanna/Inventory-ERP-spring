@@ -49,7 +49,8 @@ in force on the day in question.
 6. **A period includes its last day.** `to` and `as of` without a time mean the whole company day.
 7. **The web shows and reads the company's time**, whatever the device is set to: `companyClock()` for "now",
    `localDay()` for today, `companyInstant()` for a typed time.
-8. **Changing the zone** takes effect at once, in every report. It is refused (409) while it would move a posted journal
+8. **Changing the zone** takes effect at once, in every report; screens that are already open follow with their next token
+   refresh. It is refused (409) while it would move a posted journal
    entry into or out of a closed or locked period, or across the books lock date, because figures that were already
    reported would change. Reopen the period first.
 
@@ -81,6 +82,7 @@ time to the day before. Nothing is rewritten; the stored moments are the same. S
 
 - About 120 places in the web still print a time with the browser's zone. They show a moment; they do not cut a day.
 - The Android app uses the phone's zone for its own lists. What it sends is a moment, and the server cuts the day.
+- A branch can store a time zone, but no report uses it: a company has one calendar.
 - West of UTC, a moment at exactly 00:00:00.000 UTC is read as a typed date and keeps that date. This concerns one
   millisecond a day, and no zone in Africa.
 
