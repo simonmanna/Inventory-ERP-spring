@@ -439,9 +439,9 @@ site is file for file the bundle that was tried. The check left one more closed 
   (needs a domain name; without it the till has no offline mode); on-site drills with the real printer, scanner,
   cash drawer and kitchen screen; a licence before the trial ends.
 - **Restaurant till on live:** proven on live DEMO on 2026-12-18 (above); DEMO is back in retail mode.
-- **A waiter with a device of their own** (no cashier has signed in on it) finds no shift: the web till knows its
-  register from the cashier's sign-in. Waiters work on a till a cashier has signed in on, or on the Android app.
-- A cashier adding a new customer at the till needs `partner:create`.
+- **A waiter with a device of their own:** closed by Wave 5 (below).
+- **A cashier adding a new customer** needs `partner:create` on the role; since Wave 5 the till says so instead of
+  showing a form the server refuses.
 - **Not built** (enhancements): split by seat, mix-and-match and happy-hour promotions, gift card reload.
 
 ## Live DEMO data check

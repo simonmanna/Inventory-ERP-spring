@@ -1274,6 +1274,30 @@ permission; nothing of another organisation.
 `PosSaleIT` route matrix 260.
 Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 4").
 
+### Terminals readiness W5 — a waiter's own device, customer form, receipt header (2026-12-19)
+
+Deviations from Nest, all additions. ⚑ = awaiting the owner's approval. No migration; no seeded role changed.
+
+1. ⚑ **A device joins an open till.** New read route `GET /cash-sessions/open-tills` (`pos:read`): the shifts that
+   are open now, each with its register (`id`, `code`, `name`, `branchId`, `locationId`, `branchName`), the cashier's
+   name and `openedAt`; no float, no counted or expected amount, no movement (the same rule as
+   `/cash-sessions/open-for-till`). The locked till screen of both tills lists them. Tapping one makes the device
+   remember that register (`pos-register:<orgId>`, as when a shift is opened or found on it), and the till works on
+   that shift. Before, a waiter's own tablet (no cashier had signed in on it) showed "No shift is open on this till"
+   and could not be used. What the waiter may do on the shift is unchanged: the server's rules for another cashier's
+   drawer (shared-drawer setting) apply as before. Staff who may open a shift see the list under the "Open shift"
+   button; the list refreshes every 15 s while the till is locked.
+2. **Adding a customer at the till.** The customer dialog offers the "Create new" form only to staff who hold
+   `partner:create`; others read "Not in the list? Ask a manager to add the customer." Before, the form was shown and
+   the server refused it. Whether cashiers get `partner:create` stays a role setting.
+3. ⚑ **Receipt header.** Receipts (text, HTML, PDF, 48-column ticket) print the address lines and the phone only when
+   they hold something. Nest printed both address lines and "Tel:" / "Telephone:" always, so a company without an
+   address or phone got empty lines and a bare "Tel:" under its name (seen on live DEMO).
+
+Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `pos:read`, nothing of another
+organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
+Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

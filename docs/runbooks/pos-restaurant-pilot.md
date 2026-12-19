@@ -21,6 +21,9 @@ the real deployment shape. ITs alone do not.
   not see the shift button. A waiter takes payments on the cashier's drawer only when the shared-drawer setting is on;
   otherwise the till answers "This register is open under another cashier…" and the cashier settles the table. A
   payment refused that way stays in the till's "Rejected offline sales" list until someone discards it.
+- **Waiter on a device of their own (W5):** the waiter signs in on the tablet with their own login, opens the till and
+  signs in by PIN. The locked screen lists the tills whose shift is open ("Or pick the till you are working with");
+  one tap joins that till and the tablet remembers it. If no till is listed, no cashier has opened a shift yet.
 - Every terminal, KDS screen and relay is registered as a device with a branch. The server issues each device a unique
   receipt prefix (`GET /sync/devices` lists them; W5).
 

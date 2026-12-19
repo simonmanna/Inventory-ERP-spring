@@ -258,6 +258,27 @@ class PosTillCatalogIT extends ApiTestSupport {
             assertThat(call("GET", "/cash-sessions/open-for-till", null, waiter).raw().body()).isIn("", "null");
             assertThat(get("/cash-sessions/open-for-till", adminToken).get("status").asString()).isEqualTo("open");
 
+            // W5: a device that knows no register (a waiter's own tablet) lists the open shifts and joins one.
+            JsonNode mineOpen = null;
+            for (JsonNode t : get("/cash-sessions/open-tills", waiter)) {
+                if (t.get("id").asString().equals(opened.body().get("id").asString())) {
+                    mineOpen = t;
+                }
+            }
+            assertThat(mineOpen).as("the open shift is offered to the waiter").isNotNull();
+            assertThat(mineOpen.propertyNames()).containsOnly("id", "cashRegisterId", "userId", "status", "openedAt",
+                    "cashierName", "cashRegister");
+            assertThat(mineOpen.get("cashRegister").propertyNames()).containsOnly("id", "code", "name", "branchId",
+                    "locationId", "branchName");
+            assertThat(mineOpen.get("cashRegister").get("code").asString()).isEqualTo("TC4-" + sfx);
+            Res tillsRefused = call("GET", "/cash-sessions/open-tills", null, tokenHolding("cash_session:open"));
+            assertThat(tillsRefused.status()).isEqualTo(403);
+            assertThat(tillsRefused.body().get("message").asString())
+                    .isEqualTo("Missing required permission(s): pos:read");
+            for (JsonNode t : get("/cash-sessions/open-tills", otherToken)) {
+                assertThat(t.get("cashRegisterId").asString()).as("another organisation").isNotEqualTo(registerId);
+            }
+
             Res refused = call("GET", "/cash-sessions/open-for-till?registerId=" + registerId, null,
                     tokenHolding("cash_session:open"));
             assertThat(refused.status()).isEqualTo(403);
@@ -266,6 +287,9 @@ class PosTillCatalogIT extends ApiTestSupport {
                     .body()).as("another organisation").isIn("", "null");
         } finally {
             forceCloseSessions(List.of(registerId));
+        }
+        for (JsonNode t : get("/cash-sessions/open-tills", waiter)) {
+            assertThat(t.get("cashRegisterId").asString()).as("a closed shift is not offered").isNotEqualTo(registerId);
         }
     }
 
