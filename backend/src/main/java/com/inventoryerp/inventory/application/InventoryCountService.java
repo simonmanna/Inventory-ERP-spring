@@ -148,8 +148,22 @@ public class InventoryCountService {
                 + " \"batchNumber\" ASC NULLS LAST, id ASC").param(sessionId));
     }
 
+    /**
+     * Additive field {@code serialTracked}: the product is tracked by serial number, so a difference on the line needs
+     * the missing or found numbers when the count is submitted.
+     */
+    private List<Map<String, Object>> withSerialFlag(List<Map<String, Object>> lines) {
+        List<String> ids = lines.stream().map(l -> str(l, "productId")).filter(java.util.Objects::nonNull).distinct()
+                .toList();
+        java.util.Set<String> serial = ids.isEmpty() ? java.util.Set.of() : new java.util.HashSet<>(jdbc.sql("SELECT id"
+                + " FROM \"Product\" WHERE id IN (:ids) AND \"organizationId\" = :org AND \"serialTracking\" = true")
+                .param("ids", ids).param("org", org()).query(String.class).list());
+        lines.forEach(l -> l.put("serialTracked", serial.contains(str(l, "productId"))));
+        return lines;
+    }
+
     private Map<String, Object> full(Map<String, Object> session) {
-        session.put("lines", lines(str(session, "id")));
+        session.put("lines", withSerialFlag(lines(str(session, "id"))));
         session.put("location", SqlRows.one(InventoryLocation.class,
                 jdbc.sql("SELECT * FROM \"InventoryLocation\" WHERE id = ?").param(session.get("locationId"))));
         return session;
@@ -314,12 +328,12 @@ public class InventoryCountService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list() {
         List<Map<String, Object>> out = new ArrayList<>();
+        // The branch filter comes before the limit: a restricted user's counts must not fall behind other branches'.
+        var access = locationScope.current();
         for (Map<String, Object> s : SqlRows.list(InventoryCountSession.class, jdbc.sql("SELECT * FROM"
                 + " \"InventoryCountSession\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL"
-                + " ORDER BY \"startedAt\" DESC LIMIT 100").param(org()))) {
-            if (!locationScope.permits((String) s.get("locationId"))) {
-                continue;
-            }
+                + " AND (NOT ? OR \"locationId\" = ANY(?::text[])) ORDER BY \"startedAt\" DESC LIMIT 100")
+                .params(org(), access.restricted(), access.locationArray()))) {
             s.put("location", SqlRows.one(InventoryLocation.class,
                     jdbc.sql("SELECT * FROM \"InventoryLocation\" WHERE id = ?").param(s.get("locationId"))));
             long n = jdbc.sql("SELECT count(*) FROM \"InventoryCountLine\" WHERE \"sessionId\" = ?").param(s.get("id"))
@@ -518,7 +532,7 @@ public class InventoryCountService {
                 "scopeCategoryIds", scope == null ? List.of() : scope.categoryIds(),
                 "scopeProductIds", scope == null ? List.of() : scope.productIds(),
                 "notes", null, "startedAt", Instant.now(), "submittedAt", null, "adjustmentId", null,
-                "location", location, "lines", lines, "_count", Obj.of("lines", lines.size()));
+                "location", location, "lines", withSerialFlag(lines), "_count", Obj.of("lines", lines.size()));
     }
 
     private static String autoName(String countType) {

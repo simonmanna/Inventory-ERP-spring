@@ -39,8 +39,11 @@ public class SettingsService {
     private final SettingResolverService resolver;
     private final AuditService audit;
     private final JsonMapper mapper;
+    private final List<SettingChangeGuard> guards;
 
-    public SettingsService(EntityManager em, SettingResolverService resolver, AuditService audit, JsonMapper mapper) {
+    public SettingsService(EntityManager em, SettingResolverService resolver, AuditService audit, JsonMapper mapper,
+            List<SettingChangeGuard> guards) {
+        this.guards = guards;
         this.em = em;
         this.resolver = resolver;
         this.audit = audit;
@@ -131,6 +134,8 @@ public class SettingsService {
         if (!"organization".equals(scopeType) && scopeId.isEmpty()) {
             throw ApiException.badRequest("A scopeId is required for " + scopeType + "-level settings.");
         }
+        Object next = toStore;
+        guards.forEach(g -> g.beforeChange(key, next));
         var rows = em.createQuery("select s from Setting s where s.organizationId = :org and s.scopeType = :st"
                         + " and s.scopeId = :sid and s.key = :key", Setting.class)
                 .setParameter("org", organizationId)
@@ -161,6 +166,7 @@ public class SettingsService {
         String organizationId = TenantContext.organizationId();
         String scopeType = scopeTypeOpt == null ? "organization" : scopeTypeOpt;
         String scopeId = "organization".equals(scopeType) ? "" : (scopeIdOpt == null ? "" : scopeIdOpt);
+        guards.forEach(g -> g.beforeChange(key, null));
         em.createQuery("delete from Setting s where s.organizationId = :org and s.scopeType = :st and s.scopeId = :sid"
                         + " and s.key = :key")
                 .setParameter("org", organizationId)

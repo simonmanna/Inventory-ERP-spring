@@ -66,6 +66,28 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+INV-prod (2026-12-19, branch `phase/INV-prod`, approved with the plan; evidence
+[2026-12-19 audit](../audits/2026-12-19-inventory-production-readiness.md)):
+
+- **A1: costs on write answers.** Creating, approving, cancelling or reversing a stock-out, waste or adjustment, and
+  direct stock in / out, answers the cost and value fields as `null` to a user without `inventory_valuation:read`, like
+  the reads already did (S-2). Callers inside the API (sync, other modules) still get the values.
+- **A7: closing an answered reorder alert.** `POST /inventory/replenishment/alerts/:id/dismiss` also takes a
+  `requested` or `requisitioned` alert when its purchase request, production request or transfer is dead or missing, or
+  brings no more goods (the transfer ended, every order made from the request was received, finished or cancelled)
+  while stock is still short: the alert becomes `resolved` with the reason. While the document is alive the answer stays
+  400 "Only an open alert can be dismissed". The scan reopens an alert whose document finished short.
+- **A9: goods in transit.** The transit accounting setting cannot change while stock is in a transit location: 400
+  "Stock is in transit. Receive or recall the open transfers before changing how goods in transit are kept in the
+  accounts". The same holds for the `stock_in_transit` account mapping while that setting is on.
+- **A10: smaller rules.** The ledger is ordered by `createdAt` then `seq`, so pages never repeat a row. The count list
+  is filtered by the caller's locations before it is cut to 100. Approving an adjustment checks the location before
+  an approval request is raised. Reversing a transfer needs access to both ends. `POST /warehouse/tasks`,
+  `/warehouse/pick-orders` and `/warehouse/waves` replay on a repeated `Idempotency-Key` (the key stays optional).
+- **New optional fields.** `serialNumbers` on a direct-stock line (in and out); `serialTracked` on count lines and the
+  count preview; `variantName` on the warehouse bin rows.
+- **Stock Issues screen** (`/inventory/stock-outs`) over the existing stock-out routes.
+
 IPR Phase 2, stream C (branch `fix/ipr-2`, **pending owner sign-off**; evidence
 [2-accounting-mfg](../audits/ipr-evidence/2-accounting-mfg.md)):
 
@@ -817,6 +839,8 @@ Evidence: [review1-fixes.md](../audits/ipr-evidence/review1-fixes.md). Branch `f
   the journal (`OpeningStockImportPreview`, V722). With no approval workflow, under the `inventory_valuation` pair the
   previewer cannot import: 403 "Separation of duties: the person who made this document cannot also clear it
   (Inventory valuation change)". The approval snapshot carries `makerIds`. Pair off: one person may still do both.
+  INV-prod (2026-12-19): only the **first** previewer counts as the maker. The screen previews before every import, so
+  counting every previewer left nobody who could import in a new company, where the pair is on from the start.
 - **Manual release only (finding 8).** `POST /inventory/reservations/release` refuses a non-`manual` source: 400
   "Only manual reservations can be released here (sourceType must be \"manual\"); a document's reservations follow
   the document". Document flows release through the service and are unchanged.
@@ -1225,6 +1249,7 @@ Organisation-level checks are skipped under a location filter.
 | `reservations_overdrawn` | K1 (F5): active `sales_order_line` reservations at a cell above its on hand (incoming supply not counted). The gating `reservations` check no longer counts the sales-order part beyond on hand + incoming (K1 deviation): an accepted sale drain over reservations is a report, not a red report |
 | `bin_drift` | K4 (S11): per (location, product, variant) with bins, binned + staged > ledger quantity + issued awaiting ship (the warehouse overview's `mismatch`; `excessQty` = what `POST /warehouse/locations/{id}/reconcile` would trim). Report-only: an issue outside the pick orders (POS, stock-out without a pick) causes it by design |
 | `pick_orders_orphaned` | K4 (S11): open sourced pick order whose document is gone (`source_missing`), cancelled / rejected / reversed (`source_cancelled`), or done / delivered / closed / completed with nothing of its issue at the location left for this order (`source_fulfilled`); rows show `openPickQty` (still in bins) and `stagedQty`. Cleared by `POST /warehouse/pick-orders/{id}/cancel` |
+| `recipe_variant_missing` | INV-prod A6: a menu recipe line or combo item names a stocked product that has variants without saying which one; its sale is paid but the stock issue fails. Menu items that do not track stock are not listed. New ones are refused on save (organisation level). Report-only |
 | `feature_risk` | P2 findings promoted by feature use (organisation level), see [feature-risk map](inventory-feature-risk-map.md) |
 
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in
