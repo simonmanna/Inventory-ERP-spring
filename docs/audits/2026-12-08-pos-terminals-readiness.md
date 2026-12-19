@@ -287,7 +287,7 @@ Owner decision 2026-12-18: option 2. Built as Wave 4 (below); the runbooks no lo
 
 ### What is still open after Wave 3
 
-Superseded by "What is still open after Wave 4" below; the first two points are closed there.
+Superseded by "What is still open after Wave 5" below; the first two points are closed there.
 
 - **Release-gate run on a copy of live.** The drills ran on a freshly seeded database, not on a non-production copy
   of live. The gates (Z = payments = ledger, sold = issued, drawer ledger = counted cash, no posting exception, no
@@ -433,15 +433,46 @@ no hit for a blocked name), then merged after green CI (`main` cdcf2ead) and swa
 site is file for file the bundle that was tried. The check left one more closed shift on KRD-T1 (difference 0) and
 1,000 moved from that drawer to Bank Account 1.
 
-### What is still open after Wave 4
+### Wave 5 (2026-12-19): a waiter's own device, the customer form, the receipt header
 
-- **Owner side:** a yes or no on the ⚑ points of W1, W2a, W2b, W3 and W4 in `docs/spec/pos.md`; HTTPS on the server
-  (needs a domain name; without it the till has no offline mode); on-site drills with the real printer, scanner,
-  cash drawer and kitchen screen; a licence before the trial ends.
+Branch `phase/R-pos-ready-w5`, PR #218; `docs/spec/pos.md` "Terminals readiness W5". No migration.
+
+| Gap | Before | Now |
+|---|---|---|
+| A waiter with a tablet of their own | "No shift is open on this till"; the tablet could not be used | the locked screen lists the tills whose shift is open (`GET /cash-sessions/open-tills`, `pos:read`, no amounts); one tap joins the till and the tablet remembers it |
+| A cashier adding a customer | the form was shown, the server refused it without `partner:create` | the form is offered only with `partner:create`; otherwise "Ask a manager to add the customer" |
+| Receipt of a company without address or phone | empty lines and a bare "Tel:" under the name | only the lines that hold something are printed (text, HTML, PDF, ticket) |
+
+**Checked with the release build on a copy of live taken the same day** (API on a scratch database with live's roles,
+the production web bundle served over it; nothing on live touched):
+
+- The cashier, by her own login and PIN, opened a shift on KRD-T1 (float = the drawer's ledger, 34,050). Her customer
+  dialog showed the note instead of the form (she holds `partner:read` only).
+- The waiter signed in on a second, separate browser origin (a device that remembers no register). Its locked screen
+  read "No shift is open on this till … Or pick the till you are working with: KRD Counter Till · KRD-T1 · Kampala
+  Road Cafe · opened by Sarah Cashier". One tap unlocked the till. Checked on the retail till and, with the copy in
+  restaurant mode, on the restaurant till: table T101, one item, "Send items" → order saved, kitchen ticket created,
+  every request 200 / 201.
+- Before any shift was open the list was empty and the waiter saw only the "ask a cashier" text.
+- A receipt of DEMO (no address, no phone) printed the name with no empty address lines and no phone label.
+- No refused request on either device. The copy's error log held only missing image files (the copy has no file
+  store) and its own scheduled backup (the scratch roles), nothing from the till.
+
+### What is still open after Wave 5
+
+- **Sign-offs:** done. The owner approved every ⚑ point of W1 to W5 on 2026-12-19 (`docs/spec/pos.md`).
+- **HTTPS:** done on the live test server on 2026-12-19, at the owner's choice with a free certificate for the bare
+  IP address (Let's Encrypt short-lived profile, about 6 days, renewed by certbot's timer; `docs/OPERATIONS.md` §2a).
+  The https address answers with a trusted certificate, a cashier's login and the till routes work over it, and the
+  renewal dry run passes. The http address is unchanged (no redirect). A customer site should use a domain name and
+  a normal certificate. The embedded analytics dashboards are still served over http, so they show on the http
+  address only.
+- **Owner side:** on-site drills with the real printer, scanner, cash drawer and kitchen screen; a licence before the
+  trial ends.
 - **Restaurant till on live:** proven on live DEMO on 2026-12-18 (above); DEMO is back in retail mode.
-- **A waiter with a device of their own** (no cashier has signed in on it) finds no shift: the web till knows its
-  register from the cashier's sign-in. Waiters work on a till a cashier has signed in on, or on the Android app.
-- A cashier adding a new customer at the till needs `partner:create`.
+- **A waiter with a device of their own:** closed by Wave 5 (below).
+- **A cashier adding a new customer** needs `partner:create` on the role; since Wave 5 the till says so instead of
+  showing a form the server refuses.
 - **Not built** (enhancements): split by seat, mix-and-match and happy-hour promotions, gift card reload.
 
 ## Live DEMO data check

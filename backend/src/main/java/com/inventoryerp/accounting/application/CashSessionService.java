@@ -1024,6 +1024,33 @@ public class CashSessionService {
         });
     }
 
+    /**
+     * POS readiness W5: the shifts that are open now, for a device that knows no register yet (a waiter's own tablet,
+     * on which no cashier has signed in). The device joins one of them and remembers its register. Identity only, as
+     * {@link #findOpenForTill}: the register, its branch, who opened the shift and when; no amounts.
+     */
+    public List<Map<String, Object>> openTills() {
+        return inTx(() -> {
+            List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT s.id, s.\"cashRegisterId\", s.\"userId\","
+                    + " s.status, s.\"openedAt\", r.code, r.name, r.\"branchId\", r.\"locationId\","
+                    + " b.name AS \"branchName\","
+                    + " NULLIF(TRIM(CONCAT(u.\"firstName\", ' ', u.\"lastName\")), '') AS \"cashierName\""
+                    + " FROM \"CashSession\" s JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\""
+                    + " LEFT JOIN \"Branch\" b ON b.id = r.\"branchId\" LEFT JOIN \"User\" u ON u.id = s.\"userId\""
+                    + " WHERE s.\"organizationId\" = ? AND s.status = 'open' ORDER BY r.code, s.\"openedAt\"")
+                    .param(org()));
+            for (Map<String, Object> s : rows) {
+                Map<String, Object> register = new LinkedHashMap<>();
+                register.put("id", s.get("cashRegisterId"));
+                for (String key : List.of("code", "name", "branchId", "locationId", "branchName")) {
+                    register.put(key, s.remove(key));
+                }
+                s.put("cashRegister", register);
+            }
+            return rows;
+        });
+    }
+
     /** Read-only expected cash. */
     public BigDecimal expectedCash(String sessionId) {
         return inTx(() -> {

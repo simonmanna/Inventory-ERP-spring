@@ -328,6 +328,25 @@ public class PosReceiptsService {
         return PosSql.map(settingValue("receipt.footer"));
     }
 
+    /**
+     * POS readiness W5: the address and phone lines of a receipt header that have something to print. A company
+     * without an address or a phone gets no empty line and no bare "Tel:" under its name.
+     */
+    public static List<String> contactLines(Map<String, Object> header, String phoneLabel) {
+        List<String> out = new ArrayList<>();
+        for (String key : List.of("addressLine1", "addressLine2")) {
+            String value = h(header, key, "").trim();
+            if (!value.isEmpty()) {
+                out.add(value);
+            }
+        }
+        String phone = h(header, "phone", "").trim();
+        if (!phone.isEmpty()) {
+            out.add(phoneLabel + phone);
+        }
+        return out;
+    }
+
     private static String h(Map<String, Object> m, String key, String fallback) {
         Object v = m == null ? null : m.get(key);
         return v == null ? fallback : v.toString();
@@ -460,11 +479,7 @@ public class PosReceiptsService {
         lines.add(rule);
         lines.add(h(header, "businessName", "").toUpperCase());
         lines.add("");
-        lines.add(h(header, "addressLine1", ""));
-        lines.add(h(header, "addressLine2", ""));
-        if (!h(header, "phone", "").isBlank()) {
-            lines.add("Telephone: " + h(header, "phone", ""));
-        }
+        lines.addAll(contactLines(header, "Telephone: "));
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             lines.add("TIN/VAT: " + header.get("taxId"));
         }
@@ -573,15 +588,12 @@ public class PosReceiptsService {
             lines.add("*** " + copyLabel + " ***");
         }
         int w = 46;
-        String addr1 = h(header, "addressLine1", "");
-        String addr2 = h(header, "addressLine2", "");
-        String phone = h(header, "phone", "");
         String bizName = h(header, "businessName", "").toUpperCase();
         lines.add("=".repeat(w));
         lines.add(center(bizName, w));
-        lines.add(center(addr1, w));
-        lines.add(center(addr2, w));
-        lines.add(center("Tel: " + phone, w));
+        for (String contact : contactLines(header, "Tel: ")) {
+            lines.add(center(contact, w));
+        }
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             lines.add(center("TIN/VAT: " + header.get("taxId"), w));
         }
@@ -737,10 +749,8 @@ public class PosReceiptsService {
             doc.add(new Paragraph("*** " + copyLabel + " ***", bold10));
             doc.add(new Paragraph(h(header, "businessName", "").toUpperCase(), bold20));
             doc.add(new Paragraph("=".repeat(42), courierBold8));
-            doc.add(new Paragraph(h(header, "addressLine1", ""), helv9));
-            doc.add(new Paragraph(h(header, "addressLine2", ""), helv9));
-            if (!h(header, "phone", "").isBlank()) {
-                doc.add(new Paragraph("Telephone: " + h(header, "phone", ""), helv9));
+            for (String contact : contactLines(header, "Telephone: ")) {
+                doc.add(new Paragraph(contact, helv9));
             }
             if (header != null && PosSql.truthy(header.get("taxId"))) {
                 doc.add(new Paragraph("TIN/VAT: " + header.get("taxId"), helv9));
@@ -819,9 +829,8 @@ public class PosReceiptsService {
 
     private static List<String> ticketHeader(Map<String, Object> header) {
         List<String> out = new ArrayList<>(List.of("=".repeat(TICKET_W),
-                h(header, "businessName", "").toUpperCase(), "",
-                h(header, "addressLine1", ""), h(header, "addressLine2", ""),
-                "Telephone: " + h(header, "phone", "")));
+                h(header, "businessName", "").toUpperCase(), ""));
+        out.addAll(contactLines(header, "Telephone: "));
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             out.add("TIN/VAT: " + header.get("taxId"));
         }
