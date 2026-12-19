@@ -1,6 +1,6 @@
 # ADR-S104 — Performance and goals: one scorecard module, figures supplied by each module
 
-- Status: **proposed** (2026-12-19). No code is written until the owner signs, see *Sign-off*.
+- Status: **approved** by the owner (2026-12-19), see *Sign-off*. Not built yet.
 - Functional contract: [`docs/spec/performance.md`](../spec/performance.md). This ADR says **how it is built and why**;
   the specification says **what it must do**, in numbered rules that the tests refer to.
 - Builds on: ADR-S021 (alert sources, the plug-in pattern), ADR-S048 (HR talent), ADR-S057 (sales report facts),
@@ -99,12 +99,16 @@ difference, closing balance) says how to combine them. A team or department figu
   approver decides on exactly those figures. Approval makes them final.
 - A closed result is never recalculated. A later change in the source data is shown beside it. Reopening creates the
   next revision and keeps the previous one.
+- Days, weeks and months begin at midnight in the company's time zone, in a KPI and in the report it must equal (spec
+  SRC-3). `performance` takes the zone from the one place the ledger uses (`Organization.timezone`). Moving the reports
+  that still count in UTC is a pull request of its own and comes before the KPIs that read them.
 
 ### 6. Attendance gets its own calculation
 
 `HrAttendanceService.summary` is kept as it is for parity with the NestJS reference: it counts every attendance row,
 leave and absence included, and no screen uses it. Performance uses a new calculation built on the working-day function
-payroll already uses (`HrPayrollCalculator.workingDays`), following rules ATT-1 to ATT-12 of the specification.
+payroll already uses (`HrPayrollCalculator.workingDays`), following rules ATT-1 to ATT-14 of the specification. Both
+rates stay off the scorecards until the client's attendance rules are confirmed in Setup (ATT-13).
 
 ### 7. Approvals use the existing engine
 
@@ -188,6 +192,6 @@ section 18). Work stops at each gate until the owner accepts it. Merging and dep
 
 | Item | Approver | Date | Remarks |
 |---|---|---|---|
-| Architecture (this ADR) | | | |
-| Functional specification (`docs/spec/performance.md`) | | | |
-| Defaults and changed points (spec section 19) | | | |
+| Architecture (this ADR) | Owner | 2026-12-19 | Approved as the architectural baseline |
+| Functional specification (`docs/spec/performance.md`) | Owner | 2026-12-19 | Approved as the functional baseline |
+| Defaults and changed points (spec section 19) | Owner | 2026-12-19 | Q7 answered: company time. Q1, Q5 and Q6 wait for the client (spec 19.5) |

@@ -3,7 +3,8 @@
 Module `com.inventoryerp.performance`. Spring-native (no NestJS counterpart).
 Architecture and reasons: [ADR-S104](../adr/ADR-S104-performance-goals.md).
 
-**Status: proposed, waiting for the owner's signature** (section 19). Nothing in this document is built yet.
+**Status: approved by the owner on 2026-12-19** as the functional baseline (section 19). Nothing in this document is
+built yet. Three questions wait for the client's answer; 19.5 says what may be built before that and what may not.
 
 **How to use it.** Every rule has a number (`CAL-4`). Tests carry the number of the rule they prove, and each pull
 request lists rule, test and result. A rule changes only by a new signed line in section 19.
@@ -257,6 +258,12 @@ from production, quarry, fleet and helpdesk. These can follow later without chan
 - **ATT-12** HR can check every person before the figures are used: working days, leave, off days, expected, present,
   absent, late, extra days, "On leave" rows without an approved request, and days that could not be judged. The existing
   `/hr/attendance/summary` route stays unchanged.
+- **ATT-13** Attendance and lateness count only under confirmed rules. Setup shows the two questions (is a day without
+  any record an absence, ATT-5; are shifts and clock-ins used, ATT-7) with their defaults, and keeps who confirmed them
+  and when. Until then both KPIs can be neither added to a scorecard nor handed to HR; the check list of ATT-12 works.
+- **ATT-14** If the client answers that a day without any record is **not** an absence, such a day is left out of the
+  expected days and listed for HR. The example month with one day without a record then gives 17 ÷ 17 = 100%. Changing
+  an answer later never alters a result that is already fixed (LIF-5).
 
 **Example.** A month with 22 weekdays and 1 holiday, and a person with 3 days of approved leave: 22 − 1 − 3 = 18
 expected. Present on 17 days, all with a shift, and late on 2: attendance 17 ÷ 18 = **94.4%**, lateness 2 ÷ 17 =
@@ -267,9 +274,11 @@ expected. Present on 17 days, all with a shift, and late on 2: attendance 17 ÷ 
 - **SRC-1** Only posted or confirmed records count. Drafts and cancelled documents do not.
 - **SRC-2** Each KPI must equal the report named beside it for the same dates and filters. The only differences allowed
   are the ones listed here.
-- **SRC-3** A KPI uses the day limits of its report. The ledger counts a day from midnight company time. The sales
-  report counts from midnight UTC. In a UTC+3 company, a POS sale at 01:00 on 1 January is a December sale in the sales
-  figures and a January one in the ledger. New calculations use company time.
+- **SRC-3** A day, week, month, quarter and year begins at midnight in the company's time zone, for every KPI and for
+  the report it must equal. The zone is a place from the time-zone database, such as `Africa/Juba`, never a fixed number
+  of hours, because a place can change its offset. Some existing reports still count from midnight UTC. They are moved
+  to company time in a pull request of their own, with tests on both sides of a day, week and month limit. Until that
+  is merged, no KPI that reads such a report passes the gate of PR 2 or PR 5.
 - **SRC-4** When a source fails, the goal keeps its last figure and shows "Not updated since …". It never becomes 0 or
   "No data", and the other sources continue.
 - **SRC-5** "Whole company" includes records that belong to nobody, such as a sale without a salesperson. The
@@ -428,6 +437,9 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
 - **APR-11** Every scorecard shows its approval history: who submitted, approved or rejected, when, for whom, and why.
 - **APR-12** Changing the approval grid needs `performance:configure` and `approvals:manage`, because it writes the same
   rules as the Approval Workflows screen. Every change is logged.
+- **APR-13** The grid starts empty for department and company scorecards, and Setup shows "To be chosen". The module
+  never proposes a role or a person for them. Drafts can be prepared; submitting is refused (APR-5) until the client has
+  confirmed who decides. Employee and team scorecards do not depend on it.
 
 ## 11. Evaluation, reasons and actions
 
@@ -612,7 +624,7 @@ Work stops after each step until the owner accepts it. The evidence is in the pu
 
 | Step | Rules | Accepted when |
 |---|---|---|
-| **0 Contract** | all | This document and ADR-S104 are signed |
+| **0 Contract** | all | This document and ADR-S104 are signed (done 2026-12-19) and merged |
 | **PR 1 Foundation** | ORG, ATT, APR-2 to APR-10 in the engine | A Finance team works without a sales team. The attendance example gives 94.4% and 11.8%. The HR check list equals a hand count in the demo company. Delegation and rejection tests pass. Corrected sales figures are listed and accepted. The previous release starts on the new database |
 | **PR 2 Engine** | PER, KPI, CAL, SRC for sales and finance, LIF-1 to LIF-3, SEC, OPS-1 to OPS-3 | Every KPI is shown beside its report with the same data and is equal. Cash collected equals a hand-worked case. Another company, a colleague and the submitter are all refused. Two people with different branch limits get the same figure. OPS-3 is measured |
 | **PR 3 Screens** | TRD-1 to TRD-3, section 17 | The example month is played in the browser as manager, approver and employee, in English and Arabic, on desktop and phone, without console errors |
@@ -668,17 +680,38 @@ The default applies until it is answered.
 
 | # | Question | Default | Answer | Approver | Date |
 |---|---|---|---|---|---|
-| Q1 | Who is general manager, and who is CEO or director? | None. Company and department targets cannot be submitted until chosen | | | |
+| Q1 | Who is general manager, and who is CEO or director? | None. Company and department targets cannot be submitted until chosen | Open, see 19.5 | Client | |
 | Q2 | What if the company has one top person? | They name a second approver, for example a board member. Self-approval is not offered | | | |
 | Q3 | Rating bands | CAL-8 | | | |
 | Q4 | KPIs and weights per department | Chosen on each scorecard, equal weights | | | |
-| Q5 | Is a working day without any record an absence? | Yes (ATT-5) | | | |
-| Q6 | Are shifts and clock-ins used? | If not, both rates come from the days HR records by hand. Clock-ins without a shift give no lateness (ATT-7) | | | |
-| Q7 | Should the sales report count days in company time? | No change (SRC-3). It would alter existing sales reports | | | |
+| Q5 | Is a working day without any record an absence? | Yes (ATT-5) | Open, see 19.5 | Client | |
+| Q6 | Are shifts and clock-ins used? | If not, both rates come from the days HR records by hand. Clock-ins without a shift give no lateness (ATT-7) | Open, see 19.5 | Client | |
+| Q7 | Should the sales report count days in company time? | No change | **Yes.** One company time zone for every report and KPI (SRC-3), in a pull request of its own | Owner | 2026-12-19 |
 | Q8 | First day of the week | Monday | | | |
 
 ### 19.4 Signature
 
 | Document | Approved by | Date | Remarks |
 |---|---|---|---|
-| ADR-S104 and this specification | | | |
+| ADR-S104 and this specification | Owner | 2026-12-19 | Approved as the architectural and functional baseline. Development may proceed in the order of section 18, with the changes of 19.6 |
+
+### 19.5 Open questions for the client
+
+Development goes on with the defaults. What depends on an answer stays closed until the answer is confirmed in Setup,
+where the name and the date are kept.
+
+| # | Question | Default until confirmed | Built meanwhile | Closed until confirmed | Rules |
+|---|---|---|---|---|---|
+| Q1 | Who approves for the company and for a department: who is general manager, who is CEO or director? If one person holds both positions, who is the second approver (Q2)? | Nobody is preset | Drafts at all four levels; approval of employee and team scorecards | Submitting company and department targets, changes and evaluations | APR-2, APR-5, APR-13 |
+| Q5 | Is a working day without any record an absence? | Yes | The calculation with both answers, and the HR check list | Attendance and lateness on scorecards, in trends and in the HR appraisal | ATT-5, ATT-13, ATT-14 |
+| Q6 | Are shifts and clock-ins used, and by whom? | Not assumed. Without them both rates come from the days HR records by hand, and a clock-in without a shift gives no lateness | The same | The same | ATT-7, ATT-13 |
+
+### 19.6 Changes ordered by the owner with the approval, 2026-12-19
+
+| Rule | Change |
+|---|---|
+| SRC-3 | Was: a KPI uses the day limits of its report, UTC for sales. Now: company time everywhere |
+| ATT-13, ATT-14 | New: the attendance rules are confirmed before they count, and both answers to Q5 are defined |
+| APR-13 | New: company and department approvers start empty and are never guessed |
+| Merging | Through the normal review. No bypass unless the owner authorises it for a named pull request |
+| Order | PR 1 starts after this contract is merged and the approval engine change of ADR-S061 (2026-12-19) is reviewed |
