@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -325,31 +326,62 @@ public class DirectSaleService {
     }
 
     /**
-     * The customer takes the goods: one delivery of everything open (customer collects), issued and received in full.
-     * The counter hand-over is not a planned delivery, so the delivery posting approval does not apply to it.
+     * The customer takes the goods: one delivery of everything open (customer collects) per warehouse the goods come
+     * from, issued and received in full. A line leaves its own warehouse, else the sale's (a delivery issues every line
+     * from one location, so a single delivery took all of them from the sale's warehouse). The counter hand-over is not
+     * a planned delivery, so the delivery posting approval does not apply to it.
      */
     private void deliverNow(String id, Map<String, Object> o) {
-        boolean goods = db.row("SELECT 1 AS x FROM \"SalesOrderLine\" l JOIN \"Product\" p ON p.id = l.\"productId\""
-                + " WHERE l.\"orderId\" = ? AND p.\"trackInventory\" LIMIT 1", id) != null;
-        if (!goods) {
+        String saleLocation = blank(str(o.get("locationId"))) ? null : str(o.get("locationId"));
+        // Keyed by location id, so every direct sale takes the warehouses' stock locks in the same order.
+        Map<String, List<Map<String, Object>>> byLocation = new TreeMap<>();
+        List<Map<String, Object>> services = new ArrayList<>();
+        for (Map<String, Object> l : db.rows("SELECT l.id, l.\"sourceLocationId\", l.quantity - l.\"qtyDelivered\" AS open,"
+                + " p.\"trackInventory\" AS tracked FROM \"SalesOrderLine\" l JOIN \"Product\" p ON p.id ="
+                + " l.\"productId\" WHERE l.\"orderId\" = ? AND l.\"organizationId\" = ? ORDER BY l.\"sortOrder\", l.id",
+                id, org())) {
+            // A delivery order keeps three decimals: ask for the quantity it holds, or a longer one would exceed it.
+            BigDecimal open = dec(l.get("open")).setScale(3, RoundingMode.HALF_UP);
+            if (open.signum() <= 0) {
+                continue;
+            }
+            Map<String, Object> line = Obj.of("lineId", l.get("id"), "quantity", open);
+            if (!Boolean.TRUE.equals(l.get("tracked"))) {
+                services.add(line);
+                continue;
+            }
+            String from = blank(str(l.get("sourceLocationId"))) ? saleLocation : str(l.get("sourceLocationId"));
+            byLocation.computeIfAbsent(from == null ? "" : from, k -> new ArrayList<>()).add(line);
+        }
+        if (byLocation.isEmpty()) {
             return; // services only: nothing leaves stock
         }
+        byLocation.values().iterator().next().addAll(services);
+        boolean one = byLocation.size() == 1;
+        byLocation.forEach((from, lines) -> handOver(id, o, from.isEmpty() ? null : from, one ? null : lines));
+    }
+
+    /** One issued and received delivery out of {@code locationId}; {@code lines} null = everything still open. */
+    private void handOver(String id, Map<String, Object> o, String locationId, List<Map<String, Object>> lines) {
         Map<String, Object> in = new LinkedHashMap<>();
         in.put("deliveryMethod", "customer_collect");
-        if (!blank(str(o.get("locationId")))) {
-            in.put("locationId", str(o.get("locationId")));
+        if (locationId != null) {
+            in.put("locationId", locationId);
+        }
+        if (lines != null) {
+            in.put("lines", lines);
         }
         Map<String, Object> load = deliveries.create(id, in);
         String loadId = str(load.get("id"));
         db.update("UPDATE \"FleetLoad\" SET \"approvalRequired\" = false WHERE id = ? AND \"organizationId\" = ?", loadId,
                 org());
         deliveries.issue(loadId);
-        List<Map<String, Object>> lines = new ArrayList<>();
+        List<Map<String, Object>> received = new ArrayList<>();
         for (Map<String, Object> l : db.rows("SELECT id, \"dispatchedQty\" FROM \"FleetLoadLine\" WHERE \"loadId\" = ? AND"
                 + " \"organizationId\" = ?", loadId, org())) {
-            lines.add(Obj.of("loadLineId", l.get("id"), "deliveredQty", l.get("dispatchedQty")));
+            received.add(Obj.of("loadLineId", l.get("id"), "deliveredQty", l.get("dispatchedQty")));
         }
-        deliveries.confirm(loadId, Obj.of("receiverName", receiver(id, o), "lines", lines));
+        deliveries.confirm(loadId, Obj.of("receiverName", receiver(id, o), "lines", received));
     }
 
     /** Who took the goods: the name given with the sale, else the customer. */

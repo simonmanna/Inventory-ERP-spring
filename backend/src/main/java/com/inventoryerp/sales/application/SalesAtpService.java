@@ -382,9 +382,7 @@ public class SalesAtpService {
         if (!db.exists("InventoryLocation", locationId)) {
             throw ApiException.notFound("Location not found");
         }
-        if (!access.scope().allowsLocation(locationId)) {
-            throw ApiException.forbidden("This warehouse is outside your data access");
-        }
+        access.assertWarehouse(locationId);
         Map<String, Object> l = db.row("SELECT * FROM \"SalesOrderLine\" WHERE id = ? AND \"orderId\" = ? AND"
                 + " \"organizationId\" = ? FOR UPDATE", lineId, orderId, org());
         if (l == null) {

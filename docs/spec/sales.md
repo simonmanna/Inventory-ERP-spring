@@ -311,6 +311,19 @@ branch scope.
 
 ## Deviations
 
+### INV-prod — direct sales, warehouses and branch access (2026-12-19)
+
+Spring-only. No route, path or JSON field changes.
+
+- A direct sale whose lines name different source warehouses makes one delivery per warehouse; services go with the
+  first one. Before, every line left the header warehouse.
+  Deliveries hold three decimals, so a quantity typed with more leaves that rest open on the sale, as before.
+- The warehouse of an order header or line must be inside the user's data access: 403 "This warehouse is outside your
+  data access". A warehouse already used on the order, or the default one, is not refused. Change requests and the
+  warehouse of a delivery follow the same rule. A duplicated order and the replacement order of a return leave a
+  warehouse outside the user's access empty instead of failing. An order sent by a field device with such a warehouse
+  is refused like any other and shows among the device's failed records.
+
 ### IIP J2 — sales returns and stock (2026-11-30, inventory integration program)
 
 Spring-only (the sales module has no Nest counterpart); no route, path or JSON field changes.

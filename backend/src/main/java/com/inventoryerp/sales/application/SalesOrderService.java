@@ -472,6 +472,7 @@ public class SalesOrderService {
             walkInCashOnly(partnerId, str(header.get("paymentMode")));
         }
         header.put("branchId", access.documentBranch(str(header.get("branchId"))));
+        access.assertWarehouse(str(header.get("locationId")));
         header.put("partnerId", partnerId);
         if (header.get("agreementId") == null) {
             String project = engine.projectAgreement(partnerId, str(header.get("siteId")), LocalDate.now(BusinessZone.get()));
@@ -539,6 +540,7 @@ public class SalesOrderService {
         header.put("dealId", q.get("dealId"));
         header.put("branchId", access.documentBranch(str(header.containsKey("branchId") ? header.get("branchId")
                 : q.get("branchId"))));
+        access.assertWarehouse(str(header.get("locationId")));
         header.putIfAbsent("siteId", q.get("siteId"));
         header.putIfAbsent("deliveryAddress", q.get("deliveryAddress"));
         header.putIfAbsent("paymentTermId", q.get("paymentTermId"));
@@ -632,6 +634,9 @@ public class SalesOrderService {
         if (d.containsKey("branchId")) {
             d.put("branchId", access.documentBranch(str(d.get("branchId"))));
         }
+        if (d.containsKey("locationId") && !java.util.Objects.equals(str(d.get("locationId")), str(o.get("locationId")))) {
+            access.assertWarehouse(str(d.get("locationId")));
+        }
         if (in.containsKey("partnerId")) {
             String p = str(in.get("partnerId"));
             requirePartner(p);
@@ -718,6 +723,7 @@ public class SalesOrderService {
                 "orderDiscountPercent", "orderDiscountAmount", "paymentMode", "saleType", "deliverLater")) {
             in.put(k, o.get(k));
         }
+        in.put("locationId", access.warehouseOrNone(o.get("locationId")));
         List<Map<String, Object>> lines = new ArrayList<>();
         LocalDate today = LocalDate.now(BusinessZone.get());
         for (Map<String, Object> l : lines(id)) {
@@ -733,6 +739,7 @@ public class SalesOrderService {
                     copy.put(k, l.get(k));
                 }
             }
+            copy.computeIfPresent("sourceLocationId", (k, from) -> access.warehouseOrNone(from));
             LocalDate promised = l.get("promisedDate") == null ? null : SalesDb.date(str(l.get("promisedDate")));
             if (promised != null && !promised.isBefore(today)) {
                 copy.put("promisedDate", promised.toString());
@@ -943,6 +950,17 @@ public class SalesOrderService {
             g.requireAllowed(ProductLifecycleGuard.SELL, lines.stream()
                     .map(x -> x.get("productId") instanceof String p && !had.contains(p) ? p : null).toList());
         });
+        // A warehouse chosen on a line must be inside the caller's data access, as on the line's own warehouse route;
+        // one the order already used (chosen by someone who may) stays, so the order can still be edited.
+        java.util.Set<String> used = new java.util.HashSet<>();
+        db.rows("SELECT DISTINCT \"sourceLocationId\" FROM \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"organizationId\""
+                + " = ?", orderId, org()).forEach(r -> used.add(str(r.get("sourceLocationId"))));
+        for (Map<String, Object> l : lines) {
+            String from = str(l.get("sourceLocationId"));
+            if (!blank(from) && !from.equals(defaultLocation) && !used.contains(from)) {
+                access.assertWarehouse(from);
+            }
+        }
         db.update("DELETE FROM \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"organizationId\" = ?", orderId, org());
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> l : lines) {
