@@ -87,6 +87,14 @@ public abstract class ApiTestSupport {
     public record Res(int status, JsonNode body, HttpResponse<String> raw) {}
 
     /**
+     * Today in the demo company, whose zone is Africa/Kampala. Between 21:00 and 24:00 UTC that is the day after
+     * {@code LocalDate.now()} on a server running on UTC, so a test that asks DEMO for "today" takes it from here.
+     */
+    protected static java.time.LocalDate demoToday() {
+        return java.time.LocalDate.now(java.time.ZoneId.of("Africa/Kampala"));
+    }
+
+    /**
      * Ships every outbox row written so far, however many earlier suites left behind (a demo seed leaves hundreds).
      * The scheduled poller may hold some rows; wait for it instead of returning while they are claimed. Rows that
      * already failed once are left to the poller so a broken handler cannot hang the suite.

@@ -463,7 +463,7 @@ class GlAutomationIT extends AccountingFixtures {
         String p500 = payment(demoOrg, partner, account, "inbound", 500);
         String p80 = payment(demoOrg, partner, account, "inbound", 80);
         String out = payment(demoOrg, partner, account, "outbound", 300);
-        String day = LocalDate.now().toString();
+        String day = demoToday().toString();
         ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", account, "currencyCode", "USD",
                 "lines", List.of(Map.of("postedAt", day, "externalRef", "G300", "description", "Two receipts", "amount",
                                 300),
@@ -499,11 +499,11 @@ class GlAutomationIT extends AccountingFixtures {
         // Lock rule: a line on or before a locked statement cannot be allocated.
         String locked = UUID.randomUUID().toString();
         String lp = payment(demoOrg, partner, locked, "inbound", 70);
-        String old = LocalDate.now().minusDays(5).toString();
+        String old = demoToday().minusDays(5).toString();
         ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", locked, "currencyCode", "USD",
                 "lines", List.of(Map.of("postedAt", old, "externalRef", "L70", "description", "Old", "amount", 70))));
         Res lock = as("POST", "/bank-reconciliation/statement", Map.of("bankAccountId", locked, "asOf",
-                LocalDate.now().minusDays(3).toString(), "closingBalance", 70));
+                demoToday().minusDays(3).toString(), "closingBalance", 70));
         assertThat(lock.status()).as(lock.raw().body()).isLessThan(300);
         Res refused = as("POST", "/bank-reconciliation/lines/" + lineId(demoOrg, locked, "L70") + "/allocate",
                 Map.of("allocations", List.of(Map.of("paymentId", lp))));

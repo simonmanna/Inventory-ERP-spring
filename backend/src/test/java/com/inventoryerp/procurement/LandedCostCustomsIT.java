@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,8 +18,8 @@ import tools.jackson.databind.JsonNode;
  */
 class LandedCostCustomsIT extends LandedCostFixtures {
 
-    String yesterday = LocalDate.now().minusDays(1).toString();
-    String today = LocalDate.now().toString();
+    String yesterday = demoToday().minusDays(1).toString();
+    String today = demoToday().toString();
 
     String hs() {
         return "84" + (10 + (int) (Math.random() * 89)) + "." + suffix().substring(0, 4);
@@ -109,7 +108,7 @@ class LandedCostCustomsIT extends LandedCostFixtures {
                 .body(), "totalAmount")).isEqualByComparingTo("0");
         assertThat(dec(calculate("hsCode", hs, "fobValue", 1000, "originCountry", "CN").body(), "totalAmount"))
                 .isEqualByComparingTo("250");
-        Res early = calculate("hsCode", hs, "fobValue", 1000, "declarationDate", LocalDate.now().minusYears(1)
+        Res early = calculate("hsCode", hs, "fobValue", 1000, "declarationDate", demoToday().minusYears(1)
                 .toString());
         assertThat(early.status()).isEqualTo(400);
         assertThat(early.body().get("message").asString()).startsWith("No tariff line for HS " + hs);
