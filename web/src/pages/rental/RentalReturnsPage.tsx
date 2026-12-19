@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { ArrowLeftRight, SearchCheck } from 'lucide-react';
 import { useRentalReturns, useCreateReturn, useInspectReturn, useSettleReturn, useRentalAgreements } from '@/features/rental/api';
+import { stillOut } from '@/features/rental/still-out';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { date } from '@/lib/format';
@@ -11,7 +12,9 @@ const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')
 
 export function RentalReturnsPage() {
   const { data } = useRentalReturns({ pageSize: 50 });
-  const { data: agreementsData } = useRentalAgreements({ status: 'checked_out', pageSize: 100 });
+  // A rental that came back in part is still open for the rest.
+  const { data: outData } = useRentalAgreements({ status: 'checked_out', pageSize: 100 });
+  const { data: partData } = useRentalAgreements({ status: 'partially_returned', pageSize: 100 });
   const createReturn = useCreateReturn();
   const inspectReturn = useInspectReturn();
   const settleReturn = useSettleReturn();
@@ -22,7 +25,7 @@ export function RentalReturnsPage() {
   const [damages, setDamages] = useState<Record<string, { damageType: string; charge: string }>>({});
 
   const rows = useMemo(() => data?.items ?? [], [data]);
-  const openAgreements = agreementsData?.items ?? [];
+  const openAgreements = [...(partData?.items ?? []), ...(outData?.items ?? [])];
 
   const run = async (fn: () => Promise<unknown>, msg: string) => {
     try {
@@ -34,6 +37,10 @@ export function RentalReturnsPage() {
   };
 
   const selectedAgreement = openAgreements.find((a) => a.id === agreementId);
+  const { data: earlier, isPending: earlierPending } = useRentalReturns({ agreementId, pageSize: 100 }, !!agreementId);
+  const openLines = selectedAgreement && !earlierPending
+    ? (selectedAgreement.lines ?? []).map((l) => ({ ...l, out: stillOut(l, earlier?.items ?? []) })).filter((l) => l.out > 0)
+    : [];
 
   const openCreate = (agreementIdToUse: string) => {
     setAgreementId(agreementIdToUse);
@@ -87,13 +94,13 @@ export function RentalReturnsPage() {
             {selectedAgreement && (
               <div className="space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{tx('Lines — set returned qty / missing / condition')}</p>
-                {(selectedAgreement.lines ?? []).map((l) => {
-                  const state = lineChecks[l.id] ?? { qty: String(l.quantity), missing: '0', grade: 'good' };
+                {openLines.map((l) => {
+                  const state = lineChecks[l.id] ?? { qty: String(l.out), missing: '0', grade: 'good' };
                   return (
                     <div key={l.id} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">{l.product?.name ?? l.productId.slice(0, 8)}</p>
-                        <p className="text-xs text-muted-foreground">{tx('qty')} {l.quantity} · {l.ratePeriod}</p>
+                        <p className="text-xs text-muted-foreground">{tx('still out')} {l.out} / {l.quantity} · {l.ratePeriod}</p>
                       </div>
                       <input
                         type="number"
@@ -136,19 +143,20 @@ export function RentalReturnsPage() {
                 })}
                 <Button
                   size="sm"
+                  disabled={openLines.length === 0 || createReturn.isPending}
                   onClick={() => run(
                     () => createReturn.mutateAsync({
                       agreementId,
-                      items: (selectedAgreement.lines ?? []).map((l) => {
-                        const s = lineChecks[l.id] ?? { qty: String(l.quantity), missing: '0', grade: 'good' };
+                      items: openLines.map((l) => {
+                        const s = lineChecks[l.id] ?? { qty: String(l.out), missing: '0', grade: 'good' };
                         return {
                           agreementLineId: l.id,
                           quantity: Number(s.qty || 0),
                           quantityMissing: Number(s.missing || 0),
                           conditionGrade: s.grade,
                         };
-                      }),
-                    }),
+                      }).filter((i) => i.quantity > 0 || i.quantityMissing > 0),
+                    }).then(() => { setLineChecks({}); setDamages({}); }),
                     tx('Return created'),
                   )}
                 >
