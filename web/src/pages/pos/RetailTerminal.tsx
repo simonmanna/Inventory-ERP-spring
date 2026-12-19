@@ -46,6 +46,7 @@ import { SerialCaptureDialog, PriceOverrideDialog } from './RetailLineDialogs';
 import { GiftCardButton, NoReceiptReturnButton } from './RetailExtrasDialogs';
 
 import { useTillCategories, useTillProducts, type TillVariantOption } from '@/features/pos/api';
+import { withoutSaleBlocked } from '@/features/pos/sale-blocked';
 import {
   useOpenSession, useCheckout, useStoreCredit, useReprintReceipt, useCreateOrder, useCreditInfo,
   useOrdersList, useResumeOrder, useSettleOrder, useSaveOrderItems, useCancelOrder, useVoidOrderItem, type OrderLineBody,
@@ -136,6 +137,9 @@ const RetailTerminal: React.FC = () => {
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   // R-series: the FULL catalog (every page, offline-cached) — scans and the grid never miss a product past row 200.
   const { data: allProducts = [] } = useTillProducts({});
+  // What the grid, the search and the category counts show: not a product the lifecycle policy keeps off the till.
+  // `allProducts` stays complete for scans, so a scanned blocked product still gets the server's own refusal.
+  const tileProducts = useMemo(() => withoutSaleBlocked(allProducts), [allProducts]);
   // Name search: typing (no Enter) searches by name on the server, debounced; never a scan.
   const [nameQuery, setNameQuery] = useState('');
   useEffect(() => {
@@ -144,13 +148,13 @@ const RetailTerminal: React.FC = () => {
   }, [search]);
   const { data: searchHits, isError: searchFailed } = useTillProducts({ search: nameQuery || undefined, categoryId: activeCategory });
   const products = useMemo(() => {
-    const scoped = activeCategory ? allProducts.filter((p: any) => p.categoryId === activeCategory) : allProducts;
+    const scoped = activeCategory ? tileProducts.filter((p: any) => p.categoryId === activeCategory) : tileProducts;
     if (!nameQuery) return scoped;
-    if (searchHits && !searchFailed && !serverUnreachable()) return searchHits;
+    if (searchHits && !searchFailed && !serverUnreachable()) return withoutSaleBlocked(searchHits);
     const term = nameQuery.toLowerCase();
     return scoped.filter((p: any) => p.name.toLowerCase().includes(term) || (p.sku ?? '').toLowerCase().includes(term)
       || (p.barcode ?? '') === nameQuery);
-  }, [allProducts, activeCategory, nameQuery, searchHits, searchFailed]);
+  }, [tileProducts, activeCategory, nameQuery, searchHits, searchFailed]);
   const { data: productCategories = [] } = useTillCategories();
 
   const categories = useMemo(
@@ -161,13 +165,13 @@ const RetailTerminal: React.FC = () => {
   const categoryStats = useMemo(() => {
     const counts: Record<string, number> = {};
     const thumbs: Record<string, string> = {};
-    for (const p of allProducts as any[]) {
+    for (const p of tileProducts as any[]) {
       if (!p.categoryId) continue;
       counts[p.categoryId] = (counts[p.categoryId] ?? 0) + 1;
       if (!thumbs[p.categoryId] && p.image) thumbs[p.categoryId] = resolveAssetUrl(p.image) as string;
     }
     return { counts, thumbs };
-  }, [allProducts]);
+  }, [tileProducts]);
 
   const catalogItems = useMemo(() => {
     return products
@@ -208,12 +212,7 @@ const RetailTerminal: React.FC = () => {
       }));
   }, [combos, activeCategory, nameQuery]);
 
-  // A product the lifecycle policy does not let the till sell (not released yet, obsolete) gets no tile: the server
-  // refuses it on the order anyway (LIFECYCLE_BLOCKED), so a tile would only lead to a refused sale.
-  const allGridItems = useMemo(
-    () => [...comboCards, ...catalogItems.filter((p: any) => p.saleBlocked !== true)],
-    [comboCards, catalogItems],
-  );
+  const allGridItems = useMemo(() => [...comboCards, ...catalogItems], [comboCards, catalogItems]);
   const gridItems = useMemo(() => allGridItems.slice(0, GRID_CAP), [allGridItems]);
 
   /* ============== Shift ============== */
@@ -1338,7 +1337,7 @@ const RetailTerminal: React.FC = () => {
                 onSelect={setActiveCategory}
                 counts={categoryStats.counts}
                 thumbs={categoryStats.thumbs}
-                totalCount={allProducts.length}
+                totalCount={tileProducts.length}
               />
               <div className="relative flex-1 flex flex-col min-h-0">
                 <MenuGrid variant="retail" products={gridItems as any} locked={locked} onPick={onPickProduct}

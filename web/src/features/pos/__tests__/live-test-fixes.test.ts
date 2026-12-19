@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { withoutSaleBlocked } from '../sale-blocked';
 
 /**
  * Fixes from the live till test of 2026-12-18 (docs/audits/2026-12-08-pos-terminals-readiness.md):
@@ -11,8 +12,25 @@ const SRC = join(__dirname, '..', '..', '..');
 const read = (file: string) => readFileSync(join(SRC, file), 'utf8');
 
 describe('live till test fixes', () => {
-  it('the retail grid gives no tile to a product the catalogue flags as saleBlocked', () => {
-    expect(read('pages/pos/RetailTerminal.tsx')).toMatch(/catalogItems\.filter\(\(p: any\) => p\.saleBlocked !== true\)/);
+  it('a product the catalogue flags as saleBlocked is dropped, every other product is kept', () => {
+    const rows = [
+      { id: 'a', saleBlocked: true },
+      { id: 'b' },
+      { id: 'c', saleBlocked: false },
+      { id: 'd', saleBlocked: null },
+    ];
+    expect(withoutSaleBlocked(rows).map((r) => r.id)).toEqual(['b', 'c', 'd']);
+    expect(withoutSaleBlocked([])).toEqual([]);
+  });
+
+  it('the retail grid, search and category counts drop blocked products from the catalogue rows themselves', () => {
+    const src = read('pages/pos/RetailTerminal.tsx');
+    // The first fix filtered the mapped tile objects, which do not carry the flag, so nothing was hidden on live.
+    expect(src).toContain('const tileProducts = useMemo(() => withoutSaleBlocked(allProducts), [allProducts]);');
+    expect(src).toContain('return withoutSaleBlocked(searchHits);');
+    expect(src).toContain('for (const p of tileProducts as any[])');
+    expect(src).toContain('totalCount={tileProducts.length}');
+    expect(src).not.toMatch(/catalogItems\.filter\(/);
   });
 
   it('the open-shift dialog starts on the register this device used last', () => {
