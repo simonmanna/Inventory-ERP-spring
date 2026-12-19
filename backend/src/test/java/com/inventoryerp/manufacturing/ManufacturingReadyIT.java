@@ -8,6 +8,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -463,7 +464,7 @@ class ManufacturingReadyIT extends MfgTestSupport {
         // Lot B keeps its own due date (today + 7), not a later one.
         java.time.LocalDateTime due = jdbc.sql("SELECT \"qcPassDueAt\" FROM \"ProductionStagePosting\" WHERE id = ?")
                 .param(lotB).query(java.time.LocalDateTime.class).single();
-        assertThat(due.toLocalDate()).isEqualTo(demoToday().plusDays(7));
+        assertThat(due.toLocalDate()).as("the stored moment, in UTC").isEqualTo(LocalDate.now(ZoneOffset.UTC).plusDays(7));
     }
 
     // ------------------------------------------------------------------ MR-7

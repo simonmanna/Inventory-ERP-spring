@@ -115,6 +115,12 @@ no amount changed.
 one in Kampala, fed with the same answers. Text, inputs and chart labels were the same on all three, and no request
 asked for another period.
 
+**The suite at night.** Between 21:00 and 24:00 UTC the demo company, in Kampala, is already on the next day. The test
+suite used to fail in those hours, so it was run there on purpose. Most failures were tests that took the server's day.
+Two were faults: the CSV export of the sales register, sale lines, crushing output and delivery lines gave its range one
+day early (the last day was missing), and the supplier list counted 24 hours for "overdue" where the ageing report
+counts days. A search for the same mistake found the asset lists of deviation 5.
+
 **Dashboards.** At 21:00 UTC on 19 December the dashboard server gave 19 December as the current day. With the zone set
 to Kampala it gave 20 December, and with Juba 19 December. The database login of the dashboards gave the same days.
 
@@ -126,7 +132,7 @@ to Kampala it gave 20 December, and with Juba 19 December. The database login of
 | 2 | Overdue from the first hour of the due date in several lists | Overdue from the day after, in all lists, ageing reports, statements and tasks |
 | 3 | A bare end date or as-of date in some filters left out most of its day | The whole day is included, also in the age of unbilled receipts |
 | 4 | Document-number year, hours of the day in kitchen and table reports, and the weekday forecast by the server's zone | By the company's zone |
-| 5 | The expiry report counted hours and showed a lot as expired on its expiry date | Calendar days: a lot is good through its expiry date, as at the till and in the alerts |
+| 5 | The expiry report counted hours and showed a lot as expired on its expiry date; asset maintenance due today, and a warranty ending today, were no longer in the lists of what is coming | Calendar days: a lot is good through its expiry date, as at the till and in the alerts; a job or warranty is listed through its own day |
 | 6 | A new company started in UTC | It starts in the installation's zone |
 | 7 | The zone could change at any time | Refused while it would alter closed figures |
 | 8 | Export stamp "Generated" in UTC | In company time, with the zone's name |

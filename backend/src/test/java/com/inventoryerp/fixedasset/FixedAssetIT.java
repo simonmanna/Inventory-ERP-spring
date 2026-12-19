@@ -350,6 +350,31 @@ class FixedAssetIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("ADR-S105: maintenance due today and a warranty ending today are still listed today, yesterday's are not")
+    void dueTodayIsStillToCome() {
+        String today = demoToday().toString();
+        String yesterday = demoToday().minusDays(1).toString();
+        String due = asset(Map.of("purchaseCost", 10)).get("id").asString();
+        String over = asset(Map.of("purchaseCost", 10)).get("id").asString();
+        for (String[] a : new String[][] {{due, today}, {over, yesterday}}) {
+            ok(201, "POST", "/fixed-assets/" + a[0] + "/maintenance", Map.of("title", "Service", "maintenanceType",
+                    "preventive", "nextMaintenanceDate", a[1]));
+            ok(201, "POST", "/fixed-assets/" + a[0] + "/warranties", Map.of("warrantyStart", "2026-01-01",
+                    "warrantyEnd", a[1]));
+        }
+        JsonNode upcoming = ok(200, "GET", "/fixed-assets-dashboard/upcoming", null);
+        assertThat(upcoming.get("maintenanceDue").findValuesAsString("assetId")).contains(due).doesNotContain(over);
+        assertThat(upcoming.get("warrantyExpiring").findValuesAsString("assetId")).contains(due).doesNotContain(over);
+        assertThat(ok(200, "GET", "/fixed-assets/dashboard", null).get("warrantyExpiring").findValuesAsString("assetId"))
+                .contains(due).doesNotContain(over);
+        assertThat(ok(200, "GET", "/fixed-assets/" + due + "/warranties/expiring?days=1", null)
+                .findValuesAsString("assetId")).contains(due).doesNotContain(over);
+        // The list of jobs due includes the overdue ones.
+        assertThat(ok(200, "GET", "/fixed-assets/" + due + "/maintenance/due", null).findValuesAsString("assetId"))
+                .contains(due, over);
+    }
+
+    @Test
     @DisplayName("dashboards and reports")
     void dashboards() {
         asset(Map.of("purchaseCost", 100, "department", "Kitchen", "purchaseDate", "2025-01-15"));

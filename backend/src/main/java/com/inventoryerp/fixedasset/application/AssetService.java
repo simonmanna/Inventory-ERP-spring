@@ -16,6 +16,7 @@ import com.inventoryerp.fixedasset.domain.AssetRevaluation;
 import com.inventoryerp.fixedasset.domain.AssetTransfer;
 import com.inventoryerp.fixedasset.domain.AssetWarranty;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.BaseCrudService;
@@ -29,7 +30,7 @@ import com.inventoryerp.shared.web.PageResult;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
-import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -129,6 +130,14 @@ public class AssetService {
         Map<String, Object> m = EntityJson.of(a);
         m.put("category", BaseCrudService.one(em, AssetCategory.class, a.getCategoryId()));
         return m;
+    }
+
+    /** Warranties ending from the company's today, on which they still hold, to {@code days} ahead, soonest first. */
+    TypedQuery<AssetWarranty> warrantiesEndingWithin(int days) {
+        LocalDate today = BusinessZone.today();
+        return em.createQuery("select w from AssetWarranty w where function('company_day', w.warrantyEnd) between :today"
+                        + " and :until order by w.warrantyEnd asc", AssetWarranty.class)
+                .setParameter("today", today).setParameter("until", today.plusDays(days));
     }
 
     /** {@code include: {asset: {select: {name: true, assetCode: true}}}} on sub-records. */
@@ -431,11 +440,7 @@ public class AssetService {
         List<Map<String, Object>> recentOut = new ArrayList<>();
         recent.forEach(a -> recentOut.add(withCategory(a)));
         out.put("recentAssets", recentOut);
-        Instant now = Instant.now();
-        List<AssetWarranty> expiring = em.createQuery("select w from AssetWarranty w where w.warrantyEnd >= :now"
-                        + " and w.warrantyEnd <= :to order by w.warrantyEnd asc", AssetWarranty.class)
-                .setParameter("now", now).setParameter("to", now.plusSeconds(90L * 86400))
-                .setMaxResults(10).getResultList();
+        List<AssetWarranty> expiring = warrantiesEndingWithin(90).setMaxResults(10).getResultList();
         out.put("warrantyExpiring", withAssetBrief(expiring, false));
         return out;
     }

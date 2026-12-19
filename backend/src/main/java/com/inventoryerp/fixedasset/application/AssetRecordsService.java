@@ -19,6 +19,7 @@ import com.inventoryerp.invoicing.application.InvoiceService.InvoiceInput;
 import com.inventoryerp.invoicing.application.SourceRef;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
@@ -358,9 +359,10 @@ public class AssetRecordsService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> dueMaintenance() {
         List<AssetMaintenance> rows = em.createQuery("select m from AssetMaintenance m join m.asset a where"
-                        + " m.nextMaintenanceDate <= :to and m.status <> 'completed' and a.status <> :disposed"
+                        + " function('company_day', m.nextMaintenanceDate) <= :until and m.status <> 'completed'"
+                        + " and a.status <> :disposed"
                         + " and a.deletedAt is null order by m.nextMaintenanceDate asc", AssetMaintenance.class)
-                .setParameter("to", Instant.now().plusSeconds(30L * 86400))
+                .setParameter("until", BusinessZone.today().plusDays(30))
                 .setParameter("disposed", AssetStatus.DISPOSED).getResultList();
         return assets.withAssetBrief(rows, false);
     }
@@ -435,14 +437,10 @@ public class AssetRecordsService {
         return EntityJson.of(patch(row, body));
     }
 
-    /** Warranties ending between now and {@code days} ahead, soonest first. */
+    /** Warranties ending from today to {@code days} ahead, soonest first. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> expiringWarranties(int days) {
-        Instant now = Instant.now();
-        List<AssetWarranty> rows = em.createQuery("select w from AssetWarranty w where w.warrantyEnd >= :now"
-                        + " and w.warrantyEnd <= :to order by w.warrantyEnd asc", AssetWarranty.class)
-                .setParameter("now", now).setParameter("to", now.plusMillis(days * 86_400_000L)).getResultList();
-        return assets.withAssetBrief(rows, false);
+        return assets.withAssetBrief(assets.warrantiesEndingWithin(days).getResultList(), false);
     }
 
     // ------------------------------------------------------------------ revaluations
