@@ -69,7 +69,8 @@ already uses.
 
 `performance` imports only the five modules on the last line. None of them reaches a module of the first line, so no
 cycle appears; `ModularityTests` proves it in every pull request. `performance` reads departments, teams and employees
-with plain SQL, as `crm` already does. HR reads results through `performance.spi.PerformanceResults`.
+with plain SQL, as `crm` already does. HR and the Report centre read results through
+`performance.spi.PerformanceResults`.
 
 ### 3. Organisation teams belong to HR
 

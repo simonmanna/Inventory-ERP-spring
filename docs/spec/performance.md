@@ -16,7 +16,7 @@ request lists rule, test and result. A rule changes only by a new signed line in
 | 6 Calculation | CAL | 13 Permissions and security | SEC |
 | 7 Attendance and lateness | ATT | 14 HR appraisal | HRA |
 | 8 Automatic KPIs | SRC | 15 Job, notifications, history | OPS |
-| 9 Scorecard lifecycle | LIF | 18 Acceptance gates | |
+| 9 Scorecard lifecycle | LIF | 17 Routes, screens and reports | REP |
 
 ## 1. Purpose
 
@@ -138,6 +138,9 @@ from production, quarry, fleet and helpdesk. These can follow later without chan
   the screen warns that unlike units are being added and suggests a product category.
 - **KPI-11** A KPI is refused on a scorecard shorter than its frequency. Budget KPIs need at least a month.
 - **KPI-12** Money is in the company's base currency.
+- **KPI-13** A goal can carry a text with the expected outcome, and a scorecard a text with the expectations for the
+  period. A goal without a natural number, such as introducing a new stock procedure, is a typed-in KPI in percent
+  complete, with the method sum: you enter the progress made since the last entry.
 
 ## 6. Calculation
 
@@ -203,6 +206,14 @@ from production, quarry, fleet and helpdesk. These can follow later without chan
 - **CAL-10** Until a tenth of the period has passed, the status is "Too early". The figures are shown.
 - **CAL-11** Figures are calculated as the system, not as the person looking, and stored. Every viewer sees the same
   number.
+- **CAL-12** Variance = actual − target, in the unit of the KPI. The direction decides whether it is favourable. While
+  the period is open, the difference to the target expected by now is shown as well.
+
+  | KPI | Target | Actual | Variance | |
+  |---|---|---|---|---|
+  | Units sold, higher is better | 500 | 380 | −120 | Unfavourable |
+  | New customers, higher is better | 30 | 35 | +5 | Favourable |
+  | Expenses, lower is better | 20,000 | 22,000 | +2,000 | Unfavourable |
 
 ## 7. Attendance and lateness
 
@@ -542,7 +553,7 @@ All tables carry `organizationId`, row-level security and created/updated stamps
 
 Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 
-## 17. Routes and screens
+## 17. Routes, screens and reports
 
 | Route | Purpose |
 |---|---|
@@ -561,9 +572,39 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 
 Lists use the normal page envelope. Decisions go through the existing `/approvals/{id}/decide`.
 
-Screens, under "Performance & Goals": Company, Scorecards (tabs Goals, Progress, Evaluation, Actions, History), My
-goals, Actions, Trends, Setup. HR gets Teams and the attendance check list. English, Amharic and Arabic, right to left
-in Arabic, desktop and phone.
+### Screens
+
+| Screen | Shows |
+|---|---|
+| Company | Overall and rating of the company, each department and each team for one period; goals at risk or behind; overdue actions |
+| Scorecards | List by period, level, owner and state. One scorecard has the tabs Goals, Progress, Evaluation, Actions and History |
+| My goals | Your scorecards, the figures you type in and your actions. Managers also see their people and what waits for them |
+| Actions | Corrective actions by due date |
+| Trends | Section 12 |
+| Setup | KPI library, rating bands, reasons, approval matrix, settings |
+| HR: Teams, attendance check list | Section 3 and ATT-12 |
+
+All in English, Amharic and Arabic, right to left in Arabic, on desktop and phone.
+
+### Reports
+
+- **REP-1** The Report centre gets these reports, on screen and as Excel, PDF or CSV:
+
+  | Report | One line per | Shows |
+  |---|---|---|
+  | Target vs Actual | Goal | Owner, period, KPI, target, actual, variance, achievement, weight, status |
+  | Scorecard Summary | Scorecard | Owner, level, period, state, overall, rating, goals met and missed |
+  | Missed Targets and Reasons | Missed goal | Owner, period, KPI, variance, reason, explanation, action |
+  | Corrective Actions | Action | Goal, owner of the action, due date, state, days late, result |
+  | Performance Trend | Owner and KPI | Achievement per period, change, improving or declining |
+
+- **REP-2** Filters: period, level, department, team, employee, KPI and state.
+- **REP-3** A report shows the stored figures and never recalculates them. An open scorecard shows the date of its last
+  figures, a closed one its fixed results.
+- **REP-4** Figures of different KPIs are never added together. Owners are compared by achievement and overall result.
+- **REP-5** A report contains only what the reader may open (SEC-2). A scheduled e-mail uses the current rights of the
+  person who scheduled it, as scheduled reports do today.
+- **REP-6** One scorecard can be printed as a PDF with goals, results, reasons, actions and approval history.
 
 ## 18. Acceptance gates
 
@@ -576,7 +617,7 @@ Work stops after each step until the owner accepts it. The evidence is in the pu
 | **PR 2 Engine** | PER, KPI, CAL, SRC for sales and finance, LIF-1 to LIF-3, SEC, OPS-1 to OPS-3 | Every KPI is shown beside its report with the same data and is equal. Cash collected equals a hand-worked case. Another company, a colleague and the submitter are all refused. Two people with different branch limits get the same figure. OPS-3 is measured |
 | **PR 3 Screens** | TRD-1 to TRD-3, section 17 | The example month is played in the browser as manager, approver and employee, in English and Arabic, on desktop and phone, without console errors |
 | **PR 4 Evaluation** | EVA, LIF-4 to LIF-11, HRA, OPS-4 | A credit note posted after closing leaves the result unchanged and shows "now X". The appraisal example gives 3.40. Cycles on "manager" give the same score as before |
-| **PR 5 Rest** | SRC for the other areas, TRD-4 to TRD-8, reports, demo data | New KPIs equal their hand-worked cases. Trends equal the closed scorecards. Excel and PDF open. No translation is missing |
+| **PR 5 Rest** | SRC for the other areas, TRD-4 to TRD-8, REP, demo data | New KPIs equal their hand-worked cases. Trends equal the closed scorecards. Excel and PDF open. No translation is missing |
 
 PR 1 also corrects what exists today: line manager and branch on the employee form, department managers in the
 department list, employee pickers that stop at 50 people, the salesperson stored on invoices, and the Sales Target vs
