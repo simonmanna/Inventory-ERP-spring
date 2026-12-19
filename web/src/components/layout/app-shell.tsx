@@ -29,6 +29,7 @@ import {
   Banknote,
   Clock,
   Scale,
+  PackageMinus,
   PackageX,
   FileSpreadsheet,
   Settings as SettingsIcon,
@@ -504,6 +505,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/inventory/transfers', label: tx('Stock Transfers'), icon: Truck, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/adjustments', label: tx('Stock Adjustments'), icon: Scale, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/count', label: tx('Stock Count'), icon: ClipboardList, permission: PERMISSIONS.inventoryCount.read, group: 'Stock Movements' },
+      { to: '/inventory/stock-outs', label: tx('Stock Issues'), icon: PackageMinus, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/waste', label: tx('Damages & Waste'), icon: PackageX, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/reservations', label: tx('Stock Reservations'), icon: ClipboardCheck, permission: 'inventory:read', group: 'Stock Movements' },
       // IIP D7 (owner, 2026-11-30): menu entry only; the per-location rules engine stays beside the product min-stock alerts.
