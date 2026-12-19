@@ -366,7 +366,7 @@ class ValuationGapsIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("IIP R1 P3-8: 'moved after the revaluation date' cuts the day in the business time zone, not UTC")
+    @DisplayName("IIP R1 P3-8: 'moved after the revaluation date' cuts the day in the company's time zone, not UTC")
     void revaluationDateUsesBusinessDay() {
         String p = product("ZoneDated", "AVCO");
         LocalDate day = LocalDate.now(ZoneOffset.UTC).minusDays(2);
@@ -385,14 +385,14 @@ class ValuationGapsIT extends ApiTestSupport {
         body.put("date", day.toString());
         body.put("lines", List.of(line(p, "unitCostAfter", 12)));
         String id = ok(201, "POST", "/inventory/revaluations", body).get("id").asString();
-        new com.inventoryerp.kernel.common.BusinessZone("Pacific/Kiritimati");
+        ok(200, "PATCH", "/organizations/me/settings", Map.of("timezone", "Pacific/Kiritimati"));
         try {
             Res moved = keyed("POST", "/inventory/revaluations/" + id + "/post", null, token);
             assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
             assertThat(moved.body().get("message").asString()).startsWith("Stock of ZoneDated moved after the"
                     + " revaluation date");
         } finally {
-            new com.inventoryerp.kernel.common.BusinessZone("UTC");
+            ok(200, "PATCH", "/organizations/me/settings", Map.of("timezone", "UTC"));
         }
         assertThat(avg(p)).isEqualByComparingTo("10");
     }
