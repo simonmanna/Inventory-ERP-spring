@@ -914,7 +914,7 @@ on five pastry products: `menu_recipe` issues on 2026-11-08, 12-01 and 12-04.
 ### Terminals readiness W1 (2026-12-08, branch `phase/R-pos-ready-w1`; audit `docs/audits/2026-12-08-pos-terminals-readiness.md`)
 
 Deviations from Nest. Items 5 and 6 follow the owner decision of 2026-12-08 ("tab payments become real payments; the
-loyalty money routes become retry-safe"). Items 1–4 and the two ⚑ points await owner approval.
+loyalty money routes become retry-safe"). Items 1–4 and the two ⚑ points were approved by the owner on 2026-12-19 (all flagged points of W1 to W5).
 
 1. **An invoice line knows its order line** (`InvoiceItem.orderItemId`, V850, nullable, additive).
    - Before: the stock job and a restock refund matched an order line to its invoice line by `lineNumber`. A whole-line
@@ -1045,7 +1045,7 @@ Approved by the owner with the Wave D plan on 2026-12-14 (step D6, decision S5).
 
 ### Terminals readiness W2a — backend integration (2026-12-14, branch `phase/R-pos-ready-w2a`; audit `docs/audits/2026-12-08-pos-terminals-readiness.md`)
 
-Deviations from Nest, all additions. ⚑ = awaiting the owner's approval.
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5).
 
 1. **Block-policy items are refused at the till** (`PosInvoiceService.assertBlockedItemsInStock`). Nest sold the item
    and the stock job failed after payment. Before the bill is written, the quantities of each stock-tracked product on
@@ -1095,7 +1095,7 @@ recipe editor, so it moved to Wave 3.
 
 ### Terminals readiness W2b — till screens (2026-12-16, branch `phase/R-pos-ready-w2b`, on top of W2a; web only)
 
-No route, DTO or server rule changed. ⚑ = awaiting the owner's approval.
+No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5).
 
 1. **Retail till, order changed elsewhere.** A settle refused because the order or its price moved
    (`isStaleOrderError`) frees the payment, closes the dialog, reads the order again and asks the cashier to check
@@ -1131,7 +1131,8 @@ No route, DTO or server rule changed. ⚑ = awaiting the owner's approval.
 
 ### Terminals readiness W3 — enhancements and evidence (2026-12-17, branch `phase/R-pos-ready-w3`, on top of W2b)
 
-Deviations from Nest, all additions. ⚑ = awaiting the owner's approval. Migration `V863__pos_recipe_combo_variant.sql`.
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5). Migration
+`V863__pos_recipe_combo_variant.sql`.
 
 1. **Recipe ingredient or combo component as a product variant** (`MenuProduct.variantId`, `ComboItem.variantId`).
    Both named the product only, so a product kept per variant could not be issued by a recipe or a combo (the stock
@@ -1195,7 +1196,8 @@ Evidence: the scripted drills and the browser pass, in
 
 ### Terminals readiness W4 — till read routes (2026-12-18, branch `phase/R-pos-ready-w4`, on top of W3)
 
-Deviations from Nest, all additions. ⚑ = awaiting the owner's approval. No migration; no seeded role changed.
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5). No migration; no seeded role
+changed.
 
 **Why.** At the till the server makes the PIN cashier the acting user, permission checks included. The seeded
 Cashier and Waiter roles (as in the Nest seed) hold the POS permissions and none of the back-office reads
@@ -1276,7 +1278,8 @@ Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 4").
 
 ### Terminals readiness W5 — a waiter's own device, customer form, receipt header (2026-12-19)
 
-Deviations from Nest, all additions. ⚑ = awaiting the owner's approval. No migration; no seeded role changed.
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5). No migration; no seeded role
+changed.
 
 1. ⚑ **A device joins an open till.** New read route `GET /cash-sessions/open-tills` (`pos:read`): the shifts that
    are open now, each with its register (`id`, `code`, `name`, `branchId`, `locationId`, `branchName`), the cashier's

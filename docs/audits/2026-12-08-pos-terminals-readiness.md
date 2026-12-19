@@ -460,9 +460,15 @@ the production web bundle served over it; nothing on live touched):
 
 ### What is still open after Wave 5
 
-- **Owner side:** a yes or no on the ⚑ points of W1, W2a, W2b, W3 and W4 in `docs/spec/pos.md`; HTTPS on the server
-  (needs a domain name; without it the till has no offline mode); on-site drills with the real printer, scanner,
-  cash drawer and kitchen screen; a licence before the trial ends.
+- **Sign-offs:** done. The owner approved every ⚑ point of W1 to W5 on 2026-12-19 (`docs/spec/pos.md`).
+- **HTTPS:** done on the live test server on 2026-12-19, at the owner's choice with a free certificate for the bare
+  IP address (Let's Encrypt short-lived profile, about 6 days, renewed by certbot's timer; `docs/OPERATIONS.md` §2a).
+  The https address answers with a trusted certificate, a cashier's login and the till routes work over it, and the
+  renewal dry run passes. The http address is unchanged (no redirect). A customer site should use a domain name and
+  a normal certificate. The embedded analytics dashboards are still served over http, so they show on the http
+  address only.
+- **Owner side:** on-site drills with the real printer, scanner, cash drawer and kitchen screen; a licence before the
+  trial ends.
 - **Restaurant till on live:** proven on live DEMO on 2026-12-18 (above); DEMO is back in retail mode.
 - **A waiter with a device of their own:** closed by Wave 5 (below).
 - **A cashier adding a new customer** needs `partner:create` on the role; since Wave 5 the till says so instead of
