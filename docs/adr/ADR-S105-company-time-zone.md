@@ -64,7 +64,8 @@ in force on the day in question.
 ## Moving a company to another zone
 
 Switching a company from Kampala to Juba moves the sales, expenses and entries recorded between 00:00 and 01:00 Kampala
-time to the day before. Nothing is rewritten; the stored moments are the same. Steps:
+time to the day before. Nothing is rewritten; the stored moments are the same. Earlier records show their clock time one
+hour earlier, also on a reprinted receipt. Steps:
 
 1. Count what would move: rows between 21:00 and 22:00 UTC. Report the number per period.
 2. Set the company's time zone (Settings), and `APP_TIMEZONE` if the whole installation moves.
@@ -96,6 +97,13 @@ time to the day before. Nothing is rewritten; the stored moments are the same. S
 | `AccountingDayIT`, `AcctC4IT` | The ledger rules of ADR-S070 still hold |
 | `dates.test.ts` | The web gives the company's day on devices in five zones |
 | `CompanyDayGuardTest`, `company-day-guard.test.ts` | No code cuts a day with UTC, the server's clock or the device's clock, except a short list with reasons |
+| `session-zone.test.ts` | A browser that stays signed in follows the company to its new zone |
+
+**Comparison with the previous version.** Both versions answered the same 4,625 requests on two equal copies of a
+database in use: every read route without a file answer (1,558), by month, week and day. No amount, quantity or status
+code changed, except where deviations 3 and 4 say so. The same was done with the company moved from Kampala to Juba:
+clock times and hours of the day moved by one hour, and records written between 00:00 and 01:00 moved to the day before;
+no amount changed.
 
 ## Deviations from Nest (for the owner's approval)
 
@@ -103,8 +111,8 @@ time to the day before. Nothing is rewritten; the stored moments are the same. S
 |---|---|---|
 | 1 | Reports, receipts and filters used the server's zone or UTC | The company's zone |
 | 2 | Overdue from the first hour of the due date in several lists | Overdue from the day after, in all lists, ageing reports, statements and tasks |
-| 3 | A bare end date in some filters left out most of its day | The whole day is included |
-| 4 | Document-number year, kitchen peak hours and the weekday forecast by the server's zone | By the company's zone |
+| 3 | A bare end date or as-of date in some filters left out most of its day | The whole day is included, also in the age of unbilled receipts |
+| 4 | Document-number year, hours of the day in kitchen and table reports, and the weekday forecast by the server's zone | By the company's zone |
 | 5 | The expiry report counted hours and showed a lot as expired on its expiry date | Calendar days: a lot is good through its expiry date, as at the till and in the alerts |
 | 6 | A new company started in UTC | It starts in the installation's zone |
 | 7 | The zone could change at any time | Refused while it would alter closed figures |
