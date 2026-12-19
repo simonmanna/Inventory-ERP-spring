@@ -106,6 +106,10 @@ code changed, except where deviations 3 and 4 say so. The same was done with the
 clock times and hours of the day moved by one hour, and records written between 00:00 and 01:00 moved to the day before;
 no amount changed.
 
+**Three devices.** All pages of the web app (739 addresses) were opened on a device in Auckland, one in Los Angeles and
+one in Kampala, fed with the same answers. Text, inputs and chart labels were the same on all three, and no request
+asked for another period.
+
 ## Deviations from Nest (for the owner's approval)
 
 | # | Nest | Now |
