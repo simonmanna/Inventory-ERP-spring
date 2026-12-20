@@ -9,6 +9,11 @@ export function useOrgCurrency(): string {
   return useAuthStore((s) => s.organization?.currencyCode ?? '');
 }
 
+/** {@link useOrgCurrency} outside a hook position (labels, placeholders). */
+export function orgCurrencyCode(): string {
+  return useAuthStore.getState().organization?.currencyCode ?? '';
+}
+
 /**
  * Format a money amount. `decimals` (optional) is the currency's minor-unit count
  * — e.g. the org base currency's `decimalPlaces`; omitted, it stays at 2 (the

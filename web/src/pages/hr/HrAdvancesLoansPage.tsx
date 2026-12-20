@@ -9,8 +9,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 const ADVANCE_STATUS: Record<string, string> = {
   PENDING: 'bg-amber-100 text-amber-800',

@@ -9,8 +9,9 @@ import { Label } from '@/components/ui/label';
 import { tx } from '@/lib/i18n/tx';
 import { toast } from 'sonner';
 import { apiErrorMessage } from '@/lib/api-error';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 const RUN_STATUS: Record<string, string> = {
   DRAFT: 'bg-muted text-muted-foreground',

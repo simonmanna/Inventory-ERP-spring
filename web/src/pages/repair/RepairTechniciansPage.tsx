@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
+import { orgCurrencyCode } from '@/lib/format';
 
 export function RepairTechniciansPage() {
   const { data } = useRepairTechnicians();
@@ -75,7 +77,7 @@ export function RepairTechniciansPage() {
             <Input placeholder={tx('Phone')} value={form.phone} onChange={(e) => set('phone', e.target.value)} />
             <Input placeholder={tx('Email')} value={form.email} onChange={(e) => set('email', e.target.value)} />
             <Input placeholder={tx('Skills (comma separated)')} value={form.skills} onChange={(e) => set('skills', e.target.value)} />
-            <Input type="number" placeholder={tx('Hourly rate (Rp)')} value={form.hourlyRate} onChange={(e) => set('hourlyRate', e.target.value)} />
+            <Input type="number" placeholder={tx('Hourly rate ({{v1}})', { v1: orgCurrencyCode() })} value={form.hourlyRate} onChange={(e) => set('hourlyRate', e.target.value)} />
             <Input placeholder={tx('Availability (Mon–Sat)')} value={form.availability} onChange={(e) => set('availability', e.target.value)} />
             <div className="flex items-end gap-2">
               <Button onClick={submit} disabled={create.isPending || update.isPending}>{tx('Save')}</Button>
@@ -100,7 +102,7 @@ export function RepairTechniciansPage() {
                   <div>
                     <p className="text-sm font-medium">{t.name} <span className="text-xs text-muted-foreground">· {t.code}</span></p>
                     <p className="text-xs text-muted-foreground">
-                      {(t.skills ?? []).join(', ') || tx('No skills')} {tx('· Rp')} {Number(t.hourlyRate ?? 0).toLocaleString('id-ID')}/h
+                      {(t.skills ?? []).join(', ') || tx('No skills')} · {formatCurrency(t.hourlyRate)}/h
                       {t.availability ? ` · ${t.availability}` : ''}
                     </p>
                   </div>

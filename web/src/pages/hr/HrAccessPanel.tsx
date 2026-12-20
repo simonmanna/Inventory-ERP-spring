@@ -29,7 +29,7 @@ import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 
 const dateTime = (d: string | null | undefined) =>
-  d ? new Date(d).toLocaleString('id-ID') : 'Never';
+  d ? new Date(d).toLocaleString(undefined) : 'Never';
 
 /**
  * The System Access panel of the Employee 360.
