@@ -29,9 +29,9 @@ export function KpisTab() {
     {
       key: 'name', header: tx('KPI'), render: (k) => (
         <div className="max-w-md">
-          <div className="font-medium">{k.name} {!k.isActive && <StatusPill tone="neutral">{tx('Off')}</StatusPill>}</div>
-          {k.description && <div className="text-xs text-muted-foreground">{k.description}</div>}
-          {k.closed && <div className="text-xs text-amber-700 dark:text-amber-400">{k.closed}</div>}
+          <div className="font-medium">{tx(k.name)} {!k.isActive && <StatusPill tone="neutral">{tx('Off')}</StatusPill>}</div>
+          {k.description && <div className="text-xs text-muted-foreground">{tx(k.description)}</div>}
+          {k.closed && <div className="text-xs text-amber-700 dark:text-amber-400">{tx(k.closed)}</div>}
         </div>
       ),
     },
@@ -40,7 +40,7 @@ export function KpisTab() {
     {
       key: 'source', header: tx('Source'), render: (k) => (k.automatic ? (
         <div>{tx('Automatic')}{k.report && <div className="text-xs text-muted-foreground">{k.reportRoute
-          ? <Link className="hover:underline" to={k.reportRoute} onClick={(e) => e.stopPropagation()}>{k.report}</Link> : k.report}</div>}</div>
+          ? <Link className="hover:underline" to={k.reportRoute} onClick={(e) => e.stopPropagation()}>{tx(k.report)}</Link> : tx(k.report)}</div>}</div>
       ) : tx('Typed in')),
     },
     { key: 'owner', header: tx('Responsible'), render: (k) => k.owner?.name ?? '—' },
@@ -105,9 +105,9 @@ function KpiDialog({ kpi, onClose }: { kpi: Kpi | null; onClose: () => void }) {
     <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
       <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{kpi ? kpi.name : tx('New KPI')}</DialogTitle>
+          <DialogTitle>{kpi ? tx(kpi.name) : tx('New KPI')}</DialogTitle>
           <DialogDescription>
-            {kpi?.automatic ? tx('The figure comes from the system: {{report}}', { report: kpi.report ?? '—' }) : tx('Somebody types the figure of this KPI in.')}
+            {kpi?.automatic ? tx('The figure comes from the system: {{report}}', { report: kpi.report ? tx(kpi.report) : '—' }) : tx('Somebody types the figure of this KPI in.')}
           </DialogDescription>
         </DialogHeader>
         {kpi?.used && !kpi.automatic && <Note>{tx('This KPI is on a submitted scorecard, so its method, unit and direction stay as they are. Create a new KPI to measure something else.')}</Note>}

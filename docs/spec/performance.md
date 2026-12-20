@@ -3,8 +3,8 @@
 Module `com.inventoryerp.performance`. Spring-native (no NestJS counterpart).
 Architecture and reasons: [ADR-S104](../adr/ADR-S104-performance-goals.md).
 
-**Status: approved by the owner on 2026-12-19** as the functional baseline (section 19). Built so far: PR 1 of section
-18. Three questions wait for the client's answer; 19.5 says what may be built before that and what may not.
+**Status: approved by the owner on 2026-12-19** as the functional baseline (section 19). All five steps of section
+18 are built. Three questions wait for the client's answer; 19.5 says what a company cannot use before that.
 
 **How to use it.** Every rule has a number (`CAL-4`). Tests carry the number of the rule they prove, and each pull
 request lists rule, test and result. A rule changes only by a new signed line in section 19.
@@ -276,11 +276,13 @@ expected. Present on 17 days, all with a shift, and late on 2: attendance 17 ÷ 
   are the ones listed here.
 - **SRC-3** A day, week, month, quarter and year begins at midnight in the company's time zone, for every KPI and for
   the report it must equal. The zone is a place from the time-zone database, such as `Africa/Juba`, never a fixed number
-  of hours, because a place can change its offset. Some existing reports still count from midnight UTC. They are moved
-  to company time in a pull request of their own, with tests on both sides of a day, week and month limit. Until that
-  is merged, no KPI that reads such a report passes the gate of PR 2 or PR 5.
+  of hours, because a place can change its offset. The existing reports that counted from midnight UTC were moved to
+  company time before the first KPI was built ([ADR-S105](../adr/ADR-S105-company-time-zone.md)), with tests on both
+  sides of a day, week and month limit.
 - **SRC-4** When a source fails, the goal keeps its last figure and shows "Not updated since …". It never becomes 0 or
   "No data", and the other sources continue.
+  A draft may still lack a choice its KPI cannot do without, such as the budget: until then the goal has no data, which
+  is not a failure.
 - **SRC-5** "Whole company" includes records that belong to nobody, such as a sale without a salesperson. The
   departments together can therefore be less than the company.
 
@@ -337,12 +339,12 @@ Budget variance with target 0 is all or nothing (CAL-2). Budget used is graded: 
 |---|---|---|---|---|
 | Stock turnover | Ratio, times | Cost of goods issued for sale and production, less what came back ÷ average of opening and closing stock value | Company, branch, category | New; stock values equal Inventory Valuation |
 | Count accuracy | Ratio, % | Lines counted without a difference ÷ lines counted, in submitted counts. Opening counts are left out | Company, branch, category | New |
-| Order processing time | Average, days, lower | Calendar days from approval of the purchase request to sending the order, or to its approval when no sending date is recorded. Orders without a request are left out | Person who created the order | New |
+| Order processing time | Average, days, lower | Calendar days from approval of the purchase request to sending the order. When no sending date is recorded: to its approval, or to the day it was raised if it needed none. Orders without a request are left out | Person who created the order | New |
 | Supplier on time | Ratio, % | Receipts on or before the expected date ÷ receipts with an expected date | Person who created the order | Supplier Performance |
 | Attendance | Ratio, % | Section 7 | The employee | HR check list (ATT-12) |
 | Lateness | Ratio, %, lower | Section 7 | The employee | HR check list (ATT-12) |
 | Milestones on time | Ratio, % | Milestones due in the period and reached by their deadline ÷ milestones due | Project manager | New |
-| Tasks on time | Ratio, % | Tasks due in the period and closed by their deadline ÷ tasks due. Cancelled tasks are left out | Assignees | New |
+| Tasks on time | Ratio, % | Project tasks due in the period and closed by their deadline ÷ project tasks due. Cancelled tasks and personal to-dos are left out | Assignees | New |
 
 Examples: 60,000 issued with 50,000 opening and 30,000 closing stock = 1.5 times; 188 of 200 lines correct = 94.0%;
 18 of 24 receipts on time = 75.0%. A new calculation is proven with a hand-worked case that the owner can repeat.
@@ -471,7 +473,8 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
   ratios over three periods are rebuilt from the parts. Revenue of 40,000, 45,000 and 38,000 averages 41,000; 42,000
   now is +2.4%. While a period is open, the earlier figures of a sum, count or difference are shown without a change,
   because part of a month against a whole month says nothing.
-- **TRD-4** The trends page compares months, quarters and years for any owner you may open.
+- **TRD-4** The trends page compares months, quarters and years for any owner you may open. It begins with the first
+  closed scorecard.
 - **TRD-5** **Consistently under target:** overall below 100% in the last three closed periods of the same type
   (setting). A missing period breaks the run.
 - **TRD-6** **Improving or declining:** the latest achievement is at least 5 points (setting) above or below the
@@ -589,7 +592,9 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 | `GET /performance/scorecards/:id/progress` | The figures of each day for the charts; one a week for periods over 100 days |
 | `GET/POST /performance/goals/:goalId/entries`, `PATCH/DELETE …/:entryId` | Typed-in figures |
 | `GET/POST/DELETE …/entries/:entryId/file` | The file beside a figure. `GET` answers with a link that works for one hour |
-| `GET /performance/me`, `/performance/company`, `/performance/trends` | My goals, company view, trends |
+| `GET /performance/me`, `/performance/company` | My goals, company view |
+| `GET /performance/trends`, `/performance/trends/owner` | Results of every owner over the last periods and the reasons for missed goals; one owner with each KPI |
+| `GET /performance/scorecards/:id/pdf` | One scorecard as a PDF (REP-6) |
 | `GET /performance/period`, `/performance/owners`, `/performance/filter-options` | What a form offers: the period around a day, the owners you may prepare for, the values of a filter |
 | `GET/POST /performance/actions`, `PATCH /:id`, `GET /performance/employees` | Corrective actions, and who can be given one |
 | `GET/PUT /performance/settings`, `/rating-bands`, `/reasons`, `/approval-setup` | Setup |
@@ -609,7 +614,7 @@ Lists use the normal page envelope. Creating answers 201, every other command 20
 | Scorecards | List by period, level, owner and state. One scorecard has the tabs Goals, Progress, Evaluation, Actions and History |
 | My goals | Your scorecards, the figures you type in and your actions. Managers also see their people and what waits for them |
 | Actions | Corrective actions by due date |
-| Trends | Section 12 |
+| Trends | Section 12: who stays under target, who improves, why goals were missed; one owner with a chart per KPI |
 | Setup | KPI library, rating bands, reasons, approval matrix, settings |
 | HR: Teams, attendance check list | Section 3 and ATT-12 |
 
@@ -631,13 +636,18 @@ they say how somebody performed.
   | Corrective Actions | Action | Goal, owner of the action, due date, state, days late, result |
   | Performance Trend | Owner and KPI | Achievement per period, change, improving or declining |
 
+  They are the category "Performance & Goals" of the report library (`perf.*`, see [reporting.md](reporting.md)). Running
+  one needs `report_library:read` and any permission of section 13. Only the standard roles Administrator and Manager
+  hold the first one by default; other people get it from whoever manages the roles.
+
 - **REP-2** Filters: period, level, department, team, employee, KPI and state.
 - **REP-3** A report shows the stored figures and never recalculates them. An open scorecard shows the date of its last
   figures, a closed one its fixed results.
 - **REP-4** Figures of different KPIs are never added together. Owners are compared by achievement and overall result.
 - **REP-5** A report contains only what the reader may open (SEC-2). A scheduled e-mail uses the current rights of the
   person who scheduled it, as scheduled reports do today.
-- **REP-6** One scorecard can be printed as a PDF with goals, results, reasons, actions and approval history.
+- **REP-6** One scorecard can be printed as a PDF with goals, results, reasons, actions and approval history. It holds
+  what its reader sees on the screen, so an evaluation that is not approved yet is missing from the employee's copy.
 
 ## 18. Acceptance gates
 
@@ -767,7 +777,7 @@ where the name and the date are kept.
 | B14 | Setup lists the requests that are stuck because their rule can no longer be followed | APR-5 |
 | B15 | The nightly job runs every hour and calculates a company once its own day has ended. Companies in different time zones are therefore each calculated after their midnight | OPS-1 |
 | B16 | Until the targets are approved, earlier figures are shown only to people who may open the report behind them. Without this, a draft would show figures that the reader may not see | TRD-1, SEC-5 |
-| B17 | Earlier figures are read once a day and stored. A document posted today for an earlier month changes them after the next midnight. Only periods that are over are compared | TRD-2 |
+| B17 | Earlier figures are read once a day and stored. A document posted today for an earlier month changes them after the next midnight. Closing an earlier scorecard, or opening it again, renews them for the later scorecards of the same owner on the same day: at the next refresh or the next hourly run. Only periods that are over are compared | TRD-2 |
 | B18 | Handing a goal down does not count as preparing the lower scorecard. The manager of a department may therefore still approve what a team leader under them submits | LIF-10, APR-3 |
 | B19 | The level below is: for the company its departments and teams, for a department its teams and its people without the manager, for a team its members without the leader | LIF-10 |
 | B20 | "Handed down" counts every share that exists, also one on a draft, and shows the state of each. A cancelled scorecard gives its share back. Averages and ratios do not add up, so they show no total | LIF-10 |
@@ -778,3 +788,19 @@ where the name and the date are kept.
 | B25 | "Now X" appears as soon as one of the two parts in the records differs from the fixed one. Figures somebody typed in cannot change after closing, so only automatic KPIs are asked again | LIF-5 |
 | B26 | In an appraisal a peer never sees the closed results. The person sees them with their own appraisal | HRA-4, SEC-2 |
 | B27 | A typed-in figure names the person who typed it last. Whoever may open the goal may open its file, and the file can be changed as long as the figure can. A new file replaces the old one, and deleting the figure deletes it. Files lie in the file store of the company, so holders of `files:read` also find them in the list of all files | KPI-5 |
+| B28 | "Issued" in stock turnover is what left for a sale or for production, less what came back from either. Transfers, adjustments, write-offs and supplier returns do not count. The figure builds up over the period, so it is paced like a sum (CAL-9) although it is a ratio | section 8, CAL-9 |
+| B29 | A counted line is correct when posting the count changed no stock. Goods sold while the count was going on therefore make no line wrong | section 8 |
+| B30 | An order sent on the day its request was approved, or recorded before it, took 0 days, never less | section 8 |
+| B31 | Milestones and tasks that are due today are not late yet. They count from the next day on | section 8 |
+| B32 | Trends are read from closed scorecards only, as TRD-2 says for the past. A period whose scorecard is still open, or was reopened, has no result. At the newest end this does not break a run; between two closed periods it does | TRD-5 |
+| B33 | "Improving" and "declining" need a result in each of the three periods right before the latest one. Otherwise no direction is shown | TRD-6 |
+| B34 | Two goals of one KPI with different filters or scope are two lines, named after what they are limited to | TRD-7 |
+| B35 | In reports a scorecard belongs to the dates in which its period begins, so a quarter appears once and not in three months. Corrective actions follow their due date | REP-2 |
+| B36 | Without a chosen state, reports show the scorecards whose targets are in force: active, waiting for or under evaluation, and closed. Drafts are shown when asked for | REP-2 |
+| B37 | Missed Targets and Reasons holds approved evaluations only, because before the approval reasons and figures can still change. It opens with last month | REP-3, EVA-2 |
+| B38 | A goal is ahead, on track, at risk or behind while its period runs. Afterwards reports, the printed scorecard and the screen say Met or Missed | CAL-9, REP-1 |
+| B39 | A scheduled report is calculated with the rights its owner has on that day. If they may no longer open the module at all, the schedule shows "failed" with the reason and nothing is sent | REP-5, SEC-8 |
+| B40 | Texts that people typed (names, explanations, results) stay text in the files: a spreadsheet never calculates them | REP-1 |
+| B41 | A report shows at most 10,000 rows and says so when there are more | REP-1 |
+| B42 | The names of the automatic KPIs, the rating bands and the first reasons are shown in the reader's language. A name that a company changes or adds is shown as it was typed. Files stay in English, like all files of the report centre, and the built-in fonts print no Amharic or Arabic letters | section 17 |
+| B43 | A trend begins with the first closed scorecard among those shown. Empty periods before it are left out; later gaps and the newest period stay. How many periods are asked for does not change | TRD-4, REP-3 |

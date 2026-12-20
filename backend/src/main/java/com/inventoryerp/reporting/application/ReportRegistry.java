@@ -1,6 +1,7 @@
 package com.inventoryerp.reporting.application;
 
 import com.inventoryerp.kernel.security.Permissions;
+import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.reporting.spi.ReportCategory;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportProvider;
@@ -82,5 +83,15 @@ public class ReportRegistry {
 
     ReportProvider provider(String id) {
         return providers.get(id);
+    }
+
+    /** The caller holds the permission of the report and the company uses the module it comes from. */
+    boolean visible(ReportDefinition d) {
+        return TenantContext.has(d.permission()) && available(d);
+    }
+
+    boolean available(ReportDefinition d) {
+        ReportProvider p = providers.get(d.id());
+        return p == null || p.available();
     }
 }

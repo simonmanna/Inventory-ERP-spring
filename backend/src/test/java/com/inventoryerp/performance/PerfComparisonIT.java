@@ -125,6 +125,23 @@ class PerfComparisonIT extends PerfTestSupport {
     }
 
     @Test
+    @DisplayName("TRD-2: closing an earlier scorecard or opening it again reaches the later ones on the same day")
+    void renewed() {
+        P hugo = person("Hugo", sales, lena, staffRole);
+        String calls = kpi("Calls", "sum", "number");
+        JsonNode later = active(hugo, "month", month, List.of(goal(calls, 1000)));
+        String refresh = CARDS + "/" + later.get("id").asString() + "/refresh";
+        assertThat(comparison(later).get("previous").isNull()).isTrue();
+        String earlier = closed(hugo, calls, month.minusMonths(1), 800).get("id").asString();
+        JsonNode previous = comparison(req(lena, 200, "POST", refresh, null)).get("previous");
+        num(previous.get("actual"), "800");
+        assertThat(previous.get("origin").asString()).isEqualTo("closed");
+        act(boss, earlier, "reopen", "reason", "Wrong figure");
+        night(); // the hourly run does the same as a refresh
+        assertThat(comparison(card(lena, later.get("id").asString())).get("previous").isNull()).isTrue();
+    }
+
+    @Test
     @DisplayName("TRD-7: a goal that measures something else from now on is compared anew")
     void changedGoal() {
         String branch = UUID.randomUUID().toString();
@@ -138,6 +155,23 @@ class PerfComparisonIT extends PerfTestSupport {
         card = req(boss, 200, "PATCH", CARDS + "/" + card.get("id").asString(), body("version", card.get("version").asInt(),
                 "goals", List.of(same)));
         num(comparison(card).get("previous").get("actual"), "0");
+    }
+
+    @Test
+    @DisplayName("LIF-2: a draft whose budget is still to be chosen has no figure yet, which is not a failure; it cannot be submitted")
+    void budgetStillToBeChosen() {
+        P ivan = person("Ivan", sales, lena, staffRole);
+        String used = automatic("finance.budget_used").get("id").asString();
+        JsonNode card = draft(boss, "employee", ivan.employeeId(), "month", month, List.of(goal(used, 100, "scope", "company"),
+                goal(kpi("Units", "sum", "number"), 10)));
+        for (String kind : List.of("previous", "lastYear", "average")) {
+            assertThat(comparison(card).get(kind).isNull()).as(kind).isTrue();
+        }
+        // looked at and answered: a failed figure would be missing here and be asked for again at every visit
+        assertThat(jdbc.sql("SELECT count(*) FROM \"PerfGoalComparison\" WHERE \"goalId\" = ? AND actual IS NULL").param(goalId(
+                card, 0)).query(Integer.class).single()).isEqualTo(3);
+        assertThat(req(boss, 400, "POST", CARDS + "/" + card.get("id").asString() + "/submit", body("version", card.get(
+                "version").asInt())).get("message").asString()).isEqualTo("Choose a budget for Budget used");
     }
 
     @Test

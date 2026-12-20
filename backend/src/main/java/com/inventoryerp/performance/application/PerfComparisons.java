@@ -65,6 +65,17 @@ class PerfComparisons {
                 BusinessZone.start(BusinessZone.today()));
     }
 
+    /**
+     * The later scorecards of this owner are compared with a result that has just become final, or no longer is: they are due
+     * now and not only after midnight.
+     */
+    void renewAfter(Map<String, Object> card) {
+        db.update("UPDATE \"PerfGoalComparison\" c SET \"calculatedAt\" = 'epoch' FROM \"PerfGoal\" g JOIN \"PerfScorecard\" s"
+                + " ON s.id = g.\"scorecardId\" WHERE c.\"goalId\" = g.id AND s.\"organizationId\" = ? AND s.level = ? AND"
+                + " s.\"ownerId\" = ? AND s.\"periodType\" = ? AND s.\"startDate\" > ?", org(), card.get("level"), card.get(
+                        "ownerId"), card.get("periodType"), card.get("startDate"));
+    }
+
     /** Outside a transaction, like {@link PerfFigures#calculate}. A figure that cannot be read keeps its last value. */
     void calculate(Collection<String> scorecardIds) {
         if (!scorecardIds.isEmpty()) {
@@ -199,9 +210,9 @@ class PerfComparisons {
      * The three figures beside a goal, each with its change. While a period is open, part of a sum, count or difference
      * cannot be compared with a whole period, so the change is left out.
      */
-    static Map<String, Object> json(Map<String, Map<String, Object>> earlier, KpiMethod method, BigDecimal actual,
-            boolean over) {
-        BigDecimal now = over || !method.buildsUp() ? actual : null;
+    static Map<String, Object> json(Map<String, Map<String, Object>> earlier, KpiMethod method, KpiUnit unit,
+            BigDecimal actual, boolean over) {
+        BigDecimal now = over || !method.buildsUp(unit) ? actual : null;
         Map<String, Object> out = new LinkedHashMap<>();
         for (Map.Entry<String, String> k : List.of(Map.entry(PREVIOUS, PREVIOUS), Map.entry(LAST_YEAR, "lastYear"),
                 Map.entry(AVERAGE, AVERAGE))) {

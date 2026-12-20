@@ -2296,7 +2296,12 @@ acceptance gate. Migrations: V865, V866 and V868 (V867 belongs to the delivery a
   PerfPlanningController
 - [x] GET/POST /api/v1/performance/actions, PATCH /api/v1/performance/actions/:id — PerfActionController
 - [x] GET /api/v1/performance/employees — PerfController; GET/PUT /api/v1/performance/reasons — PerfSetupController
-- [ ] PR 5 remaining KPIs, trends and reports
+- [x] PR 5 rest (no migration): eight KPIs for stock, purchasing, staff and projects (`KpiSource` in `inventory`,
+  `procurement`, `hr`, `projects`), trends from closed scorecards, five reports in the report centre (`PerformanceFacts`),
+  one scorecard as PDF, demo data (`tools/demo-data/performance`). Tests: `OperationsKpiSourceIT`, `PerfTrendIT`,
+  `PerfTrendTest`, `PerfReportsIT`, `PerfWordsTest`, `report-words.test.ts`
+- [x] GET /api/v1/performance/trends, …/trends/owner — PerfController; GET /api/v1/performance/scorecards/:id/pdf —
+  PerfScorecardViewController
 
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 

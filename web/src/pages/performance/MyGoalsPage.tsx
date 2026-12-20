@@ -11,7 +11,7 @@ import { apiMessage } from '@/lib/notify';
 import { ActionList } from './actions';
 import { EntriesDialog } from './dialogs';
 import { LEVEL_LABEL, figure, percent, periodLabel, ratingNow } from './perf-format';
-import { GoalCounts, Note, StatusTag } from './perf-ui';
+import { CompareLink, GoalCounts, Note, StatusTag } from './perf-ui';
 
 /** What concerns the reader: decisions, figures to type in, the own scorecards and those of the own people. */
 export function MyGoalsPage() {
@@ -39,6 +39,7 @@ export function MyGoalsPage() {
           {data.actions.length > 0 && <Group title={tx('Actions you have to do')}><ActionList actions={data.actions} withScorecard /></Group>}
           {data.employee && (
             <Group title={tx('My scorecards')}>
+              {data.scorecards.length > 0 && <CompareLink level="employee" ownerId={data.employee.id} type={data.scorecards[0].periodType} />}
               {data.scorecards.length ? <Cards rows={data.scorecards} /> : <p className="text-sm text-muted-foreground">{tx('No approved goals for you yet.')}</p>}
             </Group>
           )}
@@ -87,7 +88,7 @@ function EntryRow({ goal, onOpen }: { goal: EntryGoal; onOpen: () => void }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
       <div className="min-w-0">
-        <div className="text-sm font-medium">{goal.name}</div>
+        <div className="text-sm font-medium">{tx(goal.name)}</div>
         <div className="text-xs text-muted-foreground">
           {goal.ownerName} · {periodLabel(goal.periodType, goal.startDate, goal.endDate)} · {goal.lastDate ? tx('last entry {{day}}', { day: wallDate(goal.lastDate) }) : tx('no entry yet')}
         </div>

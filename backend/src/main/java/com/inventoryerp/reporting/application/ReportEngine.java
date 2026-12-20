@@ -13,6 +13,7 @@ import com.inventoryerp.reporting.spi.ReportCategory;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportPeriod;
+import com.inventoryerp.reporting.spi.ReportProvider;
 import com.inventoryerp.reporting.spi.ReportRequest;
 import com.inventoryerp.shared.web.ApiException;
 import java.nio.charset.StandardCharsets;
@@ -41,7 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class ReportEngine {
 
-    /** Standard report header (owner catalogue §2.A). */
+    /** Standard report header (owner catalogue §2.A); no basis, branches and posting status outside the ledger. */
     public record Header(String company, String reportId, String title, String category, String level, String period,
             String from, String to, String asOf, String currency, String basis, List<String> branches,
             String postingStatus, Instant generatedAt, String generatedBy, String runId, String resultHash) {}
@@ -66,12 +67,15 @@ public class ReportEngine {
         return TenantContext.organizationId();
     }
 
-    /** The library: the 15 categories with the reports the caller may run, in menu order. */
+    /** The categories with the reports the caller may run, in menu order; those of a module only with reports in them. */
     public List<Map<String, Object>> library() {
         List<Map<String, Object>> out = new ArrayList<>();
         for (ReportCategory c : ReportCategory.values()) {
             List<ReportDefinition> reports = registry.all().stream().filter(d -> d.category() == c)
-                    .filter(d -> TenantContext.has(d.permission())).toList();
+                    .filter(registry::visible).toList();
+            if (reports.isEmpty() && !c.ledger()) {
+                continue;
+            }
             out.add(Obj.of("code", c.code(), "key", c.name(), "title", c.title(), "reports", reports));
         }
         return out;
@@ -79,12 +83,22 @@ public class ReportEngine {
 
     /** One definition the caller may see; 404 when unknown, 403 without its permission. */
     public ReportDefinition definition(String id) {
-        ReportDefinition d = registry.find(id).orElseThrow(() -> ApiException.notFound("Report " + id
-                + " not found"));
+        ReportDefinition d = registry.find(id).filter(registry::available).orElseThrow(() -> ApiException.notFound(
+                "Report " + id + " not found"));
         if (!TenantContext.has(d.permission())) {
             throw ApiException.forbidden("Missing required permission(s): " + d.permission());
         }
         return d;
+    }
+
+    /** What the {@code choice} options of a report offer this caller. */
+    @Transactional(readOnly = true)
+    public Map<String, List<ReportProvider.Choice>> choices(ReportDefinition d) {
+        return d.options().stream().anyMatch(o -> "choice".equals(o.type())) ? registry.provider(d.id()).choices(d) : Map.of();
+    }
+
+    public String defaultPeriod(ReportDefinition d) {
+        return d.engine() ? registry.provider(d.id()).defaultPeriod(d) : null;
     }
 
     /** Run an engine report and record the run. */
@@ -165,8 +179,7 @@ public class ReportEngine {
         }
         sql.append(" ORDER BY r.\"createdAt\" DESC LIMIT 100");
         return SqlRows.list(jdbc.sql(sql.toString()).params(params)).stream()
-                .filter(r -> registry.find((String) r.get("reportId")).map(d -> TenantContext.has(d.permission()))
-                        .orElse(false))
+                .filter(r -> registry.find((String) r.get("reportId")).map(registry::visible).orElse(false))
                 .toList();
     }
 
@@ -273,7 +286,8 @@ public class ReportEngine {
     private Header header(ReportDefinition def, ReportRequest r, ReportPeriod p, String runId, String hash) {
         Map<String, Object> o = SqlRows.one(jdbc.sql("SELECT name, \"currencyCode\" FROM \"Organization\" WHERE id = ?")
                 .param(org()));
-        List<String> branches = r.branchIds().isEmpty() ? List.of() : jdbc.sql("SELECT name FROM \"Branch\" WHERE"
+        boolean ledger = def.category().ledger();
+        List<String> branches = !ledger ? null : r.branchIds().isEmpty() ? List.of() : jdbc.sql("SELECT name FROM \"Branch\" WHERE"
                 + " \"organizationId\" = ? AND id = ANY(?::text[]) ORDER BY name").params(org(), r.branchIds().toArray(
                 String[]::new)).query(String.class).list();
         String user = TenantContext.userId() == null ? null : jdbc.sql("SELECT nullif(concat_ws(' ', \"firstName\","
@@ -282,8 +296,8 @@ public class ReportEngine {
         return new Header(o == null ? null : (String) o.get("name"), def.id(), def.title(), def.category().title(),
                 def.level(), p.label(), p.from() == null ? null : p.from().toString(), p.from() == null ? null
                         : p.to().toString(), p.from() == null ? p.to().toString() : null, o == null ? null
-                        : (String) o.get("currencyCode"), "Accrual", branches, r.postingStatus() == null ? "POSTED"
-                        : r.postingStatus(), Instant.now(), user, runId, hash);
+                        : (String) o.get("currencyCode"), ledger ? "Accrual" : null, branches, !ledger ? null
+                        : r.postingStatus() == null ? "POSTED" : r.postingStatus(), Instant.now(), user, runId, hash);
     }
 
     static String sha256(String s) {

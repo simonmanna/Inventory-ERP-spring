@@ -14,8 +14,10 @@ import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Font;
@@ -28,6 +30,7 @@ import org.openpdf.text.FontFactory;
 import org.openpdf.text.PageSize;
 import org.openpdf.text.Paragraph;
 import org.openpdf.text.Phrase;
+import org.openpdf.text.pdf.BaseFont;
 import org.openpdf.text.pdf.PdfPCell;
 import org.openpdf.text.pdf.PdfPTable;
 import org.openpdf.text.pdf.PdfWriter;
@@ -64,11 +67,22 @@ public class ReportExporter {
         out.add(h.company() == null ? "" : h.company());
         out.add(h.title());
         out.add((h.asOf() != null ? "As of " + h.asOf() : "Period " + h.from() + " to " + h.to()) + " · Amounts in "
-                + h.currency() + " · " + h.basis() + " basis · " + h.postingStatus() + " entries");
-        out.add("Branches: " + (h.branches().isEmpty() ? "All" : String.join(", ", h.branches())));
+                + h.currency() + (h.basis() == null ? "" : " · " + h.basis() + " basis · " + h.postingStatus() + " entries"));
+        if (h.branches() != null) {
+            out.add("Branches: " + (h.branches().isEmpty() ? "All" : String.join(", ", h.branches())));
+        }
         out.add("Generated " + STAMP.format(h.generatedAt().atZone(BusinessZone.get())) + (h.generatedBy() == null ? "" : " by "
                 + h.generatedBy()) + " · Run " + h.runId());
         return out;
+    }
+
+    /** A count has no empty decimals, "160" and not "160.00", as on the screen; an amount always has two. */
+    private static String pattern(ReportBody.Column c, BigDecimal v) {
+        return !"number".equals(c.type()) ? "#,##0.00" : v.stripTrailingZeros().scale() <= 0 ? "#,##0" : "#,##0.####";
+    }
+
+    private static boolean percent(ReportBody.Row row, ReportBody.Column c) {
+        return "percent".equals(c.type()) || "percent".equals(row.values().get("_format"));
     }
 
     private static Object cell(ReportBody.Row row, ReportBody.Column c) {
@@ -92,11 +106,17 @@ public class ReportExporter {
             List<String> cells = new ArrayList<>();
             for (ReportBody.Column c : r.columns()) {
                 Object v = cell(row, c);
-                cells.add(field(v instanceof BigDecimal b ? b.toPlainString() : v == null ? "" : v.toString()));
+                cells.add(field(v instanceof BigDecimal b ? b.toPlainString() : v == null ? "" : v instanceof String s
+                        ? typed(s) : v.toString()));
             }
             out.append(String.join(",", cells)).append('\n');
         }
         return ("﻿" + out).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** What somebody typed stays text: a spreadsheet calculates a cell that begins like a formula. */
+    private static String typed(String s) {
+        return !s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0 ? "'" + s : s;
     }
 
     private static String field(String s) {
@@ -120,11 +140,7 @@ public class ReportExporter {
             title.setFont(big);
             CellStyle head = wb.createCellStyle();
             head.setFont(bold);
-            CellStyle money = wb.createCellStyle();
-            money.setDataFormat(wb.createDataFormat().getFormat("#,##0.00;(#,##0.00)"));
-            CellStyle moneyBold = wb.createCellStyle();
-            moneyBold.cloneStyleFrom(money);
-            moneyBold.setFont(bold);
+            Map<String, CellStyle> figures = new HashMap<>();
             CellStyle textBold = wb.createCellStyle();
             textBold.setFont(bold);
             CellStyle pct = wb.createCellStyle();
@@ -149,15 +165,21 @@ public class ReportExporter {
             sheet.createFreezePane(0, rowNo);
             for (ReportBody.Row row : r.rows()) {
                 Row xr = sheet.createRow(rowNo++);
-                boolean percentRow = "percent".equals(row.values().get("_format"));
                 for (int i = 0; i < r.columns().size(); i++) {
                     ReportBody.Column col = r.columns().get(i);
                     Object v = cell(row, col);
                     Cell c = xr.createCell(i);
                     if (v instanceof BigDecimal b) {
                         c.setCellValue(b.doubleValue());
-                        c.setCellStyle("percent".equals(col.type()) || percentRow ? pct : row.bold() ? moneyBold
-                                : money);
+                        String plain = pattern(col, b);
+                        c.setCellStyle(percent(row, col) ? pct : figures.computeIfAbsent(plain + row.bold(), k -> {
+                            CellStyle style = wb.createCellStyle();
+                            style.setDataFormat(wb.createDataFormat().getFormat(plain + ";(" + plain + ")"));
+                            if (row.bold()) {
+                                style.setFont(bold);
+                            }
+                            return style;
+                        }));
                     } else if (v instanceof Number n) {
                         c.setCellValue(n.doubleValue());
                     } else if (v != null) {
@@ -169,7 +191,7 @@ public class ReportExporter {
                 }
             }
             for (int i = 0; i < r.columns().size(); i++) {
-                sheet.setColumnWidth(i, i == 0 ? 50 * 256 : 18 * 256);
+                sheet.setColumnWidth(i, (i == 0 ? 50 : "note".equals(r.columns().get(i).type()) ? 60 : 18) * 256);
             }
             wb.write(out);
             return out.toByteArray();
@@ -184,6 +206,97 @@ public class ReportExporter {
     }
 
     // ---------------------------------------------------------------- PDF
+
+    private static final float SIZE = 8;
+
+    /** What a cell needs beside its text, in points. */
+    private static final float PADDING = 6;
+
+    /** A longer word of a text, such as an address, may still be broken. */
+    private static final float LONGEST_WORD = 90;
+
+    private static String printed(ReportBody.Row row, ReportBody.Column c) {
+        Object v = cell(row, c);
+        if (!(v instanceof BigDecimal b)) {
+            return v == null ? "" : v.toString();
+        }
+        if (percent(row, c)) {
+            return format("#,##0.00", b) + "%";
+        }
+        String n = format(pattern(c, b), b.abs());
+        return b.signum() < 0 ? "(" + n + ")" : n;
+    }
+
+    private static String format(String pattern, BigDecimal v) {
+        return new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.ENGLISH)).format(v);
+    }
+
+    private static float[] widths(ReportResult r, float total) {
+        List<ReportBody.Column> columns = r.columns();
+        BaseFont bold = FontFactory.getFont(FontFactory.HELVETICA_BOLD, SIZE).getCalculatedBaseFont(false);
+        float[] usual = new float[columns.size()];
+        float[] needed = new float[columns.size()];
+        float[] figures = new float[columns.size()];
+        for (int i = 0; i < usual.length; i++) {
+            ReportBody.Column c = columns.get(i);
+            usual[i] = !c.isText() ? 1.2f : i == 0 || "note".equals(c.type()) ? 3f : 1.6f;
+            needed[i] = longestWord(bold, c.label());
+            for (ReportBody.Row row : r.rows()) {
+                String text = printed(row, c);
+                needed[i] = Math.max(needed[i], c.isText() ? Math.min(LONGEST_WORD, longestWord(bold, text)) : bold
+                        .getWidthPoint(text, SIZE) + PADDING);
+            }
+            figures[i] = c.isText() ? 0 : needed[i];
+        }
+        float[] all = widths(total, usual, needed);
+        return all == usual ? widths(total, usual, figures) : all;
+    }
+
+    private static float longestWord(BaseFont font, String text) {
+        float out = 0;
+        for (String word : text.split("\\s+")) {
+            out = Math.max(out, font.getWidthPoint(word, SIZE) + PADDING);
+        }
+        return out;
+    }
+
+    /**
+     * Every column keeps its usual share as long as nothing in it has to be broken. Otherwise it gets what it needs, and the
+     * others divide the rest.
+     *
+     * @return {@code usual} itself when there is no room for everything that is needed
+     */
+    static float[] widths(float total, float[] usual, float[] needed) {
+        float sum = 0;
+        for (float n : needed) {
+            sum += n;
+        }
+        if (sum >= total) {
+            return usual;
+        }
+        float[] out = new float[usual.length];
+        boolean[] fixed = new boolean[usual.length];
+        for (boolean again = true; again;) {
+            float left = total;
+            float shares = 0;
+            for (int i = 0; i < out.length; i++) {
+                left -= fixed[i] ? needed[i] : 0;
+                shares += fixed[i] ? 0 : usual[i];
+            }
+            again = false;
+            for (int i = 0; i < out.length; i++) {
+                if (!fixed[i]) {
+                    out[i] = left * usual[i] / shares;
+                    if (out[i] < needed[i]) {
+                        out[i] = needed[i];
+                        fixed[i] = true;
+                        again = true;
+                    }
+                }
+            }
+        }
+        return out;
+    }
 
     byte[] pdf(ReportResult r) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -200,35 +313,20 @@ public class ReportExporter {
         doc.add(new Paragraph(" "));
         PdfPTable table = new PdfPTable(r.columns().size());
         table.setWidthPercentage(100);
-        float[] widths = new float[r.columns().size()];
-        for (int i = 0; i < widths.length; i++) {
-            widths[i] = "text".equals(r.columns().get(i).type()) ? (i == 0 ? 3f : 1.6f) : 1.2f;
-        }
-        table.setWidths(widths);
+        table.setWidths(widths(r, doc.right() - doc.left()));
         table.setHeaderRows(1);
-        var headFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8);
-        var bodyFont = FontFactory.getFont(FontFactory.HELVETICA, 8);
-        var boldFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8);
+        var headFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, SIZE);
+        var bodyFont = FontFactory.getFont(FontFactory.HELVETICA, SIZE);
+        var boldFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, SIZE);
         for (ReportBody.Column c : r.columns()) {
             PdfPCell cell = new PdfPCell(new Phrase(c.label(), headFont));
-            cell.setHorizontalAlignment("text".equals(c.type()) ? Element.ALIGN_LEFT : Element.ALIGN_RIGHT);
+            cell.setHorizontalAlignment(c.isText() ? Element.ALIGN_LEFT : Element.ALIGN_RIGHT);
             table.addCell(cell);
         }
-        DecimalFormat fmt = new DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.ENGLISH));
         for (ReportBody.Row row : r.rows()) {
-            boolean percentRow = "percent".equals(row.values().get("_format"));
             for (ReportBody.Column c : r.columns()) {
-                Object v = cell(row, c);
-                String text;
-                if (v instanceof BigDecimal b) {
-                    String n = fmt.format(b.abs());
-                    text = "percent".equals(c.type()) || percentRow ? fmt.format(b) + "%" : b.signum() < 0 ? "(" + n
-                            + ")" : n;
-                } else {
-                    text = v == null ? "" : v.toString();
-                }
-                PdfPCell cell = new PdfPCell(new Phrase(text, row.bold() ? boldFont : bodyFont));
-                cell.setHorizontalAlignment("text".equals(c.type()) || "date".equals(c.type()) ? Element.ALIGN_LEFT
+                PdfPCell cell = new PdfPCell(new Phrase(printed(row, c), row.bold() ? boldFont : bodyFont));
+                cell.setHorizontalAlignment(c.isText() || "date".equals(c.type()) ? Element.ALIGN_LEFT
                         : Element.ALIGN_RIGHT);
                 cell.setBorder(row.bold() ? PdfPCell.TOP : PdfPCell.NO_BORDER);
                 table.addCell(cell);

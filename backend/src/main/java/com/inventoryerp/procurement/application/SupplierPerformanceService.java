@@ -37,6 +37,14 @@ public class SupplierPerformanceService {
     /** Each 1 % paid over the ordered price costs 10 points of the price measure. */
     private static final BigDecimal PRICE_PENALTY = BigDecimal.TEN;
 
+    /** Posted receipts ({@code r}) with their order ({@code po}); needs {@code :org}. */
+    static final String RECEIPTS = " FROM \"GoodsReceiptNote\" r JOIN \"PurchaseOrder\" po ON po.id = r.\"purchaseOrderId\""
+            + " AND po.\"organizationId\" = r.\"organizationId\" WHERE r.\"organizationId\" = :org"
+            + " AND r.status::text = 'posted' AND r.\"deletedAt\" IS NULL";
+    static final String DATED = "count(*) FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL)";
+    static final String ON_TIME = "count(*) FILTER (WHERE company_day(r.\"receivedAt\") <="
+            + " company_day(po.\"expectedDeliveryDate\"))";
+
     private final JdbcClient jdbc;
 
     public SupplierPerformanceService(JdbcClient jdbc) {
@@ -74,14 +82,11 @@ public class SupplierPerformanceService {
             row.put("spend", Money.dec(r.get("spend")));
         }
         for (Map<String, Object> r : query("SELECT po.\"partnerId\", count(*) AS receipts,"
-                + " count(*) FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL) AS dated,"
-                + " count(*) FILTER (WHERE company_day(r.\"receivedAt\") <= company_day(po.\"expectedDeliveryDate\")) AS \"onTime\","
+                + " " + DATED + " AS dated, " + ON_TIME + " AS \"onTime\","
                 + " COALESCE(AVG(GREATEST(company_day(r.\"receivedAt\") - company_day(po.\"expectedDeliveryDate\"), 0))"
-                + " FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL), 0) AS \"avgDaysLate\""
-                + " FROM \"GoodsReceiptNote\" r JOIN \"PurchaseOrder\" po ON po.id = r.\"purchaseOrderId\""
-                + " AND po.\"organizationId\" = r.\"organizationId\" WHERE r.\"organizationId\" = ?"
-                + " AND r.status::text = 'posted' AND r.\"deletedAt\" IS NULL AND company_between(r.\"receivedAt\","
-                + " ?, ?)", "po.\"partnerId\"", partnerId, start, end, branchIds)) {
+                + " FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL), 0) AS \"avgDaysLate\"" + RECEIPTS.replace(":org",
+                        "?") + " AND company_between(r.\"receivedAt\", ?, ?)", "po.\"partnerId\"", partnerId, start, end,
+                branchIds)) {
             Map<String, Object> row = row(byPartner, r);
             long dated = ((Number) r.get("dated")).longValue();
             row.put("receipts", ((Number) r.get("receipts")).longValue());

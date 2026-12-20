@@ -101,6 +101,11 @@ public record PerfPeriod(Type type, LocalDate start, LocalDate end) {
         return !day.isBefore(start) && !day.isAfter(end);
     }
 
+    /** The name as the head of a narrow column: "Nov 2026" instead of "November 2026". */
+    public String shortLabel() {
+        return type == Type.MONTH ? start.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)) : label();
+    }
+
     /** English name for reports, exports and notifications; the web writes its own in the user's language. */
     public String label() {
         return switch (type) {

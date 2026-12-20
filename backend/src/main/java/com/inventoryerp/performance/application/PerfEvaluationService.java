@@ -26,15 +26,17 @@ public class PerfEvaluationService {
     private final PerfAccess access;
     private final PerfScorecards scorecards;
     private final PerfEvaluations evaluations;
+    private final PerfComparisons comparisons;
     private final PerfLifecycle life;
     private final TransactionTemplate tx;
 
     PerfEvaluationService(PerfSetup setup, PerfAccess access, PerfScorecards scorecards,
-            PerfEvaluations evaluations, PerfLifecycle life, PlatformTransactionManager txm) {
+            PerfEvaluations evaluations, PerfComparisons comparisons, PerfLifecycle life, PlatformTransactionManager txm) {
         this.setup = setup;
         this.access = access;
         this.scorecards = scorecards;
         this.evaluations = evaluations;
+        this.comparisons = comparisons;
         this.life = life;
         this.tx = new TransactionTemplate(txm);
     }
@@ -121,6 +123,7 @@ public class PerfEvaluationService {
             PerfLifecycle.assertStatus(card, "closed", "Only a closed scorecard can be opened again");
             evaluations.reopen(id, reason);
             life.save(card, Obj.of("status", "review", "reviewAt", PerfDb.now()));
+            comparisons.renewAfter(card);
             life.audit(id, "reopen", Obj.of("status", "closed"), Obj.of("status", "review", "reason", reason));
         });
         life.calculate(id, BusinessZone.today());

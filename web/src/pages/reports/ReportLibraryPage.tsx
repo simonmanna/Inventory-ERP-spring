@@ -1,5 +1,5 @@
 /**
- * Report Library (FR-0, ADR-S043): every accounting report in 15 categories. Engine reports open in the generic
+ * Report Library (FR-0, ADR-S043): every report by category. Engine reports open in the generic
  * viewer; reports with their own screen open that screen.
  */
 import { useMemo, useState } from 'react';
@@ -20,9 +20,9 @@ function ReportLink({ r }: { r: ReportDefinition }) {
       <div className="min-w-0">
         <div className="flex items-center gap-1.5 text-sm font-medium text-gray-900">
           {r.engine && <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-label={tx('Report engine')} />}
-          <span className="truncate">{r.title}</span>
+          <span className="truncate">{tx(r.title)}</span>
         </div>
-        {r.description && <p className="mt-0.5 line-clamp-2 text-xs text-gray-500">{r.description}</p>}
+        {r.description && <p className="mt-0.5 line-clamp-2 text-xs text-gray-500">{tx(r.description)}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <Badge variant="outline" className={`text-[10px] ${LEVEL_STYLE[r.level] ?? ''}`}>{tx(r.level.toLowerCase())}</Badge>

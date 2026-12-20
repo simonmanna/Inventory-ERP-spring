@@ -44,6 +44,12 @@ class PerfKpiSources {
         return source == null ? null : source.closed(key);
     }
 
+    /** Whether everything this KPI cannot do without is chosen, such as the budget; only a draft may lack it (LIF-2). */
+    boolean complete(String key, Map<String, String> filters) {
+        KpiDescriptor d = find(key);
+        return d == null || d.requiredFilters().stream().allMatch(f -> filters.containsKey(f.key()));
+    }
+
     Map<String, KpiParts> measure(KpiQuery query) {
         load();
         KpiSource source = sources.get(query.key());

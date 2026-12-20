@@ -110,8 +110,8 @@ public final class KpiMath {
     }
 
     /** The part of the target expected by now for a figure that builds up, else the full target (CAL-9). */
-    public static BigDecimal expected(KpiMethod method, BigDecimal target, long completedDays, long days) {
-        if (target == null || !method.buildsUp()) {
+    public static BigDecimal expected(KpiMethod method, KpiUnit unit, BigDecimal target, long completedDays, long days) {
+        if (target == null || !method.buildsUp(unit)) {
             return target;
         }
         long done = Math.clamp(completedDays, 0, days);
@@ -119,15 +119,15 @@ public final class KpiMath {
     }
 
     /** Ahead, on track, at risk or behind; "Too early" until a tenth of the period has passed (CAL-9, CAL-10). */
-    public static Progress progress(KpiMethod method, BigDecimal target, BigDecimal actual, boolean lowerIsBetter,
-            long completedDays, long days, Limits limits) {
+    public static Progress progress(KpiMethod method, KpiUnit unit, BigDecimal target, BigDecimal actual,
+            boolean lowerIsBetter, long completedDays, long days, Limits limits) {
         if (target == null || actual == null) {
             return Progress.NO_DATA;
         }
         if (completedDays * 10 < days) {
             return Progress.TOO_EARLY;
         }
-        BigDecimal pace = round(achievement(expected(method, target, completedDays, days), actual, lowerIsBetter));
+        BigDecimal pace = round(achievement(expected(method, unit, target, completedDays, days), actual, lowerIsBetter));
         if (pace.compareTo(limits.ahead()) >= 0) {
             return Progress.AHEAD;
         }

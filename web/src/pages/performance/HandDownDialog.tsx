@@ -21,7 +21,7 @@ export function HandDownDialog({ goal, onClose }: { goal: Goal; onClose: () => v
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{tx('Hand down: {{name}}', { name: goal.name })}</DialogTitle>
+          <DialogTitle>{tx('Hand down: {{name}}', { name: tx(goal.name) })}</DialogTitle>
           <DialogDescription>{tx('Each share goes onto a draft. Its manager completes it and submits it for approval.')}</DialogDescription>
         </DialogHeader>
         {isLoading && <Skeleton className="h-40" />}

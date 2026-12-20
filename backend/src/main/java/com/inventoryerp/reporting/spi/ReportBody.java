@@ -13,9 +13,15 @@ public record ReportBody(List<Column> columns, List<Row> rows, Map<String, Objec
         Map<String, Object> meta) {
 
     /**
-     * @param type {@code text}, {@code date}, {@code money}, {@code number} or {@code percent}
+     * @param type {@code text}, {@code note} (a longer text that wraps), {@code date}, {@code money}, {@code number} or
+     *     {@code percent}
      */
-    public record Column(String key, String label, String type) {}
+    public record Column(String key, String label, String type) {
+
+        public boolean isText() {
+            return "text".equals(type) || "note".equals(type);
+        }
+    }
 
     /**
      * @param kind {@code header}, {@code line}, {@code account}, {@code subtotal}, {@code total} or {@code kpi}

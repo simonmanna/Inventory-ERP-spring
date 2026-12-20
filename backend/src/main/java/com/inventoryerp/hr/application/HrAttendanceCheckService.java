@@ -78,6 +78,12 @@ public class HrAttendanceCheckService {
                 : Obj.merge(Obj.of("confirmed", true), row);
     }
 
+    /** Whether somebody confirmed both answers; before that the figures may not count anywhere (ATT-13). */
+    boolean confirmed() {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"HrAttendanceRule\" WHERE \"organizationId\" = ?)").param(org())
+                .query(Boolean.class).single();
+    }
+
     /** The answers in force: the confirmed ones, else the defaults. */
     Rules current() {
         return jdbc.sql("SELECT \"noRecordIsAbsence\", \"shiftsUsed\" FROM \"HrAttendanceRule\" WHERE \"organizationId\" = ?")
@@ -216,6 +222,14 @@ public class HrAttendanceCheckService {
     }
 
     // ---- figures -------------------------------------------------------------------------------------------------
+
+    /** The figures of everybody the check list shows for the period, without a record included. */
+    Map<String, Figures> figures(LocalDate from, LocalDate to) {
+        List<String> ids = List.copyOf(names(people.of(from, to).keySet(), null).keySet());
+        Map<String, Figures> out = new HashMap<>(figures(ids, from, to, current()));
+        ids.forEach(id -> out.putIfAbsent(id, Figures.NONE));
+        return out;
+    }
 
     /** The figures of these employees over the completed days of a period, by employee id. */
     Map<String, Figures> figures(Collection<String> employeeIds, LocalDate from, LocalDate to, Rules rules) {

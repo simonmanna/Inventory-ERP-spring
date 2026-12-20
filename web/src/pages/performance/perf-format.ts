@@ -103,9 +103,21 @@ export function periodLabel(type: PeriodType, start: string, end: string): strin
     : `${from.getFullYear()}/${String(to.getFullYear() % 100).padStart(2, '0')}`;
 }
 
+/** The same for the head of a column: "2 Nov", "Nov 26", "Oct – Dec 26", "2026/27". */
+export function shortPeriod(type: PeriodType, start: string, end: string): string {
+  const from = wallDay(start);
+  const lang = currentLang();
+  if (type === 'week') return dateAs(from, { day: 'numeric', month: 'short' }, lang);
+  if (type === 'month') return dateAs(from, { month: 'short', year: '2-digit' }, lang);
+  if (type === 'quarter') {
+    return `${dateAs(from, { month: 'short' }, lang)} – ${dateAs(wallDay(end), { month: 'short', year: '2-digit' }, lang)}`;
+  }
+  return periodLabel(type, start, end);
+}
+
 /** While the period runs, the rating only says where things stand today. */
 export const ratingNow = (card: Pick<ScorecardRow, 'rating' | 'status'>) =>
-  card.rating && card.status === 'active' ? tx('So far: {{rating}}', { rating: card.rating }) : card.rating;
+  card.rating && (card.status === 'active' ? tx('So far: {{rating}}', { rating: tx(card.rating) }) : tx(card.rating));
 
 export const percent = (v: number | null | undefined, digits = 1) =>
   v === null || v === undefined ? '—' : `${v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
@@ -131,8 +143,8 @@ export const signed = (v: number | null | undefined, m: Measured) =>
 /** Average, ratio and difference are made of two parts. */
 export const twoParts = (m: Method) => m === 'average' || m === 'ratio' || m === 'difference';
 
-/** Grows during the period, so it is compared with the part of the target expected by now. */
-export const buildsUp = (m: Method) => m === 'sum' || m === 'count' || m === 'difference';
+/** Grows during the period, so it is compared with the part of the target expected by now. A ratio in times does too. */
+export const buildsUp = ({ method: m, unit }: { method: Method; unit: string }) => m === 'sum' || m === 'count' || m === 'difference' || (m === 'ratio' && unit === 'times');
 
 /** What one goal measures: whose results, and limited to what. */
 export function measures(g: Pick<Goal, 'scope' | 'filters'>): string {

@@ -4,6 +4,9 @@ import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.performance.application.PerfScorecardService;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -28,6 +31,13 @@ public class PerfScorecardViewController {
     @GetMapping
     public Map<String, Object> get(@PathVariable String id) {
         return scorecards.get(id);
+    }
+
+    @GetMapping("/pdf")
+    public ResponseEntity<byte[]> pdf(@PathVariable String id) {
+        PerfScorecardService.Pdf pdf = scorecards.pdf(id);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).header(HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename=\"" + pdf.filename() + "\"").body(pdf.content());
     }
 
     /** The figures of each day, for the charts. */

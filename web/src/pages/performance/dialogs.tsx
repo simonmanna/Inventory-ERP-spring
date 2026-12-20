@@ -74,7 +74,7 @@ export function EntriesDialog({ goalId, onClose }: { goalId: string; onClose: ()
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{data?.goal.name ?? tx('Figures')}</DialogTitle>
+          <DialogTitle>{data ? tx(data.goal.name) : tx('Figures')}</DialogTitle>
           <DialogDescription>
             {data && `${data.scorecard.owner} · ${periodLabel(data.scorecard.periodType, data.scorecard.startDate, data.scorecard.endDate)}`}
           </DialogDescription>

@@ -1,10 +1,12 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis,
+  YAxis,
 } from 'recharts';
 import { AlertCircle, AlertTriangle, CheckCircle2, type LucideIcon } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
+import { pageDirection } from '@/lib/i18n/direction';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { compactNumber, SERIES_DARK, SERIES_LIGHT } from '@/pages/sales/reports/report-format';
@@ -55,11 +57,11 @@ export function DataDetails({ heads, rows }: { heads: string[]; rows: Array<Arra
       <summary className="cursor-pointer select-none hover:text-foreground">{tx('Show data')}</summary>
       <div className="mt-2 max-h-56 overflow-auto">
         <table className="w-full tabular-nums">
-          <thead><tr>{heads.map((h, i) => <th key={h} className={cn('sticky top-0 bg-card pb-1 pr-3 font-medium', i ? 'text-right' : 'text-left')}>{h}</th>)}</tr></thead>
+          <thead><tr>{heads.map((h, i) => <th key={h} className={cn('sticky top-0 bg-card pb-1 pe-3 font-medium', i ? 'text-end' : 'text-start')}>{h}</th>)}</tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={String(r[0])} className="border-t border-border/50">
-                {r.map((c, i) => <td key={i} className={cn('py-0.5 pr-3', i ? 'text-right' : 'text-left')}>{c}</td>)}
+                {r.map((c, i) => <td key={i} className={cn('py-0.5 pe-3', i ? 'text-end' : 'text-start')}>{c}</td>)}
               </tr>
             ))}
           </tbody>
@@ -83,10 +85,14 @@ interface TrendProps {
   onHero?: boolean;
   /** Shorter form for the axis, where the full figure would not fit. */
   axisFormat?: (n: number) => string;
+  /** Lines only: leave a missing value open instead of joining its neighbours. */
+  gaps?: boolean;
+  /** Lines only: a fixed level to compare with, such as 100 %. */
+  reference?: { value: number; label: string };
 }
 
 /** Bars, stacked bars, an area or lines over time: always one y-scale. */
-export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format = compactNumber, height = 240, onHero, axisFormat }: TrendProps) {
+export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format = compactNumber, height = 240, onHero, axisFormat, gaps, reference }: TrendProps) {
   const palette = useSeries();
   const color = (s: TrendSeries, i: number) => s.color ?? palette[i % palette.length];
   const ink = onHero ? 'var(--sb-text)' : 'hsl(var(--muted-foreground))';
@@ -105,7 +111,7 @@ export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format
       <CartesianGrid vertical={false} {...grid} />
       <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} minTickGap={18} />
       <YAxis tickFormatter={(v: number) => (axisFormat ?? format)(v)} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} width={52} tickCount={4} />
-      <Tooltip contentStyle={TIP} cursor={kind === 'bars' || kind === 'stacked' ? { fill: ink, fillOpacity: 0.08 } : { stroke: ink, strokeOpacity: 0.4 }} formatter={(v: number, name: string) => [format(Number(v)), name]} />
+      <Tooltip contentStyle={TIP} wrapperStyle={{ direction: pageDirection() }} cursor={kind === 'bars' || kind === 'stacked' ? { fill: ink, fillOpacity: 0.08 } : { stroke: ink, strokeOpacity: 0.4 }} formatter={(v: number, name: string) => [format(Number(v)), name]} />
     </>
   );
   const animate = !reduced();
@@ -113,6 +119,8 @@ export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format
   return (
     <div>
       {series.length > 1 && <div className="mb-2"><Legend onHero={onHero} items={series.map((s, i) => ({ label: s.label, color: color(s, i) }))} /></div>}
+      {/* the axes are drawn from left to right in every language */}
+      <div dir="ltr">
       <ResponsiveContainer width="100%" height={height}>
         {kind === 'area' ? (
           <AreaChart {...common}>
@@ -124,8 +132,12 @@ export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format
         ) : kind === 'line' ? (
           <LineChart {...common}>
             {axes}
+            {reference && (
+              <ReferenceLine y={reference.value} ifOverflow="extendDomain" stroke={ink} strokeOpacity={0.6}
+                label={{ value: reference.label, position: 'insideBottomRight', fontSize: 11, fill: ink }} />
+            )}
             {series.map((s, i) => (
-              <Line key={s.key} dataKey={s.key} name={s.label} type="monotone" stroke={color(s, i)} strokeWidth={2} connectNulls dot={data.length <= 14 ? { r: 4, stroke: surface, strokeWidth: 2, fill: color(s, i) } : false} isAnimationActive={animate} activeDot={{ r: 4, stroke: surface, strokeWidth: 2 }} />
+              <Line key={s.key} dataKey={s.key} name={s.label} type="monotone" stroke={color(s, i)} strokeWidth={2} connectNulls={!gaps} dot={data.length <= 14 ? { r: 4, stroke: surface, strokeWidth: 2, fill: color(s, i) } : false} isAnimationActive={animate} activeDot={{ r: 4, stroke: surface, strokeWidth: 2 }} />
             ))}
           </LineChart>
         ) : (
@@ -138,6 +150,7 @@ export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format
           </BarChart>
         )}
       </ResponsiveContainer>
+      </div>
       {!onHero && <DataDetails heads={[tx('Period'), ...series.map((s) => s.label)]} rows={data.map((r) => [String(r[xKey]), ...series.map((s) => (r[s.key] == null ? '—' : format(Number(r[s.key]))))])} />}
     </div>
   );

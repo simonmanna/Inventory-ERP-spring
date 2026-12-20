@@ -8,9 +8,9 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.performance.spi.KpiDescriptor;
 import com.inventoryerp.performance.spi.KpiFilter;
 import com.inventoryerp.performance.spi.KpiMethod;
-import com.inventoryerp.performance.spi.KpiOwner;
 import com.inventoryerp.performance.spi.KpiParts;
 import com.inventoryerp.performance.spi.KpiQuery;
+import com.inventoryerp.performance.spi.KpiShare;
 import com.inventoryerp.performance.spi.KpiSource;
 import com.inventoryerp.performance.spi.KpiTarget;
 import com.inventoryerp.performance.spi.KpiTargetQuery;
@@ -19,8 +19,6 @@ import com.inventoryerp.sales.application.SalesReportKit.Filter;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,9 +41,6 @@ class SalesKpiSource implements KpiSource {
     private static final Set<KpiFilter> BRANCH = Set.of(KpiFilter.BRANCH);
     private static final Set<KpiFilter> BRANCH_CATEGORY = Set.of(KpiFilter.BRANCH, KpiFilter.CATEGORY);
     private static final Set<String> READ = Set.of(Permissions.SALES__REPORT_READ);
-
-    /** What one salesperson did; a null salesperson holds what belongs to nobody (SRC-5). */
-    private record Share(String salesperson, BigDecimal part, BigDecimal whole) {}
 
     private final SalesDb db;
     private final SalesReportFacts facts;
@@ -87,7 +82,7 @@ class SalesKpiSource implements KpiSource {
 
     @Override
     public Map<String, KpiParts> measure(KpiQuery q) {
-        List<Share> shares = switch (q.key()) {
+        List<KpiShare> shares = switch (q.key()) {
             case NET_SALES -> sold(q, "sum(f.revenue)", "NULL");
             case UNITS -> sold(q, "sum(f.\"baseQty\")", "NULL");
             case PROFIT -> sold(q, "sum(f.revenue)", "sum(f.cost)");
@@ -96,23 +91,8 @@ class SalesKpiSource implements KpiSource {
             case CASH -> cash(q);
             default -> throw new IllegalArgumentException("Unknown sales KPI " + q.key());
         };
-        boolean two = PROFIT.equals(q.key());
-        Map<String, KpiParts> out = new LinkedHashMap<>();
-        for (KpiOwner o : q.owners()) {
-            BigDecimal part = BigDecimal.ZERO;
-            BigDecimal whole = BigDecimal.ZERO;
-            // a salesperson without a login is stored by their employee id
-            Set<String> own = new HashSet<>(o.userIds());
-            own.addAll(o.employeeIds());
-            for (Share s : shares) {
-                if (o.wholeCompany() || own.contains(s.salesperson())) {
-                    part = part.add(s.part());
-                    whole = whole.add(s.whole());
-                }
-            }
-            out.put(o.key(), KpiParts.of(part, two ? whole : null)); // nothing sold is a real zero (CAL-6)
-        }
-        return out;
+        // nothing sold is a real zero (CAL-6)
+        return KpiShare.perOwner(q.owners(), shares, PROFIT.equals(q.key()));
     }
 
     /** LIF-11: the sales targets of the same measure, person or team, days, branch and category. */
@@ -146,13 +126,13 @@ class SalesKpiSource implements KpiSource {
                         Permissions.SALES__REPORT_READ)).toList();
     }
 
-    private List<Share> shares(String sql, List<Object> params) {
-        return db.rows(sql, params).stream().map(r -> new Share(str(r.get("sp")), dec(r.get("part")), dec(r.get("whole"))))
+    private List<KpiShare> shares(String sql, List<Object> params) {
+        return db.rows(sql, params).stream().map(r -> new KpiShare(str(r.get("sp")), dec(r.get("part")), dec(r.get("whole"))))
                 .toList();
     }
 
     /** Net sales, units and cost: the sales fact of the report centre. */
-    private List<Share> sold(KpiQuery q, String part, String whole) {
+    private List<KpiShare> sold(KpiQuery q, String part, String whole) {
         String branch = q.filter(KpiFilter.BRANCH);
         Sql s = facts.base(new Filter(q.from(), q.to(), branch == null ? List.of() : List.of(branch), null, null, null,
                 q.filter(KpiFilter.CATEGORY), null, null, null, null, null, null, null, null, null, null, q.to()),
@@ -161,7 +141,7 @@ class SalesKpiSource implements KpiSource {
         return shares(s.toString(), s.params);
     }
 
-    private List<Share> orders(KpiQuery q) {
+    private List<KpiShare> orders(KpiQuery q) {
         Sql s = new Sql("SELECT \"ownerId\" AS sp, count(*) AS part, NULL AS whole FROM \"SalesOrder\" WHERE"
                 + " \"organizationId\" = ? AND " + SalesTargetService.CONFIRMED, org(), q.from(), until(q));
         s.eq("\"branchId\"", q.filter(KpiFilter.BRANCH)).add(" GROUP BY 1");
@@ -176,7 +156,7 @@ class SalesKpiSource implements KpiSource {
      * Each customer once, for whoever made their first sale. An office invoice carries a day and no time, so on the same
      * day the sale that was entered first is the first one.
      */
-    private List<Share> newCustomers(KpiQuery q) {
+    private List<KpiShare> newCustomers(KpiQuery q) {
         Sql s = new Sql("""
                 WITH sale AS (
                     SELECT d."partnerId", d."issueDate" AS at, d."createdAt" AS made, d.id, d."branchId",
@@ -207,7 +187,7 @@ class SalesKpiSource implements KpiSource {
      * Receipts less refunds. What a receipt paid counts for the salesperson of that invoice, what it has not paid yet for
      * the customer's salesperson. A refund counts against the invoice or credit note it belongs to.
      */
-    private List<Share> cash(KpiQuery q) {
+    private List<KpiShare> cash(KpiQuery q) {
         String branch = q.filter(KpiFilter.BRANCH);
         Sql s = new Sql("""
                 WITH pay AS (

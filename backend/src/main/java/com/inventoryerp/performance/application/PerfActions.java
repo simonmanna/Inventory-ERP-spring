@@ -8,6 +8,7 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.performance.application.PerfAccess.Condition;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
 import com.inventoryerp.performance.application.PerfActionService.Filter;
+import com.inventoryerp.performance.spi.PerformanceFacts;
 import com.inventoryerp.shared.web.PageResult;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -96,6 +97,26 @@ class PerfActions {
                     "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
         }
         return PageResult.of(json(q.rows(pageSize, (long) (page - 1) * pageSize), viewer), page, pageSize, q.count());
+    }
+
+    /** For the report centre: due between the days of the filter; {@code employeeId} has to do it or is the one concerned. */
+    List<Map<String, Object>> report(PerformanceFacts.Filter f, PerfSelection cards, Viewer viewer, int limit) {
+        Query q = new Query(viewer, true);
+        Condition chosen = cards.condition();
+        q.and(chosen.sql(), chosen.params().toArray());
+        q.and("a.\"dueDate\" BETWEEN ? AND ?", f.from(), f.to());
+        if ("overdue".equals(f.state())) {
+            q.and("a.status = 'open' AND a.\"dueDate\" < ?", BusinessZone.today());
+        } else if (f.state() != null && !f.state().isBlank()) {
+            q.and("a.status = ?", f.state());
+        }
+        if (f.employeeId() != null && !f.employeeId().isBlank()) {
+            q.and("(a.\"ownerId\" = ? OR s.\"employeeId\" = ?)", f.employeeId(), f.employeeId());
+        }
+        if (f.kpiId() != null && !f.kpiId().isBlank()) {
+            q.and("g.\"kpiId\" = ?", f.kpiId());
+        }
+        return json(q.rows(limit, 0), viewer);
     }
 
     /** Null when it does not exist for this reader. */

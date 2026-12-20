@@ -39,11 +39,11 @@ export function ActionList({ actions, withScorecard, className }: { actions: Cor
               <div className="break-words font-medium">{a.title}</div>
               <div className="text-xs text-muted-foreground">
                 {a.owner.name} · <span className={a.overdue ? 'font-medium text-rose-700 dark:text-rose-400' : undefined}>{tx('due {{day}}', { day: wallDate(a.dueDate) })}</span>
-                {!withScorecard && a.goal && ` · ${a.goal.name}`}
+                {!withScorecard && a.goal && ` · ${tx(a.goal.name)}`}
               </div>
               {withScorecard && a.scorecard && (
                 <Link to={`/performance/scorecards/${a.scorecard.id}?tab=actions`} className="text-xs text-primary hover:underline">
-                  {a.goal?.name} · {LEVEL_LABEL[a.scorecard.level]}: {a.scorecard.owner} · {periodLabel(a.scorecard.periodType, a.scorecard.startDate, a.scorecard.endDate)}
+                  {a.goal && tx(a.goal.name)} · {LEVEL_LABEL[a.scorecard.level]}: {a.scorecard.owner} · {periodLabel(a.scorecard.periodType, a.scorecard.startDate, a.scorecard.endDate)}
                 </Link>
               )}
               {a.note && <p className="mt-1 whitespace-pre-line break-words">{a.note}</p>}
@@ -99,7 +99,7 @@ export function ActionDialog({ goal, action, onClose }: { goal?: Ref; action?: C
       <DialogContent className="w-[calc(100vw-2rem)] max-w-lg">
         <DialogHeader>
           <DialogTitle>{action ? tx('Change action') : tx('New corrective action')}</DialogTitle>
-          <DialogDescription>{goal?.name ?? action?.goal?.name}</DialogDescription>
+          <DialogDescription>{tx(goal?.name ?? action?.goal?.name ?? '')}</DialogDescription>
         </DialogHeader>
         <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (ready) save(); }}>
           <Field label={`${tx('What will be done?')} *`} htmlFor="action-title">

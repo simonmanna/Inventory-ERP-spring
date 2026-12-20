@@ -287,6 +287,7 @@ class PerfLifecycle {
         } else if ("evaluation".equals(kind)) {
             evaluations.decided(id, true);
             save(card, Obj.of("status", "closed", "requestId", null, "requestKind", null));
+            comparisons.renewAfter(card);
             audit(id, "approve", Obj.of("status", "evaluated"), Obj.of("status", "closed", "overall", card.get("overall"),
                     "rating", card.get("rating"), "comment", comment));
         } else {
@@ -327,7 +328,10 @@ class PerfLifecycle {
         return failed;
     }
 
-    /** Earlier periods change rarely: their figures are read once a day, and for a goal that is new or changed. */
+    /**
+     * Earlier periods change rarely: their figures are read once a day, for a goal that is new or changed, and after an
+     * earlier scorecard was closed or opened again.
+     */
     void compare(String id) {
         List<String> due = tx.execute(s -> comparisons.due(id));
         comparisons.calculate(due);
