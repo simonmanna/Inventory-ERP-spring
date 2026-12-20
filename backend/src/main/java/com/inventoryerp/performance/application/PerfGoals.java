@@ -73,6 +73,11 @@ class PerfGoals {
                     weights.get(i));
             if (g.input().id() != null) {
                 db.patch("PerfGoal", g.input().id(), data);
+                Map<String, Object> was = existing.get(g.input().id());
+                if (!g.scope().equals(was.get("scope")) || !g.filters().equals(strings(was.get("filters")))) {
+                    db.update("DELETE FROM \"PerfGoalComparison\" WHERE \"goalId\" = ? AND \"organizationId\" = ?",
+                            g.input().id(), org()); // it measures something else now
+                }
             } else {
                 db.insert("PerfGoal", Obj.merge(copyOf(g.kpi()), Obj.merge(data, Obj.of("scorecardId", scorecardId))));
             }

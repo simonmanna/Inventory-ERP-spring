@@ -40,8 +40,8 @@ public class PerfNightlyJob {
     @SchedulerLock(name = "performance-figures", lockAtMostFor = "PT2H")
     public void tick() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT s.\"organizationId\" FROM \"PerfScorecard\" s JOIN \"Organization\" o"
-                + " ON o.id = s.\"organizationId\" WHERE s.status IN ('submitted', 'active', 'review') AND o.\"deletedAt\" IS"
-                + " NULL AND o.status::text = 'active'").query(String.class).list();
+                + " ON o.id = s.\"organizationId\" WHERE s.status IN ('draft', 'submitted', 'active', 'review') AND"
+                + " o.\"deletedAt\" IS NULL AND o.status::text = 'active'").query(String.class).list();
         for (String org : orgs) {
             try {
                 TenantContext.run(TenantStore.organization(org), () -> {

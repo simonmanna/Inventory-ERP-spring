@@ -55,18 +55,21 @@ public class PerfScorecardService {
     private final PerfScorecards scorecards;
     private final PerfGoals goals;
     private final PerfFigures figures;
+    private final PerfComparisons comparisons;
     private final ApprovalsService approvals;
     private final AuditService audit;
     private final TransactionTemplate tx;
 
     PerfScorecardService(PerfDb db, PerfSetup setup, PerfAccess access, PerfScorecards scorecards, PerfGoals goals,
-            PerfFigures figures, ApprovalsService approvals, AuditService audit, PlatformTransactionManager txm) {
+            PerfFigures figures, PerfComparisons comparisons, ApprovalsService approvals, AuditService audit,
+            PlatformTransactionManager txm) {
         this.db = db;
         this.setup = setup;
         this.access = access;
         this.scorecards = scorecards;
         this.goals = goals;
         this.figures = figures;
+        this.comparisons = comparisons;
         this.approvals = approvals;
         this.audit = audit;
         this.tx = new TransactionTemplate(txm);
@@ -85,6 +88,11 @@ public class PerfScorecardService {
     public Map<String, Object> get(String id) {
         settle(id);
         return scorecards.detail(id);
+    }
+
+    /** The figures of each day, for the charts of one scorecard. */
+    public Map<String, Object> progress(String id) {
+        return tx.execute(s -> scorecards.progress(id));
     }
 
     public Map<String, Object> company(String periodType, LocalDate day) {
@@ -137,6 +145,7 @@ public class PerfScorecardService {
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("There is already a scorecard for this owner and period");
         }
+        compare(id);
         return scorecards.detail(id);
     }
 
@@ -194,6 +203,7 @@ public class PerfScorecardService {
             audit(id, "update", Obj.of("expectations", card.get("expectations")), Obj.of("expectations", expectations,
                     "goals", inputs == null ? null : inputs.size()));
         });
+        compare(id);
         return scorecards.detail(id);
     }
 
@@ -422,6 +432,13 @@ public class PerfScorecardService {
         if (!failed.isEmpty()) {
             log.warn("Scorecard {}: not updated: {}", id, failed);
         }
+        compare(id);
+    }
+
+    /** Earlier periods change rarely: their figures are read once a day, and for a goal that is new or changed. */
+    private void compare(String id) {
+        List<String> due = tx.execute(s -> comparisons.due(id));
+        comparisons.calculate(due);
     }
 
     // ---- shared ----------------------------------------------------------------------------------------------------

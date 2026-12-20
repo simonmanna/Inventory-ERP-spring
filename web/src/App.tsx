@@ -14,6 +14,7 @@ import { shopFloorRoutes } from '@/pages/manufacturing/shop-floor/routes';
 import { planningBoardRoutes } from '@/pages/manufacturing/planning-board/routes';
 import { mfgCostingRoutes } from '@/pages/manufacturing/costing/routes';
 import { plmRoutes } from '@/pages/manufacturing/plm/routes';
+import { performanceRoutes } from '@/pages/performance/routes';
 import { RequirePermission } from '@/components/require-permission';
 import { RequireReport } from '@/components/require-report';
 import { PERMISSIONS } from '@erp/shared';
@@ -633,6 +634,8 @@ const appRoutes = (
             <Route path="/repair/contracts" element={<RepairContractsPage />} />
             <Route path="/repair/reports" element={<RequireReport reportId="repair.reports"><RepairReportsPage /></RequireReport>} />
 
+            {/* Performance and goals (ADR-S104) */}
+            {performanceRoutes}
             {/* Workforce Management (HR) — static segments before /hr/employees/:id */}
             <Route path="/hr" element={<HrDashboardPage />} />
             {/* Self-service and team live under /hr but must precede the

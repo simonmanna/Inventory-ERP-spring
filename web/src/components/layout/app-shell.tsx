@@ -897,6 +897,18 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
+    // Performance and goals (ADR-S104): an add-on of HR with its own switch on the Modules screen.
+    zone: 'People',
+    title: 'Performance & Goals',
+    icon: Target,
+    items: [
+      { to: '/performance', label: tx('Company Performance'), icon: LayoutDashboard, permission: [PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/me', label: tx('My Goals'), icon: UserCircle, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
+      { to: '/performance/scorecards', label: tx('Scorecards'), icon: ClipboardList, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
+    ],
+  },
+  {
     // Project management (ADR-S062): projects, task boards, timesheets and reports.
     zone: 'People',
     title: 'Projects',
