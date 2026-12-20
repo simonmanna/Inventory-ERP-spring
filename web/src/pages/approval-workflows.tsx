@@ -111,10 +111,14 @@ const opsFor = (type: string | undefined) =>
 
 const SCOPE_LABEL: Record<ApproverScope, string> = {
   department_manager: tx('Dynamic Department Head'),
+  line_manager: tx("Submitter's line manager"),
   user: tx('Specific users'),
   role: tx('Role'),
   permission: tx('Permission holders'),
 };
+
+/** These scopes name exactly one person, so one approval is all a stage can ask for. */
+const onePerson = (scope: ApproverScope) => scope === 'department_manager' || scope === 'line_manager';
 
 const PRIORITIES: Priority[] = ['low', 'medium', 'high', 'critical'];
 
@@ -448,6 +452,8 @@ function assigneeText(
   switch (s.approverScope) {
     case 'department_manager':
       return tx('Dynamic Department Head');
+    case 'line_manager':
+      return tx("Submitter's line manager");
     case 'user': {
       const names = (s.approverUserIds ?? []).map((id) => meta?.users.find((u) => u.id === id)?.name ?? id);
       return names.join(', ') || tx('No users');
@@ -1221,9 +1227,12 @@ function StageEditor({
         <select
           className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
           value={stage.approverScope}
-          onChange={(e) => onChange({ approverScope: e.target.value as ApproverScope })}
+          onChange={(e) => {
+            const approverScope = e.target.value as ApproverScope;
+            onChange(onePerson(approverScope) ? { approverScope, requiredCount: 1 } : { approverScope });
+          }}
         >
-          {(['department_manager', 'user', 'role', 'permission'] as ApproverScope[]).map((s) => (
+          {(['department_manager', 'line_manager', 'user', 'role', 'permission'] as ApproverScope[]).map((s) => (
             <option key={s} value={s}>
               {SCOPE_LABEL[s]}
             </option>
@@ -1243,6 +1252,12 @@ function StageEditor({
               <>
                 <div>{tx('Department')}</div>
                 <div className="text-muted-foreground">{tx('Dynamic Department Head')}</div>
+              </>
+            )}
+            {stage.approverScope === 'line_manager' && (
+              <>
+                <div>{tx('Line manager')}</div>
+                <div className="text-muted-foreground">{tx("Submitter's line manager")}</div>
               </>
             )}
             {stage.approverScope === 'user' && (
@@ -1304,6 +1319,7 @@ function StageEditor({
             type="number"
             min={1}
             className="h-8 w-20"
+            disabled={onePerson(stage.approverScope)}
             value={stage.requiredCount}
             onChange={(e) => onChange({ requiredCount: Math.max(1, Number(e.target.value) || 1) })}
           />

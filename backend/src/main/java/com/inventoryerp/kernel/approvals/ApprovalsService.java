@@ -20,6 +20,7 @@ import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -55,18 +56,26 @@ import tools.jackson.databind.json.JsonMapper;
  * holders of {@code approvals:decide}, and an incomplete, broken or removed rule lets nobody approve
  * ({@link ApprovalBlock}). Such a request waits until its rule is repaired, approvers being looked up on every call, or
  * until another holder of {@code approvals:manage} sends it back.
+ *
+ * <p>ADR-S104: a stage may be decided by the requester's line manager, and the document types a module names in
+ * {@link StrictApprovals} are approved more strictly and can be delegated ({@link ApprovalDelegationService}).
  */
 @Service
 public class ApprovalsService {
 
     /** Step scope: the manager of the document's department decides, not permission holders. */
     public static final String DEPARTMENT_MANAGER = "department_manager";
+    /** Step scope: the line manager of whoever submitted the document decides. */
+    public static final String LINE_MANAGER = "line_manager";
+    /** Scopes that name exactly one person. */
+    static final Set<String> ONE_PERSON_SCOPES = Set.of(DEPARTMENT_MANAGER, LINE_MANAGER);
     /** Step scope: the users listed in {@code approverUserIds} decide. */
     public static final String USER = "user";
     /** Step scope: the holders of any role in {@code approverRoleIds} decide. */
     public static final String ROLE = "role";
     /** Every scope a stage can be saved with; {@code permission} is the default. */
-    public static final List<String> APPROVER_SCOPES = List.of("permission", DEPARTMENT_MANAGER, USER, ROLE);
+    public static final List<String> APPROVER_SCOPES = List.of("permission", DEPARTMENT_MANAGER, LINE_MANAGER, USER,
+            ROLE);
     /** Not a scope but an answer: nobody can decide now, see {@link ApprovalBlock}. */
     public static final String NOBODY = "nobody";
     /** {@code currentStep} of a request whose rule matched without a stage for it. Real stages start at 1. */
@@ -84,10 +93,12 @@ public class ApprovalsService {
     private final SegregationOfDutiesService sod;
     private final ObjectProvider<ApprovalOrgDirectory> directory;
     private final ApprovalAssignees assignees;
+    private final ApprovalDelegationService delegations;
 
     public ApprovalsService(EntityManager em, AuditService audit, EventBus events, PermissionService permissions,
             ApprovalLimitService limits, SegregationOfDutiesService sod,
-            ObjectProvider<ApprovalOrgDirectory> directory, ApprovalAssignees assignees) {
+            ObjectProvider<ApprovalOrgDirectory> directory, ApprovalAssignees assignees,
+            ApprovalDelegationService delegations) {
         this.em = em;
         this.audit = audit;
         this.events = events;
@@ -96,6 +107,7 @@ public class ApprovalsService {
         this.sod = sod;
         this.directory = directory;
         this.assignees = assignees;
+        this.delegations = delegations;
     }
 
     record Workflow(ApprovalWorkflow row, List<ApprovalStep> steps) {}
@@ -143,6 +155,19 @@ public class ApprovalsService {
 
         String requesterId() {
             return requesterId;
+        }
+
+        /** The requester and everybody named in {@code makerIds}. */
+        Set<String> makers() {
+            Set<String> out = new LinkedHashSet<>();
+            if (requesterId != null) {
+                out.add(requesterId);
+            }
+            String named = text(snapshot, "makerIds");
+            if (named != null) {
+                out.addAll(List.of(named.split(",")));
+            }
+            return out;
         }
 
         boolean matches(String conditionBranchId, String conditionDepartmentId) {
@@ -251,14 +276,22 @@ public class ApprovalsService {
         return com.inventoryerp.kernel.common.JsNumbers.number(String.valueOf(a));
     }
 
-    /** Create a request (or {@code null} when no workflow/step applies). */
+    /**
+     * Create a request (or {@code null} when no workflow/step applies). A {@link StrictApprovals} document is refused
+     * instead when nobody could approve it, see {@link #nobodyApproves}.
+     */
     @Transactional
     public Map<String, Object> requestApproval(String entityType, String entityId, Map<String, Object> snapshot,
             String policyId) {
         String orgId = TenantContext.organizationId();
         Scope scope = new Scope(snapshot, TenantContext.userId());
         Workflow wf = resolveWorkflow(entityType, scope);
-        if (!needsApproval(wf, scope)) {
+        if (delegations.strict(entityType)) {
+            String why = nobodyApproves(entityType, wf, scope);
+            if (why != null) {
+                throw ApiException.badRequest("Nobody can approve this yet: " + why);
+            }
+        } else if (!needsApproval(wf, scope)) {
             return null;
         }
         ApprovalStep first = applicableSteps(wf, scope).stream().findFirst().orElse(null);
@@ -292,8 +325,48 @@ public class ApprovalsService {
     }
 
     /**
+     * Why a {@link StrictApprovals} document of this requester could not be approved if it were submitted now (APR-5), or
+     * {@code null} when every stage of its rule has enough people who may decide.
+     */
+    @Transactional(readOnly = true)
+    public String nobodyApproves(String entityType, Map<String, Object> snapshot, String requesterId) {
+        Scope scope = new Scope(snapshot, requesterId);
+        return nobodyApproves(entityType, resolveWorkflow(entityType, scope), scope);
+    }
+
+    private String nobodyApproves(String entityType, Workflow wf, Scope scope) {
+        if (wf == null) {
+            return ApprovalBlock.NO_RULE.text();
+        }
+        List<ApprovalStep> steps = applicableSteps(wf, scope);
+        if (steps.isEmpty()) {
+            return ApprovalBlock.STAGE_MISSING.text();
+        }
+        for (ApprovalStep step : steps) {
+            Deciders d = deciders(entityType, wf, step, null, scope, scope.requesterId());
+            if (d.blocked()) {
+                return d.block().text();
+            }
+            int people = eligible(d).size();
+            if (people < step.getRequiredCount()) {
+                return "stage \"" + step.getName() + "\" needs " + step.getRequiredCount() + " approval(s) and "
+                        + (people == 0 ? "nobody" : "only " + people) + " can give one";
+            }
+        }
+        return null;
+    }
+
+    /** The people who may decide, without their delegates: a person and their delegate count as one (APR-9). */
+    Set<String> eligible(Deciders d) {
+        Set<String> people = new LinkedHashSet<>(d.users() != null ? d.users() : assignees.holdersOf(d.permissions()));
+        people.removeAll(d.excluded());
+        return people;
+    }
+
+    /**
      * Decide the request's current step; one decision per (request, step, approver). Never the requester. While nobody
-     * can approve ({@link ApprovalBlock}), another holder of {@code approvals:manage} may still reject.
+     * can approve ({@link ApprovalBlock}), another holder of {@code approvals:manage} may still reject. A delegate's
+     * decision is recorded with the person they stand in for, and counts as that person's.
      */
     @Transactional
     public Map<String, Object> decide(String requestId, String status, String comment) {
@@ -328,23 +401,19 @@ public class ApprovalsService {
         Deciders deciders = deciders(req.getEntityType(), wf, step, policy, scope, req.getCreatedById());
 
         List<String> perms = permissions.current();
-        String refusal = deciders.refusal(userId, perms, !"rejected".equals(status));
-        if (refusal != null) {
-            throw ApiException.badRequest(refusal);
+        Standing standing = caller().standing(req.getEntityType(), deciders, !"rejected".equals(status));
+        if (standing.refusal() != null) {
+            throw ApiException.badRequest(standing.refusal());
         }
         if (userId.equals(req.getCreatedById())) {
             throw ApiException.badRequest("You cannot approve a request you created");
         }
+        if ("rejected".equals(status) && (comment == null || comment.isBlank())
+                && delegations.strict(req.getEntityType())) {
+            throw ApiException.badRequest("Give the reason for the rejection");
+        }
         if (sod.enforced(req.getEntityType())) {
-            Set<String> makers = new LinkedHashSet<>();
-            if (req.getCreatedById() != null) {
-                makers.add(req.getCreatedById());
-            }
-            String named = text(snapshot, "makerIds");
-            if (named != null) {
-                makers.addAll(List.of(named.split(",")));
-            }
-            sod.assertNotMaker(req.getEntityType(), "ApprovalRequest", req.getId(), userId, makers);
+            sod.assertNotMaker(req.getEntityType(), "ApprovalRequest", req.getId(), userId, scope.makers());
         }
         if ("approved".equals(status)) {
             limits.assertWithin(req.getEntityType(), scope.amount, scope.branchId,
@@ -352,18 +421,21 @@ public class ApprovalsService {
         }
         // sending a blocked request back is no second approval, so it is open to whoever approved an earlier step
         if (!deciders.blocked() && wf != null && Boolean.TRUE.equals(wf.row().getEnforceDistinctApprovers())
-                && decisions.stream()
-                .anyMatch(d -> userId.equals(d.getApproverId()) && d.getStepOrder() < req.getCurrentStep())) {
+                && decisions.stream().anyMatch(d -> standing.tookPart(d) && d.getStepOrder() < req.getCurrentStep())) {
             throw ApiException.badRequest("You already approved an earlier step (segregation of duties)");
         }
-        if (decisions.stream().anyMatch(d -> userId.equals(d.getApproverId()) && d.getStepOrder().equals(req.getCurrentStep()))) {
-            throw ApiException.badRequest("You already decided on this step");
+        for (ApprovalDecision d : decisions) {
+            if (standing.tookPart(d) && d.getStepOrder().equals(req.getCurrentStep())) {
+                throw ApiException.badRequest(userId.equals(d.getApproverId()) ? "You already decided on this step"
+                        : "A person and their delegate decide once on a step, and one of you already did");
+            }
         }
 
         ApprovalDecision decision = new ApprovalDecision();
         decision.setOrganizationId(orgId);
         decision.setRequestId(req.getId());
         decision.setApproverId(userId);
+        decision.setOnBehalfOfId(standing.onBehalfOf());
         decision.setStepOrder(req.getCurrentStep());
         decision.setStatus(DbEnum.fromValue(ApprovalStatus.class, status));
         decision.setComment(comment);
@@ -421,6 +493,9 @@ public class ApprovalsService {
         nv.put("status", nextStatus.value());
         nv.put("stepOrder", decidedStep);
         nv.put("comment", comment);
+        if (standing.onBehalfOf() != null) {
+            nv.put("onBehalfOf", standing.onBehalfOf());
+        }
         audit.recordInTx(AuditInput.of("ApprovalRequest", req.getId(), "approved".equals(status) ? "approve" : "reject",
                 null, nv));
         return EntityJson.of(req);
@@ -710,22 +785,28 @@ public class ApprovalsService {
     /**
      * Who may decide a step. {@code kind} is {@code department_manager}, {@code user} or {@code role} when named users
      * resolved ({@code users} then holds them), {@code permission} when a decider must hold one of {@code permissions},
-     * or {@code nobody} with the {@code block} that keeps everyone from approving.
+     * or {@code nobody} with the {@code block} that keeps everyone from approving. Nobody in {@code excluded} decides,
+     * for themselves or for others ({@link StrictApprovals}).
      */
-    record Deciders(String kind, Set<String> users, List<String> permissions, ApprovalBlock block) {
+    record Deciders(String kind, Set<String> users, List<String> permissions, ApprovalBlock block,
+            Set<String> excluded) {
 
         static Deciders named(String kind, Set<String> users) {
-            return new Deciders(kind, Set.copyOf(users), List.of(), null);
+            return new Deciders(kind, Set.copyOf(users), List.of(), null, Set.of());
+        }
+
+        Deciders without(Set<String> people) {
+            return new Deciders(kind, users, permissions, block, Set.copyOf(people));
         }
 
         /** Holders of any of these permissions; with none given, holders of {@code approvals:decide}. */
         static Deciders holders(List<String> permissions) {
             return new Deciders("permission", null,
-                    permissions.isEmpty() ? List.of(Permissions.APPROVALS__DECIDE) : permissions, null);
+                    permissions.isEmpty() ? List.of(Permissions.APPROVALS__DECIDE) : permissions, null, Set.of());
         }
 
         static Deciders nobody(ApprovalBlock block) {
-            return new Deciders(NOBODY, Set.of(), List.of(), block);
+            return new Deciders(NOBODY, Set.of(), List.of(), block, Set.of());
         }
 
         boolean blocked() {
@@ -737,6 +818,9 @@ public class ApprovalsService {
          * it back to the requester; approving it is refused to everyone.
          */
         String refusal(String userId, List<String> held, boolean approving) {
+            if (excluded.contains(userId)) {
+                return "You prepared this document or answer for it, so somebody else has to decide";
+            }
             if (block != null) {
                 return !approving && held.contains(Permissions.APPROVALS__MANAGE) ? null : block.refusal();
             }
@@ -744,11 +828,52 @@ public class ApprovalsService {
                 if (users.contains(userId)) {
                     return null;
                 }
-                return DEPARTMENT_MANAGER.equals(kind) ? "Only the department manager can decide on this step"
-                        : "You are not assigned to decide on this step";
+                return switch (kind) {
+                    case DEPARTMENT_MANAGER -> "Only the department manager can decide on this step";
+                    case LINE_MANAGER -> "Only the line manager can decide on this step";
+                    default -> "You are not assigned to decide on this step";
+                };
             }
             return permissions.stream().anyMatch(held::contains) ? null : "You are not allowed to decide on this step";
         }
+    }
+
+    /**
+     * By which right somebody decides: their own, or that of the person they stand in for ({@code onBehalfOf}).
+     * {@code refusal} says why they may not.
+     */
+    record Standing(String refusal, String userId, String onBehalfOf) {
+
+        /** Whether this person, or the one they stand in for, already took part in a decision (APR-9). */
+        boolean tookPart(ApprovalDecision d) {
+            String person = onBehalfOf == null ? userId : onBehalfOf;
+            return userId.equals(d.getApproverId())
+                    || person.equals(d.getOnBehalfOfId() == null ? d.getApproverId() : d.getOnBehalfOfId());
+        }
+    }
+
+    /** The signed-in user as the engine sees them; whom they stand in for is looked up once per document type. */
+    final class Caller {
+        private final String userId = TenantContext.userId();
+        private final List<String> held = permissions.current();
+        private final Map<String, List<String>> principals = new HashMap<>();
+
+        Standing standing(String entityType, Deciders deciders, boolean approving) {
+            String refusal = deciders.refusal(userId, held, approving);
+            if (refusal != null && !deciders.blocked() && !deciders.excluded().contains(userId)) {
+                for (String person : principals.computeIfAbsent(entityType, t -> delegations.principals(userId, t))) {
+                    if (deciders.refusal(person, permissions.permissionsOf(TenantContext.organizationId(), person),
+                            approving) == null) {
+                        return new Standing(null, userId, person);
+                    }
+                }
+            }
+            return new Standing(refusal, userId, null);
+        }
+    }
+
+    Caller caller() {
+        return new Caller();
     }
 
     /**
@@ -757,13 +882,20 @@ public class ApprovalsService {
      */
     Deciders deciders(String entityType, Workflow wf, ApprovalStep step, ApprovalPolicy policy, Scope scope,
             String requesterId) {
-        Deciders found = find(wf, step, policy, scope, requesterId);
+        if (delegations.strict(entityType)) {
+            return find(wf, step, policy, scope, scope.makers(), true).without(scope.makers());
+        }
+        Deciders found = find(wf, step, policy, scope, requesterId == null ? Set.of() : Set.of(requesterId), false);
         return found.blocked() && ControlledConfigService.ENTITY_TYPE.equals(entityType)
                 ? Deciders.holders(List.of(Permissions.APPROVALS__MANAGE)) : found;
     }
 
-    /** A named scope drops the requester. When nobody else resolves, the permissions chosen on the stage decide. */
-    private Deciders find(Workflow wf, ApprovalStep step, ApprovalPolicy policy, Scope scope, String requesterId) {
+    /**
+     * A named scope drops the requester and whoever else is {@code excluded}. When nobody else resolves, the permissions
+     * chosen on the stage decide.
+     */
+    private Deciders find(Workflow wf, ApprovalStep step, ApprovalPolicy policy, Scope scope, Set<String> excluded,
+            boolean strict) {
         if (wf == null) {
             return policy == null ? Deciders.nobody(ApprovalBlock.RULE_DELETED)
                     : Deciders.holders(nn(policy.getApproverPermissions()));
@@ -785,6 +917,16 @@ public class ApprovalsService {
             case DEPARTMENT_MANAGER -> {
                 named.addAll(departmentManager(scope));
                 none = ApprovalBlock.NO_DEPARTMENT_HEAD;
+                if (strict && !named.isEmpty() && excluded.containsAll(named)) {
+                    // APR-3: the head prepared it or is the subject of it, so it goes one level up
+                    kind = LINE_MANAGER;
+                    named.addAll(lineManager(scope));
+                    none = ApprovalBlock.NO_LINE_MANAGER;
+                }
+            }
+            case LINE_MANAGER -> {
+                named.addAll(lineManager(scope));
+                none = ApprovalBlock.NO_LINE_MANAGER;
             }
             case USER -> {
                 named.addAll(assignees.activeUsers(nn(step.getApproverUserIds())));
@@ -798,7 +940,7 @@ public class ApprovalsService {
                 return Deciders.holders(chosen);
             }
         }
-        named.remove(requesterId);
+        named.removeAll(excluded);
         if (!named.isEmpty()) {
             return Deciders.named(kind, named);
         }
@@ -814,6 +956,13 @@ public class ApprovalsService {
         ApprovalOrgDirectory dir = directory.getIfAvailable();
         String departmentId = scope.departmentId();
         String manager = dir == null || departmentId == null ? null : dir.departmentManagerOf(departmentId);
+        return manager == null ? Set.of() : assignees.activeUsers(List.of(manager));
+    }
+
+    /** The active user whom the requester reports to; empty without an employee record, a line manager or a login. */
+    private Set<String> lineManager(Scope scope) {
+        ApprovalOrgDirectory dir = directory.getIfAvailable();
+        String manager = dir == null || scope.requesterId() == null ? null : dir.lineManagerOf(scope.requesterId());
         return manager == null ? Set.of() : assignees.activeUsers(List.of(manager));
     }
 

@@ -249,6 +249,8 @@ const HrDashboardPage = lazy(() => import('@/pages/hr/HrDashboardPage').then((m)
 const HrEmployeesPage = lazy(() => import('@/pages/hr/HrEmployeesPage').then((m) => ({ default: m.HrEmployeesPage })));
 const HrEmployeeDetailPage = lazy(() => import('@/pages/hr/HrEmployeeDetailPage').then((m) => ({ default: m.HrEmployeeDetailPage })));
 const HrDepartmentsPage = lazy(() => import('@/pages/hr/HrDepartmentsPage').then((m) => ({ default: m.HrDepartmentsPage })));
+const HrTeamsPage = lazy(() => import('@/pages/hr/HrTeamsPage').then((m) => ({ default: m.HrTeamsPage })));
+const HrAttendanceCheckPage = lazy(() => import('@/pages/hr/HrAttendanceCheckPage').then((m) => ({ default: m.HrAttendanceCheckPage })));
 const HrPositionsPage = lazy(() => import('@/pages/hr/HrPositionsPage').then((m) => ({ default: m.HrPositionsPage })));
 const HrShiftsPage = lazy(() => import('@/pages/hr/HrShiftsPage').then((m) => ({ default: m.HrShiftsPage })));
 const HrAttendancePage = lazy(() => import('@/pages/hr/HrAttendancePage').then((m) => ({ default: m.HrAttendancePage })));
@@ -655,7 +657,9 @@ const appRoutes = (
             <Route path="/hr/employees" element={<HrEmployeesPage />} />
             <Route path="/hr/employees/:id" element={<HrEmployeeDetailPage />} />
             <Route path="/hr/departments" element={<HrDepartmentsPage />} />
+            <Route path="/hr/teams" element={<HrTeamsPage />} />
             <Route path="/hr/positions" element={<HrPositionsPage />} />
+            <Route path="/hr/attendance/check" element={<HrAttendanceCheckPage />} />
             <Route path="/hr/shifts" element={<HrShiftsPage />} />
             <Route path="/hr/attendance" element={<HrAttendancePage />} />
             <Route path="/hr/timesheets" element={<HrTimesheetsPage />} />

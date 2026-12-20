@@ -1414,3 +1414,27 @@ the same rule as `ProductVariantService.resolve`.
   2026-12-14; the 2026-12-08 label "Sales" is gone). Direct sales are "Direct Sales" (`sales-direct.md`).
 
 **Tests:** `SalesWalkInCustomerIT`.
+
+## Sales targets by measure, and the salesperson on invoices (2026-12-20, ADR-S104 PR 1, V865)
+
+Corrections of figures that were wrong. Approved with ADR-S104 (2026-12-19).
+
+| Where | Was | Is |
+|---|---|---|
+| Report centre: Sales Target vs Actual, Sales Target Achievement, Achievement by Salesperson, the target tile of the overview | Every target was compared with revenue, also "30 new customers". A target of a quarter or a year was compared with its first month | Each target is compared with its own measure over its own period, as on Commissions & Targets. New column "Measure" |
+| The same reports, totals | Money and numbers of customers were added up | Totals and chart cover one measure; with several, the revenue targets, and the report says so |
+| Sales Target Plan, Sales Budget vs Actual, forecast and monthly overviews | A target of any measure or period counted as the month's budget | Only monthly revenue targets are the month's budget; the plan shows every measure on its own line |
+| Gross-profit targets | Shown to everybody | Hidden from users who may not see cost |
+| Salesperson on an invoice and on a customer | The forms listed nobody (the list was read from the wrong field), and an employee sent through the API was stored with their employee id, which no sales report knows | The forms list logins, as on sales orders. An employee with a login is stored as that login; one without a login keeps the employee id and is shown by name |
+| Sales Analysis (AR), "by salesperson" | Found employees by their employee id only, so sales orders' salespeople were "No salesperson" | Finds the employee by login or id, else the user |
+
+V865 changes the salesperson of existing invoices and customers from an employee id to the employee's login. Commission
+and target figures of such a person go up by those sales. Check the number before deploying:
+
+```sql
+SELECT 'invoices' AS what, count(*) FROM "Document" d JOIN "HrEmployee" e ON e.id = d."salespersonId" AND e."userId" IS NOT NULL
+UNION ALL
+SELECT 'customers', count(*) FROM "Partner" p JOIN "HrEmployee" e ON e.id = p."salespersonId" AND e."userId" IS NOT NULL;
+```
+
+Tests: `SalesCommissionTargetIT` (`targetReportByMeasure`, `employeeAsSalesperson`), `SalesReportCenterIT`.

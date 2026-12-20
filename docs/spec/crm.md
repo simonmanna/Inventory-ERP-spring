@@ -429,6 +429,10 @@ must be HR employees with a login.
       they lead the team.
   - The HR employee "Sales teams" card gets "Add to sales team" (team + role) and a remove button per team.
   - Tests: CrmTeamsHrIT `membershipFromHr`. The CRM authorization matrix goes from 141 to 144 routes.
+- **Organisation teams (ADR-S104, 2026-12-20, V865):** every save of a sales team, and every member added or taken off,
+  also updates its organisation team in HR (`HrSalesTeamLink`), in the same transaction. Existing sales teams were copied
+  once by V865. A deleted sales team leaves an inactive organisation team behind for the past. The routes and answers of
+  this module are unchanged. Tests: `HrTeamsIT`.
 
 ```sql
 SELECT t.name AS team, u.email, CASE WHEN t."leaderId" = u.id THEN 'leader' ELSE 'member' END AS role,

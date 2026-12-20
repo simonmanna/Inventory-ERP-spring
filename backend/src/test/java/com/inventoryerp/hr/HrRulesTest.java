@@ -120,4 +120,16 @@ class HrRulesTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> HrDb.take("x", 50, 200))
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    @DisplayName("a list reads take and skip as Nest does, else the page and page size the web sends")
+    void pages() {
+        assertThat(HrDb.takeOf(Map.of(), 50, 200)).isEqualTo(50);
+        assertThat(HrDb.takeOf(Map.of("pageSize", "100"), 50, 200)).isEqualTo(100);
+        assertThat(HrDb.takeOf(Map.of("take", "20", "pageSize", "100"), 50, 200)).isEqualTo(20);
+        assertThat(HrDb.skipOf(Map.of(), 50)).isZero();
+        assertThat(HrDb.skipOf(Map.of("page", "3"), 100)).isEqualTo(200);
+        assertThat(HrDb.skipOf(Map.of("skip", "10", "page", "3"), 100)).isEqualTo(10);
+        assertThat(HrDb.skipOf(Map.of("page", "0"), 100)).isZero();
+    }
 }

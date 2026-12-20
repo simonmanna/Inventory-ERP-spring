@@ -1,9 +1,12 @@
 package com.inventoryerp.kernel.approvals;
 
 import com.inventoryerp.kernel.approvals.ApprovalAssignees.Person;
+import com.inventoryerp.kernel.approvals.ApprovalDelegationService.StandIn;
 import com.inventoryerp.kernel.approvals.ApprovalsService.Deciders;
 import com.inventoryerp.kernel.approvals.ApprovalsService.Scope;
+import com.inventoryerp.kernel.approvals.ApprovalsService.Standing;
 import com.inventoryerp.kernel.approvals.ApprovalsService.Workflow;
+import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.domain.ApprovalDecision;
 import com.inventoryerp.kernel.domain.ApprovalPolicy;
 import com.inventoryerp.kernel.domain.ApprovalRequest;
@@ -27,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import org.springframework.stereotype.Service;
@@ -66,19 +70,22 @@ public class ApprovalHubService {
     private final ApprovalsService approvals;
     private final ApprovalAssignees assignees;
     private final PermissionService permissions;
+    private final ApprovalDelegationService delegations;
 
     public ApprovalHubService(EntityManager em, ApprovalsService approvals, ApprovalAssignees assignees,
-            PermissionService permissions) {
+            PermissionService permissions, ApprovalDelegationService delegations) {
         this.em = em;
         this.approvals = approvals;
         this.assignees = assignees;
         this.permissions = permissions;
+        this.delegations = delegations;
     }
 
     /** Workflows looked up once per call. */
     private final class Lookups {
         final Map<String, Workflow> workflows = new HashMap<>();
         final Map<String, ApprovalPolicy> policies = new HashMap<>();
+        final ApprovalsService.Caller caller = approvals.caller();
 
         Workflow workflow(String id) {
             return id == null ? null : workflows.computeIfAbsent(id, approvals::workflow);
@@ -108,13 +115,18 @@ public class ApprovalHubService {
         List<Card> cards = new ArrayList<>();
         for (ApprovalRequest r : rows) {
             List<ApprovalDecision> ds = decisions.getOrDefault(r.getId(), List.of());
-            Access access = access(r, lk, ds, userId, perms);
+            Access access = access(r, lk, ds, userId);
             if ("mine".equals(s) && !access.waitsForCaller()) {
                 continue;
             }
             cards.add(new Card(r, ds, access));
         }
-        Map<String, Person> people = assignees.users(cards.stream().map(c -> c.request().getCreatedById()).toList());
+        Set<String> ids = new LinkedHashSet<>();
+        for (Card c : cards) {
+            ids.add(c.request().getCreatedById());
+            ids.add(c.access().onBehalfOf());
+        }
+        Map<String, Person> people = assignees.users(ids);
         String needle = search == null || search.isBlank() ? null : search.trim().toLowerCase(Locale.ROOT);
         List<Map<String, Object>> out = new ArrayList<>();
         cards.sort(Comparator.<Card>comparingInt(c -> rank(c.request().getPriority())).reversed()
@@ -130,8 +142,11 @@ public class ApprovalHubService {
 
     private record Card(ApprovalRequest request, List<ApprovalDecision> decisions, Access access) {}
 
-    /** What the caller can do with a request now; {@code block} is set while nobody can approve it. */
-    private record Access(boolean decide, boolean sendBack, ApprovalBlock block) {
+    /**
+     * What the caller can do with a request now, and for whom when they stand in for somebody; {@code block} is set while
+     * nobody can approve it.
+     */
+    private record Access(boolean decide, boolean sendBack, ApprovalBlock block, String onBehalfOf) {
 
         boolean waitsForCaller() {
             return decide || sendBack;
@@ -142,7 +157,6 @@ public class ApprovalHubService {
     @Transactional(readOnly = true)
     public Map<String, Object> summary() {
         String userId = TenantContext.userId();
-        List<String> perms = permissions.current();
         List<ApprovalRequest> pending = query("pending", null, null, null);
         Map<String, List<ApprovalDecision>> decisions = decisionsOf(pending.stream().map(ApprovalRequest::getId).toList());
         Lookups lk = new Lookups();
@@ -153,7 +167,7 @@ public class ApprovalHubService {
             if (userId != null && userId.equals(r.getCreatedById())) {
                 requested++;
             }
-            if (access(r, lk, decisions.getOrDefault(r.getId(), List.of()), userId, perms).waitsForCaller()) {
+            if (access(r, lk, decisions.getOrDefault(r.getId(), List.of()), userId).waitsForCaller()) {
                 mine++;
                 if (rank(r.getPriority()) >= rank("high")) {
                     urgent++;
@@ -223,12 +237,14 @@ public class ApprovalHubService {
         if (userId == null) {
             return false;
         }
-        if (userId.equals(r.getCreatedById()) || ds.stream().anyMatch(d -> userId.equals(d.getApproverId()))) {
+        if (userId.equals(r.getCreatedById()) || ds.stream().anyMatch(d -> userId.equals(d.getApproverId())
+                || userId.equals(d.getOnBehalfOfId()))) {
             return true;
         }
         Scope scope = approvals.scope(ApprovalsService.snapshot(r), r.getCreatedById());
         return stages(r, lk.workflow(r.getWorkflowId()), lk.policy(r.getPolicyId()), scope).stream()
-                .anyMatch(st -> !SKIPPED.equals(st.state()) && st.deciders().refusal(userId, perms, true) == null);
+                .anyMatch(st -> !SKIPPED.equals(st.state())
+                        && lk.caller.standing(r.getEntityType(), st.deciders(), true).refusal() == null);
     }
 
     // ---- timeline ----------------------------------------------------------------------------------------------
@@ -243,16 +259,23 @@ public class ApprovalHubService {
         Lookups lk = new Lookups();
         List<ApprovalDecision> ds = decisionsOf(List.of(r.getId())).getOrDefault(r.getId(), List.of());
         String userId = TenantContext.userId();
-        Access access = access(r, lk, ds, userId, permissions.current());
+        Access access = access(r, lk, ds, userId);
 
         Set<String> userIds = new LinkedHashSet<>();
         userIds.add(r.getCreatedById());
-        ds.forEach(d -> userIds.add(d.getApproverId()));
+        userIds.add(access.onBehalfOf());
+        ds.forEach(d -> {
+            userIds.add(d.getApproverId());
+            userIds.add(d.getOnBehalfOfId());
+        });
         Map<String, Object> snapshot = ApprovalsService.snapshot(r);
         Scope scope = approvals.scope(snapshot, r.getCreatedById());
         Workflow wf = lk.workflow(r.getWorkflowId());
         List<StageView> stages = stages(r, wf, lk.policy(r.getPolicyId()), scope);
         stages.forEach(st -> userIds.addAll(st.deciders().users() == null ? Set.of() : st.deciders().users()));
+        List<StandIn> standIns = delegations.standIns(userIds.stream().filter(Objects::nonNull).toList(),
+                r.getEntityType());
+        standIns.forEach(s -> userIds.add(s.delegateId()));
         Map<String, Person> people = assignees.users(userIds);
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -268,7 +291,7 @@ public class ApprovalHubService {
         out.put("workflow", rule);
         List<Map<String, Object>> stageJson = new ArrayList<>();
         for (StageView st : stages) {
-            stageJson.add(stageJson(st, ds, people));
+            stageJson.add(stageJson(st, ds, people, standIns));
         }
         out.put("stages", stageJson);
         out.put("details", details(snapshot));
@@ -322,7 +345,8 @@ public class ApprovalHubService {
         };
     }
 
-    private Map<String, Object> stageJson(StageView st, List<ApprovalDecision> ds, Map<String, Person> people) {
+    private Map<String, Object> stageJson(StageView st, List<ApprovalDecision> ds, Map<String, Person> people,
+            List<StandIn> standIns) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("stepOrder", st.stepOrder());
         m.put("name", st.name());
@@ -339,6 +363,7 @@ public class ApprovalHubService {
             }
             Map<String, Object> dj = new LinkedHashMap<>();
             dj.put("approver", person(d.getApproverId(), people));
+            dj.put("onBehalfOf", person(d.getOnBehalfOfId(), people));
             dj.put("status", d.getStatus().value());
             dj.put("comment", d.getComment());
             dj.put("decidedAt", d.getDecidedAt());
@@ -346,7 +371,13 @@ public class ApprovalHubService {
         }
         m.put("approvals", approvedCount);
         m.put("decisions", decided);
-        m.put("assignee", assignee(st.deciders(), st.roleIds(), people));
+        Map<String, Object> assignee = assignee(st.deciders(), st.roleIds(), people);
+        Deciders d = st.deciders();
+        assignee.put("standIns", d.users() == null ? List.of() : standIns.stream()
+                .filter(s -> d.users().contains(s.userId()) && !d.excluded().contains(s.delegateId()))
+                .map(s -> Obj.of("person", person(s.delegateId(), people), "onBehalfOf", person(s.userId(), people)))
+                .toList());
+        m.put("assignee", assignee);
         return m;
     }
 
@@ -359,6 +390,7 @@ public class ApprovalHubService {
         }
         String label = switch (d.kind()) {
             case ApprovalsService.DEPARTMENT_MANAGER -> "Department head";
+            case ApprovalsService.LINE_MANAGER -> "Line manager";
             case ApprovalsService.ROLE -> "Role: " + String.join(", ", assignees.roleNames(roleIds).values());
             case ApprovalsService.USER -> users.size() == 1 ? String.valueOf(users.getFirst().get("name"))
                     : users.size() + " assigned users";
@@ -387,10 +419,12 @@ public class ApprovalHubService {
         Workflow wf = approvals.resolveWorkflow(entityType, scope);
         Map<String, Object> out = new LinkedHashMap<>();
         List<ApprovalStep> steps = wf == null ? List.of() : ApprovalsService.applicableSteps(wf, scope);
-        boolean needsApproval = ApprovalsService.needsApproval(wf, scope);
+        boolean strict = delegations.strict(entityType);
+        boolean needsApproval = strict || ApprovalsService.needsApproval(wf, scope);
         out.put("needsApproval", needsApproval);
-        out.put("blocked", !needsApproval ? null : ApprovalBlock.codeOf(approvals.deciders(entityType, wf,
-                steps.isEmpty() ? null : steps.getFirst(), null, scope, requester).block()));
+        out.put("blocked", !needsApproval ? null : ApprovalBlock.codeOf(wf == null ? ApprovalBlock.NO_RULE
+                : approvals.deciders(entityType, wf, steps.isEmpty() ? null : steps.getFirst(), null, scope, requester)
+                        .block()));
         out.put("priority", ApprovalsService.priorityOf(snapshot, wf == null ? null : wf.row()));
         out.put("workflow", wf == null ? null : Map.of("id", wf.row().getId(), "name", wf.row().getName()));
         List<Map<String, Object>> stages = new ArrayList<>();
@@ -551,25 +585,25 @@ public class ApprovalHubService {
      * What {@link ApprovalsService#decide} would accept from this user on the current stage, short of transaction
      * limits and the separation-of-duties pairs (those are checked when deciding).
      */
-    private Access access(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, String userId,
-            List<String> perms) {
+    private Access access(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, String userId) {
         if (r.getStatus() != ApprovalStatus.PENDING) {
-            return new Access(false, false, null);
+            return new Access(false, false, null, null);
         }
         Workflow wf = lk.workflow(r.getWorkflowId());
         Scope scope = approvals.scope(ApprovalsService.snapshot(r), r.getCreatedById());
         ApprovalStep step = ApprovalsService.currentStep(wf, r, scope);
         Deciders d = approvals.deciders(r.getEntityType(), wf, step, lk.policy(r.getPolicyId()), scope,
                 r.getCreatedById());
-        boolean mayAct = userId != null && !userId.equals(r.getCreatedById())
-                && d.refusal(userId, perms, !d.blocked()) == null;
+        Standing standing = lk.caller.standing(r.getEntityType(), d, !d.blocked());
+        boolean mayAct = userId != null && !userId.equals(r.getCreatedById()) && standing.refusal() == null;
         if (!mayAct || d.blocked()) {
-            return new Access(false, mayAct, d.block());
+            return new Access(false, mayAct, d.block(), null);
         }
         int current = step == null ? r.getCurrentStep() : step.getStepOrder();
         boolean distinct = wf != null && Boolean.TRUE.equals(wf.row().getEnforceDistinctApprovers());
-        return new Access(ds.stream().noneMatch(x -> userId.equals(x.getApproverId())
-                && (x.getStepOrder() == current || distinct && x.getStepOrder() < current)), false, null);
+        return new Access(ds.stream().noneMatch(x -> standing.tookPart(x)
+                && (x.getStepOrder() == current || distinct && x.getStepOrder() < current)), false, null,
+                standing.onBehalfOf());
     }
 
     private Map<String, Object> card(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, Access access,
@@ -589,6 +623,7 @@ public class ApprovalHubService {
         m.put("createdAt", r.getCreatedAt());
         m.put("decidedAt", r.getDecidedAt());
         m.put("requester", person(r.getCreatedById(), people));
+        m.put("onBehalfOf", person(access.onBehalfOf(), people));
         m.put("workflowName", wf == null ? null : wf.row().getName());
         Map<String, Object> stage = new LinkedHashMap<>();
         if (wf != null && !wf.steps().isEmpty()) {

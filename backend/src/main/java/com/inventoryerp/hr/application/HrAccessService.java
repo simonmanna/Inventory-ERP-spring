@@ -34,10 +34,12 @@ public class HrAccessService {
 
     private final HrDb hr;
     private final UsersService users;
+    private final HrSalesTeamLink salesTeams;
 
-    public HrAccessService(HrDb hr, UsersService users) {
+    public HrAccessService(HrDb hr, UsersService users, HrSalesTeamLink salesTeams) {
         this.hr = hr;
         this.users = users;
+        this.salesTeams = salesTeams;
     }
 
     /** {@code LinkUserDto} / {@code ProvisionUserDto} / {@code UpdateAccessDto} inputs. */
@@ -128,6 +130,7 @@ public class HrAccessService {
             }
             hr.auditInTx(AuditInput.of("HrEmployee", employeeId, "assign", Obj.of("userId", null),
                     Obj.of("userId", userId, "email", u.get("email"), "organizationId", orgId)));
+            salesTeams.loginChanged(userId);
             return null;
         });
         return getAccess(employeeId);
@@ -145,6 +148,7 @@ public class HrAccessService {
             hr.update(HrEmployee.class, employeeId, Obj.of("userId", null, "updatedBy", actor));
             hr.auditInTx(AuditInput.of("HrEmployee", employeeId, "unassign", Obj.of("userId", previous),
                     Obj.of("userId", null)));
+            salesTeams.loginChanged((String) previous);
             return null;
         });
         return getAccess(employeeId);

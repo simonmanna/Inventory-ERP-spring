@@ -249,6 +249,10 @@ Status: built and compiled; `ApprovalConditionsTest` run; `ApprovalRulesIT` writ
 - **Rule conditions**: `ApprovalWorkflow.conditions` is an AND/OR tree (`ApprovalConditions`) on snapshot fields; `precedence` orders rules before specificity; `priority` is stamped on requests (snapshot `priority` wins).
 - **Stage conditions and assignees**: `ApprovalStep.conditions` skips a stage when false; `approverScope` `user` / `role` with `approverUserIds` / `approverRoleIds`. Named scopes drop the requester and fall back to the permissions chosen on the stage; with none chosen the request is blocked (amendment 2026-12-19).
 - **Who files and reads a request** (deviation, owner-approved 2026-12-20): only a document files one, through `ApprovalsService.requestApproval`; Nest's `POST /approvals/request` is not offered. `GET /approvals`, `/approvals/{id}` and `/approvals/{id}/timeline` answer its requester, whoever decided on it or may decide on one of its stages, and holders of `approvals:read`, `approvals:decide` or `approvals:manage`. For anybody else the request does not exist. Tests: `ApprovalFailClosedIT`.
+- **Line managers, strict types and delegation** (ADR-S104, approved 2026-12-19; amendment of 2026-12-20 in ADR-S061):
+  stage scope `line_manager`; `StrictApprovals` names the document types whose submission is refused when nobody can
+  decide, whose rejection needs a reason, and whose approvals can be delegated (`/approvals/delegations`, V865). No
+  other document type changes. Tests: `StrictApprovalsIT`.
 - **Hub**: `ApprovalHubService` — `/approvals/inbox`, `/approvals/summary`, `/approvals/{id}/timeline`; builder helpers `/approval-workflows/meta`, `/approval-workflows/simulate`.
 - **Wire**: additive JSON fields on approval requests, workflows and steps (see ADR). Migration V421.
 

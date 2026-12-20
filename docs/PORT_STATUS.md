@@ -2259,11 +2259,20 @@ Not verified yet: the tours driven by hand in a browser.
 
 ## Performance and goals (ADR-S104, extension: no Nest counterpart)
 
-[Spec](spec/performance.md). **Approved, not built.** The specification and the ADR are the contract for five pull
-requests, each with an acceptance gate. V864–V867 are reserved.
+[Spec](spec/performance.md). The specification and the ADR are the contract for five pull requests, each with an
+acceptance gate. V865–V868 are reserved.
 - [x] Contract approved by the owner (2026-12-19); three client questions are open (spec 19.5)
-- [ ] Existing reports count days in company time (spec SRC-3), own pull request
-- [ ] PR 1 foundation, PR 2 engine, PR 3 screens, PR 4 evaluation, PR 5 remaining KPIs, trends and reports
+- [x] Existing reports count days in company time (spec SRC-3): ADR-S105, own pull request
+- [x] PR 1 foundation (V865): organisation teams, attendance check list, line managers as approvers, strict document
+  types, delegation of approvals; corrected sales target reports and salespeople. Tests: `HrTeamsIT`,
+  `HrAttendanceFiguresTest`, `HrAttendanceCheckIT`, `StrictApprovalsIT`, `SalesCommissionTargetIT`
+- [x] GET /api/v1/hr/teams, GET/PUT/DELETE /api/v1/hr/teams/:id, POST /api/v1/hr/teams — HrTeamController
+- [x] POST /api/v1/hr/teams/:id/members, PUT/DELETE /api/v1/hr/teams/:id/members/:memberId — HrTeamController
+- [x] GET /api/v1/hr/attendance/performance-summary[/:employeeId], GET/PUT /api/v1/hr/attendance/performance-rules —
+  HrTeamController
+- [x] GET/POST /api/v1/approvals/delegations, GET /api/v1/approvals/delegations/options,
+  POST /api/v1/approvals/delegations/:id/end — ApprovalsController
+- [ ] PR 2 engine, PR 3 screens, PR 4 evaluation, PR 5 remaining KPIs, trends and reports
 
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 
