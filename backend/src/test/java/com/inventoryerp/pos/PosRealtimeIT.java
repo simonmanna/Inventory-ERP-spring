@@ -12,6 +12,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -75,17 +76,28 @@ class PosRealtimeIT extends ApiTestSupport {
             t.start();
         }
 
-        /** The next signal of {@code kind} (skipping others), or null after {@code seconds}. */
+        /**
+         * The next signal of {@code kind}, or null after {@code seconds}. Others stay for a later call: every signal is
+         * written by its own thread, so two that were sent one after the other may arrive in either order.
+         */
         JsonNode next(String kind, String id, long seconds) throws InterruptedException {
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
-            while (System.nanoTime() < until) {
-                JsonNode e = events.poll(200, TimeUnit.MILLISECONDS);
-                if (e != null && kind.equals(e.path("kind").asString(""))
-                        && (id == null || id.equals(e.path("id").asString("")))) {
-                    return e;
+            List<JsonNode> others = new ArrayList<>();
+            try {
+                while (System.nanoTime() < until) {
+                    JsonNode e = events.poll(200, TimeUnit.MILLISECONDS);
+                    if (e != null && kind.equals(e.path("kind").asString(""))
+                            && (id == null || id.equals(e.path("id").asString("")))) {
+                        return e;
+                    }
+                    if (e != null) {
+                        others.add(e);
+                    }
                 }
+                return null;
+            } finally {
+                events.addAll(others);
             }
-            return null;
         }
 
         @Override
