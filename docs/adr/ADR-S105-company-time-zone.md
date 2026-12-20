@@ -110,7 +110,7 @@ hour earlier, also on a reprinted receipt. Steps:
 | `dates.test.ts` | The web gives the company's day, and prints stored times in company time, on devices in five zones |
 | `CompanyDayGuardTest`, `company-day-guard.test.ts` | No code cuts a day, and no screen prints a stored time, with UTC, the server's clock or the device's clock, except a short list with reasons |
 | `session-zone.test.ts` | A browser that stays signed in follows the company to its new zone |
-| `time-zone-select.test.tsx` | The setting offers every zone, finds a city, and shows the offset in force today |
+| `time-zones.test.ts` | The setting offers every zone of the world and shows the offset in force today |
 
 **Comparison with the previous version.** Both versions answered the same 4,625 requests on two equal copies of a
 database in use: every read route without a file answer (1,558), by month, week and day. No amount, quantity or status
