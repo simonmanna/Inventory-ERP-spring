@@ -281,6 +281,8 @@ expected. Present on 17 days, all with a shift, and late on 2: attendance 17 ÷ 
   is merged, no KPI that reads such a report passes the gate of PR 2 or PR 5.
 - **SRC-4** When a source fails, the goal keeps its last figure and shows "Not updated since …". It never becomes 0 or
   "No data", and the other sources continue.
+  A draft may still lack a choice its KPI cannot do without, such as the budget: until then the goal has no data, which
+  is not a failure.
 - **SRC-5** "Whole company" includes records that belong to nobody, such as a sale without a salesperson. The
   departments together can therefore be less than the company.
 

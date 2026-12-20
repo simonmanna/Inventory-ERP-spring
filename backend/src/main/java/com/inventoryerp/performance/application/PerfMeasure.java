@@ -77,11 +77,18 @@ class PerfMeasure {
         Map<String, Result> out = new HashMap<>(typedIn(goals, upTo));
         Map<Measure, List<Map<String, Object>>> groups = new LinkedHashMap<>();
         for (Map<String, Object> g : goals) {
-            if (g.get("sourceKey") != null) {
-                Map<String, Object> card = cards.get((String) g.get("scorecardId"));
-                groups.computeIfAbsent(new Measure((String) g.get("sourceKey"), (LocalDate) card.get("startDate"),
-                        end(card, upTo), PerfGoals.strings(g.get("filters"))), k -> new ArrayList<>()).add(g);
+            String key = (String) g.get("sourceKey");
+            if (key == null) {
+                continue;
             }
+            Map<String, String> filters = PerfGoals.strings(g.get("filters"));
+            if (!sources.complete(key, filters)) {
+                out.put((String) g.get("id"), Result.NO_DATA); // a draft whose budget is still to be chosen
+                continue;
+            }
+            Map<String, Object> card = cards.get((String) g.get("scorecardId"));
+            groups.computeIfAbsent(new Measure(key, (LocalDate) card.get("startDate"), end(card, upTo), filters),
+                    k -> new ArrayList<>()).add(g);
         }
         Map<String, List<Member>> members = new HashMap<>();
         for (var e : groups.entrySet()) {

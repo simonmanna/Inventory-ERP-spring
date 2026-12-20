@@ -158,6 +158,23 @@ class PerfComparisonIT extends PerfTestSupport {
     }
 
     @Test
+    @DisplayName("LIF-2: a draft whose budget is still to be chosen has no figure yet, which is not a failure; it cannot be submitted")
+    void budgetStillToBeChosen() {
+        P ivan = person("Ivan", sales, lena, staffRole);
+        String used = automatic("finance.budget_used").get("id").asString();
+        JsonNode card = draft(boss, "employee", ivan.employeeId(), "month", month, List.of(goal(used, 100, "scope", "company"),
+                goal(kpi("Units", "sum", "number"), 10)));
+        for (String kind : List.of("previous", "lastYear", "average")) {
+            assertThat(comparison(card).get(kind).isNull()).as(kind).isTrue();
+        }
+        // looked at and answered: a failed figure would be missing here and be asked for again at every visit
+        assertThat(jdbc.sql("SELECT count(*) FROM \"PerfGoalComparison\" WHERE \"goalId\" = ? AND actual IS NULL").param(goalId(
+                card, 0)).query(Integer.class).single()).isEqualTo(3);
+        assertThat(req(boss, 400, "POST", CARDS + "/" + card.get("id").asString() + "/submit", body("version", card.get(
+                "version").asInt())).get("message").asString()).isEqualTo("Choose a budget for Budget used");
+    }
+
+    @Test
     @DisplayName("SEC-5: before approval the earlier figures are shown only to people who may open the report")
     void beforeApproval() {
         P gina = person("Gina", sales, lena, staffRole);
