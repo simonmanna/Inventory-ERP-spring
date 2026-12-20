@@ -3,8 +3,8 @@
 Module `com.inventoryerp.performance`. Spring-native (no NestJS counterpart).
 Architecture and reasons: [ADR-S104](../adr/ADR-S104-performance-goals.md).
 
-**Status: approved by the owner on 2026-12-19** as the functional baseline (section 19). Built so far: PR 1 of section
-18. Three questions wait for the client's answer; 19.5 says what may be built before that and what may not.
+**Status: approved by the owner on 2026-12-19** as the functional baseline (section 19). All five steps of section
+18 are built. Three questions wait for the client's answer; 19.5 says what a company cannot use before that.
 
 **How to use it.** Every rule has a number (`CAL-4`). Tests carry the number of the rule they prove, and each pull
 request lists rule, test and result. A rule changes only by a new signed line in section 19.
@@ -276,9 +276,9 @@ expected. Present on 17 days, all with a shift, and late on 2: attendance 17 ÷ 
   are the ones listed here.
 - **SRC-3** A day, week, month, quarter and year begins at midnight in the company's time zone, for every KPI and for
   the report it must equal. The zone is a place from the time-zone database, such as `Africa/Juba`, never a fixed number
-  of hours, because a place can change its offset. Some existing reports still count from midnight UTC. They are moved
-  to company time in a pull request of their own, with tests on both sides of a day, week and month limit. Until that
-  is merged, no KPI that reads such a report passes the gate of PR 2 or PR 5.
+  of hours, because a place can change its offset. The existing reports that counted from midnight UTC were moved to
+  company time before the first KPI was built ([ADR-S105](../adr/ADR-S105-company-time-zone.md)), with tests on both
+  sides of a day, week and month limit.
 - **SRC-4** When a source fails, the goal keeps its last figure and shows "Not updated since …". It never becomes 0 or
   "No data", and the other sources continue.
   A draft may still lack a choice its KPI cannot do without, such as the budget: until then the goal has no data, which
