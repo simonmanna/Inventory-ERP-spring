@@ -469,7 +469,8 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
   existing data and marked "calculated now", and a typed-in KPI shows "–".
 - **TRD-3** Change = (now − before) ÷ |before|, or "–" when there is no earlier figure or it is zero. Averages and
   ratios over three periods are rebuilt from the parts. Revenue of 40,000, 45,000 and 38,000 averages 41,000; 42,000
-  now is +2.4%.
+  now is +2.4%. While a period is open, the earlier figures of a sum, count or difference are shown without a change,
+  because part of a month against a whole month says nothing.
 - **TRD-4** The trends page compares months, quarters and years for any owner you may open.
 - **TRD-5** **Consistently under target:** overall below 100% in the last three closed periods of the same type
   (setting). A missing period breaks the run.
@@ -581,6 +582,7 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 | `POST /performance/scorecards/:id/submit · withdraw · cancel · refresh · reopen · next-period` | Lifecycle |
 | `POST /performance/scorecards/:id/target-changes` | Ask for a target change |
 | `PUT /performance/scorecards/:id/evaluation`, `POST …/evaluation/submit` | Evaluation |
+| `GET /performance/scorecards/:id/progress` | The figures of each day for the charts; one a week for periods over 100 days |
 | `GET/POST /performance/goals/:goalId/entries`, `PATCH/DELETE …/:entryId` | Typed-in figures |
 | `GET /performance/me`, `/performance/company`, `/performance/trends` | My goals, company view, trends |
 | `GET /performance/period`, `/performance/owners`, `/performance/filter-options` | What a form offers: the period around a day, the owners you may prepare for, the values of a filter |
@@ -607,6 +609,10 @@ Lists use the normal page envelope. Creating answers 201, every other command 20
 | HR: Teams, attendance check list | Section 3 and ATT-12 |
 
 All in English, Amharic and Arabic, right to left in Arabic, on desktop and phone.
+
+While a period is running, its rating reads "So far: …", because the figures are not complete yet. Scorecards are always
+read from the server and never kept on the device for the offline view: they wait for the decisions of other people, and
+they say how somebody performed.
 
 ### Reports
 
@@ -755,3 +761,5 @@ where the name and the date are kept.
 | B13 | A request that is cancelled outside the module (by the approval screen or an administrator) takes the scorecard back to Draft, like a withdrawal. It is not shown as a rejection, because nobody rejected it | LIF-1 |
 | B14 | Setup lists the requests that are stuck because their rule can no longer be followed | APR-5 |
 | B15 | The nightly job runs every hour and calculates a company once its own day has ended. Companies in different time zones are therefore each calculated after their midnight | OPS-1 |
+| B16 | Until the targets are approved, earlier figures are shown only to people who may open the report behind them. Without this, a draft would show figures that the reader may not see | TRD-1, SEC-5 |
+| B17 | Earlier figures are read once a day and stored. A document posted today for an earlier month changes them after the next midnight. Only periods that are over are compared | TRD-2 |

@@ -8,8 +8,10 @@ import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.security.Permissions;
+import com.inventoryerp.performance.application.KpiMath.Weighted;
 import com.inventoryerp.performance.application.PerfAccess.Condition;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
+import com.inventoryerp.performance.spi.KpiDescriptor;
 import com.inventoryerp.performance.spi.KpiMethod;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
@@ -17,10 +19,12 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -68,10 +72,19 @@ class PerfScorecards {
 
     private final PerfDb db;
     private final PerfAccess access;
+    private final PerfComparisons comparisons;
+    private final PerfKpiSources sources;
+    private final PerfKpiService kpis;
+    private final PerfSetup setup;
 
-    PerfScorecards(PerfDb db, PerfAccess access) {
+    PerfScorecards(PerfDb db, PerfAccess access, PerfComparisons comparisons, PerfKpiSources sources, PerfKpiService kpis,
+            PerfSetup setup) {
         this.db = db;
         this.access = access;
+        this.comparisons = comparisons;
+        this.sources = sources;
+        this.kpis = kpis;
+        this.setup = setup;
     }
 
     // ---- one scorecard ---------------------------------------------------------------------------------------------
@@ -103,6 +116,7 @@ class PerfScorecards {
         out.put("version", row.get("version"));
         out.put("targetVersion", row.get("targetVersion"));
         out.put("cancelReason", row.get("cancelReason"));
+        out.put("comparedWith", comparedWith(PerfFigures.period(row)));
         out.put("goals", goals(row));
         out.put("change", change(row));
         out.put("targets", targetHistory(id));
@@ -152,7 +166,75 @@ class PerfScorecards {
                 + " FROM \"PerfGoal\" g JOIN \"PerfKpi\" k ON k.id = g.\"kpiId\" LEFT JOIN \"HrEmployee\" e ON e.id ="
                 + " g.\"kpiOwnerId\" WHERE g.\"scorecardId\" = ? AND g.\"organizationId\" = ? AND g.state = 'active'"
                 + " ORDER BY g.\"sortOrder\", g.id", card.get("id"), org());
-        return rows.stream().map(g -> goal(g, card)).toList();
+        Map<String, Map<String, Map<String, Object>>> earlier = comparisons.of((String) card.get("id"));
+        boolean over = ((LocalDate) card.get("endDate")).isBefore(BusinessZone.today());
+        boolean approved = ((Number) card.get("targetVersion")).intValue() > 0;
+        return rows.stream().map(g -> {
+            Map<String, Object> out = goal(g, card);
+            out.put("comparison", approved || mayRead((String) g.get("sourceKey")) ? PerfComparisons.json(earlier
+                    .getOrDefault(g.get("id"), Map.of()), KpiMethod.of((String) g.get("method")), dec(g.get("actual")), over)
+                    : null);
+            return out;
+        }).toList();
+    }
+
+    /** SEC-5: until the targets are approved, a figure is shown only to people who may open its report. */
+    private boolean mayRead(String sourceKey) {
+        KpiDescriptor d = sources.find(sourceKey);
+        return d == null || kpis.allowed(d);
+    }
+
+    /** The periods behind the three earlier figures (TRD-1). */
+    private static Map<String, Object> comparedWith(PerfPeriod p) {
+        return Obj.of("previous", days(p.previous()), "lastYear", days(p.lastYear()), "averageFrom", days(p.shift(-3)));
+    }
+
+    private static Map<String, Object> days(PerfPeriod p) {
+        return Obj.of("start", p.start(), "end", p.end());
+    }
+
+    /**
+     * The figure of every day a scorecard was calculated, for the charts. A period of more than a hundred days gives one
+     * point a week and the last one.
+     */
+    Map<String, Object> progress(String id) {
+        Map<String, Object> card = require(id, access.viewer());
+        PerfPeriod period = PerfFigures.period(card);
+        List<Map<String, Object>> goals = db.rows("SELECT * FROM \"PerfGoal\" WHERE \"scorecardId\" = ? AND"
+                + " \"organizationId\" = ? AND state = 'active' ORDER BY \"sortOrder\", id", id, org());
+        Map<String, List<Map<String, Object>>> values = new LinkedHashMap<>();
+        db.rows("SELECT v.* FROM \"PerfGoalValue\" v JOIN \"PerfGoal\" g ON g.id = v.\"goalId\" WHERE g.\"scorecardId\" = ?"
+                + " AND v.\"organizationId\" = ? AND g.state = 'active' AND (? OR extract(isodow FROM v.date) = 7 OR v.date ="
+                + " g.\"figuresTo\") ORDER BY v.date", id, org(), period.days() <= 100).forEach(v -> values.computeIfAbsent(
+                        (String) v.get("goalId"), k -> new ArrayList<>()).add(v));
+        return Obj.of("overall", overallByDay(goals, values), "goals", goals.stream().map(g -> {
+            KpiMethod method = KpiMethod.of((String) g.get("method"));
+            BigDecimal target = dec(g.get("target"));
+            return Obj.of("id", g.get("id"), "name", g.get("name"), "unit", g.get("unit"), "unitLabel", g.get("unitLabel"),
+                    "lowerIsBetter", g.get("lowerIsBetter"), "target", JsNumbers.js(target), "points", values.getOrDefault(
+                            (String) g.get("id"), List.of()).stream().map(v -> Obj.of("date", v.get("date"), "actual",
+                                    JsNumbers.js(dec(v.get("actual"))), "achievement", JsNumbers.js(KpiMath.round(dec(
+                                            v.get("achievement")))), "expected", JsNumbers.js(KpiMath.expected(method, target,
+                                                    period.completedDays(((LocalDate) v.get("date")).plusDays(1)),
+                                                    period.days())))).toList());
+        }).toList());
+    }
+
+    /** The overall result as it was on each of these days, with the weights of today. */
+    private List<Map<String, Object>> overallByDay(List<Map<String, Object>> goals,
+            Map<String, List<Map<String, Object>>> values) {
+        BigDecimal cap = setup.settings().achievementCap();
+        TreeSet<LocalDate> days = new TreeSet<>();
+        values.values().forEach(l -> l.forEach(v -> days.add((LocalDate) v.get("date"))));
+        Map<String, BigDecimal> latest = new HashMap<>();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (LocalDate day : days) {
+            values.forEach((goal, l) -> l.stream().filter(v -> day.equals(v.get("date"))).findFirst()
+                    .ifPresent(v -> latest.put(goal, dec(v.get("achievement")))));
+            out.add(Obj.of("date", day, "overall", JsNumbers.js(KpiMath.overall(goals.stream().map(g -> new Weighted(dec(
+                    g.get("weight")), latest.get((String) g.get("id")))).toList(), cap).percent())));
+        }
+        return out;
     }
 
     /** One goal with its figure, the part of the target expected by then, and both variances (CAL-9, CAL-12). */

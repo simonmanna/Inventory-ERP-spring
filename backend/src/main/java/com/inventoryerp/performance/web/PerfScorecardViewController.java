@@ -29,4 +29,10 @@ public class PerfScorecardViewController {
     public Map<String, Object> get(@PathVariable String id) {
         return scorecards.get(id);
     }
+
+    /** The figures of each day, for the charts. */
+    @GetMapping("/progress")
+    public Map<String, Object> progress(@PathVariable String id) {
+        return scorecards.progress(id);
+    }
 }

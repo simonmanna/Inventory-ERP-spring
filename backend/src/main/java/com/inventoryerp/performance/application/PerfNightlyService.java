@@ -26,14 +26,16 @@ public class PerfNightlyService {
 
     private final PerfDb db;
     private final PerfFigures figures;
+    private final PerfComparisons comparisons;
     private final PerfScorecardService scorecards;
     private final AuditService audit;
     private final TransactionTemplate tx;
 
-    PerfNightlyService(PerfDb db, PerfFigures figures, PerfScorecardService scorecards, AuditService audit,
-            PlatformTransactionManager txm) {
+    PerfNightlyService(PerfDb db, PerfFigures figures, PerfComparisons comparisons, PerfScorecardService scorecards,
+            AuditService audit, PlatformTransactionManager txm) {
         this.db = db;
         this.figures = figures;
+        this.comparisons = comparisons;
         this.scorecards = scorecards;
         this.audit = audit;
         this.tx = new TransactionTemplate(txm);
@@ -49,11 +51,12 @@ public class PerfNightlyService {
         List<String> due = tx.execute(s -> db.strings("SELECT id FROM \"PerfScorecard\" WHERE \"organizationId\" = ? AND"
                 + " status IN ('active', 'review') AND \"startDate\" < ? AND (\"figuresAt\" IS NULL OR \"figuresAt\" < ?)"
                 + " ORDER BY \"startDate\", id", org(), today, BusinessZone.start(today)));
-        if (due.isEmpty()) {
-            return 0;
+        if (!due.isEmpty()) {
+            Set<String> failed = figures.calculate(due, today.minusDays(1));
+            log.info("performance: {} scorecard(s) calculated{}", due.size(), failed.isEmpty() ? "" : ", not updated: "
+                    + failed);
         }
-        Set<String> failed = figures.calculate(due, today.minusDays(1));
-        log.info("performance: {} scorecard(s) calculated{}", due.size(), failed.isEmpty() ? "" : ", not updated: " + failed);
+        comparisons.calculate(tx.execute(s -> comparisons.due(null)));
         return due.size();
     }
 

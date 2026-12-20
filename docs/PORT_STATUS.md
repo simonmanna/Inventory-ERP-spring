@@ -2279,11 +2279,14 @@ acceptance gate. V865–V868 are reserved.
 - [x] GET/POST /api/v1/performance/kpis, GET/PATCH /api/v1/performance/kpis/:id — PerfKpiController
 - [x] GET/POST /api/v1/performance/scorecards, PATCH/DELETE /api/v1/performance/scorecards/:id, POST
   /api/v1/performance/scorecards/:id/submit, …/withdraw, …/cancel, …/refresh, …/target-changes — PerfScorecardController
-- [x] GET /api/v1/performance/scorecards/:id — PerfScorecardViewController
+- [x] GET /api/v1/performance/scorecards/:id, …/:id/progress — PerfScorecardViewController
 - [x] GET/POST /api/v1/performance/goals/:goalId/entries, PATCH/DELETE …/entries/:entryId — PerfEntryController
 - [x] GET /api/v1/performance/me, …/company, …/period, …/owners, …/filter-options — PerfController
 - [x] GET/PUT /api/v1/performance/settings, …/rating-bands, …/approval-setup — PerfSetupController
-- [ ] PR 3 screens, PR 4 evaluation, PR 5 remaining KPIs, trends and reports
+- [x] PR 3 screens: `/performance` (company), `/performance/scorecards`, `/performance/me`, `/performance/setup`; the
+  previous period, the same period last year and the average of three beside each goal; a chart of every day. Tests:
+  `PerfComparisonIT`, `goal-editor.test.ts`
+- [ ] PR 4 evaluation, PR 5 remaining KPIs, trends and reports
 
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 
