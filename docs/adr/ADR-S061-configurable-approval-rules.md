@@ -35,9 +35,9 @@ department. Deciders were "holders of these permissions" or "the department mana
 - `conditions` (jsonb): the stage applies only when its tree holds (in addition to the amount band, branch and
   department). A failing stage is skipped both when requesting and when advancing.
 - `approverScope` gains `user` (`approverUserIds`) and `role` (`approverRoleIds`, any active holder).
-- Every named scope (`department_manager`, `user`, `role`) removes the requester and **falls back to the stage
-  permissions when nobody else resolves**, so no request is ever stranded. This extends the CTRL-1 rule for department
-  managers to the new scopes.
+- Every named scope (`department_manager`, `user`, `role`) removes the requester and **falls back to the permissions
+  chosen on the stage when nobody else resolves**. When none were chosen, nobody can approve: see the amendment of
+  2026-12-19 below.
 - A `user` stage cannot require more approvals than it has assigned users (400).
 - New refusal: `You are not assigned to decide on this step` (named user / role stages).
 
@@ -56,7 +56,7 @@ department. Deciders were "holders of these permissions" or "the department mana
 | `POST /approval-workflows/simulate` | `approvals:read` | Dry run of the saved rules for a sample snapshot; writes nothing |
 
 `canDecide` mirrors `decide` short of transaction limits and SoD pairs, which are still enforced when deciding.
-Notifications for `user` / `role` stages go to exactly the assignees and link to `/approvals?request=<id>`.
+Notifications go to exactly the people the engine lets decide and link to `/approvals?request=<id>`.
 
 ### Web
 
@@ -76,3 +76,36 @@ Notifications for `user` / `role` stages go to exactly the assignees and link to
   that test it; the builder shows fields from recent snapshots so admins see what exists.
 - The inbox evaluates eligibility per request (≤ 300 newest per call). Enough for interactive use; a materialized
   assignee table would be the next step if inboxes grow.
+
+## Amendment 2026-12-19: approval rules fail closed (owner decision)
+
+An approval rule that is incomplete, broken or removed lets nobody approve. The owner decided that an invalid or
+incomplete configuration must stop a request, not release it.
+
+| Situation | Who can approve |
+|---|---|
+| Stage by permission, no permission chosen | Holders of `approvals:decide` |
+| Department head, named users or role: nobody can decide, fallback permissions chosen on the stage | Holders of those permissions |
+| The same without a fallback | Nobody: `no_department_head`, `no_assigned_user`, `no_role_holder` |
+| The rule was deleted, or the stage the request waits at was removed | Nobody: `rule_deleted`, `stage_missing` |
+| The rule matches but has no stage, or all its amount bands end below the document | Nobody: `stage_missing`. A request is opened; the document is not auto-approved |
+| The conditions of the rule or stage cannot be read | Nobody: `rule_unreadable` |
+| Any of these on a `config_change` request | Holders of `approvals:manage`, because the broken rule would also block its own repair |
+
+1. **The requester never decides their own request**, whatever the stage looks like.
+2. **Nobody is "nobody else".** A department head, user or role holder counts only with an active login and only when
+   they are not the requester.
+3. **A blocked request waits, it is not lost.** Approvers are looked up on every call, so the request continues as soon
+   as the rule, the department head or the role is repaired. A request whose rule had no stage for it takes the first
+   stage that covers it after the repair.
+4. **A rule administrator can send it back.** Another holder of `approvals:manage` may reject a blocked request, never
+   approve it. Blocked requests appear in their inbox and they are notified ("Approval blocked").
+5. **Left out on purpose stays left out.** No matching rule still means that no approval is needed, and a stage skipped
+   by its lower amount, branch, department or conditions is still skipped.
+
+Wire (additive): inbox cards and the timeline carry `blocked` (the code above or `null`) and `canSendBack`; a stage
+assignee can have `kind: "nobody"` with a `reason`; `simulate` answers `blocked`. `decide` answers 400 "Nobody can
+approve this request: …". Web: the hub shows why a request is blocked and offers "Send back"; the rule builder shows the
+fallback for every named scope and warns when there is none; the Test dialog says when a document would be blocked.
+
+Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`.

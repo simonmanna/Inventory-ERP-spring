@@ -58,6 +58,7 @@ import {
   useBuilderMeta,
   useWorkflows,
 } from '@/features/approvals/api';
+import { blockText } from '@/features/approvals/blocks';
 import { PriorityBadge } from '@/pages/approvals';
 
 // ---- catalogue ---------------------------------------------------------------------------------------------------
@@ -546,7 +547,7 @@ function RuleCard({
                 <DropdownMenuItem
                   className="text-red-600"
                   onClick={() => {
-                    if (confirm(tx('Delete this rule?'))) remove.mutate();
+                    if (confirm(tx('Delete this rule? Requests waiting on it can then only be sent back.'))) remove.mutate();
                   }}
                 >
                   <Trash2 className="mr-2 h-4 w-4" /> {tx('Delete')}
@@ -1291,13 +1292,11 @@ function StageEditor({
             onChange={(v) => onChange({ approverRoleIds: v })}
           />
         )}
-        {(stage.approverScope === 'permission' || stage.approverScope === 'department_manager') && (
-          <PermissionPicker
-            permissions={stage.approverPermissions}
-            onChange={(p) => onChange({ approverPermissions: p })}
-            fallback={stage.approverScope === 'department_manager'}
-          />
-        )}
+        <PermissionPicker
+          permissions={stage.approverPermissions}
+          onChange={(p) => onChange({ approverPermissions: p })}
+          fallback={stage.approverScope !== 'permission'}
+        />
 
         <div className="flex items-center justify-between gap-2">
           <Label className="text-xs text-muted-foreground">{tx('Approvals needed')}</Label>
@@ -1390,7 +1389,7 @@ function PermissionPicker({
     <div className="space-y-1">
       {fallback && (
         <p className="text-[11px] text-muted-foreground">
-          {tx('Fallback when no department head resolves:')}
+          {tx('Fallback when nobody above can decide:')}
         </p>
       )}
       <MultiPick
@@ -1399,6 +1398,11 @@ function PermissionPicker({
         placeholder={tx('Approver permissions…')}
         onChange={onChange}
       />
+      {fallback && permissions.length === 0 && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+          {tx('Without a fallback such a request is blocked until the rule is repaired.')}
+        </p>
+      )}
     </div>
   );
 }
@@ -1513,11 +1517,23 @@ function TestRule({ draft, meta }: { draft: RuleDraft; meta: BuilderMeta | undef
                     <li key={s.stepOrder} className={cn('flex items-center gap-2', !s.applies && 'text-muted-foreground line-through')}>
                       <span className="flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[11px]">{i + 1}</span>
                       <span className="font-medium">{s.name}</span>
-                      <span className="truncate text-xs text-muted-foreground">— {s.assignee.label}</span>
+                      <span
+                        className={cn(
+                          'truncate text-xs text-muted-foreground',
+                          s.applies && s.assignee.kind === 'nobody' && 'text-red-600 dark:text-red-400',
+                        )}
+                      >
+                        — {s.assignee.kind === 'nobody' ? blockText(s.assignee.reason) : s.assignee.label}
+                      </span>
                     </li>
                   ))}
                 </ol>
                 {!result.needsApproval && <p className="text-emerald-600">{tx('No stage applies: auto-approved.')}</p>}
+                {result.blocked && (
+                  <p className="font-medium text-red-600 dark:text-red-400">
+                    {tx('This document would be blocked:')} {blockText(result.blocked)}
+                  </p>
+                )}
               </>
             ) : (
               <p className="text-emerald-600">{tx('No rule matches: this document is auto-approved.')}</p>

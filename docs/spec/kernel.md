@@ -125,6 +125,14 @@ Bug fixes where the Nest code could never work (owner-approved 2026-11-27):
    gauges keep their names (JVM heap/non-heap instead of Node RSS); `erp_node_info` becomes `erp_jvm_info`,
    followed by the Micrometer Prometheus registry (JVM, HTTP, Hikari). Actuator web endpoints are not exposed.
 
+Approval rules fail closed (owner decision 2026-12-19, [ADR-S061](../adr/ADR-S061-configurable-approval-rules.md),
+"Amendment 2026-12-19"):
+
+- **Deciders** (differs from Nest). A stage that names no approver permission asks for `approvals:decide`. Nobody can
+  approve when the rule or stage is gone, broken or resolves to nobody. The requester never decides their own request.
+- **Amount bands** (differs from Nest). Below the first band no approval is needed. Above the last one, or with a rule
+  that has no stage, a request is opened that waits for a repaired rule.
+
 SG-0 stabilization (2026-11-06), owner-approved 2026-11-27:
 
 - **Global search is scoped.** Nest returned every type to any signed-in user. `GET /search` now returns only types the
@@ -227,7 +235,7 @@ P1 done: 79/79 routes (+17 routes the generator missed). `/procurement/three-way
 Status: built, not compiled, not run. Tests in `ApprovalControlsIT`.
 
 - **Conditions**: `ApprovalWorkflow` and `ApprovalStep` take `branchId` and `departmentId`, read from the snapshot keys of the same name. Without `departmentId` in the snapshot the requester's department is asked of `ApprovalOrgDirectory` (implemented by `hr`) and frozen on the snapshot. A conditioned workflow beats a general one, then `minAmount` decides as before.
-- **Hierarchy**: step `approverScope = department_manager`. See `docs/DECISIONS_FOR_OWNER.md` for the fallback.
+- **Hierarchy**: step `approverScope = department_manager`. Without a head who can decide, the permissions chosen on the step decide; without those the request is blocked (ADR-S061, amendment 2026-12-19).
 - **Limits**: `ApprovalLimitService`, `/approval-controls/limits`.
 - **Separation of duties**: `SegregationOfDutiesService`, `/approval-controls/sod-rules`. The pair key is also the approval entity type. `decide` refuses makers named in the snapshot key `makerIds` (comma separated) while the pair is enforced. Audit entity `SodCheck`.
 - **Hook for other modules**: `ControlledActionService.authorize(Action)` runs the approval gate, then separation of duties, and returns `Outcome`. Use `SegregationOfDutiesService.CREDIT_OVERRIDE` (lane C) and `SUPPLIER_BILL_APPROVAL` (lane D) as pair keys. The caller stops on `allowed == false` and reports `approvalRequestId`.
@@ -239,7 +247,7 @@ Status: built, not compiled, not run. Tests in `ApprovalControlsIT`.
 Status: built and compiled; `ApprovalConditionsTest` run; `ApprovalRulesIT` written, not yet run (needs Docker). Extension, no Nest counterpart, owner-approved 2026-11-27.
 
 - **Rule conditions**: `ApprovalWorkflow.conditions` is an AND/OR tree (`ApprovalConditions`) on snapshot fields; `precedence` orders rules before specificity; `priority` is stamped on requests (snapshot `priority` wins).
-- **Stage conditions and assignees**: `ApprovalStep.conditions` skips a stage when false; `approverScope` `user` / `role` with `approverUserIds` / `approverRoleIds`. Named scopes drop the requester and fall back to the stage permissions when nobody else resolves.
+- **Stage conditions and assignees**: `ApprovalStep.conditions` skips a stage when false; `approverScope` `user` / `role` with `approverUserIds` / `approverRoleIds`. Named scopes drop the requester and fall back to the permissions chosen on the stage; with none chosen the request is blocked (amendment 2026-12-19).
 - **Hub**: `ApprovalHubService` — `/approvals/inbox`, `/approvals/summary`, `/approvals/{id}/timeline`; builder helpers `/approval-workflows/meta`, `/approval-workflows/simulate`.
 - **Wire**: additive JSON fields on approval requests, workflows and steps (see ADR). Migration V421.
 

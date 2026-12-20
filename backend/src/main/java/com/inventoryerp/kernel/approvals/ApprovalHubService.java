@@ -36,12 +36,16 @@ import org.springframework.transaction.annotation.Transactional;
  * The approval hub and the rules builder's helpers (ADR-S061): an inbox of requests with their current stage and
  * whether the caller can decide, a stage-by-stage timeline with named assignees, a summary for badges, a dry run of the
  * rules for a sample document, and the field / operator / assignee catalogue of the builder. Read-only: deciding still
- * goes through {@link ApprovalsService#decide}.
+ * goes through {@link ApprovalsService#decide}. A request nobody can approve ({@link ApprovalBlock}) carries the reason
+ * in {@code blocked} and waits in the inbox of the rule administrators, who can repair the rule or send it back.
  */
 @Service
 public class ApprovalHubService {
 
-    /** Inbox scopes: awaiting the caller's decision, raised by the caller, everything (needs approvals:read). */
+    /**
+     * Inbox scopes: awaiting the caller (to decide, or to unblock), raised by the caller, everything (needs
+     * approvals:read).
+     */
     public static final List<String> SCOPES = List.of("mine", "requested", "all");
 
     private static final int INBOX_LIMIT = 300;
@@ -97,11 +101,11 @@ public class ApprovalHubService {
         List<Card> cards = new ArrayList<>();
         for (ApprovalRequest r : rows) {
             List<ApprovalDecision> ds = decisions.getOrDefault(r.getId(), List.of());
-            boolean can = canDecide(r, lk, ds, userId, perms);
-            if ("mine".equals(s) && !can) {
+            Access access = access(r, lk, ds, userId, perms);
+            if ("mine".equals(s) && !access.waitsForCaller()) {
                 continue;
             }
-            cards.add(new Card(r, ds, can));
+            cards.add(new Card(r, ds, access));
         }
         Map<String, Person> people = assignees.users(cards.stream().map(c -> c.request().getCreatedById()).toList());
         String needle = search == null || search.isBlank() ? null : search.trim().toLowerCase(Locale.ROOT);
@@ -109,7 +113,7 @@ public class ApprovalHubService {
         cards.sort(Comparator.<Card>comparingInt(c -> rank(c.request().getPriority())).reversed()
                 .thenComparing(c -> c.request().getCreatedAt(), Comparator.reverseOrder()));
         for (Card c : cards) {
-            Map<String, Object> item = card(c.request(), lk, c.decisions(), c.canDecide(), people);
+            Map<String, Object> item = card(c.request(), lk, c.decisions(), c.access(), people);
             if (needle == null || haystack(item).contains(needle)) {
                 out.add(item);
             }
@@ -117,7 +121,15 @@ public class ApprovalHubService {
         return out;
     }
 
-    private record Card(ApprovalRequest request, List<ApprovalDecision> decisions, boolean canDecide) {}
+    private record Card(ApprovalRequest request, List<ApprovalDecision> decisions, Access access) {}
+
+    /** What the caller can do with a request now; {@code block} is set while nobody can approve it. */
+    private record Access(boolean decide, boolean sendBack, ApprovalBlock block) {
+
+        boolean waitsForCaller() {
+            return decide || sendBack;
+        }
+    }
 
     /** Badge counts: awaiting me (and how many of those are high or critical), my open requests, decided today. */
     @Transactional(readOnly = true)
@@ -134,7 +146,7 @@ public class ApprovalHubService {
             if (userId != null && userId.equals(r.getCreatedById())) {
                 requested++;
             }
-            if (canDecide(r, lk, decisions.getOrDefault(r.getId(), List.of()), userId, perms)) {
+            if (access(r, lk, decisions.getOrDefault(r.getId(), List.of()), userId, perms).waitsForCaller()) {
                 mine++;
                 if (rank(r.getPriority()) >= rank("high")) {
                     urgent++;
@@ -172,7 +184,7 @@ public class ApprovalHubService {
         Lookups lk = new Lookups();
         List<ApprovalDecision> ds = decisionsOf(List.of(r.getId())).getOrDefault(r.getId(), List.of());
         String userId = TenantContext.userId();
-        boolean can = canDecide(r, lk, ds, userId, permissions.current());
+        Access access = access(r, lk, ds, userId, permissions.current());
 
         Set<String> userIds = new LinkedHashSet<>();
         userIds.add(r.getCreatedById());
@@ -185,7 +197,7 @@ public class ApprovalHubService {
         Map<String, Person> people = assignees.users(userIds);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("request", card(r, lk, ds, can, people));
+        out.put("request", card(r, lk, ds, access, people));
         Map<String, Object> rule = null;
         if (wf != null) {
             rule = new LinkedHashMap<>();
@@ -202,7 +214,8 @@ public class ApprovalHubService {
         out.put("stages", stageJson);
         out.put("details", details(snapshot));
         out.put("snapshot", snapshot);
-        out.put("canDecide", can);
+        out.put("canDecide", access.decide());
+        out.put("canSendBack", access.sendBack());
         return out;
     }
 
@@ -211,30 +224,34 @@ public class ApprovalHubService {
 
     private List<StageView> stages(ApprovalRequest r, Workflow wf, ApprovalPolicy policy, Scope scope) {
         List<StageView> out = new ArrayList<>();
-        if (wf == null) {
-            Deciders d = approvals.deciders(null, null, policy, scope, r.getCreatedById());
-            out.add(new StageView(r.getCurrentStep(), policy == null ? "Approval" : policy.getName(),
-                    state(r, r.getCurrentStep(), true), r.getRequiredCount(), d, List.of()));
-            return out;
+        ApprovalStep waitsAt = ApprovalsService.currentStep(wf, r, scope);
+        int current = waitsAt == null ? r.getCurrentStep() : waitsAt.getStepOrder();
+        if (wf != null) {
+            Set<Integer> applicable = new LinkedHashSet<>();
+            ApprovalsService.applicableSteps(wf, scope).forEach(s -> applicable.add(s.getStepOrder()));
+            for (ApprovalStep s : wf.steps()) {
+                boolean applies = applicable.contains(s.getStepOrder());
+                Deciders d = applies ? approvals.deciders(r.getEntityType(), wf, s, null, scope, r.getCreatedById())
+                        : Deciders.holders(ApprovalsService.nn(s.getApproverPermissions()));
+                out.add(new StageView(s.getStepOrder(), s.getName(), state(r, current, s.getStepOrder(), applies),
+                        s.getRequiredCount(), d, ApprovalsService.nn(s.getApproverRoleIds())));
+            }
         }
-        Set<Integer> applicable = new LinkedHashSet<>();
-        ApprovalsService.applicableSteps(wf, scope).forEach(s -> applicable.add(s.getStepOrder()));
-        for (ApprovalStep s : wf.steps()) {
-            boolean applies = applicable.contains(s.getStepOrder());
-            Deciders d = applies ? approvals.deciders(wf, s, null, scope, r.getCreatedById())
-                    : new Deciders("permission", null, ApprovalsService.nn(s.getApproverPermissions()));
-            out.add(new StageView(s.getStepOrder(), s.getName(), state(r, s.getStepOrder(), applies),
-                    s.getRequiredCount(), d, ApprovalsService.nn(s.getApproverRoleIds())));
+        if (waitsAt == null) {
+            // the rule, or the stage the request stopped at, is gone: show that stage so the route has no hole in it
+            Deciders d = approvals.deciders(r.getEntityType(), wf, null, policy, scope, r.getCreatedById());
+            out.add(new StageView(current, policy == null ? "Approval" : policy.getName(),
+                    state(r, current, current, true), r.getRequiredCount(), d, List.of()));
+            out.sort(Comparator.comparing(StageView::stepOrder));
         }
         return out;
     }
 
     /** approved, current, rejected, cancelled, waiting, not_reached or skipped. */
-    private static String state(ApprovalRequest r, int stepOrder, boolean applies) {
+    private static String state(ApprovalRequest r, int current, int stepOrder, boolean applies) {
         if (!applies) {
             return "skipped";
         }
-        int current = r.getCurrentStep();
         return switch (r.getStatus()) {
             case APPROVED -> "approved";
             case PENDING -> stepOrder < current ? "approved" : stepOrder == current ? "current" : "waiting";
@@ -283,10 +300,13 @@ public class ApprovalHubService {
             case ApprovalsService.ROLE -> "Role: " + String.join(", ", assignees.roleNames(roleIds).values());
             case ApprovalsService.USER -> users.size() == 1 ? String.valueOf(users.getFirst().get("name"))
                     : users.size() + " assigned users";
-            default -> d.permissions().isEmpty() ? "Anyone with approval access"
+            case ApprovalsService.NOBODY -> Character.toUpperCase(d.block().text().charAt(0))
+                    + d.block().text().substring(1);
+            default -> d.permissions().equals(List.of(Permissions.APPROVALS__DECIDE)) ? "Anyone with approval access"
                     : "Holders of " + String.join(", ", d.permissions());
         };
         m.put("label", label);
+        m.put("reason", ApprovalBlock.codeOf(d.block()));
         m.put("permissions", d.permissions());
         m.put("users", users);
         return m;
@@ -295,7 +315,8 @@ public class ApprovalHubService {
     // ---- rules builder helpers ---------------------------------------------------------------------------------
 
     /**
-     * Dry run: which rule a document would match and which stages would apply, with their assignees. Writes nothing.
+     * Dry run: which rule a document would match and which stages would apply, with their assignees. {@code blocked}
+     * says why its request would wait at the first stage with nobody able to approve it. Writes nothing.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> simulate(String entityType, Map<String, Object> snapshot, String requesterId) {
@@ -304,7 +325,10 @@ public class ApprovalHubService {
         Workflow wf = approvals.resolveWorkflow(entityType, scope);
         Map<String, Object> out = new LinkedHashMap<>();
         List<ApprovalStep> steps = wf == null ? List.of() : ApprovalsService.applicableSteps(wf, scope);
-        out.put("needsApproval", !steps.isEmpty());
+        boolean needsApproval = ApprovalsService.needsApproval(wf, scope);
+        out.put("needsApproval", needsApproval);
+        out.put("blocked", !needsApproval ? null : ApprovalBlock.codeOf(approvals.deciders(entityType, wf,
+                steps.isEmpty() ? null : steps.getFirst(), null, scope, requester).block()));
         out.put("priority", ApprovalsService.priorityOf(snapshot, wf == null ? null : wf.row()));
         out.put("workflow", wf == null ? null : Map.of("id", wf.row().getId(), "name", wf.row().getName()));
         List<Map<String, Object>> stages = new ArrayList<>();
@@ -314,7 +338,7 @@ public class ApprovalHubService {
             List<Deciders> all = new ArrayList<>();
             Set<String> ids = new LinkedHashSet<>();
             for (ApprovalStep s : wf.steps()) {
-                Deciders d = approvals.deciders(wf, s, null, scope, requester);
+                Deciders d = approvals.deciders(entityType, wf, s, null, scope, requester);
                 all.add(d);
                 if (d.users() != null) {
                     ids.addAll(d.users());
@@ -369,8 +393,7 @@ public class ApprovalHubService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("fields", new ArrayList<>(fields.values()));
         out.put("operators", ApprovalConditions.OPERATORS);
-        out.put("approverScopes", List.of("permission", ApprovalsService.DEPARTMENT_MANAGER, ApprovalsService.USER,
-                ApprovalsService.ROLE));
+        out.put("approverScopes", ApprovalsService.APPROVER_SCOPES);
         out.put("priorities", ApprovalsService.PRIORITIES);
         out.put("users", assignees.allUsers());
         out.put("roles", assignees.allRoles().stream().map(p -> Map.of("id", p.id(), "name", p.name())).toList());
@@ -463,34 +486,31 @@ public class ApprovalHubService {
     }
 
     /**
-     * Whether {@link ApprovalsService#decide} would accept this user on the current stage, short of transaction
+     * What {@link ApprovalsService#decide} would accept from this user on the current stage, short of transaction
      * limits and the separation-of-duties pairs (those are checked when deciding).
      */
-    private boolean canDecide(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, String userId,
+    private Access access(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, String userId,
             List<String> perms) {
-        if (userId == null || r.getStatus() != ApprovalStatus.PENDING) {
-            return false;
+        if (r.getStatus() != ApprovalStatus.PENDING) {
+            return new Access(false, false, null);
         }
         Workflow wf = lk.workflow(r.getWorkflowId());
-        ApprovalStep step = ApprovalsService.currentStep(wf, r);
         Scope scope = approvals.scope(ApprovalsService.snapshot(r), r.getCreatedById());
-        Deciders d = approvals.deciders(wf, step, lk.policy(r.getPolicyId()), scope, r.getCreatedById());
-        if (d.refusal(userId, perms) != null) {
-            return false;
+        ApprovalStep step = ApprovalsService.currentStep(wf, r, scope);
+        Deciders d = approvals.deciders(r.getEntityType(), wf, step, lk.policy(r.getPolicyId()), scope,
+                r.getCreatedById());
+        boolean mayAct = userId != null && !userId.equals(r.getCreatedById())
+                && d.refusal(userId, perms, !d.blocked()) == null;
+        if (!mayAct || d.blocked()) {
+            return new Access(false, mayAct, d.block());
         }
-        boolean selfGuard = d.guarded() || ControlledConfigService.ENTITY_TYPE.equals(r.getEntityType());
-        if (selfGuard && userId.equals(r.getCreatedById())) {
-            return false;
-        }
-        if (wf != null && Boolean.TRUE.equals(wf.row().getEnforceDistinctApprovers()) && ds.stream()
-                .anyMatch(x -> userId.equals(x.getApproverId()) && x.getStepOrder() < r.getCurrentStep())) {
-            return false;
-        }
-        return ds.stream().noneMatch(x -> userId.equals(x.getApproverId())
-                && x.getStepOrder().equals(r.getCurrentStep()));
+        int current = step == null ? r.getCurrentStep() : step.getStepOrder();
+        boolean distinct = wf != null && Boolean.TRUE.equals(wf.row().getEnforceDistinctApprovers());
+        return new Access(ds.stream().noneMatch(x -> userId.equals(x.getApproverId())
+                && (x.getStepOrder() == current || distinct && x.getStepOrder() < current)), false, null);
     }
 
-    private Map<String, Object> card(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, boolean canDecide,
+    private Map<String, Object> card(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, Access access,
             Map<String, Person> people) {
         Map<String, Object> snapshot = ApprovalsService.snapshot(r);
         Workflow wf = lk.workflow(r.getWorkflowId());
@@ -512,14 +532,15 @@ public class ApprovalHubService {
         if (wf != null && !wf.steps().isEmpty()) {
             Scope scope = approvals.scope(snapshot, r.getCreatedById());
             List<ApprovalStep> applicable = ApprovalsService.applicableSteps(wf, scope);
+            ApprovalStep cur = ApprovalsService.currentStep(wf, r, scope);
+            int current = cur == null ? r.getCurrentStep() : cur.getStepOrder();
             int index = 0;
             for (int i = 0; i < applicable.size(); i++) {
-                if (applicable.get(i).getStepOrder().equals(r.getCurrentStep())) {
+                if (applicable.get(i).getStepOrder() == current) {
                     index = i + 1;
                 }
             }
-            ApprovalStep cur = ApprovalsService.currentStep(wf, r);
-            stage.put("stepOrder", r.getCurrentStep());
+            stage.put("stepOrder", current);
             stage.put("name", cur == null ? null : cur.getName());
             stage.put("index", index);
             stage.put("total", applicable.size());
@@ -531,7 +552,9 @@ public class ApprovalHubService {
         }
         m.put("stage", stage);
         m.put("decisionCount", ds.size());
-        m.put("canDecide", canDecide);
+        m.put("canDecide", access.decide());
+        m.put("canSendBack", access.sendBack());
+        m.put("blocked", ApprovalBlock.codeOf(access.block()));
         return m;
     }
 
