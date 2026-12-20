@@ -186,7 +186,13 @@ Jobs (`HrPayrollJobs`): base-salary sync 01:30 daily; leave accrual 02:00 on the
 gratuity provision 23:00 on the last day of the month. Permissions `hr:compensation_approve`, `hr:separation`,
 `hr:talent`. Screens: `/hr/compensation`, `/hr/payroll/operations`, `/hr/leave/policies`, `/hr/time/review`,
 `/hr/separations`, `/hr/requests`, `/hr/me/requests`, `/hr/talent`, `/hr/analytics`.
-Tests: `HrPayrollEngineTest`, `HrPayrollV2IT`, `HrPeopleOpsIT`.
+Tests: `HrPayrollEngineTest`, `HrPayrollV2IT`, `HrPeopleOpsIT`, `HrAppraisalOwnershipIT`.
+
+Appraisal scores belong to the appraisal (owner decision 2026-12-19). `POST /hr/talent/appraisals/{id}/submit` and
+`POST /hr/me/appraisals/{id}/submit` answer 400 "Scores can only be given for the goals of this appraisal" or "… for the
+competencies of this review cycle" for any other id, and write nothing. A goal of the same employee and cycle that was
+cancelled or deleted after a draft was saved is left out. `POST /hr/talent/goals` and `/cycles/{id}/peers` answer 404
+"Employee not found" for an employee outside the company.
 
 ### Accounting Wave D4: payroll payments cannot post twice (2026-12-14, branch `phase/D-acct-d4`)
 

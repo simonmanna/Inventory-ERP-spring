@@ -24,6 +24,9 @@ import org.springframework.stereotype.Service;
  * Talent (HP-9, ADR-S048): competencies, review cycles, weighted goals and appraisals (self, manager, peer). The
  * manager appraisal's overall score = goal score × goal weight + competency score × (1 − goal weight); closing a cycle
  * records each employee's result as a Nest performance review (rating = rounded overall score).
+ *
+ * <p>An appraisal only takes scores for the goals of its own employee and cycle and for the competencies of that cycle
+ * (owner decision 2026-12-19).
  */
 @Service
 public class HrTalentService {
@@ -199,6 +202,8 @@ public class HrTalentService {
         if (emp == null || peer == null || emp.equals(peer)) {
             throw ApiException.badRequest("employeeId and a different reviewerId are required");
         }
+        rows.require("HrEmployee", emp, "Employee not found");
+        rows.require("HrEmployee", peer, "Employee not found");
         return rows.insert("HrAppraisal", appraisal(cycleId, emp, peer, "PEER"));
     }
 
@@ -260,6 +265,7 @@ public class HrTalentService {
         }
         Map<String, Object> data = new LinkedHashMap<>();
         if (before == null) {
+            rows.require("HrEmployee", empId, "Employee not found");
             data.put("cycleId", cycleId);
             data.put("employeeId", empId);
         }
@@ -339,10 +345,13 @@ public class HrTalentService {
         if (!"OPEN".equals(cycle.get("status")) || "FINALIZED".equals(a.get("status"))) {
             throw ApiException.badRequest("The appraisal is not open");
         }
-        Map<String, Object> goalScores = scores(dto.get("goalScores"));
-        Map<String, Object> compScores = scores(dto.get("competencyScores"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> goals = (List<Map<String, Object>>) a.get("goals");
+        Map<String, Object> goalScores = ownGoalScores(scores(dto.get("goalScores")), goals, a);
+        Map<String, Object> compScores = scores(dto.get("competencyScores"));
+        if (!PosSql.list(cycle.get("competencyIds")).containsAll(compScores.keySet())) {
+            throw ApiException.badRequest("Scores can only be given for the competencies of this review cycle");
+        }
         BigDecimal wSum = BigDecimal.ZERO;
         BigDecimal wScore = BigDecimal.ZERO;
         for (Map<String, Object> g : goals) {
@@ -389,10 +398,29 @@ public class HrTalentService {
             Map<String, Object> row = rows.update("HrAppraisal", id, data);
             if (submit && "MANAGER".equals(a.get("reviewerType"))) {
                 goalScores.forEach((goalId, s) -> rows.jdbc().sql("UPDATE \"HrGoal\" SET score = ? WHERE id = ? AND"
-                        + " \"organizationId\" = ?").params(dec(s), goalId, org()).update());
+                        + " \"organizationId\" = ? AND \"cycleId\" = ? AND \"employeeId\" = ?")
+                        .params(dec(s), goalId, org(), a.get("cycleId"), a.get("employeeId")).update());
             }
             return row;
         });
+    }
+
+    /**
+     * The scores for goals of this appraisal. A goal of the same employee and cycle that was cancelled or deleted after
+     * a draft was saved is left out, because the screen sends the saved draft back; any other goal is refused.
+     */
+    private Map<String, Object> ownGoalScores(Map<String, Object> given, List<Map<String, Object>> goals,
+            Map<String, Object> appraisal) {
+        Map<String, Object> own = new LinkedHashMap<>(given);
+        own.keySet().retainAll(goals.stream().map(g -> g.get("id")).toList());
+        List<String> others = given.keySet().stream().filter(id -> !own.containsKey(id)).toList();
+        if (!others.isEmpty() && rows.jdbc().sql("SELECT count(*) FROM \"HrGoal\" WHERE id IN (:ids) AND"
+                        + " \"organizationId\" = :org AND \"cycleId\" = :cycle AND \"employeeId\" = :employee")
+                .param("ids", others).param("org", org()).param("cycle", appraisal.get("cycleId"))
+                .param("employee", appraisal.get("employeeId")).query(Long.class).single() < others.size()) {
+            throw ApiException.badRequest("Scores can only be given for the goals of this appraisal");
+        }
+        return own;
     }
 
     private static Map<String, Object> scores(Object raw) {
