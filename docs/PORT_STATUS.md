@@ -2257,6 +2257,14 @@ Not verified yet: the tours driven by hand in a browser.
 
 - [x] Order-level timings deprecated (stored values keep working, with a warning); one POS job per sale (`sale:<orderId>`); order cancel abandons / waits / returns at original cost and lot; voided fired line issued once; pick orders net source reversals and block reversing a live source (`OrderCancelStockIT`, `WarehouseIT.pickOrderAndDocumentReversal`, `SyncInventoryReplayIT` 7)
 
+## Performance and goals (ADR-S104, extension: no Nest counterpart)
+
+[Spec](spec/performance.md). **Approved, not built.** The specification and the ADR are the contract for five pull
+requests, each with an acceptance gate. V864–V867 are reserved.
+- [x] Contract approved by the owner (2026-12-19); three client questions are open (spec 19.5)
+- [ ] Existing reports count days in company time (spec SRC-3), own pull request
+- [ ] PR 1 foundation, PR 2 engine, PR 3 screens, PR 4 evaluation, PR 5 remaining KPIs, trends and reports
+
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 
 [Spec](spec/quality-control.md). Odoo-style operator checks beside ADR-S013 (which is not modified). Migration V660
