@@ -1,10 +1,10 @@
 package com.inventoryerp.projects.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -41,8 +41,8 @@ public class ProjectReminderJob {
     @SchedulerLock(name = "project-deadline-reminders", lockAtMostFor = "PT15M")
     public void tick() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"ProjectTask\" WHERE \"deletedAt\" IS NULL"
-                + " AND NOT \"isClosed\" AND deadline <= CURRENT_DATE + 1 AND (\"lastReminderOn\" IS NULL OR"
-                + " \"lastReminderOn\" < CURRENT_DATE)").query(String.class).list();
+                + " AND NOT \"isClosed\" AND deadline <= company_today() + 1 AND (\"lastReminderOn\" IS NULL OR"
+                + " \"lastReminderOn\" < company_today())").query(String.class).list();
         for (String org : orgs) {
             try {
                 int sent = TenantContext.run(TenantStore.organization(org), () -> tx.execute(s -> remind()));
@@ -57,11 +57,11 @@ public class ProjectReminderJob {
 
     /** Reminders of the current organisation; returns the number of tasks reminded. */
     int remind() {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         List<Map<String, Object>> due = SqlRows.list(jdbc.sql("SELECT t.id, t.number, t.title, t.deadline, t.\"projectId\""
                 + " FROM \"ProjectTask\" t LEFT JOIN \"Project\" p ON p.id = t.\"projectId\" WHERE t.\"organizationId\" = ?"
-                + " AND t.\"deletedAt\" IS NULL AND NOT t.\"isClosed\" AND t.deadline <= CURRENT_DATE + 1 AND"
-                + " (t.\"lastReminderOn\" IS NULL OR t.\"lastReminderOn\" < CURRENT_DATE) AND (p.id IS NULL OR NOT"
+                + " AND t.\"deletedAt\" IS NULL AND NOT t.\"isClosed\" AND t.deadline <= company_today() + 1 AND"
+                + " (t.\"lastReminderOn\" IS NULL OR t.\"lastReminderOn\" < company_today()) AND (p.id IS NULL OR NOT"
                 + " p.\"isTemplate\") ORDER BY t.deadline LIMIT 2000 FOR UPDATE OF t SKIP LOCKED")
                 .param(TenantContext.organizationId()));
         for (Map<String, Object> t : due) {
@@ -72,7 +72,7 @@ public class ProjectReminderJob {
                     .param(t.get("id")).query(String.class).list();
             pm.notifyUsers(users, when + ": " + t.get("number"), String.valueOf(t.get("title")),
                     ProjectTaskService.path(t));
-            jdbc.sql("UPDATE \"ProjectTask\" SET \"lastReminderOn\" = CURRENT_DATE WHERE id = ?").param(t.get("id"))
+            jdbc.sql("UPDATE \"ProjectTask\" SET \"lastReminderOn\" = company_today() WHERE id = ?").param(t.get("id"))
                     .update();
         }
         return due.size();

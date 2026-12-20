@@ -10,6 +10,7 @@ import com.inventoryerp.fleet.application.FleetCostingService;
 import com.inventoryerp.fleet.application.FleetCostingService.VehicleCost;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -150,7 +151,7 @@ public class ProjectFleetChargeService {
         }
         String vehicle = (String) t.get("vehicleId");
         Instant delivered = instant(t.get("deliveredAt"));
-        LocalDate day = (delivered == null ? Instant.now() : delivered).atZone(ZoneOffset.UTC).toLocalDate();
+        LocalDate day = BusinessZone.day(delivered == null ? Instant.now() : delivered);
         BigDecimal km = (BigDecimal) t.get("distanceKm");
         BigDecimal tonnes = t.get("deliveredTonnes") != null ? (BigDecimal) t.get("deliveredTonnes")
                 : (BigDecimal) t.get("loadedTonnes");
@@ -202,7 +203,7 @@ public class ProjectFleetChargeService {
                 + " \"workOrderId\" = ? AND status = 'posted'").param(workOrderId).query(BigDecimal.class).single()
                 .setScale(2, RoundingMode.HALF_UP);
         Instant done = instant(w.get("completedAt"));
-        LocalDate day = (done == null ? Instant.now() : done).atZone(ZoneOffset.UTC).toLocalDate();
+        LocalDate day = BusinessZone.day(done == null ? Instant.now() : done);
         String cc = w.get("costCenterId") != null ? (String) w.get("costCenterId") : (String) w.get("vehicleCostCenterId");
         return new Charge(workOrderId, "work order " + w.get("code"), (String) w.get("vehicleId"),
                 (String) w.get("wbsId"), cc, day, null, null, amount, "work_order_cost");

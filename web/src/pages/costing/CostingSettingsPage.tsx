@@ -25,9 +25,9 @@ import {
 import { money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
-const today = new Date().toISOString().slice(0, 10);
 
 /** Costing & Valuation settings, accounting policy elections and inventory revaluation / NRV (ADR-S031, ADR-S032). */
 export function CostingSettingsPage() {
@@ -160,7 +160,7 @@ function PoliciesTab() {
   const { data: changes = [] } = usePolicyChanges();
   const propose = useProposePolicy();
   const decide = usePolicyDecision();
-  const [form, setForm] = useState({ election: 'variance_posting', value: '', effectiveFrom: today, justification: '' });
+  const [form, setForm] = useState({ election: 'variance_posting', value: '', effectiveFrom: localDay(), justification: '' });
   const elections = (settings?.policies ?? []).filter((e) => e.key !== 'cost_eligibility');
   const selected = elections.find((e) => e.key === form.election);
   return (
@@ -267,7 +267,7 @@ function RevaluationTab() {
             <Input type="number" placeholder={form.kind === 'nrv' ? tx('Net realisable value per unit') : tx('New unit cost')}
               value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
             <Button disabled={!form.productId || !form.locationId || form.value === ''}
-              onClick={() => create.mutate({ kind: form.kind, date: today, reason: form.reason || undefined, lines: [{
+              onClick={() => create.mutate({ kind: form.kind, date: localDay(), reason: form.reason || undefined, lines: [{
                 productId: form.productId, locationId: form.locationId,
                 ...(form.kind === 'nrv' ? { netRealisableValue: Number(form.value) } : { unitCostAfter: Number(form.value) }),
               }] })}>{tx('Create draft')}</Button>

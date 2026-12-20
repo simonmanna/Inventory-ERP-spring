@@ -26,6 +26,7 @@ import { CustomerWeightDialog, CustomerWeightPanel, customerWeightNoteLine } fro
 import { QuantityBucketsPanel } from './DeliveryQuantities';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
 import { QualityChecksPanel } from '@/pages/quality-control/QualityChecksPanel';
+import { localDay } from '@/lib/dates';
 
 type LineCol = 'product' | 'scheduled' | 'deadline' | 'planned' | 'picked' | 'dispatched' | 'delivered' | 'returned' | 'rejected'
   | 'damaged' | 'shortage' | 'batch';
@@ -191,7 +192,7 @@ export function DeliveryDetailDialog({ id, orderOpen, currency, initialTab = 'de
                     <tbody>
                       {(d.lines ?? []).map((l) => {
                         const deadline = summary.data?.deadline;
-                        const late = !!deadline && !d.deliveredAt && deadline < new Date().toISOString().slice(0, 10);
+                        const late = !!deadline && !d.deliveredAt && deadline < localDay();
                         return (
                           <tr key={l.id} className="border-t">
                             <td className="px-3 py-2 font-medium">{l.productName}<span className="ml-1 text-xs font-normal text-muted-foreground">{l.uomCode}</span></td>

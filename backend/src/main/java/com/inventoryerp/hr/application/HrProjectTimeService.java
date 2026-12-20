@@ -1,6 +1,7 @@
 package com.inventoryerp.hr.application;
 
 import com.inventoryerp.hr.domain.HrTimesheetEntry;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -83,7 +84,7 @@ public class HrProjectTimeService {
             remove(existingEntryId);
         }
         String timesheetId = editableTimesheet(employeeId, date);
-        Instant start = date.atTime(8, 0).toInstant(ZoneOffset.UTC);
+        Instant start = date.atTime(8, 0).atZone(BusinessZone.get()).toInstant();
         Map<String, Object> entry = timesheets.addEntry(timesheetId, Obj.of("date", date.atStartOfDay()
                         .toInstant(ZoneOffset.UTC), "startAt", start, "endAt", start.plusSeconds(minutes * 60L),
                 "workType", "PROJECT", "description", description, "isBillable", billable));

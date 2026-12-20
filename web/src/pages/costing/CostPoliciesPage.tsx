@@ -24,6 +24,7 @@ import {
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const STATUS_VARIANT: Record<CostPolicy['status'], 'default' | 'secondary' | 'outline' | 'destructive'> = {
   draft: 'outline',
@@ -58,7 +59,7 @@ export function CostPoliciesPage() {
   const [selected, setSelected] = useState<string>();
   const { data: detail } = useCostPolicy(selected);
   const { data: preview } = useCostPolicyPreview(detail && ['draft', 'approved'].includes(detail.status) ? selected : undefined);
-  const [form, setForm] = useState({ scopeType: 'organization', categoryId: '', method: 'AVCO' as CostMethod, effectiveFrom: new Date().toISOString().slice(0, 10), notes: '' });
+  const [form, setForm] = useState({ scopeType: 'organization', categoryId: '', method: 'AVCO' as CostMethod, effectiveFrom: localDay(), notes: '' });
 
   const save = async () => {
     try {

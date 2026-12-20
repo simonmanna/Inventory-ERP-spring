@@ -1,3 +1,5 @@
+import { companyInstant } from '@/lib/dates';
+import { localDateTimeInput } from '@/lib/format';
 /** Formatting helpers of the fleet screens (ADR-S009). */
 
 export const toOptions = (m: Record<string, string>) => Object.entries(m).map(([value, label]) => ({ value, label }));
@@ -9,9 +11,6 @@ export function num(value: string | number | null | undefined, digits = 1): stri
   return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: digits }) : String(value);
 }
 
-/** Local datetime-input value ("2026-10-29T08:30") for an ISO instant, and back. */
-export const toLocalInput = (iso: Date) => {
-  const d = new Date(iso.getTime() - iso.getTimezoneOffset() * 60_000);
-  return d.toISOString().slice(0, 16);
-};
-export const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : undefined);
+/** A datetime-input value ("2026-10-29T08:30", the company's time) for an instant, and back. */
+export const toLocalInput = (at: Date) => localDateTimeInput(at);
+export const fromLocalInput = (v: string) => (v ? companyInstant(v) : undefined);

@@ -4,14 +4,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock, firstOfMonth, localDay } from '@/lib/dates';
 import { formatCurrency } from '@/lib/utils';
 
 const fmt = (n: number | string) => formatCurrency(n || 0);
 
 export function HrReportsPage() {
   const [tab, setTab] = useState('attendance');
-  const [from, setFrom] = useState(new Date(new Date().setDate(1)).toISOString().slice(0, 10));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   const { data: register } = useHrAttendanceRegister({ from, to });
   const { data: leave } = useHrLeaveOverview();
   const { data: runs } = useHrPayrollRuns();
@@ -70,7 +71,7 @@ export function HrReportsPage() {
         <TabsContent value="leave" className="space-y-4">
           <Card>
             <CardHeader className="bg-muted/30 border-b rounded-t-lg">
-              <CardTitle className="text-sm">{tx('Leave overview ·')} {new Date().getFullYear()}</CardTitle>
+              <CardTitle className="text-sm">{tx('Leave overview ·')} {companyClock().getFullYear()}</CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               <div className="divide-y">

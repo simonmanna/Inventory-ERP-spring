@@ -221,7 +221,7 @@ public class LpCorrelationService {
     public int runRecent() {
         int n = 0;
         for (Map<String, Object> w : SqlRows.list(jdbc.sql("SELECT DISTINCT \"branchId\", \"businessDate\" FROM"
-                + " \"LpWindow\" WHERE \"organizationId\" = ? AND engine = ? AND \"businessDate\" >= current_date - 2")
+                + " \"LpWindow\" WHERE \"organizationId\" = ? AND engine = ? AND \"businessDate\" >= company_today() - 2")
                 .params(LpScope.org(), LpRuleCatalog.CASHIER_VISION))) {
             LocalDate day = w.get("businessDate") instanceof java.sql.Date sd ? sd.toLocalDate()
                     : (LocalDate) w.get("businessDate");

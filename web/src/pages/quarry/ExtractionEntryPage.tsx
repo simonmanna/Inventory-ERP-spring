@@ -16,6 +16,7 @@ import {
   useUpdateLog, type LoadMethod, type LossKind, type Shift,
 } from '@/features/quarry/api';
 import { EmployeePicker, Section, qty, toOptions } from './quarry-ui';
+import { localDay } from '@/lib/dates';
 
 interface LoadRow { method: LoadMethod; truckVehicleId: string; loadCount: string; capacityT: string; weighbridgeTicketId: string; ticketLabel: string; haulageId: string; tonnes: string; notes: string }
 interface ResourceRow { kind: 'equipment' | 'labour'; vehicleId: string; employeeId: string; employeeLabel: string; role: string; hours: string; meterStart: string; meterEnd: string; fuelLitres: string; ratePerHour: string }
@@ -24,7 +25,7 @@ interface LossRow { kind: LossKind; tonnes: string; reason: string }
 const emptyLoad = (method: LoadMethod): LoadRow => ({ method, truckVehicleId: '', loadCount: '', capacityT: '', weighbridgeTicketId: '', ticketLabel: '', haulageId: '', tonnes: '', notes: '' });
 const emptyResource = (kind: 'equipment' | 'labour'): ResourceRow => ({ kind, vehicleId: '', employeeId: '', employeeLabel: '', role: '', hours: '', meterStart: '', meterEnd: '', fuelLitres: '', ratePerHour: '' });
 const n = (v: string) => (v.trim() === '' ? undefined : Number(v));
-const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+const today = () => localDay();
 
 /** Weighbridge ticket chooser: completed internal-haulage tickets not used yet. */
 function TicketChooser({ value, label, onPick }: { value: string; label: string; onPick: (id: string, label: string, tonnes: string) => void }) {

@@ -251,6 +251,11 @@ For anything but localhost, set `SUPERSET_PUBLIC_URL` (the address browsers load
 `SUPERSET_URL=` (empty) in `.env` and start `docker compose up -d db api web`. The admin password is
 `SUPERSET_ADMIN_PASSWORD` in `.env`, or in the generated file: `docker compose exec superset cat /bi/secrets.env`.
 
+**Time zone.** Days and months in the `bi` views are each company's own (ADR-S105). "Today" and "last month" in the time
+filter use the zone of the installation: compose passes `APP_TIMEZONE` to Superset (as `TZ`) and to the `superset_reader`
+role. In a native installation set both by hand: `TZ` in Superset's environment, and
+`ALTER ROLE superset_reader SET timezone = 'Africa/Juba'` in the database.
+
 **Set up a native installation, or prove isolation.** Run the provisioner by hand with two real organization ids:
 
    ```bash

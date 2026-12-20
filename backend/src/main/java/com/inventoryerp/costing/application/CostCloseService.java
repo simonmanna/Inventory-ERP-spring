@@ -4,6 +4,7 @@ import com.inventoryerp.accounting.application.CostingDimensionGuard;
 import com.inventoryerp.accounting.application.InventoryValuationService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -13,7 +14,6 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -103,7 +103,7 @@ public class CostCloseService {
         String o = org();
         Date f = Date.valueOf(from);
         Date t = Date.valueOf(to);
-        Timestamp end = Timestamp.from(to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
+        Timestamp end = SqlRows.ts(BusinessZone.end(to));
         List<Map<String, Object>> gates = new ArrayList<>();
 
         long drafts = count("SELECT count(*) FROM \"LandedCost\" WHERE \"organizationId\" = ? AND status = 'draft' AND"
@@ -251,7 +251,7 @@ public class CostCloseService {
     /** Reconciliation dashboard as of a date. */
     @Transactional
     public Map<String, Object> dashboard(String asOfText) {
-        LocalDate asOf = asOfText == null || asOfText.isBlank() ? LocalDate.now(ZoneOffset.UTC)
+        LocalDate asOf = asOfText == null || asOfText.isBlank() ? BusinessZone.today()
                 : CostAdjustmentService.day(asOfText, "asOf");
         return Obj.of("asOf", asOf.toString(), "rows", reconciliations(asOf));
     }

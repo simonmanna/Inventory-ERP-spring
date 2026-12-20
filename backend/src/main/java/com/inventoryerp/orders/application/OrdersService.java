@@ -22,6 +22,7 @@ import com.inventoryerp.invoicing.domain.Invoice;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.web.EntityJson;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
@@ -42,7 +43,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -217,13 +217,11 @@ public class OrdersService {
         }
         if (PosSql.truthy(f.dateFrom())) {
             where.append(" AND \"openedAt\" >= ?");
-            params.add(SqlRows.ts(jsDate(f.dateFrom())));
+            params.add(SqlRows.ts(BusinessZone.from(jsDate(f.dateFrom()))));
         }
         if (PosSql.truthy(f.dateTo())) {
-            Instant end = jsDate(f.dateTo()).atOffset(ZoneOffset.UTC).toLocalDate().atTime(23, 59, 59, 999_000_000)
-                    .toInstant(ZoneOffset.UTC);
-            where.append(" AND \"openedAt\" <= ?");
-            params.add(SqlRows.ts(end));
+            where.append(" AND \"openedAt\" < ?");
+            params.add(SqlRows.ts(BusinessZone.end(BusinessZone.day(jsDate(f.dateTo())))));
         }
         DataScope scope = scopes.scope();
         if (scope.restricted()) {
@@ -577,7 +575,7 @@ public class OrdersService {
 
     /** ORD-YYYYMMDD-NNNNNN on the shared sequence key — unique across POS orders. */
     private String nextOrderNumber() {
-        String ymd = Instant.now().atOffset(ZoneOffset.UTC).toLocalDate().toString().replace("-", "");
+        String ymd = BusinessZone.today().toString().replace("-", "");
         return sequence.next("order:" + ymd, "ORD-" + ymd + "-", 6);
     }
 

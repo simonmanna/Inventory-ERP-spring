@@ -3,6 +3,7 @@ package com.inventoryerp.manufacturing.application;
 import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -14,7 +15,6 @@ import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -142,7 +142,7 @@ public class ForecastService {
             throw ApiException.badRequest("family must be aggregate or block");
         }
         int weeks = historyWeeks(weeksParam);
-        LocalDate first = day(from, LocalDate.now(ZoneOffset.UTC));
+        LocalDate first = day(from, BusinessZone.today());
         LocalDate last = day(to, first.plusDays(DEFAULT_HORIZON_DAYS));
         if (last.isBefore(first)) {
             throw ApiException.badRequest("to must not be before from");
@@ -197,7 +197,7 @@ public class ForecastService {
 
     /** The Monday {@code weeks} complete weeks back: this week is still running and would read as a collapse. */
     private static LocalDate firstHistoryWeek(int weeks) {
-        return LocalDate.now(ZoneOffset.UTC).with(DayOfWeek.MONDAY).minusWeeks(weeks);
+        return BusinessZone.today().with(DayOfWeek.MONDAY).minusWeeks(weeks);
     }
 
     private static LocalDate day(String value, LocalDate fallback) {
@@ -205,7 +205,7 @@ public class ForecastService {
             return fallback;
         }
         try {
-            return LocalDate.parse(value.length() > 10 ? value.substring(0, 10) : value);
+            return BusinessZone.date(value);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest("from / to must be ISO dates (YYYY-MM-DD)");
         }
@@ -242,25 +242,24 @@ public class ForecastService {
 
     /** Net sales per product and week: invoices less credit notes in base units, plus POS sales less refunds. */
     private Map<String, BigDecimal[]> weeklySales(LocalDate firstWeek, int weeks) {
-        Object since = MfgDb.param(firstWeek.atStartOfDay(ZoneOffset.UTC).toInstant());
-        Object until = MfgDb.param(firstWeek.plusWeeks(weeks).atStartOfDay(ZoneOffset.UTC).toInstant());
+        LocalDate until = firstWeek.plusWeeks(weeks);
         Map<String, BigDecimal[]> out = new LinkedHashMap<>();
         for (Map<String, Object> r : SqlRows.list(db.jdbc().sql("""
                 SELECT h."productId", h.week, sum(h.qty) AS qty FROM (
-                  SELECT l."productId", date_trunc('week', d."issueDate")::date AS week,
+                  SELECT l."productId", date_trunc('week', company_day(d."issueDate"))::date AS week,
                          CASE WHEN d."documentType"::text = 'credit_note' THEN -1 ELSE 1 END
                            * l.quantity * COALESCE(l."uomFactor", 1) AS qty
                     FROM "DocumentLine" l JOIN "Document" d ON d.id = l."documentId"
                    WHERE l."organizationId" = ? AND l."productId" IS NOT NULL
                      AND d."documentType"::text IN ('sales_invoice', 'credit_note')
-                     AND d.status::text IN ('posted', 'paid') AND d."issueDate" >= ? AND d."issueDate" < ?
+                     AND d.status::text IN ('posted', 'paid') AND company_between(d."issueDate", ?, ?)
                   UNION ALL
-                  SELECT i."productId", date_trunc('week', v."issueDate")::date, i.quantity - i."refundedQty"
+                  SELECT i."productId", date_trunc('week', company_day(v."issueDate"))::date, i.quantity - i."refundedQty"
                     FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId"
                    WHERE i."organizationId" = ? AND i."productId" IS NOT NULL
-                     AND v.status::text NOT IN ('cancelled', 'draft') AND v."issueDate" >= ? AND v."issueDate" < ?
+                     AND v.status::text NOT IN ('cancelled', 'draft') AND company_between(v."issueDate", ?, ?)
                 ) h GROUP BY h."productId", h.week ORDER BY h."productId", h.week""")
-                .params(MfgDb.org(), since, until, MfgDb.org(), since, until))) {
+                .params(MfgDb.org(), firstWeek, until, MfgDb.org(), firstWeek, until))) {
             int index = (int) ChronoUnit.WEEKS.between(firstWeek, (LocalDate) r.get("week"));
             if (index >= 0 && index < weeks) {
                 BigDecimal[] series = out.computeIfAbsent(str(r, "productId"), k -> zeros(weeks));
@@ -289,8 +288,8 @@ public class ForecastService {
         return out;
     }
 
-    /** JS {@code Date#getDay()} in UTC: 0 = Sunday. */
+    /** JS {@code Date#getDay()} of the company's day: 0 = Sunday. */
     private static int dow(Instant at) {
-        return at.atOffset(ZoneOffset.UTC).getDayOfWeek().getValue() % 7;
+        return BusinessZone.day(at).getDayOfWeek().getValue() % 7;
     }
 }

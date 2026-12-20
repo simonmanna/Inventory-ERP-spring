@@ -11,6 +11,7 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { MOVE_TYPES } from './shared';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 // ---------------------------------------------------------------------------
 // Date presets — always LOCAL calendar days (the API interprets them the same way)
@@ -35,7 +36,7 @@ export const DATE_PRESETS = [
 ] as const;
 
 export function presetRange(preset: string): { start: string; end: string } {
-  const now = new Date();
+  const now = companyClock();
   const y = now.getFullYear();
   const m = now.getMonth();
   const d = now.getDate();

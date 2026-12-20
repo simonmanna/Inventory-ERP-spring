@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 import { PERMISSIONS } from '@erp/shared';
 import { useAuthStore } from '@/stores/auth.store';
 import { groupPaymentTerms, paymentTermDueDate, type PaymentTermGroup, type PaymentTermOpt } from './payment-terms';
@@ -81,7 +82,7 @@ function PaymentTermField({ value, terms, partnerId, disabled, onChange }: { val
         <p className="mt-1 text-xs text-muted-foreground" data-testid="payment-term-hint">
           {!value && partnerTerm && <>{tx("Inherited from the customer's default payment terms.")} </>}
           {!value && partnerId && !partnerTerm && <>{tx('The customer has no default payment terms.')} </>}
-          {tx('Due {{date}} if invoiced today.', { date: dueFmt(paymentTermDueDate(effective, new Date())) })}
+          {tx('Due {{date}} if invoiced today.', { date: dueFmt(paymentTermDueDate(effective, companyClock())) })}
         </p>
       )}
     </div>

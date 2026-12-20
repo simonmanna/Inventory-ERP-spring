@@ -11,7 +11,7 @@ import { dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { apiMessage, notify } from '@/lib/notify';
 import { useGantt, useReschedule, type GanttTask } from '@/features/manufacturing/api-planning';
-import { addDays, ymd } from './planning-ui';
+import { addDays, companyInstant, dayFromToday, localDay } from '@/lib/dates';
 
 const DAY = 86_400_000;
 
@@ -27,16 +27,15 @@ function barTone(t: GanttTask): MfgTone {
  * free working minute and answers with any sequence warnings, so the calendar is always respected.
  */
 export function GanttPage() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(today));
-  const [to, setTo] = useState(ymd(addDays(today, 14)));
+  const [from, setFrom] = useState(localDay());
+  const [to, setTo] = useState(dayFromToday(14));
   const { data, isLoading, isError } = useGantt({ from, to });
   const reschedule = useReschedule();
   const can = useAuthStore((s) => s.hasPermission);
   const canDrag = can(PERMISSIONS.workOrder.manage);
   const dragged = useRef<{ task: GanttTask; grabMs: number } | null>(null);
-  const start = useMemo(() => new Date(`${from}T00:00:00Z`).getTime(), [from]);
-  const end = useMemo(() => new Date(`${to}T00:00:00Z`).getTime() + DAY, [to]);
+  const start = useMemo(() => Date.parse(companyInstant(from)), [from]);
+  const end = useMemo(() => Date.parse(companyInstant(addDays(to, 1))), [to]);
   const span = Math.max(end - start, DAY);
   const days = Math.round(span / DAY);
   const left = (ms: number) => `${Math.max(0, ((ms - start) / span) * 100)}%`;
@@ -90,13 +89,14 @@ export function GanttPage() {
             <div className="relative min-w-[900px] space-y-2">
               <div className="ml-40 flex text-xs text-muted-foreground">
                 {Array.from({ length: days }, (_, i) => {
-                  const d = new Date(start + i * DAY);
+                  const day = addDays(from, i);
+                  const d = new Date(`${day}T00:00:00Z`);
                   const weekend = d.getUTCDay() === 0 || d.getUTCDay() === 6;
-                  const isToday = d.toISOString().slice(0, 10) === ymd(new Date());
+                  const isToday = day === localDay();
                   return (
                     <div key={i} className={cn('flex-1 border-l pl-1', weekend && 'bg-muted/60', isToday && 'font-semibold text-rose-600 dark:text-rose-400')}>
-                      <div>{d.toLocaleDateString(undefined, { weekday: 'short' })}</div>
-                      <div className="tabular-nums">{d.toISOString().slice(5, 10)}</div>
+                      <div>{d.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' })}</div>
+                      <div className="tabular-nums">{day.slice(5)}</div>
                     </div>
                   );
                 })}
@@ -118,7 +118,7 @@ export function GanttPage() {
                     onDragOver={(e) => { if (canDrag) e.preventDefault(); }} onDrop={(e) => onDrop(e, lane.workCenterId)}>
                     {Array.from({ length: days - 1 }, (_, i) => <div key={`g${i}`} className="absolute inset-y-0 w-px bg-border/70" style={{ left: `${((i + 1) / days) * 100}%` }} aria-hidden />)}
                     {lane.closedDates.map((d) => {
-                      const at = new Date(`${d}T00:00:00Z`).getTime();
+                      const at = Date.parse(companyInstant(d));
                       return <div key={d} title={tx('Closed day')} className="absolute inset-y-0 bg-[repeating-linear-gradient(45deg,hsl(var(--destructive)/0.18)_0_4px,transparent_4px_8px)]" style={{ left: left(at), width: width(at, at + DAY) }} />;
                     })}
                     {lane.tasks.map((t) => {

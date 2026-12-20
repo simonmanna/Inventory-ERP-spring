@@ -19,6 +19,7 @@ import com.inventoryerp.invoicing.application.VendorBillService;
 import com.inventoryerp.invoicing.application.VendorBillService.BillInput;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -1301,7 +1302,7 @@ public class ContractService {
     }
 
     private static LocalDate today() {
-        return LocalDate.now(ZoneOffset.UTC);
+        return BusinessZone.today();
     }
 
     private static Instant day0(String d) {

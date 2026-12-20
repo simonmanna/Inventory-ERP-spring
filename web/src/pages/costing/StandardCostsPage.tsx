@@ -23,6 +23,7 @@ import {
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'destructive'> = {
   draft: 'outline', approved: 'secondary', active: 'default', superseded: 'outline', cancelled: 'destructive',
@@ -38,8 +39,8 @@ const KIND_LABEL: Record<string, string> = {
   yield: tx('Yield & other'),
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
-const monthStart = () => new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
+const today = () => localDay();
+const monthStart = () => firstOfMonth();
 
 /**
  * Standard costing (ADR-S008): versioned product standards (by element), approval and activation with stock

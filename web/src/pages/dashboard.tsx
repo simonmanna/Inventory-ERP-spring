@@ -19,10 +19,11 @@ import { useProducts } from '@/features/products/api';
 import { LedgerFindingsBanner } from '@/features/accounting/LedgerFindingsBanner';
 import { useAuthStore } from '@/stores/auth.store';
 import { api } from '@/lib/api';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, dateAs } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useSalesByHour, useSalesSummary, useTopItems, useItemsByGroup } from '@/pages/pos/api';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 /* ──────────────────────────────────────────────────────────────────────────
    Chart colours: the validated reference palette (dataviz skill), fixed order, own dark steps.
@@ -59,7 +60,7 @@ const RANGES: { id: RangeId; label: string }[] = [
 ];
 
 function resolveRange(id: RangeId) {
-  const today = new Date();
+  const today = companyClock();
   switch (id) {
     case 'today': return { from: localIso(today), to: localIso(today), days: 1 };
     case '7d': return { from: localIso(addDays(today, -6)), to: localIso(today), days: 7 };
@@ -271,7 +272,7 @@ export function DashboardPage() {
   const kpisLoading = (canSales && sales.isLoading) || (canAccounting && kpi.isLoading) || (!salesOk && canPosReports && summary.isLoading);
 
   const greeting = (() => {
-    const h = new Date().getHours();
+    const h = companyClock().getHours();
     if (h < 12) return tx('Good morning');
     if (h < 18) return tx('Good afternoon');
     return tx('Good evening');
@@ -311,7 +312,7 @@ export function DashboardPage() {
               </div>
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/75">
-                  {new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                  {companyClock().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                 </div>
                 <h1 className="truncate text-2xl font-bold tracking-tight md:text-[28px]">{greeting}, {user?.firstName}</h1>
                 <div className="truncate text-sm text-white/85">{org?.name} · {tx('Business overview')}</div>
@@ -413,7 +414,7 @@ export function DashboardPage() {
                       <div className="min-w-0 flex-1">
                         <Link to={a.href} className="block truncate text-sm hover:underline" title={a.description}>{a.description}</Link>
                         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                          <span>{new Date(a.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                          <span>{dateAs(a.at, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                           {a.amount != null && <span className="font-semibold tabular-nums text-foreground">{formatMoney(a.amount, currency)}</span>}
                         </div>
                       </div>
@@ -572,13 +573,13 @@ export function DashboardPage() {
 
         {/* ── Status bar ── */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border bg-card px-4 py-2.5 text-xs text-muted-foreground shadow-sm">
-          <span className="flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" />{tx('Business date')} <strong className="text-foreground">{new Date().toLocaleDateString()}</strong></span>
+          <span className="flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" />{tx('Business date')} <strong className="text-foreground">{companyClock().toLocaleDateString()}</strong></span>
           <span className="flex items-center gap-1.5">
             <span className={cn('h-2 w-2 rounded-full', kpi.isError || sales.isError ? 'bg-amber-500' : 'bg-emerald-500')} />
             {tx('Data')} <strong className="text-foreground">{kpi.isError || sales.isError ? tx('Partly unavailable') : tx('Live')}</strong>
           </span>
           <span className="flex items-center gap-1.5"><RefreshCw className="h-3.5 w-3.5" />{tx('Updated')}
-            <strong className="text-foreground">{updatedAt ? new Date(updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong></span>
+            <strong className="text-foreground">{updatedAt ? dateAs(updatedAt, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong></span>
           <Link to={salesOk ? '/sales/analytics' : '/pos/reports'} className="ml-auto inline-flex items-center gap-1 font-semibold text-primary hover:underline">
             {tx('Full reports')}<ArrowRight className="h-3.5 w-3.5" />
           </Link>

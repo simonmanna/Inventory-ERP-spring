@@ -1,6 +1,7 @@
 package com.inventoryerp.customization.application;
 
 import com.inventoryerp.customization.application.AutomationCatalog.Trigger;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.notifications.NotificationsService;
@@ -15,8 +16,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -332,7 +331,7 @@ public class AutomationEngine {
                     dto.put("assigneeId", assignee);
                 }
                 if (a.get("dueInDays") instanceof Number days) {
-                    dto.put("dueDate", LocalDate.now(ZoneOffset.UTC).plusDays(days.longValue()).toString());
+                    dto.put("dueDate", BusinessZone.today().plusDays(days.longValue()).toString());
                 }
                 Map<String, Object> task = tasks.create(dto);
                 return "Task " + task.get("id");

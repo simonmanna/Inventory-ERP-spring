@@ -11,10 +11,7 @@ import {
 } from '@/features/loss-prevention/api';
 import { minutes, percent } from './risk';
 import { AssistantDraftButton } from './AssistantPanel';
-
-function iso(d: Date) {
-  return d.toISOString().slice(0, 10);
-}
+import { dayFromToday } from '@/lib/dates';
 
 const SEVERITY: Record<string, 'destructive' | 'secondary' | 'outline'> = { critical: 'destructive', warning: 'secondary', info: 'outline' };
 
@@ -23,9 +20,8 @@ const SEVERITY: Record<string, 'destructive' | 'secondary' | 'outline'> = { crit
  * the branch comparison. Figures per station, zone, hour or branch; never per person.
  */
 export function OperationsTab() {
-  const yesterday = new Date(Date.now() - 86_400_000);
-  const [from, setFrom] = useState(iso(new Date(yesterday.getTime() - 13 * 86_400_000)));
-  const [to, setTo] = useState(iso(yesterday));
+  const [from, setFrom] = useState(dayFromToday(-14));
+  const [to, setTo] = useState(dayFromToday(-1));
   const f = { from, to };
   const brief = useLpBriefing({});
   const times = useLpServiceTimes(f);

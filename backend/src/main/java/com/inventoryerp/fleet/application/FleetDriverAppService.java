@@ -194,7 +194,7 @@ public class FleetDriverAppService {
     private List<Map<String, Object>> units(String driverId) {
         String org = FleetDb.org();
         Instant now = Instant.now();
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         Object dayStart = SqlRows.ts(today.atStartOfDay(BusinessZone.get()).toInstant());
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : SqlRows.list(db.jdbc().sql("""

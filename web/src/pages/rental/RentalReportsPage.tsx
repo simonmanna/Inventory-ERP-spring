@@ -4,6 +4,7 @@ import { useRentalUtilization, useRentalRevenue, useRentalFleet } from '@/featur
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { dayFromToday, localDay } from '@/lib/dates';
 import { formatCurrency } from '@/lib/utils';
 
 const fmt = (n: number | string) => formatCurrency(n || 0);
@@ -17,11 +18,11 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 export function RentalReportsPage() {
-  const [from, setFrom] = useState(() => new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
-  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(() => dayFromToday(-30));
+  const [to, setTo] = useState(() => localDay());
 
-  const fromIso = from ? new Date(from).toISOString() : undefined;
-  const toIso = to ? new Date(to + 'T23:59:59').toISOString() : undefined;
+  const fromIso = from || undefined;
+  const toIso = to || undefined;
 
   const { data: utilization } = useRentalUtilization(fromIso, toIso);
   const { data: revenue } = useRentalRevenue(fromIso, toIso);

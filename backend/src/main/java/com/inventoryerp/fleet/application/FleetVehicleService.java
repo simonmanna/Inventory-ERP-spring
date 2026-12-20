@@ -139,7 +139,7 @@ public class FleetVehicleService {
     public Map<String, Object> get(String id) {
         Map<String, Object> v = withRefs(require(id, false));
         String org = FleetDb.org();
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         Map<String, Object> compliance = db.jdbc().sql("""
                         SELECT count(*) FILTER (WHERE "expiresOn" < ?) AS expired,
                                count(*) FILTER (WHERE "expiresOn" >= ? AND "expiresOn" <= ?::date + "reminderLeadDays")
@@ -528,7 +528,7 @@ public class FleetVehicleService {
     }
 
     private static void assertYear(Integer year) {
-        if (year != null && year > LocalDate.now(BusinessZone.get()).getYear() + 1) {
+        if (year != null && year > BusinessZone.today().getYear() + 1) {
             throw ApiException.badRequest("Model year cannot be later than next year");
         }
     }

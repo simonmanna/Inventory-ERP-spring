@@ -13,7 +13,6 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,7 +84,7 @@ class DeliveryResidualsIT extends InventoryAuditSupport {
     }
 
     String today() {
-        return LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).toString();
+        return companyToday().toString();
     }
 
     String salesOrder(String customer, String product, String location, int qty) {

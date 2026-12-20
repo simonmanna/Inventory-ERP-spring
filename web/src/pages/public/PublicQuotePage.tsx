@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { getApiBaseUrl } from '@/lib/api';
 import { date, dateTime, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay, localDayOf } from '@/lib/dates';
 
 interface PublicLine {
   id: string;
@@ -141,7 +142,7 @@ export function PublicQuotePage() {
           <Banner tone="no"><XCircle className="h-5 w-5" aria-hidden />{tx('You declined this quotation')}{q.link.decidedAt ? ` · ${dateTime(q.link.decidedAt)}` : ''}. {tx('Thank you for letting us know.')}</Banner>
         )}
         {!q.link?.decision && !q.canAnswer && (
-          <Banner tone="info">{q.status === 'expired' || (q.validUntil && new Date(q.validUntil) < new Date(new Date().toDateString())) ? tx('This quotation has expired. Please contact us for an updated one.') : tx('This quotation can no longer be answered online.')}</Banner>
+          <Banner tone="info">{q.status === 'expired' || (q.validUntil && localDayOf(q.validUntil) < localDay()) ? tx('This quotation has expired. Please contact us for an updated one.') : tx('This quotation can no longer be answered online.')}</Banner>
         )}
 
         <div className="overflow-x-auto rounded-xl border bg-card">

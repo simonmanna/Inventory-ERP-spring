@@ -1,5 +1,6 @@
 package com.inventoryerp.lossprevention.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.security.Permissions;
@@ -272,7 +273,7 @@ public class LpRiskService {
 
     /** For the nightly job: the last 30 days up to yesterday, every branch. */
     public Map<String, Object> computeRecent() {
-        LocalDate to = LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).minusDays(1);
+        LocalDate to = BusinessZone.today().minusDays(1);
         return compute(new ReportQuery(to.minusDays(29).toString(), to.toString(), null), null);
     }
 }

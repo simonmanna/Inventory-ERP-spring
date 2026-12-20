@@ -11,6 +11,7 @@ import { RecordedOfflineError, opFor } from '../pos-ops';
 import { fetchAllPages } from '../paging';
 import { cartLinePayload } from '../cart-payload';
 import type { CartLine } from '../types';
+import { useAuthStore } from '@/stores/auth.store';
 
 const line = (over: Partial<CartLine> = {}): CartLine => ({
   lineId: 'l1', productId: 'p1', name: 'Soap', quantity: 3, unitPrice: 2500, discountPercent: 0, ...over,
@@ -160,6 +161,21 @@ describe('expiry at the till', () => {
     expect(expiryVerdict({ expiredOnHand: 0, sellableOnHand: 5, nearest: '2027-01-01' }, 1, 'block', today)).toBe('ok');
     expect(expiryVerdict({ expiredOnHand: 3 }, 1, 'allow', today)).toBe('ok');
     expect(expiryVerdict(null, 1, 'block', today)).toBe('ok');
+  });
+
+  it('a lot is good through its expiry date, by the company\'s calendar', () => {
+    const before = useAuthStore.getState().organization;
+    useAuthStore.setState({ organization: { timezone: 'Africa/Juba' } as any });
+    try {
+      for (const nearest of ['2026-12-01', '2026-12-01T00:00:00.000Z']) {
+        const lot = { nearest, sellableOnHand: 10 };
+        expect(expiryVerdict(lot, 1, 'warn', today)).toBe('ok');
+        expect(expiryVerdict(lot, 1, 'warn', new Date('2026-12-01T21:59:59Z'))).toBe('ok');
+        expect(expiryVerdict(lot, 1, 'warn', new Date('2026-12-01T22:00:00Z'))).toBe('warn'); // midnight in Juba
+      }
+    } finally {
+      useAuthStore.setState({ organization: before });
+    }
   });
 });
 

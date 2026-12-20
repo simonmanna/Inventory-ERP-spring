@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.BooksGuard;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -126,22 +125,22 @@ class LandedCostAccrualManagementIT extends LandedCostFixtures {
     @Test
     @DisplayName("rules: overlapping periods refused; supplier beats default; the period covering the receipt applies")
     void rulePeriodsAndPrecedence() {
-        String today = LocalDate.now().toString();
+        String today = demoToday().toString();
         String def = rule("scopeType", "default", "ratePct", 1, "name", "Default 1%", "effectiveFrom",
-                LocalDate.now().minusYears(1).toString(), "effectiveTo", LocalDate.now().plusYears(1).toString());
+                demoToday().minusYears(1).toString(), "effectiveTo", demoToday().plusYears(1).toString());
         String old = null;
         String cur = null;
         try {
             old = rule("scopeType", "supplier", "scopeId", vendor, "ratePct", 4, "name", "Last year",
-                    "effectiveFrom", LocalDate.now().minusYears(1).toString(), "effectiveTo",
-                    LocalDate.now().minusDays(10).toString());
+                    "effectiveFrom", demoToday().minusYears(1).toString(), "effectiveTo",
+                    demoToday().minusDays(10).toString());
             Res overlap = call("POST", "/procurement/landed-cost-accrual-rules", Map.of("scopeType", "supplier",
                     "scopeId", vendor, "ratePct", 6, "name", "Clash", "effectiveFrom",
-                    LocalDate.now().minusDays(20).toString()), key());
+                    demoToday().minusDays(20).toString()), key());
             assertThat(overlap.status()).isEqualTo(409);
             assertThat(overlap.body().get("message").asString()).contains("overlaps Last year");
             cur = rule("scopeType", "supplier", "scopeId", vendor, "ratePct", 5, "name", "This year",
-                    "effectiveFrom", LocalDate.now().minusDays(9).toString());
+                    "effectiveFrom", demoToday().minusDays(9).toString());
             String p = product("AVCO", false, 0);
             String grn = receive(p, 10, 100);
             JsonNode a = accrue(grn);
@@ -166,7 +165,7 @@ class LandedCostAccrualManagementIT extends LandedCostFixtures {
         String base = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(demoOrg)
                 .query(String.class).optional().orElse("USD");
         ok(201, "POST", "/currencies/rates", Map.of("fromCode", usd, "toCode", base, "asOf",
-                LocalDate.now().minusDays(1).toString(), "rate", 3700));
+                demoToday().minusDays(1).toString(), "rate", 3700));
         String r = rule("scopeType", "supplier", "scopeId", vendor, "rateType", "per_kg", "rate", 2, "currencyCode",
                 usd, "name", "Air freight per kg");
         try {
@@ -221,7 +220,7 @@ class LandedCostAccrualManagementIT extends LandedCostFixtures {
             assertThat(row).isNotNull();
             assertThat(row.get("bucket").asString()).isEqualTo("0-30");
             assertThat(row.get("overdue").asBoolean()).isFalse();
-            assertThat(row.get("expectedSettlementDate").asString()).startsWith(LocalDate.now().plusDays(45)
+            assertThat(row.get("expectedSettlementDate").asString()).startsWith(demoToday().plusDays(45)
                     .toString());
             keyed("/procurement/landed-cost-accruals/" + a + "/close");
             assertThat(ok(200, "GET", "/procurement/landed-cost-accruals/monitor", null).toString()).doesNotContain(a);

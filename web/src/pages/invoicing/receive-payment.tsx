@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { Field } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
+import { localDayOf } from '@/lib/dates';
 
 const selectCls = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
 
@@ -195,7 +196,7 @@ function ReceiptForm({ partnerId }: { partnerId: string }) {
                 ) : docs.map((d) => {
                   const over = summary.overpaidIds.includes(d.id);
                   const due = d.dueDate ?? d.issueDate;
-                  const overdue = localDateInput(new Date(due)) < today;
+                  const overdue = localDayOf(due) < today;
                   return (
                     <TableRow key={d.id}>
                       <TableCell><input type="checkbox" className="h-4 w-4 accent-primary" checked={Number(inputs[d.id]) > 0}

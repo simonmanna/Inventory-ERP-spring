@@ -30,7 +30,7 @@ import tools.jackson.databind.JsonNode;
 class SalesReportCenterIT extends ApiTestSupport {
 
     final String sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-    final LocalDate today = LocalDate.now();
+    final LocalDate today = demoToday();
     String product;
     String customer;
     String invoice;

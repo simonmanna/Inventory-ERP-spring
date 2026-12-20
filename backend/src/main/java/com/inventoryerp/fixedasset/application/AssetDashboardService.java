@@ -10,7 +10,7 @@ import com.inventoryerp.kernel.crud.BaseCrudService;
 import com.inventoryerp.shared.web.EntityJson;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
-import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -61,21 +61,22 @@ public class AssetDashboardService {
         return out;
     }
 
-    /** Maintenance due in 30 days, warranties ending in 90, ten newest assets and ten latest posted runs. */
+    /**
+     * Maintenance due in 30 days, warranties ending in 90, ten newest assets and ten latest posted runs. Both dates are
+     * days of the company and count through their own day: a job due today is still to come.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> getUpcoming() {
-        Instant now = Instant.now();
+        LocalDate today = BusinessZone.today();
         List<AssetMaintenance> due = em.createQuery("select m from AssetMaintenance m join m.asset a where"
-                        + " m.nextMaintenanceDate <= :to and m.nextMaintenanceDate >= :now and m.status <> 'completed'"
+                        + " function('company_day', m.nextMaintenanceDate) between :today and :until"
+                        + " and m.status <> 'completed'"
                         + " and a.status <> :disposed and a.deletedAt is null order by m.nextMaintenanceDate asc",
                         AssetMaintenance.class)
-                .setParameter("to", now.plusSeconds(30L * 86400)).setParameter("now", now)
+                .setParameter("today", today).setParameter("until", today.plusDays(30))
                 .setParameter("disposed", com.inventoryerp.fixedasset.domain.AssetStatus.DISPOSED)
                 .setMaxResults(10).getResultList();
-        List<AssetWarranty> warranties = em.createQuery("select w from AssetWarranty w where w.warrantyEnd <= :to"
-                        + " and w.warrantyEnd >= :now order by w.warrantyEnd asc", AssetWarranty.class)
-                .setParameter("to", now.plusSeconds(90L * 86400)).setParameter("now", now)
-                .setMaxResults(10).getResultList();
+        List<AssetWarranty> warranties = assets.warrantiesEndingWithin(90).setMaxResults(10).getResultList();
         List<Asset> recent = em.createQuery("select a from Asset a order by a.createdAt desc", Asset.class)
                 .setMaxResults(10).getResultList();
         List<AssetDepreciation> posted = em.createQuery("select d from AssetDepreciation d where d.isPosted = true"

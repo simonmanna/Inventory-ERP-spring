@@ -269,7 +269,7 @@ class PosTablesIT extends ApiTestSupport {
                 Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", UUID.randomUUID().toString()));
         assertThat(paid.status()).as(paid.raw().body()).isEqualTo(200);
         assertThat(status(id)).isEqualTo("available");
-        String today = java.time.LocalDate.now().toString();
+        String today = demoToday().toString();
         JsonNode revenue = ok(200, "GET", "/pos/reports/tables/revenue?fromDate=" + today + "&toDate=" + today, null);
         JsonNode row = null;
         for (JsonNode r : revenue.get("perTable")) {

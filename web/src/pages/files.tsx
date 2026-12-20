@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
-import { formatBytes } from '@/lib/format';
+import { formatBytes, dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 
 interface FileRecord {
@@ -129,7 +129,7 @@ export function FilesPage() {
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{f.filename}</div>
                 <div className="text-xs text-muted-foreground">
-                  {f.contentType} · {formatBytes(f.byteSize)} · {new Date(f.createdAt).toLocaleString()}
+                  {f.contentType} · {formatBytes(f.byteSize)} · {dateTime(f.createdAt)}
                 </div>
               </div>
               <div className="flex gap-1">

@@ -1,5 +1,6 @@
 import { tx } from '@/lib/i18n/tx';
 import type { ReportParams } from '@/features/sales/report-center-api';
+import { companyClock } from '@/lib/dates';
 
 // ------------------------------------------------------------------ periods
 
@@ -12,7 +13,7 @@ export const PERIODS: Array<[string, string]> = [
 ];
 
 export function periodRange(p: string): [string, string] | null {
-  const t = new Date();
+  const t = companyClock();
   const y = t.getFullYear();
   const m = t.getMonth();
   const q = Math.floor(m / 3) * 3;

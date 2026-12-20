@@ -6,6 +6,7 @@
  * depending on which tab you were looking at.
  */
 import React from 'react';
+import { companyClock, companyZone, zoneOfDay } from '@/lib/dates';
 
 /**
  * Sum a money column without float drift.
@@ -24,7 +25,7 @@ export function sumMoney<T>(rows: readonly T[], pick: (row: T) => string | numbe
 /** Sum a quantity column the same way (quantities carry up to 2 dp). */
 export const sumQty = sumMoney;
 
-/** Local-timezone YYYY-MM-DD. Never `toISOString()` — that is UTC. */
+/** A Date's local fields as YYYY-MM-DD. Never `toISOString()` — that is UTC. */
 export function isoLocal(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -32,7 +33,7 @@ export function isoLocal(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export const todayIso = (): string => isoLocal(new Date());
+export const todayIso = (): string => isoLocal(companyClock());
 
 /** Monday of the ISO week containing the given YYYY-MM-DD. */
 export function weekStartFromDay(isoDate: string): string {
@@ -46,17 +47,13 @@ export function weekStartFromDay(isoDate: string): string {
 export const monthStart = (ym: string): string => ym + '-01';
 
 /**
- * Format an ISO instant in the VIEWER's timezone.
- *
- * The API also ships a pre-formatted `time` string, but that was rendered with
- * the API host's locale and timezone — so a cloud-hosted API showed a café in
- * another zone the wrong clock time on every row.
+ * Format an ISO instant on the company's clock (ADR-S105), whatever zone this device is set to.
  */
 export const fmtDate = (iso?: string | null): string =>
-  iso ? new Date(iso).toLocaleDateString() : '—';
+  iso ? new Date(iso).toLocaleDateString(undefined, { timeZone: zoneOfDay(new Date(iso)) }) : '—';
 
 export const fmtTime = (iso?: string | null): string =>
-  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: companyZone() }) : '—';
 
 export const fmtDateTime = (iso?: string | null): string =>
   iso ? `${fmtDate(iso)} ${fmtTime(iso)}` : '—';

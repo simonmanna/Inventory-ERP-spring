@@ -8,16 +8,16 @@ import { tx } from '@/lib/i18n/tx';
 import { useFleetLookups } from '@/features/fleet/api';
 import { usePlantClasses, usePlantCosts, type PlantCostRow } from '@/features/fleet/plant-api';
 import { num } from '../fleet-format';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 const right = 'text-right tabular-nums whitespace-nowrap';
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Operating cost per piece of fixed plant over a period (CMMS-1). */
 export function PlantCostsPage() {
   const lookups = useFleetLookups();
   const classes = usePlantClasses();
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 29 * 86_400_000)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(dayFromToday(-29));
+  const [to, setTo] = useState(localDay());
   const [categoryId, setCategoryId] = useState('');
   const [locationId, setLocationId] = useState('');
   const { data, isLoading, isError } = usePlantCosts({

@@ -16,6 +16,7 @@ import { Link } from 'react-router';
 import { AlertTriangle } from 'lucide-react';
 import { Field, Stars, TYPE_ICON, typeLabel } from './crm-ui';
 import { cn } from '@/lib/utils';
+import { companyInstant } from '@/lib/dates';
 
 /** Customer dropdown with type-ahead search (partners search), styled like the order-line product picker. */
 export function PartnerPicker({ value, label, onPick, placeholder, className, pinned, type }: {
@@ -267,8 +268,8 @@ export function ScheduleDialog({ open, onOpenChange, dealId, partnerId, onDone }
     if (!title.trim()) return toast.error(tx('Add a summary'));
     m.mutate({
       type, title, body: body || undefined, dealId, partnerId,
-      dueAt: type === 'note' || !due ? undefined : new Date(due).toISOString(),
-      remindAt: remind ? new Date(remind).toISOString() : undefined,
+      dueAt: type === 'note' || !due ? undefined : companyInstant(due),
+      remindAt: remind ? companyInstant(remind) : undefined,
       assignedToId: assignee || undefined,
     }, {
       onSuccess: () => { toast.success(type === 'note' ? tx('Note logged') : tx('Activity scheduled')); onOpenChange(false); onDone?.(); },
@@ -342,7 +343,7 @@ export function DoneDialog({ open, onOpenChange, activityId, onDone }: { open: b
           <Button variant="outline" onClick={() => onOpenChange(false)}>{tx('Cancel')}</Button>
           <Button disabled={m.isPending} onClick={() => m.mutate({
             id: activityId, outcome: outcome || undefined,
-            followUp: follow ? { type: ftype, title: ftitle || typeLabel(ftype), dueAt: fdue ? new Date(fdue).toISOString() : undefined } : undefined,
+            followUp: follow ? { type: ftype, title: ftitle || typeLabel(ftype), dueAt: fdue ? companyInstant(fdue) : undefined } : undefined,
           }, {
             onSuccess: () => { toast.success(tx('Done')); onOpenChange(false); onDone?.(); },
             onError: (e) => toast.error(apiErrorMessage(e, tx('Could not save'))),

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant } from '@/lib/dates';
+import { localDateTimeInput } from '@/lib/format';
 import { apiMessage } from '@/lib/notify';
 import {
   blobErrorMessage, fetchLpSnapshot, requestLpSnapshot, type Evidence, type LpCamera, type Point, type Snapshot,
@@ -145,10 +147,14 @@ export function clipLength(from: string, to: string): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** The value of a `datetime-local` input for a date, in the browser's time zone. */
-export function toLocalInput(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+/** The value of a `datetime-local` input with seconds for an instant, on the company's clock. */
+export function toLocalInput(at: Date): string {
+  return `${localDateTimeInput(at)}:${String(at.getSeconds()).padStart(2, '0')}`;
+}
+
+/** The instant typed in a `datetime-local` input, read on the company's clock; an invalid Date when it is incomplete. */
+export function fromLocalInput(typed: string): Date {
+  return new Date(Number.isNaN(Date.parse(typed)) ? NaN : companyInstant(typed));
 }
 
 /** Cameras to choose from: the camera list when the viewer may read it, else the cameras seen on evidence rows. */

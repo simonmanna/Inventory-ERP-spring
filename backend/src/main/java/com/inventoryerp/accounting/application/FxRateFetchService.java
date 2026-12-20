@@ -1,5 +1,6 @@
 package com.inventoryerp.accounting.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.health.JobMetrics;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
@@ -177,7 +178,7 @@ public class FxRateFetchService {
                     + " \"organizationId\" IS NULL) AND upper(\"fromCode\") = ? AND upper(\"toCode\") = ? AND"
                     + " coalesce(status, 'approved') = 'approved'").params(org, ccy, functional)
                     .query(java.sql.Timestamp.class).optional().map(java.sql.Timestamp::toInstant).orElse(null);
-            LocalDate latestDay = latest == null ? null : latest.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+            LocalDate latestDay = latest == null ? null : BusinessZone.day(latest);
             if (latestDay == null || latestDay.isBefore(today.minusDays(days))) {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("currency", ccy);

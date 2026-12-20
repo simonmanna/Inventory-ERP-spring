@@ -9,6 +9,7 @@ import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 import { DataTable, Field, PageHeader, Section, done, selectClass } from './hr-ui';
+import { companyClock, localDay } from '@/lib/dates';
 
 const CLAIM_TYPES = ['TRANSPORT', 'MEALS', 'MEDICAL', 'PHONE', 'TRAINING', 'TRAVEL', 'OTHER'];
 const PROFILE_FIELDS: [string, string][] = [
@@ -45,7 +46,7 @@ const fail = (err: unknown) => notify.error(apiErrorMessage(err, tx('Could not d
 function Payslips() {
   const { data, isLoading } = useHrGet<Page>('/hr/me/payslips');
   const rows: Row[] = data?.rows ?? [];
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(String(companyClock().getFullYear()));
   return (
     <Section title={tx('Payslips')} actions={<>
       <Input type="number" className="h-8 w-24" aria-label={tx('Year')} value={year} onChange={(e) => setYear(e.target.value)} />
@@ -70,7 +71,7 @@ function Payslips() {
 function Claims() {
   const { data, isLoading } = useHrGet<Page>('/hr/me/claims');
   const post = useHrSend('post');
-  const [f, setF] = useState({ claimType: 'TRANSPORT', amount: '', claimDate: new Date().toISOString().slice(0, 10), description: '' });
+  const [f, setF] = useState({ claimType: 'TRANSPORT', amount: '', claimDate: localDay(), description: '' });
   return (
     <Section title={tx('Claims')}>
       <div className="grid gap-2 md:grid-cols-5">

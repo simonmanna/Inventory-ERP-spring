@@ -1,5 +1,6 @@
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 /**
  * Cash Register Closing Statement Summary — previewed after a shift close.
@@ -23,7 +24,7 @@ const methodLabel = (m: string) =>
   m.replace(/[_-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 const when = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  iso ? dateAs(iso, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 
 export interface ClosingStatementInput {
   openingFloat: number | string | null | undefined;

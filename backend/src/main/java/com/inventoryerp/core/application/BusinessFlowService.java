@@ -1,15 +1,12 @@
 package com.inventoryerp.core.application;
 
 import com.inventoryerp.core.application.BranchScopeService.DataScope;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.math.BigDecimal;
-import java.time.DateTimeException;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -93,10 +90,10 @@ public class BusinessFlowService {
         }
         Map<String, Object> out = Obj.of("counts", counts);
         if (TenantContext.has(Permissions.PAYMENT__READ)) {
-            List<Object> params = new ArrayList<>(List.of(org, today(org).toString()));
+            List<Object> params = new ArrayList<>(List.of(org, BusinessZone.today().toString()));
             String sql = "SELECT count(*) AS n, COALESCE(SUM(t.amount * COALESCE(NULLIF(t.\"exchangeRate\", 0), 1)), 0)"
                     + " AS amount FROM \"Payment\" t WHERE t.\"organizationId\" = ? AND t.direction::text = 'inbound'"
-                    + " AND t.status::text = 'posted' AND t.\"paymentDate\"::date = ?::date" + branch("t.\"branchId\"",
+                    + " AND t.status::text = 'posted' AND company_day(t.\"paymentDate\") = ?::date" + branch("t.\"branchId\"",
                             scope, params);
             Map<String, Object> r = jdbc.sql(sql).params(params).query().singleRow();
             out.put("receiptsToday", Obj.of("count", ((Number) r.get("n")).longValue(), "amount",
@@ -119,18 +116,5 @@ public class BusinessFlowService {
         }
         params.add(scope.branchArray());
         return " AND " + column + " = ANY(?::text[])";
-    }
-
-    /** Today in the organization's zone (stored dates are the UTC wall time of their calendar day). */
-    private LocalDate today(String org) {
-        String tz = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(org).query(String.class)
-                .optional().orElse(null);
-        ZoneId zone;
-        try {
-            zone = tz == null || tz.isBlank() ? ZoneOffset.UTC : ZoneId.of(tz.trim());
-        } catch (DateTimeException e) {
-            zone = ZoneOffset.UTC;
-        }
-        return LocalDate.now(zone);
     }
 }

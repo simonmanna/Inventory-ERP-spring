@@ -12,6 +12,7 @@ import {
   useDeleteRow, useEquipmentRates, useQuarryLookups, useQuarrySettings, useRoyaltyRates, useSaveRow, useSaveSettings, type EquipmentRate, type RoyaltyRate,
 } from '@/features/quarry/api';
 import { FormDialog, Section, type FieldSpec } from './quarry-ui';
+import { localDay } from '@/lib/dates';
 
 /** Quarry settings: cost-allocation rule, fallback rates, explosive SoD, plant hourly rates, royalty / levy rates. */
 export function QuarrySettingsPage() {
@@ -115,7 +116,7 @@ export function QuarrySettingsPage() {
       )}
       {royalty && (
         <FormDialog title={royalty === 'new' ? tx('Add royalty or levy') : tx('Edit {{name}}', { name: royalty.name })} fields={royaltyFields}
-          row={royalty === 'new' ? null : royalty} defaults={{ kind: 'royalty', basis: 'net_tonnes', isActive: true, effectiveFrom: new Date().toISOString().slice(0, 10) }}
+          row={royalty === 'new' ? null : royalty} defaults={{ kind: 'royalty', basis: 'net_tonnes', isActive: true, effectiveFrom: localDay() }}
           saving={saveRoyalty.isPending} onSave={(body) => saveRoyalty.mutateAsync({ id: royalty === 'new' ? undefined : royalty.id, body })} onClose={() => setRoyalty(null)} />
       )}
     </div>

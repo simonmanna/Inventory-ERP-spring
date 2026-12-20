@@ -16,6 +16,7 @@ import { agreementApi, errMsg, useAgreement, useAgreementMutation, useAgreements
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const TONE: Record<Agreement['status'], 'neutral' | 'info' | 'success' | 'warning' | 'danger'> = {
   draft: 'neutral', active: 'success', on_hold: 'warning', exhausted: 'info', expired: 'neutral', terminated: 'danger',
@@ -32,7 +33,7 @@ export function AgreementsPage() {
   const { data: suppliers = [] } = useSupplierOptions();
   const create = useAgreementMutation((body: Record<string, unknown>) => agreementApi.create(body));
   const [open, setOpen] = useState(false);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [form, setForm] = useState({ partnerId: '', type: 'blanket', title: '', validFrom: today, validTo: '', committedValue: '' });
   const [lines, setLines] = useState([{ description: '', unitPrice: '', committedQuantity: '' }]);
 

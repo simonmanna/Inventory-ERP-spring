@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, serverUnreachable } from '@/lib/api';
 import { apiErrorMessage, describeApiError } from '@/lib/api-error';
+import { localDayOf } from '@/lib/dates';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
 import { useTillProducts } from '@/features/pos/api';
@@ -35,7 +36,7 @@ function printGiftCardSlip(card: GiftCard) {
 <style>body{font-family:monospace;text-align:center;padding:16px}h1{font-size:16px}.code{font-size:22px;font-weight:bold;letter-spacing:2px;margin:12px 0}</style>
 </head><body><div>${esc(org)}</div><h1>${esc(tx('Gift card'))}</h1><div class="code">${esc(card.code)}</div>
 <div>${esc(tx('Value'))}: ${esc(fmt(card.initialAmount))}</div>
-${card.expiresAt ? `<div>${esc(tx('Valid until'))}: ${esc(String(card.expiresAt).slice(0, 10))}</div>` : ''}
+${card.expiresAt ? `<div>${esc(tx('Valid until'))}: ${esc(localDayOf(card.expiresAt))}</div>` : ''}
 <script>window.onload=function(){window.print();}</script></body></html>`);
   w.document.close();
 }
@@ -113,7 +114,7 @@ export const GiftCardButton: React.FC<{
               <div className="text-xs uppercase tracking-wide text-slate-500">{tx('Gift card code')}</div>
               <div className="font-mono text-2xl font-bold tracking-widest">{sold.code}</div>
               <div className="text-sm">{tx('Value')}: <span className="font-semibold">{fmt(sold.initialAmount)}</span>
-                {sold.expiresAt ? <> · {tx('Valid until')} {String(sold.expiresAt).slice(0, 10)}</> : null}</div>
+                {sold.expiresAt ? <> · {tx('Valid until')} {localDayOf(sold.expiresAt)}</> : null}</div>
               <div className="flex justify-center gap-2">
                 <Button variant="outline" onClick={() => { void navigator.clipboard?.writeText(sold.code).then(() => toast.success(tx('Code copied'))); }}>
                   <Copy className="h-4 w-4 mr-1" /> {tx('Copy')}

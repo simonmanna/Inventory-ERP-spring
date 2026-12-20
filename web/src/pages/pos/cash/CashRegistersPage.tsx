@@ -47,11 +47,13 @@ import type {
 import '../pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 import { PERMISSIONS } from '@erp/shared';
+import { localDay } from '@/lib/dates';
+import { dateAs, dateTime } from '@/lib/format';
 
 const fmt = (n: number | string | null | undefined) => (n == null ? '—' : `${orgCur()} ${Number(n).toLocaleString()}`);
 
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => localDay();
 
 type Tab = 'register' | 'history' | 'reconciliation';
 
@@ -201,7 +203,7 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, openSession, on
           <div className="pos-shift-banner">
             <span>
               <span className="pos-active-dot inline-block mr-2" />
-              {tx('Session open since')} {new Date(thisSession.openedAt!).toLocaleString()}
+              {tx('Session open since')} {dateTime(thisSession.openedAt)}
             </span>
             <span className="font-mono">{tx('Float:')} {fmt(thisSession.openingFloat)}</span>
           </div>
@@ -560,7 +562,7 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
           <tbody>
             {/* Opening float row */}
             <tr className="border-b border-slate-100 text-slate-600">
-              <td className="py-1.5 pr-2 font-mono">{session.openedAt ? new Date(session.openedAt).toLocaleTimeString() : ''}</td>
+              <td className="py-1.5 pr-2 font-mono">{session.openedAt ? dateAs(session.openedAt, { timeStyle: 'medium' }) : ''}</td>
               <td className="py-2.5 pr-2 flex items-center gap-2">
                 <Calculator className="h-3 w-3" /> {tx('Opening Float')}
               </td>
@@ -572,7 +574,7 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
               const isNegative = m.movementType === 'refund' || m.movementType === 'pay_out' || m.movementType === 'supplier_payment';
               return (
                 <tr key={m.id} className="border-b border-slate-100">
-                  <td className="py-1.5 pr-2 font-mono text-slate-500">{new Date(m.createdAt).toLocaleTimeString()}</td>
+                  <td className="py-1.5 pr-2 font-mono text-slate-500">{dateAs(m.createdAt, { timeStyle: 'medium' })}</td>
                   <td className="py-1.5 pr-2 flex items-center gap-1">
                     {movementIcon(m.movementType)}
                     <span>{typeLabel(m.movementType)}</span>
@@ -668,8 +670,8 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
               const needsApproval = varStatus === 'pending_review';
               return (
                 <tr key={s.id} className="border-b border-slate-100">
-                  <td className="py-2 pr-3 text-sm font-mono">{new Date(s.openedAt).toLocaleString()}</td>
-                  <td className="py-2 pr-3 text-sm font-mono">{s.closedAt ? new Date(s.closedAt).toLocaleString() : '—'}</td>
+                  <td className="py-2 pr-3 text-sm font-mono">{dateTime(s.openedAt)}</td>
+                  <td className="py-2 pr-3 text-sm font-mono">{s.closedAt ? dateTime(s.closedAt) : '—'}</td>
                   <td className="py-2 pr-3">
                     <span className={'px-2 py-0.5 rounded-full text-sm font-bold ' + sessionStatusClass(s.status)}>
                       {s.status}
@@ -814,8 +816,8 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
                     return (
                       <tr key={s.id} className="border-b border-slate-100">
                         <td className="py-2 pr-3 text-sm font-semibold">{s.cashRegister.code}</td>
-                        <td className="py-2 pr-3 text-sm font-mono">{new Date(s.openedAt).toLocaleString()}</td>
-                        <td className="py-2 pr-3 text-sm font-mono">{s.closedAt ? new Date(s.closedAt).toLocaleString() : '—'}</td>
+                        <td className="py-2 pr-3 text-sm font-mono">{dateTime(s.openedAt)}</td>
+                        <td className="py-2 pr-3 text-sm font-mono">{s.closedAt ? dateTime(s.closedAt) : '—'}</td>
                         <td className="py-2 pr-3">
                           <span className={'px-2 py-0.5 rounded-full text-sm font-bold ' + sessionStatusClass(s.status)}>
                             {s.status}
@@ -1031,7 +1033,7 @@ const MovementsDialog: React.FC<{
   const rows = [
     {
       id: 'opening',
-      time: session.openedAt ? new Date(session.openedAt).toLocaleTimeString() : '',
+      time: session.openedAt ? dateAs(session.openedAt, { timeStyle: 'medium' }) : '',
       movementType: '',
       type: 'Opening Float',
       method: '',
@@ -1043,7 +1045,7 @@ const MovementsDialog: React.FC<{
     },
     ...movements.map((m) => ({
       id: m.id,
-      time: new Date(m.createdAt).toLocaleTimeString(),
+      time: dateAs(m.createdAt, { timeStyle: 'medium' }),
       movementType: m.movementType,
       type: typeLabel(m.movementType),
       method: m.paymentMethod || '',
@@ -1063,7 +1065,7 @@ const MovementsDialog: React.FC<{
             <div>
               <h2 className="text-base font-semibold">{tx('Cash Movements')}</h2>
               <p className="text-white/75 text-sm mt-0.5">
-                {tx('Session opened')} {session.openedAt ? new Date(session.openedAt).toLocaleString() : '—'} · {rows.length} {tx('entries')}
+                {tx('Session opened')} {session.openedAt ? dateTime(session.openedAt) : '—'} · {rows.length} {tx('entries')}
               </p>
             </div>
             <button onClick={onClose}><X className="h-5 w-5 text-white/80 hover:text-white" /></button>

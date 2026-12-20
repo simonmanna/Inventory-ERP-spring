@@ -1,4 +1,6 @@
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
+import { dayFromToday, localDay, localDayOf } from '@/lib/dates';
 
 /** Quick reactions and the composer's emoji picker. */
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '✅'];
@@ -15,11 +17,11 @@ export function initialsOf(name: string | null | undefined): string {
 }
 
 export function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return dateAs(iso, { hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return dateAs(iso, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export function relativeTime(iso: string): string {
@@ -31,22 +33,17 @@ export function relativeTime(iso: string): string {
   if (h < 24) return `${h}h`;
   const d = Math.floor(h / 24);
   if (d < 7) return `${d}d`;
-  return new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return dateAs(iso, { day: 'numeric', month: 'short' });
 }
 
 export function dayKey(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  return localDayOf(iso);
 }
 
 export function dayLabel(iso: string): string {
-  const d = new Date(iso);
-  const today = new Date();
-  const yesterday = new Date();
-  yesterday.setDate(today.getDate() - 1);
-  if (dayKey(iso) === dayKey(today.toISOString())) return tx('Today');
-  if (dayKey(iso) === dayKey(yesterday.toISOString())) return tx('Yesterday');
-  return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  if (dayKey(iso) === localDay()) return tx('Today');
+  if (dayKey(iso) === dayFromToday(-1)) return tx('Yesterday');
+  return dateAs(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 export function fileSize(bytes: number | null | undefined): string {

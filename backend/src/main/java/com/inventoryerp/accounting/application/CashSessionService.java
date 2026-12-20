@@ -5,6 +5,7 @@ import static com.inventoryerp.accounting.application.PostingService.plain;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.auth.CredentialGuard;
 import com.inventoryerp.kernel.auth.PasswordService;
@@ -1890,7 +1891,7 @@ public class CashSessionService {
         }
         java.time.LocalDate day = bd instanceof java.time.LocalDate l ? l
                 : bd instanceof java.sql.Date d ? d.toLocalDate()
-                : java.time.LocalDate.parse(bd.toString().substring(0, 10));
+                : BusinessZone.date(bd.toString());
         java.time.ZoneId zone = AccountingDay.zone(jdbc);
         if (!day.isBefore(AccountingDay.of(now, zone))) {
             return now;

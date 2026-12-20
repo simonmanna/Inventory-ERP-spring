@@ -3,6 +3,7 @@ package com.inventoryerp.hr.application;
 import static com.inventoryerp.hr.application.HrRows.dec;
 import static com.inventoryerp.hr.application.HrRows.org;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -184,7 +185,7 @@ public class HrWorkforceReportsService {
 
     /** Statutory totals by code and month of a year (employee and employer). */
     public Map<String, Object> statutory(Map<String, String> q) {
-        int year = q.get("year") == null ? LocalDate.now().getYear() : Integer.parseInt(q.get("year"));
+        int year = q.get("year") == null ? BusinessZone.today().getYear() : Integer.parseInt(q.get("year"));
         List<Map<String, Object>> list = rows.query("SELECT l.\"statutoryCode\", to_char(p.\"endDate\", 'YYYY-MM') AS month,"
                 + " coalesce(sum(l.amount) FILTER (WHERE l.kind = 'DEDUCTION'), 0) AS employee,"
                 + " coalesce(sum(l.amount) FILTER (WHERE l.kind = 'EMPLOYER_CONTRIBUTION'), 0) AS employer FROM"
@@ -197,7 +198,7 @@ public class HrWorkforceReportsService {
 
     /** Leave liability: remaining paid-leave days × basic ÷ 30 per employee for a year. */
     public Map<String, Object> leaveLiability(Map<String, String> q) {
-        int year = q.get("year") == null ? LocalDate.now().getYear() : Integer.parseInt(q.get("year"));
+        int year = q.get("year") == null ? BusinessZone.today().getYear() : Integer.parseInt(q.get("year"));
         List<Map<String, Object>> out = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
         for (Map<String, Object> b : rows.query("SELECT b.\"employeeId\", e.\"employeeCode\", e.\"firstName\", e.\"lastName\","

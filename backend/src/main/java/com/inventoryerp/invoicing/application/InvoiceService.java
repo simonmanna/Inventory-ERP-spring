@@ -39,8 +39,6 @@ import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -174,18 +172,16 @@ public class InvoiceService {
             ip.add(f.status());
         }
         if (notBlank(f.dateFrom())) {
-            dw.append(" AND \"issueDate\" >= ?");
-            iw.append(" AND \"issueDate\" >= ?");
-            dp.add(ts(f.dateFrom()));
-            ip.add(ts(f.dateFrom()));
+            dw.append(" AND company_day(\"issueDate\") >= ?");
+            iw.append(" AND company_day(\"issueDate\") >= ?");
+            dp.add(BusinessZone.date(f.dateFrom()));
+            ip.add(BusinessZone.date(f.dateFrom()));
         }
         if (notBlank(f.dateTo())) {
-            Instant end = LocalDateTime.of(EntityPatch.toInstant(f.dateTo()).atZone(BusinessZone.get()).toLocalDate(),
-                    LocalTime.of(23, 59, 59, 999_000_000)).atZone(BusinessZone.get()).toInstant();
-            dw.append(" AND \"issueDate\" <= ?");
-            iw.append(" AND \"issueDate\" <= ?");
-            dp.add(SqlRows.ts(end));
-            ip.add(SqlRows.ts(end));
+            dw.append(" AND company_day(\"issueDate\") <= ?");
+            iw.append(" AND company_day(\"issueDate\") <= ?");
+            dp.add(BusinessZone.date(f.dateTo()));
+            ip.add(BusinessZone.date(f.dateTo()));
         }
         if (notBlank(search)) {
             String like = "%" + BaseCrudService.escapeLike(search) + "%";
@@ -531,7 +527,7 @@ public class InvoiceService {
         if (dto.lines() == null) {
             return null;
         }
-        java.time.LocalDate on = dto.issueDate() == null ? java.time.LocalDate.now(BusinessZone.get())
+        java.time.LocalDate on = dto.issueDate() == null ? BusinessZone.today()
                 : EntityPatch.toInstant(dto.issueDate()).atZone(BusinessZone.get()).toLocalDate();
         List<LineInput> out = new ArrayList<>();
         for (LineInput l : dto.lines()) {

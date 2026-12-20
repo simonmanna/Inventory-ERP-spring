@@ -14,7 +14,6 @@ import com.inventoryerp.invoicing.application.CreditNoteService;
 import com.inventoryerp.invoicing.application.CreditNoteService.CreditNoteInput;
 import com.inventoryerp.invoicing.application.DocumentBuilderService.LineInput;
 import com.inventoryerp.invoicing.application.PaymentService;
-import com.inventoryerp.invoicing.application.PaymentService.PaymentInput;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
@@ -29,7 +28,6 @@ import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -208,7 +206,7 @@ public class SalesReturnService {
         if (lines.isEmpty()) {
             throw ApiException.badRequest("Add at least one line to return");
         }
-        int year = LocalDate.now(BusinessZone.get()).getYear();
+        int year = BusinessZone.today().getYear();
         String id = SalesDb.newId();
         String number = sequence.next("sales_return:" + year, "RMA-" + year + "-", 5);
         db.update("INSERT INTO \"SalesReturn\" (id, \"organizationId\", number, \"orderId\", \"partnerId\", reason,"
@@ -873,8 +871,8 @@ public class SalesReturnService {
         String replacementId = null;
         for (Map.Entry<String, List<LineInput>> group : cnLinesBy.entrySet()) {
             String invoiceId = group.getKey().isEmpty() ? null : group.getKey();
-            Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(r.get("partnerId")), LocalDate.now(
-                    BusinessZone.get()).toString(), null, str(r.get("number")), "Return " + r.get("number")
+            Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(r.get("partnerId")), BusinessZone
+                    .today().toString(), null, str(r.get("number")), "Return " + r.get("number")
                             + " of sales order " + o.get("number"), invoiceId, group.getValue()), new SourceRef.CreditFor(
                                     invoiceId, "sales"));
             String noteId = str(cn.get("id"));

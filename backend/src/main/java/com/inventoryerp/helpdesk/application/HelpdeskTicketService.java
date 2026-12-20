@@ -3,6 +3,7 @@ package com.inventoryerp.helpdesk.application;
 import com.inventoryerp.dms.spi.DmsAttachments;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventOutboxService;
 import com.inventoryerp.kernel.notifications.NotificationsService;
@@ -15,7 +16,6 @@ import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -97,7 +97,7 @@ public class HelpdeskTicketService {
               ty.name AS "typeName", p.name AS "partnerName",
               nullif(trim(coalesce(u."firstName", '') || ' ' || coalesce(u."lastName", '')), '') AS "assigneeName",
               (k."replyDueOn" IS NOT NULL AND k."repliedByTicketId" IS NULL AND NOT s."isClosed"
-                AND k."replyDueOn" < current_date) AS "replyOverdue"
+                AND k."replyDueOn" < company_today()) AS "replyOverdue"
             FROM "HdTicket" k JOIN "HdTeam" tm ON tm.id = k."teamId" JOIN "HdStage" s ON s.id = k."stageId"
             LEFT JOIN "HdTicketType" ty ON ty.id = k."typeId" LEFT JOIN "Partner" p ON p.id = k."partnerId"
             LEFT JOIN "User" u ON u.id = k."assigneeId"
@@ -190,7 +190,7 @@ public class HelpdeskTicketService {
             }
         }
         if (f.year() != null) {
-            where.append(" AND extract(year FROM coalesce(k.\"letterDate\"::timestamp, k.\"createdAt\")) = :yr");
+            where.append(" AND extract(year FROM coalesce(k.\"letterDate\", company_day(k.\"createdAt\"))) = :yr");
             p.put("yr", f.year());
         }
         if (f.awaitingReply()) {
@@ -211,7 +211,7 @@ public class HelpdeskTicketService {
         p.put("lim", size);
         p.put("off", (page - 1) * size);
         String order = f.lettersOnly()
-                ? " ORDER BY coalesce(k.\"letterDate\", k.\"createdAt\"::date) DESC, k.\"letterNumber\" DESC NULLS LAST"
+                ? " ORDER BY coalesce(k.\"letterDate\", company_day(k.\"createdAt\")) DESC, k.\"letterNumber\" DESC NULLS LAST"
                 : " ORDER BY CASE k.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,"
                         + " k.\"createdAt\" DESC";
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql(SELECT + where + order + " LIMIT :lim OFFSET :off")
@@ -327,7 +327,7 @@ public class HelpdeskTicketService {
             throw ApiException.badRequest("Team is inactive");
         }
         String stageId = config.firstStage(teamId);
-        int year = LocalDate.now(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         String number = sequences.next("helpdesk:" + year, "HD-" + year + "-", 5);
         String channel = in.channel() == null ? "portal" : in.channel();
         String direction = in.direction() == null ? "inbound" : in.direction();
@@ -367,7 +367,7 @@ public class HelpdeskTicketService {
                         in.relatedResType() == null ? null : in.relatedResId(), parentTicketId, letterNumber,
                         in.externalRef(), in.ourRef() == null && letterNumber != null ? letterNumber : in.ourRef(),
                         in.letterDate() == null ? (letterNumber == null ? null
-                                : java.sql.Date.valueOf(LocalDate.now(ZoneOffset.UTC)))
+                                : java.sql.Date.valueOf(BusinessZone.today()))
                                 : java.sql.Date.valueOf(in.letterDate()),
                         "letter".equals(channel) && "inbound".equals(direction)
                                 ? SqlRows.ts(in.receivedAt() == null ? Instant.now() : in.receivedAt()) : null,
@@ -558,7 +558,7 @@ public class HelpdeskTicketService {
         Map<String, Object> t = create(letter, null);
         String id = (String) t.get("id");
         if (scans != null) {
-            int year = LocalDate.now(ZoneOffset.UTC).getYear();
+            int year = BusinessZone.today().getYear();
             for (Scan s : scans) {
                 dms.attachInFolder(HelpdeskResourceProvider.RES_TYPE, id, "correspondence", "Incoming/" + year,
                         s.filename(), s.contentType(), s.bytes(), List.of("Letter", "Incoming"));
@@ -633,7 +633,7 @@ public class HelpdeskTicketService {
         values.put("letter.number", (String) t.get("letterNumber"));
         values.put("subject", (String) t.get("subject"));
         values.put("body", letter.body() == null ? "" : letter.body());
-        values.put("date", LocalDate.now(ZoneOffset.UTC).toString());
+        values.put("date", BusinessZone.today().toString());
         values.put("contact.name", t.get("contactName") == null ? "Sir / Madam" : (String) t.get("contactName"));
         String partnerName = t.get("partnerId") == null ? null : jdbc.sql("SELECT name FROM \"Partner\" WHERE id = ?")
                 .param(t.get("partnerId")).query(String.class).optional().orElse(null);
@@ -665,7 +665,7 @@ public class HelpdeskTicketService {
                 first(letter.signatureName(), template == null ? null : (String) template.get("signatureName"), user),
                 first(letter.signatureTitle(), template == null ? null : (String) template.get("signatureTitle")),
                 (String) t.get("confidentiality")));
-        int year = LocalDate.now(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         String filename = (t.get("letterNumber") == null ? t.get("number") : t.get("letterNumber")) + ".pdf";
         dms.attachInFolder(HelpdeskResourceProvider.RES_TYPE, id, "correspondence", "Outgoing/" + year, filename,
                 "application/pdf", pdf, List.of("Letter", "Outgoing"));
@@ -736,7 +736,7 @@ public class HelpdeskTicketService {
                 + " k.direction = 'inbound' AND k.\"replyDueOn\" IS NOT NULL AND k.\"repliedByTicketId\" IS NULL AND"
                 + " NOT s.\"isClosed\"").param(org()).query(Long.class).single());
         out.put("lettersOverdue", jdbc.sql("SELECT count(*)" + base + " AND k.channel = 'letter' AND"
-                + " k.direction = 'inbound' AND k.\"replyDueOn\" < current_date AND k.\"repliedByTicketId\" IS NULL"
+                + " k.direction = 'inbound' AND k.\"replyDueOn\" < company_today() AND k.\"repliedByTicketId\" IS NULL"
                 + " AND NOT s.\"isClosed\"").param(org()).query(Long.class).single());
         out.put("avgFirstResponseHours", jdbc.sql("SELECT round(avg(extract(epoch FROM k.\"firstResponseAt\" -"
                 + " k.\"createdAt\") / 3600)::numeric, 1)" + base + " AND k.\"firstResponseAt\" IS NOT NULL AND"

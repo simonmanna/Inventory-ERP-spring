@@ -18,14 +18,13 @@ import {
   useCostRates, useCostSummary, useMargin, useSaveRate, useVariances, type CostRate,
 } from '@/features/manufacturing/api-costing';
 import { pct, qty } from '@/features/manufacturing/api-planning';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
-const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Cost by shift, plant, product or month; variances; gross margin; absorption rates (ADR-S018). */
 export function CostingPage() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(new Date(today.getFullYear(), today.getMonth(), 1)));
-  const [to, setTo] = useState(ymd(today));
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Calculator} title={tx('Manufacturing Costing')}

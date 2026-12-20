@@ -2,6 +2,7 @@ package com.inventoryerp.costing.application;
 
 import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.accounting.application.CostingReversals;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.costing.AllocationCalculator;
 
 import com.inventoryerp.accounting.application.PostingRequest;
@@ -683,7 +684,7 @@ public class CostCycleService {
         if (to.isBefore(from)) {
             throw ApiException.badRequest("to must not be before from");
         }
-        if (to.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+        if (to.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("A run cannot end in the future");
         }
     }

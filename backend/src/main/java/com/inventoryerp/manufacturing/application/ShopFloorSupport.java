@@ -2,6 +2,7 @@ package com.inventoryerp.manufacturing.application;
 
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -14,11 +15,9 @@ import com.inventoryerp.manufacturing.domain.ShopFloorWorkCenterProfile;
 import com.inventoryerp.manufacturing.domain.WorkCenter;
 import com.inventoryerp.manufacturing.domain.WorkOrder;
 import com.inventoryerp.shared.web.ApiException;
-import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -63,16 +62,7 @@ class ShopFloorSupport {
      * calendars, capacity day buckets and shop-floor shifts all cut days the same way.
      */
     static ZoneId zoneOf(MfgDb db) {
-        String tz = db.jdbc().sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(MfgDb.org())
-                .query(String.class).optional().orElse(null);
-        if (tz == null || tz.isBlank()) {
-            return ZoneOffset.UTC;
-        }
-        try {
-            return ZoneId.of(tz);
-        } catch (DateTimeException e) {
-            return ZoneOffset.UTC;
-        }
+        return BusinessZone.get();
     }
 
     List<Map<String, Object>> shiftRows(boolean activeOnly) {
@@ -220,6 +210,6 @@ class ShopFloorSupport {
     }
 
     static LocalDate date(String iso) {
-        return LocalDate.parse(iso.substring(0, 10));
+        return BusinessZone.date(iso);
     }
 }

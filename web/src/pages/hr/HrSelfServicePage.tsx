@@ -30,11 +30,11 @@ import {
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { timeOfDay, date as fmtDate } from '@/lib/format';
 import { formatCurrency } from '@/lib/utils';
 
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined) : '—');
-const time = (d: string | null) =>
-  d ? new Date(d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—';
+const date = (d: string | null) => (d ? fmtDate(d) : '—');
+const time = timeOfDay;
 const money = (n: number | string | null | undefined) =>
   n === null || n === undefined ? '—' : formatCurrency(n);
 

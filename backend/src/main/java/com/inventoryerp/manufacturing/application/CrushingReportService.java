@@ -44,7 +44,7 @@ public class CrushingReportService {
     }
 
     private static Range range(String from, String to) {
-        LocalDate t = CrushingSupport.date(to) != null ? CrushingSupport.date(to) : LocalDate.now(BusinessZone.get());
+        LocalDate t = CrushingSupport.date(to) != null ? CrushingSupport.date(to) : BusinessZone.today();
         LocalDate f = CrushingSupport.date(from) != null ? CrushingSupport.date(from) : t.withDayOfMonth(1);
         return new Range(f, t);
     }

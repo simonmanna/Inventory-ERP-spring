@@ -14,7 +14,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
-import { money, useOrgCurrency } from '@/lib/format';
+import { money, useOrgCurrency, date } from '@/lib/format';
 import { exportCSV } from '@/lib/export-csv';
 import {
   useDetailedAccountingReport,
@@ -24,7 +24,7 @@ import {
   useBaseCurrencyDecimals,
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
-import { localDayOf } from '@/lib/dates';
+import { companyClock, localDayOf } from '@/lib/dates';
 
 const ANY = '__any__';
 
@@ -46,7 +46,7 @@ const CLASSIFICATIONS = ACCOUNT_CLASSIFICATIONS.map((value) => ({
 
 /** First and last day of the current month, as yyyy-mm-dd. */
 function defaultRange() {
-  const now = new Date();
+  const now = companyClock();
   const first = new Date(now.getFullYear(), now.getMonth(), 1);
   const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
   const iso = (d: Date) =>
@@ -367,7 +367,7 @@ export function DetailedAccountingReportPage() {
                                   {account.lines.map((line) => (
                                     <TableRow key={line.id}>
                                       <TableCell className="py-1 text-xs">
-                                        {new Date(line.date).toLocaleDateString()}
+                                        {date(line.date)}
                                       </TableCell>
                                       <TableCell className="py-1 font-mono text-xs">{line.entryNumber}</TableCell>
                                       <TableCell className="py-1 text-xs">{line.journalCode ?? '—'}</TableCell>

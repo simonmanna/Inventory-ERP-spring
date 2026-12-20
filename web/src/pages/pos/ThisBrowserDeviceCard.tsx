@@ -17,6 +17,7 @@ import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
 import { registerThisBrowser, syncEngineFor } from '@/lib/offline/web';
 import type { DeviceInfo, SyncStatus } from '@/lib/offline/types';
+import { dateTime } from '@/lib/format';
 
 export function ThisBrowserDeviceCard({ onRegistered }: { onRegistered?: () => void }) {
   const org = useAuthStore((s) => s.organization?.id);
@@ -70,7 +71,7 @@ export function ThisBrowserDeviceCard({ onRegistered }: { onRegistered?: () => v
           <div className="text-sm space-y-1">
             <p>{tx('Registered as')} <strong>{device.name}</strong></p>
             <p className="text-muted-foreground">
-              {status?.lastSyncAt ? tx('Last synced {{t}}', { t: new Date(status.lastSyncAt).toLocaleString() }) : tx('Not synced yet')}
+              {status?.lastSyncAt ? tx('Last synced {{t}}', { t: dateTime(status.lastSyncAt) }) : tx('Not synced yet')}
               {status && status.pending + status.inFlight > 0 ? ` · ${tx('{{n}} waiting to sync', { n: status.pending + status.inFlight })}` : ''}
             </p>
           </div>

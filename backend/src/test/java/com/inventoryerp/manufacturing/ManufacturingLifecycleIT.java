@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.TestSuppliers;
 import com.inventoryerp.inventory.audit.InventoryAuditSupport;
-import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.manufacturing.application.MfgCommands.CompleteOrder;
 import com.inventoryerp.manufacturing.application.ProductionService;
 import java.math.BigDecimal;
@@ -43,7 +42,7 @@ class ManufacturingLifecycleIT extends InventoryAuditSupport {
 
     @BeforeAll
     void lifecycleFixtures() {
-        today = LocalDate.now(BusinessZone.get()).toString();
+        today = companyToday().toString();
         // The production rules a real organisation gets (as MfgTestSupport does for DEMO).
         okA(201, "POST", "/inventory/posting-rules/restore-defaults", null);
         bakery = location("production");

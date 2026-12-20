@@ -11,7 +11,6 @@ import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.shared.web.ApiException;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -83,7 +82,7 @@ public class SalesComplaintService {
 
     Map<String, Object> insert(String partnerId, String orderId, String deliveryOrderId, String discrepancyId,
             String category, String description) {
-        int year = LocalDate.now(BusinessZone.get()).getYear();
+        int year = BusinessZone.today().getYear();
         String id = SalesDb.newId();
         String number = sequence.next("customer_complaint:" + year, "CMP-" + year + "-", 5);
         db.update("INSERT INTO \"CustomerComplaint\" (id, \"organizationId\", number, \"partnerId\", \"orderId\","
@@ -162,7 +161,7 @@ public class SalesComplaintService {
         String id = SalesDb.newId();
         db.update("INSERT INTO \"SalesQualityCertificate\" (id, \"organizationId\", \"orderId\", \"deliveryOrderId\","
                 + " \"productId\", \"batchNumber\", \"certificateNumber\", results, \"fileId\", \"issuedAt\", \"createdById\")"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, COALESCE(?, CURRENT_DATE), ?)", id, org(),
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, COALESCE(?, company_today()), ?)", id, org(),
                 str(in.get("orderId")), str(in.get("deliveryOrderId")), productId, str(in.get("batchNumber")),
                 str(in.get("certificateNumber")), SalesDb.toJson(in.get("results") == null ? Map.of() : in.get("results")),
                 str(in.get("fileId")), SalesDb.date(str(in.get("issuedAt"))), user());

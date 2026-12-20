@@ -1,5 +1,6 @@
 package com.inventoryerp.sales.web;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.licensing.LicenseFeatures;
 import com.inventoryerp.kernel.licensing.RequiresFeature;
@@ -35,7 +36,7 @@ public final class SalesAgreementController {
 
     private static LocalDate date(Map<String, Object> b, String k) {
         Object v = body(b).get(k);
-        return v == null || v.toString().isBlank() ? null : LocalDate.parse(v.toString().substring(0, 10));
+        return v == null || v.toString().isBlank() ? null : BusinessZone.date(v.toString());
     }
 
     /** {@code /sales/agreements}: blanket / contract agreements and their releases. */

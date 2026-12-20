@@ -19,8 +19,9 @@ import { num } from '../fleet-format';
 import { Field } from '../fleet-ui';
 import { ReasonDialog } from '../dispatch/dispatch-ui';
 import { FreightStatusPill } from './FreightBillsPage';
+import { localDay } from '@/lib/dates';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 
 /** Freight bill detail (fleet 1.9): trips, supplier-invoice matching with the tolerance, AP bill, GL, cancel. */
 export function FreightBillDetailPage() {

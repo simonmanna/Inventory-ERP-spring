@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAuditLogs, type AuditLogEntry } from '@/features/accounting/api';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 const ACTION_COLORS: Record<string, string> = {
   create: 'bg-emerald-100 text-emerald-800',
@@ -110,7 +111,7 @@ export function AuditLogPage() {
                 logs.map((log: AuditLogEntry) => (
                   <TableRow key={log.id} className="hover:bg-muted/20">
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                      {format(new Date(log.createdAt), 'MMM d, HH:mm')}
+                      {format(companyClock(new Date(log.createdAt)), 'MMM d, HH:mm')}
                     </TableCell>
                     <TableCell>
                       <Badge className={`text-[10px] font-medium ${ACTION_COLORS[log.action] ?? 'bg-gray-100 text-gray-700'}`} variant="outline">

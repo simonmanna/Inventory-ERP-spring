@@ -11,6 +11,7 @@ import com.inventoryerp.kernel.approvals.ControlledActionService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.security.Permissions;
@@ -182,7 +183,7 @@ public class CreditService {
         Map<String, Object> sub = db.row("SELECT amount, \"riskCategory\" FROM \"CreditLimit\" WHERE \"organizationId\" = ?"
                 + " AND \"partnerId\" = ? AND (\"branchId\" IS NOT NULL OR \"currencyCode\" IS NOT NULL) AND (\"branchId\""
                 + " IS NULL OR \"branchId\" = ?) AND (\"currencyCode\" IS NULL OR \"currencyCode\" = ?) AND (\"validFrom\""
-                + " IS NULL OR \"validFrom\" <= CURRENT_DATE) AND (\"validTo\" IS NULL OR \"validTo\" >= CURRENT_DATE)"
+                + " IS NULL OR \"validFrom\" <= company_today()) AND (\"validTo\" IS NULL OR \"validTo\" >= company_today())"
                 + " ORDER BY (\"branchId\" IS NOT NULL) DESC, (\"currencyCode\" IS NOT NULL) DESC LIMIT 1", org(),
                 partnerId, branchId == null ? "" : branchId, orgCurrency());
         BigDecimal subAmount = sub == null ? BigDecimal.ZERO : dec(sub.get("amount"));
@@ -295,14 +296,14 @@ public class CreditService {
             result = max(result, "hold");
         }
         if (Boolean.TRUE.equals(policy.get("enforcePeriodAndReview"))) {
-            if (p.get("creditReviewDate") != null && LocalDate.parse(p.get("creditReviewDate").toString().substring(0, 10))
-                    .isBefore(LocalDate.now())) {
+            if (p.get("creditReviewDate") != null && BusinessZone.date(p.get("creditReviewDate").toString())
+                    .isBefore(BusinessZone.today())) {
                 reasons.add("Credit review date has passed");
                 result = max(result, "hold");
             }
             if (p.get("creditPeriodDays") != null && db.row("SELECT 1 AS x FROM \"Document\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND"
-                    + " \"documentType\"::text = 'sales_invoice' AND status::text = 'posted' AND \"amountResidual\" > 0 AND \"issueDate\" < now() -"
-                    + " make_interval(days => ?) LIMIT 1", org(), partnerId, ((Number) p.get("creditPeriodDays")).intValue()) != null) {
+                    + " \"documentType\"::text = 'sales_invoice' AND status::text = 'posted' AND \"amountResidual\" > 0 AND"
+                    + " company_day(\"issueDate\") < company_today() - ?::int LIMIT 1", org(), partnerId, ((Number) p.get("creditPeriodDays")).intValue()) != null) {
                 reasons.add("An invoice is older than the customer's credit period");
                 result = max(result, "hold");
             }
@@ -393,7 +394,7 @@ public class CreditService {
                 + " AND pa.\"isCustomer\" AND pa.\"deletedAt\" IS NULL AND (pa.\"creditHold\" OR pa.\"creditLimit\" > 0 OR"
                 + " EXISTS (SELECT 1 FROM \"CreditLimit\" l WHERE l.\"partnerId\" = pa.id) OR EXISTS (SELECT 1 FROM"
                 + " \"Document\" d WHERE d.\"partnerId\" = pa.id AND d.\"organizationId\" = pa.\"organizationId\" AND"
-                + " d.\"amountResidual\" > 0 AND d.\"dueDate\" < now() - make_interval(days => ?))) LIMIT 500", org(),
+                + " d.\"amountResidual\" > 0 AND company_day(d.\"dueDate\") < company_today() - ?::int)) LIMIT 500", org(),
                 ((Number) policy.get("overdueDays")).intValue())) {
             Map<String, Object> e = exposure(str(p.get("id")));
             BigDecimal limit = dec(e.get("limit"));
@@ -750,7 +751,7 @@ public class CreditService {
         for (Map<String, Object> p : db.rows("SELECT DISTINCT d.\"partnerId\" AS id FROM \"Document\" d JOIN \"Partner\""
                 + " pa ON pa.id = d.\"partnerId\" WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text ="
                 + " 'sales_invoice' AND d.status::text NOT IN ('draft', 'cancelled', 'rejected') AND d.\"amountResidual\" > 0"
-                + " AND d.\"dueDate\" < now() - make_interval(days => ?) AND NOT pa.\"creditHold\"", org(),
+                + " AND company_day(d.\"dueDate\") < company_today() - ?::int AND NOT pa.\"creditHold\"", org(),
                 ((Number) policy.get("overdueDays")).intValue())) {
             String id = str(p.get("id"));
             db.update("UPDATE \"Partner\" SET \"creditHold\" = true, \"updatedAt\" = " + CreditDb.NOW + " WHERE id = ?", id);

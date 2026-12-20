@@ -15,6 +15,7 @@ import { AccountTypeIcon, LoadError, MoneyAmount, MoneyPage, StatCard } from '@/
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 const FLOW_KEY = 'money-overview:flow-open';
 
@@ -148,7 +149,7 @@ export function MoneyOverviewPage() {
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <RefreshCw className={cn('h-3.5 w-3.5', isFetching && 'animate-spin')} aria-hidden />
-                  {tx('Updated')} {new Date(dataUpdatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                  {tx('Updated')} {dateAs(dataUpdatedAt, { hour: '2-digit', minute: '2-digit' })}
                 </button>
               </div>
               {data.foreignCurrencyAccounts.length ? (
@@ -224,7 +225,7 @@ export function MoneyOverviewPage() {
                     <li key={r.sessionId} className="flex items-center justify-between gap-3 p-3 text-sm">
                       <div>
                         <p className="font-medium text-foreground">{r.registerName}</p>
-                        <p className="text-xs text-muted-foreground">{tx('Open ·')} {r.cashierName ?? tx('Unknown cashier')} {tx('· since')} {new Date(r.openedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</p>
+                        <p className="text-xs text-muted-foreground">{tx('Open ·')} {r.cashierName ?? tx('Unknown cashier')} {tx('· since')} {dateAs(r.openedAt, { hour: '2-digit', minute: '2-digit' })}</p>
                       </div>
                       <div className="text-right">
                         <MoneyAmount value={r.expectedCash} currency={currency} className="font-semibold" />

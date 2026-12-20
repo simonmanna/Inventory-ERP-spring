@@ -13,6 +13,7 @@ import {
   useCreditCustomer, useCreditCustomers, useGrantCreditOverride, useRevokeCreditOverride, useSaveCreditPolicy,
   type CreditPosition,
 } from '@/features/invoicing/credit-api';
+import { companyInstant } from '@/lib/dates';
 
 const PAGE_SIZE = 25;
 
@@ -186,7 +187,7 @@ function CreditDialog({ partnerId, onClose }: { partnerId: string; onClose: () =
                     amount: Number(amount) || 0,
                     coversHold,
                     reason: overrideReason,
-                    expiresAt: new Date(`${expires}T23:59:59`).toISOString(),
+                    expiresAt: companyInstant(`${expires}T23:59:59`),
                   }, { onError })}
                 >
                   {tx('Grant override')}

@@ -12,6 +12,7 @@ import com.inventoryerp.hr.domain.HrEmployeeContract;
 import com.inventoryerp.hr.domain.HrEmployeeDocument;
 import com.inventoryerp.hr.domain.HrPosition;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.shared.web.ApiException;
@@ -58,7 +59,7 @@ public class HrContractService {
     /** Active contracts ending within {@code days} (default 60), soonest first. */
     public Map<String, Object> expiring(Map<String, String> query) {
         int days = query.get("days") == null ? 60 : HrRecruitmentService.intVal(query.get("days"));
-        LocalDate until = LocalDate.now(ZoneOffset.UTC).plusDays(days);
+        LocalDate until = BusinessZone.today().plusDays(days);
         List<Map<String, Object>> rows = hr.where(HrEmployeeContract.class).eq("status", "active")
                 .and("\"endDate\" IS NOT NULL AND \"endDate\" <= ?", java.sql.Date.valueOf(until))
                 .list("\"endDate\" ASC", 200, 0);
@@ -165,7 +166,7 @@ public class HrContractService {
                 throw ApiException.badRequest("Only a draft contract can be activated");
             }
             LocalDate end = (LocalDate) row.get("endDate");
-            if (end != null && end.isBefore(LocalDate.now(ZoneOffset.UTC))) {
+            if (end != null && end.isBefore(BusinessZone.today())) {
                 throw ApiException.badRequest("This contract has already ended");
             }
             for (Map<String, Object> current : hr.where(HrEmployeeContract.class).eq("employeeId", employeeId)
@@ -197,7 +198,7 @@ public class HrContractService {
                 throw ApiException.badRequest("Only an active contract can be terminated");
             }
             LocalDate on = day(dto.get("terminatedOn"), "terminatedOn");
-            LocalDate effective = on != null ? on : LocalDate.now(ZoneOffset.UTC);
+            LocalDate effective = on != null ? on : BusinessZone.today();
             if (effective.isBefore((LocalDate) row.get("startDate"))) {
                 throw ApiException.badRequest("A contract cannot end before it starts");
             }
@@ -239,7 +240,7 @@ public class HrContractService {
 
     /** Daily: active contracts past their end date expire. Returns how many. */
     public int expireDue() {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         return hr.inTx(() -> {
             List<Map<String, Object>> due = hr.where(HrEmployeeContract.class).eq("status", "active")
                     .and("\"endDate\" < ?", java.sql.Date.valueOf(today)).list(null);

@@ -207,7 +207,7 @@ public class SalesReportFacts {
     private static final String FACT = """
                  fact AS (
             SELECT d.id AS "documentId", d."documentNumber" AS number, d."documentType"::text AS type,
-                   d."issueDate"::date AS date, d."partnerId", p."categoryId" AS "customerCategoryId", d."branchId",
+                   company_day(d."issueDate") AS date, d."partnerId", p."categoryId" AS "customerCategoryId", d."branchId",
                    COALESCE(d."salespersonId", so."ownerId", rso."ownerId", p."salespersonId") AS "salespersonId",
                    COALESCE(so."teamId", rso."teamId", p."salesTeamId") AS "teamId", COALESCE(so.id, rso.id) AS "orderId",
                    l."productId", pr."categoryId", COALESCE(l."uomId", pr."salesUomId", pr."uomId") AS "uomId",
@@ -237,9 +237,9 @@ public class SalesReportFacts {
               LEFT JOIN tc ON tc.ref = COALESCE(so.id, rso.id) AND tc."productId" = l."productId"
              WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
                AND d.status IN ('posted', 'paid') AND l."productId" IS NOT NULL
-               AND d."issueDate" >= ? AND d."issueDate" < ?
+               AND company_between(d."issueDate", ?, ?)
             UNION ALL
-            SELECT v.id, v."invoiceNumber", 'sales_invoice', v."issueDate"::date, v."partnerId", p."categoryId",
+            SELECT v.id, v."invoiceNumber", 'sales_invoice', company_day(v."issueDate"), v."partnerId", p."categoryId",
                    v."branchId", COALESCE((SELECT u.id FROM "User" u WHERE u.id = v."waiterId"), p."salespersonId"),
                    p."salesTeamId", NULL, i."productId", pr."categoryId",
                    COALESCE(i."uomId", pr."salesUomId", pr."uomId"), 'pos', v."paymentMode"::text, i.quantity,
@@ -255,9 +255,9 @@ public class SalesReportFacts {
               LEFT JOIN "Product" pr ON pr.id = i."productId"
               LEFT JOIN pc ON pc.ref = v.id AND pc."productId" = i."productId"
              WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid', 'refunded')
-               AND i."productId" IS NOT NULL AND v."issueDate" >= ? AND v."issueDate" < ?
+               AND i."productId" IS NOT NULL AND company_between(v."issueDate", ?, ?)
             UNION ALL
-            SELECT r.id, v."invoiceNumber", 'credit_note', r."createdAt"::date, v."partnerId", p."categoryId",
+            SELECT r.id, v."invoiceNumber", 'credit_note', company_day(r."createdAt"), v."partnerId", p."categoryId",
                    v."branchId", COALESCE((SELECT u.id FROM "User" u WHERE u.id = v."waiterId"), p."salespersonId"),
                    p."salesTeamId", NULL, i."productId", pr."categoryId",
                    COALESCE(i."uomId", pr."salesUomId", pr."uomId"), 'pos', v."paymentMode"::text, -rq.qty,
@@ -277,7 +277,7 @@ public class SalesReportFacts {
               LEFT JOIN "Partner" p ON p.id = v."partnerId"
               LEFT JOIN "Product" pr ON pr.id = i."productId"
               LEFT JOIN pc ON pc.ref = v.id AND pc."productId" = i."productId"
-             WHERE r."organizationId" = ? AND i."productId" IS NOT NULL AND r."createdAt" >= ? AND r."createdAt" < ?)
+             WHERE r."organizationId" = ? AND i."productId" IS NOT NULL AND company_between(r."createdAt", ?, ?))
             """.formatted(channelSql("d", "rd"), docRate("d"), posRate("v"), refundRate("r", "v"));
 
     private static final String MEASURES = """

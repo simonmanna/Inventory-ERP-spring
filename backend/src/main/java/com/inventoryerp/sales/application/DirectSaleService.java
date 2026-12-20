@@ -21,7 +21,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -289,7 +288,7 @@ public class DirectSaleService {
         Map<String, Object> posted = invoices.postChecked(invoiceId);
         BigDecimal change = change(o, tenders);
         List<Map<String, Object>> receipts = new ArrayList<>();
-        String today = LocalDate.now(BusinessZone.get()).toString();
+        String today = BusinessZone.today().toString();
         BigDecimal toTake = change;
         for (Tender t : tenders) {
             BigDecimal amount = t.amount();

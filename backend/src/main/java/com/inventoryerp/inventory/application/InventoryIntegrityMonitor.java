@@ -3,6 +3,7 @@ package com.inventoryerp.inventory.application;
 import com.inventoryerp.accounting.application.InventoryTieOutMonitor;
 import com.inventoryerp.inventory.application.InventoryIntegrityService.IntegrityCheck;
 import com.inventoryerp.inventory.application.InventoryIntegrityService.IntegrityReport;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.security.Permissions;
@@ -10,8 +11,6 @@ import com.inventoryerp.kernel.settings.SettingResolverService;
 import com.inventoryerp.kernel.settings.SettingResolverService.SettingContext;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.EntityJson;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -101,7 +100,7 @@ public class InventoryIntegrityMonitor {
                                 + String.join(", ", all) + ". The findings are listed in the Posting Monitor;"
                                 + " the inventory integrity report shows every row. Nothing was corrected.",
                         Obj.of("kind", "inventory_integrity", "kinds", raised, "reportOnlyKinds", reportOnlyRaised),
-                        "inventory_integrity:" + LocalDate.now(ZoneOffset.UTC) + ":" + String.join(",", all));
+                        "inventory_integrity:" + BusinessZone.today() + ":" + String.join(",", all));
             } catch (RuntimeException e) {
                 log.error("[inventory-integrity] failed to send the alert: {}", e.toString());
             }

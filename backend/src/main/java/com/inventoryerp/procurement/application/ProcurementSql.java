@@ -1,13 +1,10 @@
 package com.inventoryerp.procurement.application;
 
-import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -30,12 +27,6 @@ final class ProcurementSql {
     /** JS {@code new Date(iso)} for a validated ISO string; {@code null} stays {@code null}. */
     static Instant date(String iso) {
         return iso == null || iso.isEmpty() ? null : EntityPatch.toInstant(iso);
-    }
-
-    /** JS {@code d.setHours(23, 59, 59, 999)} in the server's local zone. */
-    static Instant endOfLocalDay(Instant d) {
-        return LocalDateTime.of(d.atZone(BusinessZone.get()).toLocalDate(), LocalTime.of(23, 59, 59, 999_000_000))
-                .atZone(BusinessZone.get()).toInstant();
     }
 
     /** A JS double stored into a Prisma Decimal column ({@code new Decimal(n)} = {@code String(n)}). */

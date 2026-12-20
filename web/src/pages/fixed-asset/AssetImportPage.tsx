@@ -13,6 +13,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { notify } from '@/lib/notify';
 import { formatCurrency } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { date } from '@/lib/format';
 import { useAssetImports, useImportAssets, usePreviewAssetImport, useReverseAssetImport, type AssetImportInput } from '@/features/fixed-asset/api';
 import type { AssetImportPreview, AssetImportRow } from '@/features/fixed-asset/types';
 import { errorText, lastMonthEnd } from './fa-ui';
@@ -236,7 +237,7 @@ export function AssetImportPage() {
                 <tbody>
                   {batches.map((b) => (
                     <tr key={b.id} className="border-b last:border-0">
-                      <td className="py-2 pr-3">{b.openingDate ? new Date(b.openingDate).toLocaleDateString() : '-'}</td>
+                      <td className="py-2 pr-3">{b.openingDate ? date(b.openingDate) : '-'}</td>
                       <td className="py-2 pr-3">{b.depreciatedThrough ?? '-'}</td>
                       <td className="py-2 pr-3 text-right">{b.assets}</td>
                       <td className="py-2 pr-3 text-right">{formatCurrency(b.cost)}</td>

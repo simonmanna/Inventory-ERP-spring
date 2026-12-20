@@ -1,5 +1,6 @@
 package com.inventoryerp.accounting.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.notifications.NotificationsService;
@@ -8,8 +9,6 @@ import com.inventoryerp.kernel.settings.SettingResolverService.SettingContext;
 import com.inventoryerp.kernel.settings.SettingResolverService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.EntityJson;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -111,7 +110,7 @@ public class InventoryTieOutMonitor {
                         Obj.of("kind", KIND, "variance", result.get("variance"), "subledgerValue",
                                 result.get("subledgerValue"), "glBalance", result.get("glBalance"), "href",
                                 "/inventory-gl-tieout"),
-                        KIND + ":" + LocalDate.now(ZoneOffset.UTC));
+                        KIND + ":" + BusinessZone.today());
             } catch (RuntimeException e) {
                 log.error("[gl-tieout] failed to send the variance alert: {}", e.toString());
             }

@@ -13,10 +13,9 @@ import { money } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
-const today = new Date().toISOString().slice(0, 10);
-const monthStart = `${today.slice(0, 8)}01`;
 
 type Row = Record<string, unknown>;
 interface Named { id: string; code: string; name: string }
@@ -45,7 +44,7 @@ function useAction() {
 export function CostOperationsPage() {
   const has = useAuthStore((st) => st.hasPermission);
   const [tab, setTab] = useState<'absorption' | 'quarry' | 'landed' | 'distribution'>('absorption');
-  const [period, setPeriod] = useState({ from: monthStart, to: today });
+  const [period, setPeriod] = useState({ from: firstOfMonth(), to: localDay() });
   const tabs = [
     ['absorption', tx('Absorption settlement')],
     ['quarry', tx('Quarry')],

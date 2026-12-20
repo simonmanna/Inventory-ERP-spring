@@ -32,7 +32,7 @@ public class LpCorrelationJob {
     @SchedulerLock(name = "loss-prevention-correlation", lockAtMostFor = "PT30M")
     public void tick() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"LpWindow\" WHERE engine = ? AND"
-                + " \"businessDate\" >= current_date - 2").param(LpRuleCatalog.CASHIER_VISION).query(String.class)
+                + " \"businessDate\" >= company_today() - 2").param(LpRuleCatalog.CASHIER_VISION).query(String.class)
                 .list();
         for (String orgId : orgs) {
             try {

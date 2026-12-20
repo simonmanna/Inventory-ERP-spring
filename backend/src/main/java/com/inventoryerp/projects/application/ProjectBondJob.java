@@ -30,7 +30,7 @@ public class ProjectBondJob {
     @SchedulerLock(name = "project-bond-expiry", lockAtMostFor = "PT15M")
     public void tick() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"ProjectBond\" WHERE status IN"
-                + " ('active', 'extended', 'reduced') AND \"expiryDate\" < CURRENT_DATE").query(String.class).list();
+                + " ('active', 'extended', 'reduced') AND \"expiryDate\" < company_today()").query(String.class).list();
         for (String org : orgs) {
             try {
                 int n = TenantContext.run(TenantStore.organization(org), bonds::expireDue);

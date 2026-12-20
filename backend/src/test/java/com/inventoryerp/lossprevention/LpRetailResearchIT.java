@@ -10,6 +10,8 @@ import com.inventoryerp.lossprevention.web.LossPreventionResearchController;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -102,8 +104,9 @@ class LpRetailResearchIT extends LpVisionSupport {
         return e;
     }
 
+    /** A clock time of the demo company as the moment it is recorded with. */
     String at(String time) {
-        return day + "T" + time + "Z";
+        return day.atTime(LocalTime.parse(time)).atZone(ZoneId.of("Africa/Kampala")).toInstant().toString();
     }
 
     void sendRecords(List<Map<String, Object>> events) {

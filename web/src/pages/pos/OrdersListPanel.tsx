@@ -7,6 +7,7 @@ import { Search, Trash2, Plus, ChevronLeft, ChevronRight, ClipboardList, X, Load
 import { toast } from 'sonner';
 import { useOrdersList, useCancelOrder, type OpenOrderRow } from './api';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock, localDay } from '@/lib/dates';
 
 const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
 const PAGE_SIZE = 8;
@@ -31,11 +32,10 @@ const statusPill = (status: string) =>
     : { label: tx('Ongoing'), cls: 'bg-sky-500 text-white' };
 
 const fmtWhen = (iso: string) => {
-  const d = new Date(iso);
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
+  const d = companyClock(new Date(iso));
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return { day: sameDay ? 'Today' : d.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }), time };
+  const sameDay = localDay(d) === localDay();
+  return { day: sameDay ? tx('Today') : d.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }), time };
 };
 
 interface Props {

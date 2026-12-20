@@ -2320,6 +2320,16 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   `retail-extras.test.ts`; Android JVM unit tests (PackUnits, HidScanBuffer, EscPos, SalePayload, SnapshotPull,
   RoomMigration16).
 
+## Company time zone (ADR-S105, V864; deviation from Nest)
+
+[ADR](adr/ADR-S105-company-time-zone.md). Each company's own time zone cuts its days, weeks, months, quarters and years
+in every report, filter, due date and receipt, in Java, SQL and the web.
+- [x] One rule in Java and SQL, all period bounds and "today", views, due-date repair, every date and time on the web
+  screens, zone-change lock, guard tests (`CompanyDayFunctionsIT`, `CompanyDayBoundariesIT`, `TimeZoneLockIT`,
+  `CompanyDayGuardTest`, `company-day-guard.test.ts`)
+- [ ] Owner approval of the deviations, then the zone of each company on live
+- [ ] The Android app's own lists, which use the phone's zone
+
 ## Fixed-asset ledger (ADR-S103, 2026-12-08: readiness review findings F1–F11, owner decisions D1–D4)
 
 [ADR](adr/ADR-S103-fixed-asset-ledger.md) · [spec deviations](spec/fixedasset.md#deviations) · migrations V840–V841

@@ -39,8 +39,7 @@ The accounting day of an instant is its calendar date in the organisation's zone
 
 - A real posting that is exactly 00:00:00.000 UTC in a non-UTC organisation is taken as date-only and moved to local
   noon of that UTC date. Today callers build such instants only for date-only postings.
-- Values that follow the host-wide `APP_TIMEZONE` (`BusinessZone`, Nest's host-local behaviour) are unchanged.
-  So are the costing lock's `postingDate::date` advisory join in the period checklist and the UTC-formatted day in
-  partner statements.
+- Every other day in the system follows the same zone since [ADR-S105](ADR-S105-company-time-zone.md). Until then,
+  reports and receipts followed the server's `APP_TIMEZONE`, and some SQL and screens followed UTC.
 - Periods stored with a bare midnight end date still leave out the rest of their last day, as before, for UTC
   parity. Fiscal years always create whole-day periods.

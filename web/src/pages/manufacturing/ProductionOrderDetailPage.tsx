@@ -146,7 +146,7 @@ export function ProductionOrderDetailPage() {
         eyebrow={tx('Production order')}
         title={<span className="font-mono">{order.orderCode}</span>}
         badges={<MfgStatus status={order.status} kind="order" size="lg" />}
-        subtitle={<>{product ? `${product} · ` : ''}{tx('Planned')} {Number(order.plannedQty)} {tx('· created')} {new Date(order.createdAt).toLocaleDateString()}</>}
+        subtitle={<>{product ? `${product} · ` : ''}{tx('Planned')} {Number(order.plannedQty)} {tx('· created')} {date(order.createdAt)}</>}
         actions={(canConfirm || canStart || canComplete || canQc || canReverse || canCancel) && (
           <>
             {canConfirm && <Button variant="outline" onClick={() => act(confirm, undefined, tx('Order confirmed.'))}><ClipboardCheck className="mr-2 h-4 w-4" /> {tx('Confirm')}</Button>}

@@ -5,6 +5,7 @@ import static com.inventoryerp.hr.application.HrDb.truthy;
 import com.inventoryerp.accounting.domain.CashSession;
 import com.inventoryerp.hr.domain.HrEmployee;
 import com.inventoryerp.invoicing.domain.Invoice;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.domain.User;
@@ -12,8 +13,7 @@ import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.pos.domain.PosRefund;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
-import java.time.LocalTime;
-import java.time.ZoneOffset;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -36,15 +36,11 @@ public class HrAnalyticsService {
         this.hr = hr;
     }
 
-    /** Inclusive-start, exclusive-end window (server-local = UTC days); defaults to the last 30 days. */
+    /** The company's days [from, to]: first instant and last millisecond; defaults to the last 30 days. */
     static Instant[] range(Map<String, String> query) {
-        Instant toBase = truthy(query.get("to")) ? HrDb.jsDate(query.get("to")) : Instant.now();
-        Instant to = toBase.atOffset(ZoneOffset.UTC).toLocalDate().atTime(LocalTime.of(23, 59, 59, 999_000_000))
-                .toInstant(ZoneOffset.UTC);
-        Instant fromBase = truthy(query.get("from")) ? HrDb.jsDate(query.get("from"))
-                : to.minusMillis(30L * 86_400_000L);
-        Instant from = fromBase.atOffset(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
-        return new Instant[] {from, to};
+        LocalDate to = truthy(query.get("to")) ? BusinessZone.date(query.get("to")) : BusinessZone.today();
+        LocalDate from = truthy(query.get("from")) ? BusinessZone.date(query.get("from")) : to.minusDays(30);
+        return new Instant[] {BusinessZone.start(from), BusinessZone.end(to).minusMillis(1)};
     }
 
     private Map<String, Object> agg(Class<?> entity, String sumCol, String where, Object... params) {

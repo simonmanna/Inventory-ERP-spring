@@ -1,5 +1,6 @@
 package com.inventoryerp.manufacturing.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -155,7 +156,7 @@ class CrushingSupport {
     }
 
     static LocalDate date(String iso) {
-        return iso == null || iso.isBlank() ? null : LocalDate.parse(iso.substring(0, 10));
+        return iso == null || iso.isBlank() ? null : BusinessZone.date(iso);
     }
 
     static int page(Integer page) {

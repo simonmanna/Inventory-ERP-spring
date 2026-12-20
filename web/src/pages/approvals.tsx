@@ -32,6 +32,7 @@ import { notify } from '@/lib/notify';
 import { entityTypeLabel } from '@/lib/approval-entity-types';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { date, dateAs, dateTime } from '@/lib/format';
 import {
   type InboxCard,
   type InboxScope,
@@ -148,7 +149,7 @@ function money(amount: number | null, currency: string | null) {
 }
 
 const shortDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  iso ? dateAs(iso, { month: 'short', day: 'numeric' }) : '';
 
 function display(value: unknown) {
   if (value == null) return '—';
@@ -488,7 +489,7 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
             <span className="font-semibold">{money(r.amount, r.currency) ?? '—'}</span>
           </Meta>
           <Meta label={r.title ? tx('Party / Subject') : tx('Rule')}>{r.title ?? t.workflow?.name ?? '—'}</Meta>
-          <Meta label={tx('Submitted')}>{new Date(r.createdAt).toLocaleDateString()}</Meta>
+          <Meta label={tx('Submitted')}>{date(r.createdAt)}</Meta>
         </div>
       </div>
 
@@ -563,7 +564,7 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
                           {d.status === 'approved' ? tx('approved') : tx('rejected')}
                         </span>{' '}
                         <span className="text-muted-foreground">
-                          {s.name} · {new Date(d.decidedAt).toLocaleString()}
+                          {s.name} · {dateTime(d.decidedAt)}
                         </span>
                       </div>
                       {d.comment && <p className="text-muted-foreground">“{d.comment}”</p>}

@@ -10,6 +10,7 @@ import { usePosSync } from '@/features/pos/use-pos-sync';
 import { attentionOps } from '@/features/pos/pos-ops';
 import type { SyncOp } from '@/lib/offline/types';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 const LABELS: Record<string, string> = {
   'sale.checkout': 'Sale',
@@ -87,7 +88,7 @@ export default function DeviceSyncBadge() {
                   <tr key={o.opId} className="border-t">
                     <td className="py-1">{tx(LABELS[o.type] ?? o.type)}</td>
                     <td className="font-mono text-xs">{numberOf(o)}</td>
-                    <td className="text-xs">{new Date(o.occurredAt).toLocaleString()}</td>
+                    <td className="text-xs">{dateTime(o.occurredAt)}</td>
                     <td className="text-xs" title={o.lastError ?? ''}>
                       {o.status === 'applied' ? tx('Posted') : o.status === 'rejected' ? tx('Refused') : o.status === 'held'
                         ? tx('Held for a supervisor') : tx('Waiting')}

@@ -33,7 +33,7 @@ public class AnalyticsViews {
 
     /** Validates the period and the branch filter against the user's scope. */
     public AnalyticsView view(AnalyticsFilter f) {
-        LocalDate to = f.to() == null ? LocalDate.now(BusinessZone.get()) : f.to();
+        LocalDate to = f.to() == null ? BusinessZone.today() : f.to();
         LocalDate from = f.from() == null ? to.withDayOfMonth(1) : f.from();
         if (from.isAfter(to)) {
             throw ApiException.badRequest("from must be on or before to");

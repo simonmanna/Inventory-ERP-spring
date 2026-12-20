@@ -462,7 +462,7 @@ public class TaxCashReports implements ReportProvider {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT p.id, p.\"paymentNumber\", p.\"paymentDate\","
                 + " p.direction::text AS direction, pt.name AS partner, pt.\"taxNumber\" AS tin, p.\"partnerId\","
                 + " p.amount + p.\"withholdingAmount\" AS gross, p.\"withholdingAmount\" AS wht, p.amount AS net,"
-                + " to_char(p.\"paymentDate\", 'YYYY-MM') AS month FROM \"Payment\" p LEFT JOIN \"Partner\" pt ON pt.id ="
+                + " to_char(company_day(p.\"paymentDate\"), 'YYYY-MM') AS month FROM \"Payment\" p LEFT JOIN \"Partner\" pt ON pt.id ="
                 + " p.\"partnerId\" WHERE p.\"organizationId\" = ? AND p.\"paymentDate\" >= ? AND p.\"paymentDate\" < ?"
                 + " AND coalesce(p.\"withholdingAmount\", 0) <> 0 AND p.status::text <> 'cancelled' AND p.\"voidedAt\""
                 + " IS NULL" + f + " ORDER BY p.direction, pt.name, p.\"paymentDate\"").params(p));

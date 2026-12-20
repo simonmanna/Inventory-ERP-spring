@@ -5,6 +5,7 @@ import static com.inventoryerp.pos.application.PosSql.org;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.web.JsonConfig;
@@ -14,8 +15,7 @@ import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,11 +70,10 @@ public class PosReservationsService {
         if (date != null && !date.isEmpty()) {
             Instant d = parseDate(date);
             if (d != null) {
-                Instant start = d.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
-                Instant end = start.plus(1, ChronoUnit.DAYS);
+                LocalDate day = BusinessZone.day(d);
                 where.append(" AND \"startAt\" >= ? AND \"startAt\" < ?");
-                params.add(Timestamp.from(start));
-                params.add(Timestamp.from(end));
+                params.add(Timestamp.from(BusinessZone.start(day)));
+                params.add(Timestamp.from(BusinessZone.end(day)));
             }
         }
         where.append(" ORDER BY \"startAt\" ASC LIMIT 200");

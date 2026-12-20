@@ -54,8 +54,8 @@ class SalesDocumentReports implements SalesReportSet {
     private static final String SP_NAME = "trim(u.\"firstName\" || ' ' || COALESCE(u.\"lastName\", ''))";
 
     private static final String ORDERS = """
-            SELECT o.id, o.number, COALESCE(o."confirmedAt", o."createdAt")::date AS date, o."createdAt",
-                   o."confirmedAt", o."doneAt", o."cancelledAt"::date AS "cancelledOn", o.status, o."deliveryStatus",
+            SELECT o.id, o.number, company_day(COALESCE(o."confirmedAt", o."createdAt")) AS date, o."createdAt",
+                   o."confirmedAt", o."doneAt", company_day(o."cancelledAt") AS "cancelledOn", o.status, o."deliveryStatus",
                    o."invoiceStatus", o."onHold", o."holdReason", o."partnerId", p.name AS customer, o."ownerId",
                    trim(u."firstName" || ' ' || COALESCE(u."lastName", '')) AS salesperson, o."branchId",
                    b.name AS branch, o."requestedDate", o."commitmentDate",
@@ -80,14 +80,14 @@ class SalesDocumentReports implements SalesReportSet {
                      FROM "SalesOrderLine" l WHERE l."orderId" = o.id) ol ON true
              WHERE o."organizationId" = ? AND o."deletedAt" IS NULL""";
 
-    private static final Scope ORDER_SCOPE = new Scope("COALESCE(o.\"confirmedAt\", o.\"createdAt\")::date",
+    private static final Scope ORDER_SCOPE = new Scope("company_day(COALESCE(o.\"confirmedAt\", o.\"createdAt\"))",
             "o.\"branchId\"", "o.\"ownerId\"", "o.\"partnerId\"",
             "EXISTS (SELECT 1 FROM \"SalesOrderLine\" x WHERE x.\"orderId\" = o.id AND x.\"productId\" = ?)",
             "EXISTS (SELECT 1 FROM \"SalesOrderLine\" x JOIN \"Product\" xp ON xp.id = x.\"productId\" WHERE"
                     + " x.\"orderId\" = o.id AND xp.\"categoryId\" = ?)", "p.\"categoryId\"");
 
     private static final String ORDER_LINES = """
-            SELECT l.id, o.id AS "orderId", o.number, COALESCE(o."confirmedAt", o."createdAt")::date AS date, o.status,
+            SELECT l.id, o.id AS "orderId", o.number, company_day(COALESCE(o."confirmedAt", o."createdAt")) AS date, o.status,
                    o."deliveryStatus", p.name AS customer, trim(u."firstName" || ' ' || COALESCE(u."lastName", ''))
                    AS salesperson, COALESCE(NULLIF(pr.code, '') || ' · ', '') || COALESCE(pr.name, l.description)
                    AS product, COALESCE(um.symbol, um.name) AS unit, l.quantity, l."qtyCancelled", l."qtyReserved",
@@ -103,7 +103,7 @@ class SalesDocumentReports implements SalesReportSet {
               LEFT JOIN "UnitOfMeasure" um ON um.id = l."uomId"
              WHERE o."organizationId" = ? AND o."deletedAt" IS NULL""";
 
-    private static final Scope LINE_SCOPE = new Scope("COALESCE(o.\"confirmedAt\", o.\"createdAt\")::date",
+    private static final Scope LINE_SCOPE = new Scope("company_day(COALESCE(o.\"confirmedAt\", o.\"createdAt\"))",
             "o.\"branchId\"", "o.\"ownerId\"", "o.\"partnerId\"", "l.\"productId\" = ?", "pr.\"categoryId\" = ?",
             "p.\"categoryId\"");
 
@@ -127,7 +127,7 @@ class SalesDocumentReports implements SalesReportSet {
 
     private static final String LOADS = """
             SELECT t.id, t.code, t.status, t."plannedDate", t."dispatchedAt", t."deliveredAt",
-                   COALESCE(t."dispatchedAt"::date, t."plannedDate") AS date, t."loadedTonnes", t."deliveredTonnes",
+                   COALESCE(company_day(t."dispatchedAt"), t."plannedDate") AS date, t."loadedTonnes", t."deliveredTonnes",
                    t."plannedTonnes", t."weighedNetQty", t."weighedUom", t."freightAmount", t."distanceKm",
                    t."deliveryNoteNumber", t."deliveryNotePrints", t.carrier, t."returnReason", t."cancelReason",
                    t.notes, t."vehicleId", COALESCE(v."registrationPlate", v.name, t."transporterPlate") AS vehicle,
@@ -147,7 +147,7 @@ class SalesDocumentReports implements SalesReportSet {
               LEFT JOIN "Branch" b ON b.id = COALESCE(o."branchId", d."branchId")
              WHERE t."organizationId" = ? AND t."cancelledAt" IS NULL AND d."partnerId" IS NOT NULL""";
 
-    private static final Scope LOAD_SCOPE = new Scope("COALESCE(t.\"dispatchedAt\"::date, t.\"plannedDate\")",
+    private static final Scope LOAD_SCOPE = new Scope("COALESCE(company_day(t.\"dispatchedAt\"), t.\"plannedDate\")",
             "COALESCE(o.\"branchId\", d.\"branchId\")", "o.\"ownerId\"", "d.\"partnerId\"",
             "EXISTS (SELECT 1 FROM \"SalesOrderLine\" x WHERE x.\"orderId\" = o.id AND x.\"productId\" = ?)",
             "EXISTS (SELECT 1 FROM \"SalesOrderLine\" x JOIN \"Product\" xp ON xp.id = x.\"productId\" WHERE"
@@ -264,7 +264,7 @@ class SalesDocumentReports implements SalesReportSet {
         d.add(def("delivery-performance", DEL, "Delivery Performance", "On-time vs late deliveries by period.",
                 with(DOC, "groupBy"), this::deliveryPerformance));
         d.add(def("delivery-delays", DEL, "Delivery Delay Report", "Loads delivered after the due date and the notes.",
-                DOC, f -> loads(f, " AND t.\"deliveredAt\" IS NOT NULL AND t.\"deliveredAt\"::date > COALESCE("
+                DOC, f -> loads(f, " AND t.\"deliveredAt\" IS NOT NULL AND company_day(t.\"deliveredAt\") > COALESCE("
                         + "o.\"commitmentDate\", d.\"requestedDate\", o.\"requestedDate\")", "late")));
         d.add(def("delivery-notes", DEL, "Delivery Note Register", "Delivery notes issued.", DOC,
                 f -> loads(f, " AND t.\"deliveryNoteNumber\" IS NOT NULL", "notes")));
@@ -456,7 +456,7 @@ class SalesDocumentReports implements SalesReportSet {
                 + " AND d.\"sourceId\" = o.id AND t.\"cancelledAt\" IS NULL) AS \"lastDelivery\" FROM \"SalesOrder\" o LEFT"
                 + " JOIN \"Partner\" p ON p.id = o.\"partnerId\" LEFT JOIN \"User\" u ON u.id = o.\"ownerId\" WHERE"
                 + " o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL AND o.status <> 'cancelled'", org());
-        SalesReportKit.apply(s, f, new Scope("o.\"createdAt\"::date", "o.\"branchId\"", "o.\"ownerId\"",
+        SalesReportKit.apply(s, f, new Scope("company_day(o.\"createdAt\")", "o.\"branchId\"", "o.\"ownerId\"",
                 "o.\"partnerId\"", ORDER_SCOPE.product(), ORDER_SCOPE.category(), "p.\"categoryId\""), true);
         s.add(" ORDER BY o.\"createdAt\" DESC LIMIT 2000");
         List<Map<String, Object>> rows = db.rows(s.toString(), s.params);
@@ -515,33 +515,33 @@ class SalesDocumentReports implements SalesReportSet {
         LocalDate to = f.to().plusDays(1);
         add(rows, "SELECT id, number, \"issueDate\" AS date, status, total AS amount, 'Quotation' AS type,"
                 + " \"validUntil\"::text AS detail FROM \"SalesQuotation\" WHERE \"organizationId\" = ? AND \"partnerId\" = ?"
-                + " AND \"deletedAt\" IS NULL AND \"issueDate\" >= ? AND \"issueDate\" < ?", "/crm/quotations/", pid, from,
+                + " AND \"deletedAt\" IS NULL AND company_between(\"issueDate\", ?, ?)", "/crm/quotations/", pid, from,
                 to);
-        add(rows, "SELECT id, number, COALESCE(\"confirmedAt\", \"createdAt\")::date AS date, status, total AS amount,"
+        add(rows, "SELECT id, number, company_day(COALESCE(\"confirmedAt\", \"createdAt\")) AS date, status, total AS amount,"
                 + " 'Sales order' AS type, \"deliveryStatus\" || ' / ' || \"invoiceStatus\" AS detail FROM \"SalesOrder\""
-                + " WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND \"deletedAt\" IS NULL AND COALESCE(\"confirmedAt\","
-                + " \"createdAt\") >= ? AND COALESCE(\"confirmedAt\", \"createdAt\") < ?", "/sales/orders/", pid, from, to);
-        add(rows, "SELECT d.id, t.code AS number, COALESCE(t.\"dispatchedAt\"::date, t.\"plannedDate\") AS date, t.status,"
+                + " WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND \"deletedAt\" IS NULL AND"
+                + " company_between(COALESCE(\"confirmedAt\", \"createdAt\"), ?, ?)", "/sales/orders/", pid, from, to);
+        add(rows, "SELECT d.id, t.code AS number, COALESCE(company_day(t.\"dispatchedAt\"), t.\"plannedDate\") AS date, t.status,"
                 + " NULL::numeric AS amount, 'Delivery' AS type, COALESCE(t.\"deliveredTonnes\", t.\"loadedTonnes\")::text"
                 + " || ' t · ' || COALESCE(t.\"deliveryNoteNumber\", d.code) AS detail FROM \"FleetLoad\" t JOIN"
                 + " \"FleetDeliveryOrder\" d ON d.id = t.\"deliveryOrderId\" WHERE t.\"organizationId\" = ? AND"
-                + " d.\"partnerId\" = ? AND t.\"cancelledAt\" IS NULL AND COALESCE(t.\"dispatchedAt\"::date,"
-                + " t.\"plannedDate\") >= ? AND COALESCE(t.\"dispatchedAt\"::date, t.\"plannedDate\") < ?",
+                + " d.\"partnerId\" = ? AND t.\"cancelledAt\" IS NULL AND COALESCE(company_day(t.\"dispatchedAt\"),"
+                + " t.\"plannedDate\") >= ? AND COALESCE(company_day(t.\"dispatchedAt\"), t.\"plannedDate\") < ?",
                 "/fleet/delivery-orders/", pid, from, to);
-        add(rows, "SELECT id, \"documentNumber\" AS number, \"issueDate\"::date AS date, status::text AS status,"
+        add(rows, "SELECT id, \"documentNumber\" AS number, company_day(\"issueDate\") AS date, status::text AS status,"
                 + " CASE WHEN \"documentType\" = 'credit_note' THEN -\"totalAmount\" ELSE \"totalAmount\" END"
                 + " * \"exchangeRate\" AS amount,"
                 + " CASE WHEN \"documentType\" = 'credit_note' THEN 'Credit note' ELSE 'Invoice' END AS type,"
                 + " 'balance ' || (\"amountResidual\" * \"exchangeRate\")::numeric(18,2)::text AS detail FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"documentType\" IN ('sales_invoice', 'credit_note')"
-                + " AND status NOT IN ('draft') AND \"issueDate\" >= ? AND \"issueDate\" < ?", "/invoices/", pid, from, to);
-        add(rows, "SELECT id, \"paymentNumber\" AS number, \"paymentDate\"::date AS date, status::text AS status, amount,"
+                + " AND status NOT IN ('draft') AND company_between(\"issueDate\", ?, ?)", "/invoices/", pid, from, to);
+        add(rows, "SELECT id, \"paymentNumber\" AS number, company_day(\"paymentDate\") AS date, status::text AS status, amount,"
                 + " 'Receipt' AS type, \"paymentMethod\" AS detail FROM \"Payment\" WHERE \"organizationId\" = ? AND"
-                + " \"partnerId\" = ? AND direction = 'inbound' AND \"voidedAt\" IS NULL AND \"paymentDate\" >= ? AND"
-                + " \"paymentDate\" < ?", "/payments/", pid, from, to);
-        add(rows, "SELECT id, number, \"createdAt\"::date AS date, status, NULL::numeric AS amount, 'Return' AS type,"
+                + " \"partnerId\" = ? AND direction = 'inbound' AND \"voidedAt\" IS NULL AND"
+                + " company_between(\"paymentDate\", ?, ?)", "/payments/", pid, from, to);
+        add(rows, "SELECT id, number, company_day(\"createdAt\") AS date, status, NULL::numeric AS amount, 'Return' AS type,"
                 + " reason AS detail FROM \"SalesReturn\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND"
-                + " \"createdAt\" >= ? AND \"createdAt\" < ?", "/sales/returns/", pid, from, to);
+                + " company_between(\"createdAt\", ?, ?)", "/sales/returns/", pid, from, to);
         rows.stream().filter(r -> "Credit note".equals(r.get("type")))
                 .forEach(r -> r.put("_route", "/credit-notes/" + r.get("id")));
         rows.sort(Comparator.comparing((Map<String, Object> r) -> String.valueOf(r.get("date"))).reversed());
@@ -550,7 +550,7 @@ class SalesDocumentReports implements SalesReportSet {
         Map<String, Object> bal = db.row("SELECT COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE \"documentType\" ="
                 + " 'sales_invoice'), 0) AS outstanding, COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE"
                 + " \"documentType\" ="
-                + " 'sales_invoice' AND \"dueDate\" < CURRENT_DATE), 0) AS overdue FROM \"Document\" WHERE"
+                + " 'sales_invoice' AND company_day(\"dueDate\") < company_today()), 0) AS overdue FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"partnerId\" = ? AND status = 'posted'", org(), pid);
         BigDecimal invoiced = sumType(rows, "Invoice");
         BigDecimal paid = sumType(rows, "Receipt");
@@ -592,24 +592,24 @@ class SalesDocumentReports implements SalesReportSet {
 
     Report newCustomers(Filter f) {
         Sql s = new Sql(SalesReportFacts.atCarryingRate("""
-                SELECT p.id, p.code, p.name, c.name AS category, p."createdAt"::date AS created,
+                SELECT p.id, p.code, p.name, c.name AS category, company_day(p."createdAt") AS created,
                        trim(u."firstName" || ' ' || COALESCE(u."lastName", '')) AS salesperson,
                        fi.date AS "firstInvoice", fi.amount AS "firstValue",
                        (SELECT count(*) FROM "Document" d WHERE d."organizationId" = p."organizationId"
                            AND d."partnerId" = p.id AND d."documentType" = 'sales_invoice' AND d.status IN ('posted', 'paid')
-                           AND d."issueDate" >= ? AND d."issueDate" < ?) AS invoices,
+                           AND company_between(d."issueDate", ?, ?)) AS invoices,
                        (SELECT COALESCE(sum(d.subtotal * d."exchangeRate"), 0) FROM "Document" d WHERE d."organizationId" = p."organizationId"
                            AND d."partnerId" = p.id AND d."documentType" = 'sales_invoice' AND d.status IN ('posted', 'paid')
-                           AND d."issueDate" >= ? AND d."issueDate" < ?) AS revenue
+                           AND company_between(d."issueDate", ?, ?)) AS revenue
                   FROM "Partner" p
                   LEFT JOIN "PartnerCategory" c ON c.id = p."categoryId"
                   LEFT JOIN "User" u ON u.id = p."salespersonId"
-                  LEFT JOIN LATERAL (SELECT d."issueDate"::date AS date, d.subtotal * d."exchangeRate" AS amount FROM "Document" d
+                  LEFT JOIN LATERAL (SELECT company_day(d."issueDate") AS date, d.subtotal * d."exchangeRate" AS amount FROM "Document" d
                          WHERE d."organizationId" = p."organizationId" AND d."partnerId" = p.id
                            AND d."documentType" = 'sales_invoice' AND d.status IN ('posted', 'paid')
                          ORDER BY d."issueDate" LIMIT 1) fi ON true
                  WHERE p."organizationId" = ? AND p."isCustomer" AND p."deletedAt" IS NULL
-                   AND p."createdAt" >= ? AND p."createdAt" < ?"""), f.from(), f.to().plusDays(1), f.from(),
+                   AND company_between(p."createdAt", ?, ?)"""), f.from(), f.to().plusDays(1), f.from(),
                 f.to().plusDays(1), org(), f.from(), f.to().plusDays(1));
         s.eq("p.\"salespersonId\"", f.salespersonId());
         s.eq("p.\"categoryId\"", f.customerCategoryId());
@@ -653,11 +653,12 @@ class SalesDocumentReports implements SalesReportSet {
                   FROM "Partner" p
                   LEFT JOIN "PartnerCategory" c ON c.id = p."categoryId"
                   LEFT JOIN "User" u ON u.id = p."salespersonId"
-                  LEFT JOIN LATERAL (SELECT max(d."issueDate")::date AS last, count(*) AS invoices,
-                                            COALESCE(sum(d.subtotal * d."exchangeRate") FILTER (WHERE d."issueDate" >= ?), 0) AS revenue
+                  LEFT JOIN LATERAL (SELECT company_day(max(d."issueDate")) AS last, count(*) AS invoices,
+                                            COALESCE(sum(d.subtotal * d."exchangeRate") FILTER (WHERE company_day(d."issueDate") >= ?), 0)
+                                                AS revenue
                          FROM "Document" d WHERE d."organizationId" = p."organizationId" AND d."partnerId" = p.id
                           AND d."documentType" = 'sales_invoice' AND d.status IN ('posted', 'paid')
-                          AND d."issueDate" < ?) a ON true
+                          AND company_day(d."issueDate") < ?) a ON true
                  WHERE p."organizationId" = ? AND p."isCustomer" AND p."deletedAt" IS NULL"""),
                 f.asOf().minusMonths(12), f.asOf().plusDays(1), org());
         s.eq("p.\"salespersonId\"", f.salespersonId());
@@ -733,7 +734,7 @@ class SalesDocumentReports implements SalesReportSet {
                   FROM "Product" pr
                   LEFT JOIN "ProductCategory" c ON c.id = pr."categoryId"
                   LEFT JOIN "UnitOfMeasure" um ON um.id = pr."uomId"
-                  LEFT JOIN LATERAL (SELECT max(d."issueDate")::date AS last FROM "DocumentLine" l
+                  LEFT JOIN LATERAL (SELECT company_day(max(d."issueDate")) AS last FROM "DocumentLine" l
                          JOIN "Document" d ON d.id = l."documentId" WHERE l."productId" = pr.id
                           AND d."documentType" = 'sales_invoice' AND d.status IN ('posted', 'paid')) ls ON true
                   LEFT JOIN LATERAL (SELECT COALESCE(sum(si.quantity), 0) AS qty,
@@ -743,7 +744,7 @@ class SalesDocumentReports implements SalesReportSet {
                    AND pr."productType" <> 'service'
                    AND NOT EXISTS (SELECT 1 FROM "DocumentLine" l JOIN "Document" d ON d.id = l."documentId"
                          WHERE l."productId" = pr.id AND d."documentType" = 'sales_invoice'
-                           AND d.status IN ('posted', 'paid') AND d."issueDate" >= ? AND d."issueDate" < ?)""", org(),
+                           AND d.status IN ('posted', 'paid') AND company_between(d."issueDate", ?, ?))""", org(),
                 f.from(), f.to().plusDays(1));
         s.eq("pr.\"categoryId\"", f.categoryId());
         s.add(" ORDER BY st.value DESC NULLS LAST, pr.name");
@@ -996,7 +997,7 @@ class SalesDocumentReports implements SalesReportSet {
     }
 
     Report lostDeals(Filter f) {
-        List<Map<String, Object>> rows = deals(f, " AND dl.status = 'lost' AND dl.\"lostAt\" >= ? AND dl.\"lostAt\" < ?",
+        List<Map<String, Object>> rows = deals(f, " AND dl.status = 'lost' AND company_between(dl.\"lostAt\", ?, ?)",
                 f.from(), f.to().plusDays(1));
         rows.forEach(r -> r.put("lostOn", SalesReportKit.asDate(r.get("lostAt"))));
         Report rep = table(rows, "name|Opportunity|text", "customer|Customer|text", "salesperson|Salesperson|text",
@@ -1037,7 +1038,7 @@ class SalesDocumentReports implements SalesReportSet {
 
     Report opportunityForecast(Filter f) {
         List<Map<String, Object>> rows = deals(f, " AND dl.status = 'open'");
-        LocalDate first = LocalDate.now(BusinessZone.get()).withDayOfMonth(1);
+        LocalDate first = BusinessZone.today().withDayOfMonth(1);
         Map<String, Map<String, Object>> g = new LinkedHashMap<>();
         g.put("overdue", Obj.of("label", "Overdue / no date", "deals", 0, "amount", 0, "weighted", 0));
         for (String k : Bucket.MONTH.keys(first, first.plusMonths(11))) {
@@ -1067,8 +1068,8 @@ class SalesDocumentReports implements SalesReportSet {
         Sql s = new Sql("SELECT COALESCE(a.\"assignedToId\", a.\"createdById\") AS uid, " + SP_NAME + " AS salesperson,"
                 + " a.type, count(*) AS n, count(*) FILTER (WHERE a.completed) AS done FROM \"Activity\" a LEFT JOIN"
                 + " \"User\" u ON u.id = COALESCE(a.\"assignedToId\", a.\"createdById\") WHERE a.\"organizationId\" = ?"
-                + " AND a.\"deletedAt\" IS NULL AND a.type <> 'deal_stage_change' AND COALESCE(a.\"occurredAt\","
-                + " a.\"createdAt\") >= ? AND COALESCE(a.\"occurredAt\", a.\"createdAt\") < ?", org(), f.from(),
+                + " AND a.\"deletedAt\" IS NULL AND a.type <> 'deal_stage_change' AND"
+                + " company_between(COALESCE(a.\"occurredAt\", a.\"createdAt\"), ?, ?)", org(), f.from(),
                 f.to().plusDays(1));
         s.eq("COALESCE(a.\"assignedToId\", a.\"createdById\")", f.salespersonId());
         s.add(" GROUP BY 1, 2, 3");
@@ -1109,7 +1110,7 @@ class SalesDocumentReports implements SalesReportSet {
     List<Map<String, Object>> loadRows(Filter f, String where) {
         Sql s = new Sql(LOADS, org());
         SalesReportKit.apply(s, f, LOAD_SCOPE, true);
-        s.add(where == null ? "" : where).add(" ORDER BY COALESCE(t.\"dispatchedAt\"::date, t.\"plannedDate\") DESC,"
+        s.add(where == null ? "" : where).add(" ORDER BY COALESCE(company_day(t.\"dispatchedAt\"), t.\"plannedDate\") DESC,"
                 + " t.code DESC LIMIT 3000");
         List<Map<String, Object>> rows = db.rows(s.toString(), s.params);
         for (Map<String, Object> r : rows) {

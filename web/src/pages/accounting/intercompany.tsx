@@ -30,7 +30,7 @@ import {
 import { money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
-import { localDay } from '@/lib/dates';
+import { localDay, localDayOf } from '@/lib/dates';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
@@ -464,7 +464,7 @@ function JournalsTab({ group }: { group: CompanyGroup }) {
                 {(data?.data ?? []).map((j) => (
                   <TableRow key={j.id}>
                     <TableCell>{j.number}</TableCell>
-                    <TableCell>{String(j.postingDate).slice(0, 10)}</TableCell>
+                    <TableCell>{localDayOf(j.postingDate)}</TableCell>
                     <TableCell>{j.sourceCompanyName}</TableCell>
                     <TableCell>{j.targetCompanyName}</TableCell>
                     <TableCell>{j.description}</TableCell>

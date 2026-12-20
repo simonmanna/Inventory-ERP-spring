@@ -17,7 +17,6 @@ import com.inventoryerp.task.domain.TaskComment;
 import com.inventoryerp.task.domain.TaskLabel;
 import com.inventoryerp.task.domain.TaskRecurringTemplate;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -129,12 +128,12 @@ public class TaskService {
             params.add(like);
         }
         if (q.dateFrom() != null && !q.dateFrom().isEmpty()) {
-            where.append(" AND \"dueDate\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(q.dateFrom())));
+            where.append(" AND company_day(\"dueDate\") >= ?");
+            params.add(BusinessZone.date(q.dateFrom()));
         }
         if (q.dateTo() != null && !q.dateTo().isEmpty()) {
-            where.append(" AND \"dueDate\" <= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(q.dateTo())));
+            where.append(" AND company_day(\"dueDate\") <= ?");
+            params.add(BusinessZone.date(q.dateTo()));
         }
         int page = q.page() == null ? 1 : q.page();
         int limit = q.limit() == null ? 50 : q.limit();
@@ -294,21 +293,20 @@ public class TaskService {
     /** Today / backlog counters, completion rate, average completion time and top assignees. */
     @Transactional(readOnly = true)
     public Map<String, Object> dashboard() {
-        ZoneId zone = BusinessZone.get();
         Instant now = Instant.now();
-        Instant todayStart = LocalDate.now(zone).atStartOfDay(zone).toInstant();
-        Instant todayEnd = todayStart.plusMillis(86_400_000L);
-        Object s = SqlRows.ts(todayStart);
-        Object e = SqlRows.ts(todayEnd);
+        Object s = SqlRows.ts(BusinessZone.start(BusinessZone.today()));
+        Object e = SqlRows.ts(BusinessZone.end(BusinessZone.today()));
         String base = "SELECT count(*) FROM \"Task\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL";
         long todayTotal = count(base + " AND \"createdAt\" >= ? AND \"createdAt\" < ?", s, e);
         long todayCompleted = count(base + " AND status = 'COMPLETED' AND \"completedAt\" >= ? AND \"completedAt\" < ?",
                 s, e);
         long pending = count(base + " AND status = 'PENDING'");
         long inProgress = count(base + " AND status = 'IN_PROGRESS'");
-        long overdue = count(base + " AND status NOT IN ('COMPLETED', 'CANCELLED', 'SKIPPED') AND \"dueDate\" < ?",
+        long overdue = count(base + " AND status NOT IN ('COMPLETED', 'CANCELLED', 'SKIPPED') AND \"dueDate\" < ?"
+                // a date without a time is overdue from the day after it
+                + " AND (\"dueDate\" <> date_trunc('day', \"dueDate\") OR \"dueDate\" < company_today())",
                 SqlRows.ts(now));
-        long dueToday = count(base + " AND \"dueDate\" >= ? AND \"dueDate\" < ?", s, e);
+        long dueToday = count(base + " AND company_day(\"dueDate\") = company_today()");
         long verificationPending = count(base + " AND \"requiresVerification\" = true AND status = 'COMPLETED' AND"
                 + " \"verifiedAt\" IS NULL");
         long recurringToday = count(base + " AND \"isRecurring\" = true AND \"createdAt\" >= ? AND \"createdAt\" < ?", s,

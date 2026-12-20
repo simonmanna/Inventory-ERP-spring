@@ -300,7 +300,7 @@ public final class SalesReportKit {
                     throw ApiException.badRequest("Unknown report parameter: " + k);
                 }
             }
-            LocalDate to = p.get("to") == null ? LocalDate.now(BusinessZone.get()) : SalesDb.date(p.get("to"));
+            LocalDate to = p.get("to") == null ? BusinessZone.today() : SalesDb.date(p.get("to"));
             LocalDate from = p.get("from") == null ? to.withDayOfYear(1) : SalesDb.date(p.get("from"));
             if (from.isAfter(to)) {
                 throw ApiException.badRequest("from must be on or before to");
@@ -500,7 +500,7 @@ public final class SalesReportKit {
             return d;
         }
         if (v instanceof java.time.Instant i) {
-            return i.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+            return BusinessZone.day(i);
         }
         return SalesDb.date(v.toString());
     }

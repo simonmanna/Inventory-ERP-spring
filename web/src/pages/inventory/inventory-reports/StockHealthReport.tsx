@@ -8,6 +8,7 @@ import { date } from '@/lib/format';
 import { DataTable, Kpi, KpiGrid, ReportState, cost, qty, type Column } from './shared';
 import { Field, FilterBar, type useReportFilters } from './filters';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 type Ctl = ReturnType<typeof useReportFilters>;
 
@@ -112,7 +113,7 @@ export function StockHealthReport({ ctl }: { ctl: Ctl }) {
         <DataTable
           rows={rows} columns={columns} rowKey={(r) => `${r.productId}:${r.variantId ?? ''}:${r.locationId}`}
           defaultSort={{ key: 'value', dir: 'desc' }}
-          exportName={`inventory-stock-health_${new Date().toISOString().slice(0, 10)}`}
+          exportName={`inventory-stock-health_${localDay()}`}
           emptyText={tx('No stock on hand in this scope.')}
           onRowClick={(r) => navigate(`/inventory/items/${r.productId}`)}
         />

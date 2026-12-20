@@ -25,10 +25,9 @@ import {
 import { money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
-const today = new Date().toISOString().slice(0, 10);
-const monthStart = `${today.slice(0, 8)}01`;
 
 /** Material ledger, variance analysis and activity-based costing (ADR-S030). */
 export function AdvancedCostingPage() {
@@ -61,8 +60,8 @@ function MaterialLedgerTab() {
   const { data: runs } = useMlRuns();
   const create = useCreateMlRun();
   const action = useMlAction();
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(today);
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   const [selected, setSelected] = useState<string>();
   const { data: run } = useMlRun(selected);
 
@@ -166,8 +165,8 @@ function MaterialLedgerTab() {
 type Row = Record<string, unknown>;
 
 function VariancesTab() {
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(today);
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   const { data } = useVarianceAnalysis(from, to);
   const totals = (data?.totals ?? {}) as Row;
   const byKind = (data?.byKind ?? []) as Row[];
@@ -240,8 +239,8 @@ function AbcTab() {
   const [driver, setDriver] = useState('sales_invoices');
   const [account, setAccount] = useState('');
   const [pct, setPct] = useState('100');
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(today);
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   const [selected, setSelected] = useState<string>();
   const { data: run } = useAbcRun(selected);
   const expenseAccounts = (accounts?.data ?? []).filter((a) => isPostingAccount(a));

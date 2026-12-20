@@ -51,14 +51,15 @@ public class SalesReportService {
                 + " \"deletedAt\" IS NULL", List.of(org()));
         Map<String, Object> conv = db.row("SELECT count(*) FILTER (WHERE status NOT IN ('draft', 'cancelled')) AS quotes,"
                 + " count(*) FILTER (WHERE status = 'converted') AS converted FROM \"SalesQuotation\" WHERE"
-                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND \"issueDate\" >= CURRENT_DATE - 90", org());
+                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND \"issueDate\" >= company_today() - 90", org());
         long q = ((Number) conv.get("quotes")).longValue();
         long c = ((Number) conv.get("converted")).longValue();
         BigDecimal rate = q == 0 ? BigDecimal.ZERO
                 : BigDecimal.valueOf(c * 100L).divide(BigDecimal.valueOf(q), 1, RoundingMode.HALF_UP);
-        List<Map<String, Object>> monthly = db.rows("SELECT to_char(date_trunc('month', \"confirmedAt\"), 'YYYY-MM') AS"
+        List<Map<String, Object>> monthly = db.rows("SELECT to_char(company_day(\"confirmedAt\"), 'YYYY-MM') AS"
                 + " month, count(*) AS orders, COALESCE(sum(total), 0) AS total FROM \"SalesOrder\" WHERE"
-                + " \"organizationId\" = ? AND \"confirmedAt\" >= date_trunc('month', now()) - interval '11 months' AND"
+                + " \"organizationId\" = ? AND company_day(\"confirmedAt\") >="
+                + " date_trunc('month', company_today()) - interval '11 months' AND"
                 + " status <> 'cancelled' AND \"deletedAt\" IS NULL GROUP BY 1 ORDER BY 1", org());
         return Obj.of("quotations", quotes, "pendingApprovals", pending, "openOrders", open, "toFulfil", toFulfil,
                 "onHold", held, "conversion", Obj.of("quotes", q, "converted", c, "rate", JsNumbers.js(rate)),

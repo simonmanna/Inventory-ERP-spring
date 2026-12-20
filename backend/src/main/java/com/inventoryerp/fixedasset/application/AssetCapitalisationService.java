@@ -4,6 +4,7 @@ import com.inventoryerp.fixedasset.domain.AcquisitionMethod;
 import com.inventoryerp.fixedasset.domain.Asset;
 import com.inventoryerp.fixedasset.domain.AssetCategory;
 import com.inventoryerp.fixedasset.domain.AssetStatus;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.sequence.SequenceService;
@@ -226,6 +227,6 @@ public class AssetCapitalisationService {
         List<?> rows = em.createNativeQuery("SELECT \"inServiceDate\" FROM \"Asset\" WHERE id = ?1")
                 .setParameter(1, assetId).getResultList();
         Object v = rows.isEmpty() ? null : rows.getFirst();
-        return v == null ? null : LocalDate.parse(v.toString().substring(0, 10));
+        return v == null ? null : BusinessZone.date(v.toString());
     }
 }

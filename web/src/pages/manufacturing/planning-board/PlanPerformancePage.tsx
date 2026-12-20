@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { DateRangeFilter, ListPageHeader, ListToolbar } from '@/components/list';
 import { tx } from '@/lib/i18n/tx';
 import { pct, qty, usePlanReport, type DemandProduct, type Num } from '@/features/manufacturing/api-planning';
-import { ymd } from './planning-ui';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 interface VsPlan {
   byProduct: Array<{ productId: string; productName: string; targetQty: Num; producedQty: Num; varianceQty: Num; attainmentPct: Num | null }>;
@@ -33,9 +33,8 @@ function outcomeLabel(o: string) {
 
 /** Production vs plan, plan adherence, production vs target and the shortfall (ADR-S019). */
 export function PlanPerformancePage() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(new Date(today.getFullYear(), today.getMonth(), 1)));
-  const [to, setTo] = useState(ymd(today));
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   const filters = { from, to };
   const vsPlan = usePlanReport<VsPlan>('production-vs-plan', filters);
   const adherence = usePlanReport<Adherence>('plan-adherence', filters);

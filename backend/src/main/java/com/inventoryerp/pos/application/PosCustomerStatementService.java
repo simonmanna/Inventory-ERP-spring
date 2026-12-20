@@ -2,6 +2,7 @@ package com.inventoryerp.pos.application;
 
 import static com.inventoryerp.pos.application.PosSql.org;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.web.JsonConfig;
@@ -209,6 +210,6 @@ public class PosCustomerStatementService {
     }
 
     private static long days(long now, Object d) {
-        return Math.max(0, Math.floorDiv(now - instant(d).toEpochMilli(), 86_400_000L));
+        return Math.max(0, BusinessZone.daysBetween(instant(d), Instant.ofEpochMilli(now)));
     }
 }

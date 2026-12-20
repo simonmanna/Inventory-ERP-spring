@@ -8,6 +8,7 @@ import com.inventoryerp.inventory.application.StockReservationService;
 import com.inventoryerp.inventory.application.StockReservationService.Reserve;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -48,7 +49,6 @@ import java.math.RoundingMode;
 import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -251,8 +251,8 @@ public class ProcessingJobService {
         }
         Map<String, Map<String, Object>> byInput = new HashMap<>();
         db.children(ProcessingTemplateInput.class, "templateId", t.get("id"), null).forEach(i -> byInput.put(str(i, "id"), i));
-        LocalDate date = dto.jobDate() != null ? LocalDate.parse(dto.jobDate().substring(0, 10))
-                : LocalDate.now(ZoneOffset.UTC);
+        LocalDate date = dto.jobDate() != null ? BusinessZone.date(dto.jobDate())
+                : BusinessZone.today();
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("code", seq.next("processing_job", "PJ-", 6));
         d.put("templateId", t.get("id"));
@@ -542,8 +542,8 @@ public class ProcessingJobService {
         }
         BigDecimal baseAmount = (foreign ? dto.amount().multiply(dto.exchangeRate()) : dto.amount()).setScale(2,
                 RoundingMode.HALF_UP);
-        LocalDate date = dto.costDate() != null ? LocalDate.parse(dto.costDate().substring(0, 10))
-                : LocalDate.now(ZoneOffset.UTC);
+        LocalDate date = dto.costDate() != null ? BusinessZone.date(dto.costDate())
+                : BusinessZone.today();
         stages.conversion(str(j, "stageId"), new StageConversion(baseAmount, conversionKind(dto.category()),
                 dto.creditAccountId(), date.toString(), label(dto) + " · " + j.get("code")));
         Map<String, Object> d = new LinkedHashMap<>();

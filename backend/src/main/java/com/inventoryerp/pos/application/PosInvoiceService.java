@@ -32,6 +32,7 @@ import com.inventoryerp.invoicing.domain.Receipt;
 import com.inventoryerp.invoicing.domain.ReceiptItem;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.shared.web.EntityJson;
 import com.inventoryerp.kernel.common.Money;
@@ -919,8 +920,8 @@ public class PosInvoiceService {
                 + " description, quantity, kind, reason, payload, status) VALUES (?, ?, ?, ?, ?, 0,"
                 + " 'offline_closed_period', ?, ?::jsonb, 'open')").params(java.util.UUID.randomUUID().toString(), orgId,
                         invoiceId, invoice.get("invoiceNumber"), "Sale dated on the first open day",
-                        "The sale happened on " + utcDay(deviceTime) + ", in a period that is closed or locked. Its"
-                                + " revenue and payment were posted on " + utcDay(postedAt) + ". Review which period it"
+                        "The sale happened on " + day(deviceTime) + ", in a period that is closed or locked. Its"
+                                + " revenue and payment were posted on " + day(postedAt) + ". Review which period it"
                                 + " belongs to.", EntityJson.toJson(payload)).update();
     }
 
@@ -2483,7 +2484,7 @@ public class PosInvoiceService {
             }
             boolean lots = Boolean.TRUE.equals(p.get("batchTracking")) || Boolean.TRUE.equals(p.get("expiryTracking"));
             if (lots && l.extras().lotId() != null) {
-                Map<String, Object> lot = SqlRows.one(jdbc.sql("SELECT \"expiryDate\" < CURRENT_DATE AS expired FROM"
+                Map<String, Object> lot = SqlRows.one(jdbc.sql("SELECT \"expiryDate\" < company_today() AS expired FROM"
                         + " \"InventoryBatch\" WHERE id = ? AND \"organizationId\" = ? AND \"productId\" = ?")
                         .params(l.extras().lotId(), orgId, l.productId()));
                 if (lot == null) {
@@ -2497,12 +2498,12 @@ public class PosInvoiceService {
                 BigDecimal sellable = jdbc.sql("SELECT coalesce(sum(quantity), 0) FROM \"InventoryBatch\" WHERE"
                         + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? AND"
                         + " \"locationId\" = ? AND \"isActive\" = true"
-                        + " AND quantity > 0 AND (\"expiryDate\" IS NULL OR \"expiryDate\" >= CURRENT_DATE)")
+                        + " AND quantity > 0 AND (\"expiryDate\" IS NULL OR \"expiryDate\" >= company_today())")
                         .params(orgId, l.productId(), l.variantId(), location).query(BigDecimal.class).single();
                 BigDecimal expired = jdbc.sql("SELECT coalesce(sum(quantity), 0) FROM \"InventoryBatch\" WHERE"
                         + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? AND"
                         + " \"locationId\" = ? AND \"isActive\" = true"
-                        + " AND quantity > 0 AND \"expiryDate\" < CURRENT_DATE")
+                        + " AND quantity > 0 AND \"expiryDate\" < company_today()")
                         .params(orgId, l.productId(), l.variantId(), location).query(BigDecimal.class).single();
                 // only refused when expired stock is what would be sold (no lots at all = not lot-managed here)
                 if (expired.signum() > 0 && sellable.compareTo(qty) < 0) {
@@ -2527,7 +2528,7 @@ public class PosInvoiceService {
         try {
             return Instant.now().atZone(OrgDates.orgTimezone(jdbc, orgId)).getYear();
         } catch (RuntimeException e) {
-            return Instant.now().atOffset(ZoneOffset.UTC).getYear();
+            return BusinessZone.today().getYear();
         }
     }
 
@@ -2727,8 +2728,8 @@ public class PosInvoiceService {
             return ctx;
         }
         Instant date = posting.openDateOrToday(sale);
-        String note = date.equals(sale) ? null : "Stock and COGS dated " + utcDay(date) + ": the sale date "
-                + utcDay(sale) + " is in a closed or locked period";
+        String note = date.equals(sale) ? null : "Stock and COGS dated " + day(date) + ": the sale date "
+                + day(sale) + " is in a closed or locked period";
         if (note != null) {
             log.warn("[stock] {} on {}", note, ctx.invoiceNumber());
         }
@@ -2739,8 +2740,8 @@ public class PosInvoiceService {
         return t == null ? null : t.toLocalDateTime().toInstant(java.time.ZoneOffset.UTC);
     }
 
-    private static String utcDay(Instant i) {
-        return i.atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString();
+    private static String day(Instant i) {
+        return BusinessZone.day(i).toString();
     }
 
     /** Date a drain move at the sale (see {@link #datedForStock}). */

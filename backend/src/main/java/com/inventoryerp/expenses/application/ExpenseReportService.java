@@ -1,11 +1,10 @@
 package com.inventoryerp.expenses.application;
 
-import com.inventoryerp.accounting.application.AccountingDay;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
-import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -46,7 +45,7 @@ public class ExpenseReportService {
             "supplier", "COALESCE(e.\"supplierId\", '')",
             "claimant", "COALESCE(e.\"claimantId\", '')",
             "paidBy", "e.\"paidBy\"",
-            "month", "to_char(e.\"expenseDate\", 'YYYY-MM')");
+            "month", "to_char(company_day(e.\"expenseDate\"), 'YYYY-MM')");
 
     private final JdbcClient jdbc;
     private final PettyCashService pettyCash;
@@ -62,21 +61,16 @@ public class ExpenseReportService {
 
     private static void range(StringBuilder where, List<Object> params, String from, String to) {
         if (from != null && !from.isBlank()) {
-            where.append(" AND e.\"expenseDate\" >= ?");
-            params.add(Timestamp.from(EntityPatch.toInstant(from)));
+            where.append(" AND company_day(e.\"expenseDate\") >= ?");
+            params.add(BusinessZone.date(from));
         }
         if (to != null && !to.isBlank()) {
-            where.append(" AND e.\"expenseDate\" <= ?");
-            params.add(Timestamp.from(EntityPatch.toInstant(to + "T23:59:59.999Z")));
+            where.append(" AND company_day(e.\"expenseDate\") <= ?");
+            params.add(BusinessZone.date(to));
         }
     }
 
     /** Spend grouped by {@code groupBy}; amounts are gross, with tax, paid and outstanding beside. */
-    /** EXP-R6: report dates follow the organization's timezone (was the server-wide business zone). */
-    private java.time.ZoneId zone() {
-        return AccountingDay.zone(jdbc);
-    }
-
     @Transactional(readOnly = true)
     public Map<String, Object> summary(String groupBy, String from, String to) {
         String key = GROUPS.get(groupBy == null ? "category" : groupBy);
@@ -140,17 +134,17 @@ public class ExpenseReportService {
     @Transactional(readOnly = true)
     public Map<String, Object> trend(int months, String categoryId) {
         int n = Math.max(1, Math.min(36, months));
-        YearMonth last = YearMonth.now(zone());
+        YearMonth last = YearMonth.from(BusinessZone.today());
         YearMonth first = last.minusMonths(n - 1L);
-        StringBuilder where = new StringBuilder(SPENT + " AND e.\"expenseDate\" >= ?");
-        List<Object> params = new ArrayList<>(List.of(org(), Timestamp.valueOf(first.atDay(1).atStartOfDay())));
+        StringBuilder where = new StringBuilder(SPENT + " AND company_day(e.\"expenseDate\") >= ?");
+        List<Object> params = new ArrayList<>(List.of(org(), first.atDay(1)));
         if (categoryId != null && !categoryId.isBlank()) {
             where.append(" AND e.\"categoryId\" = ?");
             params.add(categoryId);
         }
         Map<String, Map<String, Object>> byMonth = new HashMap<>();
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(e.\"expenseDate\", 'YYYY-MM') AS m, count(*) AS n,"
-                + " SUM(e.amount) AS amount, SUM(e.\"amountPaid\") AS paid FROM \"Expense\" e WHERE" + where
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(company_day(e.\"expenseDate\"), 'YYYY-MM') AS m,"
+                + " count(*) AS n, SUM(e.amount) AS amount, SUM(e.\"amountPaid\") AS paid FROM \"Expense\" e WHERE" + where
                 + " GROUP BY 1").params(params))) {
             byMonth.put((String) r.get("m"), r);
         }
@@ -190,14 +184,13 @@ public class ExpenseReportService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> reimbursements() {
         List<Map<String, Object>> out = new ArrayList<>();
-        LocalDate today = LocalDate.now(zone());
+        LocalDate today = BusinessZone.today();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT e.\"claimantId\", trim(coalesce(u.\"firstName\", '') || ' '"
                 + " || coalesce(u.\"lastName\", '')) AS name, count(*) AS n, SUM(e.amount - e.\"amountPaid\") AS open,"
                 + " MIN(e.\"expenseDate\") AS oldest FROM \"Expense\" e LEFT JOIN \"User\" u ON u.id = e.\"claimantId\" WHERE"
                 + LIVE + " AND e.\"paidBy\" = 'EMPLOYEE' AND e.status::text IN ('APPROVED', 'POSTED') AND"
                 + " e.\"paymentStatus\"::text <> 'PAID' GROUP BY 1, 2 ORDER BY 4 DESC").param(org()))) {
-            LocalDate oldest = ExpenseControlService.instant(r.get("oldest")).atOffset(java.time.ZoneOffset.UTC)
-                    .toLocalDate();
+            LocalDate oldest = BusinessZone.day(ExpenseControlService.instant(r.get("oldest")));
             out.add(Obj.of("claimantId", r.get("claimantId"), "name", r.get("name"), "count", r.get("n"),
                     "outstanding", JsNumbers.js(Money.dec(r.get("open"))), "oldestDate", oldest.toString(),
                     "ageDays", ChronoUnit.DAYS.between(oldest, today)));
@@ -210,7 +203,7 @@ public class ExpenseReportService {
     public Map<String, Object> advances() {
         List<Map<String, Object>> rows = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
-        LocalDate today = LocalDate.now(zone());
+        LocalDate today = BusinessZone.today();
         for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.*, trim(coalesce(u.\"firstName\", '') || ' ' ||"
                 + " coalesce(u.\"lastName\", '')) AS name FROM \"ExpenseAdvance\" a LEFT JOIN \"User\" u ON u.id ="
                 + " a.\"employeeId\" WHERE a.\"organizationId\" = ? AND a.status = 'disbursed' ORDER BY a.\"disbursedAt\"")
@@ -218,8 +211,8 @@ public class ExpenseReportService {
             BigDecimal open = ExpenseAdvanceService.outstanding(a);
             total = total.add(open);
             Object at = a.get("disbursedAt");
-            long age = at == null ? 0 : ChronoUnit.DAYS.between(ExpenseControlService.instant(at)
-                    .atOffset(java.time.ZoneOffset.UTC).toLocalDate(), today);
+            long age = at == null ? 0 : ChronoUnit.DAYS.between(
+                    BusinessZone.day(ExpenseControlService.instant(at)), today);
             rows.add(Obj.of("id", a.get("id"), "advanceNumber", a.get("advanceNumber"), "employeeId", a.get("employeeId"),
                     "name", a.get("name"), "purpose", a.get("purpose"), "amount", JsNumbers.js(Money.dec(a.get("amount"))),
                     "outstanding", JsNumbers.js(open), "ageDays", age));
@@ -231,7 +224,7 @@ public class ExpenseReportService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> pettyCash() {
         List<Map<String, Object>> out = new ArrayList<>();
-        Timestamp yearStart = AccountingDay.startTs(LocalDate.now(zone()).withDayOfYear(1), zone());
+        Timestamp yearStart = SqlRows.ts(BusinessZone.start(BusinessZone.today().withDayOfYear(1)));
         for (Map<String, Object> f : pettyCash.list()) {
             Map<String, Object> m = new LinkedHashMap<>(f);
             BigDecimal diff = jdbc.sql("SELECT COALESCE(SUM(difference), 0) FROM \"PettyCashCount\" WHERE \"fundId\" = ? AND"
@@ -245,7 +238,7 @@ public class ExpenseReportService {
     /** Prepaid balances still to release, open period-end accruals and recurring runs in the next 30 days. */
     @Transactional(readOnly = true)
     public Map<String, Object> schedules() {
-        LocalDate today = LocalDate.now(zone());
+        LocalDate today = BusinessZone.today();
         BigDecimal prepaid = jdbc.sql("SELECT COALESCE(SUM(\"totalAmount\" - \"releasedAmount\"), 0) FROM \"ExpensePrepayment\""
                 + " WHERE \"organizationId\" = ? AND status = 'active'").param(org()).query(BigDecimal.class).single();
         BigDecimal accrued = jdbc.sql("SELECT COALESCE(SUM(amount), 0) FROM \"ExpenseAccrual\" WHERE \"organizationId\" = ?"

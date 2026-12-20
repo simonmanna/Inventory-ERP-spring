@@ -1,5 +1,6 @@
 package com.inventoryerp.kernel.tenancy;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -19,7 +20,7 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
  */
 public class TenantBindingDataSource extends DelegatingDataSource implements AutoCloseable {
 
-    static final String BIND_SQL = "SELECT set_config('app.org_id', ?, false)";
+    static final String BIND_SQL = bindSql(false);
 
     public TenantBindingDataSource(DataSource target) {
         super(target);
@@ -35,12 +36,29 @@ public class TenantBindingDataSource extends DelegatingDataSource implements Aut
         return bind(obtainTargetDataSource().getConnection(username, password));
     }
 
-    /** Set {@code app.org_id} for the current tenant (or none) on this connection's session. */
+    /**
+     * Sets {@code app.org_id} and, from it, {@code app.time_zone}: the company's zone, which SQL cuts days with
+     * ({@code company_day}, V864). Parameters: the tenant twice, then the server default for work without a tenant. Two
+     * statements in one round trip; the second one reads the company's row under the tenant the first one set.
+     */
+    static String bindSql(boolean forTransaction) {
+        return "SELECT set_config('app.org_id', ?, " + forTransaction + "); SELECT set_config('app.time_zone',"
+                + " postgres_zone(COALESCE((SELECT timezone FROM \"Organization\" WHERE id = ?), ?)), " + forTransaction
+                + ")";
+    }
+
+    static void bind(PreparedStatement ps, String org) throws SQLException {
+        ps.setString(1, org);
+        ps.setString(2, org);
+        ps.setString(3, BusinessZone.server().getId());
+        ps.execute();
+    }
+
+    /** Set the tenant (or none) and its time zone on this connection's session. */
     static Connection bind(Connection connection) throws SQLException {
         String org = TenantContext.optionalOrganizationId();
         try (PreparedStatement ps = connection.prepareStatement(BIND_SQL)) {
-            ps.setString(1, org == null ? "" : org);
-            ps.execute();
+            bind(ps, org == null ? "" : org);
             if (!connection.getAutoCommit()) {
                 // A pool handing out connections with auto-commit off: commit so a later rollback cannot undo the
                 // binding (a GUC set in a rolled-back transaction reverts to the previous borrower's value).

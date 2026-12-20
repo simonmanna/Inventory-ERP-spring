@@ -8,7 +8,6 @@ import com.inventoryerp.core.application.UomConversionService.LineUnit;
 import com.inventoryerp.core.application.UomConversionService.UnitRole;
 import static com.inventoryerp.procurement.application.ProcurementSql.NOW;
 import static com.inventoryerp.procurement.application.ProcurementSql.defined;
-import static com.inventoryerp.procurement.application.ProcurementSql.num;
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
@@ -23,6 +22,7 @@ import com.inventoryerp.inventory.application.StockService.GlReceiptContext;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -42,7 +42,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -202,7 +201,7 @@ public class PurchaseOrdersService {
     }
 
     private static int year() {
-        return Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        return BusinessZone.today().getYear();
     }
 
     private static Instant nowMs() {
@@ -277,7 +276,7 @@ public class PurchaseOrdersService {
 
         // ADR-PROCUREMENT-001 policies (no active policy = the behaviour before policies existed).
         SupplierService.Eligibility eligibility = suppliers.eligibilityForProducts(dto.partnerId(), dto.branchId(),
-                dto.lines().stream().map(LineInput::productId).toList(), java.time.LocalDate.now());
+                dto.lines().stream().map(LineInput::productId).toList(), BusinessZone.today());
         if (!eligibility.eligible()) {
             throw ApiException.badRequest("Cannot order from this supplier: " + String.join("; ", eligibility.blocked()));
         }
@@ -432,12 +431,12 @@ public class PurchaseOrdersService {
             params.addAll(List.of(like, like, like, like));
         }
         if (notBlank(q.dateFrom())) {
-            where.append(" AND \"orderDate\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(q.dateFrom())));
+            where.append(" AND company_day(\"orderDate\") >= ?");
+            params.add(BusinessZone.date(q.dateFrom()));
         }
         if (notBlank(q.dateTo())) {
-            where.append(" AND \"orderDate\" <= ?");
-            params.add(SqlRows.ts(ProcurementSql.endOfLocalDay(EntityPatch.toInstant(q.dateTo()))));
+            where.append(" AND company_day(\"orderDate\") <= ?");
+            params.add(BusinessZone.date(q.dateTo()));
         }
         List<Map<String, Object>> data = SqlRows.list(PurchaseOrder.class, jdbc.sql("SELECT * FROM \"PurchaseOrder\""
                 + " WHERE" + where + " ORDER BY \"orderDate\" DESC LIMIT " + pageSize + " OFFSET "

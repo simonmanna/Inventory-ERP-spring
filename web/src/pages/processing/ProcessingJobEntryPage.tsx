@@ -10,12 +10,13 @@ import { tx } from '@/lib/i18n/tx';
 import { COST_LABEL, useCreateJob, useLots, usePostJob, useTemplates, type TemplateInput } from '@/features/processing/api';
 import { emptyOutput, basisOf, outputBody, OutputLines, type OutputDraft } from './output-form';
 import { EmptyState, Field, NumberInput, ReconciliationBar, Section, numberOf, qty, selectClass } from './processing-ui';
+import { localDay } from '@/lib/dates';
 
 interface InputDraft { key: number; templateInputId: string; batchNumber: string; quantity: string; basisQty: string }
 interface CostDraft { key: number; category: string; amount: string; description: string }
 let seq = 0;
 const nextKey = () => { seq += 1; return seq; };
-const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+const today = () => localDay();
 
 function LotSelect({ line, location, value, onChange }: { line: TemplateInput; location: string; value: string; onChange: (lot: string, available: number) => void }) {
   const lots = useLots({ productId: line.productId }, !!line.productId);

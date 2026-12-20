@@ -4,6 +4,7 @@ import static com.inventoryerp.sales.application.SalesDb.dec;
 import static com.inventoryerp.sales.application.SalesDb.org;
 import static com.inventoryerp.sales.application.SalesDb.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.shared.web.ApiException;
@@ -53,12 +54,12 @@ public class SalesTargetService {
     }
 
     private static LocalDate start(Map<String, Object> t) {
-        return LocalDate.parse(String.valueOf(t.get("month")).substring(0, 10));
+        return BusinessZone.date(String.valueOf(t.get("month")));
     }
 
     private static LocalDate end(Map<String, Object> t) {
         if (t.get("periodEnd") != null) {
-            return LocalDate.parse(String.valueOf(t.get("periodEnd")).substring(0, 10));
+            return BusinessZone.date(String.valueOf(t.get("periodEnd")));
         }
         LocalDate s = start(t);
         return switch (str(t.get("periodType"))) {
@@ -129,7 +130,8 @@ public class SalesTargetService {
         String extra = filters(t, params, "d");
         return dec(db.row("SELECT COALESCE(sum((a.amount - COALESCE(a.\"refundedAmount\", 0)) * d.\"exchangeRate\"), 0) AS v FROM \"PaymentAllocation\" a JOIN \"Document\" d ON d.id ="
                 + " COALESCE(a.\"documentId\", a.\"invoiceId\") LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\" LEFT JOIN \"SalesOrder\" so ON d.\"sourceType\" = 'sales_order' AND so.id ="
-                + " d.\"sourceId\" WHERE d.\"organizationId\" = ? AND a.\"createdAt\" >= ? AND a.\"createdAt\" < ?" + extra, params.toArray()).get("v"));
+                + " d.\"sourceId\" WHERE d.\"organizationId\" = ? AND company_between(a.\"createdAt\", ?,"
+                + " ?)" + extra, params.toArray()).get("v"));
     }
 
     private static String filters(Map<String, Object> t, List<Object> params, String doc) {
@@ -155,7 +157,8 @@ public class SalesTargetService {
         params.add(from);
         params.add(to.plusDays(1));
         return dec(db.row("SELECT count(*) AS v FROM (SELECT d.\"partnerId\", min(d.\"issueDate\") AS first FROM \"Document\" d JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE"
-                + " d.\"organizationId\" = ? AND d.\"documentType\"::text = 'sales_invoice' AND d.status::text IN ('posted', 'paid')" + extra + " GROUP BY 1) f WHERE f.first >= ? AND f.first < ?",
+                + " d.\"organizationId\" = ? AND d.\"documentType\"::text = 'sales_invoice' AND d.status::text IN"
+                + " ('posted', 'paid')" + extra + " GROUP BY 1) f WHERE company_between(f.first, ?, ?)",
                 params.toArray()).get("v"));
     }
 
@@ -170,8 +173,9 @@ public class SalesTargetService {
             extra += " AND \"branchId\" = ?";
             params.add(t.get("branchId"));
         }
-        Map<String, Object> r = db.row("SELECT count(*) AS c, COALESCE(sum(total * \"exchangeRate\"), 0) AS v FROM \"SalesOrder\" WHERE \"organizationId\" = ? AND \"confirmedAt\" >= ? AND"
-                + " \"confirmedAt\" < ? AND status <> 'cancelled' AND \"deletedAt\" IS NULL" + extra, params.toArray());
+        Map<String, Object> r = db.row("SELECT count(*) AS c, COALESCE(sum(total * \"exchangeRate\"), 0) AS v FROM"
+                + " \"SalesOrder\" WHERE \"organizationId\" = ? AND company_between(\"confirmedAt\", ?, ?) AND status"
+                + " <> 'cancelled' AND \"deletedAt\" IS NULL" + extra, params.toArray());
         return new BigDecimal[] {count ? dec(r.get("c")) : dec(r.get("v")), BigDecimal.ZERO};
     }
 
@@ -254,7 +258,8 @@ public class SalesTargetService {
         Map<String, Object> life = db.row("SELECT COALESCE(sum(d.\"subtotal\" * d.\"exchangeRate\"), 0) AS v, count(DISTINCT d.\"partnerId\") AS c FROM \"Document\" d WHERE d.\"organizationId\" = ? AND"
                 + " d.\"documentType\"::text = 'sales_invoice' AND d.status::text IN ('posted', 'paid')", org());
         BigDecimal badDebt = dec(db.row("SELECT COALESCE(sum(\"totalAmount\" * \"exchangeRate\"), 0) AS v FROM \"Document\" WHERE \"organizationId\" = ? AND \"documentType\"::text = 'credit_note' AND"
-                + " status::text IN ('posted', 'paid') AND data->>'creditType' = 'write_off' AND \"issueDate\" >= ? AND \"issueDate\" < ?", org(), from, to.plusDays(1)).get("v"));
+                + " status::text IN ('posted', 'paid') AND data->>'creditType' = 'write_off' AND"
+                + " company_between(\"issueDate\", ?, ?)", org(), from, to.plusDays(1)).get("v"));
         return Obj.of("from", from, "to", to, "revenue", money(rev), "grossProfit", money(rev.subtract(cost)), "invoices", invoices.size(), "averageOrderValue", ratio(rev, invoices.size()),
                 "activeCustomers", customers.size(), "newCustomers", newCustomers(Map.of(), from, to).intValue(), "lifetimeValue", ratio(dec(life.get("v")), dec(life.get("c")).longValue()),
                 "lostCustomers", lost, "churnPercent", earlier.isEmpty() ? null : JsNumbers.js(BigDecimal.valueOf(lost * 100).divide(BigDecimal.valueOf(earlier.size()), 1, RoundingMode.HALF_UP)),

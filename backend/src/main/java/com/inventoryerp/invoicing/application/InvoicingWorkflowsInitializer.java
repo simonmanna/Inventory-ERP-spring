@@ -11,6 +11,7 @@ import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.invoicing.application.BillReceiptMatcherService.BillLineMatch;
 import com.inventoryerp.invoicing.application.DocumentBuilderService.Grouped;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -823,7 +824,7 @@ public class InvoicingWorkflowsInitializer {
     private void issueWithholdingCertificates(Map<String, Object> bill, DocumentBuilderService.SpecialTaxes special,
             String entryId) {
         Instant date = instant(bill.get("issueDate"));
-        int year = date.atOffset(java.time.ZoneOffset.UTC).getYear();
+        int year = BusinessZone.day(date).getYear();
         special.withholdingByTax().forEach((taxId, v) -> {
             if (v[2].signum() == 0) {
                 return;

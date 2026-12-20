@@ -17,6 +17,7 @@ import {
   type PartnerFollowup,
 } from '@/features/partners/api';
 import { FieldRow, FormSection, ReadValue, selectCls } from './profile-forms';
+import { localDay } from '@/lib/dates';
 
 const STATUS: Record<FollowupStatus, { label: string; cls: string }> = {
   in_need_of_action: { label: tx('In need of action'), cls: 'border-amber-200 bg-amber-50 text-amber-800' },
@@ -103,7 +104,7 @@ export function FollowupPanel({ partnerId, canManage }: { partnerId: string; can
 
   const total = data.lines.reduce((s, l) => s + Number(l.balance), 0);
   const userList = users?.data ?? [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
 
   return (
     <div className="space-y-5">

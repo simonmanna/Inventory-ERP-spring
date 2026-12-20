@@ -68,7 +68,7 @@ public class FinanceKpiService {
 
     public Dashboard dashboard(AnalyticsFilter f) {
         AnalyticsView v = views.view(f);
-        Profit profit = profit(v.fromText(), v.ledgerTo(), v.branchIds());
+        Profit profit = profit(v.fromText(), v.toText(), v.branchIds());
         List<Map<String, Object>> receivables = openItems.receivables(v, null);
         List<Map<String, Object>> payables = openItems.payables(v, null);
         List<Tile> tiles = new ArrayList<>();
@@ -158,7 +158,7 @@ public class FinanceKpiService {
         for (YearMonth m = first; !m.isAfter(last); m = m.plusMonths(1)) {
             LocalDate start = m.atDay(1).isBefore(v.from()) ? v.from() : m.atDay(1);
             LocalDate end = m.atEndOfMonth().isAfter(v.to()) ? v.to() : m.atEndOfMonth();
-            Profit p = profit(start.toString(), end + "T23:59:59.999Z", v.branchIds());
+            Profit p = profit(start.toString(), end.toString(), v.branchIds());
             out.add(Obj.of("period", m.toString(), "income", p.income(), "expense", p.expense(), "netProfit",
                     p.netProfit()));
         }

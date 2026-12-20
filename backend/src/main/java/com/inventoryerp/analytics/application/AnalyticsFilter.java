@@ -1,5 +1,6 @@
 package com.inventoryerp.analytics.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -29,7 +30,7 @@ public record AnalyticsFilter(LocalDate from, LocalDate to, String branchId, Str
         }
         String d = raw.trim();
         try {
-            return LocalDate.parse(d.length() > 10 ? d.substring(0, 10) : d);
+            return BusinessZone.date(d);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest("from / to must be ISO dates (YYYY-MM-DD)");
         }

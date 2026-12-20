@@ -106,7 +106,7 @@ public class ProcurementBudgetService {
     }
 
     private List<Map<String, Object>> evaluate(Doc doc, boolean lock) {
-        String today = LocalDate.now(BusinessZone.get()).toString();
+        String today = BusinessZone.today().toString();
         List<Map<String, Object>> budgets = SqlRows.list(jdbc.sql("SELECT * FROM \"ProcurementBudget\" WHERE"
                 + " \"organizationId\" = ? AND status = 'active' AND ?::date BETWEEN \"startDate\" AND \"endDate\""
                 + " ORDER BY id" + (lock ? " FOR UPDATE" : "")).params(org(), today));
@@ -182,7 +182,7 @@ public class ProcurementBudgetService {
         StringBuilder orders = new StringBuilder("SELECT COALESCE(SUM(" + ORDER_VALUE + "), 0) AS v FROM"
                 + " \"PurchaseOrderLine\" l JOIN \"PurchaseOrder\" o ON o.id = l.\"purchaseOrderId\" LEFT JOIN"
                 + " \"Product\" p ON p.id = l.\"productId\" WHERE o.\"organizationId\" = ?" + LIVE_ORDER
-                + " AND o.\"orderDate\"::date BETWEEN ?::date AND ?::date");
+                + " AND company_day(o.\"orderDate\") BETWEEN ?::date AND ?::date");
         List<Object> orderParams = new ArrayList<>(List.of(org(), start, end));
         scope(orders, orderParams, b, "o");
         if (excludeOrderId != null) {
@@ -197,7 +197,7 @@ public class ProcurementBudgetService {
                 + " * COALESCE(l.\"estimatedUnitPrice\", 0)), 0) AS v FROM \"PurchaseRequestLine\" l JOIN"
                 + " \"PurchaseRequest\" r ON r.id = l.\"purchaseRequestId\" LEFT JOIN \"Product\" p ON p.id ="
                 + " l.\"productId\" WHERE r.\"organizationId\" = ? AND r.\"deletedAt\" IS NULL AND r.status::text IN"
-                + " ('submitted', 'approved') AND r.\"createdAt\"::date BETWEEN ?::date AND ?::date AND NOT EXISTS"
+                + " ('submitted', 'approved') AND company_day(r.\"createdAt\") BETWEEN ?::date AND ?::date AND NOT EXISTS"
                 + " (SELECT 1 FROM \"PurchaseOrder\" x WHERE x.\"requestId\" = r.id AND x.\"deletedAt\" IS NULL AND"
                 + " x.status::text <> 'cancelled' AND NOT EXISTS (SELECT 1 FROM \"PurchaseOrderLine\" xl WHERE"
                 + " xl.\"purchaseOrderId\" = x.id AND xl.\"requestLineId\" IS NOT NULL))");
@@ -269,7 +269,7 @@ public class ProcurementBudgetService {
         StringBuilder orders = new StringBuilder("SELECT o.id, o.\"orderNumber\", o.status::text AS status,"
                 + " SUM(" + ORDER_VALUE + ") AS value FROM \"PurchaseOrderLine\" l JOIN \"PurchaseOrder\" o"
                 + " ON o.id = l.\"purchaseOrderId\" LEFT JOIN \"Product\" p ON p.id = l.\"productId\" WHERE"
-                + " o.\"organizationId\" = ?" + LIVE_ORDER + " AND o.\"orderDate\"::date BETWEEN ?::date AND ?::date");
+                + " o.\"organizationId\" = ?" + LIVE_ORDER + " AND company_day(o.\"orderDate\") BETWEEN ?::date AND ?::date");
         scope(orders, orderParams, b, "o");
         orders.append(" GROUP BY o.id, o.\"orderNumber\", o.status ORDER BY o.\"orderNumber\" DESC LIMIT 100");
         b.put("orders", SqlRows.list(jdbc.sql(orders.toString()).params(orderParams)));

@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -145,7 +146,7 @@ public class SalesCollectionsService {
     @Transactional
     public Map<String, Object> run(LocalDate asOfIn, String trigger) {
         access.assertAllBranches();
-        LocalDate asOf = asOfIn == null ? LocalDate.now(BusinessZone.get()) : asOfIn;
+        LocalDate asOf = asOfIn == null ? BusinessZone.today() : asOfIn;
         List<Map<String, Object>> levels = db.rows("SELECT * FROM \"DunningLevel\" WHERE \"organizationId\" = ? AND"
                 + " \"isActive\" ORDER BY \"daysOverdue\" DESC, sequence DESC", org());
         if (levels.isEmpty()) {
@@ -209,14 +210,14 @@ public class SalesCollectionsService {
                 WITH od AS (
                 SELECT d."partnerId", upper(COALESCE(NULLIF(d."currencyId", ''), g."currencyCode")) AS cur, p.name, p.email,
                        COALESCE(sum(d."amountResidual"), 0) AS gross,
-                       max((?::date - d."dueDate"::date)) AS "maxDays",
+                       max((?::date - company_day(d."dueDate"))) AS "maxDays",
                        min(d."dueDate") AS "oldestDue",
-                       jsonb_agg(jsonb_build_object('id', d.id, 'number', d."documentNumber", 'dueDate', d."dueDate"::date,
+                       jsonb_agg(jsonb_build_object('id', d.id, 'number', d."documentNumber", 'dueDate', company_day(d."dueDate"),
                            'residual', d."amountResidual", 'currency', d."currencyId") ORDER BY d."dueDate") AS invoices
                   FROM "Document" d JOIN "Partner" p ON p.id = d."partnerId"
                   JOIN "Organization" g ON g.id = d."organizationId"
                  WHERE d."organizationId" = ? AND d."documentType"::text IN ('sales_invoice', 'debit_note')
-                   AND d.status::text = 'posted' AND d."amountResidual" > 0 AND d."dueDate"::date < ?::date
+                   AND d.status::text = 'posted' AND d."amountResidual" > 0 AND company_day(d."dueDate") < ?::date
                  GROUP BY d."partnerId", upper(COALESCE(NULLIF(d."currencyId", ''), g."currencyCode")), p.name, p.email)
                 SELECT od."partnerId", od.cur AS "currencyCode", od.name, od.email, od."maxDays", od."oldestDue",
                        od.invoices,
@@ -358,7 +359,7 @@ public class SalesCollectionsService {
             throw ApiException.badRequest("amount must be greater than 0");
         }
         LocalDate date = SalesDb.date(str(in.get("promisedDate")));
-        if (date == null || date.isBefore(LocalDate.now(BusinessZone.get()))) {
+        if (date == null || date.isBefore(BusinessZone.today())) {
             throw ApiException.badRequest("promisedDate must be today or later");
         }
         String id = SalesDb.newId();
@@ -424,13 +425,11 @@ public class SalesCollectionsService {
         List<Map<String, Object>> rows = db.rows("""
                 SELECT d."partnerId", pa.name AS "partnerName", pa."creditHold", pa."salespersonId",
                        COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)), 0) AS open,
-                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE d."dueDate" IS NULL OR d."dueDate" >= now()), 0) AS "current",
-                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" BETWEEN interval '0' AND interval '30 days'), 0) AS d30,
-                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" > interval '30 days'
-                           AND now() - d."dueDate" <= interval '60 days'), 0) AS d60,
-                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" > interval '60 days'
-                           AND now() - d."dueDate" <= interval '90 days'), 0) AS d90,
-                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE now() - d."dueDate" > interval '90 days'), 0) AS over90,
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE d."dueDate" IS NULL OR company_day(d."dueDate") >= company_today()), 0) AS "current",
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE company_today() - company_day(d."dueDate") BETWEEN 1 AND 30), 0) AS d30,
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE company_today() - company_day(d."dueDate") BETWEEN 31 AND 60), 0) AS d60,
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE company_today() - company_day(d."dueDate") BETWEEN 61 AND 90), 0) AS d90,
+                       COALESCE(sum(d."amountResidual" * COALESCE(NULLIF(d."exchangeRate", 0), 1)) FILTER (WHERE company_today() - company_day(d."dueDate") > 90), 0) AS over90,
                        (SELECT e."levelSequence" FROM "DunningEntry" e WHERE e."partnerId" = d."partnerId"
                           ORDER BY e."createdAt" DESC LIMIT 1) AS "lastLevel",
                        (SELECT max(e."createdAt") FROM "DunningEntry" e WHERE e."partnerId" = d."partnerId") AS "lastDunnedAt",
@@ -479,7 +478,7 @@ public class SalesCollectionsService {
                    AND d."documentType"::text IN ('sales_invoice', 'debit_note', 'credit_note')
                    AND d."amountResidual" <> 0""" + lineScope + " " + """
                  ORDER BY d."issueDate" DESC, d."documentNumber" DESC""", lineParams);
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         BigDecimal due = BigDecimal.ZERO;
         BigDecimal overdue = BigDecimal.ZERO;
         LocalDate oldest = null;
@@ -630,22 +629,22 @@ public class SalesCollectionsService {
             return d.toLocalDate();
         }
         if (v instanceof java.sql.Timestamp t) {
-            return t.toLocalDateTime().toLocalDate();
+            return BusinessZone.day(t.toLocalDateTime().toInstant(ZoneOffset.UTC));
         }
         if (v instanceof LocalDateTime t) {
-            return t.toLocalDate();
+            return BusinessZone.day(t.toInstant(ZoneOffset.UTC));
         }
         if (v instanceof Instant i) {
-            return i.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+            return BusinessZone.day(i);
         }
-        return LocalDate.parse(v.toString().substring(0, 10));
+        return BusinessZone.date(v.toString());
     }
 
     /** E-mail statements to customers with an open balance (and an e-mail). Returns counts. */
     @Transactional(readOnly = true)
     public Map<String, Object> statementRun(LocalDate asOfIn) {
         access.assertAllBranches();
-        LocalDate asOf = asOfIn == null ? LocalDate.now(BusinessZone.get()) : asOfIn;
+        LocalDate asOf = asOfIn == null ? BusinessZone.today() : asOfIn;
         int sent = 0;
         int skipped = 0;
         for (Map<String, Object> c : db.rows("SELECT DISTINCT d.\"partnerId\", p.email FROM \"Document\" d JOIN \"Partner\" p"

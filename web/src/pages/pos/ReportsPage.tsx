@@ -38,6 +38,7 @@ import type { ReportColumn } from './ReportTable';
 import { sumMoney, fmtDate, fmtTime, humanise } from './report-utils';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 import { orgCur } from '@/features/pos/currency';
 
@@ -315,7 +316,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
   return (
     <div className="space-y-4">
       <div className="pos-shift-banner">
-        <span>{tx('Shift opened')} {report.cashSession.openedAt ? new Date(report.cashSession.openedAt).toLocaleString() : '—'}</span>
+        <span>{tx('Shift opened')} {report.cashSession.openedAt ? dateTime(report.cashSession.openedAt) : '—'}</span>
         <span className="font-mono">{tx('Opening float:')} {fmt(report.cashSession.openingFloat)}</span>
       </div>
 
@@ -364,7 +365,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
         </div>
       </div>
 
-      <p className="text-sm text-slate-500">{tx('As of')} {new Date(report.asOf).toLocaleString()}</p>
+      <p className="text-sm text-slate-500">{tx('As of')} {dateTime(report.asOf)}</p>
     </div>
   );
 };

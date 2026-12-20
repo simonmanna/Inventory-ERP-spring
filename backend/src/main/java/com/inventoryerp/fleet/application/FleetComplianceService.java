@@ -299,6 +299,6 @@ public class FleetComplianceService {
     }
 
     private static LocalDate today() {
-        return LocalDate.now(BusinessZone.get());
+        return BusinessZone.today();
     }
 }

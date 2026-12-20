@@ -95,7 +95,7 @@ public class SequenceService {
                 .query((rs, n) -> new Format(rs.getString("prefix"), rs.getString("suffix"), rs.getInt("padding")))
                 .optional()
                 .map(f -> {
-                    LocalDate today = LocalDate.now(BusinessZone.get());
+                    LocalDate today = BusinessZone.today();
                     return DocumentNumberCatalog.render(f.prefix(), f.suffix(), f.padding(), digits, keyYear(key, today),
                             today.getMonthValue());
                 })

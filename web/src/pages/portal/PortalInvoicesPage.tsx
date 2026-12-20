@@ -9,6 +9,7 @@ import { openPdf } from '@/features/finance/api';
 import { num } from '@/pages/fleet/fleet-format';
 import { usePortalInvoice, usePortalInvoices, usePortalStatement } from '@/features/portal/api';
 import { Empty, InvoiceStatus, LoadError, Loading, Pager } from './portal-ui';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 /** My issued invoices. */
 export function PortalInvoicesPage() {
@@ -74,12 +75,11 @@ export function PortalInvoiceDetailPage() {
   );
 }
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** My statement of account. */
 export function PortalStatementPage() {
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 89 * 86_400_000)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(dayFromToday(-89));
+  const [to, setTo] = useState(localDay());
   const { data, isLoading, isError, refetch } = usePortalStatement({ from, to });
   return (
     <div className="space-y-3">

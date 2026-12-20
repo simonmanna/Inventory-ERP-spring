@@ -6,6 +6,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -14,9 +15,7 @@ import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -90,7 +89,7 @@ public class PurchaseAgreementService {
                 : jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(org()).query(String.class)
                         .single();
         String id = UUID.randomUUID().toString();
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         tx.executeWithoutResult(st -> {
             String number = seq.next("pa:" + year, "PA-" + year + "-", 5);
             jdbc.sql("INSERT INTO \"PurchaseAgreement\" (id, \"organizationId\", \"agreementNumber\", \"partnerId\", type,"
@@ -177,7 +176,7 @@ public class PurchaseAgreementService {
             if (!"active".equals(pa.get("status"))) {
                 throw ApiException.badRequest("Releases need an active agreement (status: " + pa.get("status") + ")");
             }
-            LocalDate today = LocalDate.now();
+            LocalDate today = BusinessZone.today();
             if (today.isBefore(toLocal(pa.get("validFrom"))) || today.isAfter(toLocal(pa.get("validTo")))) {
                 throw ApiException.badRequest("The agreement is valid from " + pa.get("validFrom") + " to "
                         + pa.get("validTo"));
@@ -259,7 +258,7 @@ public class PurchaseAgreementService {
     /** Daily job: active / on-hold agreements past their end date expire. */
     public int expireDue() {
         return jdbc.sql("UPDATE \"PurchaseAgreement\" SET status = 'expired', \"updatedAt\" = " + NOW + " WHERE"
-                + " \"organizationId\" = ? AND status IN ('active', 'on_hold') AND \"validTo\" < CURRENT_DATE").param(org())
+                + " \"organizationId\" = ? AND status IN ('active', 'on_hold') AND \"validTo\" < company_today()").param(org())
                 .update();
     }
 
@@ -331,7 +330,7 @@ public class PurchaseAgreementService {
             throw ApiException.badRequest(field + " is required");
         }
         try {
-            return LocalDate.parse(s.substring(0, 10));
+            return BusinessZone.date(s);
         } catch (RuntimeException e) {
             throw ApiException.badRequest(field + " must be an ISO date (YYYY-MM-DD)");
         }
@@ -344,7 +343,7 @@ public class PurchaseAgreementService {
         if (v instanceof java.sql.Date d) {
             return d.toLocalDate();
         }
-        return v == null ? null : LocalDate.parse(String.valueOf(v).substring(0, 10));
+        return v == null ? null : BusinessZone.date(String.valueOf(v));
     }
 
     private static String blank(String s) {

@@ -1,5 +1,6 @@
 package com.inventoryerp.projects.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventOutboxService;
 import com.inventoryerp.kernel.notifications.NotificationsService;
@@ -248,7 +249,7 @@ public class PmSupport {
             return null;
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string");
         }

@@ -66,7 +66,7 @@ public class SalesAdvisorService {
     public List<Map<String, Object>> advisories() {
         access.assertAllBranches();
         List<Map<String, Object>> out = new ArrayList<>();
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         churn(out, today);
         if (access.canSeeCost()) {
             negativeMargin(out, today);
@@ -74,8 +74,8 @@ public class SalesAdvisorService {
         discountOutliers(out);
         for (Map<String, Object> q : db.rows("SELECT q.id, q.number, q.\"validUntil\", q.total, q.\"partnerId\", p.name"
                 + " FROM \"SalesQuotation\" q LEFT JOIN \"Partner\" p ON p.id = q.\"partnerId\" WHERE q.\"organizationId\" = ?"
-                + " AND q.status = 'sent' AND q.\"deletedAt\" IS NULL AND q.\"validUntil\" BETWEEN CURRENT_DATE AND"
-                + " CURRENT_DATE + 7 ORDER BY q.\"validUntil\"", org())) {
+                + " AND q.status = 'sent' AND q.\"deletedAt\" IS NULL AND q.\"validUntil\" BETWEEN company_today() AND"
+                + " company_today() + 7 ORDER BY q.\"validUntil\"", org())) {
             out.add(advice("quote_expiring", "info", "Quotation " + q.get("number") + " expires " + q.get("validUntil"),
                     q.get("name") + " has not answered a quotation of " + fmt(dec(q.get("total"))) + "; follow up.",
                     "sales_quotation", q.get("id"), q.get("partnerId")));
@@ -87,7 +87,7 @@ public class SalesAdvisorService {
                            AND o."deletedAt" IS NULL) AS orders
                   FROM "Document" d JOIN "Partner" p ON p.id = d."partnerId"
                  WHERE d."organizationId" = ? AND d."documentType" = 'sales_invoice' AND d.status = 'posted'
-                   AND d."amountResidual" > 0 AND d."dueDate" < CURRENT_DATE - 30
+                   AND d."amountResidual" > 0 AND company_day(d."dueDate") < company_today() - 30
                  GROUP BY p.id, p.name""", org())) {
             if (((Number) r.get("orders")).longValue() > 0) {
                 out.add(advice("overdue_with_open_orders", "warning", r.get("name") + " is 30+ days overdue with open"
@@ -104,7 +104,7 @@ public class SalesAdvisorService {
                                     AND o."deletedAt" IS NULL AND o.status IN ('confirmed', 'done')), 0)
                            AS released
                   FROM "SalesAgreement" a JOIN "SalesAgreementLine" al ON al."agreementId" = a.id
-                 WHERE a."organizationId" = ? AND a.status = 'active' AND a."endDate" <= CURRENT_DATE + 30
+                 WHERE a."organizationId" = ? AND a.status = 'active' AND a."endDate" <= company_today() + 30
                  GROUP BY a.id""", org())) {
             BigDecimal contract = dec(a.get("contract"));
             BigDecimal open = contract.subtract(dec(a.get("released")));
@@ -171,14 +171,14 @@ public class SalesAdvisorService {
                          count(*) AS n
                     FROM "SalesOrderLine" l JOIN "SalesOrder" o ON o.id = l."orderId"
                    WHERE o."organizationId" = ? AND o.status <> 'cancelled' AND o."deletedAt" IS NULL
-                     AND o."createdAt" >= CURRENT_DATE - 180 AND o."createdAt" < CURRENT_DATE - 30
+                     AND company_between(o."createdAt", company_today() - 180, company_today() - 30)
                      AND l."productId" IS NOT NULL
                    GROUP BY l."productId")
                 SELECT o.id, o.number, o."partnerId", l.description, l."discountPercent", h.mean, h.sd
                   FROM "SalesOrderLine" l JOIN "SalesOrder" o ON o.id = l."orderId"
                   JOIN hist h ON h."productId" = l."productId"
                  WHERE o."organizationId" = ? AND o.status <> 'cancelled' AND o."deletedAt" IS NULL
-                   AND o."createdAt" >= CURRENT_DATE - 30 AND h.n >= 5
+                   AND company_day(o."createdAt") >= company_today() - 30 AND h.n >= 5
                    AND l."discountPercent" > h.mean + 2 * COALESCE(h.sd, 0) AND l."discountPercent" > 0""", org(),
                 org())) {
             out.add(advice("discount_outlier", "info", "Unusual discount on " + r.get("number"), r.get("description")

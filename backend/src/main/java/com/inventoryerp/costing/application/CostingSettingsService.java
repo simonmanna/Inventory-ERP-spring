@@ -4,6 +4,7 @@ import com.inventoryerp.accounting.application.AccountMappingService;
 import com.inventoryerp.accounting.application.AccountingPolicyService;
 import com.inventoryerp.accounting.application.CostingDimensionGuard;
 import com.inventoryerp.inventory.application.CostLineageService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.settings.SettingResolverService;
@@ -13,7 +14,6 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.procurement.application.CostComponentService;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -191,8 +191,8 @@ public class CostingSettingsService {
     /** Costing journal lines without a branch in [from, to] (dimension compliance, AD-6). */
     @Transactional(readOnly = true)
     public Map<String, Object> dimensionCompliance(String from, String to) {
-        LocalDate f = day(from, LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1));
-        LocalDate t = day(to, LocalDate.now(ZoneOffset.UTC));
+        LocalDate f = day(from, BusinessZone.today().withDayOfMonth(1));
+        LocalDate t = day(to, BusinessZone.today());
         if (t.isBefore(f)) {
             throw ApiException.badRequest("to must not be before from");
         }

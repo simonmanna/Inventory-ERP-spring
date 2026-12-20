@@ -8,6 +8,7 @@
  *   its turn instead of being lost or concatenated with the next one.
  * - `pickLookupRow` / `lookupRowToHit` / `resolveBarcodeToHit` / `matchOffline`: turn a code into one cart line.
  */
+import { companyClock, localDay, localDayOf } from '@/lib/dates';
 
 /** Keyboard-wedge capture outside the search box. */
 export class WedgeBuffer {
@@ -188,12 +189,12 @@ export function matchOffline(code: string, cat: OfflineCatalog): ScanHit | null 
   return null;
 }
 
-/** What the till does with a batch-tracked lookup row under `retail.expiredStock`. */
+/** What the till does with a batch-tracked lookup row under `retail.expiredStock`. A lot is good through its expiry date. */
 export function expiryVerdict(expiry: ScanHit['expiry'], qty: number, mode: string | undefined, today = new Date()):
     'ok' | 'warn' | 'block' {
   if (!expiry || !mode || mode === 'allow') return 'ok';
   const expiredOnHand = Number(expiry.expiredOnHand ?? 0);
-  const nearestPassed = !!expiry.nearest && new Date(expiry.nearest).getTime() < today.getTime();
+  const nearestPassed = !!expiry.nearest && localDayOf(expiry.nearest) < localDay(companyClock(today));
   if (mode === 'block' && expiry.sellableOnHand != null && Number(expiry.sellableOnHand) < qty) return 'block';
   if (expiredOnHand > 0 || nearestPassed) return 'warn';
   return 'ok';

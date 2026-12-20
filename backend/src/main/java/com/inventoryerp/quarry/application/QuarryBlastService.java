@@ -191,7 +191,7 @@ public class QuarryBlastService {
         if (firedAt.isAfter(Instant.now().plusSeconds(300))) {
             throw ApiException.badRequest("The firing time cannot be in the future");
         }
-        LocalDate day = LocalDate.ofInstant(firedAt, BusinessZone.get());
+        LocalDate day = BusinessZone.day(firedAt);
         if (b.get("permitExpiresOn") != null && day.isAfter((LocalDate) b.get("permitExpiresOn"))) {
             throw ApiException.badRequest("Blast permit " + b.get("blastPermitNo") + " expired on "
                     + b.get("permitExpiresOn"));

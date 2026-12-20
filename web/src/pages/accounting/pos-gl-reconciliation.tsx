@@ -6,6 +6,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { usePosGlReconciliation, useAccountingMoney } from '@/features/accounting/api';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
+import { localDayOf } from '@/lib/dates';
+import { wallDay } from '@/lib/format';
 
 export function PosGlReconciliationPage() {
   const money = useAccountingMoney();
@@ -23,7 +25,7 @@ export function PosGlReconciliationPage() {
         <div className="flex items-center gap-2">
           {data?.window && (
             <span className="text-xs text-muted-foreground">
-              {format(new Date(data.window.from), 'MMM d')} – {format(new Date(data.window.to), 'MMM d, yyyy')}
+              {format(wallDay(localDayOf(data.window.from)), 'MMM d')} – {format(wallDay(localDayOf(data.window.to)), 'MMM d, yyyy')}
             </span>
           )}
           <Button

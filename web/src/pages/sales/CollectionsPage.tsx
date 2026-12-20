@@ -18,6 +18,7 @@ import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
+import { localDay } from '@/lib/dates';
 
 interface WorkRow { partnerId: string; partnerName: string; creditHold: boolean; open: number; current: number; d30: number; d60: number; d90: number; over90: number; lastLevel: number | null; lastDunnedAt: string | null; promisedDate: string | null }
 interface Level { id: string; sequence: number; name: string; daysOverdue: number; channel: string; subject: string; body: string; feeAmount: number; setCreditHold: boolean; isActive: boolean }
@@ -164,7 +165,7 @@ function Promises() {
   });
   return (
     <div className="space-y-2">
-      {canManage && <Button onClick={() => setForm({ partnerId: '', amount: 0, promisedDate: new Date().toISOString().slice(0, 10), notes: '' })}><AddIcon className="mr-1 h-4 w-4" />{tx('Record promise')}</Button>}
+      {canManage && <Button onClick={() => setForm({ partnerId: '', amount: 0, promisedDate: localDay(), notes: '' })}><AddIcon className="mr-1 h-4 w-4" />{tx('Record promise')}</Button>}
       <ul className="space-y-1 text-sm">
         {(data ?? []).map((t) => <li key={t.id} className="rounded border p-2">{t.partnerName} · {money(t.amount)} {tx('by')} {date(t.promisedDate)} · <span className={t.status === 'broken' ? 'text-rose-600' : t.status === 'kept' ? 'text-emerald-600' : ''}>{t.status}</span>{t.notes ? ` · ${t.notes}` : ''}</li>)}
       </ul>

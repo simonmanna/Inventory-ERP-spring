@@ -22,7 +22,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -226,7 +225,7 @@ public class RentalDepositService {
         Object entryId = null;
         if (invoiceId != null && onGl((String) deposit.get("id"))) {
             Map<String, Object> pay = payments.createDepositApplication(new PaymentInput((String) deposit.get("partnerId"),
-                    LocalDate.now(BusinessZone.get()).toString(), amount, PaymentService.DEPOSIT_METHOD,
+                    BusinessZone.today().toString(), amount, PaymentService.DEPOSIT_METHOD,
                     liabilityAccount(), "Rental deposit — agreement " + agreementId, branchId,
                     List.of(new AllocationInput(null, invoiceId, amount)), null, false, null, null));
             paymentId = pay.get("id");

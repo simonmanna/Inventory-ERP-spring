@@ -62,11 +62,11 @@ public class CrmPipelineService {
         GROUPS.put("kind", new String[] {"d.kind", "d.kind", "", "2"});
         GROUPS.put("status", new String[] {"d.status", "d.status", "", "2"});
         GROUPS.put("priority", new String[] {"d.priority::text", "d.priority::text", "", "1 DESC"});
-        GROUPS.put("createdMonth", new String[] {"to_char(d.\"createdAt\", 'YYYY-MM')",
-                "to_char(d.\"createdAt\", 'YYYY-MM')", "", "1"});
-        GROUPS.put("closeMonth", new String[] {"to_char(d.\"expectedClose\", 'YYYY-MM')",
-                "to_char(d.\"expectedClose\", 'YYYY-MM')", "", "1"});
-        GROUPS.put("wonMonth", new String[] {"to_char(d.\"wonAt\", 'YYYY-MM')", "to_char(d.\"wonAt\", 'YYYY-MM')", "",
+        GROUPS.put("createdMonth", new String[] {"to_char(company_day(d.\"createdAt\"), 'YYYY-MM')",
+                "to_char(company_day(d.\"createdAt\"), 'YYYY-MM')", "", "1"});
+        GROUPS.put("closeMonth", new String[] {"to_char(company_day(d.\"expectedClose\"), 'YYYY-MM')",
+                "to_char(company_day(d.\"expectedClose\"), 'YYYY-MM')", "", "1"});
+        GROUPS.put("wonMonth", new String[] {"to_char(company_day(d.\"wonAt\"), 'YYYY-MM')", "to_char(company_day(d.\"wonAt\"), 'YYYY-MM')", "",
                 "1"});
     }
 

@@ -98,7 +98,7 @@ public class SalesPresentationService {
     @Transactional(readOnly = true)
     public Map<String, Object> snapshot(String fromRaw, String toRaw) {
         access.assertAllBranches();
-        LocalDate to = blank(toRaw) ? LocalDate.now(BusinessZone.get()) : SalesDb.date(toRaw);
+        LocalDate to = blank(toRaw) ? BusinessZone.today() : SalesDb.date(toRaw);
         LocalDate from = blank(fromRaw) ? to.minusDays(6) : SalesDb.date(fromRaw);
         if (from.isAfter(to)) {
             throw ApiException.badRequest("from must not be after to");
@@ -170,19 +170,18 @@ public class SalesPresentationService {
 
         String confirmed = "SELECT count(*) AS count, COALESCE(sum(total), 0) AS value FROM \"SalesOrder\""
                 + " WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND status IN ('confirmed',"
-                + " 'done') AND COALESCE(\"confirmedAt\", \"createdAt\") >= ? AND COALESCE(\"confirmedAt\","
-                + " \"createdAt\") < ?";
+                + " 'done') AND company_between(COALESCE(\"confirmedAt\", \"createdAt\"), ?, ?)";
         Map<String, Object> o = db.row(confirmed, org(), from, to.plusDays(1));
         Map<String, Object> po = db.row(confirmed, org(), prevFrom, prevTo.plusDays(1));
         out.put("ordersConfirmed", Obj.of("count", o.get("count"), "value", money(dec(o.get("value"))), "previousCount",
                 po.get("count"), "previousValue", money(dec(po.get("value")))));
 
         Map<String, Object> lost = db.row("SELECT count(*) AS count, COALESCE(sum(total), 0) AS value FROM"
-                + " \"SalesOrder\" WHERE \"organizationId\" = ? AND status = 'cancelled' AND \"cancelledAt\" >= ? AND"
-                + " \"cancelledAt\" < ?", org(), from, to.plusDays(1));
+                + " \"SalesOrder\" WHERE \"organizationId\" = ? AND status = 'cancelled' AND"
+                + " company_between(\"cancelledAt\", ?, ?)", org(), from, to.plusDays(1));
         Map<String, Object> lostQuotes = db.row("SELECT count(*) AS count, COALESCE(sum(total), 0) AS value FROM"
                 + " \"SalesQuotation\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND status IN ('rejected',"
-                + " 'expired') AND \"updatedAt\" >= ? AND \"updatedAt\" < ?", org(), from, to.plusDays(1));
+                + " 'expired') AND company_between(\"updatedAt\", ?, ?)", org(), from, to.plusDays(1));
         out.put("ordersLost", Obj.of("count", ((Number) lost.get("count")).longValue()
                 + ((Number) lostQuotes.get("count")).longValue(), "value", money(dec(lost.get("value"))
                         .add(dec(lostQuotes.get("value")))), "cancelledOrders", lost.get("count"), "lostQuotations",
@@ -190,13 +189,13 @@ public class SalesPresentationService {
 
         String collected = "SELECT COALESCE(sum(amount - \"refundedAmount\"), 0) AS amount FROM \"Payment\""
                 + " WHERE \"organizationId\" = ? AND direction = 'inbound' AND status IN ('posted', 'paid')"
-                + " AND \"voidedAt\" IS NULL AND \"paymentDate\" >= ? AND \"paymentDate\" < ?";
+                + " AND \"voidedAt\" IS NULL AND company_between(\"paymentDate\", ?, ?)";
         out.put("collections", compare(dec(db.row(collected, org(), from, to.plusDays(1)).get("amount")),
                 dec(db.row(collected, org(), prevFrom, prevTo.plusDays(1)).get("amount"))));
 
         out.put("newCustomers", db.row("SELECT count(*) AS count FROM (SELECT \"partnerId\" FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"documentType\" = 'sales_invoice' AND status IN ('posted', 'paid')"
-                + " GROUP BY \"partnerId\" HAVING min(\"issueDate\") >= ? AND min(\"issueDate\") < ?) f", org(), from,
+                + " GROUP BY \"partnerId\" HAVING company_between(min(\"issueDate\"), ?, ?)) f", org(), from,
                 to.plusDays(1)).get("count"));
         return out;
     }
@@ -413,14 +412,14 @@ public class SalesPresentationService {
                 + " \"CrmStage\" s ON s.id = d.\"stageId\" WHERE d.\"organizationId\" = ? AND d.\"deletedAt\" IS NULL"
                 + " AND d.kind = 'opportunity' AND d.status = 'open'", org());
         Map<String, Object> won = db.row("SELECT count(*) AS count, COALESCE(sum(amount), 0) AS value FROM \"Deal\""
-                + " WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND status = 'won' AND \"wonAt\" >= ? AND"
-                + " \"wonAt\" < ?", org(), from, to.plusDays(1));
+                + " WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND status = 'won' AND"
+                + " company_between(\"wonAt\", ?, ?)", org(), from, to.plusDays(1));
         Map<String, Object> lost = db.row("SELECT count(*) AS count, COALESCE(sum(amount), 0) AS value FROM \"Deal\""
-                + " WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND status = 'lost' AND \"lostAt\" >= ? AND"
-                + " \"lostAt\" < ?", org(), from, to.plusDays(1));
+                + " WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND status = 'lost' AND"
+                + " company_between(\"lostAt\", ?, ?)", org(), from, to.plusDays(1));
         Map<String, Object> created = db.row("SELECT count(*) FILTER (WHERE kind = 'lead') AS leads,"
                 + " count(*) FILTER (WHERE kind = 'opportunity') AS opportunities FROM \"Deal\" WHERE"
-                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND \"createdAt\" >= ? AND \"createdAt\" < ?", org(),
+                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND company_between(\"createdAt\", ?, ?)", org(),
                 from, to.plusDays(1));
         List<Map<String, Object>> stages = db.rows("SELECT COALESCE(s.name, initcap(d.stage::text)) AS stage,"
                 + " min(COALESCE(s.sequence, 999)) AS seq, count(*) AS count, COALESCE(sum(d.amount), 0) AS value FROM"
@@ -431,12 +430,12 @@ public class SalesPresentationService {
         List<Map<String, Object>> reasons = db.rows("SELECT COALESCE(r.name, 'Not specified') AS reason, count(*) AS"
                 + " count, COALESCE(sum(d.amount), 0) AS value FROM \"Deal\" d LEFT JOIN \"CrmLostReason\" r ON r.id ="
                 + " d.\"lostReasonId\" WHERE d.\"organizationId\" = ? AND d.\"deletedAt\" IS NULL AND d.status = 'lost'"
-                + " AND d.\"lostAt\" >= ? AND d.\"lostAt\" < ? GROUP BY 1 ORDER BY 2 DESC", org(), from, to.plusDays(1))
+                + " AND company_between(d.\"lostAt\", ?, ?) GROUP BY 1 ORDER BY 2 DESC", org(), from, to.plusDays(1))
                 .stream().map(r -> Obj.of("reason", r.get("reason"), "count", r.get("count"), "value",
                         money(dec(r.get("value"))))).toList();
         List<Map<String, Object>> top = db.rows("SELECT d.id, d.name, COALESCE(p.name, d.\"companyName\","
                 + " d.\"contactName\") AS customer, COALESCE(s.name, initcap(d.stage::text)) AS stage, d.amount, "
-                + effective + " AS probability, d.\"expectedClose\"::date AS \"expectedClose\", trim(u.\"firstName\" ||"
+                + effective + " AS probability, company_day(d.\"expectedClose\") AS \"expectedClose\", trim(u.\"firstName\" ||"
                 + " ' ' || COALESCE(u.\"lastName\", '')) AS owner FROM \"Deal\" d LEFT JOIN \"Partner\" p ON p.id ="
                 + " d.\"partnerId\" LEFT JOIN \"CrmStage\" s ON s.id = d.\"stageId\" LEFT JOIN \"User\" u ON u.id ="
                 + " d.\"ownerId\" WHERE d.\"organizationId\" = ? AND d.\"deletedAt\" IS NULL AND d.kind = 'opportunity'"
@@ -466,16 +465,16 @@ public class SalesPresentationService {
         return db.rows("""
                 SELECT * FROM (
                     SELECT 'order' AS kind, o.number, p.name AS customer, o.total AS value,
-                           o."cancelReason" AS reason, o."cancelledAt"::date AS date
+                           o."cancelReason" AS reason, company_day(o."cancelledAt") AS date
                       FROM "SalesOrder" o LEFT JOIN "Partner" p ON p.id = o."partnerId"
-                     WHERE o."organizationId" = ? AND o.status = 'cancelled' AND o."cancelledAt" >= ? AND o."cancelledAt" < ?
+                     WHERE o."organizationId" = ? AND o.status = 'cancelled' AND company_between(o."cancelledAt", ?, ?)
                     UNION ALL
                     SELECT 'quotation', q.number, p.name, q.total,
                            COALESCE(q."rejectionReason", CASE q.status WHEN 'expired' THEN 'Quotation expired' END),
-                           q."updatedAt"::date
+                           company_day(q."updatedAt")
                       FROM "SalesQuotation" q LEFT JOIN "Partner" p ON p.id = q."partnerId"
                      WHERE q."organizationId" = ? AND q."deletedAt" IS NULL AND q.status IN ('rejected', 'expired')
-                       AND q."updatedAt" >= ? AND q."updatedAt" < ?
+                       AND company_between(q."updatedAt", ?, ?)
                 ) x ORDER BY value DESC LIMIT 10""", org(), from, to.plusDays(1), org(), from, to.plusDays(1)).stream()
                 .map(r -> {
                     Map<String, Object> m = Obj.of("kind", r.get("kind"), "number", r.get("number"), "customer",
@@ -490,12 +489,12 @@ public class SalesPresentationService {
     private Map<String, Object> receivables() {
         Map<String, Object> r = db.row("""
                 SELECT COALESCE(sum("amountResidual"), 0) AS total,
-                       COALESCE(sum("amountResidual") FILTER (WHERE "dueDate" IS NULL OR "dueDate" >= CURRENT_DATE), 0) AS current,
-                       COALESCE(sum("amountResidual") FILTER (WHERE "dueDate" < CURRENT_DATE AND "dueDate" >= CURRENT_DATE - 30), 0) AS d30,
-                       COALESCE(sum("amountResidual") FILTER (WHERE "dueDate" < CURRENT_DATE - 30 AND "dueDate" >= CURRENT_DATE - 60), 0) AS d60,
-                       COALESCE(sum("amountResidual") FILTER (WHERE "dueDate" < CURRENT_DATE - 60 AND "dueDate" >= CURRENT_DATE - 90), 0) AS d90,
-                       COALESCE(sum("amountResidual") FILTER (WHERE "dueDate" < CURRENT_DATE - 90), 0) AS older,
-                       count(DISTINCT "partnerId") FILTER (WHERE "dueDate" < CURRENT_DATE) AS "overdueCustomers"
+                       COALESCE(sum("amountResidual") FILTER (WHERE "dueDate" IS NULL OR company_day("dueDate") >= company_today()), 0) AS current,
+                       COALESCE(sum("amountResidual") FILTER (WHERE company_day("dueDate") < company_today() AND company_day("dueDate") >= company_today() - 30), 0) AS d30,
+                       COALESCE(sum("amountResidual") FILTER (WHERE company_day("dueDate") < company_today() - 30 AND company_day("dueDate") >= company_today() - 60), 0) AS d60,
+                       COALESCE(sum("amountResidual") FILTER (WHERE company_day("dueDate") < company_today() - 60 AND company_day("dueDate") >= company_today() - 90), 0) AS d90,
+                       COALESCE(sum("amountResidual") FILTER (WHERE company_day("dueDate") < company_today() - 90), 0) AS older,
+                       count(DISTINCT "partnerId") FILTER (WHERE company_day("dueDate") < company_today()) AS "overdueCustomers"
                   FROM "Document"
                  WHERE "organizationId" = ? AND "documentType" = 'sales_invoice' AND status = 'posted'
                    AND "amountResidual" > 0""", org());
@@ -513,18 +512,19 @@ public class SalesPresentationService {
         Map<String, Object> counts = new LinkedHashMap<>();
         for (Map<String, Object> r : db.rows("SELECT type::text AS type, count(*) AS count FROM \"Activity\" WHERE"
                 + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND type IN ('call', 'email', 'meeting', 'task')"
-                + " AND COALESCE(\"completedAt\", \"occurredAt\") >= ? AND COALESCE(\"completedAt\", \"occurredAt\") < ?"
+                + " AND company_between(COALESCE(\"completedAt\", \"occurredAt\"), ?, ?)"
                 + " AND (completed OR type IN ('call', 'email', 'meeting')) GROUP BY 1", org(), from, to.plusDays(1))) {
             counts.put(str(r.get("type")), r.get("count"));
         }
         String cols = "SELECT a.type::text AS type, a.title, COALESCE(p.name, d.name) AS subject, ";
         String joins = " FROM \"Activity\" a LEFT JOIN \"Partner\" p ON p.id = a.\"partnerId\" LEFT JOIN \"Deal\" d ON"
                 + " d.id = a.\"dealId\" WHERE a.\"organizationId\" = ? AND a.\"deletedAt\" IS NULL";
-        List<Map<String, Object>> highlights = db.rows(cols + "COALESCE(a.\"completedAt\", a.\"occurredAt\")::date AS"
-                + " date" + joins + " AND a.type IN ('meeting', 'call') AND COALESCE(a.\"completedAt\", a.\"occurredAt\")"
-                + " >= ? AND COALESCE(a.\"completedAt\", a.\"occurredAt\") < ? ORDER BY (a.type = 'meeting') DESC, 4 DESC"
+        List<Map<String, Object>> highlights = db.rows(cols + "company_day(COALESCE(a.\"completedAt\", a.\"occurredAt\")) AS"
+                + " date" + joins + " AND a.type IN ('meeting', 'call') AND"
+                + " company_between(COALESCE(a.\"completedAt\", a.\"occurredAt\"), ?, ?) ORDER BY (a.type ="
+                + " 'meeting') DESC, 4 DESC"
                 + " LIMIT 8", org(), from, to.plusDays(1));
-        List<Map<String, Object>> upcoming = db.rows(cols + "a.\"dueAt\"::date AS date" + joins + " AND NOT a.completed"
+        List<Map<String, Object>> upcoming = db.rows(cols + "company_day(a.\"dueAt\") AS date" + joins + " AND NOT a.completed"
                 + " AND a.status NOT IN ('done', 'cancelled') AND a.\"dueAt\" IS NOT NULL AND a.\"dueAt\" < ? ORDER BY"
                 + " a.\"dueAt\" LIMIT 10", org(), to.plusDays(15));
         return Obj.of("counts", counts, "highlights", highlights, "upcoming", upcoming);

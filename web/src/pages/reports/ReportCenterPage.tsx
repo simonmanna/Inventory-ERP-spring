@@ -26,11 +26,13 @@ import { exportCSV } from '@/lib/export-csv';
 import { exportPDF } from '@/lib/export-pdf';
 import { tx } from '@/lib/i18n/tx';
 import { formatCurrency } from '@/lib/utils';
+import { dayFromToday, localDay, localDayOf } from '@/lib/dates';
+import { date, dateAs } from '@/lib/format';
 
 // Wave C (C8): the organisation's currency, not a hard-coded UGX
 const fmt = (n: number | string | null | undefined) => formatCurrency(n);
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => localDay();
 
 function weekStartFromDay(isoDate: string): string {
   const d = new Date(isoDate + 'T12:00:00');
@@ -38,7 +40,7 @@ function weekStartFromDay(isoDate: string): string {
   const dow = d.getDay();
   const diff = d.getDate() - dow + (dow === 0 ? -6 : 1);
   d.setDate(diff);
-  return d.toISOString().slice(0, 10);
+  return localDay(d);
 }
 
 function monthStart(ym: string): string {
@@ -76,11 +78,11 @@ const QuickPresets: React.FC<{
 }> = ({ fromDate, setFromDate, toDate, setToDate }) => {
   const presets = [
     { label: tx('Today'), get: () => { const t = todayIso(); return { f: t, t }; } },
-    { label: tx('Yesterday'), get: () => { const d = new Date(); d.setDate(d.getDate() - 1); const s = d.toISOString().slice(0, 10); return { f: s, t: s }; } },
+    { label: tx('Yesterday'), get: () => { const s = dayFromToday(-1); return { f: s, t: s }; } },
     { label: tx('This Week'), get: () => { const s = weekStartFromDay(todayIso()); return { f: s, t: todayIso() }; } },
     { label: tx('This Month'), get: () => { const s = monthStart(todayIso().slice(0, 7)); return { f: s, t: todayIso() }; } },
-    { label: tx('Last 7 Days'), get: () => { const d = new Date(); d.setDate(d.getDate() - 6); return { f: d.toISOString().slice(0, 10), t: todayIso() }; } },
-    { label: tx('Last 30 Days'), get: () => { const d = new Date(); d.setDate(d.getDate() - 29); return { f: d.toISOString().slice(0, 10), t: todayIso() }; } },
+    { label: tx('Last 7 Days'), get: () => ({ f: dayFromToday(-6), t: todayIso() }) },
+    { label: tx('Last 30 Days'), get: () => ({ f: dayFromToday(-29), t: todayIso() }) },
     { label: tx('This Year'), get: () => { const y = todayIso().slice(0, 4); return { f: `${y}-01-01`, t: todayIso() }; } },
   ];
   return (
@@ -163,11 +165,11 @@ const SalesReportTab: React.FC<{
           {rows.length > 0 && (
             <div className="flex gap-1">
               <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: SalesReportRow) => [r.orderNumber, r.invoiceNumber, new Date(r.saleDate).toLocaleDateString(), r.time || new Date(r.saleDate).toLocaleTimeString(), String(Number(r.subtotal).toFixed(2)), String(Number(r.discount).toFixed(2)), String(Number(r.totalAmount).toFixed(2)), r.waiterName ?? '—']);
+                const d = rows.map((r: SalesReportRow) => [r.orderNumber, r.invoiceNumber, date(r.saleDate), r.time || dateAs(r.saleDate, { timeStyle: 'medium' }), String(Number(r.subtotal).toFixed(2)), String(Number(r.discount).toFixed(2)), String(Number(r.totalAmount).toFixed(2)), r.waiterName ?? '—']);
                 exportCSV(`sales-report-${fromDate}-${toDate}.csv`, hdr, d);
               }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
               <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: SalesReportRow) => [r.orderNumber, r.invoiceNumber, new Date(r.saleDate).toLocaleDateString(), r.time || new Date(r.saleDate).toLocaleTimeString(), fmt(r.subtotal), fmt(r.discount), fmt(r.totalAmount), r.waiterName ?? '—']);
+                const d = rows.map((r: SalesReportRow) => [r.orderNumber, r.invoiceNumber, date(r.saleDate), r.time || dateAs(r.saleDate, { timeStyle: 'medium' }), fmt(r.subtotal), fmt(r.discount), fmt(r.totalAmount), r.waiterName ?? '—']);
                 exportPDF(`sales-report-${fromDate}-${toDate}.pdf`, `Sales Report — ${fromDate} → ${toDate}`, hdr, d);
               }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
             </div>
@@ -187,8 +189,8 @@ const SalesReportTab: React.FC<{
                 <tr key={i} className="border-b border-slate-100">
                   <td className="py-2 pr-3 font-mono text-sm">{r.orderNumber}</td>
                   <td className="py-2 pr-3 font-mono text-sm">{r.invoiceNumber}</td>
-                  <td className="py-2 pr-3 text-sm">{new Date(r.saleDate).toLocaleDateString()}</td>
-                  <td className="py-2 pr-3 text-sm">{r.time || new Date(r.saleDate).toLocaleTimeString()}</td>
+                  <td className="py-2 pr-3 text-sm">{date(r.saleDate)}</td>
+                  <td className="py-2 pr-3 text-sm">{r.time || dateAs(r.saleDate, { timeStyle: 'medium' })}</td>
                   <td className="py-2 pr-3 text-right font-mono">{fmt(r.subtotal)}</td>
                   <td className="py-2 pr-3 text-right font-mono">{fmt(r.discount)}</td>
                   <td className="py-2 pr-3 text-right font-mono font-bold">{fmt(r.totalAmount)}</td>
@@ -244,11 +246,11 @@ const ItemsReportTab: React.FC<{
           {items.length > 0 && (
             <div className="flex gap-1">
               <Button variant="outline" size="sm" onClick={() => {
-                const d = items.map((it: SoldItem) => [it.orderNumber, it.invoiceNumber, new Date(it.saleDate).toLocaleDateString(), it.time || new Date(it.saleDate).toLocaleTimeString(), it.item, it.categoryName ?? '—', String(Number(it.unitPrice).toFixed(2)), it.discountPercent, String(Number(it.quantity).toFixed(2)), String(Number(it.totalAmount).toFixed(2)), it.waiterName ?? '—']);
+                const d = items.map((it: SoldItem) => [it.orderNumber, it.invoiceNumber, date(it.saleDate), it.time || dateAs(it.saleDate, { timeStyle: 'medium' }), it.item, it.categoryName ?? '—', String(Number(it.unitPrice).toFixed(2)), it.discountPercent, String(Number(it.quantity).toFixed(2)), String(Number(it.totalAmount).toFixed(2)), it.waiterName ?? '—']);
                 exportCSV(`items-report-${fromDate}-${toDate}.csv`, hdr, d);
               }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
               <Button variant="outline" size="sm" onClick={() => {
-                const d = items.map((it: SoldItem) => [it.orderNumber, it.invoiceNumber, new Date(it.saleDate).toLocaleDateString(), it.time || new Date(it.saleDate).toLocaleTimeString(), it.item, it.categoryName ?? '—', fmt(it.unitPrice), `${it.discountPercent}%`, String(Number(it.quantity).toFixed(2)), fmt(it.totalAmount), it.waiterName ?? '—']);
+                const d = items.map((it: SoldItem) => [it.orderNumber, it.invoiceNumber, date(it.saleDate), it.time || dateAs(it.saleDate, { timeStyle: 'medium' }), it.item, it.categoryName ?? '—', fmt(it.unitPrice), `${it.discountPercent}%`, String(Number(it.quantity).toFixed(2)), fmt(it.totalAmount), it.waiterName ?? '—']);
                 exportPDF(`items-report-${fromDate}-${toDate}.pdf`, `Item Sales Report — ${fromDate} → ${toDate}`, hdr, d);
               }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
             </div>
@@ -269,8 +271,8 @@ const ItemsReportTab: React.FC<{
                 <tr key={i} className="border-b border-slate-100">
                   <td className="py-2 pr-3 font-mono text-sm">{it.orderNumber}</td>
                   <td className="py-2 pr-3 font-mono text-sm">{it.invoiceNumber}</td>
-                  <td className="py-2 pr-3 text-sm">{new Date(it.saleDate).toLocaleDateString()}</td>
-                  <td className="py-2 pr-3 text-sm">{it.time || new Date(it.saleDate).toLocaleTimeString()}</td>
+                  <td className="py-2 pr-3 text-sm">{date(it.saleDate)}</td>
+                  <td className="py-2 pr-3 text-sm">{it.time || dateAs(it.saleDate, { timeStyle: 'medium' })}</td>
                   <td className="py-2 pr-3 font-semibold">{it.item}</td>
                   <td className="py-2 pr-3 text-sm">{it.categoryName ?? '—'}</td>
                   <td className="py-2 pr-3 text-right font-mono">{fmt(it.unitPrice)}</td>
@@ -333,7 +335,7 @@ const ExpensesReportTab: React.FC<{
           {rows.length > 0 && (
             <Button variant="outline" size="sm" onClick={() => {
               const hdr = ['Code', 'Date', 'Title', 'Category', 'Amount', 'Status', 'Created By', 'Paid At', 'Notes'];
-              const data = rows.map((r: any) => [r.expenseCode, r.expenseDate?.slice(0, 10) ?? '', r.title, r.categoryName ?? r.category?.name ?? '—', String(r.amount), r.status, r.createdBy?.staff ? `${r.createdBy.staff.firstName} ${r.createdBy.staff.lastName}` : '—', r.paidAt ? r.paidAt.slice(0, 10) : '', r.notes ?? '']);
+              const data = rows.map((r: any) => [r.expenseCode, r.expenseDate?.slice(0, 10) ?? '', r.title, r.categoryName ?? r.category?.name ?? '—', String(r.amount), r.status, r.createdBy?.staff ? `${r.createdBy.staff.firstName} ${r.createdBy.staff.lastName}` : '—', localDayOf(r.paidAt), r.notes ?? '']);
               exportCSV(`expenses-report-${fromDate}-${toDate}.csv`, hdr, data);
             }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
           )}
@@ -400,11 +402,11 @@ const PurchasesReportTab: React.FC<{
           {rows.length > 0 && (
             <div className="flex gap-1">
               <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: any) => [r.orderNumber, r.orderDate?.slice(0, 10) ?? '—', r.partner?.name ?? '—', r.status, r.paymentType ?? '—', r.paymentStatus ?? '—', String(Number(r.subtotal).toFixed(2)), String(Number(r.taxAmount).toFixed(2)), String(Number(r.totalAmount).toFixed(2))]);
+                const d = rows.map((r: any) => [r.orderNumber, localDayOf(r.orderDate) || '—', r.partner?.name ?? '—', r.status, r.paymentType ?? '—', r.paymentStatus ?? '—', String(Number(r.subtotal).toFixed(2)), String(Number(r.taxAmount).toFixed(2)), String(Number(r.totalAmount).toFixed(2))]);
                 exportCSV(`purchases-report-${fromDate}-${toDate}.csv`, hdr, d);
               }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
               <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: any) => [r.orderNumber, r.orderDate?.slice(0, 10) ?? '—', r.partner?.name ?? '—', r.status, r.paymentType ?? '—', r.paymentStatus ?? '—', fmt(r.subtotal), fmt(r.taxAmount), fmt(r.totalAmount)]);
+                const d = rows.map((r: any) => [r.orderNumber, localDayOf(r.orderDate) || '—', r.partner?.name ?? '—', r.status, r.paymentType ?? '—', r.paymentStatus ?? '—', fmt(r.subtotal), fmt(r.taxAmount), fmt(r.totalAmount)]);
                 exportPDF(`purchases-report-${fromDate}-${toDate}.pdf`, `Purchases Report — ${fromDate} → ${toDate}`, hdr, d);
               }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
             </div>
@@ -422,7 +424,7 @@ const PurchasesReportTab: React.FC<{
               <tbody>{rows.map((r: any) => (
                 <tr key={r.id} className="border-b border-slate-100">
                   <td className="py-2 pr-3 font-mono text-sm">{r.orderNumber}</td>
-                  <td className="py-2 pr-3 text-sm">{r.orderDate?.slice(0, 10) ?? '—'}</td>
+                  <td className="py-2 pr-3 text-sm">{localDayOf(r.orderDate) || '—'}</td>
                   <td className="py-2 pr-3">{r.partner?.name ?? '—'}</td>
                   <td className="py-2 pr-3"><span className="inline-block px-2 py-0.5 rounded-full text-sm font-semibold bg-slate-100 text-slate-600">{r.status}</span></td>
                   <td className="py-2 pr-3 text-sm capitalize">{r.paymentType ?? '—'}</td>
@@ -526,8 +528,8 @@ const CashFlowDetailedTab: React.FC<{
   const [direction, setDirection] = useState<'inbound' | 'outbound'>('inbound');
   const { data: inboundData, isLoading: inboundLoading } = usePaymentsInbound(fromDate, toDate);
   const { data: outboundData, isLoading: outboundLoading } = usePaymentsOutbound(fromDate, toDate);
-  const inboundRows = (inboundData?.data ?? []).map((p: any) => ({ id: p.id, paymentNumber: p.paymentNumber, partnerName: p.partner?.name ?? '—', paymentDate: p.paymentDate?.slice(0, 10) ?? '—', paymentMethod: p.paymentMethod ?? '—', amount: p.amount, reference: p.reference, direction: 'inbound' as const }));
-  const outboundRows = (outboundData?.data ?? []).map((p: any) => ({ id: p.id, paymentNumber: p.paymentNumber, partnerName: p.partner?.name ?? '—', paymentDate: p.paymentDate?.slice(0, 10) ?? '—', paymentMethod: p.paymentMethod ?? '—', amount: p.amount, reference: p.reference, direction: 'outbound' as const }));
+  const inboundRows = (inboundData?.data ?? []).map((p: any) => ({ id: p.id, paymentNumber: p.paymentNumber, partnerName: p.partner?.name ?? '—', paymentDate: localDayOf(p.paymentDate) || '—', paymentMethod: p.paymentMethod ?? '—', amount: p.amount, reference: p.reference, direction: 'inbound' as const }));
+  const outboundRows = (outboundData?.data ?? []).map((p: any) => ({ id: p.id, paymentNumber: p.paymentNumber, partnerName: p.partner?.name ?? '—', paymentDate: localDayOf(p.paymentDate) || '—', paymentMethod: p.paymentMethod ?? '—', amount: p.amount, reference: p.reference, direction: 'outbound' as const }));
   const visibleRows = direction === 'inbound' ? inboundRows : outboundRows;
   const isLoading = direction === 'inbound' ? inboundLoading : outboundLoading;
   const grandInbound = inboundRows.reduce((s: number, r: any) => s + Number(r.amount), 0);

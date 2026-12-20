@@ -20,6 +20,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { syncEngineFor } from '@/lib/offline/web';
 import { offlineWindow } from '@/lib/offline/session';
 import { DEFAULT_POLICY, type DeviceInfo, type OfflinePolicy, type SyncOp } from '@/lib/offline/types';
+import { dateTime } from '@/lib/format';
 import {
   addScan, adjustOp, countOp, describe, dispatchOp, grnOp, openOnLine, outstanding, receiveOp, resolveScan,
   WAREHOUSE_OP_TYPES, type OpDraft, type PoLine, type Scopes, type TransferItem, type WorkLine,
@@ -162,7 +163,7 @@ export function StockTabletPage() {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-2xl font-semibold">{tx('Warehouse tablet')}</h1>
         <span className="text-sm text-muted-foreground">
-          {data.device.name} · {data.lastSyncAt ? tx('synced {{t}}', { t: new Date(data.lastSyncAt).toLocaleString() }) : tx('not synced yet')}
+          {data.device.name} · {data.lastSyncAt ? tx('synced {{t}}', { t: dateTime(data.lastSyncAt) }) : tx('not synced yet')}
         </span>
       </div>
       <Tabs defaultValue="receive-po">
@@ -188,7 +189,7 @@ export function StockTabletPage() {
             const tone = { ok: 'text-emerald-700', wait: 'text-amber-700', warn: 'text-orange-700', bad: 'text-red-700' }[d.tone];
             return (
               <div key={o.opId} className="flex flex-wrap justify-between gap-2 text-sm border-b pb-1">
-                <span>{o.type} · {new Date(o.occurredAt).toLocaleString()}</span>
+                <span>{o.type} · {dateTime(o.occurredAt)}</span>
                 <span className={tone}>{tx(d.label)}{d.detail ? ` — ${d.detail}` : ''}</span>
               </div>
             );

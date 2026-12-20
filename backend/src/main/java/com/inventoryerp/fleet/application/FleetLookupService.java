@@ -3,7 +3,6 @@ package com.inventoryerp.fleet.application;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -67,7 +66,7 @@ public class FleetLookupService {
     @Transactional(readOnly = true)
     public Map<String, Object> overview() {
         String org = FleetDb.org();
-        java.sql.Date today = java.sql.Date.valueOf(LocalDate.now(BusinessZone.get()));
+        java.sql.Date today = java.sql.Date.valueOf(BusinessZone.today());
         List<Map<String, Object>> byStatus = rows("SELECT status, count(*) AS count FROM \"FleetVehicle\" WHERE"
                 + " \"organizationId\" = ? AND \"deletedAt\" IS NULL GROUP BY status ORDER BY status", org);
         List<Map<String, Object>> byCategory = rows("""

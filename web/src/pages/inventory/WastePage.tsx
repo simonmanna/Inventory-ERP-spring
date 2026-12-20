@@ -35,6 +35,7 @@ import { tx } from '@/lib/i18n/tx';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { VariantSelect } from '@/features/products/variant-select';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 /** The most records `GET /inventory/waste` returns (newest first). */
 const WASTE_LIST_LIMIT = 500;
@@ -107,12 +108,6 @@ const STATUS_COLORS: Record<string, string> = {
 const STATUS_LABELS: Record<string, string> = { completed: 'posted' };
 const isPending = (s: string) => s === 'pending' || s === 'draft';
 
-const toIsoDate = (d: Date) => {
-  const off = d.getTimezoneOffset() * 60_000;
-  return new Date(d.getTime() - off).toISOString().slice(0, 10);
-};
-const monthStart = () => { const d = new Date(); return toIsoDate(new Date(d.getFullYear(), d.getMonth(), 1)); };
-
 let lineSeq = 0;
 const blankLine = (): DraftLine => ({ key: ++lineSeq, productId: '', qty: '', batchNumber: '', isExpiry: false });
 
@@ -127,8 +122,8 @@ export function WastePage() {
   const [status, setStatus] = useState('all');
   const [category, setCategory] = useState('all');
   const [filterLoc, setFilterLoc] = useState('all');
-  const [from, setFrom] = useState(monthStart());
-  const [to, setTo] = useState(toIsoDate(new Date()));
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
 
   const [showForm, setShowForm] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);

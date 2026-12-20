@@ -3,6 +3,7 @@ package com.inventoryerp.sync.application;
 import com.inventoryerp.invoicing.application.PaymentService;
 import com.inventoryerp.invoicing.application.PaymentService.AllocationInput;
 import com.inventoryerp.invoicing.application.PaymentService.PaymentInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -18,7 +19,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -242,8 +242,8 @@ public class SyncSalesService {
                     + " card, cheque");
         }
         String date = str(p.get("paymentDate")) != null ? str(p.get("paymentDate"))
-                : c.occurredAt() == null ? LocalDate.now(ZoneOffset.UTC).toString()
-                        : EntityPatch.toInstant(c.occurredAt()).atOffset(ZoneOffset.UTC).toLocalDate().toString();
+                : c.occurredAt() == null ? BusinessZone.today().toString()
+                        : BusinessZone.day(EntityPatch.toInstant(c.occurredAt())).toString();
 
         List<Map<String, Object>> requested = new ArrayList<>();
         for (Object o : PosSql.list(p.get("allocations"))) {
@@ -364,17 +364,17 @@ public class SyncSalesService {
     }
 
     /**
-     * Offline payments per rep and day (by {@code occurredAt}, UTC): received, allocated as requested, allocated as
+     * Offline payments per rep and day of the company (by {@code occurredAt}): received, allocated as requested, allocated as
      * applied, left on account, and payments refused (dead letters) with what they claimed.
      */
     public List<Map<String, Object>> paymentReconciliation(String from, String to, String userId, String deviceId) {
-        LocalDate f = from == null || from.isBlank() ? LocalDate.now(ZoneOffset.UTC).minusDays(30) : LocalDate.parse(from);
-        LocalDate t = to == null || to.isBlank() ? LocalDate.now(ZoneOffset.UTC) : LocalDate.parse(to);
+        LocalDate f = from == null || from.isBlank() ? BusinessZone.today().minusDays(30) : LocalDate.parse(from);
+        LocalDate t = to == null || to.isBlank() ? BusinessZone.today() : LocalDate.parse(to);
         if (t.isBefore(f)) {
             throw ApiException.badRequest("to must not be before from");
         }
-        Instant lo = f.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant hi = t.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant lo = BusinessZone.start(f);
+        Instant hi = BusinessZone.end(t);
         List<Object> params = new ArrayList<>(List.of(org(), SqlRows.ts(lo), SqlRows.ts(hi)));
         String filter = "";
         if (userId != null && !userId.isBlank()) {
@@ -387,8 +387,8 @@ public class SyncSalesService {
             params.add(deviceId);
         }
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT p.\"offlineActorId\" AS \"userId\", (p.\"occurredAt\")::date"
-                + " AS day, count(*) AS payments, COALESCE(sum(p.amount) FILTER (WHERE p.status::text <> 'cancelled'), 0) AS"
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT p.\"offlineActorId\" AS \"userId\","
+                + " company_day(p.\"occurredAt\") AS day, count(*) AS payments, COALESCE(sum(p.amount) FILTER (WHERE p.status::text <> 'cancelled'), 0) AS"
                 + " received, COALESCE(sum(p.\"allocatedAmount\") FILTER (WHERE p.status::text <> 'cancelled'), 0) AS allocated,"
                 + " COALESCE(sum(p.\"unallocatedAmount\") FILTER (WHERE p.status::text <> 'cancelled'), 0) AS unallocated,"
                 + " count(*) FILTER (WHERE p.status::text = 'cancelled') AS voided,"
@@ -415,8 +415,8 @@ public class SyncSalesService {
             dlFilter += " AND \"deviceId\" = ?";
             dl.add(deviceId);
         }
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT \"actorUserId\" AS \"userId\", (\"occurredAt\")::date AS"
-                + " day, count(*) AS n, COALESCE(sum(CASE WHEN payload->>'amount' ~ '^[0-9]+(\\.[0-9]+)?$' THEN"
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT \"actorUserId\" AS \"userId\", company_day(\"occurredAt\")"
+                + " AS day, count(*) AS n, COALESCE(sum(CASE WHEN payload->>'amount' ~ '^[0-9]+(\\.[0-9]+)?$' THEN"
                 + " (payload->>'amount')::numeric END), 0) AS amount, count(*) FILTER (WHERE status IN ('open',"
                 + " 'investigating')) AS open FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ? AND \"opType\" ="
                 + " 'payment.receive' AND \"occurredAt\" >= ? AND \"occurredAt\" < ?" + dlFilter + " GROUP BY 1, 2")

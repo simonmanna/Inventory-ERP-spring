@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 interface TimelineRow {
   at: string; source: 'audit' | 'event'; entity: string; entityId: string; action: string;
@@ -31,7 +32,7 @@ export function OrderTimeline({ orderId }: { orderId: string }) {
       <ol className="max-h-96 space-y-1.5 overflow-y-auto">
         {data.map((r, i) => (
           <li key={i} className="flex flex-wrap items-baseline gap-x-2 border-b pb-1.5 last:border-0">
-            <span className="w-36 shrink-0 text-xs tabular-nums text-muted-foreground">{new Date(r.at).toLocaleString()}</span>
+            <span className="w-36 shrink-0 text-xs tabular-nums text-muted-foreground">{dateTime(r.at)}</span>
             <span className="font-medium">{tx(ENTITY[r.entity] ?? r.entity)}</span>
             <span>{r.action}</span>
             {r.actorName && <span className="text-muted-foreground">· {r.actorName}</span>}

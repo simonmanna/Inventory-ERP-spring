@@ -1,8 +1,8 @@
 package com.inventoryerp.accounting.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.ReadMemo;
 import com.inventoryerp.shared.web.ApiException;
-import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -25,39 +25,11 @@ public final class OrgDates {
     /** Trading day starts at 06:00 local. */
     public static final int TRADING_DAY_START_HOUR = 6;
 
-    /** The organisation's IANA time zone (UTC when unset or invalid). */
+    /** The organisation's IANA time zone (UTC when unset or invalid), read as {@link BusinessZone} reads it. */
     public static ZoneId orgTimezone(JdbcClient jdbc, String organizationId) {
-        String tz = ReadMemo.get(() -> jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(organizationId)
-                .query(String.class).optional().orElse(null), "org.timezone", organizationId);
-        if (tz == null || tz.isEmpty()) {
-            return ZoneOffset.UTC;
-        }
-        try {
-            return region(ZoneId.of(tz));
-        } catch (DateTimeException e) {
-            return ZoneOffset.UTC;
-        }
+        return BusinessZone.parse(ReadMemo.get(() -> jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?")
+                .param(organizationId).query(String.class).optional().orElse(null), "org.timezone", organizationId));
     }
-
-    /**
-     * Wave C (C4): a whole-hour fixed offset stored before time zones were validated (e.g. {@code +03:00}) as the
-     * equivalent {@code Etc/GMT} region (sign inverted by IANA convention: +03:00 is Etc/GMT-3), so SQL that inlines the
-     * zone id gets a name Postgres reads correctly. Any other zone is returned as is.
-     */
-    public static ZoneId region(ZoneId zone) {
-        if (zone.normalized() instanceof ZoneOffset offset) {
-            int seconds = offset.getTotalSeconds();
-            if (seconds == 0) {
-                return ZoneOffset.UTC;
-            }
-            if (seconds % 3600 == 0 && seconds >= -12 * 3600 && seconds <= 14 * 3600) {
-                int hours = seconds / 3600;
-                return ZoneId.of("Etc/GMT" + (hours > 0 ? "-" : "+") + Math.abs(hours));
-            }
-        }
-        return zone;
-    }
-
 
     /** Today's date (YYYY-MM-DD) in the zone. */
     public static String orgToday(ZoneId zone, Instant now) {

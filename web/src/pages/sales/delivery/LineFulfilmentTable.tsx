@@ -8,6 +8,7 @@ import type { SummaryLine } from '@/features/sales/delivery-api';
 import { PickedCell } from './HandoverDeliveryView';
 import { isLate, lineExceptions } from './delivery-view';
 import { Detail, LineBar, Section, n, qty, qtyUnit } from './delivery-ui';
+import { localDay } from '@/lib/dates';
 
 type OrderLineCol = 'product' | 'scheduledDate' | 'deadline' | 'ordered' | 'scheduled' | 'picked' | 'dispatched' | 'delivered' | 'invoiced'
   | 'returned' | 'exceptions' | 'outstanding' | 'toSchedule' | 'progress';
@@ -34,7 +35,7 @@ export function LineFulfilmentTable({ lines, deadline }: { lines: SummaryLine[];
   const cols = useColumns<OrderLineCol>('order-delivery-lines', ORDER_LINE_COLS);
   const on = cols.shown;
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const th = 'px-3 py-2';
   const right = cn(th, 'whitespace-nowrap text-right tabular-nums');
   const toggle = (id: string) => setOpen((x) => ({ ...x, [id]: !x[id] }));

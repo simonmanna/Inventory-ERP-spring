@@ -37,7 +37,7 @@ class CostExplanationIT extends ApiTestSupport {
         String code = "ce-" + UUID.randomUUID().toString().substring(0, 8);
         Res boot = call("POST", "/organizations/bootstrap", Map.of("organizationCode", code, "organizationName",
                 "Explain Co", "adminEmail", "owner@" + code + ".test", "adminFirstName", "Owner", "adminPassword",
-                "Owner@12345"), (String) null);
+                "Owner@12345", "timezone", "UTC"), (String) null);
         assertThat(boot.status()).as(boot.raw().body()).isEqualTo(201);
         org = boot.body().get("organization").get("id").asString();
         userId = boot.body().get("adminUser").get("id").asString();

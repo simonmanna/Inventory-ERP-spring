@@ -22,6 +22,7 @@ import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
@@ -34,7 +35,6 @@ import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -200,8 +200,8 @@ public class WeighbridgeTicketService {
         Map<String, Object> r = db.jdbc().sql("SELECT count(*) FILTER (WHERE status = 'open') AS open,"
                 + " count(*) FILTER (WHERE status = 'first_weighed') AS \"awaitingSecond\","
                 + " count(*) FILTER (WHERE status = 'exception') AS exceptions,"
-                + " count(*) FILTER (WHERE status = 'completed' AND \"completedAt\" >= date_trunc('day', now() AT TIME"
-                + " ZONE 'UTC')) AS \"completedToday\" FROM \"WeighbridgeTicket\"" + where).params(params).query()
+                + " count(*) FILTER (WHERE status = 'completed' AND \"completedAt\" >="
+                + " company_day_start(company_today())) AS \"completedToday\" FROM \"WeighbridgeTicket\"" + where).params(params).query()
                 .singleRow();
         Map<String, Object> out = new LinkedHashMap<>();
         r.forEach((k, v) -> out.put(k, ((Number) v).longValue()));
@@ -388,7 +388,7 @@ public class WeighbridgeTicketService {
     private Map<String, Object> insertTicket(Map<String, Object> station, Map<String, Object> data,
             String reissuedFromId) {
         assertTruckFree(null, (String) data.get("registrationPlate"));
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         Map<String, Object> row = new LinkedHashMap<>(data);
         row.put("ticketNumber", sequence.next("weighbridge_ticket:" + year, "WBT-" + year + "-", 6));
         row.put("stationId", station.get("id"));

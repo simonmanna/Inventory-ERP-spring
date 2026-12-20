@@ -16,6 +16,7 @@ import com.inventoryerp.hr.domain.HrOnboardingTask;
 import com.inventoryerp.hr.domain.HrOnboardingTemplate;
 import com.inventoryerp.hr.domain.HrPosition;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.pos.application.PosDb;
@@ -151,7 +152,7 @@ public class HrRecruitmentService {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("status", to);
             if ("open".equals(to) && row.get("openedOn") == null) {
-                data.put("openedOn", LocalDate.now(ZoneOffset.UTC));
+                data.put("openedOn", BusinessZone.today());
             }
             data.put("updatedBy", user());
             Map<String, Object> out = hr.update(HrJobOpening.class, id, data);
@@ -213,7 +214,7 @@ public class HrRecruitmentService {
             data.put("phone", dto.get("phone"));
             data.put("source", dto.get("source"));
             data.put("stage", "applied");
-            data.put("appliedOn", nz(day(dto.get("appliedOn"), "appliedOn"), LocalDate.now(ZoneOffset.UTC)));
+            data.put("appliedOn", nz(day(dto.get("appliedOn"), "appliedOn"), BusinessZone.today()));
             data.put("notes", dto.get("notes"));
             data.put("createdBy", user());
             Map<String, Object> row = hr.insert(HrApplicant.class, data);
@@ -489,8 +490,8 @@ public class HrRecruitmentService {
     /** Copy the active templates to an employee hired outside recruitment (repeat calls add only what is missing). */
     public Map<String, Object> generateChecklist(String employeeId) {
         Map<String, Object> employee = requireEmployee(employeeId);
-        LocalDate from = employee.get("hireDate") instanceof Instant i ? i.atOffset(ZoneOffset.UTC).toLocalDate()
-                : LocalDate.now(ZoneOffset.UTC);
+        LocalDate from = employee.get("hireDate") instanceof Instant i ? BusinessZone.day(i)
+                : BusinessZone.today();
         List<Map<String, Object>> created = hr.inTx(() -> copyTemplates(employeeId, null, from));
         return HrDb.rows(created, created.size());
     }
@@ -592,7 +593,7 @@ public class HrRecruitmentService {
     }
 
     private static LocalDate nzDay(LocalDate d) {
-        return d != null ? d : LocalDate.now(ZoneOffset.UTC);
+        return d != null ? d : BusinessZone.today();
     }
 
     /** A {@code YYYY-MM-DD} (or ISO timestamp) body value as a date; blank → null. */
@@ -602,7 +603,7 @@ public class HrRecruitmentService {
         }
         String s = v.toString().trim();
         try {
-            return LocalDate.parse(s.length() > 10 ? s.substring(0, 10) : s);
+            return BusinessZone.date(s);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest("Invalid date for " + what + ": " + s);
         }

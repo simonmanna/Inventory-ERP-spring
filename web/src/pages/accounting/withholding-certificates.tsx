@@ -19,6 +19,7 @@ import { localDay } from '@/features/finance/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { exportCSV } from '@/lib/export-csv';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock, localDayOf } from '@/lib/dates';
 
 /**
  * Withholding tax certificates (ADR-S071): issued to suppliers (bills and supplier payments that withheld) and received
@@ -26,7 +27,7 @@ import { tx } from '@/lib/i18n/tx';
  */
 export default function WithholdingCertificatesPage() {
   const money = useAccountingMoney();
-  const now = new Date();
+  const now = companyClock();
   const [direction, setDirection] = useState<'issued' | 'received'>('issued');
   const [from, setFrom] = useState(localDay(new Date(now.getFullYear(), now.getMonth(), 1)));
   const [to, setTo] = useState(localDay(now));
@@ -163,7 +164,7 @@ export default function WithholdingCertificatesPage() {
                 {rows.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell className="font-mono">{c.number}</TableCell>
-                    <TableCell>{c.certificateDate.slice(0, 10)}</TableCell>
+                    <TableCell>{localDayOf(c.certificateDate)}</TableCell>
                     <TableCell>{c.partnerName}</TableCell>
                     <TableCell>{c.documentNumber ?? c.paymentNumber ?? '—'}</TableCell>
                     <TableCell>{c.taxName ?? tx('Manual')}</TableCell>

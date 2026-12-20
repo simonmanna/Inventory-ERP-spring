@@ -2,7 +2,6 @@ package com.inventoryerp.sales.application;
 
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.tenancy.TenantContext;
-import java.time.LocalDate;
 import java.util.List;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
@@ -33,7 +32,7 @@ public class SalesTargetAlertJob {
         List<String> orgs = jdbc.sql("SELECT id FROM \"Organization\" WHERE \"deletedAt\" IS NULL").query(String.class).list();
         for (String org : orgs) {
             try {
-                TenantContext.run(TenantContext.TenantStore.organization(org), () -> targets.runAlerts(LocalDate.now(BusinessZone.get())));
+                TenantContext.run(TenantContext.TenantStore.organization(org), () -> targets.runAlerts(BusinessZone.today()));
             } catch (RuntimeException e) {
                 log.warn("Sales target alerts failed for {}: {}", org, e.toString());
             }

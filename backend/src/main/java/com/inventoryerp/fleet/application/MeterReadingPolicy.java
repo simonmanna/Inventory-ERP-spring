@@ -5,7 +5,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 
 /**
  * The monotonic meter rule (ADR-S009 §4). A meter's <em>lifetime</em> value (raw reading + the offset added by meter
@@ -76,6 +75,6 @@ public final class MeterReadingPolicy {
     }
 
     static String day(Instant at) {
-        return LocalDate.ofInstant(at, BusinessZone.get()).toString();
+        return BusinessZone.day(at).toString();
     }
 }

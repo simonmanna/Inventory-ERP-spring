@@ -1,5 +1,6 @@
 package com.inventoryerp.procurement.web;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.procurement.application.ProcurementPolicyService.PolicyContext;
@@ -19,7 +20,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -130,7 +130,7 @@ public class SupplierController {
     @RequirePermissions(Permissions.SUPPLIER__READ)
     public Map<String, Object> eligibility(@PathVariable String partnerId,
             @RequestParam(required = false) String branchId, @RequestParam(required = false) String categoryId) {
-        return suppliers.eligibility(partnerId, PolicyContext.branch(branchId).withCategory(categoryId), LocalDate.now())
+        return suppliers.eligibility(partnerId, PolicyContext.branch(branchId).withCategory(categoryId), BusinessZone.today())
                 .toMap();
     }
 

@@ -51,6 +51,7 @@ import { usePosSettings } from '@/features/pos/api';
 import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 import { orgCur, cashDenominations, denominationTotal } from '@/features/pos/currency';
 const fmt = (n: number | string | null | undefined) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
@@ -145,7 +146,7 @@ const DeviceOpRow: React.FC<{
           {opLabel(op)}
           {amount != null ? ` · ${orgCur()} ${Number(amount).toLocaleString()}` : ''}
         </span>
-        <span className="text-[11px] text-slate-500">{new Date(op.createdAt).toLocaleTimeString()}</span>
+        <span className="text-[11px] text-slate-500">{dateAs(op.createdAt, { timeStyle: 'medium' })}</span>
       </div>
       {failed ? (
         <p className="mt-0.5 text-[12px] text-rose-700 break-words">
@@ -815,7 +816,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Open since')}</p>
                 <p className="text-sm font-bold text-slate-900">
-                  {session.openedAt ? new Date(session.openedAt).toLocaleTimeString() : '—'}
+                  {session.openedAt ? dateAs(session.openedAt, { timeStyle: 'medium' }) : '—'}
                 </p>
               </div>
             </div>

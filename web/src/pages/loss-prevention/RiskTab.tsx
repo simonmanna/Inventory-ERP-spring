@@ -11,23 +11,19 @@ import {
   useComputeLpRisk, useLpRisk, useLpRulePerformance, type RiskLevel, type RiskRow, type RulePerformanceRow,
 } from '@/features/loss-prevention/api';
 import { LEVEL_LABELS, METRIC_LABELS, per100, percent } from './risk';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 const LEVEL_VARIANT: Record<RiskLevel, 'destructive' | 'secondary' | 'outline'> = {
   high: 'destructive', medium: 'secondary', low: 'outline', insufficient_data: 'outline',
 };
-
-function iso(d: Date) {
-  return d.toISOString().slice(0, 10);
-}
 
 /**
  * Investigation priority (AI-1, ADR-S102): each cashier's rates per sale against peers of the same branch and role.
  * Needs lp:investigate. The priority says where to look first; it never says anyone did wrong.
  */
 export function RiskTab() {
-  const yesterday = new Date(Date.now() - 86_400_000);
-  const [from, setFrom] = useState(iso(new Date(yesterday.getTime() - 29 * 86_400_000)));
-  const [to, setTo] = useState(iso(yesterday));
+  const [from, setFrom] = useState(dayFromToday(-30));
+  const [to, setTo] = useState(dayFromToday(-1));
   const [open, setOpen] = useState<RiskRow | null>(null);
   const risk = useLpRisk({ from, to });
   const compute = useComputeLpRisk();
@@ -108,9 +104,8 @@ function RiskDetail({ row, onClose }: { row: RiskRow; onClose: () => void }) {
 
 /** How each rule's cases turned out (AI-1): precision on adjudicated cases only; advice is never applied. */
 export function RulePerformancePanel() {
-  const yesterday = new Date(Date.now() - 86_400_000);
-  const [from, setFrom] = useState(iso(new Date(yesterday.getTime() - 89 * 86_400_000)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(dayFromToday(-90));
+  const [to, setTo] = useState(localDay());
   const perf = useLpRulePerformance({ from, to });
   const columns: Column<RulePerformanceRow>[] = [
     { key: 'rule', header: tx('Rule'), render: (r) => <span><span className="font-mono">{r.ruleCode}</span> {tx(r.title)}</span> },

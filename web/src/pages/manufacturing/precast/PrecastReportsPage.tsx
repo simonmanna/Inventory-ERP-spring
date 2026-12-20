@@ -12,9 +12,10 @@ import { tx } from '@/lib/i18n/tx';
 import { useBreakage, useCostPerBlock, type ReportParams } from '@/features/manufacturing/api-precast';
 import { Field, OrderStatusPill, ProductPicker } from './precast-ui';
 import { num, pct } from './precast-format';
+import { companyClock } from '@/lib/dates';
 
 const monthStart = () => {
-  const d = new Date();
+  const d = companyClock();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
 

@@ -2,14 +2,13 @@ package com.inventoryerp.pos.application;
 
 import static com.inventoryerp.pos.application.PosSql.org;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.shared.web.ApiException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -45,16 +44,16 @@ public class PosTableReportsService {
     }
 
     private static Instant startOfDay(Instant i) {
-        return i.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+        return BusinessZone.start(BusinessZone.day(i));
     }
 
     /** {@code end.setHours(23, 59, 59, 999)}. */
     private static Instant endOfDay(Instant i) {
-        return startOfDay(i).plus(1, ChronoUnit.DAYS).minusMillis(1);
+        return BusinessZone.end(BusinessZone.day(i)).minusMillis(1);
     }
 
     private static String day(Instant i) {
-        return i.atZone(ZoneOffset.UTC).toLocalDate().toString();
+        return BusinessZone.day(i).toString();
     }
 
     private static long jsRound(double v) {
@@ -74,7 +73,7 @@ public class PosTableReportsService {
             throw ApiException.badRequest("Invalid date");
         }
         Instant start = startOfDay(date);
-        Instant end = start.plus(1, ChronoUnit.DAYS);
+        Instant end = BusinessZone.end(BusinessZone.day(date));
         long totalActive = activeTables(orgId);
         List<Map<String, Object>> orders = jdbc.sql("SELECT \"openedAt\", \"closedAt\" FROM \"PosTableOrder\""
                 + " WHERE \"organizationId\" = ? AND \"openedAt\" < ? AND (\"closedAt\" IS NULL OR \"closedAt\" > ?)")
@@ -88,8 +87,8 @@ public class PosTableReportsService {
             if (!opEnd.isAfter(opStart)) {
                 continue;
             }
-            ZonedDateTime s = opStart.atZone(ZoneOffset.UTC);
-            ZonedDateTime e = opEnd.atZone(ZoneOffset.UTC);
+            ZonedDateTime s = opStart.atZone(BusinessZone.get());
+            ZonedDateTime e = opEnd.atZone(BusinessZone.get());
             int firstHour = s.getHour();
             int lastHour = e.getHour() + (e.getMinute() > 0 || e.getSecond() > 0 ? 1 : 0);
             for (int h = firstHour; h < Math.min(24, lastHour); h++) {
@@ -115,6 +114,7 @@ public class PosTableReportsService {
         if (start == null || endRaw == null) {
             throw ApiException.badRequest("Invalid fromDate/toDate");
         }
+        start = BusinessZone.from(start);
         Instant end = endOfDay(endRaw);
         Timestamp s = Timestamp.from(start);
         Timestamp e = Timestamp.from(end);
@@ -223,6 +223,7 @@ public class PosTableReportsService {
         if (start == null || endRaw == null) {
             throw ApiException.badRequest("Invalid fromDate/toDate");
         }
+        start = BusinessZone.from(start);
         Instant end = endOfDay(endRaw);
         List<Map<String, Object>> rows = jdbc.sql("SELECT status::text AS status, \"startAt\" FROM \"PosTableReservation\""
                 + " WHERE \"organizationId\" = ? AND \"startAt\" >= ? AND \"startAt\" <= ?")

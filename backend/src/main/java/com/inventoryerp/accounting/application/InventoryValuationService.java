@@ -85,8 +85,8 @@ public class InventoryValuationService {
             + " LEFT JOIN je_dates jr ON jr.sid = l.\"referenceId\"";
 
     private static final String LEDGER_DATE = "COALESCE("
-            + "CASE WHEN date_trunc('day', jc.pd) = date_trunc('day', jc.pd_max) THEN jc.pd END,"
-            + " CASE WHEN date_trunc('day', jr.pd) = date_trunc('day', jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
+            + "CASE WHEN company_day(jc.pd) = company_day(jc.pd_max) THEN jc.pd END,"
+            + " CASE WHEN company_day(jr.pd) = company_day(jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
 
     private static final String SIGNED_VALUE = "CASE WHEN l.\"quantityChange\" >= 0 THEN l.\"totalValue\" ELSE -l.\"totalValue\" END";
 

@@ -5,6 +5,7 @@ import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
 import com.inventoryerp.kernel.approvals.ApprovalsService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
@@ -343,7 +344,7 @@ public class BomService {
             java.time.Instant to = (java.time.Instant) bom.get("effectiveTo");
             if ((from != null && from.isAfter(when)) || (to != null && to.isBefore(when))) {
                 throw ApiException.badRequest("BOM " + bom.get("code") + " is not effective on "
-                        + when.atZone(java.time.ZoneOffset.UTC).toLocalDate() + ".");
+                        + BusinessZone.day(when) + ".");
             }
             return bom;
         }

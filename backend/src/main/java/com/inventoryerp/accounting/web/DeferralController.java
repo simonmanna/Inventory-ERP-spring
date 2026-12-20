@@ -10,7 +10,6 @@ import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import jakarta.validation.Valid;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -92,8 +91,8 @@ public class DeferralController {
     @Idempotent
     @RequirePermissions(Permissions.DEFERRAL__MANAGE)
     public Map<String, Object> run(@Valid @RequestBody(required = false) ReleaseInput dto) {
-        return service.releaseDue(dto == null || dto.asOf() == null ? LocalDate.now(BusinessZone.get())
-                : LocalDate.parse(dto.asOf().substring(0, 10)));
+        return service.releaseDue(dto == null || dto.asOf() == null ? BusinessZone.today()
+                : BusinessZone.date(dto.asOf()));
     }
 
     @PostMapping("/{id}/cancel")

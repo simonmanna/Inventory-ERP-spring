@@ -9,12 +9,13 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAuthStore } from '@/stores/auth.store';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 import { cn } from '@/lib/utils';
 import { canReadQuotes, quoteUi, useCrmDashboard, type Opportunity } from '@/features/crm/suite-api';
 import { Avatar, EmptyState, ErrorState, KpiCard, Panel, ProgressRing, Reveal, colorOf, compact } from './crm-ui';
 
 function greeting(): string {
-  const h = new Date().getHours();
+  const h = companyClock().getHours();
   return h < 12 ? tx('Good morning') : h < 18 ? tx('Good afternoon') : tx('Good evening');
 }
 

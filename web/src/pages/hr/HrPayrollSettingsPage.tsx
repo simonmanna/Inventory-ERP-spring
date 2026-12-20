@@ -13,6 +13,7 @@ import { HrCostAllocationPanel } from './HrCostAllocationPanel';
 import { HrPayrollGeneralPanel } from './HrPayrollGeneralPanel';
 import { HrPayGroupsPanel } from './HrPayGroupsPanel';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 import { formatCurrency } from '@/lib/utils';
 
 const fmtPct = (r: number | null) => (r === null ? '—' : `${r * 100}%`);
@@ -57,7 +58,7 @@ export function HrPayrollSettingsPage() {
     setOpen(false);
   };
 
-  const openTableCreate = () => { setEditing(null); setForm({ taxType: 'PAYE', effectiveFrom: new Date().toISOString().slice(0, 10), isActive: true }); setOpen(true); };
+  const openTableCreate = () => { setEditing(null); setForm({ taxType: 'PAYE', effectiveFrom: localDay(), isActive: true }); setOpen(true); };
   const openTableEdit = (t: any) => {
     setEditing(t);
     setForm({ code: t.code, name: t.name, countryCode: t.countryCode ?? '', taxType: t.taxType, effectiveFrom: t.effectiveFrom?.slice(0, 10) ?? '', isActive: t.isActive });

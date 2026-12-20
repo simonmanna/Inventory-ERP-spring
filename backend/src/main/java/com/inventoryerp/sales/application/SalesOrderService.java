@@ -212,11 +212,11 @@ public class SalesOrderService {
             params.addAll(List.of(like, like, like));
         }
         if (!blank(p.get("from"))) {
-            where.append(" AND o.\"createdAt\" >= ?");
+            where.append(" AND o.\"createdAt\" >= company_day_start(?)");
             params.add(SalesDb.date(p.get("from")));
         }
         if (!blank(p.get("to"))) {
-            where.append(" AND o.\"createdAt\" < ?::date + 1");
+            where.append(" AND o.\"createdAt\" < company_day_start(?::date + 1)");
             params.add(SalesDb.date(p.get("to")));
         }
         int page = Math.max(1, SalesDb.parseInt(p.get("page"), 1));
@@ -474,7 +474,7 @@ public class SalesOrderService {
         header.put("branchId", access.documentBranch(str(header.get("branchId"))));
         header.put("partnerId", partnerId);
         if (header.get("agreementId") == null) {
-            String project = engine.projectAgreement(partnerId, str(header.get("siteId")), LocalDate.now(BusinessZone.get()));
+            String project = engine.projectAgreement(partnerId, str(header.get("siteId")), BusinessZone.today());
             if (project != null) {
                 header.put("agreementId", project);
             }
@@ -496,7 +496,7 @@ public class SalesOrderService {
         header.put("discountLimitPercent", discountLimitFor(user())); // D1: the saver's role limit
         Map<String, Object> row = db.insert("SalesOrder", header);
         String id = str(row.get("id"));
-        writeLines(id, partnerId, str(header.get("agreementId")), LocalDate.now(BusinessZone.get()), in.get("lines"),
+        writeLines(id, partnerId, str(header.get("agreementId")), BusinessZone.today(), in.get("lines"),
                 str(header.get("locationId")), PriceScope.of(header));
         evaluateApproval(id);
         if (!preview) {
@@ -584,7 +584,7 @@ public class SalesOrderService {
             m.put("quotationLineId", l.get("id"));
             lines.add(m);
         }
-        writeLines(id, str(q.get("partnerId")), null, LocalDate.now(BusinessZone.get()), lines, str(header.get("locationId")),
+        writeLines(id, str(q.get("partnerId")), null, BusinessZone.today(), lines, str(header.get("locationId")),
                 PriceScope.of(header));
         // Review U-5: the order keeps each quote line's saved factor (same unit), not today's re-resolved one.
         for (Map<String, Object> l : quoteLines) {
@@ -653,7 +653,7 @@ public class SalesOrderService {
         db.patch("SalesOrder", id, d, true);
         if (in.containsKey("lines")) {
             writeLines(id, str(d.getOrDefault("partnerId", o.get("partnerId"))), str(d.getOrDefault("agreementId",
-                    o.get("agreementId"))), LocalDate.now(BusinessZone.get()), in.get("lines"), str(d.getOrDefault("locationId",
+                    o.get("agreementId"))), BusinessZone.today(), in.get("lines"), str(d.getOrDefault("locationId",
                             o.get("locationId"))), PriceScope.of(o, d));
         }
         evaluateApproval(id);
@@ -719,7 +719,7 @@ public class SalesOrderService {
             in.put(k, o.get(k));
         }
         List<Map<String, Object>> lines = new ArrayList<>();
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         for (Map<String, Object> l : lines(id)) {
             Map<String, Object> copy = Obj.of("productId", l.get("productId"), "description", l.get("description"),
                     "quantity", l.get("quantity"), "uomId", l.get("uomId"), "unitPrice", l.get("unitPrice"),
@@ -1508,7 +1508,7 @@ public class SalesOrderService {
         BigDecimal maxDiscount = o.get("discountLimitPercent") != null ? dec(o.get("discountLimitPercent"))
                 : dec(s.get("orderMaxDiscountPercent"));
         List<String> reasons = new ArrayList<>(engine.breaches(str(o.get("partnerId")), str(o.get("branchId")),
-                LocalDate.now(BusinessZone.get()), lines.stream().filter(l -> !exemptPrice(l)).toList(),
+                BusinessZone.today(), lines.stream().filter(l -> !exemptPrice(l)).toList(),
                 maxDiscount, Boolean.TRUE.equals(s.get("marginCheck"))));
         reasons.addAll(agreements.releaseReasons(o, lines));
         if (Boolean.TRUE.equals(s.get("orderApprovalAlways"))) {
@@ -2125,7 +2125,7 @@ public class SalesOrderService {
 
     /** Sales orders are numbered SO-…, direct sales DS-… (V852), each in its own sequence. */
     String nextNumber(String branchId, String type) {
-        int year = LocalDate.now(BusinessZone.get()).getYear();
+        int year = BusinessZone.today().getYear();
         String code = branchCode(branchId);
         String key = DIRECT.equals(type) ? "direct_sale" : "sales_order";
         String prefix = DIRECT.equals(type) ? "DS-" : "SO-";

@@ -393,7 +393,7 @@ public class FleetFuelLogService {
             throw ApiException.badRequest("Vehicle " + vehicle.get("code") + " is disposed; no fuel can be logged");
         }
         Instant at = (Instant) f.get("fuelledAt");
-        LocalDate day = LocalDate.ofInstant(at, BusinessZone.get());
+        LocalDate day = BusinessZone.day(at);
         Map<String, Object> tank = null;
         if ("tank".equals(f.get("source"))) {
             tank = tanks.require((String) f.get("tankId"), false);
@@ -802,8 +802,7 @@ public class FleetFuelLogService {
                 if (d.get("fuelCardId") == null) {
                     throw ApiException.badRequest("Choose the fuel card used");
                 }
-                cards.assertUsable(cards.require((String) d.get("fuelCardId")), LocalDate.ofInstant(at,
-                        BusinessZone.get()));
+                cards.assertUsable(cards.require((String) d.get("fuelCardId")), BusinessZone.day(at));
             } else if (d.get("fuelCardId") != null) {
                 d.put("fuelCardId", null);
             }

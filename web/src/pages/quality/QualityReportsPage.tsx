@@ -8,15 +8,14 @@ import { tx } from '@/lib/i18n/tx';
 import { STAGE_LABEL, useQualityReport, type ReportRow } from '@/features/quality/api';
 import { Field, OptionalSelect } from './quality-ui';
 import { num, toOptions, today } from './quality-format';
+import { dayFromToday } from '@/lib/dates';
 
 const GROUPS: Record<string, string> = {
   product: tx('Product'), batch: tx('Batch'), work_center: tx('Line / work centre'), supplier: tx('Supplier'),
 };
 
 const monthAgo = () => {
-  const d = new Date();
-  d.setDate(d.getDate() - 30);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return dayFromToday(-30);
 };
 
 /** Quality reports (ADR-S013): pass rate, defects and NCRs by product, batch, line or supplier. */

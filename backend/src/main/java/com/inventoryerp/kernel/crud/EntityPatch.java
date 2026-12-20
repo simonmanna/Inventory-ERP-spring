@@ -1,5 +1,6 @@
 package com.inventoryerp.kernel.crud;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.idempotency.CachedBodyFilter;
 import com.inventoryerp.shared.persistence.DbEnum;
 import com.inventoryerp.shared.web.EntityJson;
@@ -263,7 +264,7 @@ public final class EntityPatch {
         }
         if (t == LocalDate.class) {
             String s = value.toString();
-            return s.length() > 10 ? toInstant(s).atZone(ZoneOffset.UTC).toLocalDate() : LocalDate.parse(s);
+            return s.length() > 10 ? BusinessZone.day(toInstant(s)) : LocalDate.parse(s);
         }
         if (t.isEnum() && DbEnum.class.isAssignableFrom(t)) {
             String v = value instanceof DbEnum e ? e.value() : value.toString();

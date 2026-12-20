@@ -10,6 +10,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -20,8 +21,6 @@ import com.inventoryerp.procurement.domain.PurchaseRequest;
 import com.inventoryerp.procurement.domain.PurchaseRequestLine;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -130,7 +129,7 @@ public class PurchaseRequestsService {
         for (LineInput ln : input.lines()) {
             variants.resolve(ln.productId(), ln.variantId());
         }
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         String requestNumber = sequence.next("pr:" + year, "PR-" + year + "-", 5);
         Map<String, Object> request = tx.execute(st -> insert(orgId, requestNumber, input));
         audit.record(AuditInput.of("PurchaseRequest", (String) request.get("id"), "create", null,
@@ -174,7 +173,7 @@ public class PurchaseRequestsService {
                     .params(lineId, orgId, id, ln.productId(), ln.description(), ln.quantity(),
                             ln.unitOfMeasureId(), ln.estimatedUnitPrice(), ln.notes(), ++idx,
                             ln.requiredDate() == null || ln.requiredDate().isBlank() ? null
-                                    : ln.requiredDate().substring(0, 10),
+                                    : BusinessZone.date(ln.requiredDate()).toString(),
                             ln.deliveryLocationId(), ln.preferredSupplierId(), ln.costCenterId(), ln.projectId(),
                             ln.demandSource(), ln.demandRef(),
                             ln.variantId() == null || ln.variantId().isBlank() ? null : ln.variantId(), wbsId)));

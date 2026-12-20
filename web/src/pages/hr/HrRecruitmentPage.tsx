@@ -29,6 +29,8 @@ import {
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant } from '@/lib/dates';
+import { dateTime } from '@/lib/format';
 
 const PAGE = 25;
 const STAGES = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected', 'withdrawn'];
@@ -564,7 +566,7 @@ function ApplicantDetail({ id, onClose }: { id: string | null; onClose: () => vo
                   {applicant.interviews.map((i) => (
                     <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1">
                       <span>
-                        {new Date(i.scheduledAt).toLocaleString()} {i.interviewer ? `· ${i.interviewer}` : ''}
+                        {dateTime(i.scheduledAt)} {i.interviewer ? `· ${i.interviewer}` : ''}
                       </span>
                       <select
                         className="rounded border bg-background px-2 py-1 text-xs"
@@ -608,7 +610,7 @@ function ApplicantDetail({ id, onClose }: { id: string | null; onClose: () => vo
                     onClick={() =>
                       run(
                         `/hr/recruitment/applicants/${applicant.id}/interviews`,
-                        { scheduledAt: new Date(when).toISOString(), interviewer: interviewer || undefined },
+                        { scheduledAt: companyInstant(when), interviewer: interviewer || undefined },
                         tx('Interview scheduled'),
                       )
                     }

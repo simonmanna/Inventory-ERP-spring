@@ -85,7 +85,7 @@ public class SyncSalesScopes {
         List<Map<String, Object>> lists = SqlRows.list(jdbc.sql("SELECT id, code, name, type::text AS type, \"currencyCode\","
                 + " \"branchId\", \"basePricelistId\", \"validFrom\", \"validTo\", \"isDefault\", \"customerSiteId\","
                 + " \"updatedAt\" FROM \"Pricelist\" WHERE \"organizationId\" = ? AND \"isActive\" AND \"deletedAt\" IS NULL"
-                + " AND (\"validTo\" IS NULL OR \"validTo\" >= CURRENT_DATE)" + b + " ORDER BY \"isDefault\" DESC, name")
+                + " AND (\"validTo\" IS NULL OR \"validTo\" >= company_today())" + b + " ORDER BY \"isDefault\" DESC, name")
                 .params(params));
         if (lists.isEmpty()) {
             return lists;
@@ -95,7 +95,7 @@ public class SyncSalesScopes {
                 + " \"productCategoryId\", \"partnerId\", \"partnerCategoryId\", \"variantId\", \"uomId\", \"minQuantity\","
                 + " \"branchId\", \"validFrom\", \"validTo\", compute, value, priority, \"createdAt\" FROM \"PricelistItem\""
                 + " WHERE \"organizationId\" = ? AND \"pricelistId\" = ANY(?::text[]) AND (\"validTo\" IS NULL OR"
-                + " \"validTo\" >= CURRENT_DATE)").params(org(), lists.stream().map(l -> String.valueOf(l.get("id")))
+                + " \"validTo\" >= company_today())").params(org(), lists.stream().map(l -> String.valueOf(l.get("id")))
                         .toArray(String[]::new)))) {
             items.computeIfAbsent(i.remove("pricelistId"), k -> new ArrayList<>()).add(numbers(i));
         }

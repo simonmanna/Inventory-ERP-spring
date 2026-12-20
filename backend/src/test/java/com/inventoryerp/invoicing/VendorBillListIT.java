@@ -3,8 +3,12 @@ package com.inventoryerp.invoicing;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
+import com.inventoryerp.kernel.crud.SqlRows;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -18,7 +22,7 @@ class VendorBillListIT extends ApiTestSupport {
 
     String supplier;
     String otherSupplier;
-    String today = LocalDate.now().toString();
+    String today = demoToday().toString();
 
     @BeforeAll
     void fixtures() {
@@ -142,6 +146,38 @@ class VendorBillListIT extends ApiTestSupport {
         assertThat(call("GET", "/procurement/suppliers/balances?ids=" + own, null, otherToken).body()).isEmpty();
         String many = String.join(",", java.util.stream.IntStream.range(0, 201).mapToObj(i -> "id" + i).toList());
         assertThat(as("GET", "/procurement/suppliers/balances?ids=" + many, null).status()).isEqualTo(400);
+    }
+
+    String due(String partnerId, int price, Instant dueAt) {
+        String id = bill(partnerId, price).get("id").asString();
+        ok(200, "POST", "/vendor-bills/" + id + "/post", Map.of());
+        jdbc.sql("UPDATE \"Document\" SET \"dueDate\" = ? WHERE id = ?").params(SqlRows.ts(dueAt), id).update();
+        return id;
+    }
+
+    @Test
+    @DisplayName("ADR-S105: overdue is a company day, not 24 hours — the supplier list agrees with the AP aging")
+    void overdueIsACompanyDay() {
+        String own = supplier();
+        // Owed since the last minute of yesterday: less than 24 hours ago for nearly all of today.
+        due(own, 60, demoToday().atStartOfDay(ZoneId.of("Africa/Kampala")).minusMinutes(1).toInstant());
+        due(own, 30, demoToday().atStartOfDay(ZoneOffset.UTC).toInstant());
+        due(own, 5, demoToday().plusDays(7).atStartOfDay(ZoneOffset.UTC).toInstant());
+        due(own, 3, demoToday().plusDays(8).atStartOfDay(ZoneOffset.UTC).toInstant());
+        jdbc.sql("DELETE FROM \"ReportApAgingSnapshot\" WHERE \"organizationId\" = ?").param(demoOrg).update();
+
+        JsonNode b = ok(200, "GET", "/procurement/suppliers/balances?ids=" + own, null).get(0);
+        assertThat(new BigDecimal(b.get("overdue").asString())).isEqualByComparingTo("60");
+        assertThat(new BigDecimal(b.get("dueSoon").asString())).as("today and the next 7 days").isEqualByComparingTo("35");
+        JsonNode row = null;
+        for (JsonNode p : ok(200, "GET", "/reports/ap/aging", null).get("partners")) {
+            if (own.equals(p.get("partnerId").asString())) {
+                row = p;
+            }
+        }
+        assertThat(row).isNotNull();
+        assertThat(new BigDecimal(row.get("buckets").get("b1_30").asString())).isEqualByComparingTo("60");
+        assertThat(new BigDecimal(row.get("buckets").get("current").asString())).isEqualByComparingTo("38");
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.inventoryerp.qualitycontrol.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.qualitycontrol.application.SpcCalculator.Capability;
@@ -66,7 +67,7 @@ public class QcStatisticsService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> summary(StatsQuery q, String interval) {
-        LocalDate to = q.to() != null ? q.to() : LocalDate.now(ZoneOffset.UTC);
+        LocalDate to = q.to() != null ? q.to() : BusinessZone.today();
         LocalDate from = q.from() != null ? q.from() : to.minusDays(89);
         List<Object> params = new ArrayList<>();
         String where = where(q, from, to, params);
@@ -80,7 +81,7 @@ public class QcStatisticsService {
             default -> "week";
         };
         List<Map<String, Object>> trend = SqlRows.list(db.jdbc().sql("SELECT to_char(date_trunc('" + unit + "',"
-                + " c.\"doneAt\"), 'YYYY-MM-DD') AS period, count(*) FILTER (WHERE c.status = 'passed') AS passed,"
+                + " company_day(c.\"doneAt\")), 'YYYY-MM-DD') AS period, count(*) FILTER (WHERE c.status = 'passed') AS passed,"
                 + " count(*) FILTER (WHERE c.status = 'failed') AS failed, count(*) FILTER (WHERE c.status = 'waived')"
                 + " AS waived FROM \"QcCheck\" c" + where + " GROUP BY 1 ORDER BY 1").params(params));
         trend.forEach(QcStatisticsService::rate);
@@ -101,7 +102,7 @@ public class QcStatisticsService {
     public Map<String, Object> pareto(StatsQuery q, String dimension) {
         String dim = dimension == null ? "failure_class" : dimension;
         String[] d = DIMENSIONS.get(dim);
-        LocalDate to = q.to() != null ? q.to() : LocalDate.now(ZoneOffset.UTC);
+        LocalDate to = q.to() != null ? q.to() : BusinessZone.today();
         LocalDate from = q.from() != null ? q.from() : to.minusDays(89);
         List<Object> params = new ArrayList<>();
         String where = where(q, from, to, params);
@@ -143,8 +144,8 @@ public class QcStatisticsService {
         StringBuilder where = new StringBuilder(" WHERE c.\"organizationId\" = ? AND c.status IN ('passed', 'failed',"
                 + " 'waived') AND c.\"doneAt\" >= ? AND c.\"doneAt\" < ?");
         params.add(QcDb.org());
-        params.add(Timestamp.from(from.atStartOfDay(ZoneOffset.UTC).toInstant()));
-        params.add(Timestamp.from(to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()));
+        params.add(SqlRows.ts(BusinessZone.start(from)));
+        params.add(SqlRows.ts(BusinessZone.end(to)));
         QcUtil.eq(where, params, "c.\"controlPointId\"", q.controlPointId());
         QcUtil.eq(where, params, "c.\"productId\"", q.productId());
         QcUtil.eq(where, params, "c.\"workCenterId\"", q.workCenterId());
@@ -190,11 +191,11 @@ public class QcStatisticsService {
         StringBuilder filter = new StringBuilder();
         if (q.from() != null) {
             filter.append(" AND e.\"executedAt\" >= ?");
-            params.add(Timestamp.from(q.from().atStartOfDay(ZoneOffset.UTC).toInstant()));
+            params.add(SqlRows.ts(BusinessZone.start(q.from())));
         }
         if (q.to() != null) {
             filter.append(" AND e.\"executedAt\" < ?");
-            params.add(Timestamp.from(q.to().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()));
+            params.add(SqlRows.ts(BusinessZone.end(q.to())));
         }
         QcUtil.eq(filter, params, "c.\"productId\"", q.productId());
         QcUtil.eq(filter, params, "c.\"workCenterId\"", q.workCenterId());

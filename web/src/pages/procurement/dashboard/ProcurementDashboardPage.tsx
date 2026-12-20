@@ -10,6 +10,7 @@ import { StatusPill } from '@/components/list';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 import { cn } from '@/lib/utils';
 import { useBranchOptions } from '@/features/finance/api';
 import { useProcurementDashboard, useScorecards, type ProcurementDashboard } from '@/features/procurement/api';
@@ -32,7 +33,7 @@ const TONE: Record<Tone, { icon: LucideIcon; label: string; className: string }>
 };
 
 function greeting(): string {
-  const h = new Date().getHours();
+  const h = companyClock().getHours();
   return h < 12 ? tx('Good morning') : h < 18 ? tx('Good afternoon') : tx('Good evening');
 }
 

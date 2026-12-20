@@ -15,6 +15,7 @@ import {
 } from '@/features/customization/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 /** API clients for the OAuth 2.0 client-credentials grant (ADR-S029 §5). */
 export default function ApiClientsPage() {
@@ -68,7 +69,7 @@ export default function ApiClientsPage() {
                   <TableCell>{c.name}</TableCell>
                   <TableCell className="font-mono text-xs">{c.clientId}</TableCell>
                   <TableCell className="max-w-xs text-xs">{c.scopes.join(' ')}</TableCell>
-                  <TableCell className="text-xs">{c.lastUsedAt ? String(c.lastUsedAt).replace('T', ' ').slice(0, 16) : '—'}</TableCell>
+                  <TableCell className="text-xs">{c.lastUsedAt ? dateTime(c.lastUsedAt) : '—'}</TableCell>
                   <TableCell>
                     <Badge variant={c.revokedAt ? 'destructive' : c.isActive ? 'default' : 'secondary'}>
                       {c.revokedAt ? tx('Revoked') : c.isActive ? tx('Active') : tx('Inactive')}

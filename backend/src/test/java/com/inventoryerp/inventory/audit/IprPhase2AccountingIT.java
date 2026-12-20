@@ -9,10 +9,8 @@ import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.inventory.application.StockPostingService;
 import com.inventoryerp.inventory.application.StockPostingService.IssuePosting;
-import com.inventoryerp.kernel.common.BusinessZone;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -111,7 +109,7 @@ class IprPhase2AccountingIT extends InventoryAuditSupport {
     }
 
     String activateStandard(String productId, Object total) {
-        String today = LocalDate.now(BusinessZone.get()).toString();
+        String today = companyToday().toString();
         JsonNode draft = okA(201, "POST", "/inventory/standard-costs", Map.of("productId", productId, "effectiveFrom",
                 today, "materialCost", total, "convertMethod", true));
         String id = draft.get("id").asString();

@@ -592,8 +592,8 @@ public class InventoryIntegrityService {
     private static final String AS_OF_JE_JOIN = " LEFT JOIN je_dates jc ON jc.sid = l.\"ledgerCode\""
             + " LEFT JOIN je_dates jr ON jr.sid = l.\"referenceId\"";
     private static final String AS_OF_LEDGER_DATE = "COALESCE("
-            + "CASE WHEN date_trunc('day', jc.pd) = date_trunc('day', jc.pd_max) THEN jc.pd END,"
-            + " CASE WHEN date_trunc('day', jr.pd) = date_trunc('day', jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
+            + "CASE WHEN company_day(jc.pd) = company_day(jc.pd_max) THEN jc.pd END,"
+            + " CASE WHEN company_day(jr.pd) = company_day(jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
 
     /** As {@link #valuationVsGlByProduct(String)}, as of {@code asOf} ({@code null} = now, no date filter). */
     private IntegrityCheck valuationVsGlByProduct(String loc, Instant asOf) {
@@ -1613,8 +1613,8 @@ public class InventoryIntegrityService {
                      x AS (SELECT l."referenceType",
                                   ((COALESCE(l."effectiveAt", l."createdAt") AT TIME ZONE 'UTC') AT TIME ZONE :tz)::date
                                       AS moved_on,
-                                  COALESCE(CASE WHEN date_trunc('day', jc.pd) = date_trunc('day', jc.pd_max) THEN jc.pd END,
-                                           CASE WHEN date_trunc('day', jr.pd) = date_trunc('day', jr.pd_max) THEN jr.pd END
+                                  COALESCE(CASE WHEN company_day(jc.pd) = company_day(jc.pd_max) THEN jc.pd END,
+                                           CASE WHEN company_day(jr.pd) = company_day(jr.pd_max) THEN jr.pd END
                                   )::date AS posted_on
                              FROM "InventoryLedger" l
                              LEFT JOIN je jc ON jc.sid = l."ledgerCode"

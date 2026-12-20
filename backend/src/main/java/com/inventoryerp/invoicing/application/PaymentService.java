@@ -36,9 +36,6 @@ import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -210,14 +207,12 @@ public class PaymentService {
             params.add(like);
         }
         if (dateFrom != null && !dateFrom.isEmpty()) {
-            where.append(" AND \"paymentDate\" >= ?");
-            params.add(ts(dateFrom));
+            where.append(" AND company_day(\"paymentDate\") >= ?");
+            params.add(BusinessZone.date(dateFrom));
         }
         if (dateTo != null && !dateTo.isEmpty()) {
-            Instant end = LocalDateTime.of(EntityPatch.toInstant(dateTo).atZone(BusinessZone.get()).toLocalDate(),
-                    LocalTime.of(23, 59, 59, 999_000_000)).atZone(BusinessZone.get()).toInstant();
-            where.append(" AND \"paymentDate\" <= ?");
-            params.add(SqlRows.ts(end));
+            where.append(" AND company_day(\"paymentDate\") <= ?");
+            params.add(BusinessZone.date(dateTo));
         }
         List<Map<String, Object>> rows = SqlRows.list(Payment.class, jdbc.sql("SELECT * FROM \"Payment\" WHERE" + where
                 + " ORDER BY \"createdAt\" DESC LIMIT " + pageSize + " OFFSET " + (page - 1) * pageSize).params(params));
@@ -265,7 +260,7 @@ public class PaymentService {
         if (date == null || date.length() < 10) {
             return;
         }
-        java.time.LocalDate day = java.time.LocalDate.parse(date.substring(0, 10));
+        java.time.LocalDate day = BusinessZone.date(date);
         if (day.isAfter(java.time.LocalDate.now(AccountingDay.zone(jdbc)))) {
             throw ApiException.badRequest(what + " cannot be dated in the future (" + day + ")");
         }
@@ -513,7 +508,7 @@ public class PaymentService {
                     fxs.counterBase().subtract(relieved), fxs.counterCurrency(), fxs.amount());
         }
         String journalCode = resolved.journalCode();
-        int year = EntityPatch.toInstant(dto.paymentDate()).atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.day(EntityPatch.toInstant(dto.paymentDate())).getYear();
         String paymentNumber = "inbound".equals(direction) ? sequence.next("payment:" + year, "PAY-" + year + "-", 6)
                 : sequence.next("supplier-payment:" + year, "PV-" + year + "-", 6);
         String paymentId = UUID.randomUUID().toString();
@@ -573,7 +568,7 @@ public class PaymentService {
                     ? "received" : "issued", dto.partnerId(), null, paymentId, withholdingTaxId, payDate, base, rate,
                     withholding, null, (String) entry.get("id"), blankToNull(dto.withholdingCertificateNumber()),
                     (customerWithholding ? "Receipt " : "Payment ") + paymentNumber),
-                    payDate.atOffset(ZoneOffset.UTC).getYear());
+                    BusinessZone.day(payDate).getYear());
         }
 
         BigDecimal allocated = Money.ZERO;

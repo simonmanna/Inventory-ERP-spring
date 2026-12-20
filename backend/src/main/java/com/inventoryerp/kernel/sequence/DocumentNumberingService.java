@@ -9,9 +9,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.sequence.DocumentNumberCatalog.Entry;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -72,16 +70,16 @@ public class DocumentNumberingService implements ConfigChangeApplier {
         String suffix = row == null ? "" : (String) row.get("suffix");
         int padding = row == null ? e.defaultPadding() : ((Number) row.get("padding")).intValue();
         long next = sequence.peekNext(fullKey(e));
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         return Obj.of("key", e.key(), "label", e.label(), "group", e.group(), "yearly", e.yearly(), "customized",
                 row != null, "prefix", prefix, "suffix", suffix, "padding", padding, "nextNumber", next, "preview",
                 DocumentNumberCatalog.render(prefix, suffix, padding, String.valueOf(next), today.getYear(),
                         today.getMonthValue()));
     }
 
-    /** The counter behind a catalogue key today: yearly keys use the UTC year, like their callers. */
+    /** The counter behind a catalogue key today: yearly keys use the company's year, like their callers. */
     private static String fullKey(Entry e) {
-        return e.yearly() ? e.key() + ":" + Instant.now().atOffset(ZoneOffset.UTC).getYear() : e.key();
+        return e.yearly() ? e.key() + ":" + BusinessZone.today().getYear() : e.key();
     }
 
     /** Refuse an unknown key. */

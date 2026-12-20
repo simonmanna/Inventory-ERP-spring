@@ -39,7 +39,7 @@ class SalesCentralReportingIT extends SaleTestBase {
 
     String period() {
         // Documents carry the organization's business date; a day either side keeps the test independent of UTC.
-        LocalDate today = LocalDate.now();
+        LocalDate today = demoToday();
         return "from=" + today.minusDays(1) + "&to=" + today.plusDays(1);
     }
 
@@ -63,7 +63,7 @@ class SalesCentralReportingIT extends SaleTestBase {
     void reportingFixtures() {
         freshVat();
         buyer = partner("Reporting buyer " + sfx, null);
-        String today = LocalDate.now().toString();
+        String today = demoToday().toString();
 
         // An order-type Sale of a service billed on the ordered quantity: 4 × 500, then 1 × 500 credited.
         service = UUID.randomUUID().toString();
@@ -159,7 +159,7 @@ class SalesCentralReportingIT extends SaleTestBase {
     @Test
     @DisplayName("the sales register and sale lines views carry the report center's channel; POS rows included")
     void viewsAgree() throws Exception {
-        LocalDate today = LocalDate.now();
+        LocalDate today = demoToday();
         List<Map<String, String>> register = csv("sales-register", today.minusDays(1), today.plusDays(1));
         Map<String, String> channel = new HashMap<>();
         BigDecimal pos = BigDecimal.ZERO;
@@ -241,8 +241,8 @@ class SalesCentralReportingIT extends SaleTestBase {
                         demoOrg, ccy, functional).update();
         String fxBuyer = partner("FX reporting buyer " + sfx, null);
         // No exchangeRate in the request: the document stores 1 ("not stated") and posts at the table's 3700.
-        String fx = posted("/invoices", Map.of("partnerId", fxBuyer, "issueDate", LocalDate.now().toString(), "dueDate",
-                LocalDate.now().toString(), "currencyId", ccy, "lines", List.of(Map.of("productId", service, "quantity",
+        String fx = posted("/invoices", Map.of("partnerId", fxBuyer, "issueDate", demoToday().toString(), "dueDate",
+                demoToday().toString(), "currencyId", ccy, "lines", List.of(Map.of("productId", service, "quantity",
                         2, "unitPrice", 10))));
         assertThat(jdbc.sql("SELECT \"exchangeRate\" FROM \"Document\" WHERE id = ?").param(fx).query(BigDecimal.class)
                 .single()).isEqualByComparingTo("1");

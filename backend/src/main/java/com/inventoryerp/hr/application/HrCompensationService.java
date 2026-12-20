@@ -6,11 +6,11 @@ import static com.inventoryerp.hr.application.HrRows.str;
 import static com.inventoryerp.hr.application.HrRows.user;
 
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -138,7 +138,7 @@ public class HrCompensationService {
     public Map<String, Object> deleteElement(String id) {
         rows.require("HrPayElement", id, "Pay element not found");
         if (rows.count("HrEmployeePayElement", "\"elementId\" = ? AND (\"effectiveTo\" IS NULL OR \"effectiveTo\" >="
-                + " CURRENT_DATE)", id) > 0) {
+                + " company_today())", id) > 0) {
             throw ApiException.badRequest("The element is assigned to employees; end those assignments first");
         }
         rows.softDelete("HrPayElement", id);
@@ -237,7 +237,7 @@ public class HrCompensationService {
         List<Map<String, Object>> list = rows.list("HrEmployeeCompensation", "\"employeeId\" = ?",
                 "\"effectiveFrom\" DESC, \"createdAt\" DESC", employeeId);
         Map<String, Object> out = HrRows.page(list, list.size());
-        out.put("current", compensationOn(employeeId, LocalDate.now(ZoneOffset.UTC)));
+        out.put("current", compensationOn(employeeId, BusinessZone.today()));
         return out;
     }
 
@@ -320,7 +320,7 @@ public class HrCompensationService {
                     .params(java.sql.Date.valueOf(from.minusDays(1)), user(), employeeId, org()).update();
             Map<String, Object> row = rows.update("HrEmployeeCompensation", id, Map.of("status", "ACTIVE",
                     "approvedBy", user(), "approvedAt", java.time.Instant.now()));
-            if (!from.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+            if (!from.isAfter(BusinessZone.today())) {
                 syncBaseSalary(employeeId, dec(row.get("basicSalary")));
             }
             hr.auditInTx(AuditInput.of("HrEmployeeCompensation", id, "approve", Map.of("status", "PENDING"), row));
@@ -349,7 +349,7 @@ public class HrCompensationService {
     public int syncDueBaseSalaries() {
         int n = 0;
         for (Map<String, Object> c : rows.list("HrEmployeeCompensation", "status = 'ACTIVE' AND \"effectiveFrom\" <="
-                + " CURRENT_DATE AND (\"effectiveTo\" IS NULL OR \"effectiveTo\" >= CURRENT_DATE)", null)) {
+                + " company_today() AND (\"effectiveTo\" IS NULL OR \"effectiveTo\" >= company_today())", null)) {
             n += syncBaseSalary((String) c.get("employeeId"), dec(c.get("basicSalary")));
         }
         return n;

@@ -4,6 +4,7 @@ import static com.inventoryerp.accounting.application.PostingService.plain;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.idempotency.BusinessOutcome;
@@ -310,9 +311,9 @@ public class FxTreasuryService {
         java.time.LocalDate today = java.time.LocalDate.now(zone);
         try {
             return new Instant[] {AccountingDay.start(fromDate == null || fromDate.isBlank() ? today.withDayOfMonth(1)
-                    : java.time.LocalDate.parse(fromDate.substring(0, 10)), zone),
+                    : BusinessZone.date(fromDate), zone),
                 AccountingDay.endExclusive(toDate == null || toDate.isBlank() ? today
-                    : java.time.LocalDate.parse(toDate.substring(0, 10)), zone)};
+                    : BusinessZone.date(toDate), zone)};
         } catch (RuntimeException e) {
             throw ApiException.badRequest("from and to must be dates (YYYY-MM-DD)");
         }
@@ -327,9 +328,9 @@ public class FxTreasuryService {
         Instant to;
         try {
             from = AccountingDay.start(fromDate == null || fromDate.isBlank() ? today.withDayOfMonth(1)
-                    : java.time.LocalDate.parse(fromDate.substring(0, 10)), zone);
+                    : BusinessZone.date(fromDate), zone);
             to = AccountingDay.endExclusive(toDate == null || toDate.isBlank() ? today
-                    : java.time.LocalDate.parse(toDate.substring(0, 10)), zone);
+                    : BusinessZone.date(toDate), zone);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("from and to must be dates (YYYY-MM-DD)");
         }

@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant } from '@/lib/dates';
+import { timeOfDay, date } from '@/lib/format';
 
 const STATUS_STYLE: Record<string, string> = {
   DRAFT: 'bg-muted text-muted-foreground',
@@ -57,8 +59,8 @@ export function HrTimesheetsPage() {
       id: detailId,
       dto: {
         date: entryForm.date,
-        startAt: entryForm.startAt,
-        endAt: entryForm.endAt,
+        startAt: companyInstant(entryForm.startAt),
+        endAt: companyInstant(entryForm.endAt),
         workType: entryForm.workType ?? 'OTHER',
         description: entryForm.description || undefined,
         isBillable: entryForm.isBillable ?? false,
@@ -100,7 +102,7 @@ export function HrTimesheetsPage() {
                   <div>
                     <p className="text-sm font-medium">{t.timesheetCode} · {t.employee?.employeeCode} {t.employee?.firstName}</p>
                     <p className="text-xs text-muted-foreground">
-                      {t.periodStart} → {t.periodEnd} · {fmtH(t.totalMinutes ?? 0)} · {t._count?.entries ?? 0} {tx('entries')}
+                      {date(t.periodStart)} → {date(t.periodEnd)} · {fmtH(t.totalMinutes ?? 0)} · {t._count?.entries ?? 0} {tx('entries')}
                     </p>
                   </div>
                 </button>
@@ -175,7 +177,7 @@ export function HrTimesheetsPage() {
             {entries.map((en: any) => (
               <div key={en.id} className="flex items-center justify-between rounded-md border px-3 py-2">
                 <div>
-                  <p className="text-sm font-medium">{en.date} · {en.startAt.slice(11, 16)}–{en.endAt.slice(11, 16)} · {fmtH(en.minutes)}</p>
+                  <p className="text-sm font-medium">{date(en.date)} · {timeOfDay(en.startAt)}–{timeOfDay(en.endAt)} · {fmtH(en.minutes)}</p>
                   <p className="text-xs text-muted-foreground">
                     {en.workType.replace(/_/g, ' ')}{en.description ? ` · ${en.description}` : ''}{en.isBillable ? tx(' · billable') : ''}
                   </p>

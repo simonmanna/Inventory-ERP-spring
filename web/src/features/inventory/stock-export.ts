@@ -6,10 +6,11 @@
 import { api } from '@/lib/api';
 import { exportCSV } from '@/lib/export-csv';
 import { fetchAllPages } from '@/lib/export-list';
+import { localDay } from '@/lib/dates';
 
 type Num = number | string | null | undefined;
 const n = (v: Num) => (v === null || v === undefined || v === '' ? '' : String(Number(v)));
-const stamp = () => new Date().toISOString().slice(0, 10);
+const stamp = () => localDay();
 
 export interface StockLevelExportRow {
   code: string; name: string; sku?: string | null; uom?: string | null; totalQuantity: Num;

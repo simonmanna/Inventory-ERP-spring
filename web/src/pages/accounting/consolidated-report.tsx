@@ -7,10 +7,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useConsolidated, localDay } from '@/features/finance/api';
 import { tx } from '@/lib/i18n/tx';
 import { useAccountingMoney } from '@/features/accounting/api';
+import { companyClock } from '@/lib/dates';
 
 export function ConsolidatedReportPage() {
   const money = useAccountingMoney();
-  const now = new Date();
+  const now = companyClock();
   const [from, setFrom] = useState(localDay(new Date(now.getFullYear(), 0, 1)));
   const [to, setTo] = useState(localDay(now));
   const [statement, setStatement] = useState<'pl' | 'tb'>('pl');

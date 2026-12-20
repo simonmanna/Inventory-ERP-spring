@@ -109,7 +109,7 @@ public class QuarryLookupService {
     @Transactional(readOnly = true)
     public Map<String, Object> overview() {
         String org = QuarryDb.org();
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         Map<String, Object> month = SqlRows.one(db.jdbc().sql("SELECT COALESCE(SUM(\"netTonnes\"), 0) AS \"netTonnes\","
                 + " COALESCE(SUM(\"totalCost\"), 0) AS \"totalCost\", COALESCE(SUM(\"lossTonnes\"), 0) AS \"lossTonnes\","
                 + " COALESCE(SUM(\"grossTonnes\"), 0) AS \"grossTonnes\", count(*) AS logs FROM \"QuarryExtractionLog\""

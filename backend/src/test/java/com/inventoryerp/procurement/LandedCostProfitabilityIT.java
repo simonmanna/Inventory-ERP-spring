@@ -3,7 +3,6 @@ package com.inventoryerp.procurement;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +19,7 @@ import tools.jackson.databind.JsonNode;
  */
 class LandedCostProfitabilityIT extends LandedCostFixtures {
 
-    String today = LocalDate.now().toString();
+    String today = demoToday().toString();
 
     // ------------------------------------------------------------------ helpers
 

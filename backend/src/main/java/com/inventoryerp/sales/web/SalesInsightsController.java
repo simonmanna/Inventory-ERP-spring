@@ -85,7 +85,7 @@ public final class SalesInsightsController {
         @GetMapping("/analytics/kpis")
         @RequirePermissions(Permissions.SALES__REPORT_READ)
         public Map<String, Object> kpis(@RequestParam(required = false) String from, @RequestParam(required = false) String to) {
-            java.time.LocalDate end = to == null || to.isBlank() ? java.time.LocalDate.now(BusinessZone.get()) : java.time.LocalDate.parse(to);
+            java.time.LocalDate end = to == null || to.isBlank() ? BusinessZone.today() : java.time.LocalDate.parse(to);
             return targets.kpis(from == null || from.isBlank() ? end.withDayOfMonth(1) : java.time.LocalDate.parse(from), end);
         }
 

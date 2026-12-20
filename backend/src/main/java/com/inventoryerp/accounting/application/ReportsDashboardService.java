@@ -4,8 +4,6 @@ import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.web.JsonConfig;
-import java.sql.Timestamp;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -26,6 +24,8 @@ public class ReportsDashboardService {
 
     private static final String OPEN_SALES_INVOICE = " FROM \"Document\" WHERE \"organizationId\" = :org"
             + " AND \"documentType\"::text = 'sales_invoice' AND status::text = 'posted' AND \"amountResidual\" > 0";
+
+    private static final String DAYS_OVERDUE = "company_today() - company_day(\"dueDate\")";
 
     private final JdbcClient jdbc;
 
@@ -48,14 +48,13 @@ public class ReportsDashboardService {
     @Transactional(readOnly = true)
     public Map<String, Object> kpi() {
         String org = TenantContext.organizationId();
-        Instant now = Instant.now();
-        // `new Date(y, m, 1)` — first of the month in the server's local zone.
-        Instant startOfMonth = LocalDate.now(BusinessZone.get()).withDayOfMonth(1).atStartOfDay(BusinessZone.get()).toInstant();
-        Timestamp nowTs = FiscalPeriodControl.ts(now);
+        LocalDate today = BusinessZone.today();
+        Instant startOfMonth = BusinessZone.start(today.withDayOfMonth(1));
 
         long openInvoices = jdbc.sql("SELECT count(*)" + OPEN_SALES_INVOICE).param("org", org).query(Long.class).single();
-        long overdueInvoices = jdbc.sql("SELECT count(*)" + OPEN_SALES_INVOICE + " AND \"dueDate\" < :now")
-                .param("org", org).param("now", nowTs).query(Long.class).single();
+        // ADR-S105: an invoice is overdue from the day after its due date; Nest compared the date with the clock
+        long overdueInvoices = jdbc.sql("SELECT count(*)" + OPEN_SALES_INVOICE + " AND " + DAYS_OVERDUE + " > 0")
+                .param("org", org).query(Long.class).single();
         // Cash position = posted lines on cash-equivalent accounts, as flagged by their category.
         String cash = jdbc.sql("SELECT COALESCE(SUM(\"baseDebit\" - \"baseCredit\"), 0)::text AS total FROM \"JournalLine\" jl"
                 + " JOIN \"Account\" a ON a.id = jl.\"accountId\" JOIN \"AccountCategory\" ac ON ac.id = a.\"categoryId\""
@@ -64,17 +63,14 @@ public class ReportsDashboardService {
         double revenue = Double.parseDouble(sectionSince(org, List.of("revenue", "other_income"), startOfMonth));
         double cogs = Double.parseDouble(sectionSince(org, List.of("cogs"), startOfMonth));
         double exp = Double.parseDouble(sectionSince(org, List.of("operating_expense", "other_expense"), startOfMonth));
-        Instant d30 = now.minus(Duration.ofDays(30));
-        Instant d60 = now.minus(Duration.ofDays(60));
-        Instant d90 = now.minus(Duration.ofDays(90));
         return body("openInvoices", openInvoices, "overdueInvoices", overdueInvoices,
                 "cashPosition", js(Double.parseDouble(cash)), "revenueMonth", js(revenue),
                 "netIncomeMonth", js(revenue - cogs - exp),
-                "arAging", body("current", arBucket(org, " AND (\"dueDate\" IS NULL OR \"dueDate\" >= :a)", now, null),
-                        "b30", arBucket(org, " AND \"dueDate\" >= :a AND \"dueDate\" < :b", d30, now),
-                        "b60", arBucket(org, " AND \"dueDate\" >= :a AND \"dueDate\" < :b", d60, d30),
-                        "b90", arBucket(org, " AND \"dueDate\" >= :a AND \"dueDate\" < :b", d90, d60),
-                        "over90", arBucket(org, " AND \"dueDate\" < :a", d90, null)));
+                "arAging", body("current", arBucket(org, " AND (\"dueDate\" IS NULL OR " + DAYS_OVERDUE + " <= 0)"),
+                        "b30", arBucket(org, " AND " + DAYS_OVERDUE + " BETWEEN 1 AND 30"),
+                        "b60", arBucket(org, " AND " + DAYS_OVERDUE + " BETWEEN 31 AND 60"),
+                        "b90", arBucket(org, " AND " + DAYS_OVERDUE + " BETWEEN 61 AND 90"),
+                        "over90", arBucket(org, " AND " + DAYS_OVERDUE + " > 90")));
     }
 
     /** Posted movement on every account in the given report sections, signed by each account's normal balance. */
@@ -89,13 +85,9 @@ public class ReportsDashboardService {
                 .query(String.class).single();
     }
 
-    private Number arBucket(String org, String where, Instant a, Instant b) {
-        JdbcClient.StatementSpec spec = jdbc.sql("SELECT COALESCE(SUM(\"amountResidual\"), 0)::text" + OPEN_SALES_INVOICE + where)
-                .param("org", org).param("a", FiscalPeriodControl.ts(a));
-        if (b != null) {
-            spec = spec.param("b", FiscalPeriodControl.ts(b));
-        }
-        return js(Double.parseDouble(spec.query(String.class).single()));
+    private Number arBucket(String org, String where) {
+        return js(Double.parseDouble(jdbc.sql("SELECT COALESCE(SUM(\"amountResidual\"), 0)::text" + OPEN_SALES_INVOICE
+                + where).param("org", org).query(String.class).single()));
     }
 
     /** Recent invoices, payments and journal entries, newest first. */

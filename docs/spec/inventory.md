@@ -66,6 +66,9 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Expiry is counted
+  in calendar days of the company; stock reports, back-dating and count sheets use the company's day.
+
 IPR Phase 2, stream C (branch `fix/ipr-2`, **pending owner sign-off**; evidence
 [2-accounting-mfg](../audits/ipr-evidence/2-accounting-mfg.md)):
 
@@ -245,8 +248,8 @@ has the same gaps:
     rolls back (a failed POS drain line). Other events keep the Nest fire-and-forget semantics (published on commit and
     on rollback), which failure notifications rely on.
 27. **Activation jobs on the organisation calendar.** Cost policy and standard cost activation (by hand and the jobs)
-    compare `effectiveFrom` with today in the organisation's time zone (`Organization.timezone`, UTC when unset) instead
-    of `APP_TIMEZONE` / the database `CURRENT_DATE`; the jobs run hourly (`:15` / `:20` UTC) and skip anything no longer
+    compare `effectiveFrom` with today in the organisation's time zone (`Organization.timezone`, UTC when unset), like
+    every other business day (ADR-S105); the jobs run hourly (`:15` / `:20` UTC) and skip anything no longer
     approved.
 28. **Opening stock against opening equity (owner decision D5, Phase I5).** Opening stock enters only through an
     approved opening count (`countType = opening`). Its variance posts the inventory side as before, but the other
@@ -859,7 +862,7 @@ IIP J4 (cross-module GL and engine integration, branch `phase/IIP-j4`; evidence 
   past"), at create and at post. Document choice: the posted amount is the quantity on hand at posting × the change,
   and the journal is dated on the revaluation date, so a post is refused when the pool's quantity moved after that day
   (400 "Stock of X moved after the revaluation date D; date the revaluation today"). IIP R1 (P3-8): "after that day"
-  is after midnight ending D in the business time zone (`APP_TIMEZONE`), not UTC.
+  is after midnight ending D in the company's time zone (ADR-S105), not UTC.
 - **C-6: a revaluation reversal restores each lot.** Posting records the quant's running average and every open lot's
   unit cost (`InventoryRevaluationLine.costsBefore`, V752); the reversal puts those back instead of flattening every lot
   to the pool's average. Lines posted before V752 keep the old behaviour.

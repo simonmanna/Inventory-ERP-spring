@@ -1,5 +1,6 @@
 package com.inventoryerp.reporting.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.reporting.spi.ReportBody;
 import com.inventoryerp.reporting.spi.ReportBody.Check;
 import com.inventoryerp.reporting.spi.ReportBody.Column;
@@ -93,10 +94,10 @@ final class Tables {
             return null;
         }
         if (v instanceof Timestamp t) {
-            return t.toLocalDateTime().toInstant(ZoneOffset.UTC).atZone(zone).toLocalDate().toString();
+            return BusinessZone.day(t.toLocalDateTime().toInstant(ZoneOffset.UTC), zone).toString();
         }
         if (v instanceof Instant i) {
-            return i.atZone(zone).toLocalDate().toString();
+            return BusinessZone.day(i, zone).toString();
         }
         if (v instanceof java.sql.Date d) {
             return d.toLocalDate().toString();

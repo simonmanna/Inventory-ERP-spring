@@ -34,8 +34,9 @@ import {
   type Treatment,
 } from '@/features/costing/api';
 import { notify } from '@/lib/notify';
-import { date, money } from '@/lib/format';
+import { date, money, dateAs, dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'destructive'> = {
   draft: 'outline', submitted: 'secondary', approved: 'secondary', posted: 'default', reversed: 'destructive', cancelled: 'destructive',
@@ -148,7 +149,7 @@ export function LandedCostVoucherEditPage() {
 
   const [shipmentId, setShipmentId] = useState('');
   const [receipts, setReceipts] = useState<string[]>([]);
-  const [voucherDate, setVoucherDate] = useState(new Date().toISOString().slice(0, 10));
+  const [voucherDate, setVoucherDate] = useState(localDay());
   const [costCenterId, setCostCenterId] = useState('');
   const [notes, setNotes] = useState('');
   const [charges, setCharges] = useState<ChargeRow[]>([blankCharge()]);
@@ -261,7 +262,7 @@ export function LandedCostVoucherEditPage() {
     const t = setTimeout(async () => {
       try {
         await save.mutateAsync({ id, body: JSON.parse(bodyKey) });
-        setSavedAt(new Date().toLocaleTimeString());
+        setSavedAt(dateAs(new Date(), { timeStyle: 'medium' }));
       } catch { /* shown on explicit save */ }
     }, 3000);
     return () => clearTimeout(t);
@@ -279,7 +280,7 @@ export function LandedCostVoucherEditPage() {
       const d = JSON.parse(raw);
       setShipmentId(d.shipmentId ?? '');
       setReceipts(d.receipts ?? []);
-      setVoucherDate(d.voucherDate ?? new Date().toISOString().slice(0, 10));
+      setVoucherDate(d.voucherDate ?? localDay());
       setCostCenterId(d.costCenterId ?? '');
       setNotes(d.notes ?? '');
       if (Array.isArray(d.charges) && d.charges.length) setCharges(d.charges);
@@ -798,7 +799,7 @@ function PreviewStatus({ preview }: { preview: any }) {
   return (
     <Card className={stale || preview.warnings?.length ? 'border-amber-500' : ''}>
       <CardContent className="space-y-1 pt-4 text-sm">
-        <p className="text-muted-foreground">{tx('Preview computed at {{t}}', { t: new Date(preview.computedAt).toLocaleString() })}
+        <p className="text-muted-foreground">{tx('Preview computed at {{t}}', { t: dateTime(preview.computedAt) })}
           {stale && <Badge variant="destructive" className="ml-2">{tx('Changed since you opened it — review again')}</Badge>}</p>
         {(preview.warnings ?? []).map((w: string) => <p key={w} className="text-amber-700">⚠ {w}</p>)}
       </CardContent>

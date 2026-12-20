@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useKdsReportSummary, useKdsLive } from './pos-features-api';
 import { tx } from '@/lib/i18n/tx';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 const Stat: React.FC<{ label: string; value: React.ReactNode; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
   <div className="rounded-xl border p-3">
@@ -21,13 +22,11 @@ const KdsReportsPage: React.FC = () => {
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canView = hasPermission(PERMISSIONS.pos.reports);
 
-  const today = new Date();
-  const weekAgo = new Date(today.getTime() - 7 * 24 * 3600 * 1000);
-  const [from, setFrom] = useState(weekAgo.toISOString().slice(0, 10));
-  const [to, setTo] = useState(today.toISOString().slice(0, 10));
+  const [from, setFrom] = useState(dayFromToday(-7));
+  const [to, setTo] = useState(localDay());
 
   const { data: live } = useKdsLive();
-  const { data: sum, isLoading } = useKdsReportSummary(from ? `${from}T00:00:00.000Z` : undefined, to ? `${to}T23:59:59.999Z` : undefined);
+  const { data: sum, isLoading } = useKdsReportSummary(from || undefined, to || undefined);
 
   if (!canView) {
     return <div className="p-8 text-center text-muted-foreground">{tx('You need POS reports permission (pos:reports).')}</div>;

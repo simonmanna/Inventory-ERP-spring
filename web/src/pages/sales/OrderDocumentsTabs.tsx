@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { date, money } from '@/lib/format';
+import { date, money, dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { useOrderPayments, type SalesOrder } from '@/features/sales/api';
@@ -142,7 +142,7 @@ export function OrderApprovalsTab({ order: o }: { order: SalesOrder }) {
         <ol className="space-y-2">
           {steps.map(({ r, s }, i) => (
             <li key={i} className="flex flex-wrap items-baseline gap-x-3 border-b pb-2 last:border-0">
-              <span className="w-40 shrink-0 text-xs tabular-nums text-muted-foreground">{new Date(r.at).toLocaleString()}</span>
+              <span className="w-40 shrink-0 text-xs tabular-nums text-muted-foreground">{dateTime(r.at)}</span>
               <span className={cn('font-medium', s!.tone)}>{s!.label}</span>
               {r.actorName && <span className="text-muted-foreground">· {r.actorName}</span>}
               {s!.note && <span className="basis-full pl-[11.75rem] text-xs text-muted-foreground">{s!.note}</span>}
