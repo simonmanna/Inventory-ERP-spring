@@ -38,7 +38,9 @@ repair parts, billing and payment.
 PR #212 was merged as 1640657d after all eight CI checks passed, and deployed to this server: no migration (head
 V863), healthy after 92 s, no error logged. After the deploy: 29 ledger checks clean in DEMO and its trial balance
 equal; 35 screens clean. The nightly run before it was clean for DEMO, MENA and LIQUOR; GQDEMO shows its known
-difference only. `BACKUP_ENV_FILE` is set, so the configuration backup no longer looks for a `.env` file.
+difference only. `BACKUP_ENV_FILE` is set and one
+configuration backup ran with success. That file holds the server's secrets in plain text until
+`BACKUP_ENCRYPTION_PASSWORD` is set, so the backup folder was closed to other accounts (mode 750, `ierp` and root).
 
 ## Still open
 
@@ -47,5 +49,6 @@ difference only. `BACKUP_ENV_FILE` is set, so the configuration backup no longer
   than this disk can hold: the archive command must compress, and old segments must be removed on a schedule. The
   commands in `docs/runbooks/wal-pitr.md` do neither.
 - **Backups off the server.** Every backup is on the same disk as the database.
+- **`BACKUP_ENCRYPTION_PASSWORD`**, chosen and kept by the owner outside the server: backups are not encrypted today.
 - **Mail settings**, so that alerts reach someone outside the app.
 - **Sign-off** of `docs/spec/inventory-accounting-policy.md` (11 rows) and ADR-S080.
