@@ -36,6 +36,10 @@ public class ExpenseReportService {
     /** EXP-R5: spend is what was approved (or posted): drafts and returned expenses are not spent yet. */
     private static final String SPENT = LIVE + " AND e.status::text NOT IN ('DRAFT', 'RETURNED')";
 
+    /** The part of an expense one allocation line stands for; the whole expense without allocations. */
+    private static final String SHARE = "CASE WHEN a.id IS NULL THEN 1 ELSE a.amount / NULLIF(e.amount - e.\"taxAmount\","
+            + " 0) END";
+
     private static final Map<String, String> GROUPS = Map.of(
             "category", "COALESCE(e.\"categoryId\", '')",
             "branch", "COALESCE(a.\"branchId\", e.\"branchId\", '')",
@@ -70,6 +74,17 @@ public class ExpenseReportService {
         }
     }
 
+    /**
+     * What was spent for one department, tax included: the Total of {@link #summary} by department, for the performance
+     * module.
+     */
+    BigDecimal departmentSpending(String departmentId, LocalDate from, LocalDate to) {
+        return jdbc.sql("SELECT COALESCE(SUM(e.amount * " + SHARE + "), 0) FROM \"Expense\" e LEFT JOIN"
+                        + " \"ExpenseAllocation\" a ON a.\"expenseId\" = e.id WHERE" + SPENT + " AND "
+                        + GROUPS.get("department") + " = ? AND company_day(e.\"expenseDate\") BETWEEN ? AND ?")
+                .params(org(), departmentId, from, to).query(BigDecimal.class).single();
+    }
+
     /** Spend grouped by {@code groupBy}; amounts are gross, with tax, paid and outstanding beside. */
     @Transactional(readOnly = true)
     public Map<String, Object> summary(String groupBy, String from, String to) {
@@ -82,10 +97,9 @@ public class ExpenseReportService {
         StringBuilder where = new StringBuilder(SPENT);
         List<Object> params = new ArrayList<>(List.of(org()));
         range(where, params, from, to);
-        String share = "CASE WHEN a.id IS NULL THEN 1 ELSE a.amount / NULLIF(e.amount - e.\"taxAmount\", 0) END";
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT " + key + " AS k, count(DISTINCT e.id) AS n,"
-                + " SUM(e.amount * " + share + ") AS amount, SUM(e.\"taxAmount\" * " + share + ") AS tax,"
-                + " SUM(e.\"amountPaid\" * " + share + ") AS paid FROM \"Expense\" e LEFT JOIN \"ExpenseAllocation\" a ON"
+                + " SUM(e.amount * " + SHARE + ") AS amount, SUM(e.\"taxAmount\" * " + SHARE + ") AS tax,"
+                + " SUM(e.\"amountPaid\" * " + SHARE + ") AS paid FROM \"Expense\" e LEFT JOIN \"ExpenseAllocation\" a ON"
                 + " a.\"expenseId\" = e.id WHERE" + where + " GROUP BY 1 ORDER BY 3 DESC NULLS LAST").params(params));
         Map<String, String> labels = labels(groupBy == null ? "category" : groupBy,
                 rows.stream().map(r -> (String) r.get("k")).toList());

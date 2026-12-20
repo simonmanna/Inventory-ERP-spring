@@ -280,7 +280,8 @@ public class ApprovalAdminService {
     @Transactional
     public void removeWorkflow(String id) {
         ApprovalWorkflow w = workflow(id);
-        em.createQuery("delete from ApprovalStep s where s.workflowId = :id").setParameter("id", id).executeUpdate();
+        steps(id).forEach(em::remove); // one by one: steps already read in this transaction must not outlive their rule
+        em.flush();
         em.remove(w);
         em.flush();
         audit.record(AuditInput.of("ApprovalWorkflow", id, "delete"));

@@ -1069,5 +1069,13 @@
     "issue": "gate_pass:issue",
     "void": "gate_pass:void",
     "check": "gate_pass:check"
+  },
+  "performance": {
+    "self": "performance:self",
+    "read": "performance:read",
+    "manage": "performance:manage",
+    "manageAll": "performance:manage_all",
+    "approve": "performance:approve",
+    "configure": "performance:configure"
   }
 }

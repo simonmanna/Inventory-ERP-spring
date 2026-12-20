@@ -181,6 +181,10 @@ public class SalesTargetService {
                 params.toArray()).get("v"));
     }
 
+    /** An order counts in the period it was confirmed in, unless it was cancelled; also in the performance module. */
+    static final String CONFIRMED = "company_between(\"confirmedAt\", ?, ?) AND status <> 'cancelled' AND"
+            + " \"deletedAt\" IS NULL";
+
     private BigDecimal[] orders(Map<String, Object> t, LocalDate from, LocalDate to, boolean count) {
         List<Object> params = new ArrayList<>(List.of(org(), from, to.plusDays(1)));
         String extra = "";
@@ -193,8 +197,7 @@ public class SalesTargetService {
             params.add(t.get("branchId"));
         }
         Map<String, Object> r = db.row("SELECT count(*) AS c, COALESCE(sum(total * \"exchangeRate\"), 0) AS v FROM"
-                + " \"SalesOrder\" WHERE \"organizationId\" = ? AND company_between(\"confirmedAt\", ?, ?) AND status"
-                + " <> 'cancelled' AND \"deletedAt\" IS NULL" + extra, params.toArray());
+                + " \"SalesOrder\" WHERE \"organizationId\" = ? AND " + CONFIRMED + extra, params.toArray());
         return new BigDecimal[] {count ? dec(r.get("c")) : dec(r.get("v")), BigDecimal.ZERO};
     }
 

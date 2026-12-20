@@ -63,6 +63,12 @@ is refused while it would move a posted entry into or out of a closed period.
 
 Optional modules load only when their flag is on (`ENABLE_BEVERAGE`, `ENABLE_HR`, ...; mirror with
 `VITE_ENABLE_*` for the web build) and are then gated per tenant by its `OrganizationModule` rows.
+Performance & Goals (ADR-S104) is an add-on of HR: it is on wherever `ENABLE_HR` is on and needs no variable of its own.
+`ENABLE_PERFORMANCE=false` leaves it out of an installation, and Settings → Modules switches it off for one company. Its
+job `performance-figures` runs at 20 minutes past every hour (`app.performance.figures-cron`) and calculates a company
+once, after that company's midnight. A run that fails is counted in the job metrics and tried again an hour later.
+Figures it could not read keep their last value and are marked on the scorecard.
+
 Beverage control (bar bottle weighing) organization settings, all optional:
 
 | Setting key | Default | Effect |

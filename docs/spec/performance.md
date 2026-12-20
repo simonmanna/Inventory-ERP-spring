@@ -303,7 +303,11 @@ Differences allowed:
   with an opening balance, because they are not new.
 - **Cash collected.** The KPI leaves out payments by gift card or store credit, because that money came in earlier, and
   money received back from suppliers. Example: 52,000 received, of which 2,000 by gift card, and 1,500 refunded =
-  48,500.
+  48,500. A deposit counts when it pays an invoice, as in the report. Tax that a customer withholds counts as received,
+  because it settles the invoice. A refund paid on a credit note carries no branch, so it lowers the figure of the
+  company and the salesperson but of no branch, as in the Refund Report.
+- **Units sold.** The report adds up the quantities as sold, the KPI the same lines in base units: two cartons of 24 are
+  2 in the report and 48 in the KPI. Both are the same for a product sold in its base unit.
 
 ### Finance
 
@@ -320,7 +324,9 @@ Differences allowed:
 Ledger figures have no salesperson, so revenue, expenses and net profit measure the whole company or one cost centre
 (which must equal the cost centre's Profit & Loss). A sales team uses Net sales. Budget KPIs follow the branch or cost
 centre of the chosen budget. Overdue debt belongs to the invoice's salesperson and can be limited to a branch. While a
-period is open, the current month's budget counts by completed days.
+period is open, the current month's budget counts by completed days, and the actual up to the same day. A cost centre
+includes everything below it, as on its Profit & Loss. An invoice without a due date is due on its own date, as in the
+ageing report.
 
 Budget variance with target 0 is all or nothing (CAL-2). Budget used is graded: 105% used gives 95.0%, 90% used gives
 110.0%. It is the better choice for a department scorecard.
@@ -570,13 +576,14 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 
 | Route | Purpose |
 |---|---|
-| `GET/POST /performance/kpis`, `PATCH /:id` | KPI library |
+| `GET/POST /performance/kpis`, `GET/PATCH /:id` | KPI library |
 | `GET/POST /performance/scorecards`, `GET/PATCH/DELETE /:id` | List, create, open, edit, delete a draft |
 | `POST /performance/scorecards/:id/submit · withdraw · cancel · refresh · reopen · next-period` | Lifecycle |
 | `POST /performance/scorecards/:id/target-changes` | Ask for a target change |
 | `PUT /performance/scorecards/:id/evaluation`, `POST …/evaluation/submit` | Evaluation |
 | `GET/POST /performance/goals/:goalId/entries`, `PATCH/DELETE …/:entryId` | Typed-in figures |
 | `GET /performance/me`, `/performance/company`, `/performance/trends` | My goals, company view, trends |
+| `GET /performance/period`, `/performance/owners`, `/performance/filter-options` | What a form offers: the period around a day, the owners you may prepare for, the values of a filter |
 | `GET/POST /performance/actions`, `PATCH /:id` | Corrective actions |
 | `GET/PUT /performance/settings`, `/rating-bands`, `/reasons`, `/approval-setup` | Setup |
 | `GET/POST /hr/teams`, `GET/PUT/DELETE /hr/teams/:id`, `POST …/members`, `PUT/DELETE …/members/:memberId` | Organisation teams |
@@ -584,7 +591,8 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 | `GET/PUT /hr/attendance/performance-rules` | The two answers of ATT-13 |
 | `GET/POST /approvals/delegations`, `GET …/options`, `POST …/:id/end` | Delegation |
 
-Lists use the normal page envelope. Decisions go through the existing `/approvals/{id}/decide`.
+Lists use the normal page envelope. Creating answers 201, every other command 200. Decisions go through the existing
+`/approvals/{id}/decide`.
 
 ### Screens
 
@@ -728,7 +736,7 @@ where the name and the date are kept.
 | Time zone | The company's time zone is a setting, see ADR-S105 |
 | Approval requests | Only documents file them, and they are read by the people they concern (ADR-S061, amendment of 2026-12-20) |
 
-### 19.8 Points that became more precise while building PR 1
+### 19.8 Points that became more precise while building PR 1 and PR 2
 
 | # | Point | Rule |
 |---|---|---|
@@ -741,3 +749,9 @@ where the name and the date are kept.
 | B7 | Submitting is also refused when a step needs more approvals than there are people who may decide | APR-5 |
 | B8 | The step goes to the submitter's line manager only when the department has a manager who may not decide. A department without a manager is an incomplete setup: submitting is refused | APR-3, APR-5 |
 | B9 | A holder of `approvals:manage` cannot make themselves the delegate of somebody else. The form shows names only, no e-mail addresses | APR-8 |
+| B10 | A new customer belongs to the salesperson and the branch of the first sale, and is counted once. An office invoice has a day and no time, so of two sales on one day the one entered first is the first | section 8 |
+| B11 | The Refund Report listed every payment that leaves the company to somebody who is also a customer, so paying the bill of such a supplier looked like a refund. It now lists refunds to customers only, and Cash collected uses the same condition. A payment taken at a till named no branch, so the payment reports left it out when they were limited to one. It now belongs to the branch of the till, in the reports and here | SRC-2 |
+| B12 | The approval grid writes ordinary rules without "different people per step". One person may therefore decide two steps when the company appoints them to both. Nobody ever decides their own proposal | APR-12 |
+| B13 | A request that is cancelled outside the module (by the approval screen or an administrator) takes the scorecard back to Draft, like a withdrawal. It is not shown as a rejection, because nobody rejected it | LIF-1 |
+| B14 | Setup lists the requests that are stuck because their rule can no longer be followed | APR-5 |
+| B15 | The nightly job runs every hour and calculates a company once its own day has ended. Companies in different time zones are therefore each calculated after their midnight | OPS-1 |
