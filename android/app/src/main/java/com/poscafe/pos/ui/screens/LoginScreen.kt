@@ -37,7 +37,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -269,15 +272,20 @@ fun AccountFields(
     PrimaryButton(if (busy) "Signing in…" else submitLabel, onSubmit, Modifier.fillMaxWidth(), enabled = !busy && form.canSubmit)
 }
 
-/** The sign-in screens' backdrop: a brand-green wash at the top, the form centred and scrollable above the keyboard. */
+/** The sign-in screens' backdrop: a sky wash with two soft cloud glows, the form centred and scrollable above the keyboard. */
 @Composable
 fun AuthBackdrop(content: @Composable () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(Modifier.fillMaxWidth().height(340.dp).background(com.poscafe.pos.ui.theme.PosGradients.authWash(primary)))
+        // Decorative clouds: large, faint radial glows that give the wash some depth.
         Box(
-            Modifier.fillMaxWidth().height(260.dp).background(
-                Brush.verticalGradient(listOf(primary.copy(alpha = 0.22f), Color.Transparent)),
-            ),
+            Modifier.offset(x = (-80).dp, y = (-60).dp).size(260.dp)
+                .background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.55f), Color.Transparent)), CircleShape),
+        )
+        Box(
+            Modifier.align(Alignment.TopEnd).offset(x = 90.dp, y = 40.dp).size(300.dp)
+                .background(Brush.radialGradient(listOf(primary.copy(alpha = 0.16f), Color.Transparent)), CircleShape),
         )
         Box(
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -293,10 +301,12 @@ fun AuthBackdrop(content: @Composable () -> Unit) {
 @Composable
 fun BrandMark(title: String, subtitle: String) {
     Box(
-        Modifier.size(72.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(22.dp)),
+        Modifier.size(76.dp)
+            .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = com.poscafe.pos.ui.theme.PosGradients.Glow, spotColor = com.poscafe.pos.ui.theme.PosGradients.Glow)
+            .background(com.poscafe.pos.ui.theme.PosGradients.Tile, RoundedCornerShape(24.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.Storefront, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(36.dp))
+        Icon(Icons.Outlined.Storefront, null, tint = Color.White, modifier = Modifier.size(38.dp))
     }
     Spacer(Modifier.height(16.dp))
     Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)

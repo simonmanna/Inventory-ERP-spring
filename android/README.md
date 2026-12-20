@@ -76,12 +76,12 @@ copy the device id, the one-time token and the prefix into the tablet.
 
 ## Build (no Android Studio needed)
 
-Requires a JDK 17+ and the Android SDK. If Android Studio is installed you
-already have both — you just never have to open it.
+Requires the Android SDK and a JDK 17+ to launch Gradle. The Gradle daemon itself runs
+on JDK 25 (`gradle/gradle-daemon-jvm.properties`); Gradle provisions it if missing.
 
 ```bash
 cd android
-export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # or any JDK 17+
+export JAVA_HOME="/c/Program Files/Java/jdk-25.0.5"   # or any JDK 17+
 ./gradlew :app:assembleDebug          # → app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:testDebugUnitTest      # pricing parity, cart maths, sync, PIN lockout (Robolectric)
 ./gradlew :app:lintDebug              # new lint issues fail; old ones live in app/lint-baseline.xml

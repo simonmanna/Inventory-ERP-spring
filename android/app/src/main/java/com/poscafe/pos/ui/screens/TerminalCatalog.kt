@@ -84,6 +84,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
+import com.poscafe.pos.ui.theme.PosGradients
+import androidx.compose.ui.draw.shadow
 
 // Terminal catalog grid, category chips and the cart panel.
 
@@ -106,18 +108,25 @@ internal fun CategoryChips(
 
 @Composable
 internal fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val pill = RoundedCornerShape(999.dp)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = pill,
+        color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = if (selected) 2.dp else 0.dp,
+        modifier = if (selected) {
+            Modifier
+                .shadow(8.dp, pill, ambientColor = PosGradients.Glow, spotColor = PosGradients.Glow)
+                .background(PosGradients.Button, pill)
+        } else {
+            Modifier
+        },
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
@@ -193,11 +202,18 @@ internal fun RetailCatalog(
         }
     }
     Spacer(Modifier.height(12.dp))
+    val query by vm.productSearchQuery.collectAsState()
     if (products.isEmpty()) {
+        // A search or category with no match is not an empty catalogue: say so, so the cashier doesn't go syncing.
+        val filtered = query.isNotBlank() || selectedCategory != null
         EmptyState(
             icon = Icons.Outlined.ShoppingBag, // review L5: a shop, not a restaurant
-            title = "No products",
-            subtitle = "Sync products from the server, or scan a barcode above.",
+            title = if (filtered) "No matching products" else "No products",
+            subtitle = when {
+                query.isNotBlank() -> "Nothing matches \"${query.trim()}\". Check the spelling, or scan the barcode."
+                selectedCategory != null -> "This category has no products yet."
+                else -> "Sync products from the server, or scan a barcode above."
+            },
             modifier = Modifier.fillMaxSize(),
         )
     } else {
@@ -304,12 +320,15 @@ internal fun CatalogCard(
                 )
                 Spacer(Modifier.width(6.dp))
                 Box(
-                    Modifier.size(32.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                    Modifier
+                        .size(34.dp)
+                        .shadow(6.dp, CircleShape, ambientColor = PosGradients.Glow, spotColor = PosGradients.Glow)
+                        .background(PosGradients.Tile, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         "+",
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )

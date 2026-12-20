@@ -1,5 +1,6 @@
 package com.poscafe.pos.ui.screens
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,7 +24,6 @@ import com.poscafe.pos.data.local.entity.LocalHoldEntity
 import com.poscafe.pos.ui.components.Money
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 @Composable
 fun HoldDialog(
@@ -164,7 +164,7 @@ private fun HoldRow(hold: LocalHoldEntity, onRetrieve: () -> Unit, onDelete: () 
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(hold.createdAt)),
+                        SimpleDateFormat("d MMM HH:mm", LocalConfiguration.current.locales[0]).format(Date(hold.createdAt)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
