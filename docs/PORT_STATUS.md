@@ -261,7 +261,7 @@ reversals of one entry yield exactly one — `Acc8PostingIntegrityIT`.
 - [x] GET /api/v1/approvals — ApprovalsController.list
 - [x] GET /api/v1/approvals/:id — ApprovalsController.findOne
 - [x] POST /api/v1/approvals/:id/decide — ApprovalsController.decide
-- [x] POST /api/v1/approvals/request — ApprovalsController.request
+- [x] POST /api/v1/approvals/request — not offered: a document files its own request (approved deviation 2026-12-20, ADR-S061)
 - [x] GET /api/v1/audit-logs — AuditLogController.list
 - [x] POST /api/v1/auth/change-password — AuthController.change
 - [x] POST /api/v1/auth/forgot-password — AuthController.forgot

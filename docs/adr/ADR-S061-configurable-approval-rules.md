@@ -51,7 +51,7 @@ department. Deciders were "holders of these permissions" or "the department mana
 |---|---|---|
 | `GET /approvals/inbox?scope=mine\|requested\|all&status&priority&entityType&q` | signed in; `all` needs `approvals:read` | Hub cards: reference, title, amount, priority, requester, current stage, `canDecide` |
 | `GET /approvals/summary` | signed in | Badge counts |
-| `GET /approvals/{id}/timeline` | signed in, tenant scoped | Every stage with state, named assignees, decisions; labelled snapshot details |
+| `GET /approvals/{id}/timeline` | who may read the request, see the amendment of 2026-12-20 | Every stage with state, named assignees, decisions; labelled snapshot details |
 | `GET /approval-workflows/meta?entityType` | `approvals:read` | Builder catalogue: fields (engine keys + keys seen on the type's last 50 snapshots), operators, scopes, priorities, users, roles |
 | `POST /approval-workflows/simulate` | `approvals:read` | Dry run of the saved rules for a sample snapshot; writes nothing |
 
@@ -109,3 +109,16 @@ approve this request: …". Web: the hub shows why a request is blocked and offe
 fallback for every named scope and warns when there is none; the Test dialog says when a document would be blocked.
 
 Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`.
+
+## Amendment 2026-12-20: who files and who reads a request (owner decision)
+
+1. **Only a document files a request**, through `ApprovalsService.requestApproval`, with the figures it really has.
+   Nest's `POST /approvals/request` is not offered. The web, the Android app and the edge agent never called it.
+2. **A request is read by the people it concerns**: its requester, whoever decided on it, whoever may decide on one of
+   its stages, and holders of `approvals:read`, `approvals:decide` or `approvals:manage`. A stage the rule leaves out for
+   the document gives no access. This covers `GET /approvals`, `/approvals/{id}` and `/approvals/{id}/timeline`.
+3. **Anybody else gets the answer for a request that does not exist**: 404 on the timeline, an empty body on
+   `/approvals/{id}`, as Nest answers for an unknown id. `GET /approvals` lists the newest 100 the caller may read, found
+   among the newest 300 of the company when the caller holds none of the three permissions.
+
+Tests: `ApprovalFailClosedIT` (`noRouteFilesARequest`, `readers`).

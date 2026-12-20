@@ -91,13 +91,10 @@ public final class ApprovalControllers {
             Map<String, Object> snapshot,
             String requesterId) {}
 
-    /** {@code RequestApprovalDto}. */
-    public record RequestApprovalRequest(
-            @NotNull(message = "must be a string") String entityType,
-            @NotNull(message = "must be a string") String entityId,
-            Map<String, Object> snapshot,
-            String policyId) {}
-
+    /**
+     * The approval hub. There is no route to file a request (deviation from Nest, owner decision 2026-12-20): a document
+     * files its own through {@link ApprovalsService#requestApproval}, with the figures it really has.
+     */
     @RestController
     @RequestMapping("/approvals")
     @Validated
@@ -127,28 +124,23 @@ public final class ApprovalControllers {
             return hub.summary();
         }
 
-        /** One request with every stage, assignees, decisions and document details. */
+        /** One request with every stage, assignees, decisions and document details; 404 unless the caller may read it. */
         @GetMapping("/{id}/timeline")
         public Map<String, Object> timeline(@PathVariable String id) {
             return hub.timeline(id);
         }
 
+        /** The newest requests the caller may read. */
         @GetMapping
         public List<Map<String, Object>> list(
                 @RequestParam(required = false) @OneOf({"pending", "approved", "rejected", "cancelled"}) String status,
                 @RequestParam(required = false) String entityType) {
-            return approvals.list(status, entityType);
+            return hub.list(status, entityType);
         }
 
         @GetMapping("/{id}")
         public Map<String, Object> findOne(@PathVariable String id) {
-            return approvals.findOne(id);
-        }
-
-        @PostMapping("/request")
-        @ResponseStatus(HttpStatus.CREATED)
-        public Map<String, Object> request(@Valid @RequestBody RequestApprovalRequest dto) {
-            return approvals.requestApproval(dto.entityType(), dto.entityId(), dto.snapshot(), dto.policyId());
+            return hub.findOne(id);
         }
 
         @PostMapping("/{id}/decide")
