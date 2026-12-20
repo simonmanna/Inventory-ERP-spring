@@ -19,15 +19,16 @@ import { HrLifecycleActions } from './HrLifecycleActions';
 import { EmployeeSalesTeamsCard } from './EmployeeSalesTeamsCard';
 import { tx } from '@/lib/i18n/tx';
 import { date as fmtDate, dateTime as fmtDateTime } from '@/lib/format';
+import { formatCurrency } from '@/lib/utils';
 
 const fmt = (n: number | string | null | undefined) =>
-  n === null || n === undefined ? '—' : `Rp ${Number(n).toLocaleString('id-ID')}`;
+  n === null || n === undefined ? '—' : formatCurrency(n);
 
 const date = (d: string | null | undefined) =>
-  d ? fmtDate(d, 'id-ID') : '—';
+  d ? fmtDate(d) : '—';
 
 const dateTime = (d: string | null | undefined) =>
-  d ? fmtDateTime(d, 'id-ID') : '—';
+  d ? fmtDateTime(d) : '—';
 
 const EMP_TYPE_STYLE: Record<string, string> = {
   FULL_TIME: 'bg-emerald-100 text-emerald-800',

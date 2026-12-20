@@ -33,7 +33,7 @@ from clearing into stock, COGS or expense.
 | G4 | Actual-weight basis from the weighbridge | Method `weight` uses the GRN line's `weighbridgeTicket.netKg` when present, otherwise product weight × qty. |
 | G5 | Approval routing by threshold | `landed_cost` approval rule from the policy layer (ROADMAP §1.8 open follow-up). |
 | G6 | Legacy single-GRN landed cost | It checks only `booksLockDate` (`LandedCostService.assertPeriodOpen` 329) and cannot be reversed. Use `FiscalPeriodControl`, and steer new use to vouchers through a UI hint. The parity route stays. |
-| G7 | Reconciliation | `GET /procurement/landed-cost-reports/reconciliation`: per voucher, Σ charges = Σ allocations + expensed + recoverable tax; clearing 2155 balance = posted vouchers − linked bills; accrual balance = open estimates. |
+| G7 | Reconciliation | `GET /procurement/landed-cost-reports/reconciliation`: per voucher, Σ charges = Σ allocations + expensed + recoverable tax; clearing 2155 balance = posted vouchers − linked bills; accrual balance = open estimates. Since Accounting Wave D14 (2026-12-18) the clearing row uses the nightly check I26's measure: charges waiting for their bill (link mode included) less supplier bills entered by hand on clearing, so a bill entered first, or left by a reversed voucher, is not shown as a difference ([accounting spec, D14](accounting.md#d14--the-landed-cost-reconciliation-report-measures-clearing-as-the-nightly-check-does-finding-n5)). |
 | G8 | Fleet own-transport | Own-truck haulage cost (`fleet` costing, V25) can be a charge with `billMode=none`, credit `fleet_cost_recovery` *(new)*, so internal transport is capitalised without an AP. |
 
 ## 3. Worked example: cement, four suppliers

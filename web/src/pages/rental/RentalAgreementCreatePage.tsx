@@ -9,8 +9,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { tx } from '@/lib/i18n/tx';
 import { companyInstant, dayFromToday, localDay } from '@/lib/dates';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 interface Line {
   productId: string;

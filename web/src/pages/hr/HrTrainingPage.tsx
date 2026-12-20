@@ -29,7 +29,7 @@ import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 import { date as fmtDate } from '@/lib/format';
 
-const date = (d: string | null) => (d ? fmtDate(d, 'id-ID') : '—');
+const date = (d: string | null) => (d ? fmtDate(d) : '—');
 
 const STATUS_STYLE: Record<string, string> = {
   ENROLLED: 'bg-sky-100 text-sky-800',

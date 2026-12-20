@@ -38,7 +38,7 @@ const DOCUMENT_TYPES = [
   'OTHER',
 ];
 
-const date = (d: string | null) => (d ? fmtDate(d, 'id-ID') : '—');
+const date = (d: string | null) => (d ? fmtDate(d) : '—');
 
 const daysUntil = (d: string | null) =>
   d ? Math.ceil((new Date(d).getTime() - Date.now()) / 86400000) : null;

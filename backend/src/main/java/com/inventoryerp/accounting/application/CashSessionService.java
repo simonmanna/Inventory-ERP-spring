@@ -2,6 +2,7 @@ package com.inventoryerp.accounting.application;
 
 import static com.inventoryerp.accounting.application.PostingService.plain;
 
+import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.BusinessZone;
@@ -153,13 +154,16 @@ public class CashSessionService {
     private final BigDecimal largeVarianceThreshold;
 
     private final CredentialGuard credentialGuard;
+    private final SegregationOfDutiesService sod;
 
     public CashSessionService(JdbcClient jdbc, EventBus events, AuditService audit, PasswordService password,
             PostingService posting, AccountDeterminationService determination, SessionReconciliation recon,
             PosPaymentMethodService paymentMethods, ObjectProvider<CashSessionHooks> hooks,
             PlatformTransactionManager txm,
-            @Value("${CASH_VARIANCE_APPROVAL_THRESHOLD:}") String threshold, CredentialGuard credentialGuard) {
+            @Value("${CASH_VARIANCE_APPROVAL_THRESHOLD:}") String threshold, CredentialGuard credentialGuard,
+            SegregationOfDutiesService sod) {
         this.credentialGuard = credentialGuard;
+        this.sod = sod;
         this.jdbc = jdbc;
         this.events = events;
         this.audit = audit;
@@ -1332,7 +1336,14 @@ public class CashSessionService {
         return given.isBlank() ? stored : stored + "\n" + given;
     }
 
-    /** {@code closed → reconciled} (variance approved, Z-report present, not the session cashier). */
+    /**
+     * {@code closed → reconciled} (variance approved, Z-report present, not the session cashier).
+     *
+     * <p>Accounting Wave D13 (owner decision 2026-12-18): "not the session cashier" is the separation-of-duties pair
+     * {@code cash_session_reconcile}, on in every company until it is switched off. A company with one user switches it
+     * off to make its shifts final (and close its periods); the cashier's own reconcile is then allowed and its audit
+     * entry says {@code selfReconciled}. A refusal is audited like every other pair's.
+     */
     @SuppressWarnings("unchecked")
     public Map<String, Object> reconcile(String sessionId, BigDecimal depositAmount, String notes) {
         String organizationId = org();
@@ -1347,7 +1358,10 @@ public class CashSessionService {
             if (!"closed".equals(s.get("status"))) {
                 throw ApiException.badRequest("Cannot reconcile session with status \"" + s.get("status") + "\" — must be closed first");
             }
-            if (userId != null && userId.equals(s.get("userId"))) {
+            boolean ownShift = userId != null && userId.equals(s.get("userId"));
+            if (ownShift && sod.enforced(SegregationOfDutiesService.CASH_SESSION_RECONCILE)) {
+                sod.recordBlocked(SegregationOfDutiesService.CASH_SESSION_RECONCILE, "CashSession", sessionId, userId,
+                        List.of(userId));
                 throw ApiException.forbidden("The session cashier cannot reconcile their own session");
             }
             if (SqlRows.dec(s, "closingDifference").signum() != 0 && !"approved".equals(s.get("varianceStatus"))) {
@@ -1370,7 +1384,8 @@ public class CashSessionService {
             jdbc.sql("UPDATE \"CashSession\" SET status = 'reconciled', notes = ?, \"updatedAt\" = now() WHERE id = ?")
                     .params(reconcileNotes((String) s.get("notes"), notes), sessionId).update();
             audit.recordInTx(AuditInput.of("CashSession", sessionId, "reconcile", Map.of("status", "closed"),
-                    body("status", "reconciled", "depositRecorded", depositAmount != null && depositAmount.signum() != 0)));
+                    body("status", "reconciled", "depositRecorded",
+                            depositAmount != null && depositAmount.signum() != 0, "selfReconciled", ownShift)));
             AfterCommit.run(() -> events.publish("cash.session.reconciled", body("organizationId", organizationId,
                     "sessionId", sessionId, "cashRegisterId", s.get("cashRegisterId"))));
             Map<String, Object> result = session(sessionId);

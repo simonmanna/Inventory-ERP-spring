@@ -14,6 +14,7 @@ import { HrPayrollGeneralPanel } from './HrPayrollGeneralPanel';
 import { HrPayGroupsPanel } from './HrPayGroupsPanel';
 import { tx } from '@/lib/i18n/tx';
 import { localDay } from '@/lib/dates';
+import { formatCurrency } from '@/lib/utils';
 
 const fmtPct = (r: number | null) => (r === null ? '—' : `${r * 100}%`);
 
@@ -117,7 +118,7 @@ export function HrPayrollSettingsPage() {
                         <p className="text-sm font-medium">{c.code} · {c.name}</p>
                         <p className="text-xs text-muted-foreground">
                           {c.componentType === 'ALLOWANCE' ? '+' : '−'}{' '}
-                          {c.calcMethod === 'FIXED' ? tx('Rp {{v1}}', { v1: Number(c.amount ?? 0).toLocaleString('id-ID') }) : fmtPct(c.rate)}
+                          {c.calcMethod === 'FIXED' ? formatCurrency(c.amount) : fmtPct(c.rate)}
                           {c.isTaxable ? tx(' · taxable') : tx(' · non-taxable')} · {c.isRecurring ? 'recurring' : 'one-off'}
                           {c.appliesTo ? ` · ${c.appliesTo.replace(/_/g, ' ')}` : ''}
                         </p>
@@ -153,7 +154,7 @@ export function HrPayrollSettingsPage() {
                       <p className="text-sm font-medium">{t.code} · {t.name} · {t.taxType.replace(/_/g, ' ')}</p>
                       <p className="text-xs text-muted-foreground">
                         {tx('Effective')} {t.effectiveFrom?.slice(0, 10)}{t.countryCode ? ` · ${t.countryCode}` : ''} ·{' '}
-                        {(t.brackets ?? []).map((b: any) => `Rp ${Number(b.fromAmount).toLocaleString('id-ID')}–${b.toAmount ? 'Rp ' + Number(b.toAmount).toLocaleString('id-ID') : '∞'} @ ${b.rate * 100}%`).join(' · ')}
+                        {(t.brackets ?? []).map((b: any) => `${formatCurrency(b.fromAmount)}–${b.toAmount ? formatCurrency(b.toAmount) : '∞'} @ ${b.rate * 100}%`).join(' · ')}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">

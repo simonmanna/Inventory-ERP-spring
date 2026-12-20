@@ -229,6 +229,31 @@ Tests: `HrPayrollV2IT` (net pay and remittance: no key refused, two at once pay 
 (final settlement). Both were red before the fix: a request without a key was accepted, and two payments of one
 settlement at once were both answered 201.
 
+### Accounting Wave D12: a paid payroll run is not reversed (owner-approved 2026-12-18)
+
+**Deviation from Nest.** Nest's `reverseRun` accepts an APPROVED or PAID run and reverses its journal only. Since the
+Track C payouts (HP-7 settlement, statutory remittances) post their own journals, reversing a run whose money had gone
+out left those payments posted: net pay payable and the statutory payables kept a debit balance with nothing to clear
+them (finding N1 of the Wave D review; the nightly check `payroll_net_pay` reports the net-pay part). The owner chose
+on 2026-12-18 to refuse the reversal instead of reversing the payments with it.
+
+- `POST /hr/payroll/runs/{id}/reverse` answers 400 when the run's net pay went out: status PAID, a net-pay payment
+  (`HrPayrollPayment` NET_PAY), a payslip marked paid, or a bank payment file with status SENT or PAID. Message: "A paid
+  payroll run cannot be reversed: its net pay has been paid or sent to the bank. Correct it in the next payroll run
+  with a one-off earning or deduction."
+- It also answers 400 when a statutory code the run carries was remitted for its period: "This payroll run cannot be
+  reversed: NSSF for its period has already been remitted. Correct it in the next payroll run with a one-off earning
+  or deduction." (the codes are listed).
+- A bank file set back to GENERATED (the bank cancelled it) no longer counts. DRAFT and CALCULATED runs, and APPROVED
+  runs with nothing paid, reverse as before. The message for other statuses stays Nest's ("Only APPROVED/PAID runs can
+  be reversed").
+- The run row and its period's remittance keys (the advisory keys `payRemittance` holds) are locked before the check,
+  so a payment and a reversal sent at the same moment cannot both pass.
+- Web: `/hr/payroll` already offered Reverse on APPROVED runs only; a refusal now shows its message.
+
+Tests: `HrPayrollV2IT.paidRunIsNotReversed` (bank file sent, payslip paid, NSSF remitted: each refused, nothing undone)
+and `engineV2Uganda` (a settled and remitted run is refused; before D12 its test reversed it as clean-up).
+
 ## Status
 
 140/140 routes (`HrController`, 11 services in `com.inventoryerp.hr.application`).

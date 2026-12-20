@@ -5,8 +5,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { dayFromToday, localDay } from '@/lib/dates';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 const STATUS_STYLES: Record<string, string> = {
   available: 'bg-emerald-100 text-emerald-800',

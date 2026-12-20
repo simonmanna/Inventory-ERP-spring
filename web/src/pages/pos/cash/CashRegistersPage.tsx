@@ -764,7 +764,9 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
   };
 
   // Wave D9: the review that makes a closed shift final. A period cannot be closed while a shift up to its end
-  // is still only closed. The server refuses the shift's own cashier and a variance that was not reviewed.
+  // is still only closed. The server refuses a variance that was not reviewed, and the shift's own cashier unless the
+  // company switched off "Till shift reconciliation" under Approval controls → Separation of duties (Wave D13, for a
+  // company with one user).
   const handleReconcile = async (sessionId: string) => {
     const note = window.prompt(
       tx('Reconcile this shift? It becomes final: bank its cash first. Note (optional):'),

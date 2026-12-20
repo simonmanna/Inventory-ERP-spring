@@ -203,7 +203,7 @@ IPR Phase 4 (2026-11-27, awaiting owner approval; evidence `docs/audits/ipr-evid
   `documents.DocumentPermissionCatalog`). `GET /auth/permissions` appends groups `document_<type>`,
   `documents_<category>_category` and `documents_any_type` (school types accepted but not offered).
 
-### Company time zone (ADR-S105, awaiting owner approval)
+### Company time zone (ADR-S105)
 
 Nest cuts days by the host's clock or by UTC. Here `Organization.timezone` cuts every business day
 ([ADR-S105](../adr/ADR-S105-company-time-zone.md) lists all deviations and the limits).
@@ -211,9 +211,10 @@ Nest cuts days by the host's clock or by UTC. Here `Organization.timezone` cuts 
 - **Java and SQL.** `BusinessZone` and the functions of V864 (`company_today`, `company_day`, `company_between`) are the
   only way to take "today" or the day of a moment. `CompanyDayGuardTest` refuses others.
 - **Connections.** `TenantBindingDataSource` sets `app.time_zone` with `app.org_id`, in the same round trip.
-- **Settings.** `PATCH /organizations/me/settings` answers 409 "The time zone cannot change to X: N posted journal
-  entries would move into or out of a closed period. Reopen the period first." (`TimeZoneLock`). A change takes effect
-  at once.
+- **Settings.** The company's zone is picked from a list under Settings → Company → Organization; the zone of the
+  installation is `APP_TIMEZONE`. `PATCH /organizations/me/settings` answers 409 "The time zone cannot change to X: N
+  posted journal entries would move into or out of a closed period. Reopen the period first." (`TimeZoneLock`). A change
+  takes effect at once.
 - **New company.** `POST /organizations/bootstrap` without `timezone` stores the zone of the installation
   (`APP_TIMEZONE`) instead of UTC.
 

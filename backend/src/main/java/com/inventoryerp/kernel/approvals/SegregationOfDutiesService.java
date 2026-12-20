@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -146,6 +147,18 @@ public class SegregationOfDutiesService {
     /** Wave D (D6): whoever sold a gift card, or put store credit on a customer, does not also write its balance off. */
     public static final String STORED_VALUE_WRITE_OFF = "stored_value_write_off";
 
+    /**
+     * Accounting Wave D13 (owner decision 2026-12-18): the shift's own cashier does not reconcile it. Nest enforces
+     * this in code for every company, so a company with a single user could never make a shift final and could
+     * never close a period with a till shift in it. It is now a pair that is on without a switch row (see
+     * {@link #ON_WITHOUT_A_RULE}), so every company keeps the rule until it switches it off; while it is off,
+     * {@code CashSessionService.reconcile} lets the cashier reconcile and marks the audit entry as self-reconciled.
+     */
+    public static final String CASH_SESSION_RECONCILE = "cash_session_reconcile";
+
+    /** Pairs that are enforced while a company has no switch row for them, unlike the rest of the catalogue. */
+    private static final Set<String> ON_WITHOUT_A_RULE = Set.of(CASH_SESSION_RECONCILE);
+
     static {
         PAIRS.put(POS_WRITE_OFF, new Pair(POS_WRITE_OFF, "POS bill write-off", "Rings up or bills the sale",
                 "Writes off its unpaid balance", false));
@@ -157,6 +170,8 @@ public class SegregationOfDutiesService {
                 "Reverses the settlement", false));
         PAIRS.put(BANK_STATEMENT_SIGNOFF, new Pair(BANK_STATEMENT_SIGNOFF, "Bank reconciliation sign-off",
                 "Matches or excludes the statement lines", "Signs off (locks) the reconciliation", false));
+        PAIRS.put(CASH_SESSION_RECONCILE, new Pair(CASH_SESSION_RECONCILE, "Till shift reconciliation",
+                "Works the shift (its cashier)", "Reconciles it (makes the shift final)", false));
     }
 
     private static final String NOW = "date_trunc('milliseconds', clock_timestamp())::timestamp(3)";
@@ -179,8 +194,12 @@ public class SegregationOfDutiesService {
         if (pair == null) {
             return false;
         }
-        return pair.alwaysOn() || jdbc.sql("SELECT count(*) FROM \"SodRule\" WHERE \"organizationId\" = ? AND"
-                + " \"pairKey\" = ? AND \"isActive\" = TRUE").params(org(), pairKey).query(Long.class).single() > 0;
+        if (pair.alwaysOn()) {
+            return true;
+        }
+        Boolean active = jdbc.sql("SELECT \"isActive\" FROM \"SodRule\" WHERE \"organizationId\" = ?"
+                + " AND \"pairKey\" = ?").params(org(), pairKey).query(Boolean.class).optional().orElse(null);
+        return active == null ? ON_WITHOUT_A_RULE.contains(pairKey) : active;
     }
 
     /**
@@ -282,7 +301,8 @@ public class SegregationOfDutiesService {
             Map<String, Object> r = rows.get(p.key());
             out.add(Obj.of("pairKey", p.key(), "name", p.name(), "maker", p.maker(), "checker", p.checker(),
                     "alwaysOn", p.alwaysOn(),
-                    "isActive", p.alwaysOn() || r != null && Boolean.TRUE.equals(r.get("isActive")),
+                    "isActive", p.alwaysOn() || (r == null ? ON_WITHOUT_A_RULE.contains(p.key())
+                            : Boolean.TRUE.equals(r.get("isActive"))),
                     "notes", r == null ? null : r.get("notes"),
                     "updatedBy", r == null ? null : r.get("updatedBy"),
                     "updatedAt", r == null ? null : r.get("updatedAt")));

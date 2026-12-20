@@ -30,7 +30,7 @@ import { tx } from '@/lib/i18n/tx';
 import { dateTime as fmtDateTime } from '@/lib/format';
 
 const dateTime = (d: string | null | undefined) =>
-  d ? fmtDateTime(d, 'id-ID') : 'Never';
+  d ? fmtDateTime(d) : 'Never';
 
 /**
  * The System Access panel of the Employee 360.

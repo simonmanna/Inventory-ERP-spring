@@ -16,7 +16,7 @@ import { tx } from '@/lib/i18n/tx';
 import { timeOfDay, date as fmtDate } from '@/lib/format';
 
 const time = timeOfDay;
-const date = (d: string | null) => (d ? fmtDate(d, 'id-ID') : '—');
+const date = (d: string | null) => (d ? fmtDate(d) : '—');
 
 const TODAY_STYLE: Record<string, string> = {
   PRESENT: 'bg-emerald-100 text-emerald-800',

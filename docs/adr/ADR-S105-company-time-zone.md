@@ -1,6 +1,7 @@
 # ADR-S105 — One company time zone cuts every business day
 
-- Status: **proposed** (built on `feat/company-time-zone`; the deviations below wait for the owner's approval)
+- Status: **accepted for merge** (owner, 2026-12-20, with the request that the time zone can be configured: decision 9).
+  The ten deviations below still wait for the owner's approval one by one
 - Extends: [ADR-S070](ADR-S070-org-local-accounting-day.md), which did this for the ledger only
 - Migration: **V864**
 - Code: `kernel/common/BusinessZone.java`, `kernel/tenancy/TenantBindingDataSource.java`,
@@ -58,6 +59,11 @@ in force on the day in question.
    refresh. It is refused (409) while it would move a posted journal
    entry into or out of a closed or locked period, or across the books lock date, because figures that were already
    reported would change. Reopen the period first.
+9. **The zone is a setting, not code** (owner's request, 2026-12-20). An administrator picks it under Settings → Company →
+   Organization from every zone of the time-zone database, by city or by offset; the list shows each zone's current
+   offset and time. The same picker is used for a branch. The zone of the installation is the setting `APP_TIMEZONE`.
+   No report, screen or job has a zone written into it. The one fixed zone is Kampala in the Ugandan tax interface
+   (EFRIS), because the tax authority stamps in its own time.
 
 **Kept on purpose**
 
@@ -104,6 +110,7 @@ hour earlier, also on a reprinted receipt. Steps:
 | `dates.test.ts` | The web gives the company's day, and prints stored times in company time, on devices in five zones |
 | `CompanyDayGuardTest`, `company-day-guard.test.ts` | No code cuts a day, and no screen prints a stored time, with UTC, the server's clock or the device's clock, except a short list with reasons |
 | `session-zone.test.ts` | A browser that stays signed in follows the company to its new zone |
+| `time-zone-select.test.tsx` | The setting offers every zone, finds a city, and shows the offset in force today |
 
 **Comparison with the previous version.** Both versions answered the same 4,625 requests on two equal copies of a
 database in use: every read route without a file answer (1,558), by month, week and day. No amount, quantity or status
