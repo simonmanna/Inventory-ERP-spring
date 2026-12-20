@@ -10,7 +10,7 @@ import { api, serverUnreachable } from '@/lib/api';
 import { apiErrorMessage, describeApiError } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
-import { useProductsForPos } from '@/features/pos/api';
+import { useTillProducts } from '@/features/pos/api';
 import { methodsByKind, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { lookupRowToHit, pickLookupRow } from '@/features/pos/retail-scan';
 import {
@@ -21,7 +21,7 @@ import { useNoReceiptReturn, useSellGiftCard, type NoReceiptReturnResult } from 
 import { CustomerDialog } from './CustomerDialog';
 import type { Customer } from './types';
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 const actionBtn = 'inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const sel = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm';
 
@@ -203,7 +203,7 @@ export const NoReceiptReturnButton: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
   const submitMut = useNoReceiptReturn();
-  const { data: catalog = [] } = useProductsForPos({});
+  const { data: catalog = [] } = useTillProducts({});
   const offline = serverUnreachable();
 
   useEffect(() => { if (!options.includes(refundTo) && options[0]) setRefundTo(options[0]); }, [options, refundTo]);

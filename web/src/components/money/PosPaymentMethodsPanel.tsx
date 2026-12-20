@@ -180,7 +180,7 @@ export function PosPaymentMethodsPanel() {
                   <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
                     {m.isActive ? tx('Shown at till') : tx('Hidden at till')}
                   </span>
-                  {m.requiresReference ? <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{tx('Asks for reference')}</span> : null}
+                  {m.requiresReference ? <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{tx('Reference required')}</span> : null}
                   {m.trackInShift ? <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{tx('Counted at shift close')}</span> : null}
                   {canUpdate || canDelete ? (
                     <span className="ml-auto flex gap-2 md:ml-0">
@@ -314,7 +314,7 @@ export function PosPaymentMethodsPanel() {
                   checked={form.requiresReference}
                   onChange={(e) => setForm({ ...form, requiresReference: e.target.checked })}
                 />
-                {tx('Require a transaction id (prompts only — never blocks a sale)')}
+                {tx('Require a transaction id (the till does not add the payment without it)')}
               </label>
               {form.kind !== 'cash' ? (
                 <label className="flex min-h-[44px] items-center gap-2">

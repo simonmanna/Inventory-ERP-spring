@@ -40,9 +40,11 @@ public class PosStockSnapshot {
                     + " AND \"deletedAt\" IS NULL").params(item.get("menuItemId"), orgId).query(Boolean.class)
                     .optional().orElse(null);
             List<Map<String, Object>> ingredients = new ArrayList<>();
-            for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM \"MenuProduct\""
-                    + " WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(item.get("menuItemId"), orgId))) {
-                ingredients.add(Obj.of("productId", ing.get("productId"), "quantity", PosSql.js(ing.get("quantity")),
+            for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity, \"uomId\""
+                    + " FROM \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                    .params(item.get("menuItemId"), orgId))) {
+                ingredients.add(Obj.of("productId", ing.get("productId"), "variantId", ing.get("variantId"),
+                        "quantity", PosSql.js(ing.get("quantity")),
                         "uomId", ing.get("uomId"), "uomFactor", frozenFactor(ing.get("productId"), ing.get("uomId"))));
             }
             Object multiplier = item.get("variantId") == null ? null : jdbc.sql("SELECT \"qtyMultiplier\" FROM"
@@ -56,12 +58,12 @@ public class PosStockSnapshot {
             boolean active = jdbc.sql("SELECT count(*) FROM \"Combo\" WHERE id = ? AND \"organizationId\" = ? AND \"isActive\" = true")
                     .params(item.get("comboId"), orgId).query(Long.class).single() > 0;
             if (active) {
-                for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT ci.id, ci.\"productId\", ci.quantity,"
+                for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT ci.id, ci.\"productId\", ci.\"variantId\", ci.quantity,"
                         + " p.\"trackInventory\", p.\"productType\"::text AS \"productType\", p.\"salesUomId\" FROM \"ComboItem\" ci"
                         + " LEFT JOIN \"Product\" p ON p.id = ci.\"productId\" WHERE ci.\"comboId\" = ?")
                         .param(item.get("comboId")))) {
                     components.add(Obj.of("id", c.get("id"), "productId", c.get("productId"),
-                            "quantity", PosSql.js(c.get("quantity")), "trackInventory", Boolean.TRUE.equals(c.get("trackInventory")),
+                            "variantId", c.get("variantId"), "quantity", PosSql.js(c.get("quantity")), "trackInventory", Boolean.TRUE.equals(c.get("trackInventory")),
                             "productType", c.get("productType"), "uomId", c.get("salesUomId"),
                             "uomFactor", frozenFactor(c.get("productId"), c.get("salesUomId"))));
                 }
@@ -96,7 +98,7 @@ public class PosStockSnapshot {
             for (Object o : PosSql.list(entry.get("ingredients"))) {
                 Map<String, Object> ing = PosSql.map(o);
                 out.add(new Object[] {ing.get("productId"), Money.qtyMul(ing.get("quantity"), effective), ing.get("uomId"),
-                        factorOf(ing), null});
+                        factorOf(ing), ing.get("variantId")});
             }
         } else if ("combo".equals(entry.get("kind"))) {
             for (Object o : PosSql.list(entry.get("components"))) {
@@ -106,7 +108,7 @@ public class PosStockSnapshot {
                     continue;
                 }
                 out.add(new Object[] {c.get("productId"), Money.qtyMul(c.get("quantity"), lineQty), c.get("uomId"),
-                        factorOf(c), null});
+                        factorOf(c), c.get("variantId")});
             }
         }
         for (Object o : PosSql.list(entry.get("extras"))) {

@@ -147,6 +147,20 @@ public class CashSessionController {
         return sessions.findOpen(registerId);
     }
 
+    /** POS readiness W4: the open shift for till staff without {@code cash_session:read}; identity only, no amounts. */
+    @GetMapping("/open-for-till")
+    @RequirePermissions(Permissions.POS__READ)
+    public Map<String, Object> findOpenForTill(@RequestParam(required = false) String registerId) {
+        return sessions.findOpenForTill(registerId);
+    }
+
+    /** POS readiness W5: the open shifts a device without a register of its own may join; identity only, no amounts. */
+    @GetMapping("/open-tills")
+    @RequirePermissions(Permissions.POS__READ)
+    public List<Map<String, Object>> openTills() {
+        return sessions.openTills();
+    }
+
     @GetMapping("/history")
     @RequirePermissions(Permissions.CASH_SESSION__READ)
     public Map<String, Object> history(@RequestParam(required = false) String page, @RequestParam(required = false) String perPage,
@@ -230,11 +244,19 @@ public class CashSessionController {
     @GetMapping("/{id}/expected")
     @RequirePermissions(Permissions.CASH_SESSION__READ)
     public Map<String, Object> expected(@PathVariable String id) {
-        BigDecimal value = sessions.expectedCash(id);
+        BigDecimal value = sessions.visibleExpectedCash(id); // null for a cashier who closes blind (W2)
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sessionId", id);
-        out.put("expectedCash", com.inventoryerp.accounting.application.PostingService.plain(value));
+        out.put("expectedCash", value == null ? null
+                : com.inventoryerp.accounting.application.PostingService.plain(value));
         return out;
+    }
+
+    /** POS readiness W3: the safe and bank accounts a cashier may send drawer cash to (no balances). */
+    @GetMapping("/{id}/drop-targets")
+    @RequirePermissions(Permissions.CASH_SESSION__OPEN)
+    public Map<String, Object> dropTargets(@PathVariable String id) {
+        return sessions.dropTargets(id);
     }
 
     @PostMapping("/open")

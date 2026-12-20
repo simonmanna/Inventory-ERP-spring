@@ -343,6 +343,14 @@ public class CashSessionService {
             if (existing > 0) {
                 throw ApiException.badRequest("A session is already open on register " + register.get("code"));
             }
+            // POS readiness W2 (2026-12-14): the location a register names is where its sales issue stock, with no
+            // fallback. One that was switched off or deleted since would fail the stock of every sale of the shift.
+            if (register.get("locationId") != null && jdbc.sql("SELECT count(*) FROM \"InventoryLocation\" WHERE id = ?"
+                    + " AND \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL")
+                    .params(register.get("locationId"), organizationId).query(Long.class).single() == 0) {
+                throw ApiException.badRequest("The stock location of register " + register.get("code")
+                        + " is no longer active. Choose an active location on the register before opening a shift");
+            }
             String drawerId = (String) register.get("defaultAccountId");
             String drawerCategory = drawerId == null ? null : categoryOf(drawerId);
             if (drawerCategory == null || !List.of("cash", "petty_cash").contains(drawerCategory)) {
@@ -994,6 +1002,59 @@ public class CashSessionService {
         });
     }
 
+    /**
+     * POS readiness W4: the open shift as a till shows it to staff who do not hold {@code cash_session:read} (a waiter
+     * who signs in by PIN on a till whose shift a cashier opened). The shift on the named register, else the caller's
+     * own. Identity only: no float, no counted or expected amounts, no movements.
+     */
+    public Map<String, Object> findOpenForTill(String cashRegisterId) {
+        return inTx(() -> {
+            String select = "SELECT s.id, s.\"cashRegisterId\", s.\"userId\", s.status, s.\"openedAt\", r.code, r.name,"
+                    + " r.\"branchId\", r.\"locationId\" FROM \"CashSession\" s JOIN \"CashRegister\" r"
+                    + " ON r.id = s.\"cashRegisterId\" WHERE s.\"organizationId\" = ? AND s.status = 'open'";
+            Map<String, Object> s = cashRegisterId != null
+                    ? SqlRows.one(jdbc.sql(select + " AND s.\"cashRegisterId\" = ? LIMIT 1").params(org(), cashRegisterId))
+                    : SqlRows.one(jdbc.sql(select + " AND s.\"userId\" = ? LIMIT 1").params(org(), TenantContext.userId()));
+            if (s == null) {
+                return null;
+            }
+            Map<String, Object> register = new LinkedHashMap<>();
+            register.put("id", s.get("cashRegisterId"));
+            for (String key : List.of("code", "name", "branchId", "locationId")) {
+                register.put(key, s.remove(key));
+            }
+            s.put("cashRegister", register);
+            return s;
+        });
+    }
+
+    /**
+     * POS readiness W5: the shifts that are open now, for a device that knows no register yet (a waiter's own tablet,
+     * on which no cashier has signed in). The device joins one of them and remembers its register. Identity only, as
+     * {@link #findOpenForTill}: the register, its branch, who opened the shift and when; no amounts.
+     */
+    public List<Map<String, Object>> openTills() {
+        return inTx(() -> {
+            List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT s.id, s.\"cashRegisterId\", s.\"userId\","
+                    + " s.status, s.\"openedAt\", r.code, r.name, r.\"branchId\", r.\"locationId\","
+                    + " b.name AS \"branchName\","
+                    + " NULLIF(TRIM(CONCAT(u.\"firstName\", ' ', u.\"lastName\")), '') AS \"cashierName\""
+                    + " FROM \"CashSession\" s JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\""
+                    + " LEFT JOIN \"Branch\" b ON b.id = r.\"branchId\" LEFT JOIN \"User\" u ON u.id = s.\"userId\""
+                    + " WHERE s.\"organizationId\" = ? AND s.status = 'open' ORDER BY r.code, s.\"openedAt\"")
+                    .param(org()));
+            for (Map<String, Object> s : rows) {
+                Map<String, Object> register = new LinkedHashMap<>();
+                register.put("id", s.get("cashRegisterId"));
+                for (String key : List.of("code", "name", "branchId", "locationId", "branchName")) {
+                    register.put(key, s.remove(key));
+                }
+                s.put("cashRegister", register);
+            }
+            return rows;
+        });
+    }
+
     /** Read-only expected cash. */
     public BigDecimal expectedCash(String sessionId) {
         return inTx(() -> {
@@ -1089,6 +1150,46 @@ public class CashSessionService {
             s.put("closingDifference", decOrNull(s, "closingDifference"));
             return s;
         });
+    }
+
+    /**
+     * POS readiness W3: where the cashier of an open shift may send drawer cash from the till. {@code safes} are the
+     * cash and petty-cash accounts that are no register's drawer (a safe drop is a pay-out to one of them);
+     * {@code banks} are the bank accounts (a deposit through {@link #recordBankDeposit}). The cashier holds no
+     * {@code account:read}, so the till cannot list accounts itself. No balance is returned.
+     */
+    public Map<String, Object> dropTargets(String sessionId) {
+        String organizationId = org();
+        Map<String, Object> s = session(sessionId);
+        if (s == null) {
+            throw ApiException.notFound("Cash session not found");
+        }
+        if (!Objects.equals(s.get("userId"), TenantContext.userId()) && !TenantContext.has("cash_session:reconcile")) {
+            throw ApiException.forbidden("This cash session belongs to a different cashier");
+        }
+        String drawer = registerCashAccount(s);
+        List<Map<String, Object>> safes = new ArrayList<>();
+        List<Map<String, Object>> banks = new ArrayList<>();
+        for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, a.\"bankName\", a.\"currencyId\","
+                + " c.key AS cat_key FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                + " WHERE a.\"organizationId\" = ? AND c.key IN ('cash', 'petty_cash', 'bank') AND a.\"isActive\" = true"
+                + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.id <> ?"
+                + " AND NOT EXISTS (SELECT 1 FROM \"CashRegister\" r WHERE r.\"organizationId\" = a.\"organizationId\""
+                + " AND r.\"defaultAccountId\" = a.id AND r.\"deletedAt\" IS NULL)"
+                + " AND NOT EXISTS (SELECT 1 FROM \"CashSession\" o WHERE o.\"organizationId\" = a.\"organizationId\""
+                + " AND o.status = 'open' AND o.\"drawerAccountId\" = a.id)"
+                + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").params(organizationId, drawer == null ? "" : drawer))) {
+            boolean bank = "bank".equals(a.get("cat_key"));
+            Map<String, Object> row = body("id", a.get("id"), "code", a.get("code"), "name", a.get("name"));
+            if (bank) {
+                row.put("bankName", a.get("bankName"));
+                row.put("currencyId", a.get("currencyId"));
+                banks.add(row);
+            } else {
+                safes.add(row);
+            }
+        }
+        return body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks);
     }
 
     // ------------------------------------------------------------------ banking / variance / reconcile
@@ -1432,7 +1533,36 @@ public class CashSessionService {
             if (s == null) {
                 throw ApiException.notFound("Session not found");
             }
-            return recon.reconcileSession(org(), s);
+            Map<String, Object> evidence = recon.reconcileSession(org(), s);
+            return blindFor(s) ? SessionReconciliation.blind(evidence, s.get("drawerAccountId")) : evidence;
+        });
+    }
+
+    /**
+     * POS readiness W2 (2026-12-14): whether the caller must not be told the cash an open drawer should hold — the
+     * organisation's tills close blind and the caller cannot approve a variance (a supervisor can). A closed shift is
+     * never blind: its count is done.
+     */
+    public boolean blindFor(Map<String, Object> session) {
+        if (session == null || !"open".equals(String.valueOf(session.get("status")))) {
+            return false;
+        }
+        if (TenantContext.permissions().contains(Permissions.CASH_SESSION__APPROVE_VARIANCE)) {
+            return false;
+        }
+        CashSessionHooks h = hooks.getIfAvailable();
+        return h != null && h.blindClose();
+    }
+
+    /** {@link #expectedCash} for the caller: {@code null} when the caller closes blind ({@link #blindFor}). */
+    public BigDecimal visibleExpectedCash(String sessionId) {
+        return inTx(() -> {
+            Map<String, Object> s = SqlRows.one(jdbc.sql("SELECT * FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(sessionId, org()));
+            if (s == null) {
+                throw ApiException.notFound("Cash session not found");
+            }
+            return blindFor(s) ? null : computeExpected(s);
         });
     }
 

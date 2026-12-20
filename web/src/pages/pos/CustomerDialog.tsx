@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useCustomers, useCreateCustomer } from './api';
+import { tillUserCan, useCustomers, useCreateCustomer } from './api';
 import type { Customer } from './types';
 import { tx } from '@/lib/i18n/tx';
 
@@ -25,6 +25,9 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
 
   const { data: list = [] } = useCustomers(q || undefined);
   const create = useCreateCustomer();
+  // W5: adding a customer needs `partner:create`. Staff without it are told so instead of being offered a form the
+  // server refuses.
+  const canCreate = tillUserCan('partner:create');
 
   useEffect(() => {
     if (!open) return;
@@ -47,7 +50,9 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
       <DialogContent className="sm:max-w-[750px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><User className="h-4 w-4" /> {tx('Attach customer')}</DialogTitle>
-          <DialogDescription>{tx('Search an existing customer or create a new one on the fly.')}</DialogDescription>
+          <DialogDescription>
+            {canCreate ? tx('Search an existing customer or create a new one on the fly.') : tx('Search an existing customer.')}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-2">
@@ -85,6 +90,7 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
           </div>
         </div>
 
+        {canCreate ? (
         <div className="border-t border-slate-200 pt-3">
           <p className="text-xs uppercase tracking-wider text-slate-500 font-bold mb-2 flex items-center gap-1">
             <UserPlus className="h-3 w-3" /> {tx('Create new')}
@@ -105,12 +111,19 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
           </div>
           {err ? <p className="text-xs text-rose-600 mt-1">{err}</p> : null}
         </div>
+        ) : (
+          <p className="border-t border-slate-200 pt-3 text-xs text-slate-500" data-testid="customer-create-not-allowed">
+            {tx('Not in the list? Ask a manager to add the customer.')}
+          </p>
+        )}
 
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
-          <Button onClick={createAndAttach} disabled={busy || !name.trim()}>
-            <UserPlus className="h-4 w-4 mr-1" /> {tx('Create & attach')}
-          </Button>
+          {canCreate ? (
+            <Button onClick={createAndAttach} disabled={busy || !name.trim()}>
+              <UserPlus className="h-4 w-4 mr-1" /> {tx('Create & attach')}
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

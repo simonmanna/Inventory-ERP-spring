@@ -17,7 +17,7 @@ import { api } from '@/lib/api';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString('id-ID')}`;
 
 interface RentalLine {
   productId: string;

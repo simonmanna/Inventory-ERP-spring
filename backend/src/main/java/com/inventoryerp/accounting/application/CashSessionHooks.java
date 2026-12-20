@@ -9,6 +9,14 @@ public interface CashSessionHooks {
     /** Post this shift's queued stock deductions now (best-effort). */
     default void drainStockPostings(String cashSessionId) {}
 
+    /**
+     * POS readiness W2 (2026-12-14): whether this organisation's tills close blind (the POS {@code blindClose}
+     * capability). A cashier then never gets the cash an open drawer should hold from the server.
+     */
+    default boolean blindClose() {
+        return false;
+    }
+
     /** Generate (and persist) the Z-report snapshot of a closed session; {@code false} when unavailable. */
     default boolean generateZReport(String cashSessionId) {
         return false;

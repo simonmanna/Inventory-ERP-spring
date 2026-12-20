@@ -914,7 +914,7 @@ on five pastry products: `menu_recipe` issues on 2026-11-08, 12-01 and 12-04.
 ### Terminals readiness W1 (2026-12-08, branch `phase/R-pos-ready-w1`; audit `docs/audits/2026-12-08-pos-terminals-readiness.md`)
 
 Deviations from Nest. Items 5 and 6 follow the owner decision of 2026-12-08 ("tab payments become real payments; the
-loyalty money routes become retry-safe"). Items 1–4 and the two ⚑ points await owner approval.
+loyalty money routes become retry-safe"). Items 1–4 and the two ⚑ points were approved by the owner on 2026-12-19 (all flagged points of W1 to W5).
 
 1. **An invoice line knows its order line** (`InvoiceItem.orderItemId`, V850, nullable, additive).
    - Before: the stock job and a restock refund matched an order line to its invoice line by `lineNumber`. A whole-line
@@ -1042,6 +1042,266 @@ Approved by the owner with the Wave D plan on 2026-12-14 (step D6, decision S5).
    switched under Approval controls (`PUT /approval-controls/sod-rules/{pairKey}`). A shop run by one person
    switches them off, as with the stock pairs.
 4. **The acting user** is the POS cashier when the request carries an `X-Pos-User` token, as everywhere else in POS.
+
+### Terminals readiness W2a — backend integration (2026-12-14, branch `phase/R-pos-ready-w2a`; audit `docs/audits/2026-12-08-pos-terminals-readiness.md`)
+
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5).
+
+1. **Block-policy items are refused at the till** (`PosInvoiceService.assertBlockedItemsInStock`). Nest sold the item
+   and the stock job failed after payment. Before the bill is written, the quantities of each stock-tracked product on
+   the order (product lines, recipe ingredients of tracked menu items, combo components) are summed in the base unit.
+   A product with stock policy `block` that the stock engine would refuse (negative stock off for it, or lot-tracked)
+   is refused with the engine's own message, `Insufficient stock for <name>: on hand <a>, requested <b>.`, when the
+   till's location holds less than that, not counting stock reserved for other documents. Whatever
+   `inventory.atpMode` says. An offline replay is never refused (owner decision 1 of the offline work).
+2. **A till without a stock location refuses a sale of stock** (same pass): `This till has no active stock location,
+   so the stock of <name> cannot be issued. Set the register's location or the POS stock location first`. Nest wrote
+   the sale and every stock job failed with "No active warehouse configured". A sale without stock-tracked lines is
+   not affected.
+3. **Register location rules.** `POST /cash-sessions/open` refuses a register whose named stock location is inactive
+   or deleted (`The stock location of register <code> is no longer active. …`). `POST` / `PATCH /cash-registers`
+   refuse a location that belongs to another branch than the register (`The register's stock location belongs to
+   another branch`); a location without a branch is accepted.
+4. **Till capture check in the base unit and per variant** (`assertTillCapture`): the serial count and the unexpired
+   stock are compared with the line quantity converted to the base unit, and the lot sums are read for the line's
+   variant. Nest compared the sales-unit quantity and summed every variant. ⚑ No test of its own (see the audit).
+5. **Sold vs issued** (`InventoryIntegrityService`): two report-only checks. `pos_sold_not_issued` fails for a product
+   line of a POS sale whose stock posting is done and that issued less than it sold (bills since V850, last 90 days;
+   recipe and combo lines are not compared). `pos_stock_abandoned` (informational, always ok) lists the sales whose
+   stock posting was abandoned. `GET /pos/posting-monitor/counts` adds `soldNotIssued.count`, and `health` is
+   `attention` while it is above zero. Abandoning a job already needed `pos:override` and a note.
+6. **Closed period (owner decision 2026-12-08).** A sale, or its payment, whose `occurredAt` is in a period that cannot
+   be posted to (books lock, closed fiscal period, or a settled VAT period: `PostingService.saleDateOpen`) is dated
+   now instead of being refused: `Invoice.issueDate`, its business date, the revenue entry and the payment. One open
+   `InventoryException` of kind `offline_closed_period` per bill records the device time; it is listed by
+   `GET /sync/stock-discrepancies` and never holds a period close. ⚑ The stock movement of such a sale is then also
+   effective today (it follows the bill's date). ⚑ Offline refunds and cash movements dated in a closed period are
+   still refused.
+7. **Blind close on the server.** With the `blindClose` capability on, a caller without
+   `cash_session:approve_variance` gets `null` for the cash figures of an **open** shift: `GET /pos/reports/x-report`
+   (`totals.expectedCash`, `cashCollected`, `cashRefunds`, the cash row of `byMethod`), `GET
+   /cash-sessions/{id}/reconciliation` (the same, plus `ledgerCash`, the drawer account's row, and `blind: true`) and
+   `GET /cash-sessions/{id}/expected` (`expectedCash`). Nest returned the figures and only the screen hid them.
+8. **POS-vs-ledger report** (`GET /reports/accounting/pos-gl-reconciliation`): compares the POS with the journal
+   entries the POS posted, not with the whole ledger (`scope: "pos"`). POS side: bills with an order, their refunds and
+   the no-receipt returns. Ledger side: entries of the POS sale and stock sources and their reversals; the cash-rounding
+   account counts as revenue. New `tenders` section: till payments per tender against their own journal entries.
+   ⚑ Back-office sales invoices (`Document`) are no longer part of this report.
+9. `GET /cash-sessions/tender-settlements/sources`: each source carries `directToBank` (a card or wallet method mapped
+   straight to a bank account, which has nothing to sweep and cannot match the processor's net deposits).
+
+Not done in W2a: a recipe ingredient or combo part as a product variant (`MenuProduct.variantId`). It also needs the
+recipe editor, so it moved to Wave 3.
+
+### Terminals readiness W2b — till screens (2026-12-16, branch `phase/R-pos-ready-w2b`, on top of W2a; web only)
+
+No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5).
+
+1. **Retail till, order changed elsewhere.** A settle refused because the order or its price moved
+   (`isStaleOrderError`) frees the payment, closes the dialog, reads the order again and asks the cashier to check
+   the total, as the restaurant till already did. An order settled or cancelled on another till is handled by the
+   existing `recoverClosedOrder`. A stale refusal of the save before the settle keeps the cart (it holds unsaved edits).
+2. **Receipt after a reload mid-payment.** `PendingSaleRecovery` hands the confirmed sale to the till, which opens
+   its receipt (retail: prints it when auto-print is on). It only showed a toast.
+3. **Cafe / restaurant payment dialog**: cash-rounded total (`rounding.cashTotal` of the quote; the server already
+   invoiced cash bills at it), the gift-card tender, and `expectedTotal` = the amount billed.
+4. ⚑ **Payment reference.** A method with `requiresReference` needs its transaction id before the tender is added.
+   The switch was labelled "prompts only — never blocks a sale"; the label now says the till does not add the
+   payment without it. Off by default per method. Enforced by the web till only (no server rule, Android unchanged).
+5. **Override button** in the payment dialog follows `discountApproval.tier1`, not a fixed 10 %.
+6. **Currency.** The POS screens print the organisation's currency code, or a plain number when it is not known; the
+   `'IDR'` fallback is gone (`features/pos/currency.ts`). The note-by-note count at shift close lists the notes and
+   coins of the organisation's currency. ⚑ The lists are a table in the web app (UGX, KES, TZS, RWF, SSP, ETB, IDR,
+   USD, EUR, GBP, AED, SAR, EGP; other currencies get 1-2-5 steps), not a server setting.
+7. A refund or a no-receipt return re-reads the shift's expected cash. Kitchen-screen bump, bulk and priority
+   failures are shown. A failed payment shows the server's reason before the transport's "Request failed…".
+8. **Blind close on the screens** (the server blanks the figures since W2a): shift close works out no difference
+   before the count, the handover count shows none, the X report and the payment accounts panel print "Hidden until
+   the count" instead of a zero.
+9. **Card and mobile money not yet in the bank**: the daily reconciliation shows the total with a link to Money →
+   Settlements (`UnsettledTenderNotice`, only for `cash_session:reconcile`); the shift close links there; a method
+   posted straight to a bank account (`directToBank`) is warned about there and on the settlement page.
+10. Posting monitor shows the `soldNotIssued` count with a link to the integrity report; `offline_closed_period` has
+    a label on the offline discrepancies page and the posting monitor.
+11. **Customer dialog on the till: sales on account.** It lists the customer's unpaid credit sales
+    (`GET /pos/credit/open?partnerId=`) and takes a payment for each through `POST /pos/invoices/:id/payments`, the
+    route the Receivables page uses. ⚑ The plan said to route this through `PosTabPaymentService` with a higher
+    limit; that would have changed what a tab balance means, so the existing per-invoice route is used and the
+    server is untouched. A tab payment is still limited to the tab balance.
+
+### Terminals readiness W3 — enhancements and evidence (2026-12-17, branch `phase/R-pos-ready-w3`, on top of W2b)
+
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5).
+Migration
+`V863__pos_recipe_combo_variant.sql`.
+
+1. **Recipe ingredient or combo component as a product variant** (`MenuProduct.variantId`, `ComboItem.variantId`).
+   Both named the product only, so a product kept per variant could not be issued by a recipe or a combo (the stock
+   engine refuses a variant product without its variant).
+   - `POST|PATCH /pos/menu/items` ingredients and `POST|PATCH /pos/modifiers/combos` items accept an optional
+     `variantId`. It must be a live, active variant of that product, else 400
+     `Recipe ingredient variant does not belong to its product` / `Combo component variant does not belong to its
+     product`. The same product may appear once per variant (unique index on product + variant).
+   - Responses add `variantId` and `variant {id, name, sku}` per ingredient; the combo list adds `variantId` and
+     `variantName` per item.
+   - The variant is used by the stock check at the till, the strict-stock need, the bill's reservation, the frozen
+     recipe snapshot, the stock issue and kitchen waste. `InvoiceItemRecipeIngredient.variantId` keeps it, so a
+     restock refund of a recipe line returns the units to the variant they left (the linked-row restock already read
+     the variant from the ledger; the older proportional path now does too).
+   - Unchanged: a combo line is never restocked by a refund (`Cannot restock this line type`); a recipe saved through
+     the menu API still stores no unit per ingredient.
+2. **`GET /pos/stock-levels?cashSessionId=`** (`pos:read`, new route, 256 POS routes). What the till can still sell
+   at its stock location, for the badge on the tiles: `products[] {productId, variantId, available}` = on hand minus
+   active reservations of every active stock-tracked product, in its sales unit; `menuItems[] {menuItemId, servings}`
+   = whole servings the recipe of an inventory-tracked menu item can still make (its scarcest tracked ingredient). A
+   product or recipe whose unit does not convert is left out. Read-only and informative: checkout still applies the
+   stock rules. Without a stock location the lists are empty. The figures follow the stock ledger: a sale shows once
+   its stock is posted (at once for a direct checkout, up to about 30 seconds for a settled order).
+3. **`GET /cash-sessions/{id}/drop-targets`** (`cash_session:open`, new route). The safe accounts (categories `cash`
+   and `petty_cash` that are no register's drawer) and the bank accounts a cashier may send drawer cash to, without
+   balances. Only the shift's cashier or a holder of `cash_session:reconcile`; a cashier holds no `account:read`, so
+   the till could not list accounts.
+4. **Safe drop and bank deposit on both tills** (More dialog). A safe drop is the existing pay-out
+   (`POST /cash-sessions/movement`, reason `Safe drop[: note]`) to a safe, so it needs a manager's e-mail and PIN as
+   every cash-out does. A bank deposit is the existing `POST /cash-sessions/{id}/banking` from the open shift, which
+   the shift's cashier may do alone. ⚑ That difference is the server's existing rule, kept as it is. Both need a
+   connection. The cafe / restaurant till also gets Cash In, Cash Out and No sale, which only the retail till had.
+5. **Stock badge on the tiles** of both tills: the quantity left, amber at 5 or fewer, red "Out of stock" at zero;
+   no badge for an item that is not stock-tracked. Refreshed every minute and after each sale. ⚑ The low level (5) is
+   one constant in the web app (`LOW_STOCK_AT`), not a setting per product.
+6. **Alerts** (alerts module, both hourly, in-app + e-mail, recipients default to holders of `pos:override`):
+   - `pos_print_failed` (`PosPrintAlertSource`): kitchen tickets that failed (critical), may not have printed, or
+     are still queued after the threshold hours (a queued ticket always gets 10 minutes); one alert per printer or
+     station and state.
+   - `pos_fiscal_failed` (`PosFiscalAlertSource`): POS fiscal operations that failed (critical) or are unanswered
+     after the threshold hours (default 1). No rows, no alert, for a shop without a fiscal provider.
+   - Gauges `erp_pos_print_jobs_failed`, `erp_pos_print_jobs_stuck`, `erp_pos_fiscal_failed`, `erp_pos_fiscal_stuck`
+     with four rules in `infra/monitoring/alerts.yml`.
+7. **Recipe and combo editors** (web) show a variant picker next to a product that has variants.
+8. **Found by the browser pass, web only** (no route or rule changed):
+   - Cash In / Cash Out on the till asked for the whole chart of accounts as soon as a shift opened; a cashier holds
+     no `account:read`, so every shift start showed "Missing required permission(s): account:read". The list is now
+     loaded when the dialog opens, and a till user without `account:read` gets the safes and banks of
+     `GET /cash-sessions/{id}/drop-targets` instead (no request to `/accounts`).
+   - The closing statement asks for the frozen Z report only when the till user holds `pos:reports`; a cashier
+     without it got a refused request at every close (the statement already fell back to the last polled figures).
+   - The PIN screen comes back whenever the till has no PIN cashier. When the cashier's sign-in ended while the till
+     was on screen (the 12-hour token ran out, the cashier was taken off the tills, or the POS mode was changed), the
+     till showed no PIN screen and carried on as the signed-in office user: sales were refused with "This register is
+     open under another cashier", or, with a shared drawer, recorded under the office user.
+
+Tests: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT` (catalog 15), `PosSaleIT` route matrix 256; web
+`w3-till.test.ts` (7).
+Evidence: the scripted drills and the browser pass, in
+`docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 3 — what was changed").
+
+### Terminals readiness W4 — till read routes (2026-12-18, branch `phase/R-pos-ready-w4`, on top of W3)
+
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5). No migration; no seeded role
+changed.
+
+**Why.** At the till the server makes the PIN cashier the acting user, permission checks included. The seeded
+Cashier and Waiter roles (as in the Nest seed) hold the POS permissions and none of the back-office reads
+`cash_register:read`, `product:read`, `product_category:read`, `user:read`. The web till read its registers,
+products, categories, variants and staff from the back-office lists, so a cashier who signed in herself could not
+pick a register to open a shift (both tills) and the retail till showed no products. It only worked while the lists
+had been loaded by an office user in the same browser. Owner decision 2026-12-18: the till gets its own read routes;
+a cashier needs no back-office permission and sees no cost price.
+
+1. ⚑ **New read routes** (six; 260 POS routes):
+
+   | Route | Permission | The till used before |
+   |---|---|---|
+   | `GET /cash-registers/for-till` | `cash_session:open` | `GET /cash-registers` (`cash_register:read`) |
+   | `GET /cash-sessions/open-for-till` | `pos:read` | `GET /cash-sessions/open` (`cash_session:read`), for staff without that permission |
+   | `GET /pos/catalog/products` | `pos:read` | `GET /products` (`product:read`) |
+   | `GET /pos/catalog/categories` | `pos:read` | `GET /product-categories` (`product_category:read`) |
+   | `GET /pos/catalog/resolve-barcode` | `pos:read` | `GET /products/resolve-barcode` (`product:read`) |
+   | `GET /pos/catalog/variants` | `pos:read` | `GET /product-variants` (`product:read`) |
+
+   - `/cash-registers/for-till`: a plain array of the organisation's active registers, `id`, `code`, `name`,
+     `branchId`, `locationId`, by code. No drawer account. `cash_session:open` is what opening a shift already needs
+     (and what `GET /cash-registers/{id}/drawer-balance` asks), so a waiter, who does not open shifts, is refused.
+   - `/cash-sessions/open-for-till?registerId=`: the open shift on the named register, else the caller's own; an
+     empty 200 when there is none (as `GET /cash-sessions/open`). Only `id`, `cashRegisterId`, `userId`, `status`,
+     `openedAt` and `cashRegister` (`id`, `code`, `name`, `branchId`, `locationId`): no float, no counted or expected
+     amount, no movements. The seeded Waiter role holds no `cash_session:*` permission, so a waiter who signed in by
+     PIN on a till whose shift a cashier had opened was shown "Open your shift" and could not take an order.
+   - `/pos/catalog/products`: the list envelope, paging, `search` and `categoryId` of `GET /products` (active products
+     only, same order, same `meta`), each row cut down to an allow-list (`PosCatalogService.PRODUCT_FIELDS`): identity,
+     barcode, name, image, category (`id`, `name`), selling units, tax, sales price, tracking flags, packagings. Left
+     out: `costPrice`, `costingMethod`, supplier, purchase unit, the ledger-account overrides, stock re-order levels,
+     rental figures, custom fields. `units[]` keeps only the units the product is sold in, without `purchasePrice`
+     and `isPurchase`.
+   - `/pos/catalog/categories`: a plain array of `id`, `name`, `parentId`, by name (no ledger accounts).
+   - `/pos/catalog/resolve-barcode?code=`: as `GET /products/resolve-barcode` (product, variant or packaging
+     barcode; an empty 200 when nothing matches), with `product` cut down as above.
+   - `/pos/catalog/variants?productId=`: the product's active variants as `GET /product-variants?productId=` lists
+     them, without `costPrice`. No product named: an empty array.
+   - Every route is filtered by the caller's organisation. The back-office routes are unchanged.
+2. **Staff names.** The shift handover dialog read `GET /users` (`user:read`). It now reads the existing
+   `GET /pos/auth/staff` (`pos:read`), the list the PIN screen already uses, and only while the dialog is open.
+   ⚑ The incoming cashier and the approving manager are therefore picked from the staff who may work a till, not from
+   every active user.
+3. **Web.** `ShiftOpenDialog` reads `/cash-registers/for-till` (only for a till user who holds `cash_session:open`);
+   the retail till (`RetailTerminal`, the no-receipt return picker in `RetailExtrasDialogs`, `ProductVariantDialog`)
+   reads the catalogue routes through `useTillProducts`, `useTillCategories`, `useTillVariantOptions`. Back-office
+   screens that share the product picker (orders, rental) keep `GET /products`. The offline catalogue (pulled
+   `products` scope and the last good answer) works as before; the new query keys are classified in
+   `web/src/lib/offline/cache-policy.ts`.
+4. **Waiter on a shared till (web).** The till asks `/cash-sessions/open` when the signed-in staff member holds
+   `cash_session:read` and `/cash-sessions/open-for-till` otherwise. A till that finds a shift remembers its register
+   (as it already did when the shift was opened on it), so staff who sign in by PIN afterwards find the same shift.
+   Staff who cannot open a shift see "No shift is open on this till. Ask a cashier to open the shift…" instead of the
+   open-shift form, and the top bar's shift button is shown only to staff who may open (when closed) or close (when
+   open) a shift. Not changed: whether a waiter may take a payment on the cashier's drawer. That is the existing rule
+   ("This register is open under another cashier…" unless the shared-drawer setting is on).
+5. **Home page.** The dashboard asked `GET /products` for its product count whatever the user's permissions, a
+   refused request on every cashier sign-in. It now asks, and shows the tile, only with `product:read`.
+6. Not changed: the Android till (it reads the catalogue through `/sync/pull`), the cafe / restaurant menu (already
+   POS routes), and what a till role may do. A cashier adding a new customer still needs `partner:create`.
+7. ⚑ **Products the till may not sell (live test 2026-12-18).** `GET /pos/catalog/products` and the `product` of
+   `GET /pos/catalog/resolve-barcode` carry `saleBlocked: true` on a product the lifecycle policy blocks for the till
+   (ADR-S086 §6: not released yet, obsolete). The key is absent on every other product. The retail grid gives such a
+   product no tile, no search hit and no place in the category counts (`features/pos/sale-blocked.ts`; the first
+   version filtered the mapped tile objects, which do not carry the flag, and hid nothing on live). The order routes
+   are unchanged: they still refuse it (`LIFECYCLE_BLOCKED`), so a scan or an
+   older till gets the same message as before. Before, the tile was shown and the sale refused on the first tap.
+8. **Open shift and close shift (web, live test 2026-12-18).** The open-shift dialog starts on the register this
+   device used last (it started on the first register by code). The wallet and bank table of the shift close shows
+   cash banked from the drawer, settlements and transfers in a "Banked / moved" column when there are any; on a
+   blind close the Expected column is hidden and banked cash looked like an unexplained bank variance.
+
+Tests: `PosTillCatalogIT` (7), web `live-test-fixes.test.ts` (4): the seeded Cashier and Waiter roles read every till route and are still refused on
+the back-office lists; no cost in any row; the open shift for a waiter without any amount; refusal without the
+permission; nothing of another organisation.
+`PosSaleIT` route matrix 260.
+Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 4").
+
+### Terminals readiness W5 — a waiter's own device, customer form, receipt header (2026-12-19)
+
+Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-12-19 (all flagged points of W1 to W5). No migration; no seeded role
+changed.
+
+1. ⚑ **A device joins an open till.** New read route `GET /cash-sessions/open-tills` (`pos:read`): the shifts that
+   are open now, each with its register (`id`, `code`, `name`, `branchId`, `locationId`, `branchName`), the cashier's
+   name and `openedAt`; no float, no counted or expected amount, no movement (the same rule as
+   `/cash-sessions/open-for-till`). The locked till screen of both tills lists them. Tapping one makes the device
+   remember that register (`pos-register:<orgId>`, as when a shift is opened or found on it), and the till works on
+   that shift. Before, a waiter's own tablet (no cashier had signed in on it) showed "No shift is open on this till"
+   and could not be used. What the waiter may do on the shift is unchanged: the server's rules for another cashier's
+   drawer (shared-drawer setting) apply as before. Staff who may open a shift see the list under the "Open shift"
+   button; the list refreshes every 15 s while the till is locked.
+2. **Adding a customer at the till.** The customer dialog offers the "Create new" form only to staff who hold
+   `partner:create`; others read "Not in the list? Ask a manager to add the customer." Before, the form was shown and
+   the server refused it. Whether cashiers get `partner:create` stays a role setting.
+3. ⚑ **Receipt header.** Receipts (text, HTML, PDF, 48-column ticket) print the address lines and the phone only when
+   they hold something. Nest printed both address lines and "Tel:" / "Telephone:" always, so a company without an
+   address or phone got empty lines and a bare "Tel:" under its name (seen on live DEMO).
+
+Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `pos:read`, nothing of another
+organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
+Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
 
 ## Status
 

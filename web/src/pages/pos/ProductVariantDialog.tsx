@@ -3,17 +3,17 @@ import { Package, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/stores/auth.store';
-import { useProductVariantOptions, type VariantOption } from '@/features/products/variants-api';
+import { useTillVariantOptions, type TillVariantOption } from '@/features/pos/api';
 import { tx } from '@/lib/i18n/tx';
 
 const fmt = (n: number | string) =>
-  `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+  `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
 interface Props {
   /** The product being sold; `null` closes the dialog. */
   product: { id: string; name: string } | null;
   onClose: () => void;
-  onPick: (variant: VariantOption) => void;
+  onPick: (variant: TillVariantOption) => void;
 }
 
 /**
@@ -22,7 +22,7 @@ interface Props {
  * one tap adds that variant to the cart.
  */
 export const ProductVariantDialog: React.FC<Props> = ({ product, onClose, onPick }) => {
-  const { data: variants = [], isLoading } = useProductVariantOptions(product?.id, !!product);
+  const { data: variants = [], isLoading } = useTillVariantOptions(product?.id, !!product);
 
   return (
     <Dialog open={!!product} onOpenChange={(o) => !o && onClose()}>

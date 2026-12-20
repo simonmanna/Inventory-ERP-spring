@@ -39,12 +39,15 @@ import { useSerialScanner } from './use-serial-scanner';
 import { loadScannerSettings, saveScannerSettings, type ScanSource, type ScannerSettings } from '@/features/pos/hw-scanner';
 import { PendingCashOperations } from './PendingCashOperations';
 import { NoSaleButton, CashInOutButton } from './cash/CashRegistersPage';
+import { useTillCashActions } from './cash/TillCashDialogs';
+import { tillUserCan, useTillStockLevels } from './api';
+import { JoinOpenTill } from './JoinOpenTill';
+import { productStockIndex } from '@/features/pos/stock-badge';
 import { SerialCaptureDialog, PriceOverrideDialog } from './RetailLineDialogs';
 import { GiftCardButton, NoReceiptReturnButton } from './RetailExtrasDialogs';
-import type { VariantOption } from '@/features/products/variants-api';
 
-import { useProductsForPos } from '@/features/pos/api';
-import { useProductCategories } from '@/features/products/api';
+import { useTillCategories, useTillProducts, type TillVariantOption } from '@/features/pos/api';
+import { withoutSaleBlocked } from '@/features/pos/sale-blocked';
 import {
   useOpenSession, useCheckout, useStoreCredit, useReprintReceipt, useCreateOrder, useCreditInfo,
   useOrdersList, useResumeOrder, useSettleOrder, useSaveOrderItems, useCancelOrder, useVoidOrderItem, type OrderLineBody,
@@ -53,7 +56,7 @@ import { useCombos } from './pos-features-api';
 import { usePosSettings } from '@/features/pos/api';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
 import { isRecordedOffline, type RecordedOfflineError } from '@/features/pos/pos-ops';
-import { resolveCapabilities } from '@/features/pos/capabilities';
+import { isStaleOrderError, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   WedgeBuffer, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
   resolveBarcodeToHit, scanTargetBlocked, cameraScanAvailability, type ScanHit,
@@ -99,7 +102,7 @@ const needsApproval = (msg: string) => /manager (override|approval)/i.test(msg);
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto
   ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
 function cartToReceiptLines(ls: CartLine[]): ReceiptLine[] {
   return ls.map((l) => ({
@@ -122,29 +125,38 @@ const RetailTerminal: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const posUser = usePosAuthStore((s) => s.user);
   const [showPosLogin, setShowPosLogin] = useState(!usePosAuthStore.getState().user);
+  /* W3: the PIN screen comes back whenever the till has no PIN cashier. The cashier's sign-in can end while the till
+   * is on screen (token expired, cashier taken off the tills, POS mode changed); the till then carried on as the
+   * signed-in office user with no PIN screen. */
+  useEffect(() => {
+    if (!posUser) setShowPosLogin(true);
+  }, [posUser]);
 
   /* ============== Catalog (product-based) ============== */
   const [search, setSearch] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   // R-series: the FULL catalog (every page, offline-cached) — scans and the grid never miss a product past row 200.
-  const { data: allProducts = [] } = useProductsForPos({});
+  const { data: allProducts = [] } = useTillProducts({});
+  // What the grid, the search and the category counts show: not a product the lifecycle policy keeps off the till.
+  // `allProducts` stays complete for scans, so a scanned blocked product still gets the server's own refusal.
+  const tileProducts = useMemo(() => withoutSaleBlocked(allProducts), [allProducts]);
   // Name search: typing (no Enter) searches by name on the server, debounced; never a scan.
   const [nameQuery, setNameQuery] = useState('');
   useEffect(() => {
     const t = setTimeout(() => setNameQuery(search.trim().length >= 2 ? search.trim() : ''), 300);
     return () => clearTimeout(t);
   }, [search]);
-  const { data: searchHits, isError: searchFailed } = useProductsForPos({ search: nameQuery || undefined, categoryId: activeCategory });
+  const { data: searchHits, isError: searchFailed } = useTillProducts({ search: nameQuery || undefined, categoryId: activeCategory });
   const products = useMemo(() => {
-    const scoped = activeCategory ? allProducts.filter((p: any) => p.categoryId === activeCategory) : allProducts;
+    const scoped = activeCategory ? tileProducts.filter((p: any) => p.categoryId === activeCategory) : tileProducts;
     if (!nameQuery) return scoped;
-    if (searchHits && !searchFailed && !serverUnreachable()) return searchHits;
+    if (searchHits && !searchFailed && !serverUnreachable()) return withoutSaleBlocked(searchHits);
     const term = nameQuery.toLowerCase();
     return scoped.filter((p: any) => p.name.toLowerCase().includes(term) || (p.sku ?? '').toLowerCase().includes(term)
       || (p.barcode ?? '') === nameQuery);
-  }, [allProducts, activeCategory, nameQuery, searchHits, searchFailed]);
-  const { data: productCategories = [] } = useProductCategories();
+  }, [tileProducts, activeCategory, nameQuery, searchHits, searchFailed]);
+  const { data: productCategories = [] } = useTillCategories();
 
   const categories = useMemo(
     () => productCategories.map((c: any) => ({ id: c.id, name: c.name })),
@@ -154,13 +166,13 @@ const RetailTerminal: React.FC = () => {
   const categoryStats = useMemo(() => {
     const counts: Record<string, number> = {};
     const thumbs: Record<string, string> = {};
-    for (const p of allProducts as any[]) {
+    for (const p of tileProducts as any[]) {
       if (!p.categoryId) continue;
       counts[p.categoryId] = (counts[p.categoryId] ?? 0) + 1;
       if (!thumbs[p.categoryId] && p.image) thumbs[p.categoryId] = resolveAssetUrl(p.image) as string;
     }
     return { counts, thumbs };
-  }, [allProducts]);
+  }, [tileProducts]);
 
   const catalogItems = useMemo(() => {
     return products
@@ -196,7 +208,7 @@ const RetailTerminal: React.FC = () => {
         image: resolveAssetUrl(c.imageUrl) ?? null,
         isCombo: true,
         comboSummary: c.items
-          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}`)
+          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}${it.variantName ? ` (${it.variantName})` : ''}`)
           .join(' + '),
       }));
   }, [combos, activeCategory, nameQuery]);
@@ -206,6 +218,10 @@ const RetailTerminal: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  // W3: safe drop and bank deposit in the More dialog; stock badges on the tiles.
+  const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, offline: serverUnreachable() });
+  const stockLevels = useTillStockLevels(session?.id, !!session);
+  const productStock = useMemo(() => productStockIndex(stockLevels.data), [stockLevels.data]);
   const [showOpenShift, setShowOpenShift] = useState(false);
   const [showCloseShift, setShowCloseShift] = useState(false);
 
@@ -250,6 +266,9 @@ const RetailTerminal: React.FC = () => {
     customerName?: string; customerId?: string;
     fiscal?: { fdn?: string | null; verificationCode?: string | null; qrCode?: string | null } | null;
   } | null>(null);
+  // W3: a finished sale changes what is left on the shelf; refresh the tile badges.
+  const refetchStockLevels = stockLevels.refetch;
+  useEffect(() => { if (lastCompleted) void refetchStockLevels(); }, [lastCompleted, refetchStockLevels]);
   // The reprint route needs pos:override (PosReceiptsController @RequirePermissions(POS__OVERRIDE)).
   const canReprint = usePosAuthStore((s) => s.user?.permissions?.includes('pos:override') ?? false);
   const canRefund = usePosAuthStore((s) => s.user?.permissions?.includes('pos:refund') ?? false);
@@ -659,7 +678,7 @@ const RetailTerminal: React.FC = () => {
     }
   }, [locked, retail?.expiredStock, retail?.serialCapture, requestSerials, addLine]);
 
-  const onPickVariant = useCallback((v: VariantOption) => {
+  const onPickVariant = useCallback((v: TillVariantOption) => {
     const product = variantProduct;
     setVariantProduct(null);
     if (!product) return;
@@ -725,7 +744,7 @@ const RetailTerminal: React.FC = () => {
         if (row) hit = lookupRowToHit(row);
         else {
           // Pack / case and variant barcodes on a server whose lookup does not search them yet.
-          const r2 = await api.get('/products/resolve-barcode', { params: { code } });
+          const r2 = await api.get('/pos/catalog/resolve-barcode', { params: { code } });
           hit = resolveBarcodeToHit(r2.data);
         }
       } catch (e: any) {
@@ -955,6 +974,33 @@ const RetailTerminal: React.FC = () => {
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
   };
 
+  /**
+   * POS readiness W2b — the settle was refused because the order or its price moved (another till edited it, a price
+   * changed). Nothing was committed: free the payment, close the dialog, read the order again and let the cashier
+   * check the new total and charge again. Before, the till showed the bare refusal and kept the old cart.
+   */
+  const recoverStaleSettle = async (id: string) => {
+    const key = useCartStore.getState().idempotencyKey;
+    await removePending(key).catch(() => undefined);
+    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
+    setShowPayment(false);
+    if (await recoverClosedOrder(id)) return;
+    try {
+      const view: any = await resumeOrderMut.mutateAsync(id);
+      if (useCartStore.getState().orderId !== id || !view?.id) return;
+      const cartLines = (view.lines ?? []).map(serverLineToCart);
+      flushQtyDrops();
+      useCartStore.getState().load(cartLines, draftRestore(view));
+      setOrderId(id);
+      setTabVersion(view.version);
+      orderSaveSig.current = orderSig(cartLines);
+      void saleQuote.refetch();
+      toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
+    } catch {
+      toast.error(tx('Could not re-read this order. Your cart is preserved — try again.'));
+    }
+  };
+
   const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error(tx('A current server price quote is required before payment'));
     const isCredit = input.settleMode === 'credit';
@@ -1021,8 +1067,11 @@ const RetailTerminal: React.FC = () => {
     // checkout below, replacing that order (`replacesOrderId`), so the till keeps selling.
     const activeOrderId = useCartStore.getState().orderId;
     if (activeOrderId && !serverUnreachable()) {
+      /** True once the cart's latest lines are on the server: only then is a reload safe (nothing local to lose). */
+      let saved = false;
       try {
         await flushCurrentOrder();
+        saved = true;
         const res: any = await settleOrderMut.mutateAsync({
           orderId: activeOrderId,
           tenders: input.tenders,
@@ -1044,6 +1093,7 @@ const RetailTerminal: React.FC = () => {
         return;
       } catch (e: any) {
         if (isRecordedOffline(e)) { finishOfflineSale(e); return; }
+        if (saved && isStaleOrderError(e)) { await recoverStaleSettle(activeOrderId); return; }
         if (!shouldFallbackToCheckout(e)) {
           await releaseAfterRefusal(e);
           const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
@@ -1161,6 +1211,7 @@ const RetailTerminal: React.FC = () => {
     { key: 'cash-in', icon: Plus, label: tx('Cash In'), title: tx('Put cash into the drawer'), onClick: () => setShowCashIn(true) },
     { key: 'cash-out', icon: Minus, label: tx('Cash Out'), title: tx('Take cash out of the drawer'), onClick: () => setShowCashOut(true) },
     { key: 'no-sale', icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setShowNoSale(true) },
+    ...tillCash.actions,
     ...(canCheckout ? [{ key: 'gift-card', icon: Ticket, label: tx('Gift card'), disabled: offlineNow,
       title: offlineNow ? tx('Gift cards need a connection to the server.') : tx('Gift card'),
       onClick: () => setShowGiftCard(true) }] : []),
@@ -1174,7 +1225,18 @@ const RetailTerminal: React.FC = () => {
 
   return (
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
-      <PendingSaleRecovery />
+      <PendingSaleRecovery onRecovered={(sale) => {
+        // W2b: a payment confirmed after a reload opens its receipt (and prints it when auto-print is on).
+        setShowPayment(false);
+        setCustomer(null);
+        setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
+        if (retail?.autoPrintReceipt && sale.invoiceId) {
+          api.post<{ ok: boolean; message?: string }>(`/pos/receipts/${sale.invoiceId}/print`)
+            .then((r) => { if (r.data?.ok === false) toast.warning(r.data.message ?? tx('Printer error')); })
+            .catch((e: any) => toast.error(e?.response?.data?.message || tx('Print failed')));
+        }
+        refetchSession();
+      }} />
       {showCamera && <CameraScanPanel onCode={onCameraCode} onClose={closeCamera} />}
       <PendingCashOperations />
       {showPosLogin && !posUser ? (
@@ -1239,12 +1301,26 @@ const RetailTerminal: React.FC = () => {
         {locked ? (
           <div className="pos-lock-overlay-pro">
             <div className="pos-lock-icon"><LockIcon className="h-10 w-10" /></div>
-            <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
-            <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
-            <button type="button" onClick={() => setShowOpenShift(true)} className="pos-action-btn-pro bg-emerald h-12 px-6"
-              style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}>
-              <ShoppingBag className="pos-action-icon" /> {tx('Open shift')}
-            </button>
+            {/* W4: staff who cannot open a shift (a waiter) are told to fetch a cashier instead of being offered the form. */}
+            {tillUserCan('cash_session:open') ? (
+              <>
+                <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
+                <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
+                <button type="button" onClick={() => setShowOpenShift(true)} className="pos-action-btn-pro bg-emerald h-12 px-6"
+                  style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}>
+                  <ShoppingBag className="pos-action-icon" /> {tx('Open shift')}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="pos-lock-title">{tx('No shift is open on this till')}</div>
+                <div className="pos-lock-sub">{tx('Ask a cashier to open the shift on this till, then sign in again.')}</div>
+              </>
+            )}
+            {/* W5: a device that knows no register (a waiter's own tablet) joins a till whose shift is open. */}
+            <JoinOpenTill label={tillUserCan('cash_session:open')
+              ? tx('Or work on a till whose shift is already open:')
+              : tx('Or pick the till you are working with:')} />
           </div>
         ) : showOrders ? (
           <div className="pos-menus-pro">
@@ -1266,10 +1342,11 @@ const RetailTerminal: React.FC = () => {
                 onSelect={setActiveCategory}
                 counts={categoryStats.counts}
                 thumbs={categoryStats.thumbs}
-                totalCount={allProducts.length}
+                totalCount={tileProducts.length}
               />
               <div className="relative flex-1 flex flex-col min-h-0">
-                <MenuGrid variant="retail" products={gridItems as any} locked={locked} onPick={onPickProduct} />
+                <MenuGrid variant="retail" products={gridItems as any} locked={locked} onPick={onPickProduct}
+                  stockOf={(p) => productStock.get(p.id)} />
                 {allGridItems.length > gridItems.length ? (
                   <p className="px-3 py-2 text-center text-xs text-slate-500" data-testid="grid-cap-hint">
                     {tx('Showing {{n}} of {{total}} products — type a name or scan to find the rest.', { n: gridItems.length, total: allGridItems.length })}
@@ -1319,6 +1396,7 @@ const RetailTerminal: React.FC = () => {
             onDone={() => refetchSession()} />
           <CashInOutButton sessionId={session.id} direction="pay_out" open={showCashOut} onOpenChange={setShowCashOut}
             onDone={() => refetchSession()} />
+          {tillCash.dialogs}
           <NoSaleButton sessionId={session.id} open={showNoSale} onOpenChange={setShowNoSale}
             requestApproval={retail?.noSaleRequiresApproval
               ? () => requestOverride('void', tx('Manager approval: open the drawer (no sale)'))
@@ -1356,7 +1434,7 @@ const RetailTerminal: React.FC = () => {
         customerName={customer?.name} creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
         cashTotal={cashTotal !== total ? cashTotal : undefined}
-        giftCardsEnabled offline={serverUnreachable()} />
+        giftCardsEnabled offline={serverUnreachable()} overrideThresholdPercent={discountTier1} />
       <OverrideDialog open={!!overrideKind} kind={overrideKind ?? 'discount'} title={overrideTitle} onClose={() => onOverrideVerified(null)}
         onVerified={onOverrideVerified} />
       <SerialCaptureDialog request={serialRequest} onDone={(serials) => closeSerials(serials)} onCancel={() => closeSerials(null)} />

@@ -631,6 +631,54 @@ public class SessionReconciliation {
         return out;
     }
 
+    /**
+     * POS readiness W2 (2026-12-14): the reconciliation of an open shift as a cashier who closes blind may see it.
+     * Every figure that gives away the cash the drawer should hold is blanked ({@code null}): the drawer's ledger
+     * balance, expected cash, cash collected and refunded, the cash row of the tender totals and the drawer account's
+     * own row. Blind close was only a rule of the screen before; the same numbers came back from the API. Orders,
+     * issues, non-cash tenders and provider accounts are unchanged (the close needs them). Marks {@code blind: true}.
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> blind(Map<String, Object> evidence, Object drawerAccountId) {
+        evidence.put("ledgerCash", null);
+        evidence.put("blind", true);
+        blindCashRows(evidence.get("byMethod"));
+        if (evidence.get("accounts") instanceof List<?> accounts) {
+            for (Object o : accounts) {
+                if (o instanceof Map<?, ?> row && drawerAccountId != null && drawerAccountId.equals(row.get("accountId"))) {
+                    Map<String, Object> a = (Map<String, Object>) row;
+                    for (String k : List.of("receipts", "refunds", "net", "settled", "pendingSettlement", "opening",
+                            "settledOut", "settledIn", "movementsIn", "movementsOut", "expected")) {
+                        if (a.containsKey(k)) {
+                            a.put(k, null);
+                        }
+                    }
+                }
+            }
+        }
+        if (evidence.get("report") instanceof Map<?, ?> report) {
+            blindCashRows(report.get("byMethod"));
+            if (report.get("totals") instanceof Map<?, ?> totals) {
+                for (String k : List.of("expectedCash", "cashCollected", "cashRefunds")) {
+                    ((Map<String, Object>) totals).put(k, null);
+                }
+            }
+        }
+        return evidence;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void blindCashRows(Object byMethod) {
+        if (byMethod instanceof List<?> rows) {
+            for (Object o : rows) {
+                if (o instanceof Map<?, ?> row && "cash".equals(row.get("method"))) {
+                    ((Map<String, Object>) row).put("total", null);
+                    ((Map<String, Object>) row).put("count", null);
+                }
+            }
+        }
+    }
+
     /** Provider settlement: sweep a wallet / card-clearing balance into a bank, net of an optional fee. */
     public Map<String, Object> settleTender(Map<String, Object> input) {
         String org = TenantContext.organizationId();

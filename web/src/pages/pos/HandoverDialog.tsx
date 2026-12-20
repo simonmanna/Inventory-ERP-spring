@@ -1,6 +1,5 @@
-import { useAuthStore } from '@/stores/auth.store';
 import { resolveCapabilities } from '@/features/pos/capabilities';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Shift-handover dialog (module 8). Hands the register from the outgoing cashier
 // to the incoming one without closing the day: blind cash count + variance, the
 // incoming cashier's PIN, and a manager PIN approval. Backend closes the
@@ -12,8 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useShiftHandover, useExpectedCash } from './api';
-import { usePosSettings } from '@/features/pos/api';
-import { useUsers } from '@/features/staff/api';
+import { usePosSettings, useTillStaff } from '@/features/pos/api';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation } from '@/features/pos/session-reconciliation';
 import { apiErrorMessage } from '@/lib/api-error';
@@ -46,7 +44,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const handover = useShiftHandover();
   const { data: expected } = useExpectedCash(open && session ? session.id : undefined);
   const { data: posSettings } = usePosSettings();
-  const { data: users } = useUsers({ page: 1, pageSize: 100 });
+  // W4: the till's staff list (`pos:read`); a cashier does not hold the back-office `user:read`.
+  const { data: users } = useTillStaff(open);
   const { data: paymentMethods = [] } = usePosPaymentMethods();
   const trackedAccounts = useMemo(() => shiftTrackedAccounts(paymentMethods), [paymentMethods]);
   const { data: recon } = useSessionReconciliation(open && session ? session.id : undefined, 20_000);
@@ -69,19 +68,21 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
     }
   }, [open]);
 
-  const staff = useMemo(() => (users?.data ?? []).filter((u) => u.isActive), [users]);
+  const staff = users ?? [];
 
   if (!session) return null;
 
-  const expectedCash = Number(expected?.expectedCash ?? session.openingFloat ?? 0);
+  // W2b: with blind close the server sends no expected cash; the count is then taken without a difference.
+  const blind = !!expected && expected.expectedCash == null;
+  const expectedCash = blind ? 0 : Number(expected?.expectedCash ?? session.openingFloat ?? 0);
   /* POS Settings → "Closing amounts visible to the cashier": off hides the
    * expected figure here too, so the handover count is blind. */
   // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
-  const showClosingAmounts = !resolveCapabilities(posSettings as any).blindClose;
+  const showClosingAmounts = !blind && !resolveCapabilities(posSettings as any).blindClose;
   const countedNum = Number(counted);
   const hasCount = Number.isFinite(countedNum) && countedNum >= 0;
-  const variance = hasCount ? countedNum - expectedCash : 0;
-  const needsReason = hasCount && variance !== 0;
+  const variance = hasCount && !blind ? countedNum - expectedCash : 0;
+  const needsReason = hasCount && !blind && variance !== 0;
 
   const submit = async () => {
     setErr(null);
@@ -166,7 +167,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
             ) : null}
           </div>
 
-        {hasCount ? (
+        {hasCount && !blind ? (
           <div
             className={
               'rounded-lg px-3 py-2 text-sm font-bold flex items-center gap-2 ' +

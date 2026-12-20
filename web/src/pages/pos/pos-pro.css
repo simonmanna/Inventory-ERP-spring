@@ -1495,3 +1495,21 @@ body.pos-terminal-fullscreen .app-shell-header {
   background: #22c55e;
   box-shadow: 0 0 0 2px #1e293b;
 }
+
+/* W3: stock badge on a till tile (bottom-left of the picture). */
+.pos-stock-pill {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
+}
+.pos-stock-ok { background: rgba(255, 255, 255, 0.92); color: #334155; }
+.pos-stock-low { background: #fef3c7; color: #92400e; }
+.pos-stock-out { background: #fee2e2; color: #b91c1c; }

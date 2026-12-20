@@ -81,7 +81,11 @@ public class MoneySettlementService {
             BigDecimal posReceipts = posReceiptsSince(orgId, accountId, lastAt);
             BigDecimal suggested = BigDecimal.ZERO.max(posReceipts.min(balance));
             sources.add(body("accountId", accountId, "accountCode", account.get("acode"), "accountName", account.get("aname"),
-                    "accountType", account.get("akey"), "methods", e.getValue().get("methods"), "balance", fixed2(balance),
+                    "accountType", account.get("akey"),
+                    // POS readiness W2: a card or wallet method mapped straight to a bank account has no clearing
+                    // balance to sweep, and its ledger cannot match the processor's net deposits
+                    "directToBank", "bank".equals(account.get("akey")),
+                    "methods", e.getValue().get("methods"), "balance", fixed2(balance),
                     "posReceiptsSinceLastSettlement", fixed2(posReceipts), "suggestedAmount", fixed2(suggested),
                     "lastSettledAt", lastAt, "settlementCount", last == null ? 0L : last[1]));
         }

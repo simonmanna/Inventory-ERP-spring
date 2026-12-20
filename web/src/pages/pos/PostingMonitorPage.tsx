@@ -47,6 +47,7 @@ const KIND_LABELS: Record<string, () => string> = {
   line_extras: () => tx('Add-ons'),
   whole_invoice: () => tx('Invoice'),
   kitchen_waste: () => tx('Waste'),
+  offline_closed_period: () => tx('Sale dated in a closed period'),
 };
 const kindLabel = (kind: string) => KIND_LABELS[kind]?.() ?? kind;
 
@@ -106,6 +107,8 @@ interface StockPostingJob {
 interface Counts {
   jobs: { pending: number; processing: number; failed: number; doneWithReview: number };
   exceptions: { open: number };
+  /** Sale lines whose stock posting is done but issued less than was sold (POS readiness W2a). */
+  soldNotIssued?: { count: number };
 }
 
 /**
@@ -230,6 +233,7 @@ export function PostingMonitorPage() {
   const counts = countsQ.data;
   const openEx = counts?.exceptions.open ?? 0;
   const failedJobs = counts?.jobs.failed ?? 0;
+  const soldNotIssued = counts?.soldNotIssued?.count ?? 0;
 
   const exRows = useMemo(() => exQ.data ?? [], [exQ.data]);
   const kindOptions = useMemo(
@@ -273,6 +277,15 @@ export function PostingMonitorPage() {
           </Button>
         </div>
       </div>
+
+      {soldNotIssued > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900" data-testid="sold-not-issued">
+          <span>
+            {tx('{{n}} sale line(s) were sold but their stock was not fully issued: revenue without its cost.', { n: soldNotIssued })}
+          </span>
+          <Link to="/inventory/integrity" className="ml-auto font-semibold underline">{tx('Open the integrity report')}</Link>
+        </div>
+      ) : null}
 
       {tab === 'exceptions' ? (
         <>

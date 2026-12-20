@@ -3,6 +3,8 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { notifyApiError } from '@/lib/api-error';
+import { tx } from '@/lib/i18n/tx';
 
 export interface ModifierGroupFE {
   id: string;
@@ -73,7 +75,8 @@ export interface ComboFE {
   price: number;
   description: string | null;
   imageUrl: string | null;
-  items: Array<{ productId: string; productName: string; quantity: number }>;
+  /** W3: `variantId` / `variantName` when the component is one variant of its product. */
+  items: Array<{ productId: string; productName: string; quantity: number; variantId?: string | null; variantName?: string | null }>;
 }
 
 export interface PaginatedModifierGroups {
@@ -169,7 +172,7 @@ export function useCreateModifier() {
 export function useCreateCombo() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { name: string; price: number; description?: string; imageUrl?: string; items: Array<{ productId: string; quantity: number }> }) =>
+    mutationFn: async (body: { name: string; price: number; description?: string; imageUrl?: string; items: Array<{ productId: string; quantity: number; variantId?: string }> }) =>
       (await api.post('/pos/modifiers/combos', body)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-combos'] }),
   });
@@ -178,7 +181,7 @@ export function useCreateCombo() {
 export function useUpdateCombo() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { id: string; name?: string; price?: number; description?: string | null; imageUrl?: string | null; items?: Array<{ productId: string; quantity: number }> }) => {
+    mutationFn: async (body: { id: string; name?: string; price?: number; description?: string | null; imageUrl?: string | null; items?: Array<{ productId: string; quantity: number; variantId?: string }> }) => {
       const { id, ...payload } = body;
       return (await api.patch(`/pos/modifiers/combos/${id}`, payload)).data;
     },
@@ -534,6 +537,8 @@ export function useKdsTransition() {
     mutationFn: async (body: { ticketId: string; action: KdsAction; reason?: string }) =>
       (await api.post(`/pos/kds/tickets/${body.ticketId}/transition`, { action: body.action, reason: body.reason })).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }),
+    // W2b: a refused bump (ticket already moved, no right) was silent; the ticket just stayed where it was.
+    onError: (e) => { notifyApiError(e, tx('The ticket could not be updated')); qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }); },
   });
 }
 
@@ -543,6 +548,7 @@ export function useKdsBulkTransition() {
     mutationFn: async (body: { ids: string[]; action: KdsAction; reason?: string }) =>
       (await api.post('/pos/kds/tickets/bulk-transition', body)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }),
+    onError: (e) => { notifyApiError(e, tx('The tickets could not be updated')); qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }); },
   });
 }
 
@@ -552,6 +558,7 @@ export function useKdsSetPriority() {
     mutationFn: async (body: { ticketId: string; priority: KdsPriorityFE }) =>
       (await api.post(`/pos/kds/tickets/${body.ticketId}/priority`, { priority: body.priority })).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-kds-tickets'] }),
+    onError: (e) => notifyApiError(e, tx('The priority could not be changed')),
   });
 }
 

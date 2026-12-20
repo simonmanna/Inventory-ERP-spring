@@ -102,6 +102,35 @@ Reverse proxy and CRM public routes (CRM production-readiness, 2026-11-22):
 Grant `beverage:approve` only to supervisors: they approve flagged counts and unweighed exceptions and cannot
 approve a count they started.
 
+## 2a. HTTPS for the web till (needed for offline mode)
+
+The web till's offline mode (service worker, offline queue) needs a secure origin. Without HTTPS the till works only
+while the server is reachable.
+
+- **With a domain name (customer sites):** point the name at the server and issue a normal certificate
+  (`certbot --nginx -d <name>`); nginx serves the same site on 443.
+- **Without a domain (bare public IP address):** Let's Encrypt issues certificates for IP addresses on its
+  `shortlived` profile (about 6 days). This is how the live test server runs since 2026-12-19:
+
+  ```bash
+  snap install --classic certbot                      # 5.4 or newer for --ip-address with webroot
+  mkdir -p /var/www/letsencrypt
+  # nginx, in the :80 server:  location ^~ /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+  certbot certonly --webroot -w /var/www/letsencrypt --ip-address <server address> \
+    --required-profile shortlived --cert-name inventory-erp-ip --deploy-hook 'systemctl reload nginx'
+  ```
+
+  The site's nginx configuration is one snippet included by two `server` blocks (`listen 80` and `listen 443 ssl`),
+  so the two listeners cannot drift. Keep http as it is (no redirect, no HSTS) while clients still use the http
+  address: the Android app, share links (`APP_PUBLIC_WEB_URL`) and the embedded dashboards (`SUPERSET_PUBLIC_URL`).
+  A dashboard served over http does not show inside an https page.
+- **API settings:** none. The web app calls the API on its own origin, and nginx passes `X-Forwarded-Proto`
+  (`SERVER_FORWARD_HEADERS_STRATEGY=native`), so `CORS_ORIGINS` stays unset.
+- **Renewal:** certbot's timer (`snap.certbot.renew.timer`, twice a day) renews and reloads nginx. A short-lived
+  certificate leaves little slack: if renewal fails for a few days the https address shows a certificate error
+  (http keeps working). Check with `certbot certificates` and `certbot renew --cert-name inventory-erp-ip --dry-run`;
+  alert on a certificate with less than 2 days left.
+
 ## 3. First install
 
 ```bash
@@ -254,6 +283,9 @@ backup role works.
   `erp_sync_dead_letters_open`, `erp_sync_push_ops_total{status}`,
   `erp_sync_lag_seconds_max` (devices active in the last 7 days), `erp_sync_devices_stale` (not heard from for 24 h),
   `erp_event_publications_incomplete`,
+  `erp_pos_print_jobs_failed` (kitchen tickets failed or possibly not printed), `erp_pos_print_jobs_stuck` (queued
+  for more than 10 minutes), `erp_pos_fiscal_failed`, `erp_pos_fiscal_stuck` (POS fiscal operations unanswered for
+  more than an hour),
   `erp_backup_health` (0/1/2), `erp_backup_last_full_age_seconds`, `erp_job_failures_total{task}` (a scheduled job failed
   for one organization: replenishment scan, contract expiry, mobile money poll, alert scans, telematics sync) and
   `erp_provider_failures_total{provider}` (mobile money). These jobs carry on with the next organization, so their

@@ -66,7 +66,9 @@ public class PosModifiersController {
     public record ComboItemRequest(
             @NotNull(message = STR) String productId,
             @NotNull(message = NUM) @DecimalMin(value = "1", message = "must not be less than 1")
-            @DecimalMax(value = "9999", message = MAX9999) Double quantity) {}
+            @DecimalMax(value = "9999", message = MAX9999) Double quantity,
+            /** POS readiness W3: one variant of the product (optional). */
+            String variantId) {}
 
     public record CreateComboRequest(
             @NotNull(message = STR) String name,

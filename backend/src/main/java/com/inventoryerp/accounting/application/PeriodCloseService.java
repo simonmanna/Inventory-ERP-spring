@@ -136,7 +136,9 @@ public class PeriodCloseService {
             + " AND NOT starts_with(COALESCE(x.kind, ''), ?)"
             // ADR-S088 / IPR review 1: the device-time flags are report-only and never hold a close; so is a sale
             // that ate into sales-order reservations (K1 / F5, StockService.RESERVATION_OVERDRAWN).
-            + " AND COALESCE(x.kind, '') NOT IN ('offline_clock_skew', 'offline_late_sync', 'reservation_overdrawn')"
+            + " AND COALESCE(x.kind, '') NOT IN ('offline_clock_skew', 'offline_late_sync', 'reservation_overdrawn',"
+            // POS readiness W2: an offline sale re-dated out of a closed period is a review note, not unposted work
+            + " 'offline_closed_period')"
             + " AND (COALESCE(i.\"issueDate\", x.\"createdAt\") BETWEEN ? AND ? OR x.\"createdAt\" BETWEEN ? AND ?)";
 
     /**

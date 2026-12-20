@@ -41,7 +41,7 @@ interface Props {
 }
 
 const money = (n: number | string) => Number(n || 0).toLocaleString();
-const currencyOf = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+const currencyOf = () => useAuthStore.getState().organization?.currencyCode ?? '';
 const ugx = (n: number | string) => `${currencyOf()} ${money(n)}`;
 
 /**

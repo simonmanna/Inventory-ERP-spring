@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useCartStore } from '@/features/pos/cart.store';
 import { recoverSaleOperation } from '@/features/pos/offline-queue';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
+import { recoveredSale, type RecoveredSale } from '@/features/pos/payment-rules';
 
 /** Grace period before retrying: a normal settle is still in flight by then. */
 const RETRY_AFTER_MS = 10_000;
@@ -13,9 +14,14 @@ const RETRY_AFTER_MS = 10_000;
  * shown — if it is still pending after the grace period, the saved original
  * operation is replayed under its idempotency key (the server returns the
  * committed sale instead of charging twice) until it confirms.
+ *
+ * POS readiness W2b: the confirmed sale is handed to the till (`onRecovered`) so its receipt opens and can be
+ * printed. Before, a payment confirmed after a reload only showed a toast and the cashier had to look the receipt up.
  */
-export function PendingSaleRecovery() {
+export function PendingSaleRecovery({ onRecovered }: { onRecovered?: (sale: RecoveredSale) => void } = {}) {
   const pending = useCartStore((s) => s.operationPending);
+  const handler = useRef(onRecovered);
+  handler.current = onRecovered;
   useEffect(() => {
     if (!pending) return;
     let stopped = false;
@@ -27,7 +33,13 @@ export function PendingSaleRecovery() {
         const result = await recoverSaleOperation(idempotencyKey);
         if (stopped) return;
         useCartStore.getState().clear();
-        toast.success(tx('Confirmed {{v1}}. Receipt is available in Sales.', { v1: result.invoiceNumber ?? result.invoiceId }));
+        const sale = recoveredSale(result);
+        if (sale && handler.current) {
+          toast.success(tx('Payment confirmed: {{v1}}. Its receipt is open.', { v1: sale.invoiceNumber ?? sale.invoiceId ?? '' }));
+          handler.current(sale);
+        } else {
+          toast.success(tx('Confirmed {{v1}}. Receipt is available in Sales.', { v1: result.invoiceNumber ?? result.invoiceId }));
+        }
       } catch (e: any) {
         if (stopped) return;
         // Rejected before any sale committed: the cart is unlocked, say why once.

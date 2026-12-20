@@ -64,6 +64,9 @@ export function useNoReceiptReturn() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-reports'] });
       qc.invalidateQueries({ queryKey: ['pos-store-credit'] });
+      // W2b: a cash refund leaves the drawer, so the shift's expected cash is read again.
+      qc.invalidateQueries({ queryKey: ['cash-session'] });
+      qc.invalidateQueries({ queryKey: ['session-reconciliation'] });
     },
   });
 }

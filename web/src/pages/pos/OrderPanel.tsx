@@ -52,7 +52,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { useAuthStore } from "@/stores/auth.store";
 import { tx } from '@/lib/i18n/tx';
 
 export type OrderTypeOption = 'dine-in' | 'takeaway' | 'delivery';
@@ -128,7 +127,7 @@ export interface MoreAction {
 // Use the organization currency like every sibling POS component — OrderPanel
 // was the lone hard-coded UGX, so an org on another currency showed two symbols
 // on one screen.
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 /** Cart rows omit the currency symbol (tight space); totals keep it. */
 const fmt = (n: number | string, withCurrency = true) =>
   `${withCurrency ? orgCur() + ' ' : ''}${Number(n || 0).toLocaleString()}`;

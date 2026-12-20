@@ -33,7 +33,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { useCloseShift } from './api';
+import { tillUserCan, useCloseShift } from './api';
 import { TipsPayoutPanel } from './TipsPayoutPanel';
 import {
   buildClosingStatementHtml, buildClosingStatementText, type ClosingStatementInput,
@@ -41,25 +41,21 @@ import {
 import { api, serverUnreachable } from '@/lib/api';
 import { OfflineShiftCloseDialog } from './OfflineShiftCloseDialog';
 import {
-  useSessionReconciliation, closeBlockers, blockerCount, tenderAccountRows,
-} from '@/features/pos/session-reconciliation';
+  useSessionReconciliation, closeBlockers, blockerCount, tenderAccountRows, visibleCash } from '@/features/pos/session-reconciliation';
 import {
   blockingOperationsForSession, replaySale, retryAndSyncFailed, discardFailed,
   type QueuedSale, type FailedSale,
 } from '@/features/pos/offline-queue';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { usePosSettings } from '@/features/pos/api';
-import { useAuthStore } from '@/stores/auth.store';
 import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur, cashDenominations, denominationTotal } from '@/features/pos/currency';
 const fmt = (n: number | string | null | undefined) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
 const plain = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
 
-// Common UGX note/coin faces, largest first.
-const DENOMS = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50];
 
 /** Screen-only height bounds for the closing-summary paper (px). */
 const PAPER_MIN_H = 320;
@@ -493,13 +489,12 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
     if (problem?.focusReason) reasonRef.current?.focus();
   }, [problem]);
 
-  const denomTotal = useMemo(
-    () => DENOMS.reduce((s, face) => s + face * (parseInt(denom[face] || '0', 10) || 0), 0),
-    [denom],
-  );
+  // The notes and coins of the organisation's own currency (it was a fixed UGX list).
+  const DENOMS = useMemo(() => cashDenominations(orgCur()), []);
+  const denomTotal = useMemo(() => denominationTotal(DENOMS, denom), [DENOMS, denom]);
   const denomPieces = useMemo(
     () => DENOMS.reduce((s, face) => s + (parseInt(denom[face] || '0', 10) || 0), 0),
-    [denom],
+    [DENOMS, denom],
   );
 
   // When counting by denomination, the grid drives the counted total.
@@ -526,6 +521,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
     }),
     [trackedAccounts, recon, session, accountCounts],
   );
+  // Cash banked from the drawer, settlements and transfers move a wallet or bank balance without being a sale or a
+  // refund. They get a column of their own when there are any: on a blind close the Expected column is hidden, and a
+  // deposit the cashier made showed up as an unexplained variance.
+  const anyOtherMovements = accountRows.some((row) => !!row.otherMovements);
 
   useEffect(() => {
     setAccountCounts((prev) => {
@@ -720,11 +719,13 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
     // one poll behind (a sale settled in the last seconds would be missing from the printed statement). Cashiers
     // without pos:reports fall back to the last polled figures.
     let report: any = recon?.report ?? {};
-    try {
-      const frozen = (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data;
-      if (frozen && typeof frozen === 'object') report = frozen;
-    } catch {
-      /* keep the polled figures */
+    if (tillUserCan('pos:reports')) {  // W3: not asked for when the server would refuse it
+      try {
+        const frozen = (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data;
+        if (frozen && typeof frozen === 'object') report = frozen;
+      } catch {
+        /* keep the polled figures */
+      }
     }
     setStatement({
       openingFloat: session.openingFloat,
@@ -745,7 +746,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
   const stepIndex = STEPS.findIndex((s) => s.key === step);
   /* Live drawer difference on the confirm step (display only — the server
    * recomputes authoritatively at close time). */
-  const expectedCash = recon ? Number(recon.report?.totals?.expectedCash ?? 0) : null;
+  // W2b: a blind close arrives without the expected cash (the server hides it), so no difference is worked out
+  // before the close; the closing summary states it afterwards.
+  const expectedCash = recon && !recon.blind ? visibleCash(recon.report?.totals?.expectedCash) : null;
   // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
   const showClosingAmounts = !resolveCapabilities(posSettings as any).blindClose;
   const cashVariance = expectedCash != null && countedValid ? countedNum - expectedCash : null;
@@ -1073,6 +1076,14 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                         <th className="px-2 py-1 text-right font-bold">{tx('Opening')}</th>
                         <th className="px-2 py-1 text-right font-bold">{tx('Received')}</th>
                         <th className="px-2 py-1 text-right font-bold">{tx('Refunds')}</th>
+                        {anyOtherMovements ? (
+                          <th
+                            className="px-2 py-1 text-right font-bold"
+                            title={tx('Cash banked from the drawer, settlements and transfers during this shift')}
+                          >
+                            {tx('Banked / moved')}
+                          </th>
+                        ) : null}
                         {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Expected')}</th> : null}
                         <th className="px-2 py-1 text-right font-bold">{tx('Provider shows')}</th>
                         <th className="px-3 py-1 text-right font-bold">{tx('Variance')}</th>
@@ -1090,6 +1101,11 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                           <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.opening)}</td>
                           <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">{plain(row.received)}</td>
                           <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.refunds)}</td>
+                          {anyOtherMovements ? (
+                            <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">
+                              {row.otherMovements ? `${row.otherMovements > 0 ? '+' : '−'}${plain(Math.abs(row.otherMovements))}` : plain(0)}
+                            </td>
+                          ) : null}
                           {showClosingAmounts ? (
                             <td
                               className="px-2 py-1 text-right font-mono tabular-nums font-bold text-slate-900"
@@ -1161,7 +1177,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                     </tbody>
                   </table>
                   <p className="px-3 py-1 text-[11px] text-slate-500">
-                    {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Money & Accounts → Settlements.')}
+                    {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Money & Accounts → Settlements.')}{' '}
+                    <a href="/accounts/cash-accounts/settlements" target="_blank" rel="noopener" className="font-semibold underline">{tx('Open Settlements')}</a>
                   </p>
                 </div>
               ) : null}

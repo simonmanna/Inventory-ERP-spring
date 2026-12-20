@@ -563,6 +563,8 @@ class PosSaleIT extends ApiTestSupport {
         // R-series: line-voids, 4 fiscal recovery, 2 gift-card, no-receipt return;
         // + Wave C C1: POST /pos/tips/{id}/reverse
         // + gift-card write-off: GET /pos/gift-cards, POST /pos/gift-cards/{id}/write-off and .../write-off/reverse
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(255);
+        // + POS readiness W3: GET /pos/stock-levels
+        // + POS readiness W4: GET /pos/catalog/products, /categories, /resolve-barcode, /variants
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(260);
     }
 }

@@ -87,6 +87,15 @@ public class PosReportsService {
     private final SessionReconciliation reconciliation;
     private final TransactionTemplate tx;
 
+    private com.inventoryerp.accounting.application.CashSessionService cashSessions;
+
+    /** W2: the blind-close rule lives with the cash session (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCashSessions(@org.springframework.context.annotation.Lazy
+            com.inventoryerp.accounting.application.CashSessionService cashSessions) {
+        this.cashSessions = cashSessions;
+    }
+
     public PosReportsService(PosDb db, SessionReconciliation reconciliation, PlatformTransactionManager txm) {
         this.jdbc = db.jdbc();
         this.reconciliation = reconciliation;
@@ -574,6 +583,10 @@ public class PosReportsService {
             throw ApiException.notFound("No cash session found");
         }
         Map<String, Object> evidence = tx.execute(st -> reconciliation.reconcileSession(orgId, session));
+        // POS readiness W2 (2026-12-14): a cashier who closes blind gets no expected cash for an open shift
+        if (cashSessions != null && cashSessions.blindFor(session)) {
+            SessionReconciliation.blind(evidence, session.get("drawerAccountId"));
+        }
         Map<String, Object> out = new LinkedHashMap<>((Map<String, Object>) evidence.get("report"));
         out.put("accounts", evidence.get("accounts"));
         out.put("settlements", evidence.get("settlements"));

@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 /**
  * ComboEditDialog — create or edit a Combo bundle.
  *
@@ -24,6 +23,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useProductPicker, type ProductMini } from '@/features/menu/api';
 import type { ComboFE } from './pos-features-api';
+import { ComponentVariantSelect } from '@/components/products/ComponentVariantSelect';
 import { tx } from '@/lib/i18n/tx';
 
 export interface ComboSubmitInput {
@@ -31,7 +31,7 @@ export interface ComboSubmitInput {
   price: number;
   description?: string;
   imageUrl?: string;
-  items: Array<{ productId: string; quantity: number }>;
+  items: Array<{ productId: string; quantity: number; variantId?: string }>;
 }
 
 interface Props {
@@ -43,6 +43,8 @@ interface Props {
 
 interface DraftItem {
   productId: string;
+  /** W3: one variant of the product (optional). */
+  variantId?: string | null;
   quantity: number;
   /** Temporary key for React row tracking before the backend assigns an id. */
   _key: string;
@@ -107,6 +109,7 @@ export function ComboEditDialog({ open, combo, onOpenChange, onSubmit }: Props) 
     setItems(
       (combo.items ?? []).map((it) => ({
         productId: it.productId,
+        variantId: it.variantId ?? null,
         quantity: Number(it.quantity ?? 1),
         _key: Math.random().toString(36).slice(2, 10),
       })),
@@ -140,9 +143,11 @@ export function ComboEditDialog({ open, combo, onOpenChange, onSubmit }: Props) 
                 price: Number(price),
                 description: description.trim() || undefined,
                 imageUrl: imageUrl.trim() || undefined,
-                items: filledItems.map(({ productId, quantity }) => ({
+                items: filledItems.map(({ productId, quantity, variantId }) => ({
                   productId,
                   quantity: quantity && quantity > 0 ? quantity : 1,
+                  // W3: sent only when a variant is chosen (an older API rejects the unknown field)
+                  ...(variantId ? { variantId } : {}),
                 })),
               });
               onOpenChange(false);
@@ -205,7 +210,7 @@ export function ComboEditDialog({ open, combo, onOpenChange, onSubmit }: Props) 
                     <Select
                       value={row.productId || '_pick'}
                       onValueChange={(v) => setItems((s) =>
-                        s.map((r, i) => i === idx ? { ...r, productId: v === '_pick' ? '' : v } : r))}
+                        s.map((r, i) => i === idx ? { ...r, productId: v === '_pick' ? '' : v, variantId: null } : r))}
                     >
                       <SelectTrigger className="flex-1">
                         <SelectValue placeholder={tx('Pick product')} />
@@ -222,6 +227,9 @@ export function ComboEditDialog({ open, combo, onOpenChange, onSubmit }: Props) 
                           ))}
                       </SelectContent>
                     </Select>
+                    <ComponentVariantSelect productId={row.productId} value={row.variantId}
+                      onChange={(variantId) => setItems((s) =>
+                        s.map((r, i) => i === idx ? { ...r, variantId } : r))} />
                     <Input
                       type="number" min="1" step="1"
                       className="w-24"

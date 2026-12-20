@@ -1,9 +1,8 @@
 import { apiErrorMessage } from '@/lib/api-error';
-import { isPostingAccount, useAccounts } from '@/features/accounting/api';
 import { ShiftOpenDialog as OpenShiftDialog } from '../ShiftOpenDialog';
 import { ShiftCloseDialog as CloseShiftDialog } from '../ShiftCloseDialog';
+import { orgCur } from '@/features/pos/currency';
 import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
 /**
  * Cash Register Management — full lifecycle page.
  *
@@ -31,7 +30,7 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import {
   useCashRegisters, useDailyReconciliation,
-  useOpenSession, useRecordDrawerOpening, useRecordMovement,
+  useCounterpartAccounts, useOpenSession, useRecordDrawerOpening, useRecordMovement,
   useReconcileDay, useReconcileSession,
   useRegisterOpenSession, useSessionHistory, useSessionMovements, useUpdateVariance,
   type ReconcileDayResult,
@@ -39,6 +38,7 @@ import {
 import { HandoverDialog } from '../HandoverDialog';
 import { BankClosedShiftCard, ForceCloseCard } from './ShiftCustodyPanels';
 import { PaymentAccountsPanel } from './PaymentAccountsPanel';
+import { UnsettledTenderNotice } from '@/components/money/UnsettledTenderNotice';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import type {
   CashMovementItem, CashRegister, CashSession,
@@ -399,7 +399,8 @@ export const CashInOutButton: React.FC<{
   const setOpen = (o: boolean) => (controlled ? onOpenChange?.(o) : setOpenState(o));
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
-  const { data: accountPage } = useAccounts();
+  // W3: read only while the dialog is open; a cashier without account:read gets the safes and banks (no 403 message).
+  const { data: counterparts = [] } = useCounterpartAccounts(sessionId, open);
   const [counterpartAccountId, setCounterpartAccountId] = useState('');
   const [approverEmail, setApproverEmail] = useState('');
   const [managerPin, setManagerPin] = useState('');
@@ -464,7 +465,7 @@ export const CashInOutButton: React.FC<{
               <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={isIn ? tx('e.g. Added change money') : tx('e.g. Purchased milk')} />
             </div>
 
-            <label className="block text-sm">{tx('Expense / safe / counterpart account')}<select className="block border rounded p-2 w-full" value={counterpartAccountId} onChange={(e) => setCounterpartAccountId(e.target.value)}><option value="">{tx('Choose account')}</option>{(accountPage?.data ?? []).filter((a) => isPostingAccount(a)).map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
+            <label className="block text-sm">{tx('Expense / safe / counterpart account')}<select className="block border rounded p-2 w-full" value={counterpartAccountId} onChange={(e) => setCounterpartAccountId(e.target.value)}><option value="">{tx('Choose account')}</option>{counterparts.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
             {!isIn && <><Input aria-label={tx('Approving manager email')} placeholder={tx('Manager email')} value={approverEmail} onChange={(e) => setApproverEmail(e.target.value)} /><Input aria-label={tx('Approving manager PIN')} type="password" placeholder={tx('Manager PIN')} value={managerPin} onChange={(e) => setManagerPin(e.target.value)} /></>}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={close}>{tx('Cancel')}</Button>
@@ -954,6 +955,8 @@ const ReconciliationView: React.FC = () => {
               </div>
             ) : (
               <>
+                {/* W2b: what card and mobile money is still with the provider, and where to settle it. */}
+                <UnsettledTenderNotice />
                 {/* Summary cards */}
                 <div className="pos-report-grid">
                   <ReportCard title={tx('Opening float')} value={fmt(t!.openingFloat)} sub={`${data.sessionCount} session${data.sessionCount === 1 ? '' : 's'}`} />

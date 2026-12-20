@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 /**
  * POS P7 — Customer profile dialog (loyalty + store credit + tab).
  *
@@ -7,6 +6,9 @@ const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR'
  * lets the cashier redeem points, issue/redeem store credit, or
  * open/charge/settle a tab. Triggered from the customer's name pill in
  * the OrderPanel.
+ *
+ * POS readiness W2b: it also lists the customer's unpaid sales on account (credit sales) and takes a payment for
+ * each through the same route as the Receivables page, so a customer who comes to pay is served at the till.
  */
 import React, { useState } from 'react';
 import { Star, BookOpen, Plus, X, Check } from 'lucide-react';
@@ -21,6 +23,9 @@ import { usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
+import { useOpenCreditInvoices } from '@/pages/pos/api';
+import { creditOwed } from '@/features/pos/payment-rules';
+import { RecordCreditPaymentDialog, type CreditPaymentTarget } from './RecordCreditPaymentDialog';
 
 interface Props {
   open: boolean;
@@ -38,6 +43,10 @@ interface TabResp { id: string; balance: number; creditLimit: number; isOpen: bo
 export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partnerName, onClose }) => {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'overview' | 'loyalty' | 'credit' | 'tab'>('overview');
+  /* W2b: unpaid sales on account, oldest first; a payment goes through POST /pos/invoices/:id/payments. */
+  const { data: openCredit } = useOpenCreditInvoices({ partnerId: partnerId ?? undefined, pageSize: 50 }, open && !!partnerId);
+  const owed = creditOwed(openCredit?.rows);
+  const [creditTarget, setCreditTarget] = useState<CreditPaymentTarget | null>(null);
   const [redeemPoints, setRedeemPoints] = useState('');
   const [creditAmount, setCreditAmount] = useState('');
   const [tabPayAmount, setTabPayAmount] = useState('');
@@ -135,6 +144,7 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
   const body_credit_amount = Number(creditAmount);
 
   return (
+    <>
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-[560px]">
         <DialogHeader>
@@ -142,7 +152,7 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
             <Star className="h-4 w-4 text-amber-500" />
             {partnerName ?? tx('Customer')}
           </DialogTitle>
-          <DialogDescription>{tx('Loyalty, store credit, and open tab.')}</DialogDescription>
+          <DialogDescription>{tx('Loyalty, store credit, open tab and sales on account.')}</DialogDescription>
         </DialogHeader>
 
         <div className="pos-reports-tabs">
@@ -169,6 +179,17 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
                 {tabRow ? fmt(tabRow.balance) : '—'}
               </div>
               {tabRow?.creditLimit ? <p className="text-xs text-slate-500 mt-1">{tx('limit')} {fmt(tabRow.creditLimit)}</p> : null}
+            </div>
+            <div className="pos-report-card">
+              <h3>{tx('Owes on account')}</h3>
+              <div className={'big ' + (owed.total > 0 ? 'text-rose-600' : 'text-slate-500')} data-testid="owes-on-account">
+                {fmt(owed.total)}
+              </div>
+              {owed.count > 0 ? (
+                <button type="button" className="mt-1 text-xs font-semibold text-primary underline" onClick={() => setTab('tab')}>
+                  {tx('{{n}} unpaid sale(s) — receive payment', { n: owed.count })}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -251,6 +272,29 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
 
         {tab === 'tab' ? (
           <div className="space-y-3">
+            {owed.count > 0 ? (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 p-3" data-testid="credit-invoices">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-bold">{tx('Sales on account, unpaid')}</span>
+                  <span className="text-lg font-extrabold text-rose-700">{fmt(owed.total)}</span>
+                </div>
+                <ul className="max-h-40 space-y-1 overflow-y-auto">
+                  {(openCredit?.rows ?? []).filter((r) => Number(r.amountResidual) > 0.005).map((r) => (
+                    <li key={r.invoiceId} className="flex items-center gap-2 rounded bg-white px-2 py-1 text-sm">
+                      <span className="font-mono text-xs">{r.invoiceNumber}</span>
+                      <span className="text-xs text-slate-500">{tx('{{n}} day(s)', { n: r.daysOutstanding })}</span>
+                      <span className="ml-auto font-mono font-bold">{fmt(r.amountResidual)}</span>
+                      <Button size="sm" variant="outline"
+                        onClick={() => setCreditTarget({ invoiceId: r.invoiceId, invoiceNumber: r.invoiceNumber,
+                          partnerName: r.partnerName || partnerName || '', amountResidual: Number(r.amountResidual) })}>
+                        {tx('Receive payment')}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-[11px] text-slate-500">{tx('Taken in your open shift: it shows on the shift report and in the books.')}</p>
+              </div>
+            ) : null}
             {tabRow ? (
               <>
                 <div className={'rounded-lg p-3 flex items-center justify-between ' + (Number(tabRow.balance) > 0 ? 'bg-rose-50 border border-rose-200' : 'bg-slate-50 border border-slate-200')}>
@@ -316,5 +360,7 @@ export const CustomerProfileDialog: React.FC<Props> = ({ open, partnerId, partne
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <RecordCreditPaymentDialog target={creditTarget} onClose={() => setCreditTarget(null)} />
+    </>
   );
 };

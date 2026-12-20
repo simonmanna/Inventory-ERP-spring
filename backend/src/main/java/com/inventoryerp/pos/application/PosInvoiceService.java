@@ -459,6 +459,8 @@ public class PosInvoiceService {
             atpCheck(items, atpMode, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                     : (String) dto.get("cashSessionId"), orderId);
         }
+        assertBlockedItemsInStock(items, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
+                : (String) dto.get("cashSessionId"));
         if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
             assertVariantsChosen(items, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                     : (String) dto.get("cashSessionId"));
@@ -567,7 +569,9 @@ public class PosInvoiceService {
             // never issued twice (the POS used its own counter with the same prefix).
             String invoiceNumber = gapless != null ? gapless.next("invoice:" + year, "INV-" + year + "-", 6)
                     : sequence.next("invoice:" + year, "INV-" + year + "-", 6);
-            Instant issueDate = occurredAt != null ? occurredAt : Instant.now();
+            // POS readiness W2 (owner decision 2026-12-08): a sale that happened in a period closed since (an offline
+            // sale synced late) is dated on the first open day — today — and flagged, instead of being refused.
+            Instant issueDate = openSaleDate(occurredAt);
             ZoneId zone;
             try {
                 zone = OrgDates.orgTimezone(jdbc, orgId);
@@ -589,6 +593,9 @@ public class PosInvoiceService {
                     "paymentTermId", dto.get("paymentTermId") != null ? dto.get("paymentTermId") : order.get("paymentTermId"),
                     "reference", order.get("orderNumber"), "notes", order.get("notes"), "createdBy", user()));
             String invId = (String) inv.get("id");
+            if (occurredAt != null && !issueDate.equals(occurredAt)) {
+                flagClosedPeriod("pos.invoice", inv, occurredAt, issueDate);
+            }
             for (int i = 0; i < totals.prepared().size(); i++) {
                 PreparedLine p = totals.prepared().get(i);
                 boolean roundingLine = rounded.hasLine() && i == totals.prepared().size() - 1;
@@ -703,8 +710,8 @@ public class PosInvoiceService {
                 continue; // R1: a fee line needs no stock
             }
             if (it.get("comboId") != null) {
-                List<Map<String, Object>> comps = SqlRows.list(jdbc.sql("SELECT ci.\"productId\", ci.quantity,"
-                        + " p.\"salesUomId\" FROM \"ComboItem\" ci JOIN \"Combo\" c ON c.id = ci.\"comboId\""
+                List<Map<String, Object>> comps = SqlRows.list(jdbc.sql("SELECT ci.\"productId\", ci.\"variantId\","
+                        + " ci.quantity, p.\"salesUomId\" FROM \"ComboItem\" ci JOIN \"Combo\" c ON c.id = ci.\"comboId\""
                         + " LEFT JOIN \"Product\" p ON p.id = ci.\"productId\" AND p.\"organizationId\" = c.\"organizationId\""
                         + " WHERE c.id = ? AND c.\"organizationId\" = ? AND c.\"isActive\" = true").params(it.get("comboId"), orgId));
                 if (comps.isEmpty()) {
@@ -719,19 +726,21 @@ public class PosInvoiceService {
                     if (base == null) {
                         continue;
                     }
-                    atp((String) c.get("productId"), null, warehouse, base, "Low stock for \"" + it.get("description")
+                    atp((String) c.get("productId"), (String) c.get("variantId"), warehouse, base,
+                            "Low stock for \"" + it.get("description")
                             + "\": need " + JsNumbers.dec(base) + " of component, %s available", atpMode, orderId);
                 }
             } else if (it.get("menuItemId") != null) {
-                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
-                        + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(it.get("menuItemId"),
-                                orgId))) {
+                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity,"
+                        + " \"uomId\" FROM \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                        .params(it.get("menuItemId"), orgId))) {
                     BigDecimal q = Money.qtyMul(ing.get("quantity"), it.get("quantity"));
                     BigDecimal base = baseQty((String) ing.get("productId"), (String) ing.get("uomId"), q);
                     if (base == null) {
                         continue;
                     }
-                    atp((String) ing.get("productId"), null, warehouse, base, "Low stock for \"" + it.get("description")
+                    atp((String) ing.get("productId"), (String) ing.get("variantId"), warehouse, base,
+                            "Low stock for \"" + it.get("description")
                             + "\": need " + JsNumbers.dec(base) + " of ingredient, %s available", atpMode, orderId);
                 }
             } else if (it.get("productId") != null) {
@@ -743,6 +752,106 @@ public class PosInvoiceService {
                 atp(productId, (String) it.get("variantId"), warehouse, base, "Low stock for \"" + it.get("description")
                         + "\": need " + JsFormat.str(base.doubleValue()) + ", %s available", atpMode, orderId);
             }
+        }
+    }
+
+    /**
+     * POS readiness W2 (2026-12-14): an item whose stock policy is {@code block} is refused here, before the bill and
+     * the payment, when the till's location cannot cover it. The stock engine refuses that issue anyway
+     * ({@code StockService.issue}: policy {@code block} with negative stock off, or a lot-tracked item) — but only when
+     * the sale's stock is posted, after the customer has paid, which left a paid sale with no stock movement. The
+     * quantities of one product are summed over the bill, in the base unit, against what is on hand and not reserved
+     * for another document. An offline sale is never refused (owner decision 1): it was already paid on the device and
+     * its failed line is handled on the posting monitor. Whatever {@code inventory.atpMode} says.
+     *
+     * <p>The same pass refuses a bill with a stock-moving line when the till has no stock location at all (no active
+     * register location, no {@code pos.stockLocationId}, and more than one warehouse): its stock job could only fail.
+     */
+    private void assertBlockedItemsInStock(List<Map<String, Object>> items, String cashSessionId) {
+        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            return;
+        }
+        String orgId = org();
+        String warehouse = locations.resolve(orgId, sessionLocation(cashSessionId));
+        Map<List<String>, BigDecimal> need = new LinkedHashMap<>();
+        for (Map<String, Object> it : items) {
+            if (noStockLine(it)) {
+                continue;
+            }
+            BigDecimal lineQty = dec(it.get("quantity"));
+            if (lineQty.signum() <= 0) {
+                continue;
+            }
+            if (it.get("comboId") != null) {
+                for (Map<String, Object> c : SqlRows.list(jdbc.sql("SELECT ci.\"productId\", ci.\"variantId\","
+                        + " ci.quantity, p.\"salesUomId\" FROM \"ComboItem\" ci JOIN \"Combo\" c ON c.id = ci.\"comboId\""
+                        + " LEFT JOIN \"Product\" p ON p.id = ci.\"productId\" AND p.\"organizationId\" = c.\"organizationId\""
+                        + " WHERE c.id = ? AND c.\"organizationId\" = ?").params(it.get("comboId"), orgId))) {
+                    addNeed(need, (String) c.get("productId"), (String) c.get("variantId"), baseQty((String) c.get("productId"),
+                            (String) c.get("salesUomId"), Money.qtyMul(c.get("quantity"), lineQty)));
+                }
+            } else if (it.get("menuItemId") != null) {
+                // as the recipe issue: only an inventory-tracked menu item, times its size variant's multiplier
+                if (!Boolean.TRUE.equals(jdbc.sql("SELECT \"isInventoryTracked\" FROM \"MenuItem\" WHERE id = ? AND"
+                        + " \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(it.get("menuItemId"), orgId)
+                        .query(Boolean.class).optional().orElse(null))) {
+                    continue;
+                }
+                double multiplier = 1;
+                if (it.get("variantId") != null) {
+                    Object m = jdbc.sql("SELECT \"qtyMultiplier\" FROM \"MenuItemVariant\" WHERE id = ? AND \"menuItemId\" = ?"
+                            + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(it.get("variantId"),
+                                    it.get("menuItemId"), orgId).query(PosSql.SCALAR).optional().orElse(null);
+                    double mv = m == null ? 1 : num(m);
+                    multiplier = Double.isFinite(mv) && mv > 0 ? mv : 1;
+                }
+                BigDecimal effective = Money.qtyMul(lineQty, multiplier);
+                for (Map<String, Object> ing : SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity,"
+                        + " \"uomId\" FROM \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                        .params(it.get("menuItemId"), orgId))) {
+                    addNeed(need, (String) ing.get("productId"), (String) ing.get("variantId"), baseQty((String) ing.get("productId"),
+                            (String) ing.get("uomId"), Money.qtyMul(ing.get("quantity"), effective)));
+                }
+            } else if (it.get("productId") != null) {
+                String productId = (String) it.get("productId");
+                addNeed(need, productId, (String) it.get("variantId"), baseQty(productId, salesUnit(productId), lineQty));
+            }
+        }
+        for (Map.Entry<List<String>, BigDecimal> e : need.entrySet()) {
+            String productId = e.getKey().get(0);
+            String variantId = e.getKey().get(1);
+            Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT name, \"categoryId\", \"trackInventory\", \"batchTracking\","
+                    + " \"productType\"::text AS t, \"stockPolicy\"::text AS policy FROM \"Product\" WHERE id = ? AND"
+                    + " \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(productId, orgId));
+            if (p == null || !Boolean.TRUE.equals(p.get("trackInventory"))
+                    || !("stockable".equals(p.get("t")) || "consumable".equals(p.get("t")))) {
+                continue;
+            }
+            if (warehouse == null) {
+                // No location to issue from: the stock job of this sale could only fail (it did, silently, and the
+                // availability checks were skipped). Refused before the bill instead.
+                throw ApiException.badRequest("This till has no active stock location, so the stock of " + p.get("name")
+                        + " cannot be issued. Set the register's location or the POS stock location first");
+            }
+            if (!"block".equals(p.get("policy"))) {
+                continue;
+            }
+            boolean allowNegative = settings.resolveBool("inventory.allowNegativeStock", new SettingContext(productId,
+                    (String) p.get("categoryId"), warehouse));
+            if (allowNegative && !Boolean.TRUE.equals(p.get("batchTracking"))) {
+                continue; // the engine lets this one go short (and warns): not a refusal at posting either
+            }
+            BigDecimal available = dec(reservations.availableToPromise(productId, warehouse, variantId).get("available"));
+            if (e.getValue().compareTo(available) > 0) {
+                throw ApiException.badRequest("Insufficient stock for " + p.get("name") + ": on hand "
+                        + JsNumbers.dec(available.max(BigDecimal.ZERO)) + ", requested " + JsNumbers.dec(e.getValue()) + ".");
+            }
+        }
+    }
+
+    private static void addNeed(Map<List<String>, BigDecimal> need, String productId, String variantId, BigDecimal base) {
+        if (productId != null && base != null && base.signum() > 0) {
+            need.merge(java.util.Arrays.asList(productId, variantId), base, BigDecimal::add);
         }
     }
 
@@ -766,6 +875,53 @@ public class PosInvoiceService {
             }
             log.warn("[atp] {}", msg);
         }
+    }
+
+    /** {@code occurredAt} when a sale can still be dated then (or now when the client sent none), else now. */
+    private Instant openSaleDate(Instant occurredAt) {
+        return occurredAt != null && posting.saleDateOpen(occurredAt) ? occurredAt : Instant.now();
+    }
+
+    /**
+     * POS readiness W2 (owner decision 2026-12-08): the review flag of a sale (or its payment) that happened in a
+     * closed or locked period and was dated on the first open day. One open flag per bill, listed with the offline
+     * discrepancies ({@code offline_closed_period}); it never holds a period close.
+     */
+    private void flagClosedPeriod(String source, Map<String, Object> invoice, Instant deviceTime, Instant postedAt) {
+        String orgId = org();
+        String invoiceId = (String) invoice.get("id");
+        log.warn("[period] {} of {} happened {} in a closed or locked period; dated {}", source,
+                invoice.get("invoiceNumber"), deviceTime, postedAt);
+        if (jdbc.sql("SELECT count(*) FROM \"InventoryException\" WHERE \"organizationId\" = ? AND kind ="
+                + " 'offline_closed_period' AND status = 'open' AND \"invoiceId\" = ?").params(orgId, invoiceId)
+                .query(Long.class).single() > 0) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("source", source);
+        payload.put("opType", source);
+        payload.put("documentType", "pos_invoice");
+        payload.put("documentId", invoiceId);
+        payload.put("documentCode", invoice.get("invoiceNumber"));
+        payload.put("occurredAt", deviceTime.toString());
+        payload.put("deviceTime", deviceTime.toString());
+        payload.put("storedTime", postedAt.toString());
+        if (invoice.get("orderId") != null) {
+            Map<String, Object> order = SqlRows.one(jdbc.sql("SELECT \"deviceId\", \"branchId\" FROM \"Order\" WHERE"
+                    + " id = ? AND \"organizationId\" = ?").params(invoice.get("orderId"), orgId));
+            if (order != null) {
+                payload.put("orderId", invoice.get("orderId"));
+                payload.put("deviceId", order.get("deviceId"));
+                payload.put("branchId", order.get("branchId"));
+            }
+        }
+        jdbc.sql("INSERT INTO \"InventoryException\" (id, \"organizationId\", \"invoiceId\", \"invoiceNumber\","
+                + " description, quantity, kind, reason, payload, status) VALUES (?, ?, ?, ?, ?, 0,"
+                + " 'offline_closed_period', ?, ?::jsonb, 'open')").params(java.util.UUID.randomUUID().toString(), orgId,
+                        invoiceId, invoice.get("invoiceNumber"), "Sale dated on the first open day",
+                        "The sale happened on " + utcDay(deviceTime) + ", in a period that is closed or locked. Its"
+                                + " revenue and payment were posted on " + utcDay(postedAt) + ". Review which period it"
+                                + " belongs to.", EntityJson.toJson(payload)).update();
     }
 
     /** IIP P2-1: an offline sale short under strict ATP, flagged on the offline discrepancy report. */
@@ -1012,7 +1168,11 @@ public class PosInvoiceService {
                 }
             }
             Instant occurredAt = OccurredAt.resolveRecorded((String) dto.get("occurredAt"), "pos.payment");
-            String paymentDate = JsonConfig.toJsIso(occurredAt != null ? occurredAt : Instant.now());
+            Instant paidAt = openSaleDate(occurredAt);
+            if (occurredAt != null && !paidAt.equals(occurredAt)) {
+                flagClosedPeriod("pos.payment", invoice, occurredAt, paidAt);
+            }
+            String paymentDate = JsonConfig.toJsIso(paidAt);
             boolean shared = sharedDrawer();
             String lastPaymentId = null;
             List<String> paymentIds = new ArrayList<>();
@@ -1713,9 +1873,11 @@ public class PosInvoiceService {
                                 ? Money.div(SqlRows.dec(ing, "totalValue"), SqlRows.dec(ing, "unitCost"))
                                 : SqlRows.dec(ing, "quantity");
                 BigDecimal returnQty = baseQty.multiply(fraction).setScale(6, RoundingMode.HALF_UP);
-                String ingVariant = src.get("menuItemId") == null && ing.get("componentType") == null
-                        && java.util.Objects.equals(ing.get("productId"), src.get("productId"))
-                        ? issuedVariant(inv, src.get("productId"), (String) src.get("variantId")) : null;
+                // W3 (V863): a recipe ingredient or combo component issued from a variant goes back to that variant
+                String ingVariant = ing.get("variantId") != null ? (String) ing.get("variantId")
+                        : src.get("menuItemId") == null && ing.get("componentType") == null
+                                && java.util.Objects.equals(ing.get("productId"), src.get("productId"))
+                                        ? issuedVariant(inv, src.get("productId"), (String) src.get("variantId")) : null;
                 // IPR 1d: never more than the sale still has out of the product (earlier voids, refunds, cancels).
                 returnQty = Money.min(returnQty, stillOut(inv, (String) ing.get("productId"), ingVariant));
                 if (returnQty.signum() <= 0) {
@@ -1724,10 +1886,7 @@ public class PosInvoiceService {
                 BigDecimal returnValue = SqlRows.dec(ing, "totalValue").multiply(fraction);
                 StockMove mv = StockMove.of((String) ing.get("productId"), locId, PosSql.decOf(returnQty.doubleValue()));
                 // A plain product line's snapshot row is the product itself: restock the variant it was sold from.
-                if (src.get("menuItemId") == null && ing.get("componentType") == null
-                        && java.util.Objects.equals(ing.get("productId"), src.get("productId"))) {
-                    mv.variantId = issuedVariant(inv, src.get("productId"), (String) src.get("variantId"));
-                }
+                mv.variantId = ingVariant;
                 mv.unitCost = PosSql.decOf((SqlRows.dec(ing, "totalValue").signum() > 0
                         ? Money.div(returnValue, returnQty) : SqlRows.dec(ing, "unitCost")).doubleValue());
                 mv.reference = "Refund " + refundId;
@@ -2029,9 +2188,9 @@ public class PosInvoiceService {
                 if (!Boolean.TRUE.equals(tracked)) {
                     continue;
                 }
-                List<Map<String, Object>> recipe = SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM"
-                        + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(it.get("menuItemId"),
-                                orgId));
+                List<Map<String, Object>> recipe = SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity,"
+                        + " \"uomId\" FROM \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?")
+                        .params(it.get("menuItemId"), orgId));
                 Set<String> trackedIngredients = trackedProducts(orgId, recipe.stream()
                         .map(r -> (String) r.get("productId")).toList());
                 for (Map<String, Object> ing : recipe) {
@@ -2041,7 +2200,8 @@ public class PosInvoiceService {
                     BigDecimal q = baseQty((String) ing.get("productId"), (String) ing.get("uomId"),
                             Money.qtyMul(ing.get("quantity"), lineQty));
                     if (q != null && q.signum() > 0) {
-                        byCell.merge(java.util.Arrays.asList((String) ing.get("productId"), null), q, BigDecimal::add);
+                        byCell.merge(java.util.Arrays.asList((String) ing.get("productId"), (String) ing.get("variantId")), q,
+                                BigDecimal::add);
                     }
                 }
             } else if (it.get("productId") != null) {
@@ -2296,7 +2456,9 @@ public class PosInvoiceService {
                 located = true;
             }
             String name = String.valueOf(p.get("name"));
-            BigDecimal qty = BigDecimal.valueOf(l.quantity());
+            // POS readiness W2: serials and lots are counted in the base (stock) unit, so a line sold in a larger
+            // sales unit is compared in that unit too (it was compared 1:1 before).
+            BigDecimal qty = baseQty(l.productId(), salesUnit(l.productId()), BigDecimal.valueOf(l.quantity()));
             List<String> serials = l.extras().serialNumbers() == null ? List.of() : l.extras().serialNumbers();
             if (Boolean.TRUE.equals(p.get("serialTracking")) && !"off".equals(rs.serialCapture())) {
                 if ("required".equals(rs.serialCapture()) && qty.compareTo(BigDecimal.valueOf(serials.size())) != 0) {
@@ -2333,13 +2495,15 @@ public class PosInvoiceService {
             }
             if (lots && "block".equals(rs.expiredStock()) && location != null) {
                 BigDecimal sellable = jdbc.sql("SELECT coalesce(sum(quantity), 0) FROM \"InventoryBatch\" WHERE"
-                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"locationId\" = ? AND \"isActive\" = true"
+                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? AND"
+                        + " \"locationId\" = ? AND \"isActive\" = true"
                         + " AND quantity > 0 AND (\"expiryDate\" IS NULL OR \"expiryDate\" >= CURRENT_DATE)")
-                        .params(orgId, l.productId(), location).query(BigDecimal.class).single();
+                        .params(orgId, l.productId(), l.variantId(), location).query(BigDecimal.class).single();
                 BigDecimal expired = jdbc.sql("SELECT coalesce(sum(quantity), 0) FROM \"InventoryBatch\" WHERE"
-                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"locationId\" = ? AND \"isActive\" = true"
+                        + " \"organizationId\" = ? AND \"productId\" = ? AND \"variantId\" IS NOT DISTINCT FROM ? AND"
+                        + " \"locationId\" = ? AND \"isActive\" = true"
                         + " AND quantity > 0 AND \"expiryDate\" < CURRENT_DATE")
-                        .params(orgId, l.productId(), location).query(BigDecimal.class).single();
+                        .params(orgId, l.productId(), l.variantId(), location).query(BigDecimal.class).single();
                 // only refused when expired stock is what would be sold (no lots at all = not lot-managed here)
                 if (expired.signum() > 0 && sellable.compareTo(qty) < 0) {
                     throw ApiException.badRequest("Only " + PosSql.jsString(PosSql.js(sellable)) + " unexpired unit(s) of "
@@ -2763,7 +2927,8 @@ public class PosInvoiceService {
             if (components.isEmpty()) {
                 throw new IllegalStateException("Combo has no immutable stock-component snapshot");
             }
-            for (Object o : StockMove.inLockOrder(components, r -> (String) PosSql.map(r).get("productId"), r -> null)) {
+            for (Object o : StockMove.inLockOrder(components, r -> (String) PosSql.map(r).get("productId"),
+                    r -> (String) PosSql.map(r).get("variantId"))) {
                 Map<String, Object> c = PosSql.map(o);
                 BigDecimal quantity = Money.qtyMul(c.get("quantity"), it.get("quantity"));
                 if (quantity.signum() <= 0) {
@@ -2774,6 +2939,7 @@ public class PosInvoiceService {
                     continue;
                 }
                 StockMove mv = StockMove.of((String) c.get("productId"), warehouse, quantity);
+                mv.variantId = (String) c.get("variantId"); // W3 (V863): a component kept per variant
                 mv.uomId = (String) c.get("uomId");
                 mv.uomFactor = factorOf(c); // U-4: the factor frozen at checkout
                 mv.reference = ref;
@@ -2786,7 +2952,7 @@ public class PosInvoiceService {
                 StockMove.Issued r = stock.issue(mv);
                 if (invoiceItemId != null) {
                     snapshotRow(invoiceItemId, ctx, (String) c.get("productId"), r, quantity, BigDecimal.ONE, "combo",
-                            (String) c.get("id"));
+                            (String) c.get("id"), (String) c.get("variantId"));
                 }
             }
         } else if (it.get("menuItemId") != null) {
@@ -2850,8 +3016,14 @@ public class PosInvoiceService {
 
     private void snapshotRow(String invoiceItemId, Ctx ctx, String productId, StockMove.Issued r, BigDecimal fallbackQty,
             BigDecimal multiplier, String componentType, String componentId) {
+        snapshotRow(invoiceItemId, ctx, productId, r, fallbackQty, multiplier, componentType, componentId, null);
+    }
+
+    /** {@code variantId} (W3, V863): the variant a recipe ingredient or combo component was issued from. */
+    private void snapshotRow(String invoiceItemId, Ctx ctx, String productId, StockMove.Issued r, BigDecimal fallbackQty,
+            BigDecimal multiplier, String componentType, String componentId, String variantId) {
         db.insert(InvoiceItemRecipeIngredient.class, Obj.of("organizationId", org(), "invoiceItemId", invoiceItemId,
-                "invoiceId", ctx.invoiceId(), "productId", productId,
+                "invoiceId", ctx.invoiceId(), "productId", productId, "variantId", variantId,
                 "quantity", r != null && r.baseQuantity() != null ? r.baseQuantity() : fallbackQty,
                 "baseQuantity", r == null ? null : r.baseQuantity(), "baseUomId", r == null ? null : r.baseUomId(),
                 "unitCost", r == null || r.unitCost() == null ? BigDecimal.ZERO : r.unitCost(),
@@ -2886,8 +3058,8 @@ public class PosInvoiceService {
         if (isSnap) {
             recipe.addAll(PosSql.list(snapshot.get("ingredients")));
         } else {
-            recipe.addAll(SqlRows.list(jdbc.sql("SELECT \"productId\", quantity, \"uomId\" FROM \"MenuProduct\""
-                    + " WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(menuItemId, orgId)));
+            recipe.addAll(SqlRows.list(jdbc.sql("SELECT \"productId\", \"variantId\", quantity, \"uomId\" FROM"
+                    + " \"MenuProduct\" WHERE \"menuItemId\" = ? AND \"organizationId\" = ?").params(menuItemId, orgId)));
         }
         if (recipe.isEmpty()) {
             log.warn("[stock] menu item {} is inventory-tracked but has no recipe on {} — no COGS relieved (sale kept)",
@@ -2902,7 +3074,8 @@ public class PosInvoiceService {
         Set<String> stocked = trackedProducts(orgId, recipe.stream().map(r -> (String) PosSql.map(r).get("productId"))
                 .toList());
         // Audit S-2: ingredients in the engine's lock order (one transaction per line issues them all).
-        for (Object o : StockMove.inLockOrder(recipe, r -> (String) PosSql.map(r).get("productId"), r -> null)) {
+        for (Object o : StockMove.inLockOrder(recipe, r -> (String) PosSql.map(r).get("productId"),
+                r -> (String) PosSql.map(r).get("variantId"))) {
             Map<String, Object> ing = PosSql.map(o);
             if (!stocked.contains((String) ing.get("productId"))) {
                 continue;
@@ -2912,6 +3085,7 @@ public class PosInvoiceService {
                 continue;
             }
             StockMove mv = StockMove.of((String) ing.get("productId"), warehouse, qty);
+            mv.variantId = (String) ing.get("variantId"); // W3 (V863): an ingredient kept per variant
             mv.uomId = (String) ing.get("uomId");
             mv.uomFactor = factorOf(ing); // U-4: the factor frozen at checkout
             mv.reference = ref;
@@ -2925,7 +3099,7 @@ public class PosInvoiceService {
             StockMove.Issued r = stock.issue(mv);
             if (invoiceItemId != null) {
                 snapshotRow(invoiceItemId, ctx, (String) ing.get("productId"), r, qty, PosSql.decOf(multiplier), "recipe",
-                        null);
+                        null, (String) ing.get("variantId"));
             }
         }
     }

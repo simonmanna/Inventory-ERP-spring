@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 /**
  * Server-wide backlog gauges for alerting (infra/monitoring/alerts.yml): POS stock-posting jobs still to run and those
  * that failed, open offline-sync dead letters, undelivered domain events in the Modulith outbox and the EventOutbox
- * backlog / dead rows. Each is one indexed count, evaluated when Prometheus scrapes; a failing query reports {@code -1}
+ * backlog / dead rows, kitchen print jobs that failed or are stuck and the POS fiscal queue (W3). Each is one indexed count, evaluated when Prometheus scrapes; a failing query reports {@code -1}
  * instead of breaking the scrape. Open inventory integrity findings ({@code erp.inventory.integrity.open}, one series
  * per {@code integrity_*} kind, totals across organisations) are counted by {@link #refreshIntegrityFindings()} once a
  * minute instead, so a scrape never runs the grouped query; a kind seen once keeps reporting (0 when cleared).
@@ -63,6 +63,17 @@ public class BacklogMetrics implements MeterBinder {
                 + " failing, the inventory tie-out included)", () -> count("SELECT (SELECT count(*) FROM"
                 + " \"LedgerIntegrityFinding\" WHERE status = 'open') + (SELECT count(*) FROM \"InventoryException\""
                 + " WHERE status = 'open' AND kind = 'gl_tieout_variance')"));
+        // POS readiness W3: kitchen tickets that need a person, and the POS fiscal queue
+        gauge(registry, "erp.pos.print.jobs.failed", "Kitchen print jobs that failed or may not have printed",
+                () -> count("SELECT count(*) FROM \"PosPrintJob\" WHERE status IN ('failed', 'uncertain')"));
+        gauge(registry, "erp.pos.print.jobs.stuck", "Kitchen print jobs still queued after 10 minutes",
+                () -> count("SELECT count(*) FROM \"PosPrintJob\" WHERE status = 'queued' AND \"createdAt\" < now()"
+                        + " - interval '10 minutes'"));
+        gauge(registry, "erp.pos.fiscal.failed", "POS fiscal operations that failed (receipts without a fiscal number)",
+                () -> count("SELECT count(*) FROM \"FiscalDocument\" WHERE \"ownerKind\" = 'pos' AND status = 'failed'"));
+        gauge(registry, "erp.pos.fiscal.stuck", "POS fiscal operations unanswered for more than an hour",
+                () -> count("SELECT count(*) FROM \"FiscalDocument\" WHERE \"ownerKind\" = 'pos' AND status IN ('pending',"
+                        + " 'sent', 'unknown', 'review') AND \"createdAt\" < now() - interval '1 hour'"));
         MultiGauge integrity = MultiGauge.builder(INTEGRITY_OPEN)
                 .description("Open inventory integrity findings (integrity_* InventoryException rows)")
                 .register(registry);

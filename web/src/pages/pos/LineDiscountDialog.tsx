@@ -1,5 +1,4 @@
-import { useAuthStore } from '@/stores/auth.store';
-const orgCur = () => useAuthStore.getState().organization?.currencyCode ?? 'IDR';
+import { orgCur } from '@/features/pos/currency';
 // Per-line discount dialog. Updates the cart line's discount + reason in the
 // store. The reason is REQUIRED for any line discount (A-002): the backend's
 // pricing policy rejects a discounted sale without one at quote/settle time.

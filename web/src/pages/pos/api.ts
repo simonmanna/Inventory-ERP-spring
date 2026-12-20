@@ -1,3 +1,4 @@
+import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
@@ -5,6 +6,7 @@ import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { submitCashOperation } from '@/features/pos/cash-operation';
 import { useAuthStore } from '@/stores/auth.store';
+import { pointDeviceAtRegister, REGISTER_CHANGED } from '@/features/pos/till-register';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { submitEntitySaleOperation, submitSaleOperation, syncSessionOperations } from '@/features/pos/offline-queue';
 /**
@@ -129,6 +131,28 @@ export function useCashRegisters() {
   });
 }
 
+/** A register as the till's open-shift dialog lists it. */
+export interface TillRegister {
+  id: string;
+  code: string;
+  name: string;
+  branchId: string | null;
+  locationId: string | null;
+}
+
+/**
+ * W4: the active registers a cashier may open a shift on (`GET /cash-registers/for-till`, `cash_session:open`).
+ * The back-office list above needs `cash_register:read`, which a till role does not hold.
+ */
+export function useTillRegisters(enabled = true) {
+  return useQuery({
+    queryKey: ['pos-till-registers'],
+    queryFn: async () => (await api.get<TillRegister[]>('/cash-registers/for-till')).data ?? [],
+    enabled: enabled && tillUserCan('cash_session:open'),
+    staleTime: 5 * 60_000,
+  });
+}
+
 /** What the GL says is currently in a register's drawer — the figure the open-shift dialog compares against. */
 export function useDrawerBalance(registerId?: string, enabled = true) {
   return useQuery({
@@ -140,10 +164,48 @@ export function useDrawerBalance(registerId?: string, enabled = true) {
   });
 }
 
+/**
+ * W5: point this device at a register whose shift is already open (a waiter's own tablet, on which no cashier has
+ * signed in). The device remembers the register exactly as it does when a shift is opened or found on it, so every
+ * till screen then works on that shift.
+ */
+export function joinTill(cashRegisterId: string): void {
+  pointDeviceAtRegister(useAuthStore.getState().organization?.id, cashRegisterId);
+}
+
+/** One open shift a device may join: who runs it and on which register; no amounts. */
+export interface OpenTill {
+  id: string;
+  cashRegisterId: string;
+  userId: string;
+  status: string;
+  openedAt: string;
+  cashierName: string | null;
+  cashRegister: { id: string; code: string; name: string; branchId: string | null; locationId: string | null; branchName: string | null };
+}
+
+/** W5: the shifts that are open now (`GET /cash-sessions/open-tills`, `pos:read`), asked for while the till is locked. */
+export function useOpenTills(enabled = true) {
+  return useQuery({
+    queryKey: ['cash-session', 'open-tills'],
+    queryFn: async () => (await api.get<OpenTill[]>('/cash-sessions/open-tills')).data ?? [],
+    enabled,
+    staleTime: 0,
+    refetchInterval: 15_000, // a shift a cashier opens a moment later shows up without signing in again
+    retry: false,
+  });
+}
+
 /** Returns the cashier's currently-open session (across all registers), if any. */
 export function useOpenSession() {
   const org = useAuthStore((s) => s.organization?.id);
   const operator = usePosAuthStore((s) => s.user?.userId);
+  // W5: re-read the remembered register when the device joins another till.
+  const [, registerChanged] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    window.addEventListener(REGISTER_CHANGED, registerChanged);
+    return () => window.removeEventListener(REGISTER_CHANGED, registerChanged);
+  }, []);
   const registerId = localStorage.getItem(`pos-register:${org}`) ?? undefined;
   return useQuery({
     queryKey: ['cash-session', 'open', org, operator, registerId],
@@ -152,7 +214,13 @@ export function useOpenSession() {
       // ADR-S083 O2: a shift opened offline on this device is the open shift until the server has it.
       const local = (await offlineShifts(registerId))[0] as unknown as CashSession | undefined;
       try {
-        const res = await api.get<CashSession | null>('/cash-sessions/open', { params: { registerId } });
+        // W4: staff without cash_session:read (a waiter on a till whose shift a cashier opened) ask the till route,
+        // which names the open shift and carries no amounts.
+        const route = tillUserCan('cash_session:read') ? '/cash-sessions/open' : '/cash-sessions/open-for-till';
+        const res = await api.get<CashSession | null>(route, { params: { registerId } });
+        // W4: the till remembers the register of a shift it finds (as it does when the shift is opened here), so staff
+        // who sign in by PIN after the cashier find the same shift.
+        if (!registerId && org && res.data?.cashRegisterId) localStorage.setItem(`pos-register:${org}`, res.data.cashRegisterId);
         return res.data ?? local ?? null;
       } catch (e: any) {
         if (!e?.response && local) return local;
@@ -336,6 +404,94 @@ export function useRecordBankDeposit() {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
       qc.invalidateQueries({ queryKey: ['cash-session', 'movements'] });
     },
+  });
+}
+
+/** W3: the safe and bank accounts the cashier of a shift may send drawer cash to (no balances). */
+export interface DropTarget { id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null }
+export interface DropTargets { sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[] }
+
+/** `GET /cash-sessions/{id}/drop-targets` (cash_session:open). Read when a till cash dialog opens. */
+export function useDropTargets(sessionId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['cash-session', 'drop-targets', sessionId],
+    queryFn: async () => (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data,
+    enabled: !!sessionId && enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/**
+ * W3: whether the user a till request runs as holds a permission: the till user who PINned in, else the signed-in
+ * user. Used to leave out a request the server would refuse (a refusal shows a message and a console error).
+ */
+export function tillUserCan(permission: string): boolean {
+  const posUser = usePosAuthStore.getState().user;
+  return posUser ? posUser.permissions.includes(permission) : useAuthStore.getState().hasPermission(permission);
+}
+
+/**
+ * W3: the accounts a Cash In / Cash Out may name as its other side, read when the dialog opens. A user holding
+ * `account:read` gets every posting account. A cashier does not hold it: the account list is not requested, and the
+ * list is the safes and banks of the shift's drop targets.
+ */
+export function useCounterpartAccounts(sessionId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['cash-session', 'counterparts', sessionId],
+    enabled: !!sessionId && enabled,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async (): Promise<DropTarget[]> => {
+      if (tillUserCan('account:read')) try {
+        const all: DropTarget[] = [];
+        for (let page = 1; page <= 50; page++) {
+          const res = (await api.get<PaginatedResult<any>>('/accounts', {
+            params: { page, pageSize: 1000 }, silentForbidden: true,
+          } as any)).data;
+          for (const a of res.data ?? []) {
+            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) all.push({ id: a.id, code: a.code, name: a.name });
+          }
+          if (page >= (res.meta?.totalPages ?? 1) || (res.data ?? []).length === 0) break;
+        }
+        return all;
+      } catch (e: any) {
+        if (e?.response?.status !== 403) throw e;
+      }
+      const targets = (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data;
+      return [...targets.safes, ...targets.banks];
+    },
+  });
+}
+
+/** W3: what the till can still sell at its stock location (`GET /pos/stock-levels`, pos:read). */
+export interface TillStockLevels {
+  locationId: string | null;
+  products: Array<{ productId: string; variantId: string | null; available: string }>;
+  menuItems: Array<{ menuItemId: string; servings: number }>;
+}
+
+const NO_LEVELS: TillStockLevels = { locationId: null, products: [], menuItems: [] };
+
+/**
+ * Stock levels for the tile badges, refreshed every minute while the till is open. Tolerates an API that predates
+ * the route (404 → no badges) and never blocks the till: a failed read shows no badge.
+ */
+export function useTillStockLevels(cashSessionId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['pos-stock-levels', cashSessionId ?? null],
+    queryFn: async (): Promise<TillStockLevels> => {
+      try {
+        return (await api.get<TillStockLevels>('/pos/stock-levels', { params: { cashSessionId } })).data ?? NO_LEVELS;
+      } catch (e: any) {
+        if (e?.response?.status === 404) return NO_LEVELS;
+        throw e;
+      }
+    },
+    enabled,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: false,
   });
 }
 
@@ -801,7 +957,13 @@ export function useRefundSale() {
   return useMutation({
     mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['pos-reports'] }); qc.invalidateQueries({ queryKey: ['pos-store-credit'] }); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['pos-reports'] });
+      qc.invalidateQueries({ queryKey: ['pos-store-credit'] });
+      // W2b: a cash refund leaves the drawer, so the shift's expected cash and movements are read again.
+      qc.invalidateQueries({ queryKey: ['cash-session'] });
+      qc.invalidateQueries({ queryKey: ['session-reconciliation'] });
+    },
   });
 }
 export const useVoidSale = useRefundSale;
@@ -1311,10 +1473,11 @@ export interface OpenCreditFeed {
 }
 
 /** The receivables worklist: every open credit invoice, oldest first. */
-export function useOpenCreditInvoices(params: { partnerId?: string; search?: string; page?: number; pageSize?: number } = {}) {
+export function useOpenCreditInvoices(params: { partnerId?: string; search?: string; page?: number; pageSize?: number } = {}, enabled = true) {
   return useQuery({
     queryKey: ['pos-credit', 'open', params],
     queryFn: async () => (await api.get<OpenCreditFeed>('/pos/credit/open', { params })).data,
+    enabled,
   });
 }
 

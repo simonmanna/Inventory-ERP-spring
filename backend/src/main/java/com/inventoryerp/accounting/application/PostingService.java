@@ -325,6 +325,29 @@ public class PostingService {
     }
 
     /**
+     * POS readiness W2 (2026-12-14, owner decision): whether a POS sale and its payment can be dated {@code date} —
+     * the books lock and the fiscal period allow it, and no settled VAT period covers it. An offline sale that reaches
+     * the server after its period was closed is dated on the first open day instead of being refused (its stock side
+     * already was: {@link #openDateOrToday}). Conservative for a sale without tax, which a settled VAT period moves
+     * too.
+     */
+    public boolean saleDateOpen(Instant date) {
+        if (date == null) {
+            return true;
+        }
+        if (!fiscalPeriod.isOpen(date)) {
+            return false;
+        }
+        String org = TenantContext.organizationId();
+        Instant settled = jdbc.sql("SELECT max(\"periodTo\") FROM \"TaxSettlement\" WHERE \"organizationId\" = ?"
+                        + " AND \"reversedAt\" IS NULL")
+                .param(org).query((rs, n) -> rs.getTimestamp(1) == null ? null
+                        : rs.getTimestamp(1).toLocalDateTime().toInstant(ZoneOffset.UTC))
+                .optional().orElse(null);
+        return settled == null || date.isAfter(AccountingDay.fromWallClock(settled, AccountingDay.zone(jdbc, org)));
+    }
+
+    /**
      * ACC-7 tax-period lock: once a VAT period is settled ({@code TaxSettlement}), nothing more may post to a tax account
      * (output / input / withholding mappings and every tax's own account) on or before the settled period end. The
      * settlement entry itself is exempt.

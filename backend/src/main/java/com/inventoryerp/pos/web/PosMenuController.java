@@ -43,7 +43,9 @@ public class PosMenuController {
 
     public record IngredientRequest(
             @NotNull(message = UUID_MSG) @Pattern(regexp = UUID_RE, message = UUID_MSG) String productId,
-            @DecimalMin(value = "0.000001", message = "must not be less than 0.000001") Double quantity) {}
+            @DecimalMin(value = "0.000001", message = "must not be less than 0.000001") Double quantity,
+            /** POS readiness W3: one variant of the product (optional). */
+            @Pattern(regexp = UUID_RE, message = UUID_MSG) String variantId) {}
 
     public record CreateMenuItemRequest(
             String code,

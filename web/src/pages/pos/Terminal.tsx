@@ -52,6 +52,7 @@ import { OverrideDialog } from './OverrideDialog';
 import { PinConfirmDialog } from './PinConfirmDialog';
 import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
+import { JoinOpenTill } from './JoinOpenTill';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
@@ -74,6 +75,7 @@ import {
 } from '@/features/tables/utils';
 import { usePosSignals } from '@/features/pos/realtime';
 import { resolveCapabilities, terminalShell, isStaleOrderError } from '@/features/pos/capabilities';
+import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
 import {
@@ -102,6 +104,9 @@ import {
 import { OrdersListPanel } from './OrdersListPanel';
 import { useMenuItemsAvailable } from '@/features/menu/api';
 import { useMenuItemBundle, useCombos } from './pos-features-api';
+import { useTillCashActions } from './cash/TillCashDialogs';
+import { tillUserCan, useTillStockLevels } from './api';
+import { menuStockIndex } from '@/features/pos/stock-badge';
 import { api, resolveAssetUrl, serverUnreachable, noteServerReachable } from '@/lib/api';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
@@ -121,7 +126,7 @@ import RentalTerminal from './RentalTerminal';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? 'IDR'} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
 /** Stable signature of an order's line-set — used to detect cart⇄server drift
  * so auto-save only fires on a real change (and never loops with the loader). */
@@ -153,6 +158,12 @@ const TerminalPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const posUser = usePosAuthStore((s) => s.user);
   const [showPosLogin, setShowPosLogin] = useState(!usePosAuthStore.getState().user);
+  /* W3: the PIN screen comes back whenever the till has no PIN cashier. The cashier's sign-in can end while the till
+   * is on screen (token expired, cashier taken off the tills, POS mode changed); the till then carried on as the
+   * signed-in office user with no PIN screen. */
+  useEffect(() => {
+    if (!posUser) setShowPosLogin(true);
+  }, [posUser]);
 
   /* ============== Catalog (menu-based) ============== */
   const [search, setSearch] = useState('');
@@ -204,7 +215,7 @@ const TerminalPage: React.FC = () => {
         image: resolveAssetUrl(c.imageUrl) ?? null,
         isCombo: true,
         comboSummary: c.items
-          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}`)
+          .map((it) => `${it.quantity > 1 ? `${it.quantity}× ` : ''}${it.productName}${it.variantName ? ` (${it.variantName})` : ''}`)
           .join(' + '),
       }));
   }, [combos, activeCategory, search]);
@@ -214,6 +225,10 @@ const TerminalPage: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  // W3: safe drop, bank deposit and the drawer actions in the More dialog; stock badges on the tiles.
+  const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, basics: true, offline: serverUnreachable() });
+  const stockLevels = useTillStockLevels(session?.id, !!session);
+  const menuStock = useMemo(() => menuStockIndex(stockLevels.data), [stockLevels.data]);
   const [showOpenShift, setShowOpenShift] = useState(false);
   const [showCloseShift, setShowCloseShift] = useState(false);
 
@@ -286,6 +301,9 @@ const TerminalPage: React.FC = () => {
     orderTypeLabel?: string; tableLabel?: string; customerName?: string;
     invoiceNumber?: string; invoiceId?: string; receiptHtml?: string;
   } | null>(null);
+  // W3: a finished sale changes what is left on the shelf; refresh the tile badges.
+  const refetchStockLevels = stockLevels.refetch;
+  useEffect(() => { if (lastCompleted) void refetchStockLevels(); }, [lastCompleted, refetchStockLevels]);
   const canReprint = usePosAuthStore((s) => s.user?.permissions?.includes('pos:reports') ?? false);
   const canDeleteItem = usePosAuthStore((s) => s.user?.permissions?.includes('pos:delete_item') ?? false);
   const canVoidItem = usePosAuthStore((s) => s.user?.permissions?.includes('pos:void') ?? false);
@@ -437,6 +455,8 @@ const TerminalPage: React.FC = () => {
   const estimatedTotal = useCartStore(selectTotal);
   const saleQuote = useSaleQuote();
   const total = saleQuote.data?.total ?? estimatedTotal;
+  /* W2b: cash rounding on the cafe / restaurant till too — the server's cashTotal, or offline the same rounding. */
+  const cashTotal = cashTotalFor(total, saleQuote.data?.rounding, (posSettings as any)?.retail?.cashRounding, serverUnreachable());
   /* ADR-S099: the service charge the server quote carries (restaurant table bills), shown as its own line. */
   const serviceChargeRow = saleQuote.data?.serviceCharge
     ? { label: saleQuote.data.serviceCharge.label, amount: Number(saleQuote.data.serviceCharge.amount) }
@@ -1678,6 +1698,8 @@ const TerminalPage: React.FC = () => {
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
     const isCredit = input.settleMode === 'credit';
+    /* W2b: a bill paid (partly) in cash is invoiced at its cash-rounded total, as on the retail till. */
+    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal);
     /* Credit collects nothing, so there is no change to announce — say who now
      * owes what instead. */
     const settledToast = (invoiceNumber?: string) => {
@@ -1725,7 +1747,7 @@ const TerminalPage: React.FC = () => {
           settleMode: input.settleMode,
           partnerId: customer?.id,
           _idemKey: idemKey,
-          expectedTotal: total,
+          expectedTotal: billed,
           expectedVersion: useCartStore.getState().tabVersion,
         });
         toast.success(isCredit
@@ -1779,7 +1801,7 @@ const TerminalPage: React.FC = () => {
           settleMode: input.settleMode,
           partnerId: customer?.id,
           _idemKey: idemKey,
-          expectedTotal: total,
+          expectedTotal: billed,
           expectedVersion: useCartStore.getState().tabVersion,
         });
         toast.success(isCredit
@@ -1839,7 +1861,7 @@ const TerminalPage: React.FC = () => {
     });
     const payload = {
       lines: checkoutLines,
-      expectedTotal: total,
+      expectedTotal: billed,
       tenders: input.tenders,
       amountTendered: input.amountTendered,
       tip: input.tip,
@@ -2116,8 +2138,16 @@ const TerminalPage: React.FC = () => {
 
   return (
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
-      <PendingSaleRecovery />
+      <PendingSaleRecovery onRecovered={(sale) => {
+        // W2b: a payment confirmed after a reload opens its receipt instead of only a toast.
+        setShowPayment(false);
+        setIsTabSettle(false);
+        setCustomer(null);
+        setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
+        refetchSession();
+      }} />
       <PrintHealthBanner />
+      {tillCash.dialogs}
       {/* POS PIN Login screen — shown until a cashier authenticates */}
       {showPosLogin && !posUser ? (
         <PosLoginScreen
@@ -2189,16 +2219,30 @@ const TerminalPage: React.FC = () => {
         {locked ? (
           <div className="pos-lock-overlay-pro">
             <div className="pos-lock-icon"><LockIcon className="h-10 w-10" /></div>
-            <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
-            <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
-            <button
-              type="button"
-              onClick={() => setShowOpenShift(true)}
-              className="pos-action-btn-pro bg-emerald h-12 px-6"
-              style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}
-            >
-              <Coffee className="pos-action-icon" /> {tx('Open shift')}
-            </button>
+            {/* W4: staff who cannot open a shift (a waiter) are told to fetch a cashier instead of being offered the form. */}
+            {tillUserCan('cash_session:open') ? (
+              <>
+                <div className="pos-lock-title">{tx('Open your shift to start selling')}</div>
+                <div className="pos-lock-sub">{tx('Pick a cash register, count your opening float, then tap "Open shift".')}</div>
+                <button
+                  type="button"
+                  onClick={() => setShowOpenShift(true)}
+                  className="pos-action-btn-pro bg-emerald h-12 px-6"
+                  style={{ width: 'auto', paddingLeft: 24, paddingRight: 24, minHeight: 48 }}
+                >
+                  <Coffee className="pos-action-icon" /> {tx('Open shift')}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="pos-lock-title">{tx('No shift is open on this till')}</div>
+                <div className="pos-lock-sub">{tx('Ask a cashier to open the shift on this till, then sign in again.')}</div>
+              </>
+            )}
+            {/* W5: a device that knows no register (a waiter's own tablet) joins a till whose shift is open. */}
+            <JoinOpenTill label={tillUserCan('cash_session:open')
+              ? tx('Or work on a till whose shift is already open:')
+              : tx('Or pick the till you are working with:')} />
           </div>
         ) : showOrders ? (
           /* Odoo-style Orders panel (full-page, all order types) */
@@ -2384,7 +2428,8 @@ const TerminalPage: React.FC = () => {
                 onSelect={setActiveCategory}
               />
               <div className="relative flex-1 flex flex-col min-h-0">
-                <MenuGrid products={gridItems as any} locked={locked} onPick={onPickProduct} />
+                <MenuGrid products={gridItems as any} locked={locked} onPick={onPickProduct}
+                  stockOf={(p) => menuStock.get(p.id)} />
               </div>
             </div>
           </>
@@ -2393,6 +2438,7 @@ const TerminalPage: React.FC = () => {
         {/* OrderPanel — hidden in full-page tables grid + Orders panel modes */}
         {!locked && tableView !== 'grid' && !showOrders && (
           <OrderPanel
+            moreActions={tillCash.actions}
             customerName={customer?.name}
             orderTypeLabel={orderTypeLabel}
             orderType={orderTypeFromStore ?? 'dine-in'}
@@ -2538,6 +2584,10 @@ const TerminalPage: React.FC = () => {
         creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
         tipsEnabled={caps.tips}
+        cashTotal={cashTotal !== total ? cashTotal : undefined}
+        giftCardsEnabled
+        offline={serverUnreachable()}
+        overrideThresholdPercent={discountTier1}
       />
       <OverrideDialog
         open={!!overrideKind}

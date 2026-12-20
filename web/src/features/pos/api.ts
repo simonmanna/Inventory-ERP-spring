@@ -8,8 +8,8 @@ import { submitSaleOperation } from '@/features/pos/offline-queue';
  * POS API hooks + mutations.
  *
  * Conventions:
- *   - `useProductsForPos()` returns active saleable products (no pagination,
- *     small result set for the terminal UI; the catalog grows later).
+ *   - `useTillProducts()` returns the active saleable products for a till (`pos:read`);
+ *     `useProductsForPos()` is the same list for back-office pickers (`product:read`).
  *   - `usePosHolds()`, `useLookupSku()` are polling-on-focus queries so the
  *     cashier UI is always fresh.
  *   - `useCheckout()` is a mutation; the Idempotency-Key header is generated
@@ -44,32 +44,109 @@ async function productsFromScopes(engine: import('@/lib/offline/engine').SyncEng
   return live.length ? (live as unknown as PosProduct[]) : undefined;
 }
 
-/**
- * The POS catalog. Without a search term: the FULL active catalog (every page), kept as the read's last good answer
- * and served from the pulled `products` scope when the server is unreachable, so scanning and the grid work offline;
- * the category filter applies to that complete list. With a search term: the server's name/SKU search (one page),
- * scoped to the category on the server.
- */
-export function useProductsForPos(params: PosProductsParams = {}) {
+/** Where a catalogue read comes from: the back-office product list, or the till's own route (W4). */
+const CATALOG_SOURCES = {
+  office: { url: '/products', key: 'pos-products', lastGood: 'pos-products-all' },
+  till: { url: '/pos/catalog/products', key: 'pos-till-products', lastGood: 'pos-till-products-all' },
+} as const;
+
+function useCatalog(params: PosProductsParams, source: keyof typeof CATALOG_SOURCES) {
+  const { url, key, lastGood } = CATALOG_SOURCES[source];
   const search = params.search?.trim() || undefined;
   return useQuery({
-    queryKey: search ? ['pos-products', 'search', search, params.categoryId ?? null] : ['pos-products', 'all'],
+    queryKey: search ? [key, 'search', search, params.categoryId ?? null] : [key, 'all'],
     networkMode: search ? 'online' : 'always', // offlineRead serves the last good answer (ADR-S083 O2)
     queryFn: async () => {
       if (search) {
-        const res = await api.get<{ data: PosProduct[] }>('/products', {
+        const res = await api.get<{ data: PosProduct[] }>(url, {
           params: { page: 1, pageSize: 200, search, categoryId: params.categoryId || undefined },
         });
         return (res.data.data ?? []).filter((p) => p.isActive !== false);
       }
-      const all = await offlineRead('pos-products-all', () => fetchAllPages<PosProduct>(async (page, pageSize) =>
-        (await api.get<{ data: PosProduct[]; meta?: { totalPages?: number } }>('/products', { params: { page, pageSize } })).data),
+      const all = await offlineRead(lastGood, () => fetchAllPages<PosProduct>(async (page, pageSize) =>
+        (await api.get<{ data: PosProduct[]; meta?: { totalPages?: number } }>(url, { params: { page, pageSize } })).data),
       productsFromScopes);
       return all.filter((p) => p.isActive !== false);
     },
     select: (items: PosProduct[]) => (params.categoryId && !search
       ? items.filter((p) => p.categoryId === params.categoryId) : items),
     staleTime: 60_000,
+  });
+}
+
+/**
+ * The POS catalog for back-office pickers (needs `product:read`). Without a search term: the FULL active catalog
+ * (every page), kept as the read's last good answer and served from the pulled `products` scope when the server is
+ * unreachable; the category filter applies to that complete list. With a search term: the server's name/SKU search
+ * (one page), scoped to the category on the server.
+ */
+export function useProductsForPos(params: PosProductsParams = {}) {
+  return useCatalog(params, 'office');
+}
+
+/**
+ * W4: the same catalog as a till reads it, through `GET /pos/catalog/products` (`pos:read`). A cashier or waiter
+ * has no back-office product permission; the rows carry what a sale needs and no cost price.
+ */
+export function useTillProducts(params: PosProductsParams = {}) {
+  return useCatalog(params, 'till');
+}
+
+/** W4: the till's category strip (`GET /pos/catalog/categories`, `pos:read`). */
+export function useTillCategories() {
+  return useQuery({
+    queryKey: ['pos-till-categories'],
+    networkMode: 'always',
+    queryFn: () => offlineRead('pos-till-categories', async () =>
+      (await api.get<Array<{ id: string; name: string; parentId?: string | null }>>('/pos/catalog/categories')).data ?? []),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** One variant of a product as the till's picker offers it (no cost price). */
+export interface TillVariantOption {
+  id: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  name: string;
+  displayName: string;
+  sku: string | null;
+  barcode: string | null;
+  salesPrice: string | number;
+  length?: string | number | null;
+  width?: string | number | null;
+  height?: string | number | null;
+  description?: string | null;
+}
+
+/** W4: the active variants of a product for the till's variant picker (`GET /pos/catalog/variants`, `pos:read`). */
+export function useTillVariantOptions(productId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['pos-till-variants', productId],
+    enabled: !!productId && enabled,
+    staleTime: 30_000,
+    queryFn: async () => (await api.get<TillVariantOption[]>('/pos/catalog/variants', { params: { productId } })).data ?? [],
+  });
+}
+
+/** One member of staff who may work a till, as `GET /pos/auth/staff` lists them. */
+export interface TillStaff {
+  id: string;
+  firstName: string;
+  lastName: string | null;
+  email: string;
+  hasPin: boolean;
+  roles: string[];
+}
+
+/** W4: the till's staff names (`GET /pos/auth/staff`, `pos:read`), for pickers such as the shift handover. */
+export function useTillStaff(enabled = true) {
+  return useQuery({
+    queryKey: ['pos-till-staff'],
+    enabled,
+    staleTime: 5 * 60_000,
+    queryFn: async () => (await api.get<TillStaff[]>('/pos/auth/staff')).data ?? [],
   });
 }
 
@@ -136,7 +213,13 @@ export function useRefundSale() {
   return useMutation({
     mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['pos-reports'] }); qc.invalidateQueries({ queryKey: ['pos-store-credit'] }); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['pos-reports'] });
+      qc.invalidateQueries({ queryKey: ['pos-store-credit'] });
+      // W2b: a cash refund leaves the drawer, so the shift's expected cash and movements are read again.
+      qc.invalidateQueries({ queryKey: ['cash-session'] });
+      qc.invalidateQueries({ queryKey: ['session-reconciliation'] });
+    },
   });
 }
 export const useVoidSale = useRefundSale;

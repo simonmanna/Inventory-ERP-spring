@@ -13,10 +13,18 @@ public class PosCashSessionHooks implements CashSessionHooks {
 
     private final PosStockPostingService stockPosting;
     private final PosReportsService reports;
+    private final PosSettingsService settings;
 
-    public PosCashSessionHooks(PosStockPostingService stockPosting, PosReportsService reports) {
+    public PosCashSessionHooks(PosStockPostingService stockPosting, PosReportsService reports,
+            PosSettingsService settings) {
         this.stockPosting = stockPosting;
         this.reports = reports;
+        this.settings = settings;
+    }
+
+    @Override
+    public boolean blindClose() {
+        return Boolean.TRUE.equals(settings.capabilities().get("blindClose"));
     }
 
     @Override

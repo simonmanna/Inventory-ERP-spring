@@ -2371,4 +2371,62 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 - [x] POST /api/v1/pos/loyalty/tab/settle — a real payment in the open shift (`PosTabPaymentService`), Idempotency-Key
   required; loyalty money routes honour a key; POST /api/v1/pos/loyalty/credit/redeem posts its journal (4298)
 - Tests: `PosLineMatchingIT` (2), `PosCloseUnsyncedIT` (2), `PosTabPaymentIT` (4), web `cart-guard.test.ts` (3)
-- [ ] Wave 2 (integration gaps) and Wave 3 (enhancements, drills): see the audit
+- [ ] Wave 2b (till screens) and Wave 3 (enhancements, drills): see the audit
+
+### POS terminals readiness W2a (2026-12-14, branch `phase/R-pos-ready-w2a`; `docs/spec/pos.md` "Terminals readiness W2a")
+- [x] Block-policy items and a till without a stock location are refused before the bill (`PosInvoiceService`)
+- [x] POST /api/v1/cash-sessions/open — refuses a register whose stock location is no longer active; POST / PATCH
+  /api/v1/cash-registers — refuse a location of another branch
+- [x] Till capture check in the base unit and per variant
+- [x] Integrity checks `pos_sold_not_issued`, `pos_stock_abandoned`; GET /api/v1/pos/posting-monitor/counts adds
+  `soldNotIssued`
+- [x] A sale dated in a closed period posts today and is flagged (`offline_closed_period`)
+- [x] Blind close on the server: GET /api/v1/pos/reports/x-report, /cash-sessions/{id}/reconciliation,
+  /cash-sessions/{id}/expected
+- [x] GET /api/v1/reports/accounting/pos-gl-reconciliation — POS entries only, no-receipt returns, rounding, `tenders`
+- [x] GET /api/v1/cash-sessions/tender-settlements/sources — `directToBank`
+- Tests: `PosTillStockGuardIT` (4), `PosSoldNotIssuedIT` (2), `PosClosedPeriodSaleIT` (2),
+  `PosBlindCloseAndLedgerReportIT` (3)
+- [ ] `MenuProduct.variantId` (recipe ingredient as a variant): moved to Wave 3
+
+### POS terminals readiness W2b (2026-12-16, branch `phase/R-pos-ready-w2b`; `docs/spec/pos.md` "Terminals readiness W2b"; web only)
+- [x] Retail till recovers when the order changed on another till; receipt opens after a reload mid-payment
+- [x] Cafe / restaurant payment dialog: cash rounding, gift cards
+- [x] Payment reference required when the method says so; override button follows the configured tier
+- [x] Organisation currency on the POS screens; cash-count notes per currency
+- [x] Refund refreshes expected cash; kitchen-screen errors shown; server reason shown first
+- [x] Blind close on shift close, handover, X report, payment accounts panel
+- [x] Unsettled card / mobile-money notice with link to Settlements; `directToBank` warning; `soldNotIssued` on the
+  posting monitor; `offline_closed_period` label
+- [x] Customer dialog: unpaid sales on account with "Receive payment"
+- Tests: web `w2b-till.test.ts` (10)
+- [ ] Not exercised in a browser yet: the Playwright pass of both tills is Wave 3
+
+### POS terminals readiness W3 (2026-12-17, branch `phase/R-pos-ready-w3`; `docs/spec/pos.md` "Terminals readiness W3"; V863)
+- [x] Recipe ingredient / combo component as a product variant (`MenuProduct.variantId`, `ComboItem.variantId`,
+  `InvoiceItemRecipeIngredient.variantId`); variant picker in the recipe and combo editors
+- [x] `GET /pos/stock-levels` (new route, 256 POS routes) and the stock badge on the tiles of both tills
+- [x] `GET /cash-sessions/{id}/drop-targets` (new route); safe drop and bank deposit on both tills; Cash In, Cash Out
+  and No sale on the cafe / restaurant till
+- [x] Alerts `pos_print_failed`, `pos_fiscal_failed`; four gauges and Prometheus rules
+- Tests: `PosRecipeVariantIT` (3), `PosTillW3IT` (4), `AlertsIT` (catalog 15), `PosSaleIT` route matrix; web
+  `w3-till.test.ts` (7)
+
+### POS terminals readiness W4 (2026-12-18, branch `phase/R-pos-ready-w4`; `docs/spec/pos.md` "Terminals readiness W4"; no migration)
+- [x] Till read routes for a till role without back-office permissions: `GET /cash-registers/for-till`
+  (`cash_session:open`), `GET /pos/catalog/products|categories|resolve-barcode|variants` (`pos:read`),
+  `GET /cash-sessions/open-for-till` (`pos:read`); 260 POS routes
+- [x] Web tills read those routes; the handover dialog reads `GET /pos/auth/staff`; a waiter who signs in by PIN on a
+  till whose shift a cashier opened finds that shift
+- [x] Release gates on a non-production copy of live: retail and restaurant drills, browser pass as cashier and waiter
+  (audit document, "Wave 4")
+- [x] W2a, W2b, W3 and W4 merged (`main` 2f238050, PRs #208, #209, #211, #213) and deployed to the live server
+  2026-12-18 (V863). Both tills rehearsed on live DEMO the same day (drills 10/10 and 20/20 run steps, browser
+  passes with cashier and waiter PINs); its fixes are #216 and #217, merged and deployed 2026-12-19 (`main`
+  cdcf2ead) and checked on live. The owner approved all ⚑ points of W1 to W5 on 2026-12-19; HTTPS is on the live
+  test server (IP certificate). Left: on-site hardware drills, a licence
+- [x] W5 (2026-12-19, branch `phase/R-pos-ready-w5`; `docs/spec/pos.md` "Terminals readiness W5"; no migration):
+  `GET /cash-sessions/open-tills` (`pos:read`) and the "join an open till" list on the locked till screen (a
+  waiter's own device); customer form only with `partner:create`; receipt header without empty lines.
+  `PosTillCatalogIT` (7), `PosReceiptHeaderTest`, web `w5-join-till.test.ts`
+- Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix
