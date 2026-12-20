@@ -96,12 +96,9 @@ class ApprovalFailClosedIT extends ApiTestSupport {
 
     /** Files a request as {@code u}; fails when the engine lets the document pass without one. */
     String request(User u, String type, Map<String, Object> snapshot) {
-        Res r = call("POST", "/approvals/request", Map.of("entityType", type, "entityId", UUID.randomUUID().toString(),
-                "snapshot", snapshot), u.token());
-        assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
-        assertThat(r.body()).as("a request was opened").isNotNull();
-        assertThat(r.body().hasNonNull("id")).as("a request was opened: " + r.raw().body()).isTrue();
-        return r.body().get("id").asString();
+        JsonNode r = fileApproval(otherOrg, u.id(), type, snapshot);
+        assertThat(r).as("a request was opened").isNotNull();
+        return r.get("id").asString();
     }
 
     Res decide(User u, String id, String status) {
@@ -195,7 +192,6 @@ class ApprovalFailClosedIT extends ApiTestSupport {
         refused(bystander, id, "approved", "You are not allowed to decide on this step");
         refused(bystander, id, "rejected", "You are not allowed to decide on this step");
         refused(maker, id, "approved", SELF);
-        assertThat(timeline(bystander, id).get("canDecide").asBoolean()).isFalse();
         assertThat(timeline(maker, id).get("canDecide").asBoolean()).isFalse();
         JsonNode assignee = currentStage(timeline(decider, id)).get("assignee");
         assertThat(assignee.get("permissions").get(0).asString()).isEqualTo("approvals:decide");
@@ -325,10 +321,8 @@ class ApprovalFailClosedIT extends ApiTestSupport {
         String type = "fc_band_" + sfx();
         String rule = rule(type, with(step(1, "approvals:decide"), "minAmount", 100, "maxAmount", 1000));
 
-        Res below = call("POST", "/approvals/request", Map.of("entityType", type, "entityId", "x", "snapshot",
-                Map.of("amount", 99)), maker.token());
-        assertThat(below.status()).isEqualTo(201);
-        assertThat(below.raw().body()).as("below the first band: no approval needed").isNullOrEmpty();
+        assertThat(fileApproval(otherOrg, maker.id(), type, Map.of("amount", 99)))
+                .as("below the first band: no approval needed").isNull();
         refused(bystander, request(maker, type, Map.of("amount", 999)), "approved",
                 "You are not allowed to decide on this step");
 
@@ -354,10 +348,7 @@ class ApprovalFailClosedIT extends ApiTestSupport {
         String type = "fc_skip_" + sfx();
         rule(type, with(step(1, "approvals:decide"), "conditions", Map.of("logic", "and", "rules",
                 List.of(Map.of("field", "category", "operator", "eq", "value", "capex")))));
-        Res r = call("POST", "/approvals/request", Map.of("entityType", type, "entityId", "x", "snapshot",
-                Map.of("amount", 5, "category", "opex")), maker.token());
-        assertThat(r.status()).isEqualTo(201);
-        assertThat(r.raw().body()).isNullOrEmpty();
+        assertThat(fileApproval(otherOrg, maker.id(), type, Map.of("amount", 5, "category", "opex"))).isNull();
     }
 
     @Test
@@ -436,6 +427,68 @@ class ApprovalFailClosedIT extends ApiTestSupport {
         drainOutboxFully();
         assertThat(notifications(head, id)).singleElement().asString().contains("Approval needed");
         assertThat(notifications(ruleAdmin, id)).isEmpty();
+    }
+
+    // ---- who files and reads a request ---------------------------------------------------------------------------
+
+    @Test
+    @DisplayName("a request comes from its document: no route files one, whoever calls")
+    void noRouteFilesARequest() {
+        String type = "fc_file_" + sfx();
+        rule(type, step(1, "approvals:decide"));
+        for (User u : List.of(bystander, decider, admin)) {
+            Res r = call("POST", "/approvals/request", Map.of("entityType", type, "entityId", "x", "snapshot",
+                    Map.of("amount", 1)), u.token());
+            assertThat(r.status()).as(r.raw().body()).isEqualTo(404);
+        }
+        assertThat(okAs(admin, 200, "GET", "/approvals?entityType=" + type, null)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a request is read by its requester, its deciders and holders of an approvals permission, by nobody else")
+    void readers() {
+        String type = "fc_read_" + sfx();
+        User clerk = user(role("partner:read"));
+        User first = user(role("partner:read"));
+        User buyer = user(role("procurement:approve"));
+        User auditor = user(role("approvals:read"));
+        String rule = rule(type, with(step(1), "approverScope", "user", "approverUserIds", List.of(first.id())),
+                step(2, "procurement:approve"), with(step(3, "product:read"), "minAmount", 1000));
+        String id = request(clerk, type, Map.of("amount", 10, "poNumber", "PO-78"));
+
+        for (User u : List.of(clerk, first, buyer, auditor, decider, ruleAdmin)) {
+            assertReads(u, type, id);
+        }
+        // the bystander could decide at stage 3, which the rule leaves out below 1,000
+        assertDoesNotRead(bystander, type, id);
+        assertReads(bystander, type, request(clerk, type, Map.of("amount", 1000)));
+        assertThat(as("GET", "/approvals/" + id + "/timeline", null).status()).as("another company").isEqualTo(404);
+
+        // whoever decided keeps access when the rule names somebody else, and after the request is closed
+        decide(first, id, "approved");
+        okAs(admin, 200, "PATCH", "/approval-workflows/" + rule, Map.of("steps", List.of(
+                with(step(1), "approverScope", "user", "approverUserIds", List.of(admin.id())),
+                step(2, "procurement:approve"))));
+        assertThat(decide(buyer, id, "rejected").body().get("status").asString()).isEqualTo("rejected");
+        assertReads(first, type, id);
+        assertReads(clerk, type, id);
+        assertDoesNotRead(bystander, type, id);
+    }
+
+    void assertReads(User u, String type, String id) {
+        assertThat(timeline(u, id).get("request").get("id").asString()).isEqualTo(id);
+        assertThat(okAs(u, 200, "GET", "/approvals/" + id, null).get("id").asString()).isEqualTo(id);
+        assertThat(ids(okAs(u, 200, "GET", "/approvals?entityType=" + type, null))).contains(id);
+    }
+
+    void assertDoesNotRead(User u, String type, String id) {
+        Res missing = call("GET", "/approvals/" + UUID.randomUUID() + "/timeline", null, u.token());
+        Res hidden = call("GET", "/approvals/" + id + "/timeline", null, u.token());
+        assertThat(hidden.status()).isEqualTo(404);
+        assertThat(hidden.body().get("message")).as("answered like one that does not exist")
+                .isEqualTo(missing.body().get("message"));
+        assertThat(call("GET", "/approvals/" + id, null, u.token()).raw().body()).isNullOrEmpty();
+        assertThat(ids(okAs(u, 200, "GET", "/approvals?entityType=" + type, null))).doesNotContain(id);
     }
 
     List<String> notifications(User u, String requestId) {

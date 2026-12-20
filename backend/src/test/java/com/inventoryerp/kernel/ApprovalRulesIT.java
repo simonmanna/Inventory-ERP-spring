@@ -86,8 +86,7 @@ class ApprovalRulesIT extends ApiTestSupport {
     }
 
     JsonNode request(User u, String type, Map<String, Object> snapshot) {
-        return okAs(u, 201, "POST", "/approvals/request", Map.of("entityType", type, "entityId",
-                UUID.randomUUID().toString(), "snapshot", snapshot));
+        return fileApproval(otherOrg, u.id(), type, snapshot);
     }
 
     @Test

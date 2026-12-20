@@ -38,6 +38,9 @@ import org.springframework.transaction.annotation.Transactional;
  * rules for a sample document, and the field / operator / assignee catalogue of the builder. Read-only: deciding still
  * goes through {@link ApprovalsService#decide}. A request nobody can approve ({@link ApprovalBlock}) carries the reason
  * in {@code blocked} and waits in the inbox of the rule administrators, who can repair the rule or send it back.
+ *
+ * <p>A request carries the document it asks about, so reading one is limited (owner decision 2026-12-20): its requester,
+ * whoever decided on it, whoever may decide on one of its stages, and holders of an approvals permission.
  */
 @Service
 public class ApprovalHubService {
@@ -49,6 +52,10 @@ public class ApprovalHubService {
     public static final List<String> SCOPES = List.of("mine", "requested", "all");
 
     private static final int INBOX_LIMIT = 300;
+    private static final int LIST_LIMIT = 100;
+    /** Each of these permissions lets its holder read every approval request of the company. */
+    private static final List<String> READERS = List.of(Permissions.APPROVALS__READ, Permissions.APPROVALS__DECIDE,
+            Permissions.APPROVALS__MANAGE);
     private static final List<String> REFERENCE_KEYS = List.of("reference", "number", "documentNumber", "code",
             "orderNumber", "poNumber", "invoiceNumber", "billNumber", "requestNumber", "receiptNumber", "claimNumber");
     private static final List<String> TITLE_KEYS = List.of("title", "subject", "description", "name", "supplierName",
@@ -167,20 +174,72 @@ public class ApprovalHubService {
         return out;
     }
 
-    // ---- timeline ----------------------------------------------------------------------------------------------
+    // ---- reading -----------------------------------------------------------------------------------------------
 
-    /** One request with every stage of its rule, the assignees, the decisions and the document details. */
+    /** The newest requests the caller may read, with their decisions and rule. */
     @Transactional(readOnly = true)
-    public Map<String, Object> timeline(String id) {
+    public List<Map<String, Object>> list(String status, String entityType) {
+        List<String> perms = permissions.current();
+        if (READERS.stream().anyMatch(perms::contains)) {
+            return approvals.list(status, entityType);
+        }
+        String userId = TenantContext.userId();
+        List<ApprovalRequest> newest = query(status, entityType, null, null);
+        Map<String, List<ApprovalDecision>> decisions = decisionsOf(newest.stream().map(ApprovalRequest::getId).toList());
+        Lookups lk = new Lookups();
+        return newest.stream()
+                .filter(r -> mayRead(r, lk, decisions.getOrDefault(r.getId(), List.of()), userId, perms))
+                .limit(LIST_LIMIT)
+                .map(r -> approvals.findOne(r.getId()))
+                .toList();
+    }
+
+    /** One request with its decisions and rule; {@code null} when there is none the caller may read. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> findOne(String id) {
+        return readable(id) == null ? null : approvals.findOne(id);
+    }
+
+    /** The request, or {@code null}: a request somebody may not read is answered like one that does not exist. */
+    private ApprovalRequest readable(String id) {
         List<ApprovalRequest> found = em.createQuery("select r from ApprovalRequest r where r.id = :id"
                         + " and r.organizationId = :org", ApprovalRequest.class)
                 .setParameter("id", id)
                 .setParameter("org", TenantContext.organizationId())
                 .getResultList();
         if (found.isEmpty()) {
-            throw ApiException.notFound("Approval request not found");
+            return null;
         }
         ApprovalRequest r = found.getFirst();
+        List<ApprovalDecision> ds = decisionsOf(List.of(r.getId())).getOrDefault(r.getId(), List.of());
+        return mayRead(r, new Lookups(), ds, TenantContext.userId(), permissions.current()) ? r : null;
+    }
+
+    private boolean mayRead(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, String userId,
+            List<String> perms) {
+        if (READERS.stream().anyMatch(perms::contains)) {
+            return true;
+        }
+        if (userId == null) {
+            return false;
+        }
+        if (userId.equals(r.getCreatedById()) || ds.stream().anyMatch(d -> userId.equals(d.getApproverId()))) {
+            return true;
+        }
+        Scope scope = approvals.scope(ApprovalsService.snapshot(r), r.getCreatedById());
+        return stages(r, lk.workflow(r.getWorkflowId()), lk.policy(r.getPolicyId()), scope).stream()
+                .anyMatch(st -> !SKIPPED.equals(st.state()) && st.deciders().refusal(userId, perms, true) == null);
+    }
+
+    // ---- timeline ----------------------------------------------------------------------------------------------
+
+    /** One request with every stage of its rule, the assignees, the decisions and the document details. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> timeline(String id) {
+        ApprovalRequest r = readable(id);
+        if (r == null) {
+            throw ApiException.notFound("Approval request not found");
+        }
         Lookups lk = new Lookups();
         List<ApprovalDecision> ds = decisionsOf(List.of(r.getId())).getOrDefault(r.getId(), List.of());
         String userId = TenantContext.userId();
@@ -219,6 +278,9 @@ public class ApprovalHubService {
         return out;
     }
 
+    /** State of a stage the rule leaves out for this document. */
+    private static final String SKIPPED = "skipped";
+
     private record StageView(Integer stepOrder, String name, String state, int requiredCount, Deciders deciders,
             List<String> roleIds) {}
 
@@ -250,7 +312,7 @@ public class ApprovalHubService {
     /** approved, current, rejected, cancelled, waiting, not_reached or skipped. */
     private static String state(ApprovalRequest r, int current, int stepOrder, boolean applies) {
         if (!applies) {
-            return "skipped";
+            return SKIPPED;
         }
         return switch (r.getStatus()) {
             case APPROVED -> "approved";

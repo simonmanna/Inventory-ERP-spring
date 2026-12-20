@@ -91,8 +91,7 @@ class ApprovalControlsIT extends ApiTestSupport {
     }
 
     JsonNode request(User u, String entityType, Map<String, Object> snapshot) {
-        return okAs(u, 201, "POST", "/approvals/request", Map.of("entityType", entityType, "entityId",
-                UUID.randomUUID().toString(), "snapshot", snapshot));
+        return fileApproval(otherOrg, u.id(), entityType, snapshot);
     }
 
     @Test
@@ -151,8 +150,7 @@ class ApprovalControlsIT extends ApiTestSupport {
         onlyLogistics.put("departmentId", "logistics");
         workflow(other, Map.of(), onlyLogistics);
         // No step applies to this department, so nothing needs approval.
-        call("POST", "/approvals/request", Map.of("entityType", other, "entityId", UUID.randomUUID().toString(),
-                "snapshot", Map.of("amount", 5, "departmentId", "stores")), maker.token());
+        assertThat(request(maker, other, Map.of("amount", 5, "departmentId", "stores"))).isNull();
         assertThat(jdbc.sql("SELECT count(*) FROM \"ApprovalRequest\" WHERE \"organizationId\" = ? AND"
                 + " \"entityType\" = ?").params(otherOrg, other).query(Long.class).single()).isZero();
         assertThat(request(maker, other, Map.of("amount", 5, "departmentId", "logistics")).get("status").asString())

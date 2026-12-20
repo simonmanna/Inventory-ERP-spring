@@ -74,6 +74,9 @@ public abstract class ApiTestSupport {
     protected com.inventoryerp.kernel.settings.SettingResolverService settingResolver;
 
     @Autowired
+    protected com.inventoryerp.kernel.approvals.ApprovalsService approvalEngine;
+
+    @Autowired
     @Qualifier("requestMappingHandlerMapping")
     protected RequestMappingHandlerMapping mappings;
 
@@ -157,6 +160,17 @@ public abstract class ApiTestSupport {
         if (added > 0) {
             settingResolver.invalidate(demoOrg);
         }
+    }
+
+    /**
+     * Files an approval request the way a document does: through the engine, as {@code userId}. There is no route for it.
+     * {@code null} when the document needs no approval.
+     */
+    protected JsonNode fileApproval(String org, String userId, String entityType, java.util.Map<String, Object> snapshot) {
+        java.util.Map<String, Object> request = com.inventoryerp.kernel.tenancy.TenantContext.run(
+                com.inventoryerp.kernel.tenancy.TenantContext.TenantStore.user(org, userId),
+                () -> approvalEngine.requestApproval(entityType, UUID.randomUUID().toString(), snapshot, null));
+        return request == null ? null : mapper.valueToTree(request);
     }
 
     protected String createUser(String org, String email, String password, String roleId) {
