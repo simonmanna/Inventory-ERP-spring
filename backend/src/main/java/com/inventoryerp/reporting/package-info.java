@@ -4,7 +4,9 @@
  * statement layouts, saved views, scheduled delivery, CSV / XLSX / PDF export and a reproducible run log.
  * Spec: docs/spec/reporting.md.
  *
- * <p>Reports read posted ledger lines; nothing in this module posts. Other modules contribute engine reports through
+ * <p>A 16th category holds the reports of the performance module (ADR-S104), which read scorecards and not the ledger.
+ *
+ * <p>The other reports read posted ledger lines; nothing in this module posts. Other modules contribute engine reports through
  * {@code reporting.spi.ReportProvider}; reports that keep their own screens are listed in the catalogue as links.
  */
 @org.springframework.modulith.ApplicationModule(displayName = "Reporting")

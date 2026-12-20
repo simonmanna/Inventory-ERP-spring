@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Info } from 'lucide-react';
-import { StatusPill } from '@/components/list';
+import { Link } from 'react-router';
+import { ChevronLeft, ChevronRight, Info, LineChart } from 'lucide-react';
+import { StatusPill, type Tone } from '@/components/list';
 import { Button } from '@/components/ui/button';
-import type { Comparison, Goal, PeriodType, Progress, ScorecardRow, ScorecardStatus } from '@/features/performance/api';
+import type { Comparison, Goal, Level, PeriodType, Progress, ScorecardRow, ScorecardStatus } from '@/features/performance/api';
 import { usePeriod } from '@/features/performance/api';
 import { dateTime, wallDate } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/stores/auth.store';
+import { PERF_TRENDS } from './perf-access';
 import {
   PERIOD_LABEL, PROGRESS_BAR, PROGRESS_LABEL, PROGRESS_TONE, STATUS_LABEL, STATUS_TONE, buildsUp, figure, percent, periodLabel,
   ratingNow, signed,
@@ -21,9 +24,24 @@ export const StatusTag = ({ status }: { status: ScorecardStatus }) => (
 export const ProgressTag = ({ progress }: { progress: Progress | null }) =>
   progress ? <StatusPill tone={PROGRESS_TONE[progress]}>{PROGRESS_LABEL[progress]}</StatusPill> : null;
 
-/** Switch between week, month, quarter and year, and step through them. The server knows where a period begins. */
-export function PeriodPicker({ type, date, onChange }: { type: PeriodType; date?: string; onChange: (type: PeriodType, date?: string) => void }) {
-  const { data: period } = usePeriod(type, date);
+/** The result of a goal whose period is over: it was met or missed, whatever its progress was before. */
+export const ResultTag = ({ achievement }: { achievement: number | null }) => (achievement === null
+  ? <StatusPill tone="neutral">{tx('No data')}</StatusPill>
+  : <StatusPill tone={achievement >= 100 ? 'success' : 'danger'}>{achievement >= 100 ? tx('Met') : tx('Missed')}</StatusPill>);
+
+/**
+ * Switch between week, month, quarter and year, and step through them. The server knows where a period begins.
+ *
+ * @param waiting the page does not know yet which period it shows
+ */
+export function PeriodPicker({ type, date, waiting, onChange }: {
+  type: PeriodType;
+  date?: string;
+  waiting?: boolean;
+  onChange: (type: PeriodType, date?: string) => void;
+}) {
+  const { data } = usePeriod(type, date);
+  const period = waiting ? undefined : data;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div className="inline-flex rounded-lg border bg-card p-0.5 text-xs" role="group" aria-label={tx('Period')}>
@@ -68,6 +86,17 @@ export function AchievementBar({ achievement, progress, className }: { achieveme
   );
 }
 
+/** To the closed scorecards of the same owner side by side. */
+export function CompareLink({ level, ownerId, type }: { level: Level; ownerId: string | null; type: PeriodType }) {
+  const has = useAuthStore((s) => s.hasPermission);
+  if (!PERF_TRENDS.some((p) => has(p))) return null;
+  return (
+    <Link to={`/performance/trends/${level}/${ownerId ?? 'company'}?period=${type}`} className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+      <LineChart className="h-4 w-4" aria-hidden />{tx('Compare periods')}
+    </Link>
+  );
+}
+
 /** Overall result and rating of a scorecard, with the reason when it is not complete. */
 export function OverallResult({ card, large }: { card: Pick<ScorecardRow, 'overall' | 'basis' | 'rating' | 'ratingScore' | 'status'>; large?: boolean }) {
   return (
@@ -81,19 +110,27 @@ export function OverallResult({ card, large }: { card: Pick<ScorecardRow, 'overa
   );
 }
 
-/** How many goals run in which state: "2 on track · 1 behind". */
+/** The period is over: a goal was met or missed and is no longer ahead or behind. */
+export const isOver = (status: ScorecardStatus) => status === 'review' || status === 'evaluated' || status === 'closed';
+
+/** How many goals run in which state, "2 on track · 1 behind"; afterwards how many were met and missed. */
 export function GoalCounts({ card }: { card: ScorecardRow }) {
-  const parts: [number | undefined, Progress][] = [
-    [card.ahead, 'ahead'], [card.onTrack, 'on_track'], [card.atRisk, 'at_risk'], [card.behind, 'behind'], [card.noData, 'no_data'],
+  const running = ([[card.ahead, 'ahead'], [card.onTrack, 'on_track'], [card.atRisk, 'at_risk'], [card.behind, 'behind'], [card.noData, 'no_data']] as
+    [number | undefined, Progress][]).map(([n, p]): Counted => [n, PROGRESS_TONE[p], PROGRESS_LABEL[p]]);
+  const finished: Counted[] = [
+    [card.met, 'success', tx('Met')], [card.missed, 'danger', tx('Missed')],
+    [(card.goals ?? 0) - (card.met ?? 0) - (card.missed ?? 0), 'neutral', tx('No data')],
   ];
-  const shown = parts.filter(([n]) => n);
+  const shown = (isOver(card.status) ? finished : running).filter(([n]) => n);
   if (!shown.length) return <span className="text-muted-foreground">{tx('{{n}} goals', { n: card.goals ?? 0 })}</span>;
   return (
     <span className="flex flex-wrap gap-1">
-      {shown.map(([n, p]) => <StatusPill key={p} tone={PROGRESS_TONE[p]}>{n} {PROGRESS_LABEL[p]}</StatusPill>)}
+      {shown.map(([n, tone, label]) => <StatusPill key={label} tone={tone}>{n} {label}</StatusPill>)}
     </span>
   );
 }
+
+type Counted = [number | undefined, Tone, string];
 
 /** One label with its value, as a pair that reads the same on a phone. */
 export function Fact({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
@@ -143,7 +180,7 @@ export function GoalFacts({ goal, over }: { goal: Goal; over: boolean }) {
     <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
       <Fact label={tx('Target')}>{figure(goal.target, goal)}</Fact>
       <Fact label={tx('Actual')}>{goal.progress === 'no_data' ? tx('No data') : figure(goal.actual, goal)}</Fact>
-      {over || !buildsUp(goal.method) || goal.expected === null
+      {over || !buildsUp(goal) || goal.expected === null
         ? <Fact label={tx('Variance')}><Variance value={goal.variance} good={goal.favourable} goal={goal} /></Fact>
         : (
           <Fact label={tx('Against what is expected by now')} hint={tx('Expected by now: {{v}}', { v: figure(goal.expected, goal) })}>

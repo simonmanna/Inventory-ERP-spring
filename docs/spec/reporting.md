@@ -3,7 +3,7 @@
 Extension module (not in the Nest reference). Design: [ADR-S043](../adr/ADR-S043-financial-report-engine.md).
 Roadmap: [financial-reporting-plan.md](../roadmap/financial-reporting-plan.md).
 
-The library holds **130 engine reports** (run, filtered, compared, drilled, exported and scheduled by the engine) and
+The library holds **130 engine reports** on the ledger (run, filtered, compared, drilled, exported and scheduled by the engine) and
 **92 catalogued screens** (existing reports that keep their own page; titled "(classic screen)" where an engine report
 now covers the same ground).
 
@@ -11,7 +11,7 @@ now covers the same ground).
 
 | Verb | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/reports/library` | `report_library:read` | 15 categories with the reports the caller may run (engine reports and links) |
+| GET | `/reports/library` | `report_library:read` | 15 categories with the reports the caller may run (engine reports and links), and a 16th, "Performance & Goals", for people who may open that module |
 | GET | `/reports/library/{id}` | `report_library:read` + report's | Definition (filters, options), period presets, compare options, layouts, export formats, `canSchedule` |
 | POST | `/reports/run/{id}` | `report_library:read` + report's | Run with a `ReportRequest` body; returns header, columns, rows, totals, checks, meta, periods |
 | POST | `/reports/run/{id}/export?format=csv\|xlsx\|pdf` | same | Same run as a file |
@@ -29,6 +29,14 @@ LAST_FISCAL_YEAR), `from`, `to`, `asOf`, `branchIds`, `costCenterIds`, `partnerI
 `sourceTypes`, `dimensions` (`{"projectId": ["…"]}`), `postingStatus` (POSTED | ALL), `compare` (PRIOR_PERIOD,
 PRIOR_YEAR, BUDGET, VARIANCE, VARIANCE_PCT), `layoutCode`, `page`, `limit`, `options` (report-specific, see each
 definition's `options`). A filter or option the report does not accept → 400.
+
+An option of type `choice` takes one id from the list that the definition sends in `choices` (departments, teams, people,
+KPIs), limited to what the reader may open. `defaultPeriod` of the definition is the period a screen opens with. A column
+of type `note` holds long text: it wraps on the screen and is wider in the files. In CSV a typed text that begins like a
+formula (`=`, `+`, `-`, `@`) gets an apostrophe in front, so that a spreadsheet keeps it as text.
+
+In PDF and Excel a column of type `number` shows no empty decimals (160, not 160.00), and amounts always have two. In a
+PDF, columns that would break a figure, a date or a word of their head take the missing width from the others.
 
 ## Engine reports
 
@@ -49,6 +57,12 @@ definition's `options`). A filter or option the report does not accept → 400.
 | 13 Audit | `audit.trail`, `audit.pending-approvals`, `audit.approval-history`, `audit.unposted`, `audit.backdated`, `audit.reversals`, `audit.manual-journals`, `audit.closed-period-postings`, `audit.segregation`, `audit.duplicate-bills`, `audit.duplicate-payments`, `audit.anomalies`, `audit.suspense`, `audit.period-status` |
 | 14 Advanced | `adv.accruals`, `adv.prepayments`, `adv.deferred-revenue`, `adv.provisions`, `adv.ecl`, `adv.retained-earnings`, `adv.post-closing` |
 | 15 Quarry | `quarry.site-pl`, `quarry.extraction-cost`, `quarry.crusher-cost`, `quarry.cost-per-unit` (t and m³), `quarry.production-vs-sales`, `quarry.yield-loss`, `quarry.capacity`, `quarry.material-margin` |
+| 16 Performance & goals | `perf.target-vs-actual`, `perf.scorecard-summary`, `perf.missed-targets`, `perf.corrective-actions`, `perf.trend` ([performance.md](performance.md) REP-1 to REP-5) |
+
+Category 16 does not read the ledger (`ReportCategory.ledger()` is false). Its results name no accounting basis, branches
+or posting status: `header.basis`, `header.branches` and `header.postingStatus` are null and left out of the files. Its
+rows hold what the reader may open in the performance module. The category and its reports answer "not found" to anybody
+without a permission of that module, and while the module is switched off (`ReportProvider.available()`).
 
 ## Integrity checks shipped with results
 

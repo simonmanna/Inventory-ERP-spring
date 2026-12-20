@@ -77,7 +77,7 @@ export function GoalsEditor({ level, ownerId, periodType, date, goals, onChange,
           options={kpis.map((k) => {
             const why = refusal(k, periodType);
             return {
-              value: k.id, label: k.name, disabled: !!why, keywords: `${k.code} ${areaLabel(k.area)}`,
+              value: k.id, label: tx(k.name), disabled: !!why, keywords: `${k.code} ${k.name} ${areaLabel(k.area)}`,
               hint: why ?? `${areaLabel(k.area)} · ${METHOD_LABEL[k.method]} · ${k.automatic ? tx('automatic') : tx('typed in')}`,
             };
           })}
@@ -113,7 +113,7 @@ function GoalCard({ goal, kpi, level, ownerId, periodType, date, first, last, st
     <div className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-medium">{goal.kpi.name}</div>
+          <div className="font-medium">{tx(goal.kpi.name)}</div>
           <div className="text-xs text-muted-foreground">
             {[METHOD_LABEL[goal.kpi.method], unit, goal.kpi.lowerIsBetter ? tx('lower is better') : tx('higher is better')].join(' · ')}
           </div>
@@ -239,8 +239,8 @@ export function OpenPoints({ goals }: { goals: GoalDraft[] }) {
   const p = openPoints(goals);
   const lines = [
     p.noGoals && tx('Add at least one goal.'),
-    p.noTarget.length > 0 && tx('Without a target: {{names}}', { names: p.noTarget.join(', ') }),
-    p.noWeight.length > 0 && tx('Without a weight: {{names}}', { names: p.noWeight.join(', ') }),
+    p.noTarget.length > 0 && tx('Without a target: {{names}}', { names: p.noTarget.map((n) => tx(n)).join(', ') }),
+    p.noWeight.length > 0 && tx('Without a weight: {{names}}', { names: p.noWeight.map((n) => tx(n)).join(', ') }),
     !p.noGoals && p.total !== 100 && tx('The weights total {{n}}, they must total 100.', { n: p.total.toLocaleString() }),
   ].filter(Boolean) as string[];
   if (!lines.length) return null;

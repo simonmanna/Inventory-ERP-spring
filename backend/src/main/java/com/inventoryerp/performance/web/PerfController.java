@@ -5,7 +5,10 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.performance.application.PerfLookups;
 import com.inventoryerp.performance.application.PerfScorecardService;
+import com.inventoryerp.performance.application.PerfTrendService;
 import com.inventoryerp.shared.validation.OneOf;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** {@code /performance}: the company view, one person's page, and the choices of the goal editor. */
+/** {@code /performance}: the company view, one person's page, trends, and the choices of the goal editor. */
 @RestController
 @RequestMapping("/performance")
 @RequiresModule("performance")
@@ -26,10 +29,12 @@ public class PerfController {
 
     private final PerfScorecardService scorecards;
     private final PerfLookups lookups;
+    private final PerfTrendService trends;
 
-    public PerfController(PerfScorecardService scorecards, PerfLookups lookups) {
+    public PerfController(PerfScorecardService scorecards, PerfLookups lookups, PerfTrendService trends) {
         this.scorecards = scorecards;
         this.lookups = lookups;
+        this.trends = trends;
     }
 
     @GetMapping("/me")
@@ -48,6 +53,45 @@ public class PerfController {
                     message = PerfRequests.PERIOD) String periodType,
             @RequestParam(required = false) LocalDate date) {
         return scorecards.company(periodType, date);
+    }
+
+    /**
+     * The results of everybody whose closed scorecards the reader may open, and the reasons of the missed goals (spec
+     * section 12). {@code date} is any day of the newest period, the last complete one without it; {@code kpiId} narrows
+     * the reasons.
+     */
+    @GetMapping("/trends")
+    @RequirePermissions(value = {Permissions.PERFORMANCE__SELF, Permissions.PERFORMANCE__READ,
+        Permissions.PERFORMANCE__MANAGE, Permissions.PERFORMANCE__MANAGE_ALL, Permissions.PERFORMANCE__APPROVE}, anyOf = true)
+    public Map<String, Object> trends(
+            @RequestParam(defaultValue = "month") @OneOf(value = {"week", "month", "quarter", "year"},
+                    message = PerfRequests.PERIOD) String periodType,
+            @RequestParam(required = false) LocalDate date,
+            @RequestParam(required = false) @Min(value = 4, message = "must not be less than 4")
+            @Max(value = 26, message = "must not be greater than 26") Integer periods,
+            @RequestParam(required = false) @OneOf(value = {"company", "department", "team", "employee"},
+                    message = PerfRequests.LEVEL) String level,
+            @RequestParam(required = false) String departmentId,
+            @RequestParam(required = false) String teamId,
+            @RequestParam(required = false) String kpiId) {
+        return trends.overview(new PerfTrendService.Filter(periodType, date, periods, level, null, departmentId, teamId,
+                kpiId));
+    }
+
+    /** One owner: the overall result and every KPI from period to period. The company needs no {@code ownerId}. */
+    @GetMapping("/trends/owner")
+    @RequirePermissions(value = {Permissions.PERFORMANCE__SELF, Permissions.PERFORMANCE__READ,
+        Permissions.PERFORMANCE__MANAGE, Permissions.PERFORMANCE__MANAGE_ALL, Permissions.PERFORMANCE__APPROVE}, anyOf = true)
+    public Map<String, Object> trendOfOwner(
+            @RequestParam @OneOf(value = {"company", "department", "team", "employee"}, message = PerfRequests.LEVEL)
+            String level,
+            @RequestParam(required = false) String ownerId,
+            @RequestParam(defaultValue = "month") @OneOf(value = {"week", "month", "quarter", "year"},
+                    message = PerfRequests.PERIOD) String periodType,
+            @RequestParam(required = false) LocalDate date,
+            @RequestParam(required = false) @Min(value = 4, message = "must not be less than 4")
+            @Max(value = 26, message = "must not be greater than 26") Integer periods) {
+        return trends.ofOwner(new PerfTrendService.Filter(periodType, date, periods, level, ownerId, null, null, null));
     }
 
     /** First and last day of the period a date lies in, with the company's week start and fiscal year. */

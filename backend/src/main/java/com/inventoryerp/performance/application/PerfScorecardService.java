@@ -78,6 +78,19 @@ public class PerfScorecardService {
         return scorecards.detail(id);
     }
 
+    public record Pdf(String filename, byte[] content) {}
+
+    /** One scorecard to print, with what its reader may see (REP-6). */
+    public Pdf pdf(String id) {
+        Map<String, Object> card = get(id);
+        Map<String, Object> company = db.row("SELECT name, COALESCE(\"currencyCode\", '') AS currency FROM \"Organization\""
+                + " WHERE id = ?", org());
+        List<String> reader = db.strings("SELECT " + PerfScorecards.user("u") + " FROM \"User\" u WHERE u.id = ?", PerfDb
+                .user());
+        return new Pdf(PerfScorecardPdf.filename(card), PerfScorecardPdf.of(card, (String) company.get("name"), (String) company
+                .get("currency"), reader.isEmpty() ? null : "by " + reader.getFirst()));
+    }
+
     /** The figures of each day, for the charts of one scorecard. */
     public Map<String, Object> progress(String id) {
         return tx.execute(s -> scorecards.progress(id));

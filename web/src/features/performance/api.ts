@@ -104,7 +104,8 @@ export interface Goal extends Measured {
   expectedVariance: number | null;
   expectedFavourable: boolean | null;
   progress: Progress | null;
-  detail: Record<string, unknown> | null;
+  /** Facts beside the figure: people without attendance records are left out of it (ATT-11). */
+  detail: { people?: number; withoutRecords?: number } | null;
   figuresTo: string | null;
   figuresAt: string | null;
   failedAt: string | null;
@@ -143,6 +144,9 @@ export interface ScorecardRow {
   atRisk?: number;
   behind?: number;
   noData?: number;
+  /** Goals at 100 % or more, and below it. */
+  met?: number;
+  missed?: number;
   failed?: number;
 }
 
@@ -302,7 +306,7 @@ export interface CompanyView {
   departments: ScorecardRow[];
   teams: ScorecardRow[];
   /** Goals at risk or behind, the worst first. */
-  goals: (Goal & { scorecardId: string; level: Level; owner: string })[];
+  goals: (Goal & { scorecardId: string; cardStatus: ScorecardStatus; level: Level; owner: string })[];
   companyVisible: boolean;
   canManage: boolean;
   overdueActions: number;
@@ -493,6 +497,87 @@ export interface ApprovalGrid {
   held?: number;
 }
 
+/** Where a row of results is heading; results are percentages, the change is in points. */
+export interface Trend {
+  latest: number | null;
+  /** The average of the three periods right before the latest; null unless all three have a result. */
+  before: number | null;
+  change: number | null;
+  direction: 'improving' | 'declining' | 'steady' | null;
+  /** Periods in a row below 100 %, back from the latest. */
+  under: number;
+  consistentlyUnder: boolean;
+}
+
+export interface TrendPeriod {
+  startDate: string;
+  endDate: string;
+}
+
+export interface TrendRules {
+  underPeriods: number;
+  points: number;
+  averaged: number;
+}
+
+/** One owner with the overall result of every period, the oldest first; null where no scorecard was closed. */
+export interface TrendOwner {
+  level: Level;
+  owner: { id: string; code: string | null; name: string };
+  department: string | null;
+  results: (number | null)[];
+  scorecardId: string;
+  startDate: string;
+  endDate: string;
+  rating: string | null;
+  ratingScore: number | null;
+  trend: Trend;
+}
+
+export interface Counted extends Ref {
+  count: number;
+}
+
+export interface TrendReason extends Counted {
+  byPeriod: number[];
+  kpis: Counted[];
+}
+
+export interface Trends {
+  periodType: PeriodType;
+  periods: TrendPeriod[];
+  rules: TrendRules;
+  owners: TrendOwner[];
+  departments: Ref[];
+  missed: number;
+  reasons: TrendReason[];
+  kpis: Counted[];
+}
+
+/** One KPI of one owner from period to period. */
+export interface TrendKpi extends Measured {
+  kpiId: string;
+  name: string;
+  method: Method;
+  lowerIsBetter: boolean;
+  scope: 'people' | 'company';
+  filters: { key: FilterKey; id: string; name: string | null }[];
+  points: ({ target: number | null; actual: number | null; achievement: number | null; weight: number | null } | null)[];
+  trend: Trend;
+}
+
+export interface OwnerTrend {
+  level: Level;
+  owner: { id: string; code: string | null; name: string };
+  department: string | null;
+  periodType: PeriodType;
+  periods: TrendPeriod[];
+  rules: TrendRules;
+  results: ({ scorecardId: string; overall: number | null; basis: number | null; rating: string | null; ratingScore: number | null } | null)[];
+  trend: Trend;
+  kpis: TrendKpi[];
+}
+
 const ROOT = ['performance'] as const;
 
 const get = async <T,>(url: string, params?: Record<string, unknown>) => (await api.get<T>(url, { params })).data;
@@ -511,6 +596,30 @@ export const useCompanyView = (type: PeriodType, date?: string) =>
     queryKey: [...ROOT, 'company', type, date ?? 'today'],
     placeholderData: (previous) => previous,
     queryFn: () => get('/performance/company', { periodType: type, date }),
+  });
+
+export interface TrendFilter {
+  periodType: PeriodType;
+  date?: string;
+  periods?: number;
+  level?: string;
+  departmentId?: string;
+  kpiId?: string;
+}
+
+/** Closed scorecards of everybody the reader may open, side by side, and why goals were missed. */
+export const useTrends = (filter: TrendFilter) =>
+  useQuery<Trends>({
+    queryKey: [...ROOT, 'trends', filter],
+    placeholderData: (previous) => previous,
+    queryFn: () => get('/performance/trends', { ...filter }),
+  });
+
+export const useOwnerTrend = (filter: TrendFilter & { level: string; ownerId: string }) =>
+  useQuery<OwnerTrend>({
+    queryKey: [...ROOT, 'trends', 'owner', filter],
+    placeholderData: (previous) => previous,
+    queryFn: () => get('/performance/trends/owner', { ...filter }),
   });
 
 export interface ScorecardFilter {
@@ -540,6 +649,18 @@ export const useScorecard = (id: string | undefined) =>
     staleTime: 0,
     queryFn: () => get(`/performance/scorecards/${id}`),
   });
+
+/** One scorecard on paper, with what its reader may see (REP-6). */
+export async function downloadScorecardPdf(id: string) {
+  const res = await api.get<Blob>(`/performance/scorecards/${id}/pdf`, { responseType: 'blob' });
+  const name = /filename="([^"]+)"/.exec(String(res.headers['content-disposition'] ?? ''))?.[1] ?? 'scorecard.pdf';
+  const url = URL.createObjectURL(res.data);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export const useScorecardProgress = (id: string) =>
   useQuery<ScorecardProgress>({

@@ -13,6 +13,7 @@ import com.inventoryerp.performance.application.PerfAccess.Condition;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
 import com.inventoryerp.performance.spi.KpiDescriptor;
 import com.inventoryerp.performance.spi.KpiMethod;
+import com.inventoryerp.performance.spi.KpiUnit;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
@@ -54,7 +55,7 @@ class PerfScorecards {
             """.formatted(PerfAccess.name("e"), PerfAccess.name("r"));
 
     private static final String COUNTS = """
-            SELECT x.*, g.goals, g.ahead, g."onTrack", g."atRisk", g.behind, g."noData", g.failed
+            SELECT x.*, g.goals, g.ahead, g."onTrack", g."atRisk", g.behind, g."noData", g.met, g.missed, g.failed
               FROM (%s) x
               LEFT JOIN LATERAL (
                    SELECT count(*) AS goals, count(*) FILTER (WHERE progress = 'ahead') AS ahead,
@@ -62,6 +63,8 @@ class PerfScorecards {
                           count(*) FILTER (WHERE progress = 'at_risk') AS "atRisk",
                           count(*) FILTER (WHERE progress = 'behind') AS behind,
                           count(*) FILTER (WHERE progress = 'no_data') AS "noData",
+                          count(*) FILTER (WHERE round(achievement, 1) >= 100) AS met,
+                          count(*) FILTER (WHERE round(achievement, 1) < 100) AS missed,
                           count(*) FILTER (WHERE "failedAt" IS NOT NULL) AS failed
                      FROM "PerfGoal" WHERE "scorecardId" = x.id AND state = 'active') g ON true
             """;
@@ -157,13 +160,18 @@ class PerfScorecards {
     }
 
     /** The scorecards that wait for the reader's decision; not asked for somebody who sees everything anyway. */
-    private Set<String> deciding(Viewer viewer) {
+    Set<String> deciding(Viewer viewer) {
         return viewer.seesAll() ? Set.of() : access.approving().waiting();
+    }
+
+    /** The rating is final, or the reader may see it before that. */
+    static boolean rated(Map<String, Object> card, Viewer viewer, Set<String> deciding) {
+        return "closed".equals(card.get("status")) || early(card, viewer, deciding);
     }
 
     /** What every list and the detail say about a scorecard. */
     private static Map<String, Object> json(Map<String, Object> r, Viewer viewer, Set<String> deciding) {
-        boolean rated = "closed".equals(r.get("status")) || early(r, viewer, deciding);
+        boolean rated = rated(r, viewer, deciding);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", r.get("id"));
         out.put("level", r.get("level"));
@@ -183,7 +191,7 @@ class PerfScorecards {
         out.put("ratingScore", rated ? r.get("ratingScore") : null);
         out.put("figuresTo", r.get("figuresTo"));
         out.put("figuresAt", r.get("figuresAt"));
-        for (String k : List.of("goals", "ahead", "onTrack", "atRisk", "behind", "noData", "failed")) {
+        for (String k : List.of("goals", "ahead", "onTrack", "atRisk", "behind", "noData", "met", "missed", "failed")) {
             if (r.containsKey(k)) {
                 out.put(k, r.get(k));
             }
@@ -215,9 +223,9 @@ class PerfScorecards {
             out.put("handedDownFrom", above.get(g.get("parentGoalId")));
             out.put("handedDown", handedDown(g, below.get(g.get("id"))));
             out.put("canHandDown", manages && PLANNED.contains(card.get("status")) && planned.canHandDown(g, card));
-            out.put("comparison", approved || mayRead((String) g.get("sourceKey")) ? PerfComparisons.json(earlier
-                    .getOrDefault(g.get("id"), Map.of()), KpiMethod.of((String) g.get("method")), dec(g.get("actual")), over)
-                    : null);
+            out.put("comparison", approved || mayRead((String) g.get("sourceKey")) ? PerfComparisons.json(
+                    earlier.getOrDefault(g.get("id"), Map.of()), KpiMethod.of((String) g.get("method")),
+                    KpiUnit.of((String) g.get("unit")), dec(g.get("actual")), over) : null);
             return out;
         }).toList();
     }
@@ -334,12 +342,13 @@ class PerfScorecards {
                         (String) v.get("goalId"), k -> new ArrayList<>()).add(v));
         return Obj.of("overall", overallByDay(goals, values), "goals", goals.stream().map(g -> {
             KpiMethod method = KpiMethod.of((String) g.get("method"));
+            KpiUnit unit = KpiUnit.of((String) g.get("unit"));
             BigDecimal target = dec(g.get("target"));
             return Obj.of("id", g.get("id"), "name", g.get("name"), "unit", g.get("unit"), "unitLabel", g.get("unitLabel"),
                     "lowerIsBetter", g.get("lowerIsBetter"), "target", JsNumbers.js(target), "points", values.getOrDefault(
                             (String) g.get("id"), List.of()).stream().map(v -> Obj.of("date", v.get("date"), "actual",
                                     JsNumbers.js(dec(v.get("actual"))), "achievement", JsNumbers.js(KpiMath.round(dec(
-                                            v.get("achievement")))), "expected", JsNumbers.js(KpiMath.expected(method, target,
+                                            v.get("achievement")))), "expected", JsNumbers.js(KpiMath.expected(method, unit, target,
                                                     period.completedDays(((LocalDate) v.get("date")).plusDays(1)),
                                                     period.days())))).toList());
         }).toList());
@@ -370,8 +379,8 @@ class PerfScorecards {
         BigDecimal variance = KpiMath.variance(target, actual);
         Instant at = (Instant) g.get("figuresAt");
         PerfPeriod period = PerfFigures.period(card);
-        BigDecimal expected = at == null ? null : KpiMath.expected(KpiMethod.of((String) g.get("method")), target,
-                period.completedDays(BusinessZone.day(at)), period.days());
+        BigDecimal expected = at == null ? null : KpiMath.expected(KpiMethod.of((String) g.get("method")),
+                KpiUnit.of((String) g.get("unit")), target, period.completedDays(BusinessZone.day(at)), period.days());
         BigDecimal ahead = KpiMath.variance(expected, actual);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", g.get("id"));
@@ -606,14 +615,16 @@ class PerfScorecards {
         q.add("s.level <> ?", "employee");
         List<Map<String, Object>> rows = rows(q, viewer, 500, 0);
         Query all = inPeriod(viewer, period);
-        List<Map<String, Object>> goals = db.rows("SELECT g.*, x.* FROM (SELECT s.id AS \"cardId\", s.level, s.\"ownerId\","
-                + " s.\"periodType\", s.\"startDate\", s.\"endDate\", s.\"ownerName\" FROM (" + NAMES + all.where()
-                + ") s WHERE s.status IN ('active', 'review')) x JOIN \"PerfGoal\" g ON g.\"scorecardId\" = x.\"cardId\""
+        List<Map<String, Object>> goals = db.rows("SELECT g.*, x.* FROM (SELECT s.id AS \"cardId\","
+                + " s.status AS \"cardStatus\", s.level, s.\"ownerId\", s.\"periodType\", s.\"startDate\", s.\"endDate\","
+                + " s.\"ownerName\" FROM (" + NAMES + all.where() + ") s WHERE s.status IN ('active', 'review')) x"
+                + " JOIN \"PerfGoal\" g ON g.\"scorecardId\" = x.\"cardId\""
                 + " AND g.state = 'active' AND g.progress IN ('at_risk', 'behind') ORDER BY g.progress DESC,"
                 + " g.achievement NULLS LAST, x.\"ownerName\", g.id LIMIT 50", all.params.toArray());
         return Obj.of("period", period(period), "company", first(rows, "company"), "departments", of(rows, "department"),
-                "teams", of(rows, "team"), "goals", goals.stream().map(g -> Obj.merge(Obj.of("scorecardId",
-                        g.get("cardId"), "level", g.get("level"), "owner", g.get("ownerName")), goal(g, g))).toList(),
+                "teams", of(rows, "team"), "goals", goals.stream().map(g -> Obj.merge(Obj.of(
+                        "scorecardId", g.get("cardId"), "cardStatus", g.get("cardStatus"), "level", g.get("level"),
+                        "owner", g.get("ownerName")), goal(g, g))).toList(),
                 "companyVisible", !viewer.limited(), "canManage", viewer.managesSomebody(), "overdueActions",
                 actions.overdue(viewer));
     }

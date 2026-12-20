@@ -30,9 +30,9 @@ export function DataTable({ cols, rows, loading, empty, onRow, selectedId }: {
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+          <tr className="border-b text-start text-xs uppercase text-muted-foreground">
             {cols.map((c) => (
-              <th key={c.key} className={`py-2 pr-3 ${c.align === 'right' ? 'text-right' : ''}`}>{c.label}</th>
+              <th key={c.key} className={`py-2 pe-3 ${c.align === 'right' ? 'text-end' : 'text-start'}`}>{c.label}</th>
             ))}
           </tr>
         </thead>
@@ -44,7 +44,7 @@ export function DataTable({ cols, rows, loading, empty, onRow, selectedId }: {
               onClick={onRow ? () => onRow(r) : undefined}
             >
               {cols.map((c) => (
-                <td key={c.key} className={`py-1.5 pr-3 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}>
+                <td key={c.key} className={`py-1.5 pe-3 ${c.align === 'right' ? 'text-end tabular-nums' : ''}`}>
                   {c.render ? c.render(r) : String(r[c.key] ?? '—')}
                 </td>
               ))}

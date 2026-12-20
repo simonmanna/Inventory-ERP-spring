@@ -299,6 +299,11 @@ interface NavItem {
   feature?: string;
 }
 
+/** Names of bands and groups that only a variable carries further down, as phrases for the translation check. */
+export const MENU_TEXTS = () => [
+  tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Operations'), tx('Categories'), tx('Cash & Bank'),
+];
+
 interface NavSection {
   /** Business-flow band (Sell, Buy & Stock, Finance, ...); a divider label opens each band. */
   zone?: string;
@@ -607,6 +612,7 @@ const NAV_SECTIONS: NavSection[] = [
         icon: c.icon,
         permission: PERMISSIONS.reportLibrary.read,
         group: 'Categories',
+        feature: c.feature,
       })),
     ],
   },
@@ -906,6 +912,8 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/performance/me', label: tx('My Goals'), icon: UserCircle, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
       { to: '/performance/scorecards', label: tx('Scorecards'), icon: ClipboardList, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
       { to: '/performance/actions', label: tx('Corrective Actions'), icon: ListChecks, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/trends', label: tx('Performance Trends'), icon: LineChart, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
+      { to: reportCategoryPath('performance-goals'), label: tx('Performance Reports'), icon: BarChart3, permission: PERMISSIONS.reportLibrary.read },
       { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
     ],
   },

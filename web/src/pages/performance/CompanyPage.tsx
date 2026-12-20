@@ -8,7 +8,7 @@ import { useCompanyView, type CompanyView, type PeriodType, type ScorecardRow } 
 import { tx } from '@/lib/i18n/tx';
 import { apiMessage } from '@/lib/notify';
 import { LEVEL_LABEL, PERIOD_LABEL, figure, measures, percent, ratingNow } from './perf-format';
-import { AchievementBar, FiguresNote, GoalCounts, Note, OverallResult, PeriodPicker, ProgressTag, StatusTag } from './perf-ui';
+import { AchievementBar, FiguresNote, GoalCounts, Note, OverallResult, PeriodPicker, ProgressTag, ResultTag, StatusTag, isOver } from './perf-ui';
 
 /** One period of the whole company: its own result, every department and team, and the goals that need attention. */
 export function CompanyPage() {
@@ -95,10 +95,10 @@ function Attention({ goals }: { goals: CompanyView['goals'] }) {
                 <Link to={`/performance/scorecards/${g.scorecardId}`} className="-mx-2 block rounded-lg px-2 py-2 hover:bg-muted/60">
                   <span className="flex flex-wrap items-center justify-between gap-2">
                     <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{g.name}</span>
+                      <span className="block truncate text-sm font-medium">{tx(g.name)}</span>
                       <span className="block truncate text-xs text-muted-foreground">{LEVEL_LABEL[g.level]}: {g.owner} · {measures(g)}</span>
                     </span>
-                    <ProgressTag progress={g.progress} />
+                    {isOver(g.cardStatus) ? <ResultTag achievement={g.achievement} /> : <ProgressTag progress={g.progress} />}
                   </span>
                   <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span className="whitespace-nowrap tabular-nums">{figure(g.actual, g)} / {figure(g.target, g)}</span>

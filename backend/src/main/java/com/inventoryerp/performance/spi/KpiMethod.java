@@ -34,9 +34,12 @@ public enum KpiMethod {
         return this == AVERAGE || this == RATIO || this == DIFFERENCE;
     }
 
-    /** Grows with every day of the period, so it is compared with the part of the target expected by now (CAL-9). */
-    public boolean buildsUp() {
-        return this == SUM || this == COUNT || this == DIFFERENCE;
+    /**
+     * Whether the figure grows during the period, so that it is compared with the part of the target expected by now
+     * (CAL-9). A ratio counted in times does too: the goods issued add up, the stock they are divided by does not.
+     */
+    public boolean buildsUp(KpiUnit unit) {
+        return this == SUM || this == COUNT || this == DIFFERENCE || this == RATIO && unit == KpiUnit.TIMES;
     }
 
     public static KpiMethod of(String value) {

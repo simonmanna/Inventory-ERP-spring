@@ -137,7 +137,7 @@ class ReportEngineIT extends ApiTestSupport {
 
         // library: categories in order, engine reports visible, catalogue links present
         JsonNode lib = call("GET", "/reports/library", null, token).body();
-        assertThat(lib).hasSize(15);
+        assertThat(lib).hasSize(16); // the last one, performance, comes with its module
         assertThat(lib.get(0).get("title").asString()).isEqualTo("Financial Statements");
         assertThat(lib.get(0).get("reports").toString()).contains("fs.profit-and-loss", "fs.balance-sheet",
                 "legacy.trial-balance");

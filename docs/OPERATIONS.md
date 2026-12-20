@@ -68,6 +68,7 @@ Performance & Goals (ADR-S104) is an add-on of HR: it is on wherever `ENABLE_HR`
 job `performance-figures` runs at 20 minutes past every hour (`app.performance.figures-cron`) and calculates a company
 once, after that company's midnight. A run that fails is counted in the job metrics and tried again an hour later.
 Figures it could not read keep their last value and are marked on the scorecard.
+Deploying the release and setting a company up: [runbook](runbooks/performance-goals.md).
 
 Beverage control (bar bottle weighing) organization settings, all optional:
 

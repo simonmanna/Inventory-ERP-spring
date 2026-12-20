@@ -144,9 +144,10 @@ class PerfFigures {
         BigDecimal whole = scaled(parts.whole());
         BigDecimal target = dec(g.get("target"));
         boolean lower = Boolean.TRUE.equals(g.get("lowerIsBetter"));
-        BigDecimal actual = KpiMath.value(method, KpiUnit.of((String) g.get("unit")), part, whole);
+        KpiUnit unit = KpiUnit.of((String) g.get("unit"));
+        BigDecimal actual = KpiMath.value(method, unit, part, whole);
         BigDecimal achievement = KpiMath.achievement(target, actual, lower);
-        Progress progress = KpiMath.progress(method, target, actual, lower, done, days, limits(g));
+        Progress progress = KpiMath.progress(method, unit, target, actual, lower, done, days, limits(g));
         db.patch("PerfGoal", (String) g.get("id"), Obj.of("part", part, "whole", whole, "actual", actual, "achievement",
                 achievement, "progress", progress.value(), "detail", parts.detail().isEmpty() ? null : parts.detail(),
                 "figuresTo", to, "figuresAt", at, "failedAt", null));

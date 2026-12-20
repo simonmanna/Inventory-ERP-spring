@@ -130,16 +130,16 @@ class KpiMathTest {
     @CsvSource({"230, AHEAD", "220, AHEAD", "190, ON_TRACK", "180, ON_TRACK", "160, AT_RISK", "140, AT_RISK", "130, BEHIND",
         "0, BEHIND"})
     void progress(String sold, Progress expected) {
-        assertThat(KpiMath.progress(KpiMethod.SUM, d("500"), d(sold), false, 12, 30, Limits.DEFAULT)).isEqualTo(expected);
+        assertThat(KpiMath.progress(KpiMethod.SUM, KpiUnit.NUMBER, d("500"), d(sold), false, 12, 30, Limits.DEFAULT)).isEqualTo(expected);
     }
 
     @Test
     @DisplayName("CAL-9: profit is compared with the target expected by now (P1): 3,800 of 12,000 on day 10 is 95%")
     void profitPace() {
-        BigDecimal expected = KpiMath.expected(KpiMethod.DIFFERENCE, d("12000"), 10, 30);
+        BigDecimal expected = KpiMath.expected(KpiMethod.DIFFERENCE, KpiUnit.NUMBER, d("12000"), 10, 30);
         assertThat(expected).isEqualByComparingTo("4000");
         assertThat(KpiMath.round(KpiMath.achievement(expected, d("3800"), false))).isEqualByComparingTo("95.0");
-        assertThat(KpiMath.progress(KpiMethod.DIFFERENCE, d("12000"), d("3800"), false, 10, 30, Limits.DEFAULT))
+        assertThat(KpiMath.progress(KpiMethod.DIFFERENCE, KpiUnit.NUMBER, d("12000"), d("3800"), false, 10, 30, Limits.DEFAULT))
                 .isEqualTo(Progress.ON_TRACK);
     }
 
@@ -147,25 +147,36 @@ class KpiMathTest {
     @DisplayName("CAL-9: an average, a ratio and a closing balance are compared with the full target")
     void fullTarget() {
         for (KpiMethod m : List.of(KpiMethod.AVERAGE, KpiMethod.RATIO, KpiMethod.CLOSING)) {
-            assertThat(KpiMath.expected(m, d("95"), 12, 30)).as(m.value()).isEqualByComparingTo("95");
+            assertThat(KpiMath.expected(m, KpiUnit.NUMBER, d("95"), 12, 30)).as(m.value()).isEqualByComparingTo("95");
         }
-        assertThat(KpiMath.progress(KpiMethod.RATIO, d("95"), d("94.4"), false, 12, 30, Limits.DEFAULT))
+        assertThat(KpiMath.progress(KpiMethod.RATIO, KpiUnit.NUMBER, d("95"), d("94.4"), false, 12, 30, Limits.DEFAULT))
                 .isEqualTo(Progress.ON_TRACK);
         // spending builds up: after 12 of 30 days 8,000 of 20,000 is expected
-        assertThat(KpiMath.progress(KpiMethod.SUM, d("20000"), d("8800"), true, 12, 30, Limits.DEFAULT))
+        assertThat(KpiMath.progress(KpiMethod.SUM, KpiUnit.NUMBER, d("20000"), d("8800"), true, 12, 30, Limits.DEFAULT))
                 .isEqualTo(Progress.ON_TRACK);
-        assertThat(KpiMath.progress(KpiMethod.SUM, d("20000"), d("11000"), true, 12, 30, Limits.DEFAULT))
+        assertThat(KpiMath.progress(KpiMethod.SUM, KpiUnit.NUMBER, d("20000"), d("11000"), true, 12, 30, Limits.DEFAULT))
+                .isEqualTo(Progress.BEHIND);
+    }
+
+    @Test
+    @DisplayName("CAL-9: a ratio counted in times builds up: 2 times a month is 0.8 times after 12 of 30 days")
+    void timesBuildUp() {
+        assertThat(KpiMath.expected(KpiMethod.RATIO, KpiUnit.TIMES, d("2"), 12, 30)).isEqualByComparingTo("0.8");
+        assertThat(KpiMath.expected(KpiMethod.RATIO, KpiUnit.PERCENT, d("95"), 12, 30)).isEqualByComparingTo("95");
+        assertThat(KpiMath.progress(KpiMethod.RATIO, KpiUnit.TIMES, d("2"), d("0.8"), false, 12, 30, Limits.DEFAULT))
+                .isEqualTo(Progress.ON_TRACK);
+        assertThat(KpiMath.progress(KpiMethod.RATIO, KpiUnit.TIMES, d("2"), d("0.5"), false, 12, 30, Limits.DEFAULT))
                 .isEqualTo(Progress.BEHIND);
     }
 
     @Test
     @DisplayName("CAL-10: too early until a tenth of the period has passed")
     void tooEarly() {
-        assertThat(KpiMath.progress(KpiMethod.SUM, d("500"), d("0"), false, 2, 30, Limits.DEFAULT))
+        assertThat(KpiMath.progress(KpiMethod.SUM, KpiUnit.NUMBER, d("500"), d("0"), false, 2, 30, Limits.DEFAULT))
                 .isEqualTo(Progress.TOO_EARLY);
-        assertThat(KpiMath.progress(KpiMethod.SUM, d("500"), d("0"), false, 3, 30, Limits.DEFAULT))
+        assertThat(KpiMath.progress(KpiMethod.SUM, KpiUnit.NUMBER, d("500"), d("0"), false, 3, 30, Limits.DEFAULT))
                 .isEqualTo(Progress.BEHIND);
-        assertThat(KpiMath.progress(KpiMethod.SUM, d("500"), null, false, 12, 30, Limits.DEFAULT))
+        assertThat(KpiMath.progress(KpiMethod.SUM, KpiUnit.NUMBER, d("500"), null, false, 12, 30, Limits.DEFAULT))
                 .isEqualTo(Progress.NO_DATA);
     }
 

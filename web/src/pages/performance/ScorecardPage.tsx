@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
-  ArrowLeft, CalendarPlus, Check, ChevronDown, GitFork, Loader2, LockOpen, Pencil, Plus, RefreshCw, Send, SlidersHorizontal, Trash2, Undo2, UserX, X,
+  ArrowLeft, CalendarPlus, Check, ChevronDown, FileDown, GitFork, Loader2, LockOpen, Pencil, Plus, RefreshCw, Send, SlidersHorizontal, Trash2, Undo2, UserX, X,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { StatusPill } from '@/components/list';
@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
-  useDecideScorecard, useDeleteScorecard, useNextPeriod, useScorecard, useScorecardCommand, useScorecardProgress,
+  downloadScorecardPdf, useDecideScorecard, useDeleteScorecard, useNextPeriod, useScorecard, useScorecardCommand, useScorecardProgress,
   type Goal, type Scorecard, type ScorecardCommand, type TargetChange,
 } from '@/features/performance/api';
 import { selectClass } from '@/pages/hr/hr-ui';
@@ -29,7 +29,7 @@ import {
   DOCUMENT_LABEL, LEVEL_LABEL, METHOD_LABEL, SOURCE_LABEL, TARGET_STATE, dayRange, figure, measures, percent, twoParts,
 } from './perf-format';
 import { comparedPeriods } from './perf-periods';
-import { AchievementBar, EarlierFigures, Fact, FiguresNote, GoalFacts, Note, OverallResult, ProgressTag, StatusTag } from './perf-ui';
+import { AchievementBar, CompareLink, EarlierFigures, Fact, FiguresNote, GoalFacts, Note, OverallResult, ProgressTag, ResultTag, StatusTag, isOver } from './perf-ui';
 
 /** One scorecard: its goals, how they ran day by day, and the history of targets and approvals. */
 export function ScorecardPage() {
@@ -38,7 +38,7 @@ export function ScorecardPage() {
   const { data: card, isLoading, error } = useScorecard(id);
   if (isLoading) return <Skeleton className="h-96" />;
   if (!card) return <p role="alert" className="text-sm text-destructive">{apiMessage(error, tx('This scorecard could not be opened.'))}</p>;
-  const evaluated = EVALUATED.includes(card.status) || card.evaluations.length > 0;
+  const evaluated = isOver(card.status) || card.evaluations.length > 0;
   const openActions = card.correctiveActions.filter((a) => a.status === 'open').length + card.earlierActions.length;
   const tabs = ['goals', ...(evaluated ? ['evaluation'] : []), 'actions', 'progress', 'history'];
   const asked = params.get('tab') ?? (card.actions.includes('evaluate') ? 'evaluation' : 'goals');
@@ -64,7 +64,6 @@ export function ScorecardPage() {
   );
 }
 
-const EVALUATED: Scorecard['status'][] = ['review', 'evaluated', 'closed'];
 
 type Asking = 'submit' | 'delete' | 'withdraw' | 'cancel' | 'reject' | 'reopen' | 'end';
 
@@ -75,6 +74,7 @@ function Header({ card }: { card: Scorecard }) {
   const decide = useDecideScorecard();
   const nextPeriod = useNextPeriod();
   const [asking, setAsking] = useState<Asking | null>(null);
+  const [printing, setPrinting] = useState(false);
   const can = (a: Scorecard['actions'][number]) => card.actions.includes(a);
   const busy = command.isPending || decide.isPending || remove.isPending || nextPeriod.isPending;
   const failed = (err: unknown) => notify.error(apiMessage(err, tx('The action failed')));
@@ -97,6 +97,16 @@ function Header({ card }: { card: Scorecard }) {
     },
     onError: failed,
   });
+  const print = async () => {
+    setPrinting(true);
+    try {
+      await downloadScorecardPdf(card.id);
+    } catch (err) {
+      notify.error(apiMessage(err, tx('The PDF could not be made')));
+    } finally {
+      setPrinting(false);
+    }
+  };
   return (
     <div className="space-y-3">
       <Link to="/performance/scorecards" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -111,6 +121,7 @@ function Header({ card }: { card: Scorecard }) {
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <StatusTag status={card.status} />
             {card.responsible && <span className="text-sm text-muted-foreground">{tx('Responsible: {{name}}', { name: card.responsible.name })}</span>}
+            <CompareLink level={card.level} ownerId={card.owner.id} type={card.periodType} />
           </div>
         </div>
         <div className="flex items-start gap-6"><OverallResult card={card} large /></div>
@@ -133,6 +144,9 @@ function Header({ card }: { card: Scorecard }) {
           </Button>
         )}
         {can('next_period') && <Button variant="outline" disabled={busy} onClick={copyOn}><CalendarPlus className="me-1.5 h-4 w-4" />{tx('Copy to next period')}</Button>}
+        <Button variant="outline" disabled={printing} onClick={print}>
+          {printing ? <Loader2 className="me-1.5 h-4 w-4 animate-spin" /> : <FileDown className="me-1.5 h-4 w-4" />}{tx('PDF')}
+        </Button>
         {can('end_early') && <Button variant="outline" disabled={busy} onClick={() => setAsking('end')}><UserX className="me-1.5 h-4 w-4" />{tx('End early')}</Button>}
         {can('reopen') && <Button variant="ghost" disabled={busy} onClick={() => setAsking('reopen')}><LockOpen className="me-1.5 h-4 w-4" />{tx('Open again')}</Button>}
         {can('withdraw') && <Button variant="ghost" disabled={busy} onClick={() => setAsking('withdraw')}><Undo2 className="me-1.5 h-4 w-4 rtl:-scale-x-100" />{tx('Withdraw')}</Button>}
@@ -214,7 +228,7 @@ function Change({ change }: { change: TargetChange }) {
             {change.goals.map((g) => (
               <tr key={g.goalId} className="border-t border-amber-200 dark:border-amber-500/20">
                 <td className="py-1">
-                  {g.name} {g.isNew && <StatusPill tone="info">{tx('New')}</StatusPill>}{g.removed && <StatusPill tone="danger">{tx('Removed')}</StatusPill>}
+                  {tx(g.name)} {g.isNew && <StatusPill tone="info">{tx('New')}</StatusPill>}{g.removed && <StatusPill tone="danger">{tx('Removed')}</StatusPill>}
                 </td>
                 <td className="py-1 text-end tabular-nums">{figure(g.targetNow, g)}</td>
                 <td className={cn('py-1 text-end tabular-nums', g.target !== g.targetNow && 'font-semibold')}>{figure(g.target, g)}</td>
@@ -255,14 +269,19 @@ function GoalCard({ goal, card, over, onEntries, onHandDown }: { goal: Goal; car
     <div className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="font-medium">{goal.name}</h3>
+          <h3 className="font-medium">{tx(goal.name)}</h3>
           <p className="text-xs text-muted-foreground">{measures(goal)}</p>
         </div>
-        <ProgressTag progress={goal.progress} />
+        {isOver(card.status) ? <ResultTag achievement={goal.achievement} /> : <ProgressTag progress={goal.progress} />}
       </div>
       <AchievementBar achievement={goal.achievement} progress={goal.progress} />
       <GoalFacts goal={goal} over={over} />
       <EarlierFigures goal={goal} comparison={goal.comparison} periods={comparedPeriods(card)} />
+      {!!goal.detail?.withoutRecords && (
+        <p className="text-xs text-muted-foreground">
+          {tx('{{n}} of {{people}} people have no attendance records in this period. They are not in the figure.', { n: goal.detail.withoutRecords, people: goal.detail.people ?? '—' })}
+        </p>
+      )}
       {goal.expectation && <p className="whitespace-pre-line text-sm"><span className="text-muted-foreground">{tx('Expected outcome')}: </span>{goal.expectation}</p>}
       {source && (source.gone || source.now !== null) && (
         <Note tone="warning">
@@ -334,7 +353,7 @@ function ActionsTab({ card }: { card: Scorecard }) {
           <Plus className="h-4 w-4 text-muted-foreground" aria-hidden />
           <select aria-label={tx('New corrective action')} className={selectClass} value="" onChange={(e) => setGoal(card.goals.find((g) => g.id === e.target.value) ?? null)}>
             <option value="">{tx('New action for a goal…')}</option>
-            {card.goals.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            {card.goals.map((g) => <option key={g.id} value={g.id}>{tx(g.name)}</option>)}
           </select>
         </div>
       )}
@@ -390,7 +409,7 @@ function ProgressTab({ card }: { card: Scorecard }) {
       <div className="grid gap-4 lg:grid-cols-2">
         {data.goals.filter((g) => g.points.length).map((g) => (
           <Card key={g.id}>
-            <CardHeader className="pb-2"><CardTitle className="text-base">{g.name}</CardTitle><p className="text-xs text-muted-foreground">{tx('Target')}: {figure(g.target, g)}</p></CardHeader>
+            <CardHeader className="pb-2"><CardTitle className="text-base">{tx(g.name)}</CardTitle><p className="text-xs text-muted-foreground">{tx('Target')}: {figure(g.target, g)}</p></CardHeader>
             <CardContent>
               <TrendChart kind="line" height={200} data={g.points.map((p) => ({ label: day(p.date), actual: p.actual, expected: p.expected }))}
                 series={[{ key: 'actual', label: tx('Actual') }, { key: 'expected', label: tx('Expected') }]} format={(n) => figure(n, g)}
@@ -421,7 +440,7 @@ function History({ card }: { card: Scorecard }) {
             <ul className="mt-2 divide-y">
               {v.goals.map((g) => (
                 <li key={g.goalId} className="flex justify-between gap-3 py-1">
-                  <span className="min-w-0 break-words">{g.name}</span>
+                  <span className="min-w-0 break-words">{tx(g.name)}</span>
                   <span className="whitespace-nowrap tabular-nums">{g.target === null ? tx('Removed') : `${figure(g.target, g)} · ${percent(g.weight, 2)}`}</span>
                 </li>
               ))}

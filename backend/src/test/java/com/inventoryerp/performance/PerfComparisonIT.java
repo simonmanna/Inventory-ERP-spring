@@ -125,6 +125,23 @@ class PerfComparisonIT extends PerfTestSupport {
     }
 
     @Test
+    @DisplayName("TRD-2: closing an earlier scorecard or opening it again reaches the later ones on the same day")
+    void renewed() {
+        P hugo = person("Hugo", sales, lena, staffRole);
+        String calls = kpi("Calls", "sum", "number");
+        JsonNode later = active(hugo, "month", month, List.of(goal(calls, 1000)));
+        String refresh = CARDS + "/" + later.get("id").asString() + "/refresh";
+        assertThat(comparison(later).get("previous").isNull()).isTrue();
+        String earlier = closed(hugo, calls, month.minusMonths(1), 800).get("id").asString();
+        JsonNode previous = comparison(req(lena, 200, "POST", refresh, null)).get("previous");
+        num(previous.get("actual"), "800");
+        assertThat(previous.get("origin").asString()).isEqualTo("closed");
+        act(boss, earlier, "reopen", "reason", "Wrong figure");
+        night(); // the hourly run does the same as a refresh
+        assertThat(comparison(card(lena, later.get("id").asString())).get("previous").isNull()).isTrue();
+    }
+
+    @Test
     @DisplayName("TRD-7: a goal that measures something else from now on is compared anew")
     void changedGoal() {
         String branch = UUID.randomUUID().toString();

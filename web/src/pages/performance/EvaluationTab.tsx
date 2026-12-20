@@ -102,7 +102,7 @@ function Editor({ card }: { card: Scorecard }) {
       {gaps.length > 0 && (
         <Note tone="warning">
           <p className="font-medium">{tx('Before you can submit:')}</p>
-          <ul className="list-disc ps-4">{gaps.map((x) => <li key={x.goal.id}>{x.goal.name}: {x.gaps.map((k) => GAP_LABEL[k]).join(', ')}</li>)}</ul>
+          <ul className="list-disc ps-4">{gaps.map((x) => <li key={x.goal.id}>{tx(x.goal.name)}: {x.gaps.map((k) => GAP_LABEL[k]).join(', ')}</li>)}</ul>
         </Note>
       )}
       <div className="flex flex-wrap justify-end gap-2">
@@ -125,7 +125,7 @@ function GoalText({ goal, card, text, reasons, onPut }: {
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-medium">{goal.name}</h3>
+        <h3 className="font-medium">{tx(goal.name)}</h3>
         <span className="text-sm tabular-nums text-muted-foreground">{goal.achievement === null ? tx('No data') : figure(goal.actual, goal)} / {figure(goal.target, goal)}</span>
       </div>
       <AchievementBar achievement={goal.achievement} progress={resultTone(goal.achievement, card.actionBelow)} />
@@ -182,7 +182,7 @@ function GoalAnswer({ goal, fixed, actionBelow, actions }: { goal: GoalResult; f
   const achievement = goal.achievement ?? null;
   return (
     <div className="h-full space-y-2 rounded-xl border bg-card p-4 text-sm shadow-sm">
-      <h3 className="font-medium">{goal.name}</h3>
+      <h3 className="font-medium">{tx(goal.name)}</h3>
       {fixed && (
         <>
           <AchievementBar achievement={achievement} progress={resultTone(achievement, actionBelow)} />
