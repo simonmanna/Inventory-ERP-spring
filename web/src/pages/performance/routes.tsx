@@ -9,6 +9,7 @@ const ScorecardPage = lazy(() => import('./ScorecardPage').then((m) => ({ defaul
 const ScorecardNewPage = lazy(() => import('./ScorecardFormPage').then((m) => ({ default: m.ScorecardNewPage })));
 const ScorecardEditPage = lazy(() => import('./ScorecardFormPage').then((m) => ({ default: m.ScorecardEditPage })));
 const TargetChangePage = lazy(() => import('./ScorecardFormPage').then((m) => ({ default: m.TargetChangePage })));
+const ActionsPage = lazy(() => import('./ActionsPage').then((m) => ({ default: m.ActionsPage })));
 const MyGoalsPage = lazy(() => import('./MyGoalsPage').then((m) => ({ default: m.MyGoalsPage })));
 const SetupPage = lazy(() => import('./SetupPage').then((m) => ({ default: m.SetupPage })));
 
@@ -34,6 +35,7 @@ export const performanceRoutes = (
     <Route path="/performance/scorecards/:id" element={<ScorecardPage />} />
     <Route path="/performance/scorecards/:id/edit" element={guard(MANAGE, <ScorecardEditPage />)} />
     <Route path="/performance/scorecards/:id/change" element={guard(MANAGE, <TargetChangePage />)} />
+    <Route path="/performance/actions" element={guard(PERF_ANY, <ActionsPage />)} />
     <Route path="/performance/setup" element={guard(p.configure, <SetupPage />)} />
   </Route>
 );

@@ -11,6 +11,8 @@ import com.inventoryerp.performance.spi.KpiOwner.Person;
 import com.inventoryerp.performance.spi.KpiParts;
 import com.inventoryerp.performance.spi.KpiQuery;
 import com.inventoryerp.performance.spi.KpiSource;
+import com.inventoryerp.performance.spi.KpiTarget;
+import com.inventoryerp.performance.spi.KpiTargetQuery;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -206,6 +208,39 @@ class FinanceKpiSourceIT extends ApiTestSupport {
         assertThat(both.whole()).isEqualByComparingTo(of(two.get("actual")));
         assertThat(measure(demoOrg, "finance.budget_used", today.plusYears(3), today.plusYears(3), f, List.of(COMPANY)))
                 .as("a period the budget does not cover has no data (CAL-6)").isEmpty();
+    }
+
+    @Test
+    @DisplayName("LIF-11: an approved budget is offered as a target for its months and cost centre, a draft is not")
+    void budgetTarget() {
+        YearMonth month = YearMonth.from(today);
+        String id = ok(201, "POST", "/budgets", Map.of("name", "Plan " + sfx(), "fiscalYear", today.getYear(), "costCenterId",
+                child, "lines", List.of(Map.of("accountId", rent, "period", month.toString(), "amount", 3100),
+                        Map.of("accountId", sales, "period", month.toString(), "amount", 9000)))).get("id").asString();
+        assertThat(targets("finance.expenses", month.atDay(1), month.atEndOfMonth(), child)).as("a draft").isEmpty();
+        jdbc.sql("UPDATE \"Budget\" SET status = 'approved' WHERE id = ?").param(id).update();
+        List<KpiTarget> offered = targets("finance.expenses", month.atDay(1), month.atEndOfMonth(), child);
+        assertThat(offered).hasSize(1);
+        assertThat(offered.getFirst().id()).isEqualTo(id);
+        assertThat(offered.getFirst().kind()).isEqualTo(KpiTarget.BUDGET);
+        assertThat(offered.getFirst().amount()).isEqualByComparingTo("3100");
+        assertThat(targets("finance.revenue", month.atDay(1), month.atEndOfMonth(), child).getFirst().amount())
+                .isEqualByComparingTo("9000");
+        assertThat(targets("finance.net_profit", month.atDay(1), month.atEndOfMonth(), child).getFirst().amount())
+                .isEqualByComparingTo("5900");
+        // half a month, another cost centre and the whole company are not what was budgeted
+        assertThat(targets("finance.expenses", month.atDay(1), month.atDay(14), child)).isEmpty();
+        assertThat(targets("finance.expenses", month.atDay(1), month.atEndOfMonth(), parent)).isEmpty();
+        assertThat(targets("finance.expenses", month.atDay(1), month.atEndOfMonth(), null).stream().map(KpiTarget::id))
+                .doesNotContain(id);
+    }
+
+    List<KpiTarget> targets(String key, LocalDate from, LocalDate to, String centre) {
+        KpiSource source = sources.stream().filter(s -> s.kpis().stream().anyMatch(k -> k.key().equals(key))).findFirst()
+                .orElseThrow();
+        return TenantContext.run(TenantStore.organization(demoOrg), () -> new TransactionTemplate(txm).execute(s -> source
+                .targets(new KpiTargetQuery(key, from, to, centre == null ? Map.of() : Map.of(KpiFilter.COST_CENTRE, centre),
+                        "company", null, null))));
     }
 
     @Test

@@ -198,8 +198,9 @@ export function DashboardPage() {
     enabled: canInventory,
     staleTime: 5 * 60_000,
   });
-  const partners = usePartnerStats();
-  // W4: the product count is asked only of users who may list products (a cashier's home page made a refused call).
+  // W4: a count is asked only of users who may list the records (a cashier's or an employee's home page made a refused call).
+  const canPartners = hasPermission(PERMISSIONS.partner.read);
+  const partners = usePartnerStats(canPartners);
   const products = useProducts({ page: 1, pageSize: 1 }, hasPermission(PERMISSIONS.product.read));
 
   const totals = summary.data?.totals;
@@ -561,14 +562,16 @@ export function DashboardPage() {
               </div>
             </Panel>
           )}
-          <Panel delay={360} icon={Boxes} title={tx('Records')} subtitle={tx('Master data at a glance')} className={actions.length ? '' : 'lg:col-span-3'}>
-            <div className="grid grid-cols-2 gap-2">
-              <CountTile label={tx('Partners')} value={partners.data?.meta?.total} href="/partners" icon={Users} />
-              {hasPermission(PERMISSIONS.product.read) && <CountTile label={tx('Products')} value={products.data?.meta?.total} href="/products" icon={Package} />}
-              {canAccounting && <CountTile label={tx('Open invoices')} value={kpi.data?.openInvoices} href="/invoices" icon={FileText} />}
-              {canAccounting && <CountTile label={tx('Overdue invoices')} value={kpi.data?.overdueInvoices} href="/ar-aging" icon={AlertCircle} />}
-            </div>
-          </Panel>
+          {(canPartners || hasPermission(PERMISSIONS.product.read) || canAccounting) && (
+            <Panel delay={360} icon={Boxes} title={tx('Records')} subtitle={tx('Master data at a glance')} className={actions.length ? '' : 'lg:col-span-3'}>
+              <div className="grid grid-cols-2 gap-2">
+                {canPartners && <CountTile label={tx('Partners')} value={partners.data?.meta?.total} href="/partners" icon={Users} />}
+                {hasPermission(PERMISSIONS.product.read) && <CountTile label={tx('Products')} value={products.data?.meta?.total} href="/products" icon={Package} />}
+                {canAccounting && <CountTile label={tx('Open invoices')} value={kpi.data?.openInvoices} href="/invoices" icon={FileText} />}
+                {canAccounting && <CountTile label={tx('Overdue invoices')} value={kpi.data?.overdueInvoices} href="/ar-aging" icon={AlertCircle} />}
+              </div>
+            </Panel>
+          )}
         </div>
 
         {/* ── Status bar ── */}

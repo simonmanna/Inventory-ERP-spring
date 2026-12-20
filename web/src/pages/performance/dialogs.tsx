@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Loader2, Pencil, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Loader2, Paperclip, Pencil, Trash2, X } from 'lucide-react';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -7,7 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { useDeleteEntry, useEntries, useSaveEntry, type Entry, type EntryList, type Goal } from '@/features/performance/api';
+import {
+  entryFileUrl, useAttachEntryFile, useDeleteEntry, useEntries, useRemoveEntryFile, useSaveEntry, type Entry, type EntryList, type Goal,
+} from '@/features/performance/api';
 import { Field } from '@/pages/hr/hr-ui';
 import { localDay } from '@/lib/dates';
 import { dateTime, wallDate } from '@/lib/format';
@@ -89,7 +91,9 @@ function Entries({ goalId, data }: { goalId: string; data: EntryList }) {
   const { goal, scorecard, entries, canEnter } = data;
   const [editing, setEditing] = useState<Entry | null>(null);
   const [deleting, setDeleting] = useState<Entry | null>(null);
+  const [detaching, setDetaching] = useState<Entry | null>(null);
   const remove = useDeleteEntry();
+  const detach = useRemoveEntryFile();
   const two = twoParts(goal.method);
   return (
     <div className="space-y-4">
@@ -110,10 +114,21 @@ function Entries({ goalId, data }: { goalId: string; data: EntryList }) {
                   <span className="font-normal text-muted-foreground">{wallDate(e.date)}</span>
                 </div>
                 {e.note && <div className="break-words">{e.note}</div>}
+                {e.fileName && (
+                  <div className="flex items-center gap-1 text-xs">
+                    <button type="button" className="flex min-w-0 items-center gap-1 text-primary hover:underline" onClick={() => openFile(goalId, e.id)}>
+                      <Paperclip className="h-3 w-3 shrink-0" /><span dir="auto" className="truncate">{e.fileName}</span>
+                    </button>
+                    {canEnter && (
+                      <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground" aria-label={tx('Remove the file')} onClick={() => setDetaching(e)}><X className="h-3 w-3" /></Button>
+                    )}
+                  </div>
+                )}
                 <div className="text-xs text-muted-foreground">{e.enteredBy ?? '—'} · {dateTime(e.updatedAt ?? e.createdAt)}</div>
               </div>
               {canEnter && (
                 <div className="flex shrink-0">
+                  <AttachButton goalId={goalId} entry={e} />
                   <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={tx('Correct this figure')} onClick={() => setEditing(e)}><Pencil className="h-4 w-4" /></Button>
                   <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" aria-label={tx('Delete')} onClick={() => setDeleting(e)}><Trash2 className="h-4 w-4" /></Button>
                 </div>
@@ -131,7 +146,43 @@ function Entries({ goalId, data }: { goalId: string; data: EntryList }) {
             onError: (err) => notify.error(apiMessage(err, tx('The figure could not be deleted'))),
           })} />
       )}
+      {detaching && (
+        <ConfirmDialog open destructive title={tx('Remove the file?')} confirmLabel={tx('Remove')} pending={detach.isPending}
+          description={tx('{{name}} is deleted. The figure stays.', { name: detaching.fileName ?? '' })}
+          onOpenChange={(o) => !o && setDetaching(null)}
+          onConfirm={() => void afterSave(detach.mutateAsync({ goalId, id: detaching.id }),
+            () => { notify.success(tx('File removed')); setDetaching(null); },
+            (err) => notify.error(apiMessage(err, tx('The file could not be removed'))))} />
+      )}
     </div>
+  );
+}
+
+async function openFile(goalId: string, id: string) {
+  try {
+    window.open(await entryFileUrl(goalId, id), '_blank', 'noopener');
+  } catch (err) {
+    notify.error(apiMessage(err, tx('The file could not be opened')));
+  }
+}
+
+/** Picks a file for a figure; it takes the place of the one that is there. */
+function AttachButton({ goalId, entry }: { goalId: string; entry: Entry }) {
+  const input = useRef<HTMLInputElement>(null);
+  const attach = useAttachEntryFile();
+  return (
+    <>
+      <Button variant="ghost" size="icon" className="h-8 w-8" disabled={attach.isPending} aria-label={entry.fileName ? tx('Replace the file') : tx('Attach a file')} onClick={() => input.current?.click()}>
+        {attach.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+      </Button>
+      <input ref={input} type="file" hidden onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        void afterSave(attach.mutateAsync({ goalId, id: entry.id, file }), () => notify.success(tx('File attached')),
+          (err) => notify.error(apiMessage(err, tx('The file could not be attached'))));
+      }} />
+    </>
   );
 }
 

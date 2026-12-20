@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, resolveAssetUrl } from '@/lib/api';
 import type { Paged } from '@/features/hr/teams-api';
 
 /** Performance and goals (ADR-S104, docs/spec/performance.md). Every list and figure comes ready from the server. */
@@ -12,7 +12,8 @@ export type Method = 'sum' | 'count' | 'average' | 'ratio' | 'difference' | 'clo
 export type Unit = 'money' | 'number' | 'percent' | 'days' | 'times' | 'other';
 export type FilterKey = 'branchId' | 'productCategoryId' | 'costCenterId' | 'projectId' | 'departmentId' | 'budgetId';
 export type ScorecardAction =
-  | 'edit' | 'submit' | 'delete' | 'cancel' | 'withdraw' | 'change_targets' | 'refresh' | 'decide';
+  | 'edit' | 'submit' | 'delete' | 'cancel' | 'withdraw' | 'change_targets' | 'refresh' | 'decide'
+  | 'evaluate' | 'comment' | 'reopen' | 'end_early' | 'next_period' | 'add_action';
 
 export interface Ref {
   id: string;
@@ -49,6 +50,36 @@ export interface Comparison {
   average: Earlier | null;
 }
 
+/** A sales target or an approved budget a target can be copied from (LIF-11). */
+export interface ExistingTarget {
+  kind: 'sales_target' | 'budget';
+  id: string;
+  name: string | null;
+  amount: number;
+}
+
+/** Where a target was copied from; `now` only when the source says something else today. */
+export interface TargetSource extends ExistingTarget {
+  now: number | null;
+  gone: boolean;
+}
+
+/** The shares of one goal below it (LIF-10); averages and ratios have no total. */
+export interface HandedDown {
+  total: number | null;
+  gap: number | null;
+  owners: {
+    scorecardId: string | null;
+    level: Level;
+    owner: string;
+    status: ScorecardStatus;
+    target: number | null;
+    actual: number | null;
+    achievement: number | null;
+    progress: Progress | null;
+  }[];
+}
+
 export interface Goal extends Measured {
   id: string;
   kpiId: string;
@@ -79,6 +110,12 @@ export interface Goal extends Measured {
   failedAt: string | null;
   /** Null when the reader may not see earlier figures yet. */
   comparison?: Comparison | null;
+  /** The figure adds up what was typed in below. */
+  rollUp?: boolean;
+  source?: TargetSource | null;
+  handedDownFrom?: { scorecardId: string | null; level: Level; owner: string } | null;
+  handedDown?: HandedDown | null;
+  canHandDown?: boolean;
 }
 
 export interface ScorecardRow {
@@ -151,16 +188,99 @@ export interface TargetChange {
   })[];
 }
 
+/** One goal of an evaluation; the figures are there once it is submitted. */
+export interface GoalResult extends Measured {
+  goalId: string;
+  name: string;
+  lowerIsBetter: boolean;
+  reasonId: string | null;
+  reason: string | null;
+  explanation: string | null;
+  noActionNote: string | null;
+  target?: number | null;
+  weight?: number | null;
+  actual?: number | null;
+  achievement?: number | null;
+  variance?: number | null;
+  favourable?: boolean | null;
+  /** Whose results were counted; only for people above the owner. */
+  members?: Ref[] | null;
+  /** Names of those who typed the figures in. */
+  typedBy?: string[] | null;
+  /** What the records say now, when that differs from the result that was approved (LIF-5). */
+  now: { actual: number | null; achievement: number | null; at: string } | null;
+}
+
+export interface Evaluation {
+  id: string;
+  revision: number;
+  state: 'open' | 'submitted' | 'approved' | 'reopened';
+  /** Missing, like the goals, while the person concerned may read only their own comment (SEC-2). */
+  summary?: string | null;
+  overall: number | null;
+  basis: number | null;
+  rating: string | null;
+  ratingScore: number | null;
+  submittedAt: string | null;
+  submittedBy: string | null;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  reopenedAt: string | null;
+  reopenedBy: string | null;
+  reopenReason: string | null;
+  ownerComment: string | null;
+  ownerCommentAt: string | null;
+  ownerCommentBy: string | null;
+  goals: GoalResult[];
+}
+
+export type ActionStatus = 'open' | 'done' | 'cancelled';
+
+export interface CorrectiveAction {
+  id: string;
+  title: string;
+  owner: Ref;
+  dueDate: string;
+  status: ActionStatus;
+  overdue: boolean;
+  note: string | null;
+  finishedAt: string | null;
+  finishedBy: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  canEdit: boolean;
+  canFinish: boolean;
+  /** Both missing when the reader may not open the scorecard. */
+  goal: Ref | null;
+  scorecard: { id: string; level: Level; owner: string; periodType: PeriodType; startDate: string; endDate: string; status: ScorecardStatus } | null;
+}
+
+export interface Reason {
+  id: string;
+  name: string;
+  isActive: boolean;
+  used: boolean;
+}
+
 export interface Scorecard extends Omit<ScorecardRow, 'goals'> {
   expectations: string | null;
   version: number;
   targetVersion: number;
   cancelReason: string | null;
+  /** The last working day of somebody who left: the figures stop there (LIF-8). */
+  lastDay: string | null;
+  /** Below this achievement a goal needs an action, in percent. */
+  actionBelow: number;
   /** The periods behind the three earlier figures; the average runs from `averageFrom` to `previous`. */
   comparedWith: Record<'previous' | 'lastYear' | 'averageFrom', { start: string; end: string }>;
   goals: Goal[];
   change: TargetChange | null;
   targets: TargetVersion[];
+  /** Newest first. */
+  evaluations: Evaluation[];
+  correctiveActions: CorrectiveAction[];
+  /** Still open from earlier periods of the same owner. */
+  earlierActions: CorrectiveAction[];
   approvals: ApprovalRecord[];
   actions: ScorecardAction[];
 }
@@ -185,6 +305,7 @@ export interface CompanyView {
   goals: (Goal & { scorecardId: string; level: Level; owner: string })[];
   companyVisible: boolean;
   canManage: boolean;
+  overdueActions: number;
 }
 
 export interface EntryGoal extends Measured {
@@ -207,6 +328,7 @@ export interface MyPerformance {
   canManage: boolean;
   scorecards: ScorecardRow[];
   entries: EntryGoal[];
+  actions: CorrectiveAction[];
   prepared: ScorecardRow[];
   decide: ScorecardRow[];
 }
@@ -217,7 +339,9 @@ export interface Entry {
   part: number;
   whole: number | null;
   note: string | null;
+  /** Who typed it last. */
   enteredBy: string | null;
+  fileName: string | null;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -281,6 +405,25 @@ export interface GoalForm {
   expectation: string | null;
   target: string | null;
   weight: string | null;
+  rollUp?: boolean;
+  source?: Pick<ExistingTarget, 'kind' | 'id'> | null;
+}
+
+/** One owner below a goal, with what they already have of it. */
+export interface Below {
+  level: Exclude<Level, 'company'>;
+  id: string;
+  code: string | null;
+  name: string;
+  scorecardId: string | null;
+  status: ScorecardStatus | null;
+  target: number | null;
+  weight: number | null;
+}
+
+export interface BelowGoal {
+  goal: Ref & Measured & { method: Method; target: number | null; weight: number | null; rollUp: boolean };
+  owners: Below[];
 }
 
 export interface KpiForm {
@@ -430,6 +573,48 @@ export const useFilterOptions = (filter: FilterKey, search: string, enabled: boo
     queryFn: () => get('/performance/filter-options', { filter, search: search || undefined }),
   });
 
+/** Anybody who works here, for a corrective action. */
+export const useEmployeeOptions = (search: string, enabled: boolean) =>
+  useQuery<Option[]>({
+    queryKey: [...ROOT, 'employees', search],
+    enabled,
+    placeholderData: (previous) => previous,
+    queryFn: () => get('/performance/employees', { search: search || undefined }),
+  });
+
+export interface ActionFilter {
+  status?: string;
+  ownerId?: string;
+  mine?: boolean;
+  search?: string;
+  page: number;
+  pageSize: number;
+}
+
+export const useActions = (filter: ActionFilter) =>
+  useQuery<Paged<CorrectiveAction>>({
+    queryKey: [...ROOT, 'actions', filter],
+    placeholderData: (previous) => previous,
+    queryFn: () => get('/performance/actions', { ...filter }),
+  });
+
+export const useReasons = () =>
+  useQuery<Reason[]>({ queryKey: [...ROOT, 'reasons'], queryFn: () => get('/performance/reasons') });
+
+export const useBelow = (goalId: string) =>
+  useQuery<BelowGoal>({ queryKey: [...ROOT, 'hand-down', goalId], queryFn: () => get(`/performance/goals/${goalId}/hand-down`) });
+
+/** The sales targets or approved budgets that fit a goal, also one that is not saved yet. */
+export const useExistingTargets = (q: { level: Level; ownerId?: string; periodType: PeriodType; date: string; kpiId: string; scope: 'people' | 'company'; filters: Partial<Record<FilterKey, string>> }, enabled: boolean) =>
+  useQuery<ExistingTarget[]>({
+    queryKey: [...ROOT, 'existing-targets', q],
+    enabled,
+    queryFn: () => {
+      const { filters, ...rest } = q;
+      return get('/performance/existing-targets', { ...rest, ...filters });
+    },
+  });
+
 export const useKpis = (params: { search?: string; area?: string; isActive?: boolean; page?: number; pageSize?: number } = {}) =>
   useQuery<Paged<Kpi>>({
     queryKey: [...ROOT, 'kpis', params],
@@ -475,12 +660,53 @@ export const useChangeTargets = () =>
   useScorecardWrite(async ({ id, ...body }: { id: string; version: number; reason: string; goals: GoalForm[] }) =>
     (await api.post<Scorecard>(`/performance/scorecards/${id}/target-changes`, body)).data);
 
-export type ScorecardCommand = 'submit' | 'withdraw' | 'cancel' | 'refresh';
+export type ScorecardCommand = 'submit' | 'withdraw' | 'cancel' | 'refresh' | 'reopen' | 'end-early';
 
 export const useScorecardCommand = () =>
   useScorecardWrite(async ({ id, command, version, reason }: { id: string; command: ScorecardCommand; version: number; reason?: string }) =>
     (await api.post<Scorecard>(`/performance/scorecards/${id}/${command}`, command === 'refresh' ? undefined
       : { version, ...(reason ? { reason } : {}) })).data);
+
+export const useSaveEvaluation = () =>
+  useScorecardWrite(async ({ id, ...body }: {
+    id: string; version: number; summary: string | null;
+    goals: { goalId: string; reasonId: string | null; explanation: string | null; noActionNote: string | null }[];
+  }) => (await api.put<Scorecard>(`/performance/scorecards/${id}/evaluation`, body)).data);
+
+export const useSubmitEvaluation = () =>
+  useScorecardWrite(async ({ id, version }: { id: string; version: number }) =>
+    (await api.post<Scorecard>(`/performance/scorecards/${id}/evaluation/submit`, { version })).data);
+
+export const useSaveOwnerComment = () =>
+  useScorecardWrite(async ({ id, comment }: { id: string; comment: string | null }) =>
+    (await api.put<Scorecard>(`/performance/scorecards/${id}/evaluation/comment`, { comment })).data);
+
+export const useHandDown = () =>
+  useScorecardWrite(async ({ goalId, targets }: { goalId: string; targets: { level: Level; ownerId: string; target: string; weight: string | null }[] }) =>
+    (await api.post<Scorecard>(`/performance/goals/${goalId}/hand-down`, { targets })).data);
+
+/** The same goals for the following period: a new draft, or the scorecard that exists already (LIF-7). */
+export function useNextPeriod() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) =>
+      (await api.post<{ id: string; created: boolean; skipped: { name: string; reason: string }[] }>(`/performance/scorecards/${id}/next-period`)).data,
+    onSuccess: () => refreshAll(qc),
+  });
+}
+
+function useActionWrite<V>(send: (v: V) => Promise<CorrectiveAction>) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: send, onSuccess: () => qc.invalidateQueries({ queryKey: ROOT }) });
+}
+
+export const useCreateAction = () =>
+  useActionWrite(async (body: { goalId: string; title: string; ownerId: string; dueDate: string }) =>
+    (await api.post<CorrectiveAction>('/performance/actions', body)).data);
+
+export const useChangeAction = () =>
+  useActionWrite(async ({ id, ...body }: { id: string; title?: string; ownerId?: string; dueDate?: string; status?: ActionStatus; note?: string }) =>
+    (await api.patch<CorrectiveAction>(`/performance/actions/${id}`, body)).data);
 
 export function useDeleteScorecard() {
   const qc = useQueryClient();
@@ -523,6 +749,23 @@ export const useDeleteEntry = () =>
   useEntryWrite(async ({ goalId, id }: { goalId: string; id: string }) =>
     (await api.delete<EntryList>(`/performance/goals/${goalId}/entries/${id}`)).data);
 
+export const useAttachEntryFile = () =>
+  useEntryWrite(async ({ goalId, id, file }: { goalId: string; id: string; file: File }) => {
+    const form = new FormData();
+    form.append('file', file);
+    return (await api.post<EntryList>(`/performance/goals/${goalId}/entries/${id}/file`, form, { headers: { 'Content-Type': 'multipart/form-data' } })).data;
+  });
+
+export const useRemoveEntryFile = () =>
+  useEntryWrite(async ({ goalId, id }: { goalId: string; id: string }) =>
+    (await api.delete<EntryList>(`/performance/goals/${goalId}/entries/${id}/file`)).data);
+
+/** The address of the file beside an entry; it works for one hour. */
+export async function entryFileUrl(goalId: string, id: string): Promise<string> {
+  const { url } = await get<{ url: string }>(`/performance/goals/${goalId}/entries/${id}/file`);
+  return `${resolveAssetUrl(url)}&inline=true`;
+}
+
 function useSetupWrite<V, R>(key: string, send: (v: V) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
@@ -540,6 +783,10 @@ export const useSavePerfSettings = () =>
 export const useSaveRatingBands = () =>
   useSetupWrite('rating-bands', async (bands: { name: string; lowerLimit: string; score: number }[]) =>
     (await api.put<Band[]>('/performance/rating-bands', { bands })).data);
+
+export const useSaveReasons = () =>
+  useSetupWrite('reasons', async (reasons: { id?: string; name: string; isActive: boolean }[]) =>
+    (await api.put<Reason[]>('/performance/reasons', { reasons })).data);
 
 export const useSaveApprovalGrid = () =>
   useSetupWrite('approval-setup', async (cells: { level: Level; entityType: ApprovalDocument; steps: Omit<GridStep, 'name'>[] }[]) =>

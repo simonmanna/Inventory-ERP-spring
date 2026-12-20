@@ -19,6 +19,7 @@ import java.util.UUID;
 import org.postgresql.util.PGobject;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Row access for the module's tables. Figures stay {@link BigDecimal} until they are written as JSON ({@link #json}),
@@ -124,6 +125,7 @@ class PerfDb {
             case LocalDate d -> java.sql.Date.valueOf(d);
             case Collection<?> c -> c.stream().map(String::valueOf).toArray(String[]::new);
             case Map<?, ?> m -> jsonb(m);
+            case JsonNode n -> jsonb(n); // a jsonb column as it was read from another row
             default -> v;
         };
     }
@@ -137,6 +139,11 @@ class PerfDb {
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** A list or map as the text of a {@code jsonb} parameter; null stays null. */
+    static String jsonText(Object v) {
+        return v == null ? null : EntityJson.toJson(v);
     }
 
     static String str(Object v) {

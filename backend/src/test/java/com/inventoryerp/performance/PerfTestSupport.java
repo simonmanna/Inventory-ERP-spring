@@ -207,6 +207,27 @@ abstract class PerfTestSupport extends ApiTestSupport {
         return card(lena, id);
     }
 
+    /** An evaluation that Lena submits and Samuel approves. */
+    JsonNode close(JsonNode card) {
+        String id = card.get("id").asString();
+        assertThat(act(lena, id, "evaluation/submit").get("status").asString()).isEqualTo("evaluated");
+        assertThat(approve(samuel, id).get("status").asString()).isEqualTo("closed");
+        return card(lena, id);
+    }
+
+    /** The month of {@code day} of one person with one typed-in goal of 1,000, closed at {@code actual}. */
+    JsonNode closed(P owner, String kpiId, LocalDate day, Object actual) {
+        JsonNode card = active(owner, "month", day, List.of(goal(kpiId, 1000)));
+        String id = card.get("id").asString();
+        enter(owner, goalId(card, 0), LocalDate.parse(card.get("startDate").asString()).plusDays(3), actual);
+        night();
+        String reason = find(req(lena, 200, "GET", "/performance/reasons", null), "name", "Staffing").get("id").asString();
+        req(lena, 200, "PUT", CARDS + "/" + id + "/evaluation", body("version", card(lena, id).get("version").asInt(),
+                "goals", List.of(body("goalId", goalId(card, 0), "reasonId", reason, "explanation", "Two people were ill",
+                        "noActionNote", "Both are back"))));
+        return close(card);
+    }
+
     static String goalId(JsonNode card, int index) {
         return card.get("goals").get(index).get("id").asString();
     }

@@ -67,6 +67,13 @@ public class PerfController {
         return lookups.owners(level, search);
     }
 
+    /** Who can be given a corrective action: anybody in the company, by name. */
+    @GetMapping("/employees")
+    @RequirePermissions(value = {Permissions.PERFORMANCE__MANAGE, Permissions.PERFORMANCE__MANAGE_ALL}, anyOf = true)
+    public List<Map<String, Object>> employees(@RequestParam(required = false) String search) {
+        return lookups.employees(search);
+    }
+
     @GetMapping("/filter-options")
     @RequirePermissions(value = {Permissions.PERFORMANCE__MANAGE, Permissions.PERFORMANCE__MANAGE_ALL}, anyOf = true)
     public List<Map<String, Object>> filterOptions(@RequestParam String filter,

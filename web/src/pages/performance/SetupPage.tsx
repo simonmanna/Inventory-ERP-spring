@@ -6,9 +6,10 @@ import { tx } from '@/lib/i18n/tx';
 import { ApprovalsTab } from './setup/ApprovalsTab';
 import { BandsTab } from './setup/BandsTab';
 import { KpisTab } from './setup/KpisTab';
+import { ReasonsTab } from './setup/ReasonsTab';
 import { SettingsTab } from './setup/SettingsTab';
 
-/** What the company decides once: the KPI library, the rating bands, who approves, and the settings. */
+/** What the company decides once: the KPI library, who approves, the rating bands, the reasons and the settings. */
 export function SetupPage() {
   const [params, setParams] = useSearchParams();
   return (
@@ -19,11 +20,13 @@ export function SetupPage() {
           <TabsTrigger value="kpis">{tx('KPIs')}</TabsTrigger>
           <TabsTrigger value="approvals">{tx('Who approves')}</TabsTrigger>
           <TabsTrigger value="bands">{tx('Rating bands')}</TabsTrigger>
+          <TabsTrigger value="reasons">{tx('Reasons')}</TabsTrigger>
           <TabsTrigger value="settings">{tx('Settings')}</TabsTrigger>
         </TabsList>
         <TabsContent value="kpis"><KpisTab /></TabsContent>
         <TabsContent value="approvals"><ApprovalsTab /></TabsContent>
         <TabsContent value="bands"><BandsTab /></TabsContent>
+        <TabsContent value="reasons"><ReasonsTab /></TabsContent>
         <TabsContent value="settings"><SettingsTab /></TabsContent>
       </Tabs>
     </div>

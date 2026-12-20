@@ -201,6 +201,13 @@ competencies of this review cycle" for any other id, and write nothing. A goal o
 cancelled or deleted after a draft was saved is left out. `POST /hr/talent/goals` and `/cycles/{id}/peers` answer 404
 "Employee not found" for an employee outside the company.
 
+**Goal score from closed scorecards** (ADR-S104 PR 4, V868, [performance.md](performance.md) section 14). A review cycle has
+two new optional fields: `goalScoreSource` (`manager`, the default and the behaviour of every existing cycle, or
+`performance`) and `goalPeriodType` (`week`, `month`, `quarter` or `year`, required with `performance`). In a `performance`
+cycle the goal score of the self and manager appraisal comes from the employee's closed scorecards and cannot be typed.
+`GET /hr/talent/appraisals/{id}` answers one new field, `performance`, with the scorecards counted, their average, the rating
+and the score; it is null in a `manager` cycle and for a peer. The appraisal keeps the results it was scored with.
+
 ### Accounting Wave D4: payroll payments cannot post twice (2026-12-14, branch `phase/D-acct-d4`)
 
 These routes are Track C additions (not in Nest), so this is a contract change of our own, approved by the owner with

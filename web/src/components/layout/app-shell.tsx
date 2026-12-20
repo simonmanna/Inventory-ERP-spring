@@ -905,6 +905,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/performance', label: tx('Company Performance'), icon: LayoutDashboard, permission: [PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
       { to: '/performance/me', label: tx('My Goals'), icon: UserCircle, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
       { to: '/performance/scorecards', label: tx('Scorecards'), icon: ClipboardList, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/actions', label: tx('Corrective Actions'), icon: ListChecks, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
       { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
     ],
   },

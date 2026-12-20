@@ -334,6 +334,18 @@ public class ApprovalsService {
         return nobodyApproves(entityType, resolveWorkflow(entityType, scope), scope);
     }
 
+    /**
+     * The people who would decide first on a {@link StrictApprovals} document of this requester, so that they can be told it
+     * is late; empty when nobody could approve it.
+     */
+    @Transactional(readOnly = true)
+    public Set<String> firstDeciders(String entityType, Map<String, Object> snapshot, String requesterId) {
+        Scope scope = new Scope(snapshot, requesterId);
+        Workflow wf = resolveWorkflow(entityType, scope);
+        return nobodyApproves(entityType, wf, scope) != null ? Set.of()
+                : eligible(deciders(entityType, wf, applicableSteps(wf, scope).getFirst(), null, scope, requesterId));
+    }
+
     private String nobodyApproves(String entityType, Workflow wf, Scope scope) {
         if (wf == null) {
             return ApprovalBlock.NO_RULE.text();

@@ -28,15 +28,18 @@ import java.util.TreeSet;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Reads scorecards for the screens: lists, one scorecard with its goals and history, and the company view. */
+/** Reads scorecards for the screens: lists, one scorecard with its goals, evaluations and history, the company view. */
 @Component
 class PerfScorecards {
 
     static final Set<String> LIVE = Set.of("active", "review");
+    /** While a target can still be compared with the sales target or budget it was copied from (LIF-11). */
+    private static final Set<String> UNFINISHED = Set.of("draft", "submitted", "active", "review");
 
-    private static final String NAMES = """
+    /** The scorecard {@code s} with its names; {@code leftOn} is the last working day of an employee who left. */
+    static final String NAMES = """
             SELECT s.*, CASE s.level WHEN 'company' THEN o.name WHEN 'department' THEN d.name WHEN 'team' THEN t.name
-                                     ELSE %s END AS "ownerName",
+                                     ELSE %s END AS "ownerName", company_day(e."terminationDate") AS "leftOn",
                    COALESCE(d.code, t.code, e."employeeCode") AS "ownerCode",
                    COALESCE(s."departmentId", t."departmentId", l."departmentId", e."departmentId") AS "ownerDepartmentId",
                    od.name AS "departmentName", %s AS "responsibleName", r."userId" AS "responsibleUserId"
@@ -73,15 +76,24 @@ class PerfScorecards {
     private final PerfDb db;
     private final PerfAccess access;
     private final PerfComparisons comparisons;
+    private final PerfEvaluations evaluations;
+    private final PerfActions actions;
+    private final PerfGoals planned;
+    private final PerfTargets targets;
     private final PerfKpiSources sources;
     private final PerfKpiService kpis;
     private final PerfSetup setup;
 
-    PerfScorecards(PerfDb db, PerfAccess access, PerfComparisons comparisons, PerfKpiSources sources, PerfKpiService kpis,
+    PerfScorecards(PerfDb db, PerfAccess access, PerfComparisons comparisons, PerfEvaluations evaluations,
+            PerfActions actions, PerfGoals planned, PerfTargets targets, PerfKpiSources sources, PerfKpiService kpis,
             PerfSetup setup) {
         this.db = db;
         this.access = access;
         this.comparisons = comparisons;
+        this.evaluations = evaluations;
+        this.actions = actions;
+        this.planned = planned;
+        this.targets = targets;
         this.sources = sources;
         this.kpis = kpis;
         this.setup = setup;
@@ -107,27 +119,51 @@ class PerfScorecards {
         return db.row(NAMES + " WHERE s.id = ? AND s.\"organizationId\" = ?", id, org());
     }
 
+    /** Somebody who left during the period of their scorecard and whose last working day is over (LIF-8). */
+    static boolean left(Map<String, Object> card) {
+        LocalDate on = (LocalDate) card.get("leftOn");
+        return on != null && on.isBefore(BusinessZone.today()) && on.isBefore((LocalDate) card.get("endDate"))
+                && !on.isBefore((LocalDate) card.get("startDate"));
+    }
+
     @Transactional(readOnly = true)
     Map<String, Object> detail(String id) {
         Viewer viewer = access.viewer();
         Map<String, Object> row = require(id, viewer);
-        Map<String, Object> out = json(row, viewer);
+        Set<String> deciding = access.approving().waiting();
+        boolean early = early(row, viewer, deciding);
+        Map<String, Object> out = json(row, viewer, deciding);
         out.put("expectations", row.get("expectations"));
         out.put("version", row.get("version"));
         out.put("targetVersion", row.get("targetVersion"));
         out.put("cancelReason", row.get("cancelReason"));
+        out.put("lastDay", row.get("lastDay"));
+        out.put("actionBelow", JsNumbers.js(setup.settings().actionBelow()));
         out.put("comparedWith", comparedWith(PerfFigures.period(row)));
-        out.put("goals", goals(row));
+        out.put("goals", goals(row, viewer, early));
         out.put("change", change(row));
         out.put("targets", targetHistory(id));
-        out.put("approvals", approvalHistory(id));
-        out.put("actions", actions(row, viewer));
+        out.put("evaluations", evaluations(row, viewer, early));
+        out.put("correctiveActions", actions.ofScorecard(row, viewer));
+        out.put("earlierActions", actions.earlier(row, viewer));
+        out.put("approvals", approvalHistory(id, early));
+        out.put("actions", actions(row, viewer, deciding));
         return out;
     }
 
+    /** Sees an evaluation and its rating before they are final: people above the owner, and whoever decides (SEC-2). */
+    private static boolean early(Map<String, Object> card, Viewer viewer, Set<String> deciding) {
+        return viewer.above(card) || deciding.contains((String) card.get("id"));
+    }
+
+    /** The scorecards that wait for the reader's decision; not asked for somebody who sees everything anyway. */
+    private Set<String> deciding(Viewer viewer) {
+        return viewer.seesAll() ? Set.of() : access.approving().waiting();
+    }
+
     /** What every list and the detail say about a scorecard. */
-    private Map<String, Object> json(Map<String, Object> r, Viewer viewer) {
-        boolean rated = "closed".equals(r.get("status")) || viewer.above(r);
+    private static Map<String, Object> json(Map<String, Object> r, Viewer viewer, Set<String> deciding) {
+        boolean rated = "closed".equals(r.get("status")) || early(r, viewer, deciding);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", r.get("id"));
         out.put("level", r.get("level"));
@@ -161,7 +197,7 @@ class PerfScorecards {
 
     // ---- goals -----------------------------------------------------------------------------------------------------
 
-    private List<Map<String, Object>> goals(Map<String, Object> card) {
+    private List<Map<String, Object>> goals(Map<String, Object> card, Viewer viewer, boolean early) {
         List<Map<String, Object>> rows = db.rows("SELECT g.*, k.code, " + PerfAccess.NAME + " AS \"kpiOwnerName\""
                 + " FROM \"PerfGoal\" g JOIN \"PerfKpi\" k ON k.id = g.\"kpiId\" LEFT JOIN \"HrEmployee\" e ON e.id ="
                 + " g.\"kpiOwnerId\" WHERE g.\"scorecardId\" = ? AND g.\"organizationId\" = ? AND g.state = 'active'"
@@ -169,14 +205,103 @@ class PerfScorecards {
         Map<String, Map<String, Map<String, Object>>> earlier = comparisons.of((String) card.get("id"));
         boolean over = ((LocalDate) card.get("endDate")).isBefore(BusinessZone.today());
         boolean approved = ((Number) card.get("targetVersion")).intValue() > 0;
+        boolean manages = viewer.manages(card);
+        Map<Object, List<Map<String, Object>>> below = early ? handedDown(rows, viewer) : Map.of();
+        Map<Object, Map<String, Object>> above = above(rows, viewer);
         return rows.stream().map(g -> {
             Map<String, Object> out = goal(g, card);
+            out.put("rollUp", g.get("rollUp"));
+            out.put("source", manages && UNFINISHED.contains(card.get("status")) ? targets.json(g, card) : null);
+            out.put("handedDownFrom", above.get(g.get("parentGoalId")));
+            out.put("handedDown", handedDown(g, below.get(g.get("id"))));
+            out.put("canHandDown", manages && PLANNED.contains(card.get("status")) && planned.canHandDown(g, card));
             out.put("comparison", approved || mayRead((String) g.get("sourceKey")) ? PerfComparisons.json(earlier
                     .getOrDefault(g.get("id"), Map.of()), KpiMethod.of((String) g.get("method")), dec(g.get("actual")), over)
                     : null);
             return out;
         }).toList();
     }
+
+    // ---- handed down (LIF-10) --------------------------------------------------------------------------------------
+
+    private static final Set<String> PLANNED = Set.of("draft", "submitted", "active");
+
+    /** The goals of the level below that were handed down from these, by the goal above. */
+    private Map<Object, List<Map<String, Object>>> handedDown(List<Map<String, Object>> goals, Viewer viewer) {
+        List<Map<String, Object>> rows = db.rows("SELECT g.\"parentGoalId\", g.target, g.actual, g.achievement, g.progress,"
+                + " x.id AS \"scorecardId\", x.level, x.\"ownerName\", x.status FROM \"PerfGoal\" g JOIN (" + NAMES
+                + " WHERE s.\"organizationId\" = ? AND s.status <> 'cancelled') x ON x.id = g.\"scorecardId\" WHERE"
+                + " g.\"parentGoalId\" = ANY(?) AND g.state = 'active' ORDER BY array_position(ARRAY['department', 'team',"
+                + " 'employee'], x.level), x.\"ownerName\", x.id", org(), goals.stream().map(g -> g.get("id")).toList());
+        Set<String> opens = access.opens(rows.stream().map(r -> r.get("scorecardId")).distinct().toList(), viewer);
+        Map<Object, List<Map<String, Object>>> out = new HashMap<>();
+        for (Map<String, Object> r : rows) {
+            boolean open = opens.contains((String) r.get("scorecardId"));
+            out.computeIfAbsent(r.get("parentGoalId"), k -> new ArrayList<>()).add(Obj.of("scorecardId", open ? r.get(
+                    "scorecardId") : null, "level", r.get("level"), "owner", r.get("ownerName"), "status", r.get("status"),
+                    "target", r.get("target"), "actual", open ? r.get("actual") : null, "achievement", open ? KpiMath.round(
+                            dec(r.get("achievement"))) : null, "progress", open ? r.get("progress") : null));
+        }
+        return out;
+    }
+
+    /** How much was handed down, "450 of 500"; averages and ratios do not add up, so they have no total. */
+    private static Map<String, Object> handedDown(Map<String, Object> goal, List<Map<String, Object>> below) {
+        if (below == null) {
+            return null;
+        }
+        boolean adds = !Set.of(KpiMethod.AVERAGE, KpiMethod.RATIO).contains(KpiMethod.of((String) goal.get("method")));
+        BigDecimal total = below.stream().map(b -> dec(b.get("target"))).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal target = dec(goal.get("target"));
+        return Obj.of("total", adds ? JsNumbers.js(total) : null, "gap", adds && target != null ? JsNumbers.js(target.subtract(
+                total)) : null, "owners", below.stream().map(PerfDb::json).toList());
+    }
+
+    /** Whose goal each of these was handed down from, by the goal above. */
+    private Map<Object, Map<String, Object>> above(List<Map<String, Object>> goals, Viewer viewer) {
+        List<Object> parents = goals.stream().map(g -> g.get("parentGoalId")).filter(java.util.Objects::nonNull).toList();
+        Map<Object, Map<String, Object>> out = new HashMap<>();
+        if (parents.isEmpty()) {
+            return out;
+        }
+        List<Map<String, Object>> rows = db.rows("SELECT g.id AS \"goalId\", x.id, x.level, x.\"ownerName\" FROM \"PerfGoal\" g"
+                + " JOIN (" + NAMES + " WHERE s.\"organizationId\" = ?) x ON x.id = g.\"scorecardId\" WHERE g.id = ANY(?)",
+                org(), parents);
+        Set<String> opens = access.opens(rows.stream().map(r -> r.get("id")).distinct().toList(), viewer);
+        rows.forEach(r -> out.put(r.get("goalId"), Obj.of("scorecardId", opens.contains((String) r.get("id")) ? r.get("id")
+                : null, "level", r.get("level"), "owner", r.get("ownerName"))));
+        return out;
+    }
+
+    // ---- evaluations -----------------------------------------------------------------------------------------------
+
+    /**
+     * Newest first. Until it is approved, the person concerned sees only their own comment of an evaluation, and team members
+     * see nothing of it (SEC-2). Whose results were counted is for the people above.
+     */
+    private List<Map<String, Object>> evaluations(Map<String, Object> card, Viewer viewer, boolean early) {
+        List<Map<String, Object>> all = evaluations.history((String) card.get("id"));
+        if (early) {
+            return all;
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> e : all) {
+            if (Set.of("approved", "reopened").contains(e.get("state"))) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> goals = (List<Map<String, Object>>) e.get("goals");
+                goals.forEach(g -> g.remove("members"));
+                out.add(e);
+            } else if (viewer.employeeId() != null && viewer.employeeId().equals(card.get("responsibleId"))) {
+                out.add(Obj.of("id", e.get("id"), "revision", e.get("revision"), "state", e.get("state"), "ownerComment",
+                        e.get("ownerComment"), "ownerCommentAt", e.get("ownerCommentAt"), "ownerCommentBy",
+                        e.get("ownerCommentBy"), "goals", List.of()));
+            }
+        }
+        return out;
+    }
+
+    // ---- earlier figures -------------------------------------------------------------------------------------------
 
     /** SEC-5: until the targets are approved, a figure is shown only to people who may open its report. */
     private boolean mayRead(String sourceKey) {
@@ -330,8 +455,11 @@ class PerfScorecards {
                 + alias + ".email)";
     }
 
-    /** APR-11: who submitted, approved or rejected, when, for whom, and why; oldest first. */
-    private List<Map<String, Object>> approvalHistory(String scorecardId) {
+    /**
+     * APR-11: who submitted, approved or rejected, when, for whom, and why; oldest first. What was said about an evaluation
+     * that was not approved stays with the people who worked on it.
+     */
+    private List<Map<String, Object>> approvalHistory(String scorecardId, boolean early) {
         Map<Object, Map<String, Object>> requests = new LinkedHashMap<>();
         for (Map<String, Object> r : db.rows("SELECT r.id, r.\"entityType\", r.status::text AS status, r.\"createdAt\","
                 + " r.\"decidedAt\", " + user("c") + " AS \"submittedBy\", d.id AS \"decisionId\", d.\"stepOrder\","
@@ -339,8 +467,9 @@ class PerfScorecards {
                 + " AS \"decidedBy\", " + user("b") + " AS \"onBehalfOf\" FROM \"ApprovalRequest\" r LEFT JOIN \"User\" c"
                 + " ON c.id = r.\"createdById\" LEFT JOIN \"ApprovalDecision\" d ON d.\"requestId\" = r.id LEFT JOIN"
                 + " \"User\" a ON a.id = d.\"approverId\" LEFT JOIN \"User\" b ON b.id = d.\"onBehalfOfId\" WHERE"
-                + " r.\"entityId\" = ? AND r.\"entityType\" = ANY(?) AND r.\"organizationId\" = ? ORDER BY"
-                + " r.\"createdAt\", r.id, d.\"decidedAt\"", scorecardId, PerfApprovals.TYPES, org())) {
+                + " r.\"entityId\" = ? AND r.\"entityType\" = ANY(?) AND r.\"organizationId\" = ? AND (? OR"
+                + " r.\"entityType\" <> ? OR r.status::text = 'approved') ORDER BY r.\"createdAt\", r.id, d.\"decidedAt\"",
+                scorecardId, PerfApprovals.TYPES, org(), early, PerfApprovals.EVALUATION)) {
             Map<String, Object> request = requests.computeIfAbsent(r.get("id"), k -> Obj.of("id", k, "entityType",
                     r.get("entityType"), "status", r.get("status"), "submittedAt", r.get("createdAt"), "submittedBy",
                     r.get("submittedBy"), "decidedAt", r.get("decidedAt"), "decisions", new ArrayList<>()));
@@ -358,7 +487,7 @@ class PerfScorecards {
     // ---- what the viewer can do ------------------------------------------------------------------------------------
 
     /** The buttons of the screen: exactly what the service would accept from this viewer now (SEC-7). */
-    private List<String> actions(Map<String, Object> card, Viewer viewer) {
+    private List<String> actions(Map<String, Object> card, Viewer viewer, Set<String> deciding) {
         String status = (String) card.get("status");
         boolean manages = viewer.manages(card);
         boolean waits = card.get("requestId") != null;
@@ -377,13 +506,29 @@ class PerfScorecards {
         if (manages && "active".equals(status) && !waits) {
             out.add("change_targets");
         }
-        if (LIVE.contains(status)) {
-            out.add("refresh");
-            if (viewer.has(Permissions.PERFORMANCE__APPROVE)) {
-                out.add("cancel");
+        if (manages && "active".equals(status) && "employee".equals(card.get("level")) && left(card)) {
+            out.add("end_early");
+        }
+        if ("review".equals(status)) {
+            if (manages) {
+                out.add("evaluate");
+            }
+            if (viewer.employeeId() != null && viewer.employeeId().equals(card.get("responsibleId"))
+                    && viewer.has(Permissions.PERFORMANCE__SELF)) {
+                out.add("comment");
             }
         }
-        if (waits && access.approving().waiting().contains((String) card.get("id"))) {
+        if (LIVE.contains(status) || "closed".equals(status)) {
+            out.add("refresh");
+            if (viewer.has(Permissions.PERFORMANCE__APPROVE)) {
+                out.add("closed".equals(status) ? "reopen" : "cancel");
+            }
+        }
+        if (manages && card.get("approvedAt") != null && !"cancelled".equals(status)) {
+            out.add("next_period");
+            out.add("add_action");
+        }
+        if (waits && deciding.contains((String) card.get("id"))) {
             out.add("decide");
         }
         return out;
@@ -417,11 +562,12 @@ class PerfScorecards {
     }
 
     private List<Map<String, Object>> rows(Query q, Viewer viewer, int limit, long offset) {
+        Set<String> deciding = deciding(viewer);
         List<Object> params = new ArrayList<>(q.params);
         params.add(limit);
         params.add(offset);
         return db.rows(COUNTS.formatted(NAMES + q.where()) + ORDER + " LIMIT ? OFFSET ?", params.toArray()).stream()
-                .map(r -> json(r, viewer)).toList();
+                .map(r -> json(r, viewer, deciding)).toList();
     }
 
     /** The conditions of one list, always with the company and with what the viewer may open. */
@@ -468,7 +614,8 @@ class PerfScorecards {
         return Obj.of("period", period(period), "company", first(rows, "company"), "departments", of(rows, "department"),
                 "teams", of(rows, "team"), "goals", goals.stream().map(g -> Obj.merge(Obj.of("scorecardId",
                         g.get("cardId"), "level", g.get("level"), "owner", g.get("ownerName")), goal(g, g))).toList(),
-                "companyVisible", !viewer.limited(), "canManage", viewer.managesSomebody());
+                "companyVisible", !viewer.limited(), "canManage", viewer.managesSomebody(), "overdueActions",
+                actions.overdue(viewer));
     }
 
     private Query inPeriod(Viewer viewer, PerfPeriod period) {
@@ -496,8 +643,8 @@ class PerfScorecards {
     // ---- my goals --------------------------------------------------------------------------------------------------
 
     /**
-     * The page of one person: their own and their teams' scorecards that are not finished, the figures they type in,
-     * the scorecards they prepare, and what waits for their decision.
+     * The page of one person: their own and their teams' scorecards that are not finished, the figures they type in, the
+     * actions they have to do, the scorecards they prepare, and what waits for their decision.
      */
     @Transactional(readOnly = true)
     Map<String, Object> mine() {
@@ -521,6 +668,7 @@ class PerfScorecards {
                            last.date AS "lastDate"
                       FROM (%s WHERE s."organizationId" = ? AND s.status IN ('active', 'review')) s
                       JOIN "PerfGoal" g ON g."scorecardId" = s.id AND g.state = 'active' AND g."sourceKey" IS NULL
+                           AND NOT g."rollUp"
                       LEFT JOIN LATERAL (SELECT max(e.date) AS date FROM "PerfEntry" e WHERE e."goalId" = g.id) last ON true
                      WHERE s."responsibleId" = ? OR g."kpiOwnerId" = ?
                      ORDER BY last.date NULLS FIRST, s."ownerName", g.name LIMIT 200""".formatted(NAMES), org(), me, me)
@@ -541,6 +689,7 @@ class PerfScorecards {
         }
         return Obj.of("employee", me == null ? null : db.row("SELECT e.id, " + PerfAccess.NAME + " AS name FROM"
                 + " \"HrEmployee\" e WHERE e.id = ? AND e.\"organizationId\" = ?", me, org()), "canManage",
-                viewer.managesSomebody(), "scorecards", own, "entries", entries, "prepared", prepared, "decide", decide);
+                viewer.managesSomebody(), "scorecards", own, "entries", entries, "actions", actions.mine(viewer), "prepared",
+                prepared, "decide", decide);
     }
 }

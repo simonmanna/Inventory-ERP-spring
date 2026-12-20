@@ -1,11 +1,11 @@
 # ADR-S104 — Performance and goals: one scorecard module, figures supplied by each module
 
-- Status: **approved** by the owner (2026-12-19), see *Sign-off*. PR 1 is built.
+- Status: **approved** by the owner (2026-12-19), see *Sign-off*. Built in five steps, PR 1 to PR 5; what is merged stands in [`PORT_STATUS.md`](../PORT_STATUS.md).
 - Functional contract: [`docs/spec/performance.md`](../spec/performance.md). This ADR says **how it is built and why**;
   the specification says **what it must do**, in numbered rules that the tests refer to.
 - Builds on: ADR-S021 (alert sources, the plug-in pattern), ADR-S048 (HR talent), ADR-S057 (sales report facts),
   ADR-S061 (approval rules), ADR-S065 (notification routing).
-- Migrations: **V865–V868** reserved in [`migration-registry.md`](migration-registry.md). V864 is the company time zone
+- Migrations: **V865, V866 and V868**, recorded in [`migration-registry.md`](migration-registry.md). V864 is the company time zone
   (ADR-S105).
 
 ## Context

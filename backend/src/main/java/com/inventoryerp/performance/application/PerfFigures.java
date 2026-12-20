@@ -44,12 +44,14 @@ class PerfFigures {
     private final PerfDb db;
     private final PerfMeasure measure;
     private final PerfSetup setup;
+    private final PerfNotices notices;
     private final TransactionTemplate tx;
 
-    PerfFigures(PerfDb db, PerfMeasure measure, PerfSetup setup, PlatformTransactionManager txm) {
+    PerfFigures(PerfDb db, PerfMeasure measure, PerfSetup setup, PerfNotices notices, PlatformTransactionManager txm) {
         this.db = db;
         this.measure = measure;
         this.setup = setup;
+        this.notices = notices;
         this.tx = new TransactionTemplate(txm);
     }
 
@@ -66,8 +68,8 @@ class PerfFigures {
     }
 
     private Set<String> calculateAsSystem(Collection<String> scorecardIds, LocalDate upTo) {
-        List<Map<String, Object>> scorecards = read(() -> db.rows("SELECT id, level, \"ownerId\", \"periodType\","
-                + " \"startDate\", \"endDate\" FROM \"PerfScorecard\" WHERE id = ANY(?) AND \"organizationId\" = ? AND"
+        List<Map<String, Object>> scorecards = read(() -> db.rows("SELECT id, level, \"ownerId\", status,"
+                + " \"periodType\", \"startDate\", \"endDate\", \"lastDay\" FROM \"PerfScorecard\" WHERE id = ANY(?) AND \"organizationId\" = ? AND"
                 + " \"startDate\" <= ? ORDER BY \"startDate\", id", scorecardIds, org(), upTo));
         if (scorecards.isEmpty()) {
             return Set.of();
@@ -115,8 +117,12 @@ class PerfFigures {
                 weighted.add(new Weighted(weight, dec(g.get("achievement"))));
                 continue;
             }
-            BigDecimal achievement = store(g, r.parts(), to, at, done, period.days());
-            weighted.add(new Weighted(weight, achievement));
+            Stored stored = store(g, r.parts(), to, at, done, period.days());
+            weighted.add(new Weighted(weight, stored.achievement()));
+            if (stored.progress() == Progress.BEHIND && !Progress.BEHIND.value().equals(g.get("progress"))
+                    && "active".equals(card.get("status"))) {
+                notices.behind(scorecardId, (String) g.get("id"));
+            }
         }
         if (goals.isEmpty()) {
             return;
@@ -128,8 +134,11 @@ class PerfFigures {
                 band == null ? null : band.name(), band == null ? null : band.score(), to, at, scorecardId, org());
     }
 
-    /** One value per goal and day (OPS-1), and the goal's current figure. Returns the unrounded achievement. */
-    private BigDecimal store(Map<String, Object> g, KpiParts parts, LocalDate to, Instant at, long done, long days) {
+    /** @param achievement unrounded */
+    private record Stored(BigDecimal achievement, Progress progress) {}
+
+    /** One value per goal and day (OPS-1), and the goal's current figure. */
+    private Stored store(Map<String, Object> g, KpiParts parts, LocalDate to, Instant at, long done, long days) {
         KpiMethod method = KpiMethod.of((String) g.get("method"));
         BigDecimal part = scaled(parts.part());
         BigDecimal whole = scaled(parts.whole());
@@ -148,7 +157,7 @@ class PerfFigures {
                 ON CONFLICT ("goalId", date) DO UPDATE SET part = excluded.part, whole = excluded.whole,
                     actual = excluded.actual, achievement = excluded.achievement,
                     "calculatedAt" = excluded."calculatedAt\"""", g.get("id"), to, org(), part, whole, actual, achievement, at);
-        return achievement;
+        return new Stored(achievement, progress);
     }
 
     static Limits limits(Map<String, Object> goal) {
