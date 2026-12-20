@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { date } from '@/lib/format';
+import { date, orgCurrencyCode } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
 import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchable-select';
@@ -25,8 +25,9 @@ import { useProductSearch } from '@/features/products/product-search';
 import { NO_VARIANT, VariantSelect } from '@/features/products/variant-select';
 import { useProductVariantOptions } from '@/features/products/variants-api';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 const STATUS_STYLES: Record<string, string> = {
   received: 'bg-blue-100 text-blue-800',
@@ -379,7 +380,7 @@ function OrderTabs({ order, exec, running }: { order: any; exec: (l: string, fn:
             <Input className="sm:col-span-3" placeholder={tx('Symptoms')} value={diagForm.symptoms} onChange={(e) => setDiag('symptoms', e.target.value)} />
             <Input className="sm:col-span-3" placeholder={tx('Root cause')} value={diagForm.rootCause} onChange={(e) => setDiag('rootCause', e.target.value)} />
             <textarea className="rounded-md border bg-card px-3 py-2 text-sm sm:col-span-3" rows={2} placeholder={tx('Faults (one per line)')} value={diagForm.faults} onChange={(e) => setDiag('faults', e.target.value)} />
-            <Input type="number" placeholder={tx('Est. cost (Rp)')} value={diagForm.estimatedCost} onChange={(e) => setDiag('estimatedCost', e.target.value)} />
+            <Input type="number" placeholder={tx('Est. cost ({{v1}})', { v1: orgCurrencyCode() })} value={diagForm.estimatedCost} onChange={(e) => setDiag('estimatedCost', e.target.value)} />
             <Input type="number" placeholder={tx('Est. time (hours)')} value={diagForm.estimatedTimeHours} onChange={(e) => setDiag('estimatedTimeHours', e.target.value)} />
             <Input placeholder={tx('Risk notes')} value={diagForm.riskNotes} onChange={(e) => setDiag('riskNotes', e.target.value)} />
             <div className="sm:col-span-3">

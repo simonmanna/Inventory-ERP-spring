@@ -16,8 +16,9 @@ import {
 import { api } from '@/lib/api';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 interface RentalLine {
   productId: string;

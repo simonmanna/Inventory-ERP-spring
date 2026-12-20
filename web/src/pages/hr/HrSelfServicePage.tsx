@@ -30,12 +30,13 @@ import {
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
 
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '—');
+const date = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined) : '—');
 const time = (d: string | null) =>
-  d ? new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '—';
+  d ? new Date(d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—';
 const money = (n: number | string | null | undefined) =>
-  n === null || n === undefined ? '—' : `Rp ${Number(n).toLocaleString('id-ID')}`;
+  n === null || n === undefined ? '—' : formatCurrency(n);
 
 const LEAVE_STATUS: Record<string, string> = {
   PENDING: 'bg-amber-100 text-amber-800',

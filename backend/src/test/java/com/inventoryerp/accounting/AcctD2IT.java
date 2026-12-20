@@ -188,6 +188,7 @@ class AcctD2IT extends AccountingFixtures {
         postJe(b, today(), List.of(dr(CASH, 400), cr(accrualAccount, 400)));
         postJe(b, today(), List.of(dr(CASH, 138), cr(clearingAccount, 138)));
         assertTied(b, LedgerIntegrityService.LANDED_COST);
+        assertClearingRow(b, true);
         jdbc.sql("UPDATE \"LandedCostAccrual\" SET \"remainingAmount\" = 250, status = 'partially_cleared' WHERE id = ?")
                 .param(accrual).update();
         assertDrift(b, LedgerIntegrityService.LANDED_COST, accrualAccount, "-150");
@@ -211,6 +212,7 @@ class AcctD2IT extends AccountingFixtures {
         Res postedBill = moneyAs(b, "POST", "/vendor-bills/" + bill + "/post", Map.of());
         assertThat(postedBill.status()).as(postedBill.raw().body()).isIn(200, 201);
         assertTied(b, LedgerIntegrityService.LANDED_COST);
+        assertClearingRow(b, true);
         // The voucher links it: the charge credits clearing with the same 300.
         String linked = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"LandedCostCharge\" (id, \"organizationId\", \"landedCostId\", kind, amount, \"taxAmount\","
@@ -218,17 +220,37 @@ class AcctD2IT extends AccountingFixtures {
                 .params(linked, b.org(), voucher, bill).update();
         postJe(b, today(), List.of(dr(CASH, 300), cr(clearingAccount, 300)));
         assertTied(b, LedgerIntegrityService.LANDED_COST);
+        assertClearingRow(b, true);
         // The voucher is reversed and its linked bill stays posted: clearing is back in debit, still explained.
         jdbc.sql("UPDATE \"LandedCostCharge\" SET \"landedCostId\" = ? WHERE id = ?").params(reversedVoucher(b), linked)
                 .update();
         postJe(b, today(), List.of(dr(clearingAccount, 300), cr(CASH, 300)));
         assertTied(b, LedgerIntegrityService.LANDED_COST);
+        assertClearingRow(b, true);
         // A bill line that no longer says what the ledger carries is reported.
         jdbc.sql("UPDATE \"DocumentLine\" SET subtotal = 260 WHERE \"documentId\" = ?").param(bill).update();
         assertDrift(b, LedgerIntegrityService.LANDED_COST, clearingAccount, "40");
+        assertClearingRow(b, false);
         jdbc.sql("UPDATE \"DocumentLine\" SET subtotal = 300 WHERE \"documentId\" = ?").param(bill).update();
         assertTied(b, LedgerIntegrityService.LANDED_COST);
+        assertClearingRow(b, true);
         assertThat(failing(report(b))).isEmpty();
+    }
+
+    /**
+     * Wave D14 (finding N5): the clearing row of the landed-cost reconciliation report measures clearing as I26 does,
+     * so it agrees with the ledger exactly when the check does (before D14 a bill entered first, or left by a reversed
+     * voucher, showed as a difference there).
+     */
+    private void assertClearingRow(Books b, boolean ties) {
+        JsonNode row = null;
+        for (JsonNode r : okAs(b, 200, "GET", "/procurement/landed-cost-reports/reconciliation", null).get("rows")) {
+            if ("2155".equals(r.get("key").asString())) {
+                row = r;
+            }
+        }
+        assertThat(row).as("the clearing row").isNotNull();
+        assertThat(row.get("ok").asBoolean()).as(row.toString()).isEqualTo(ties);
     }
 
     /** A reversed landed cost voucher of the company (a row only: the test books its entries itself). */

@@ -3,6 +3,7 @@ package com.inventoryerp.procurement.application;
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
+import com.inventoryerp.accounting.application.ApOpenItemsSql;
 import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.accounting.application.InventoryValuationService;
 import com.inventoryerp.inventory.application.StockPostingService;
@@ -94,15 +95,34 @@ public class LandedCostReconciliationService {
     public Map<String, Object> reconciliation() {
         List<Map<String, Object>> rows = new ArrayList<>();
 
-        // 2155 — supplier invoices outstanding: charges posted to clearing whose supplier bill is not booked.
+        // 2155 — supplier invoices outstanding. Accounting Wave D14 (finding N5): measured as the nightly ledger check
+        // I26 measures it (LedgerIntegrityService.landedCost): the charges that credited clearing and wait for their
+        // supplier bill, less the supplier bills entered by hand that debit clearing. In link mode the bill is entered
+        // first with a line on clearing and the voucher credits clearing later, and a reversed voucher leaves its
+        // linked bill posted; the old measure (charges only, link-mode charges left out) showed both as a difference
+        // although the books were right. The hand-entered bills are listed with a negative amount.
         String clearing = existing("landed_cost_clearing", "2155");
-        List<Map<String, Object>> open = SqlRows.list(jdbc.sql("SELECT l.id AS \"voucherId\", l.code, c.id AS"
-                + " \"chargeId\", c.\"supplierId\", c.\"supplierInvoiceRef\", c.\"billMode\", (coalesce(c.\"baseAmount\","
-                + " c.amount) + c.\"taxAmount\" * coalesce(c.\"exchangeRate\", 1)) AS amount FROM \"LandedCostCharge\" c"
-                + " JOIN \"LandedCost\" l ON l.id = c.\"landedCostId\" LEFT JOIN \"Document\" d ON d.id = c.\"vendorBillId\""
-                + " WHERE l.\"organizationId\" = ? AND l.status = 'posted' AND l.\"voucherType\" IN ('voucher', 'credit')"
-                + " AND c.\"creditAccountId\" IS NULL AND c.treatment IS NOT NULL AND (c.\"vendorBillId\" IS NULL OR"
-                + " d.status::text = 'cancelled') ORDER BY l.code").param(org()));
+        List<Map<String, Object>> open = new ArrayList<>(SqlRows.list(jdbc.sql("SELECT l.id AS \"voucherId\", l.code,"
+                + " c.id AS \"chargeId\", c.\"supplierId\", c.\"supplierInvoiceRef\", c.\"billMode\","
+                + " (coalesce(c.\"baseAmount\", c.amount) + c.\"taxAmount\" * coalesce(c.\"exchangeRate\", 1))"
+                + " AS amount FROM \"LandedCostCharge\" c JOIN \"LandedCost\" l ON l.id = c.\"landedCostId\""
+                + " LEFT JOIN \"Document\" d ON d.id = c.\"vendorBillId\" WHERE l.\"organizationId\" = :org"
+                + " AND l.status = 'posted'"
+                + " AND l.\"voucherType\" IN ('voucher', 'credit') AND (c.\"creditAccountId\" IS NULL"
+                + " OR c.\"creditAccountId\" = :clearing) AND c.treatment IS NOT NULL AND (c.\"vendorBillId\" IS NULL"
+                + " OR d.status::text = 'cancelled' OR c.\"billMode\" = 'link') ORDER BY l.code")
+                .param("org", org()).param("clearing", clearing == null ? "" : clearing)));
+        if (clearing != null) {
+            open.addAll(SqlRows.list(jdbc.sql("SELECT d.id AS \"billId\", d.\"documentNumber\" AS number,"
+                    + " d.\"partnerId\" AS \"supplierId\", -sum(dl.subtotal * " + ApOpenItemsSql.carryingRate("d")
+                    + ") AS amount FROM \"DocumentLine\" dl JOIN \"Document\" d ON d.id = dl.\"documentId\" JOIN"
+                    + " \"Organization\" org ON org.id = d.\"organizationId\" LEFT JOIN \"Currency\" c ON c.id ="
+                    + " d.\"currencyId\" WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text = 'vendor_bill'"
+                    + " AND d.status::text IN ('posted', 'paid') AND dl.\"accountId\" = ? AND NOT EXISTS (SELECT 1 FROM"
+                    + " \"LandedCostCharge\" g WHERE g.\"vendorBillId\" = d.id AND g.\"billMode\" = 'generate')"
+                    + " GROUP BY d.id, d.\"documentNumber\", d.\"partnerId\" ORDER BY d.\"documentNumber\"")
+                    .params(org(), clearing)));
+        }
         BigDecimal outstanding = open.stream().map(r -> SqlRows.dec(r, "amount")).reduce(Money.ZERO, BigDecimal::add);
         open.forEach(r -> r.put("amount", JsNumbers.dec(dp2(SqlRows.dec(r, "amount")))));
         rows.add(row("2155", "Landed cost clearing — supplier invoices outstanding", clearing, outstanding,
