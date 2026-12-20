@@ -3,9 +3,9 @@
     <!-- Compose owns the real theming; this is just the pre-Compose window
          shell (splash background + no action bar). -->
     <style name="Theme.PosCafe" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#F4F8FC</item>
+        <item name="android:statusBarColor">#EFF6FF</item>
         <!-- Matches PosColors.Background: the strips behind the system bars are this colour. -->
-        <item name="android:windowBackground">#F4F8FC</item>
+        <item name="android:windowBackground">#EFF6FF</item>
         <!-- Compose already draws its own dark scheme. Without this, MIUI and
              other OEM "dark mode for all apps" settings re-colour the drawn
              UI on top of it (e.g. white text on the light cart bar). -->

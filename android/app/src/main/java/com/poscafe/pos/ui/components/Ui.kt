@@ -1,6 +1,8 @@
 package com.poscafe.pos.ui.components
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +40,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import com.poscafe.pos.ui.theme.PosGradients
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -109,10 +115,14 @@ fun avatarHue(name: String): Color {
     return AvatarHues[Math.floorMod(key.hashCode(), AvatarHues.size)]
 }
 
-/** Gentle press-scale used on tappable cards — subtle, never bouncy. */
-fun Modifier.pressScale(interaction: MutableInteractionSource): Modifier = composed {
+/** Press-scale for tappable cards and buttons: a quick dip on press, a soft spring back on release. */
+fun Modifier.pressScale(interaction: MutableInteractionSource, pressedScale: Float = 0.97f): Modifier = composed {
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(120), label = "pressScale")
+    val scale by animateFloatAsState(
+        if (pressed) pressedScale else 1f,
+        if (pressed) tween(90) else spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+        label = "pressScale",
+    )
     scale(scale)
 }
 
@@ -126,12 +136,27 @@ fun PrimaryButton(
     height: Dp = 56.dp,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val shape = RoundedCornerShape(16.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val fill = if (enabled) PosGradients.Button else SolidColor(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(height),
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+        interactionSource = interaction,
+        modifier = modifier
+            .height(height)
+            .pressScale(interaction)
+            .then(
+                if (enabled) Modifier.shadow(10.dp, shape, ambientColor = PosGradients.Glow, spotColor = PosGradients.Glow)
+                else Modifier,
+            )
+            .background(fill, shape),
+        shape = shape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            disabledContainerColor = Color.Transparent,
+        ),
         contentPadding = PaddingValues(horizontal = 24.dp),
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge)
@@ -213,6 +238,23 @@ private fun StepButton(label: String, onClick: () -> Unit, size: Dp, filled: Boo
 }
 
 /**
+ * Cool sky-family hues for menu placeholders, so the grid matches the theme instead of the warm avatar palette. Each
+ * light hue is at least 3:1 on the light card, each dark hue at least 3:1 on the dark card, for the large initial.
+ */
+private val ItemHuesLight = listOf(
+    Color(0xFF0284C7), Color(0xFF0891B2), Color(0xFF0D9488), Color(0xFF2563EB), Color(0xFF4F46E5), Color(0xFF7C3AED),
+)
+private val ItemHuesDark = listOf(
+    Color(0xFF38BDF8), Color(0xFF22D3EE), Color(0xFF2DD4BF), Color(0xFF60A5FA), Color(0xFF818CF8), Color(0xFFA78BFA),
+)
+
+private fun itemHue(name: String, dark: Boolean): Color {
+    val hues = if (dark) ItemHuesDark else ItemHuesLight
+    val key = name.trim().lowercase()
+    return hues[if (key.isEmpty()) 0 else Math.floorMod(key.hashCode(), hues.size)]
+}
+
+/**
  * Menu photo, best-effort: Coil fetches over the LAN and caches on disk; when
  * there's no image (or we're offline on first load) a soft branded gradient
  * with the item's initial keeps the grid looking intentional.
@@ -220,7 +262,8 @@ private fun StepButton(label: String, onClick: () -> Unit, size: Dp, filled: Boo
 @Composable
 fun ItemImage(url: String?, name: String, modifier: Modifier = Modifier) {
     val initial = remember(name) { name.trim().take(1).uppercase().ifBlank { "•" } }
-    val hue = remember(name) { avatarHue(name) }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hue = remember(name, dark) { itemHue(name, dark) }
     Box(modifier.clip(RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
         // Branded fallback, always painted behind the photo: a soft gradient with
         // the item's initial in a circular chip — reads as intentional, not empty,
@@ -318,6 +361,10 @@ fun EmptyState(icon: ImageVector, title: String, subtitle: String? = null, modif
     }
 }
 
+/** A soft, sky-tinted shadow for cards: reads as lift without the grey smudge of a plain elevation shadow. */
+fun Modifier.skyShadow(shape: androidx.compose.ui.graphics.Shape, elevation: Dp = 6.dp): Modifier =
+    shadow(elevation, shape, ambientColor = PosGradients.Glow.copy(alpha = 0.10f), spotColor = PosGradients.Glow.copy(alpha = 0.16f))
+
 /** Bordered white card — the app's standard container. */
 @Composable
 fun PosCard(
@@ -334,17 +381,18 @@ fun PosCard(
             interactionSource = interaction,
             shape = MaterialTheme.shapes.large,
             color = color,
-            shadowElevation = 1.dp,
             modifier = modifier
                 .pressScale(interaction)
+                .skyShadow(MaterialTheme.shapes.large)
                 .border(1.dp, borderColor, MaterialTheme.shapes.large),
         ) { Column(content = content) }
     } else {
         Surface(
             shape = MaterialTheme.shapes.large,
             color = color,
-            shadowElevation = 1.dp,
-            modifier = modifier.border(1.dp, borderColor, MaterialTheme.shapes.large),
+            modifier = modifier
+                .skyShadow(MaterialTheme.shapes.large)
+                .border(1.dp, borderColor, MaterialTheme.shapes.large),
         ) { Column(content = content) }
     }
 }

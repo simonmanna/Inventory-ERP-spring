@@ -30,19 +30,19 @@ object PosColors {
     val GreenSoft = Color(0xFFECFDF5)
 
     // Light neutrals (slate, faintly sky-tinted page)
-    val Background = Color(0xFFF4F8FC)
+    val Background = Color(0xFFEFF6FF)
     val Card = Color(0xFFFFFFFF)
-    val Border = Color(0xFFE2E8F0)
+    val Border = Color(0xFFD5E4F3)
     val TextPrimary = Color(0xFF0F172A)
     val TextSecondary = Color(0xFF475569)
     /** Hints and captions: 4.8:1 on white (the old #9CA3AF was 2.5:1). */
     val TextTertiary = Color(0xFF64748B)
 
     // Dark neutrals (deep navy)
-    val DarkBackground = Color(0xFF0B1426)
-    val DarkCard = Color(0xFF111C31)
-    val DarkCardRaised = Color(0xFF1A2740)
-    val DarkBorder = Color(0xFF2A3A55)
+    val DarkBackground = Color(0xFF081226)
+    val DarkCard = Color(0xFF0F1D36)
+    val DarkCardRaised = Color(0xFF172A48)
+    val DarkBorder = Color(0xFF233A5C)
     val DarkTextPrimary = Color(0xFFF1F5F9)
     val DarkTextSecondary = Color(0xFFA5B4C8)
 

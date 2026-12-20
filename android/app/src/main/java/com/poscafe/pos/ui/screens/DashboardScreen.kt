@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import com.poscafe.pos.ui.theme.PosGradients
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -251,14 +253,19 @@ fun DashboardScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                DashboardHeader(vm, onOpenSync = onOpenSync, onSignOut = { confirmSignOut = true })
+                DashboardHeader(
+                    vm,
+                    salesTotal = Money.format(total),
+                    salesCaption = "$count sale${if (count == 1) "" else "s"} on this device",
+                    onOpenSync = onOpenSync,
+                    onSignOut = { confirmSignOut = true },
+                )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    KpiCard("Today's sales", Money.format(total), "$count sale${if (count == 1) "" else "s"} on this device", MaterialTheme.colorScheme.primary)
                     KpiCard(
                         "Shift",
                         when (shiftOpen) { true -> "Open"; false -> "Closed"; null -> "…" },
@@ -326,16 +333,41 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun DashboardHeader(vm: DashboardViewModel, onOpenSync: () -> Unit, onSignOut: () -> Unit) {
+private fun DashboardHeader(
+    vm: DashboardViewModel,
+    salesTotal: String,
+    salesCaption: String,
+    onOpenSync: () -> Unit,
+    onSignOut: () -> Unit,
+) {
     val name = vm.user?.displayName.orEmpty()
     var menuOpen by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val heroShape = RoundedCornerShape(28.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .shadow(18.dp, heroShape, ambientColor = PosGradients.Glow, spotColor = PosGradients.Glow)
+            .clip(heroShape)
+            .background(PosGradients.Hero),
+    ) {
+        // Clouds: faint radial glows, purely decorative.
+        Box(
+            Modifier.align(Alignment.TopEnd).offset(x = 70.dp, y = (-90).dp).size(240.dp)
+                .background(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent)), CircleShape),
+        )
+        Box(
+            Modifier.align(Alignment.BottomStart).offset(x = (-60).dp, y = 80.dp).size(200.dp)
+                .background(Brush.radialGradient(listOf(Color(0xFF7DD3FC).copy(alpha = 0.25f), Color.Transparent)), CircleShape),
+        )
+    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
                 (vm.organizationName ?: vm.config.businessName).uppercase(),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
+                color = Color.White.copy(alpha = 0.85f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -343,16 +375,23 @@ private fun DashboardHeader(vm: DashboardViewModel, onOpenSync: () -> Unit, onSi
                 greeting() + (name.substringBefore(' ').takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (vm.signedInOffline && !vm.config.standalone) {
-                Text("Signed in with PIN · online apps need an account sign-in", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Signed in with PIN · online apps need an account sign-in", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f))
             }
         }
         Box {
             val hue = avatarColor(name)
-            Surface(onClick = { menuOpen = true }, shape = CircleShape, color = hue, modifier = Modifier.size(44.dp)) {
+            Surface(
+                onClick = { menuOpen = true },
+                shape = CircleShape,
+                color = hue,
+                border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.7f)),
+                modifier = Modifier.size(46.dp),
+            ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(initials(name), color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
@@ -377,6 +416,18 @@ private fun DashboardHeader(vm: DashboardViewModel, onOpenSync: () -> Unit, onSi
                 )
             }
         }
+    }
+        Spacer(Modifier.height(22.dp))
+        Text("Today's sales", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+        Text(
+            salesTotal,
+            style = MaterialTheme.typography.displaySmall,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(salesCaption, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f))
+    }
     }
 }
 
