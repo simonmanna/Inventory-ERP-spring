@@ -613,9 +613,15 @@ private fun OverridePinDialog(
                     }
                 }
                 Text("Returned goods", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // FlowRow: three chips don't fit one row in a phone-width dialog; a Row squeezed the last label to one letter per line.
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("restock" to "Back to stock", "waste" to "Waste", "no_return" to "Not returned").forEach { (v, label) ->
-                        FilterChip(selected = disposition == v, onClick = { disposition = v }, label = { Text(label) })
+                        FilterChip(
+                            selected = disposition == v,
+                            onClick = { disposition = v },
+                            label = { Text(label, maxLines = 1, softWrap = false) },
+                        )
                     }
                 }
                 OutlinedTextField(

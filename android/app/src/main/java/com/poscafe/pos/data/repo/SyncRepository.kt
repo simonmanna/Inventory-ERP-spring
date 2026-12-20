@@ -61,6 +61,12 @@ class SyncRepository @Inject constructor(
         try {
             block()
         } catch (e: HttpException) {
+            if (e.code() == 400) {
+                // A 400 rejects the whole batch (request validation), so nothing drains until it is fixed. Keep the
+                // server's message (field names and rule text, no op payload values) so the cause is diagnosable.
+                val body = runCatching { e.response()?.errorBody()?.string() }.getOrNull().orEmpty()
+                android.util.Log.w("SyncRepository", "server refused the request (400): ${body.take(600)}")
+            }
             if (e.code() == 426) {
                 // ADR-S083 S8: this app's protocol is too old for the server's pull. The push before it still ran.
                 config.setSyncProblem(PROBLEM_UPGRADE)
