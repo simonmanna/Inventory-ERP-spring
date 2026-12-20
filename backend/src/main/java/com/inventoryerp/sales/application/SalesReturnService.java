@@ -810,6 +810,9 @@ public class SalesReturnService {
         Map<String, List<Map<String, Object>>> cnLinksBy = new LinkedHashMap<>();
         List<Map<String, Object>> replacement = new ArrayList<>();
         Set<String> settledLines = new java.util.LinkedHashSet<>();
+        // A return may hold one order line twice (two deliveries): what this close already credits, per order line and
+        // per order line and invoice, so the second line goes to the next invoice instead of the same one again.
+        Map<String, BigDecimal> creditedHere = new java.util.HashMap<>();
         for (Map<String, Object> l : db.rows("SELECT rl.*, ol.* , rl.id AS \"returnLineId\", rl.quantity AS \"claimQty\","
                 + " ol.id AS \"lineId\" FROM \"SalesReturnLine\" rl JOIN \"SalesOrderLine\" ol ON ol.id = rl.\"orderLineId\""
                 + " WHERE rl.\"returnId\" = ?", id)) {
@@ -818,16 +821,19 @@ public class SalesReturnService {
                 continue;
             }
             if ("replacement".equals(outcome)) {
-                replacement.add(Obj.of("productId", l.get("productId"), "description", "Replacement: " + l.get(
-                        "description"), "quantity", qty, "uomId", l.get("uomId"), "unitPrice", 0, "priceSource", "manual"));
+                replacement.add(Obj.of("productId", l.get("productId"), "variantId", l.get("variantId"), "description",
+                        "Replacement: " + l.get("description"), "quantity", qty, "uomId", l.get("uomId"), "unitPrice", 0, "priceSource", "manual"));
                 continue;
             }
             if ("none".equals(outcome)) {
                 continue;
             }
-            BigDecimal net = dec(l.get("qtyInvoiced")).subtract(dec(l.get("qtyCredited")));
+            String orderLineId = str(l.get("lineId"));
+            BigDecimal net = dec(l.get("qtyInvoiced")).subtract(dec(l.get("qtyCredited")))
+                    .subtract(creditedHere.getOrDefault(orderLineId, BigDecimal.ZERO));
             BigDecimal credit = qty.min(net).max(BigDecimal.ZERO);
             if (credit.signum() > 0) {
+                creditedHere.merge(orderLineId, credit, BigDecimal::add);
                 BigDecimal left = credit;
                 for (Map<String, Object> inv : db.rows("""
                         SELECT d.id, k.quantity - COALESCE((SELECT sum(ck.quantity) FROM "SalesInvoiceLink" ck
@@ -838,11 +844,14 @@ public class SalesReturnService {
                          WHERE k."orderLineId" = ? AND k."organizationId" = ? AND k.kind = 'regular'
                            AND d.status::text IN ('posted', 'paid')
                          ORDER BY d."postedAt" DESC NULLS LAST, d."createdAt" DESC""", l.get("lineId"), org())) {
-                    BigDecimal here = left.min(dec(inv.get("open")));
+                    String invoice = str(inv.get("id"));
+                    String key = orderLineId + "|" + invoice;
+                    BigDecimal here = left.min(dec(inv.get("open")).subtract(creditedHere.getOrDefault(key,
+                            BigDecimal.ZERO)));
                     if (here.signum() <= 0) {
                         continue;
                     }
-                    String invoice = str(inv.get("id"));
+                    creditedHere.merge(key, here, BigDecimal::add);
                     cnLinesBy.computeIfAbsent(invoice, k -> new ArrayList<>()).add(creditLine(l, here, "Return "
                             + r.get("number")));
                     cnLinksBy.computeIfAbsent(invoice, k -> new ArrayList<>()).add(Obj.of("lineId", l.get("lineId"),
@@ -867,6 +876,7 @@ public class SalesReturnService {
             settledLines.add(str(l.get("lineId")));
         }
         String creditNoteId = null;
+        BigDecimal creditAmount = BigDecimal.ZERO; // over every credit note of the return (one per invoice)
         String refundId = null;
         String replacementId = null;
         for (Map.Entry<String, List<LineInput>> group : cnLinesBy.entrySet()) {
@@ -878,6 +888,7 @@ public class SalesReturnService {
             String noteId = str(cn.get("id"));
             creditNoteId = creditNoteId == null ? noteId : creditNoteId;
             creditNotes.post(noteId, "none");
+            creditAmount = creditAmount.add(dec(creditNotes.findOne(noteId).get("totalAmount")));
             creditFlow.markType(noteId, "return");
             for (Map<String, Object> k : cnLinksBy.get(group.getKey())) {
                 db.update("INSERT INTO \"SalesInvoiceLink\" (id, \"organizationId\", \"orderId\", \"orderLineId\","
@@ -946,8 +957,7 @@ public class SalesReturnService {
         audit.recordWithCommand(AuditInput.of("SalesReturn", id, "update", null, Obj.of("status", "closed", "outcome", outcome,
                 "creditNoteId", creditNoteId)));
         Map<String, Object> out = get(id);
-        out.put("creditAmount", creditNoteId == null ? 0 : JsNumbers.js(dec(creditNotes.findOne(creditNoteId).get(
-                "totalAmount"))));
+        out.put("creditAmount", creditNoteId == null ? 0 : JsNumbers.js(creditAmount));
         return out;
     }
 

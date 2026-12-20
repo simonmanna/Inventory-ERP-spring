@@ -435,21 +435,26 @@ public class SalesAtpService {
         return Obj.of("reservations", rows, "pegs", pegs);
     }
 
-    /** Backorder report: open confirmed lines not fully reserved, by priority and confirmation. */
+    /**
+     * Backorder report: open confirmed lines not fully reserved, by priority and confirmation. A user limited to some
+     * branches sees the orders of those branches.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> backorders() {
-        access.assertAllBranches();
+        List<Object> params = new ArrayList<>(List.of(org()));
+        String branch = access.branchClause("o.\"branchId\"", params);
         return db.rows("""
                 SELECT o.id AS "orderId", o.number, o.priority, p.name AS "partnerName", l.id AS "lineId", l.description,
-                       l."productId", l.quantity - l."qtyCancelled" - l."qtyDelivered" AS open, l."qtyReserved" AS reserved,
-                       l.quantity - l."qtyCancelled" - l."qtyDelivered" - l."qtyReserved" AS backorder, l."promisedDate",
+                       l."productId", l.quantity - l."qtyCancelled" - l."qtyDelivered" + l."qtyRedeliver" AS open, l."qtyReserved" AS reserved,
+                       l.quantity - l."qtyCancelled" - l."qtyDelivered" + l."qtyRedeliver" - l."qtyReserved" AS backorder, l."promisedDate",
                        l."promiseAtRisk",
                        (SELECT min("expectedDate") FROM "SalesSupplyPeg" g WHERE g."orderLineId" = l.id) AS "nextSupply"
                   FROM "SalesOrderLine" l JOIN "SalesOrder" o ON o.id = l."orderId" JOIN "Product" pr ON pr.id = l."productId"
                   LEFT JOIN "Partner" p ON p.id = o."partnerId"
                  WHERE o."organizationId" = ? AND o.status IN ('confirmed') AND o."deletedAt" IS NULL
-                   AND pr."trackInventory" AND l.quantity - l."qtyCancelled" - l."qtyDelivered" - l."qtyReserved" > 0
-                 ORDER BY o.priority DESC, o."confirmedAt", l."sortOrder" LIMIT 1000""", org());
+                   AND pr."trackInventory" AND l.quantity - l."qtyCancelled" - l."qtyDelivered" + l."qtyRedeliver" - l."qtyReserved" > 0
+                """ + branch + """
+                 ORDER BY o.priority DESC, o."confirmedAt", l."sortOrder" LIMIT 1000""", params);
     }
 
     /** Backorder job body: retry reservations of orders with unreserved stock lines. Returns orders re-planned. */
@@ -458,7 +463,7 @@ public class SalesAtpService {
                 SELECT DISTINCT o.id, o.priority, o."confirmedAt" FROM "SalesOrder" o JOIN "SalesOrderLine" l ON l."orderId" = o.id
                   JOIN "Product" pr ON pr.id = l."productId"
                  WHERE o."organizationId" = ? AND o.status IN ('confirmed') AND o."deletedAt" IS NULL
-                   AND pr."trackInventory" AND l.quantity - l."qtyCancelled" - l."qtyDelivered" - l."qtyReserved" > 0
+                   AND pr."trackInventory" AND l.quantity - l."qtyCancelled" - l."qtyDelivered" + l."qtyRedeliver" - l."qtyReserved" > 0
                  ORDER BY o.priority DESC, o."confirmedAt" LIMIT 500""", org());
         // Sales readiness X-7: at most 500 orders per run (highest priority first); the next run takes the rest.
         // Sales readiness R5 (SO-5): one transaction per order, so the stock-cell locks of one order are released before
@@ -486,10 +491,10 @@ public class SalesAtpService {
 
     // ------------------------------------------------------------------ helpers
 
-    /** Open quantity of a line in line units: ordered − closed short − delivered. */
+    /** Open quantity of a line in line units: ordered − closed short − delivered + lost units sent again (SF-26). */
     static BigDecimal open(Map<String, Object> l) {
         return dec(l.get("quantity")).subtract(dec(l.get("qtyCancelled"))).subtract(dec(l.get("qtyDelivered")))
-                .max(BigDecimal.ZERO);
+                .add(dec(l.get("qtyRedeliver"))).max(BigDecimal.ZERO);
     }
 
     private static String location(Map<String, Object> l, Map<String, Object> o) {

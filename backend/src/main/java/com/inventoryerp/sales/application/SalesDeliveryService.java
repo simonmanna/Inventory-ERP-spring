@@ -208,7 +208,9 @@ public class SalesDeliveryService {
         }
         if ("true".equals(q.get("failed"))) {
             where.append(" AND (t.status IN ('cancelled', 'returned') OR EXISTS (SELECT 1 FROM \"FleetLoadLine\" l WHERE"
-                    + " l.\"loadId\" = t.id AND (l.\"damagedQty\" > 0 OR l.\"rejectedQty\" > 0 OR l.\"returnedQty\" > 0)))");
+                    + " l.\"loadId\" = t.id AND (l.\"damagedQty\" > 0 OR l.\"rejectedQty\" > 0 OR l.\"returnedQty\" > 0"
+                    // short: less arrived than was sent, with nothing recorded as returned or damaged
+                    + " OR (l.\"deliveredQty\" IS NOT NULL AND l.\"deliveredQty\" < l.\"dispatchedQty\"))))");
         }
         if (!blank(q.get("from"))) {
             where.append(" AND t.\"createdAt\" >= company_day_start(?)");

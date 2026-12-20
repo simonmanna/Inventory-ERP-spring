@@ -86,7 +86,8 @@ public class FleetDeliveryInvoiceService {
                 "rule", rule.orElse(null), "charge", c == null ? null : Obj.of("description", c.description(),
                         "quantity", c.quantity(), "rate", c.rule().rate(), "amount", c.amount(), "taxId",
                         c.rule().taxId()),
-                "alreadyInvoiced", o.get("chargesInvoiceId") != null);
+                "alreadyInvoiced", o.get("chargesInvoiceId") != null
+                        && !DeliveryInvoicing.released(db, (String) o.get("chargesInvoiceId")));
     }
 
     /** Draft customer invoice for the delivered goods (if not invoiced yet) and the transport charge. */
@@ -146,15 +147,19 @@ public class FleetDeliveryInvoiceService {
             }
         }
         DeliveryChargeCalculator.Charge charge = null;
-        if (o.get("chargesInvoiceId") == null && (in == null || !Boolean.FALSE.equals(in.includeCharges()))) {
+        // A charge billed on an invoice that was cancelled is billed again on the new one.
+        boolean chargeOpen = o.get("chargesInvoiceId") == null
+                || DeliveryInvoicing.released(db, (String) o.get("chargesInvoiceId"));
+        if (chargeOpen && (in == null || !Boolean.FALSE.equals(in.includeCharges()))) {
             DeliveryChargeCalculator.Facts f = facts(o);
             charge = DeliveryChargeCalculator.select(settings.activeRules(), f)
                     .map(r -> DeliveryChargeCalculator.compute(r, f)).filter(c -> c.amount().signum() > 0).orElse(null);
             if (charge != null) {
-                boolean flat = "flat".equals(charge.rule().basis());
+                // flat, or a minimum charge on nothing measured (no weight data): one lump sum
+                boolean lump = "flat".equals(charge.rule().basis()) || charge.quantity().signum() == 0;
                 lines.add(LineInput.of(null, transportRevenueAccount(), charge.description(),
-                        flat ? BigDecimal.ONE : charge.quantity(),
-                        flat ? charge.amount() : charge.amount().divide(charge.quantity(), 6, RoundingMode.HALF_UP),
+                        lump ? BigDecimal.ONE : charge.quantity(),
+                        lump ? charge.amount() : charge.amount().divide(charge.quantity(), 6, RoundingMode.HALF_UP),
                         null, charge.rule().taxId(), null));
             }
         }
@@ -185,7 +190,8 @@ public class FleetDeliveryInvoiceService {
             ledger.allocateFleetGoods(deliveryOrderId, invoiceId, allocations);
         }
         Map<String, Object> data = new java.util.LinkedHashMap<>();
-        if (goodsAdded && o.get("goodsInvoiceId") == null) {
+        if (goodsAdded && (o.get("goodsInvoiceId") == null || "document".equals(o.get("goodsInvoiceKind"))
+                && DeliveryInvoicing.released(db, (String) o.get("goodsInvoiceId")))) {
             data.put("goodsInvoiceId", invoiceId);
             data.put("goodsInvoiceNumber", number);
             data.put("goodsInvoiceKind", "document");

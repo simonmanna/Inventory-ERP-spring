@@ -31,8 +31,10 @@ public class SalesComplaintService {
     private final SalesDb db;
     private final SequenceService sequence;
     private final AuditService audit;
+    private final SalesAccess access;
 
-    public SalesComplaintService(SalesDb db, SequenceService sequence, AuditService audit) {
+    public SalesComplaintService(SalesDb db, SequenceService sequence, AuditService audit, SalesAccess access) {
+        this.access = access;
         this.db = db;
         this.sequence = sequence;
         this.audit = audit;
@@ -42,6 +44,15 @@ public class SalesComplaintService {
     public List<Map<String, Object>> list(Map<String, String> p) {
         List<Object> params = new ArrayList<>(List.of(org()));
         StringBuilder where = new StringBuilder(" WHERE c.\"organizationId\" = ?");
+        var scope = access.scope();
+        if (scope.restricted()) {
+            // the branch of the complaint's order; one without an order belongs to whoever recorded or handles it
+            where.append(" AND (o.\"branchId\" = ANY(?::text[]) OR (c.\"orderId\" IS NULL AND (c.\"createdById\" = ? OR"
+                    + " c.\"assignedToId\" = ?)))");
+            params.add(scope.branchArray());
+            params.add(user());
+            params.add(user());
+        }
         for (String k : List.of("partnerId", "orderId", "status", "category")) {
             if (!blank(p.get(k))) {
                 where.append(" AND c.\"").append(k).append("\" = ?");
@@ -59,12 +70,13 @@ public class SalesComplaintService {
         String partnerId = str(in.get("partnerId"));
         String orderId = blank(str(in.get("orderId"))) ? null : str(in.get("orderId"));
         if (orderId != null) {
-            Map<String, Object> o = db.row("SELECT \"partnerId\" FROM \"SalesOrder\" WHERE id = ?"
+            Map<String, Object> o = db.row("SELECT \"partnerId\", \"branchId\" FROM \"SalesOrder\" WHERE id = ?"
                     + " AND \"organizationId\" = ?",
                     orderId, org());
             if (o == null) {
                 throw ApiException.notFound("Sales order not found");
             }
+            access.assertBranchIfScoped(str(o.get("branchId")));
             partnerId = str(o.get("partnerId"));
         }
         if (partnerId == null || !db.exists("Partner", partnerId)) {
@@ -101,6 +113,7 @@ public class SalesComplaintService {
         if (c == null) {
             throw ApiException.notFound("Complaint not found");
         }
+        assertVisible(c);
         if (in.containsKey("status")) {
             String s = str(in.get("status"));
             if (!STATUSES.contains(s)) {
@@ -115,13 +128,33 @@ public class SalesComplaintService {
                     + " AND \"organizationId\" = ?", str(in.get("resolution")), id, org());
         }
         if (in.containsKey("assignedToId")) {
+            String assignee = blank(str(in.get("assignedToId"))) ? null : str(in.get("assignedToId"));
+            if (assignee != null && !db.exists("User", assignee)) {
+                throw ApiException.notFound("User not found");
+            }
             db.update("UPDATE \"CustomerComplaint\" SET \"assignedToId\" = ? WHERE id = ?"
-                    + " AND \"organizationId\" = ?", str(in.get("assignedToId")), id, org());
+                    + " AND \"organizationId\" = ?", assignee, id, org());
         }
         db.update("UPDATE \"CustomerComplaint\" SET \"updatedAt\" = now() WHERE id = ?"
                 + " AND \"organizationId\" = ?", id, org());
         audit.recordWithCommand(AuditInput.of("CustomerComplaint", id, "update", c, in));
         return db.row("SELECT * FROM \"CustomerComplaint\" WHERE id = ? AND \"organizationId\" = ?", id, org());
+    }
+
+    /** 403 for a user limited to some branches, unless the complaint is theirs to see (the rule of {@link #list}). */
+    private void assertVisible(Map<String, Object> c) {
+        if (!access.scope().restricted()) {
+            return;
+        }
+        if (c.get("orderId") == null) {
+            if (user() == null || !user().equals(c.get("createdById")) && !user().equals(c.get("assignedToId"))) {
+                throw ApiException.forbidden("This complaint is outside your data access");
+            }
+            return;
+        }
+        Map<String, Object> o = db.row("SELECT \"branchId\" FROM \"SalesOrder\" WHERE id = ? AND \"organizationId\" = ?",
+                c.get("orderId"), org());
+        access.assertBranchIfScoped(o == null ? null : str(o.get("branchId")));
     }
 
     /** Approved fleet discrepancy on a sales-order delivery → quantity complaint (idempotent per discrepancy). */

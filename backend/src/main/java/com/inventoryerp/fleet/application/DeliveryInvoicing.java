@@ -100,6 +100,21 @@ public class DeliveryInvoicing {
                  ORDER BY dl."lineNumber\"""").params(deliveryOrderId, documentId, FleetDb.org()));
     }
 
+    /** True when {@code documentId} names an invoice that was cancelled or rejected, so it bills nothing any more. */
+    static boolean released(FleetDb db, String documentId) {
+        return documentId != null && db.jdbc().sql("SELECT count(*) FROM \"Document\" WHERE id = ? AND"
+                + " \"organizationId\" = ? AND status::text IN " + RELEASED).params(documentId, FleetDb.org())
+                .query(Long.class).single() > 0;
+    }
+
+    /** The unfinished delivery order that moves goods this invoice already issued (stock mode invoiced), or null. */
+    String openInvoicedDelivery(String invoiceId) {
+        return db.jdbc().sql("SELECT code FROM \"FleetDeliveryOrder\" WHERE \"organizationId\" = ? AND \"sourceType\" ="
+                + " 'invoice' AND \"sourceId\" = ? AND \"stockMode\" = 'invoiced' AND status IN ('open', 'planned',"
+                + " 'in_progress') ORDER BY \"createdAt\" LIMIT 1").params(FleetDb.org(), invoiceId)
+                .query(String.class).optional().orElse(null);
+    }
+
     /** The sales order's goods were invoiced by Sales: record it so a delivery-order invoice carries charges only. */
     public void markGoodsInvoiced(String sourceType, String sourceId, String invoiceId, String invoiceNumber) {
         db.jdbc().sql("UPDATE \"FleetDeliveryOrder\" SET \"goodsInvoiceId\" = ?, \"goodsInvoiceNumber\" = ?,"
@@ -119,7 +134,8 @@ public class DeliveryInvoicing {
         long ledger = db.jdbc().sql("SELECT count(*) FROM \"FleetDeliveryInvoiceLine\" WHERE \"organizationId\" = ? AND"
                 + " \"deliveryOrderId\" = ?").params(FleetDb.org(), deliveryOrderId).query(Long.class).single();
         boolean legacy = o != null && o.get("goodsInvoiceId") != null && ledger == 0
-                && !List.of("cancelled", "rejected").contains(o.get("status"));
+                // no Document of that id: a POS invoice of a back-office order, which billed the goods
+                && !(o.get("status") != null && List.of("cancelled", "rejected").contains(o.get("status")));
         Map<String, Map<String, BigDecimal>> out = new LinkedHashMap<>();
         for (Map<String, Object> r : SqlRows.list(db.jdbc().sql("""
                 SELECT ol.id,

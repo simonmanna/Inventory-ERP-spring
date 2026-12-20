@@ -15,7 +15,7 @@ import { num, toOptions } from '../fleet-format';
 import { CustomerPicker, ProductPicker } from './dispatch-ui';
 import { todayIso } from './dispatch-format';
 
-interface LineDraft { key: number; product: ProductOption | null; quantity: string; unitPrice: string; batchNumber: string }
+interface LineDraft { key: number; product: ProductOption | null; variantId: string; quantity: string; unitPrice: string; batchNumber: string }
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -34,7 +34,7 @@ export function DeliveryOrderFormPage() {
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState<LineDraft[]>([{ key: 1, product: null, quantity: '', unitPrice: '', batchNumber: '' }]);
+  const [lines, setLines] = useState<LineDraft[]>([{ key: 1, product: null, variantId: '', quantity: '', unitPrice: '', batchNumber: '' }]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const sites = useCustomerSites({ page: 1, pageSize: 200, partnerId: partner.id || undefined }, !!partner.id);
 
@@ -49,6 +49,7 @@ export function DeliveryOrderFormPage() {
     if (windowFrom && windowTo && windowTo <= windowFrom) e.window = tx('The delivery window must end after it starts');
     lines.forEach((l) => {
       if (!l.product) e[`p${l.key}`] = tx('Choose the product');
+      else if (l.product.variants?.length && !l.variantId) e[`v${l.key}`] = tx('Choose the variant');
       if (!(Number(l.quantity) > 0)) e[`q${l.key}`] = tx('Quantity must be more than zero');
     });
     setErrors(e);
@@ -63,7 +64,9 @@ export function DeliveryOrderFormPage() {
         windowFrom: windowFrom || undefined, windowTo: windowTo || undefined, priority,
         contactName: contactName || undefined, contactPhone: contactPhone || undefined, notes: notes || undefined,
         lines: lines.map((l) => ({
-          productId: l.product!.id, quantity: toNum(l.quantity), unitPrice: toNum(l.unitPrice),
+          productId: l.product!.id, variantId: l.variantId || undefined, quantity: toNum(l.quantity),
+          // Left empty, the server prices the line: the customer's price list, else the catalogue price in this unit.
+          unitPrice: l.unitPrice.trim() === '' ? undefined : toNum(l.unitPrice),
           batchNumber: l.batchNumber || undefined,
         })),
       });
@@ -115,7 +118,7 @@ export function DeliveryOrderFormPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
           <CardTitle className="text-base">{tx('Products')}</CardTitle>
-          <Button size="sm" variant="outline" onClick={() => setLines((ls) => [...ls, { key: Math.max(...ls.map((l) => l.key)) + 1, product: null, quantity: '', unitPrice: '', batchNumber: '' }])}>
+          <Button size="sm" variant="outline" onClick={() => setLines((ls) => [...ls, { key: Math.max(...ls.map((l) => l.key)) + 1, product: null, variantId: '', quantity: '', unitPrice: '', batchNumber: '' }])}>
             <Plus className="mr-1.5 h-4 w-4" /> {tx('Add line')}
           </Button>
         </CardHeader>
@@ -123,18 +126,24 @@ export function DeliveryOrderFormPage() {
           {lines.map((l) => (
             <div key={l.key} className="grid grid-cols-1 gap-3 rounded-lg border p-3 sm:grid-cols-12">
               <Field label={tx('Product')} error={errors[`p${l.key}`]} className="sm:col-span-5">
-                <ProductPicker value={l.product?.id ?? ''} label={l.product?.name} onPick={(p) => setLine(l.key, { product: p, unitPrice: p?.salesPrice ?? '' })} />
+                <ProductPicker value={l.product?.id ?? ''} label={l.product?.name} onPick={(p) => setLine(l.key, { product: p, variantId: '', unitPrice: '' })} />
                 {l.product && (
                   <p className="text-xs text-muted-foreground">
                     {l.product.uomCode ?? ''}{l.product.tonnesPerUnit ? ` · ${num(l.product.tonnesPerUnit, 3)} t/${tx('unit')}` : ` · ${tx('no weight data')}`}
                   </p>
+                )}
+                {!!l.product?.variants?.length && (
+                  <Field label={tx('Variant')} error={errors[`v${l.key}`]}>
+                    <OptionalSelect value={l.variantId} onChange={(variantId) => setLine(l.key, { variantId })}
+                      options={l.product.variants.map((v) => ({ value: v.id, label: v.name }))} placeholder={tx('Choose the variant')} />
+                  </Field>
                 )}
               </Field>
               <Field label={tx('Quantity')} error={errors[`q${l.key}`]} className="sm:col-span-2">
                 <Input type="number" min={0} step="0.001" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
               </Field>
               <Field label={tx('Unit price')} className="sm:col-span-2">
-                <Input type="number" min={0} step="0.01" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value })} />
+                <Input type="number" min={0} step="0.01" value={l.unitPrice} placeholder={tx('Customer price')} onChange={(e) => setLine(l.key, { unitPrice: e.target.value })} />
               </Field>
               <Field label={tx('Batch')} className="sm:col-span-2">
                 <Input value={l.batchNumber} onChange={(e) => setLine(l.key, { batchNumber: e.target.value })} />

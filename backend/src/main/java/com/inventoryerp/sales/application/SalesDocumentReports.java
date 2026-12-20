@@ -73,9 +73,9 @@ class SalesDocumentReports implements SalesReportSet {
                           COALESCE(sum(l."qtyDelivered"), 0) AS delivered, COALESCE(sum(l."qtyDispatched"), 0) AS dispatched,
                           COALESCE(sum(l."qtyInvoiced" - l."qtyCredited"), 0) AS invoiced,
                           COALESCE(sum(l."qtyCancelled"), 0) AS cancelled,
-                          COALESCE(sum(GREATEST(l.quantity - l."qtyCancelled" - l."qtyDelivered", 0)), 0) AS remaining,
+                          COALESCE(sum(GREATEST(l.quantity - l."qtyCancelled" - l."qtyDelivered" + l."qtyRedeliver", 0)), 0) AS remaining,
                           COALESCE(sum(GREATEST(l.quantity - l."qtyCancelled" - l."qtyDispatched", 0)), 0) AS "toDispatch",
-                          COALESCE(sum(GREATEST(l.quantity - l."qtyCancelled" - l."qtyDelivered", 0) * l."unitPrice"
+                          COALESCE(sum(GREATEST(l.quantity - l."qtyCancelled" - l."qtyDelivered" + l."qtyRedeliver", 0) * l."unitPrice"
                                        * (1 - l."discountPercent" / 100)), 0) AS "openValue"
                      FROM "SalesOrderLine" l WHERE l."orderId" = o.id) ol ON true
              WHERE o."organizationId" = ? AND o."deletedAt" IS NULL""";
@@ -93,7 +93,7 @@ class SalesDocumentReports implements SalesReportSet {
                    AS product, COALESCE(um.symbol, um.name) AS unit, l.quantity, l."qtyCancelled", l."qtyReserved",
                    l."qtyLoaded", l."qtyDispatched", l."qtyDelivered", l."qtyReceived", l."qtyAccepted",
                    l."qtyInvoiced" - l."qtyCredited" AS invoiced,
-                   GREATEST(l.quantity - l."qtyCancelled" - l."qtyDelivered", 0) AS remaining,
+                   GREATEST(l.quantity - l."qtyCancelled" - l."qtyDelivered" + l."qtyRedeliver", 0) AS remaining,
                    COALESCE(l."promisedDate", o."commitmentDate", o."requestedDate") AS "promisedDate",
                    l."lineSubtotal", l."unitPrice", l."listPrice", l."discountPercent", l."promiseAtRisk"
               FROM "SalesOrderLine" l JOIN "SalesOrder" o ON o.id = l."orderId"
@@ -395,7 +395,7 @@ class SalesDocumentReports implements SalesReportSet {
 
     Report backorders(Filter f) {
         List<Map<String, Object>> rows = lineRows(f, " AND o.status IN ('confirmed') AND"
-                + " l.quantity - l.\"qtyCancelled\" - l.\"qtyDelivered\" > 0", false);
+                + " l.quantity - l.\"qtyCancelled\" - l.\"qtyDelivered\" + l.\"qtyRedeliver\" > 0", false);
         Report rep = table(rows, "number|Order|text", "date|Date|date", "customer|Customer|text",
                 "product|Product|text", "unit|Unit|text", "quantity|Ordered|qty", "qtyReserved|Reserved|qty",
                 "qtyDelivered|Delivered|qty", "remaining|Backordered|qty", "promisedDate|Promised|date",

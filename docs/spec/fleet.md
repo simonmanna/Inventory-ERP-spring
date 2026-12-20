@@ -1628,3 +1628,20 @@ reservations) is short. The same guard runs for invoice auto-issue, `issue-undel
   `invoiced` for a draft too, and keeps the cash sale's mark. An invoice awaiting delivery (D4) is unchanged.
   Lock levels: invoice `Document` FOR UPDATE (L1), then reads only.
 
+## Delivery order fixes (2026-12-20, V867)
+
+- **New delivery order after a short close.** A delivery order closed short hands its goods back to the invoice. The
+  unique source key (`FleetDeliveryOrder_source_key`) freed only cancelled orders, so the next order for the rest was
+  always refused. It now frees closed ones too, and `GET /fleet/dispatch/sources` lists such an invoice again.
+- **Cancelling an invoice with an open delivery order.** While a delivery order in stock mode `invoiced` is open, planned
+  or in progress, `POST /invoices/:id/cancel` answers 409 ("Delivery order ... still carries the goods of this invoice;
+  finish or cancel it first"). Dispatch checks the same from its side (the invoice row is locked `FOR SHARE`).
+- **Loaded quantity of an invoice's delivery.** Dispatch refuses more than the invoice line sold (no tolerance), as for a
+  sales order line without a tolerance. Manual delivery orders are unchanged: they bill what is delivered.
+- **Transport charge of a cancelled invoice** is billed again on the next invoice of the delivery order, and
+  `goodsInvoiceId` then names the live invoice. `GET /fleet/delivery-orders/:id` adds `goodsInvoiceCancelled` and
+  `chargesInvoiceCancelled`; charges on cancelled invoices are left out of it and of the trip profit report (the rows
+  stay in `FleetDeliveryCharge`).
+- A minimum charge on nothing measured (product without weight data) is one lump sum; it was a division by zero.
+- **Manual form.** The price is left to the server (customer price list, else the catalogue price in the line's unit)
+  unless one is typed, and a product with variants asks for one (`variants` in the product lookup).
