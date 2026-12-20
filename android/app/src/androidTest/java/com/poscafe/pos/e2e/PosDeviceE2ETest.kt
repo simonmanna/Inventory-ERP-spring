@@ -119,7 +119,13 @@ class PosDeviceE2ETest {
         waitText("Checkout")
         tap("Complete payment")
         waitText("Payment successful", 30_000)
-        val number = device.findObject(By.text(Pattern.compile("[A-Z0-9]+-\\d{6}")))?.text
+        if (arg("shots") == "true") {
+            Thread.sleep(1_500)
+            val dir = File(app.getExternalFilesDir(null), "e2e/tour").apply { mkdirs() }
+            device.takeScreenshot(File(dir, "6-paid.png"))
+        }
+        val number = device.findObject(By.text(Pattern.compile("(?s).*[A-Z0-9]+-\\d{6}.*")))?.text
+            ?.let { Regex("[A-Z0-9]+-\\d{6}").find(it)?.value }
         log("sale completed: ${number ?: "(number not shown)"}")
         tap("New order")
         // A finished sale hands the till back to the floor for the next order.
@@ -167,16 +173,20 @@ class PosDeviceE2ETest {
         log("Back from a table returns to the floor")
     }
 
-    /** Three wrong PINs trigger the backoff; the host restarts the app and runs [pinLockoutSurvivesRestart]. */
+    /**
+     * The org's `pinMaxAttempts` wrong PINs (`-e pinMaxAttempts`, default 5) trigger the backoff;
+     * the host restarts the app and runs [pinLockoutSurvivesRestart].
+     */
     @Test
     fun pinLockout() {
         need("cashierName")
+        val maxAttempts = arg("pinMaxAttempts")?.toInt() ?: 5
         atPinScreen()
         tapName(arg("cashierName")!!)
-        repeat(3) { enterPin("0000"); Thread.sleep(1_500) }
+        repeat(maxAttempts) { enterPin("0000"); Thread.sleep(1_500) }
         enterPin("0000")
         waitText("Too many wrong PINs")
-        log("backoff active after 3 failures")
+        log("backoff active after $maxAttempts failures")
     }
 
     @Test
@@ -230,6 +240,50 @@ class PosDeviceE2ETest {
                 log("after retry: " + retried.joinToString(" | ").replace('\n', ' '))
             }
         }
+    }
+
+    /**
+     * Signs in and keeps the app alive for `-e holdMinutes` (default 20) so a person or script can drive it by hand
+     * (`adb shell input`): instrumentation ending kills the process, and the PIN screens block screenshots.
+     */
+    @Test
+    fun holdSession() {
+        need("managerName", "managerPin")
+        signIn(arg("managerName")!!, arg("managerPin")!!)
+        log("signed in; holding")
+        Thread.sleep((arg("holdMinutes")?.toLong() ?: 20L) * 60_000L)
+    }
+
+    /** Screenshots of the main screens for a visual review: `adb pull` the app's `files/e2e/tour` dir afterwards. */
+    @Test
+    fun uiTour() {
+        need("managerName", "managerPin")
+        val dir = File(app.getExternalFilesDir(null), "e2e/tour").apply { mkdirs() }
+        fun shot(name: String) {
+            Thread.sleep(1_200)
+            device.takeScreenshot(File(dir, "$name.png"))
+            log("shot $name")
+        }
+        val name = arg("managerName")!!
+        val pin = arg("managerPin")!!
+        atPinScreen()
+        tapName(name)
+        enterPin(pin)
+        waitText(DASHBOARD_TILE)
+        shot("1-home")
+        device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 4, 80)
+        shot("2-home-apps")
+        tap(DASHBOARD_TILE)
+        waitText(POS_GATE)
+        tapName(name)
+        enterPin(pin)
+        shot("3-sell")
+        if (device.wait(Until.hasObject(By.text(FLOOR_HINT)), 3_000)) {
+            tap("Takeaway")
+            shot("4-menu")
+        }
+        tap("More")
+        shot("5-more")
     }
 
     /** A manager discards every rejected op from the Sync screen, which then shows nothing to review. */
@@ -396,9 +450,11 @@ class PosDeviceE2ETest {
     }
 
     private fun scrollTo(text: String): UiObject2 {
+        // Let the screen compose first, then drag slowly: a fast swipe flings past the target.
+        device.wait(Until.findObject(By.text(text)), 3_000)?.let { return it }
         repeat(8) {
             device.findObject(By.text(text))?.let { return it }
-            device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 4, 20)
+            device.swipe(device.displayWidth / 2, device.displayHeight * 2 / 3, device.displayWidth / 2, device.displayHeight / 3, 80)
         }
         return find(By.text(text))
     }
