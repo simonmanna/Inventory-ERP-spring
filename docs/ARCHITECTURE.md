@@ -31,6 +31,7 @@ Modular monolith on Spring Boot 4 with Spring Modulith boundaries — the same s
 | `communication` | `modules/communication` | `ENABLE_COMMUNICATION` | Conversation, Message, CommunicationChannel, ... (13) |
 | `fleet` | — (new, ADR-S009) | `ENABLE_FLEET` | Fleet* (7 in 1.1; hand-written entities, not generated) |
 | `alerts` | — (new, ADR-S021) | `ENABLE_ALERTS` | AlertRule, AlertEvent; modules feed it through `alerts.spi.AlertSource` |
+| `performance` | — (new, ADR-S104) | `ENABLE_PERFORMANCE`, follows `ENABLE_HR` | Perf* (9): KPI library, scorecards, goals, figures; other modules feed it through `performance.spi.KpiSource` |
 | `biexport` | — (new) | none, `bi:export` | None: reads the `reporting` views of V111 |
 
 Table ownership comes from `tools/prisma2jpa/generate.mjs` (`moduleOf`). If you move a table,

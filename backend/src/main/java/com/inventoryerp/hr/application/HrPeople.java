@@ -1,6 +1,7 @@
 package com.inventoryerp.hr.application;
 
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.performance.spi.KpiPeople;
 import java.sql.Date;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Component;
  * for their last team.
  */
 @Component
-class HrPeople {
+class HrPeople implements KpiPeople {
 
     /** Somebody employed in the period, with the department and the teams their results count for. */
     record Person(String id, String userId, String departmentId, List<String> teamIds) {}
@@ -26,6 +27,13 @@ class HrPeople {
 
     HrPeople(JdbcClient jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /** For the performance module, which measures departments and teams but holds no employee records. */
+    @Override
+    public List<Member> members(LocalDate from, LocalDate to) {
+        return of(from, to).values().stream()
+                .map(p -> new Member(p.id(), p.userId(), p.departmentId(), p.teamIds())).toList();
     }
 
     /**

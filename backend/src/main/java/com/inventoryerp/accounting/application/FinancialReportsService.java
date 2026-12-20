@@ -306,8 +306,38 @@ public class FinancialReportsService {
 
     // ------------------------------------------------------------------ P&L
 
+    /** The sections of a profit and loss in base currency. */
+    record Pnl(BigDecimal revenue, BigDecimal contra, BigDecimal cogs, BigDecimal expense, BigDecimal otherIncome,
+            BigDecimal otherExpense) {
+
+        BigDecimal netRevenue() {
+            return revenue.subtract(contra);
+        }
+
+        BigDecimal gross() {
+            return netRevenue().subtract(cogs);
+        }
+
+        BigDecimal operating() {
+            return gross().subtract(expense);
+        }
+
+        BigDecimal net() {
+            return operating().add(otherIncome).subtract(otherExpense);
+        }
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> pnl(String from, String to) {
+        Pnl p = sections(from, to);
+        return body("revenue", plain(p.revenue()), "contraRevenue", plain(p.contra()), "netRevenue", plain(p.netRevenue()),
+                "cogs", plain(p.cogs()), "grossProfit", plain(p.gross()), "expense", plain(p.expense()), "otherIncome",
+                plain(p.otherIncome()), "otherExpense", plain(p.otherExpense()), "operatingProfit", plain(p.operating()),
+                "netProfit", plain(p.net()), "source", "live");
+    }
+
+    /** {@link #pnl} as numbers, for the performance module too. */
+    Pnl sections(String from, String to) {
         // ACC-1 (B1, B10): always from the ledger. The cumulative snapshot cannot answer a date range and carries no
         // other income / expense; closing entries are left out so a closed period still reports its result.
         Map<String, BigDecimal[]> grouped = ledger.balances(org(), LedgerQueries.date(from, zone()), LedgerQueries.dateEnd(to, zone()), null,
@@ -335,13 +365,7 @@ public class FinancialReportsService {
                 default -> { }
             }
         }
-        BigDecimal netRevenue = revenue.subtract(contra);
-        BigDecimal gross = netRevenue.subtract(cogs);
-        BigDecimal operating = gross.subtract(expense);
-        BigDecimal net = operating.add(otherIncome).subtract(otherExpense);
-        return body("revenue", plain(revenue), "contraRevenue", plain(contra), "netRevenue", plain(netRevenue),
-                "cogs", plain(cogs), "grossProfit", plain(gross), "expense", plain(expense), "otherIncome", plain(otherIncome),
-                "otherExpense", plain(otherExpense), "operatingProfit", plain(operating), "netProfit", plain(net), "source", "live");
+        return new Pnl(revenue, contra, cogs, expense, otherIncome, otherExpense);
     }
 
     // ------------------------------------------------------------------ balance sheet

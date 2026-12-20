@@ -142,6 +142,70 @@ public class ApprovalHubService {
 
     private record Card(ApprovalRequest request, List<ApprovalDecision> decisions, Access access) {}
 
+    /** Documents, by {@code entityId}, that {@code waiting} for the caller's decision and that the caller {@code decided}. */
+    public record Concerning(Set<String> waiting, Set<String> decided) {}
+
+    /**
+     * The documents of some types the caller has to do with as an approver, for themselves or for somebody they stand in
+     * for. A module uses it to open a document for the people who decide on it and for nobody else.
+     */
+    @Transactional(readOnly = true)
+    public Concerning concerning(Collection<String> entityTypes) {
+        String userId = TenantContext.userId();
+        Set<String> waiting = new LinkedHashSet<>();
+        if (userId == null || entityTypes.isEmpty()) {
+            return new Concerning(waiting, Set.of());
+        }
+        List<ApprovalRequest> pending = em.createQuery("select r from ApprovalRequest r where r.organizationId = :org"
+                        + " and r.status = :pending and r.entityType in :types", ApprovalRequest.class)
+                .setParameter("org", TenantContext.organizationId())
+                .setParameter("pending", ApprovalStatus.PENDING)
+                .setParameter("types", entityTypes)
+                .getResultList();
+        Map<String, List<ApprovalDecision>> decisions = decisionsOf(pending.stream().map(ApprovalRequest::getId).toList());
+        Lookups lk = new Lookups();
+        for (ApprovalRequest r : pending) {
+            if (access(r, lk, decisions.getOrDefault(r.getId(), List.of()), userId).decide()) {
+                waiting.add(r.getEntityId());
+            }
+        }
+        List<String> decided = em.createQuery("select distinct r.entityId from ApprovalDecision d, ApprovalRequest r"
+                        + " where r.id = d.requestId and r.organizationId = :org and r.entityType in :types"
+                        + " and (d.approverId = :me or d.onBehalfOfId = :me)", String.class)
+                .setParameter("org", TenantContext.organizationId())
+                .setParameter("types", entityTypes)
+                .setParameter("me", userId)
+                .getResultList();
+        return new Concerning(waiting, new LinkedHashSet<>(decided));
+    }
+
+    /**
+     * Requests for some document types that wait although nobody can decide on them, as the rules and the people are now:
+     * {@code {requestId, entityType, entityId, reference, createdAt, reason}}. Such a document has to be withdrawn and
+     * submitted again, or its rule repaired.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> stuck(Collection<String> entityTypes) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (String type : entityTypes) {
+            for (ApprovalRequest r : query("pending", type, null, null)) {
+                Deciders d = approvals.waitingOn(r.getId()).deciders();
+                if (!d.blocked() && !approvals.eligible(d).isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("requestId", r.getId());
+                m.put("entityType", r.getEntityType());
+                m.put("entityId", r.getEntityId());
+                m.put("reference", reference(ApprovalsService.snapshot(r), r.getEntityId()));
+                m.put("createdAt", r.getCreatedAt());
+                m.put("reason", d.blocked() ? d.block().text() : "nobody can give an approval");
+                out.add(m);
+            }
+        }
+        return out;
+    }
+
     /**
      * What the caller can do with a request now, and for whom when they stand in for somebody; {@code block} is set while
      * nobody can approve it.

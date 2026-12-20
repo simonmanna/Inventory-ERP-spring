@@ -28,12 +28,14 @@ class ArchitectureTests {
     /**
      * Controllers with routes open to any signed-in user, kept from the Nest contract. Nothing new goes here: a new route
      * declares a permission or {@code @Public}. The admin routes of OrganizationsController and FeatureFlagsController declare permissions since PR-0;
-     * their read routes stay open.
+     * their read routes stay open. One approved exception: PerfScorecardViewController answers one scorecard, which the
+     * approver named by the rules opens without any permission (performance.md SEC-1); everybody else gets 404.
      */
     private static final Set<String> SIGNED_IN_CONTROLLERS = Set.of("ApprovalsController", "AuthController",
             "CompanySettingsController", "DigitalMenuPublicController", "DocumentsController",
             "FeatureFlagsController", "FilesController", "GuideController", "HealthController", "HrController",
-            "LicenseController", "NotificationsController", "OrganizationsController", "PermissionsController",
+            "LicenseController", "NotificationsController", "OrganizationsController", "PerfScorecardViewController",
+            "PermissionsController",
             "PosMenuController", "PosSplitController", "PosTablesController", "RecurringController",
             "ReportAccessController", "SearchController", "TaskController");
 

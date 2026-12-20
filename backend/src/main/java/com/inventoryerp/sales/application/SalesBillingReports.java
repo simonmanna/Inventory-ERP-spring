@@ -71,6 +71,10 @@ class SalesBillingReports implements SalesReportSet {
             "EXISTS (SELECT 1 FROM \"DocumentLine\" x JOIN \"Product\" xp ON xp.id = x.\"productId\" WHERE"
                     + " x.\"documentId\" = d.id AND xp.\"categoryId\" = ?)", "p.\"categoryId\"");
 
+    /** The branch of payment {@code pm}: the one it names, else that of the till that took it. */
+    static final String PAYMENT_BRANCH = "COALESCE(pm.\"branchId\", (SELECT cr.\"branchId\" FROM \"CashSession\" cs JOIN"
+            + " \"CashRegister\" cr ON cr.id = cs.\"cashRegisterId\" WHERE cs.id = pm.\"cashSessionId\"))";
+
     private static final String PAYMENTS = """
             SELECT pm.id, pm."paymentNumber" AS number, company_day(pm."paymentDate") AS date, pm."paymentMethod" AS method,
                    ROUND(pm.amount * pm."exchangeRate", 6) AS amount, ROUND(pm."allocatedAmount" * pm."exchangeRate", 6) AS "allocatedAmount",
@@ -79,10 +83,24 @@ class SalesBillingReports implements SalesReportSet {
                    pm."withholdingAmount"
               FROM "Payment" pm
               LEFT JOIN "Partner" p ON p.id = pm."partnerId"
-              LEFT JOIN "Branch" b ON b.id = pm."branchId"
-             WHERE pm."organizationId" = ? AND pm."voidedAt" IS NULL AND pm.status NOT IN ('draft', 'cancelled')""";
+              LEFT JOIN "Branch" b ON b.id = %s
+             WHERE pm."organizationId" = ? AND pm."voidedAt" IS NULL AND pm.status NOT IN ('draft', 'cancelled')"""
+            .formatted(PAYMENT_BRANCH);
 
-    private static final Scope PAYMENT_SCOPE = new Scope("company_day(pm.\"paymentDate\")", "pm.\"branchId\"",
+    /**
+     * Money paid back to a customer, of payment {@code pm} to partner {@code p}: the return of a receipt, or a payment to
+     * a customer that is not on a payable account. Somebody can be customer and supplier at once, and paying their bill
+     * is no refund. Also the cash collected of the performance module.
+     */
+    static final String CUSTOMER_REFUND = """
+            pm.direction = 'outbound' AND (pm."refundOfId" IS NOT NULL OR p."isCustomer" AND NOT EXISTS (
+                SELECT 1 FROM "JournalLine" jl
+                  JOIN "Account" ja ON ja.id = jl."accountId"
+                  JOIN "AccountCategory" jc ON jc.id = ja."categoryId"
+                 WHERE jl."journalEntryId" = pm."journalEntryId" AND jc.key = 'payable'
+                   AND jl."partnerId" = pm."partnerId"))""";
+
+    private static final Scope PAYMENT_SCOPE = new Scope("company_day(pm.\"paymentDate\")", PAYMENT_BRANCH,
             "p.\"salespersonId\"", "pm.\"partnerId\"", null, null, "p.\"categoryId\"");
 
     private final SalesDb db;
@@ -158,8 +176,7 @@ class SalesBillingReports implements SalesReportSet {
                 + " invoices.", PAYMENT_FILTERS, f -> payments(f, " AND pm.direction = 'inbound' AND"
                         + " pm.\"unallocatedAmount\" > 0", "unallocated")));
         d.add(def("refunds", COL, "Refund Report", "Refunds paid to customers.", PAYMENT_FILTERS,
-                f -> payments(f, " AND pm.direction = 'outbound' AND (pm.\"refundOfId\" IS NOT NULL OR p.\"isCustomer\")",
-                        "refund")));
+                f -> payments(f, " AND " + CUSTOMER_REFUND, "refund")));
         d.add(def("payment-allocations", COL, "Payment Allocation Report", "Receipts allocated against invoices and"
                 + " the days the customer took to pay.", PAYMENT_FILTERS, this::allocations));
         d.add(def("salesperson-collections", TEAM, "Salesperson Collection Performance",
