@@ -339,6 +339,9 @@ public class ApprovalAdminService {
         }
         for (Step s : steps) {
             String at = "Step " + s.stepOrder();
+            if (ApprovalsService.ONE_PERSON_SCOPES.contains(String.valueOf(s.approverScope())) && s.requiredCount() > 1) {
+                throw ApiException.badRequest(at + " is decided by one person, so it cannot require more approvals");
+            }
             if (ApprovalsService.USER.equals(s.approverScope())) {
                 if (s.approverUserIds() == null || s.approverUserIds().isEmpty()) {
                     throw ApiException.badRequest(at + " is assigned to users but names none");

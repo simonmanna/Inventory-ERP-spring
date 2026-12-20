@@ -416,7 +416,10 @@ public class SalesReportFacts {
                     + " \"Document\" UNION ALL SELECT id, \"invoiceNumber\", \"organizationId\" FROM \"Invoice\" UNION ALL"
                     + " SELECT r.id, v.\"invoiceNumber\" || ' refund', r.\"organizationId\" FROM \"PosRefund\" r JOIN"
                     + " \"Invoice\" v ON v.id = r.\"invoiceId\") x";
-            default -> "SELECT id, trim(\"firstName\" || ' ' || COALESCE(\"lastName\", '')) AS name FROM \"User\"";
+            // a salesperson without a login is stored by their employee id
+            default -> "SELECT id, name FROM (SELECT id, trim(\"firstName\" || ' ' || COALESCE(\"lastName\", '')) AS name,"
+                    + " \"organizationId\" FROM \"User\" UNION ALL SELECT id, trim(\"firstName\" || ' ' ||"
+                    + " COALESCE(\"lastName\", '')), \"organizationId\" FROM \"HrEmployee\") x";
         };
         List<Object> p = new ArrayList<>();
         p.add(org());

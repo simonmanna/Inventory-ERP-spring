@@ -28,6 +28,9 @@ public class SalesTargetService {
 
     private static final Set<String> METRICS = Set.of("revenue", "gross_profit", "collection", "new_customers", "order_count", "order_value");
     private static final Set<String> PERIODS = Set.of("week", "month", "quarter", "year", "custom");
+    /** Last day of target {@code t}, as {@link #end} calculates it. */
+    static final String PERIOD_END = "COALESCE(t.\"periodEnd\", (t.month + CASE t.\"periodType\" WHEN 'week' THEN interval '7 days' WHEN 'quarter' THEN interval '3 months' WHEN 'year'"
+            + " THEN interval '1 year' ELSE interval '1 month' END - interval '1 day')::date)";
 
     private final SalesDb db;
     private final SalesRevenueQuery revenue;
@@ -81,18 +84,33 @@ public class SalesTargetService {
         for (Map<String, Object> t : db.rows("SELECT t.*, trim(u.\"firstName\" || ' ' || COALESCE(u.\"lastName\", '')) AS \"salespersonName\", tm.name AS \"teamName\", b.name AS"
                 + " \"branchName\", c.name AS \"productCategoryName\" FROM \"SalesTarget\" t LEFT JOIN \"User\" u ON u.id = t.\"salespersonId\" LEFT JOIN \"CrmTeam\" tm ON tm.id ="
                 + " t.\"teamId\" LEFT JOIN \"Branch\" b ON b.id = t.\"branchId\" LEFT JOIN \"ProductCategory\" c ON c.id = t.\"productCategoryId\" WHERE t.\"organizationId\" = ? AND"
-                + " t.month <= ? AND COALESCE(t.\"periodEnd\", (t.month + CASE t.\"periodType\" WHEN 'week' THEN interval '7 days' WHEN 'quarter' THEN interval '3 months' WHEN 'year'"
-                + " THEN interval '1 year' ELSE interval '1 month' END - interval '1 day')::date) >= ? ORDER BY t.month DESC", org(), to, from)) {
+                + " t.month <= ? AND " + PERIOD_END + " >= ? ORDER BY t.month DESC", org(), to, from)) {
             fill(t);
             out.add(t);
         }
         return out;
     }
 
+    /**
+     * Fills targets with the actual of their own measure over their own period, for the report centre. Targets of the
+     * same period share one read of the invoiced lines.
+     */
+    void fillAll(List<Map<String, Object>> targets) {
+        Map<String, List<Map<String, Object>>> read = new java.util.HashMap<>();
+        for (Map<String, Object> t : targets) {
+            fill(t, (from, to) -> read.computeIfAbsent(from + "/" + to, k -> revenue.invoiced(from, to)));
+        }
+    }
+
     private void fill(Map<String, Object> t) {
+        fill(t, revenue::invoiced);
+    }
+
+    private void fill(Map<String, Object> t,
+            java.util.function.BiFunction<LocalDate, LocalDate, List<Map<String, Object>>> invoiced) {
         LocalDate from = start(t);
         LocalDate to = end(t);
-        BigDecimal[] actual = actual(t, from, to);
+        BigDecimal[] actual = actual(t, from, to, invoiced);
         BigDecimal target = dec(t.get("amount"));
         t.put("periodEndDate", to);
         t.put("actualAmount", JsNumbers.js(actual[0].setScale(2, RoundingMode.HALF_UP)));
@@ -101,7 +119,8 @@ public class SalesTargetService {
     }
 
     /** {value in the target's measure, quantity}. */
-    private BigDecimal[] actual(Map<String, Object> t, LocalDate from, LocalDate to) {
+    private BigDecimal[] actual(Map<String, Object> t, LocalDate from, LocalDate to,
+            java.util.function.BiFunction<LocalDate, LocalDate, List<Map<String, Object>>> invoiced) {
         String metric = str(t.get("metric"));
         return switch (metric == null ? "revenue" : metric) {
             case "collection" -> new BigDecimal[] {collected(t, from, to), BigDecimal.ZERO};
@@ -110,7 +129,7 @@ public class SalesTargetService {
             default -> {
                 BigDecimal amount = BigDecimal.ZERO;
                 BigDecimal qty = BigDecimal.ZERO;
-                for (Map<String, Object> l : revenue.invoiced(from, to)) {
+                for (Map<String, Object> l : invoiced.apply(from, to)) {
                     if (match(t.get("salespersonId"), l.get("salespersonId")) && match(t.get("teamId"), l.get("teamId"))
                             && match(t.get("branchId"), l.get("branchId")) && match(t.get("productCategoryId"), l.get("productCategoryId"))) {
                         amount = amount.add(dec(l.get("revenue")));

@@ -366,6 +366,22 @@ public class HrDb {
         return prismaInt(v, "take");
     }
 
+    /**
+     * Rows of a list: {@code take} as Nest reads it, else the {@code pageSize} the web sends (docs/spec/hr.md, deviation
+     * "pickers beyond 50 people").
+     */
+    public static int take(Map<String, String> query, int def, int max) {
+        return take(query.get("take") != null ? query.get("take") : query.get("pageSize"), def, max);
+    }
+
+    /** First row of a list: {@code skip}, else the {@code page} the web sends. */
+    public static int skip(Map<String, String> query, int take) {
+        if (query.get("skip") != null || query.get("page") == null) {
+            return skip(query.get("skip"));
+        }
+        return Math.max(0, take(query.get("page"), 1, Integer.MAX_VALUE) - 1) * take;
+    }
+
     /** {@code Number(raw ?? 0)} as a Prisma {@code skip}. */
     public static int skip(Object raw) {
         double n = raw == null ? 0 : jsNumber(raw);

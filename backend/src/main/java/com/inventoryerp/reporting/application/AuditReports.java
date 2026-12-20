@@ -237,14 +237,17 @@ public class AuditReports implements ReportProvider {
     ReportBody approvals(ReportContext ctx) {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT d.id, d.\"decidedAt\", r.\"entityType\","
                 + " r.\"entityId\", d.\"stepOrder\", d.status::text AS decision, d.comment, coalesce(nullif(concat_ws(' ',"
-                + " u.\"firstName\", u.\"lastName\"), ''), d.\"approverId\") AS approver, coalesce(nullif(concat_ws(' ',"
+                + " u.\"firstName\", u.\"lastName\"), ''), d.\"approverId\") AS approver, nullif(concat_ws(' ',"
+                + " b.\"firstName\", b.\"lastName\"), '') AS \"onBehalfOf\", coalesce(nullif(concat_ws(' ',"
                 + " q.\"firstName\", q.\"lastName\"), ''), r.\"createdById\") AS requester FROM \"ApprovalDecision\" d JOIN"
                 + " \"ApprovalRequest\" r ON r.id = d.\"requestId\" LEFT JOIN \"User\" u ON u.id = d.\"approverId\" LEFT"
-                + " JOIN \"User\" q ON q.id = r.\"createdById\" WHERE d.\"organizationId\" = ? AND d.\"decidedAt\" >= ? AND"
+                + " JOIN \"User\" q ON q.id = r.\"createdById\" LEFT JOIN \"User\" b ON b.id = d.\"onBehalfOfId\" WHERE"
+                + " d.\"organizationId\" = ? AND d.\"decidedAt\" >= ? AND"
                 + " d.\"decidedAt\" < ? ORDER BY d.\"decidedAt\"").params(ctx.organizationId(), from(ctx), to(ctx)));
         Tables.Builder t = new Tables.Builder(ctx.zone(), date("decidedAt", "Decided"), text("entityType", "Type"),
                 text("entityId", "Record"), text("requester", "Requested by"), text("approver", "Approver"),
-                number("stepOrder", "Step"), text("decision", "Decision"), text("comment", "Comment"));
+                text("onBehalfOf", "On behalf of"), number("stepOrder", "Step"), text("decision", "Decision"),
+                text("comment", "Comment"));
         int selfApproved = 0;
         for (Map<String, Object> r : rows) {
             if (r.get("approver") != null && r.get("approver").equals(r.get("requester"))) {

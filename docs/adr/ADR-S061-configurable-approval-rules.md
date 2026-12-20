@@ -122,3 +122,31 @@ Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`.
    among the newest 300 of the company when the caller holds none of the three permissions.
 
 Tests: `ApprovalFailClosedIT` (`noRouteFilesARequest`, `readers`).
+
+## Amendment 2026-12-20: line managers, strict document types, delegation (ADR-S104)
+
+Approved with ADR-S104 and `docs/spec/performance.md` section 10. Existing rules and document types behave as before.
+
+1. **Stage scope `line_manager`.** The stage waits for the line manager of whoever submitted (`HrEmployee.supervisorId`,
+   answered by `ApprovalOrgDirectory.lineManagerOf`). When they cannot decide, the fallback permissions of the stage
+   count, as for every named scope; without those the request is blocked (`no_line_manager`).
+2. **Strict document types.** A module names its types with a `StrictApprovals` bean. For these types only:
+   - no matching rule, a stage nobody can decide on, or a stage that needs more approvals than there are people who may
+     decide: the document cannot be submitted (400). Nothing is approved by itself;
+   - the people in the snapshot key `makerIds` never decide, and nobody decides for them;
+   - a department manager who may not decide is replaced by the line manager of whoever submitted;
+   - a rejection needs a comment, also through the API: "Give the reason for the rejection".
+3. **Delegation** (`ApprovalDelegation`, V865), offered for strict types only. For at most 90 days a delegate may decide
+   what the person they stand in for may decide. Both can decide and count as one. The decision records both
+   (`ApprovalDecision.onBehalfOfId`), and the hub, the timeline and the approvals report show "B for A". A right that
+   somebody has only as a delegate is not passed on.
+
+| Route | Access | Purpose |
+|---|---|---|
+| `GET /approvals/delegations?all` | signed in; `all` needs `approvals:manage` | The delegations you gave or received, or those of the company |
+| `GET /approvals/delegations/options?search` | signed in | Document types and names for the form |
+| `POST /approvals/delegations` | signed in, for yourself; for somebody else with `approvals:manage` | A new delegation, logged |
+| `POST /approvals/delegations/{id}/end` | the person who gave it, or `approvals:manage` | Ends it now, logged |
+
+Two checks follow the rights engine more closely: a role holder counts as `PermissionService` counts them, and the
+requester is compared before the stage is looked at. Tests: `StrictApprovalsIT`, `ApprovalFailClosedIT`.

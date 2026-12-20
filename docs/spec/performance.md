@@ -3,8 +3,8 @@
 Module `com.inventoryerp.performance`. Spring-native (no NestJS counterpart).
 Architecture and reasons: [ADR-S104](../adr/ADR-S104-performance-goals.md).
 
-**Status: approved by the owner on 2026-12-19** as the functional baseline (section 19). Nothing in this document is
-built yet. Three questions wait for the client's answer; 19.5 says what may be built before that and what may not.
+**Status: approved by the owner on 2026-12-19** as the functional baseline (section 19). Built so far: PR 1 of section
+18. Three questions wait for the client's answer; 19.5 says what may be built before that and what may not.
 
 **How to use it.** Every rule has a number (`CAL-4`). Tests carry the number of the rule they prove, and each pull
 request lists rule, test and result. A rule changes only by a new signed line in section 19.
@@ -550,18 +550,19 @@ All tables carry `organizationId`, row-level security and created/updated stamps
 
 | Table | Holds | Unique |
 |---|---|---|
-| `HrTeam`, `HrTeamMember` (V864) | Teams; members with first and last day; link to a sales team | Team code; sales team link |
-| `ApprovalDelegation` (V864) | Who decides for whom, from, to, document types, reason | |
-| `ApprovalDecision.onBehalfOfId` (V864, new column) | The person a delegate decided for | |
-| `PerfKpi` (V865) | KPI library | Code |
-| `PerfScorecard` (V865) | Owner, period, state, responsible person, overall, rating, version | Owner + period type + start |
-| `PerfGoal` (V865) | KPI copy, scope, filters, weight, link to the goal it was handed down from | |
-| `PerfGoalTarget` (V865) | Every version of a target with reason and approval | Goal + version |
-| `PerfEntry` (V865) | Typed-in figures | |
-| `PerfGoalValue` (V865) | Calculated parts per day | Goal + day |
-| `PerfEvaluation`, `PerfGoalResult` (V866) | Fixed results per evaluation, with the list of members counted | Scorecard + revision |
-| `PerfAction`, `PerfReason` (V866), `PerfRatingBand` (V865) | Actions, reason list, rating bands | |
-| `HrReviewCycle` (V866, new columns) | Goal score source and period type | |
+| `HrTeam`, `HrTeamMember` (V865) | Teams; members with first and last day; link to a sales team | Team code; sales team link |
+| `HrAttendanceRule` (V865) | The two answers of ATT-13, who confirmed them and when | Company |
+| `ApprovalDelegation` (V865) | Who decides for whom, from, to, document types, reason | |
+| `ApprovalDecision.onBehalfOfId` (V865, new column) | The person a delegate decided for | |
+| `PerfKpi` (V866) | KPI library | Code |
+| `PerfScorecard` (V866) | Owner, period, state, responsible person, overall, rating, version | Owner + period type + start |
+| `PerfGoal` (V866) | KPI copy, scope, filters, weight, link to the goal it was handed down from | |
+| `PerfGoalTarget` (V866) | Every version of a target with reason and approval | Goal + version |
+| `PerfEntry` (V866) | Typed-in figures | |
+| `PerfGoalValue` (V866) | Calculated parts per day | Goal + day |
+| `PerfEvaluation`, `PerfGoalResult` (V867) | Fixed results per evaluation, with the list of members counted | Scorecard + revision |
+| `PerfAction`, `PerfReason` (V867), `PerfRatingBand` (V866) | Actions, reason list, rating bands | |
+| `HrReviewCycle` (V867, new columns) | Goal score source and period type | |
 
 Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 
@@ -578,9 +579,10 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 | `GET /performance/me`, `/performance/company`, `/performance/trends` | My goals, company view, trends |
 | `GET/POST /performance/actions`, `PATCH /:id` | Corrective actions |
 | `GET/PUT /performance/settings`, `/rating-bands`, `/reasons`, `/approval-setup` | Setup |
-| `GET/POST /hr/teams`, `GET/PATCH /hr/teams/:id` | Organisation teams |
-| `GET /hr/attendance/performance-summary` | HR check list |
-| `GET/POST /approvals/delegations`, `POST /:id/end` | Delegation |
+| `GET/POST /hr/teams`, `GET/PUT/DELETE /hr/teams/:id`, `POST …/members`, `PUT/DELETE …/members/:memberId` | Organisation teams |
+| `GET /hr/attendance/performance-summary`, `…/:employeeId` | HR check list, and its days for one person |
+| `GET/PUT /hr/attendance/performance-rules` | The two answers of ATT-13 |
+| `GET/POST /approvals/delegations`, `GET …/options`, `POST …/:id/end` | Delegation |
 
 Lists use the normal page envelope. Decisions go through the existing `/approvals/{id}/decide`.
 
@@ -620,7 +622,8 @@ All in English, Amharic and Arabic, right to left in Arabic, on desktop and phon
 
 ## 18. Acceptance gates
 
-Work stops after each step until the owner accepts it. The evidence is in the pull request.
+The evidence is in the pull request. Until 2026-12-20 work stopped after each step until the owner accepted it; since
+then the steps follow each other without that stop (19.7).
 
 | Step | Rules | Accepted when |
 |---|---|---|
@@ -715,3 +718,26 @@ where the name and the date are kept.
 | APR-13 | New: company and department approvers start empty and are never guessed |
 | Merging | Through the normal review. No bypass unless the owner authorises it for a named pull request |
 | Order | PR 1 starts after this contract is merged and the approval engine change of ADR-S061 (2026-12-19) is reviewed |
+
+### 19.7 Decided by the owner on 2026-12-20
+
+| Subject | Decision |
+|---|---|
+| Order of work | The whole module is built, PR 1 to PR 5, without a stop for acceptance in between. Every gate of section 18 is still proven in its pull request |
+| Merging | The administrator bypass is authorised for the pull requests of this module once all their checks have passed. It covers nothing else. Deploying needs its own word |
+| Time zone | The company's time zone is a setting, see ADR-S105 |
+| Approval requests | Only documents file them, and they are read by the people they concern (ADR-S061, amendment of 2026-12-20) |
+
+### 19.8 Points that became more precise while building PR 1
+
+| # | Point | Rule |
+|---|---|---|
+| B1 | The leader of a team is a member too, from the day they lead it | ORG-2 |
+| B2 | The Sales Teams screen knows no dates. The people of a new sales team count since the beginning, somebody added later from that day, somebody taken off until the day before. Added and taken off on one day was never a member; back within a day, the membership goes on | ORG-3, ORG-4 |
+| B3 | A deleted sales team leaves its HR team behind, inactive and no longer linked, because past periods need it | ORG-4 |
+| B4 | The termination date is the last working day. The day of a suspension counts as suspended, the day of the return as employed. Somebody switched off without a termination date has no expected days | ATT-2 |
+| B5 | Rows that only say "On leave" or "Off day" are no attendance record. Somebody with nothing else is "No data" | ATT-11 |
+| B6 | When the company does not use shifts, lateness comes from the days HR records by hand. A day recorded as Present without a clock-in was judged on time by whoever recorded it | ATT-7 |
+| B7 | Submitting is also refused when a step needs more approvals than there are people who may decide | APR-5 |
+| B8 | The step goes to the submitter's line manager only when the department has a manager who may not decide. A department without a manager is an incomplete setup: submitting is refused | APR-3, APR-5 |
+| B9 | A holder of `approvals:manage` cannot make themselves the delegate of somebody else. The form shows names only, no e-mail addresses | APR-8 |

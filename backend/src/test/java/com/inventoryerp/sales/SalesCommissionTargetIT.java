@@ -191,4 +191,90 @@ class SalesCommissionTargetIT extends ApiTestSupport {
         assertThat(kpis.has("lifetimeValue")).isTrue();
         assertThat(kpis.has("badDebt")).isTrue();
     }
+
+    @Test
+    @DisplayName("report center: every target is compared with its own measure, and unlike measures are never added up")
+    void targetReportByMeasure() {
+        String a = person();
+        invoice(customer(a), product(100, 40), 1000, 10);
+        invoice(customer(a), product(100, 0), 500, 5);
+        LocalDate first = LocalDate.now().withDayOfMonth(1);
+        String month = first.toString().substring(0, 7);
+        ok(201, "POST", "/sales/targets", Map.of("month", month, "salespersonId", a, "amount", 2000));
+        ok(201, "POST", "/sales/targets", Map.of("month", month, "metric", "new_customers", "salespersonId", a, "amount", 4));
+        ok(201, "POST", "/sales/targets", Map.of("periodStart", first.toString(), "periodType", "quarter", "metric",
+                "gross_profit", "salespersonId", a, "amount", 2200));
+        String query = "?salespersonId=" + a + "&from=" + first + "&to=" + LocalDate.now();
+        JsonNode r = ok(200, "GET", "/sales/report-center/run/target-vs-actual" + query, null);
+        assertThat(r.get("rows").size()).isEqualTo(3);
+        assertRow(r, "Revenue", 2000, 1500, 75);
+        assertRow(r, "New customers", 4, 2, 50);
+        assertRow(r, "Gross profit", 2200, 1100, 50);
+        assertThat(r.at("/totals/target").asDouble()).as("money only, not plus 4 customers").isEqualTo(2000);
+        assertThat(r.at("/totals/actual").asDouble()).isEqualTo(1500);
+        assertThat(r.get("notes").toString()).contains("Totals and chart cover the revenue targets only");
+
+        // the same figures as the Targets tab
+        for (JsonNode t : ok(200, "GET", "/sales/targets/achievement?month=" + month, null)) {
+            if (a.equals(t.path("salespersonId").asString())) {
+                double expected = switch (t.get("metric").asString()) {
+                    case "new_customers" -> 2;
+                    case "gross_profit" -> 1100;
+                    default -> 1500;
+                };
+                assertThat(t.get("actualAmount").asDouble()).isEqualTo(expected);
+            }
+        }
+        // a plan by month knows no month for the quarter's target, and the budget of sales is money
+        JsonNode plan = ok(200, "GET", "/sales/report-center/run/target-achievement" + query, null);
+        assertThat(plan.get("rows").size()).isEqualTo(3);
+    }
+
+    static void assertRow(JsonNode report, String measure, double target, double actual, double percent) {
+        JsonNode row = report.get("rows").valueStream().filter(x -> measure.equals(x.get("measure").asString()))
+                .findFirst().orElseThrow();
+        assertThat(row.get("target").asDouble()).as(measure + " target").isEqualTo(target);
+        assertThat(row.get("actual").asDouble()).as(measure + " actual").isEqualTo(actual);
+        assertThat(row.get("achievement").asDouble()).as(measure + " achieved").isEqualTo(percent);
+    }
+
+    @Test
+    @DisplayName("an invoice that names an employee counts for the login of that employee, in every sales figure")
+    void employeeAsSalesperson() {
+        String login = person();
+        String name = "Eve" + UUID.randomUUID().toString().substring(0, 6);
+        String employee = ok(201, "POST", "/hr/employees", Map.of("firstName", name, "lastName", "Seller")).get("id").asString();
+        ok(201, "POST", "/hr/employees/" + employee + "/link-user", Map.of("userId", login));
+        String noLogin = ok(201, "POST", "/hr/employees", Map.of("firstName", name, "lastName", "Nologin")).get("id").asString();
+
+        String byEmployee = draft(employee, 700);
+        String byLogin = draft(login, 300);
+        String without = draft(noLogin, 50);
+        assertThat(salesperson(byEmployee)).containsExactly(login, name + " Seller");
+        assertThat(salesperson(byLogin)).containsExactly(login, name + " Seller");
+        assertThat(salesperson(without)).as("nobody to sign in: the employee stays named").containsExactly(noLogin,
+                name + " Nologin");
+
+        String month = LocalDate.now().toString().substring(0, 7);
+        ok(201, "POST", "/sales/targets", Map.of("month", month, "salespersonId", login, "amount", 1000));
+        JsonNode report = ok(200, "GET", "/sales/report-center/run/target-vs-actual?salespersonId=" + login + "&from="
+                + LocalDate.now().withDayOfMonth(1) + "&to=" + LocalDate.now(), null);
+        assertRow(report, "Revenue", 1000, 1000, 100);
+        JsonNode analysis = ok(200, "GET", "/reports/ar/sales-analysis?groupBy=salesperson", null);
+        assertThat(analysis.toString()).contains(name + " Seller", name + " Nologin");
+    }
+
+    /** A posted invoice of this amount with this salesperson on the form. */
+    String draft(String salesperson, int amount) {
+        String inv = ok(200, "POST", "/invoices", Map.of("partnerId", customer(null), "issueDate", LocalDate.now().toString(),
+                "salespersonId", salesperson, "lines", List.of(Map.of("productId", product(amount, 0), "quantity", 1,
+                        "unitPrice", amount)))).get("id").asString();
+        ok(200, "POST", "/invoices/" + inv + "/post", null);
+        return inv;
+    }
+
+    List<String> salesperson(String invoice) {
+        return jdbc.sql("SELECT \"salespersonId\", \"salespersonName\" FROM \"Document\" WHERE id = ?").param(invoice)
+                .query((rs, n) -> List.of(rs.getString(1), rs.getString(2))).single();
+    }
 }

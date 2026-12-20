@@ -313,8 +313,10 @@ public class SalesReportingService {
         Map<String, Object> quotes = db.row("SELECT count(*) AS count, COALESCE(sum(subtotal), 0) AS value FROM"
                 + " \"SalesQuotation\" WHERE \"organizationId\" = ? AND status IN ('pending_approval', 'approved', 'sent')"
                 + " AND \"deletedAt\" IS NULL" + quoteScope, quoteParams.toArray());
+        // net sales are compared with the monthly revenue targets, not with a number of customers or a year's target
         Map<String, Object> target = db.row("SELECT COALESCE(sum(amount), 0) AS amount FROM \"SalesTarget\" WHERE"
-                + " \"organizationId\" = ? AND month >= ? AND month <= ? AND \"salespersonId\" IS NULL AND \"teamId\" IS"
+                + " \"organizationId\" = ? AND metric = 'revenue' AND \"periodType\" = 'month' AND \"periodEnd\" IS NULL"
+                + " AND month >= ? AND month <= ? AND \"salespersonId\" IS NULL AND \"teamId\" IS"
                 + " NULL AND \"branchId\" IS NULL AND \"productCategoryId\" IS NULL", org(), f.from().withDayOfMonth(1),
                 f.to());
         BigDecimal tg = dec(target.get("amount"));
