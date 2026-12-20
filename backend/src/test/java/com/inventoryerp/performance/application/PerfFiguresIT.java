@@ -48,6 +48,9 @@ class PerfFiguresIT extends ApiTestSupport {
     PerfSetup setup;
 
     @Autowired
+    PerfNotices notices;
+
+    @Autowired
     List<KpiSource> sources;
 
     final LocalDate today = demoToday();
@@ -89,7 +92,7 @@ class PerfFiguresIT extends ApiTestSupport {
             beans.addBean("source" + i, new Watched(sources.get(i), questions, broken));
         }
         PerfKpiSources watched = new PerfKpiSources(beans.getBeanProvider(KpiSource.class));
-        return new PerfFigures(db, new PerfMeasure(db, watched, people, txm), setup, txm);
+        return new PerfFigures(db, new PerfMeasure(db, watched, people, txm), setup, notices, txm);
     }
 
     <T> T inCompany(java.util.function.Supplier<T> body) {

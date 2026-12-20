@@ -565,11 +565,12 @@ All tables carry `organizationId`, row-level security and created/updated stamps
 | `PerfScorecard` (V866) | Owner, period, state, responsible person, overall, rating, version | Owner + period type + start |
 | `PerfGoal` (V866) | KPI copy, scope, filters, weight, link to the goal it was handed down from | |
 | `PerfGoalTarget` (V866) | Every version of a target with reason and approval | Goal + version |
-| `PerfEntry` (V866) | Typed-in figures | |
+| `PerfEntry` (V866, file V868) | Typed-in figures, each with its file if there is one | |
 | `PerfGoalValue` (V866) | Calculated parts per day | Goal + day |
-| `PerfEvaluation`, `PerfGoalResult` (V867) | Fixed results per evaluation, with the list of members counted | Scorecard + revision |
-| `PerfAction`, `PerfReason` (V867), `PerfRatingBand` (V866) | Actions, reason list, rating bands | |
-| `HrReviewCycle` (V867, new columns) | Goal score source and period type | |
+| `PerfEvaluation`, `PerfGoalResult` (V868) | Fixed results per evaluation, with the list of members counted, who typed the figures, and what the records say now | Scorecard + revision |
+| `PerfAction`, `PerfReason` (V868), `PerfRatingBand` (V866) | Actions, reason list, rating bands | Reason name |
+| `PerfGoal`, `PerfGoalTarget`, `PerfScorecard` (V868, new columns) | Where a target was copied from, whether it adds up the goals below, the last day of somebody who left, reminders already sent | |
+| `HrReviewCycle`, `HrAppraisal` (V868, new columns) | Goal score source and period type; the closed results an appraisal was scored with | |
 
 Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 
@@ -581,12 +582,16 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 | `GET/POST /performance/scorecards`, `GET/PATCH/DELETE /:id` | List, create, open, edit, delete a draft |
 | `POST /performance/scorecards/:id/submit · withdraw · cancel · refresh · reopen · next-period` | Lifecycle |
 | `POST /performance/scorecards/:id/target-changes` | Ask for a target change |
-| `PUT /performance/scorecards/:id/evaluation`, `POST …/evaluation/submit` | Evaluation |
+| `PUT /performance/scorecards/:id/evaluation`, `PUT …/evaluation/comment`, `POST …/evaluation/submit` | Write the evaluation, the comment of the responsible person, submit |
+| `POST /performance/scorecards/:id/end-early` | Ends the period of somebody who left (LIF-8) |
+| `GET/POST /performance/goals/:goalId/hand-down` | Who is below and what they have; share a goal out (LIF-10) |
+| `GET /performance/existing-targets` | Sales targets and approved budgets a goal can copy (LIF-11) |
 | `GET /performance/scorecards/:id/progress` | The figures of each day for the charts; one a week for periods over 100 days |
 | `GET/POST /performance/goals/:goalId/entries`, `PATCH/DELETE …/:entryId` | Typed-in figures |
+| `GET/POST/DELETE …/entries/:entryId/file` | The file beside a figure. `GET` answers with a link that works for one hour |
 | `GET /performance/me`, `/performance/company`, `/performance/trends` | My goals, company view, trends |
 | `GET /performance/period`, `/performance/owners`, `/performance/filter-options` | What a form offers: the period around a day, the owners you may prepare for, the values of a filter |
-| `GET/POST /performance/actions`, `PATCH /:id` | Corrective actions |
+| `GET/POST /performance/actions`, `PATCH /:id`, `GET /performance/employees` | Corrective actions, and who can be given one |
 | `GET/PUT /performance/settings`, `/rating-bands`, `/reasons`, `/approval-setup` | Setup |
 | `GET/POST /hr/teams`, `GET/PUT/DELETE /hr/teams/:id`, `POST …/members`, `PUT/DELETE …/members/:memberId` | Organisation teams |
 | `GET /hr/attendance/performance-summary`, `…/:employeeId` | HR check list, and its days for one person |
@@ -742,7 +747,7 @@ where the name and the date are kept.
 | Time zone | The company's time zone is a setting, see ADR-S105 |
 | Approval requests | Only documents file them, and they are read by the people they concern (ADR-S061, amendment of 2026-12-20) |
 
-### 19.8 Points that became more precise while building PR 1 and PR 2
+### 19.8 Points that became more precise while building
 
 | # | Point | Rule |
 |---|---|---|
@@ -763,3 +768,13 @@ where the name and the date are kept.
 | B15 | The nightly job runs every hour and calculates a company once its own day has ended. Companies in different time zones are therefore each calculated after their midnight | OPS-1 |
 | B16 | Until the targets are approved, earlier figures are shown only to people who may open the report behind them. Without this, a draft would show figures that the reader may not see | TRD-1, SEC-5 |
 | B17 | Earlier figures are read once a day and stored. A document posted today for an earlier month changes them after the next midnight. Only periods that are over are compared | TRD-2 |
+| B18 | Handing a goal down does not count as preparing the lower scorecard. The manager of a department may therefore still approve what a team leader under them submits | LIF-10, APR-3 |
+| B19 | The level below is: for the company its departments and teams, for a department its teams and its people without the manager, for a team its members without the leader | LIF-10 |
+| B20 | "Handed down" counts every share that exists, also one on a draft, and shows the state of each. A cancelled scorecard gives its share back. Averages and ratios do not add up, so they show no total | LIF-10 |
+| B21 | Sales targets exist for the company, a sales team or a person, so a department is offered none. A budget is offered for periods of whole months that it covers completely. A budget of one branch is not offered, because the ledger figures are those of the company | LIF-11 |
+| B22 | Rejected targets and a rejected evaluation are not told to the responsible person, who cannot open either yet. A rejected target change is. Nobody is told about a decision on something they submitted themselves by this event, because the approval engine tells them already | OPS-4, SEC-2 |
+| B23 | Actions agreed while the evaluation is being written are shown to the person concerned when it is approved, unless the action is theirs | EVA-5, SEC-2 |
+| B24 | Any active employee can be given an action. Somebody who may not open the scorecard sees what to do and until when, not the goal and not whose result it belongs to | EVA-5, SEC-3 |
+| B25 | "Now X" appears as soon as one of the two parts in the records differs from the fixed one. Figures somebody typed in cannot change after closing, so only automatic KPIs are asked again | LIF-5 |
+| B26 | In an appraisal a peer never sees the closed results. The person sees them with their own appraisal | HRA-4, SEC-2 |
+| B27 | A typed-in figure names the person who typed it last. Whoever may open the goal may open its file, and the file can be changed as long as the figure can. A new file replaces the old one, and deleting the figure deletes it. Files lie in the file store of the company, so holders of `files:read` also find them in the list of all files | KPI-5 |

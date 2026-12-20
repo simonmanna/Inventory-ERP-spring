@@ -39,9 +39,15 @@ public class PerfNightlyJob {
     @Scheduled(cron = "${app.performance.figures-cron:0 20 * * * *}")
     @SchedulerLock(name = "performance-figures", lockAtMostFor = "PT2H")
     public void tick() {
-        List<String> orgs = jdbc.sql("SELECT DISTINCT s.\"organizationId\" FROM \"PerfScorecard\" s JOIN \"Organization\" o"
-                + " ON o.id = s.\"organizationId\" WHERE s.status IN ('draft', 'submitted', 'active', 'review') AND"
-                + " o.\"deletedAt\" IS NULL AND o.status::text = 'active'").query(String.class).list();
+        List<String> orgs = jdbc.sql("""
+                SELECT o.id FROM "Organization" o
+                 WHERE o."deletedAt" IS NULL AND o.status::text = 'active'
+                   AND (EXISTS (SELECT 1 FROM "PerfScorecard" s WHERE s."organizationId" = o.id
+                                   AND s.status IN ('draft', 'submitted', 'active', 'review', 'evaluated'))
+                        OR EXISTS (SELECT 1 FROM "PerfEvaluation" e WHERE e."organizationId" = o.id AND e.state = 'approved'
+                                      AND e."approvedAt" > now() - interval '91 days')
+                        OR EXISTS (SELECT 1 FROM "PerfAction" a WHERE a."organizationId" = o.id AND a.status = 'open'))
+                 ORDER BY o.id""").query(String.class).list();
         for (String org : orgs) {
             try {
                 TenantContext.run(TenantStore.organization(org), () -> {

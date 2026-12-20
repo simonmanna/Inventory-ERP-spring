@@ -27,8 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * The module's settings and rating bands, and what a company starts with: the bands of CAL-8, the automatic KPIs, and
- * the approval rules for employees and teams (APR-2). Departments and the company get none (APR-13).
+ * The module's settings and rating bands, and what a company starts with: the bands of CAL-8, the automatic KPIs, the
+ * reasons of EVA-3, and the approval rules for employees and teams (APR-2). Departments and the company get none (APR-13).
  */
 @Service
 public class PerfSetup {
@@ -52,15 +52,17 @@ public class PerfSetup {
     private final PerfDb db;
     private final PerfKpiSources sources;
     private final PerfApprovalGrid grid;
+    private final PerfReasons reasons;
     private final SettingResolverService companySettings;
     private final AuditService audit;
     private final TransactionTemplate newTx;
 
-    PerfSetup(PerfDb db, PerfKpiSources sources, PerfApprovalGrid grid, SettingResolverService companySettings,
-            AuditService audit, PlatformTransactionManager txm) {
+    PerfSetup(PerfDb db, PerfKpiSources sources, PerfApprovalGrid grid, PerfReasons reasons,
+            SettingResolverService companySettings, AuditService audit, PlatformTransactionManager txm) {
         this.db = db;
         this.sources = sources;
         this.grid = grid;
+        this.reasons = reasons;
         this.companySettings = companySettings;
         this.audit = audit;
         this.newTx = new TransactionTemplate(txm);
@@ -75,7 +77,7 @@ public class PerfSetup {
         Set<String> offered = new HashSet<>();
         sources.all().forEach(k -> offered.add(k.key()));
         boolean ready = Boolean.TRUE.equals(newTx.execute(s -> db.exists("SELECT 1 FROM \"PerfSettings\" WHERE"
-                + " \"organizationId\" = ?", org()) && db.count("SELECT count(*) FROM \"PerfKpi\" WHERE"
+                + " \"organizationId\" = ?", org()) && reasons.exist() && db.count("SELECT count(*) FROM \"PerfKpi\" WHERE"
                 + " \"organizationId\" = ? AND \"sourceKey\" = ANY(?)", org(), offered) == offered.size()));
         if (ready) {
             return;
@@ -86,13 +88,16 @@ public class PerfSetup {
                 BANDS.forEach(this::insertBand);
                 grid.createDefaults();
             }
+            // the lock keeps a second first user from adding them too
+            db.rows("SELECT 1 FROM \"PerfSettings\" WHERE \"organizationId\" = ? FOR UPDATE", org());
             addAutomaticKpis();
+            if (!reasons.exist()) {
+                reasons.createDefaults();
+            }
         });
     }
 
     private void addAutomaticKpis() {
-        // the lock keeps a second first user from adding them too
-        db.rows("SELECT 1 FROM \"PerfSettings\" WHERE \"organizationId\" = ? FOR UPDATE", org());
         Set<String> known = new HashSet<>(db.strings("SELECT \"sourceKey\" FROM \"PerfKpi\" WHERE \"organizationId\" = ?"
                 + " AND \"sourceKey\" IS NOT NULL", org()));
         Set<String> codes = new HashSet<>(db.strings("SELECT upper(code) FROM \"PerfKpi\" WHERE \"organizationId\" = ?",

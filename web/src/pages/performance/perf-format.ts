@@ -1,7 +1,7 @@
 import type { Tone } from '@/components/list';
 import type {
-  ApprovalDocument, Approver, FilterKey, Goal, Level, Measured, Method, PeriodType, Progress, ScorecardRow, ScorecardStatus,
-  TargetVersion, Unit,
+  ApprovalDocument, Approver, ExistingTarget, FilterKey, Goal, Level, Measured, Method, PeriodType, Progress, ScorecardRow,
+  ScorecardStatus, TargetVersion, Unit,
 } from '@/features/performance/api';
 import { dateAs, money, wallDate, wallDay } from '@/lib/format';
 import { currentLang, tx } from '@/lib/i18n/tx';
@@ -71,6 +71,9 @@ export const areaLabel = (area: string) => AREA_LABEL[area] ?? area;
 export const DOCUMENT_LABEL: Record<ApprovalDocument, string> = {
   performance_targets: tx('Targets'), performance_target_change: tx('Target changes'), performance_evaluation: tx('Evaluation'),
 };
+
+/** A target that exists already (LIF-11). */
+export const SOURCE_LABEL: Record<ExistingTarget['kind'], string> = { sales_target: tx('Sales target'), budget: tx('Approved budget') };
 
 export const APPROVER_LABEL: Record<Approver, string> = {
   department_manager: tx('Department manager'), line_manager: tx('Line manager of the person who asks'), role: tx('Role'), user: tx('Named people'),

@@ -4,6 +4,8 @@ import com.inventoryerp.performance.spi.KpiDescriptor;
 import com.inventoryerp.performance.spi.KpiParts;
 import com.inventoryerp.performance.spi.KpiQuery;
 import com.inventoryerp.performance.spi.KpiSource;
+import com.inventoryerp.performance.spi.KpiTarget;
+import com.inventoryerp.performance.spi.KpiTargetQuery;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +51,13 @@ class PerfKpiSources {
             throw new IllegalStateException("No module measures " + query.key());
         }
         return source.measure(query);
+    }
+
+    /** The targets other modules hold for this KPI; none for a typed-in one. */
+    List<KpiTarget> targets(KpiTargetQuery query) {
+        load();
+        KpiSource source = sources.get(query.key());
+        return source == null ? List.of() : source.targets(query);
     }
 
     /** On first use and not at start-up: the sources need half of the application. */

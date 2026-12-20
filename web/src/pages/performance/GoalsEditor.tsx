@@ -1,18 +1,18 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Scale, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Link2, Plus, Scale, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  useFilterOptions, useKpis, type FilterKey, type Goal, type Kpi, type Level, type PeriodType, type Scorecard,
+  useExistingTargets, useFilterOptions, useKpis, type FilterKey, type Goal, type Kpi, type Level, type PeriodType, type Scorecard,
 } from '@/features/performance/api';
 import { Field, selectClass } from '@/pages/hr/hr-ui';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
-import { draftOf, equalWeights, fits, openPoints, type GoalDraft } from './goal-editor';
-import { FILTER_LABEL, METHOD_LABEL, PERIOD_LABEL, UNIT_LABEL, areaLabel, periodLabel } from './perf-format';
+import { copied, draftOf, equalWeights, fits, openPoints, typedTarget, type GoalDraft } from './goal-editor';
+import { FILTER_LABEL, METHOD_LABEL, PERIOD_LABEL, SOURCE_LABEL, UNIT_LABEL, areaLabel, figure, periodLabel } from './perf-format';
 import { comparedPeriods, type PerfPeriods } from './perf-periods';
 import { EarlierFigures, Note } from './perf-ui';
 
@@ -25,9 +25,13 @@ function refusal(kpi: Kpi, period: PeriodType): string | null {
 }
 
 /** The goals of one scorecard: choose a KPI, what it measures, the target and the weight. */
-export function GoalsEditor({ level, periodType, goals, onChange, saved }: {
+export function GoalsEditor({ level, ownerId, periodType, date, goals, onChange, saved }: {
   level: Level;
+  /** Missing until somebody is chosen. */
+  ownerId?: string;
   periodType: PeriodType;
+  /** Any day of the period. */
+  date: string;
   goals: GoalDraft[];
   onChange: (goals: GoalDraft[]) => void;
   /** The stored scorecard: earlier figures are known for its goals. */
@@ -59,7 +63,8 @@ export function GoalsEditor({ level, periodType, goals, onChange, saved }: {
       <ol className="space-y-3">
         {goals.map((g, i) => (
           <li key={g.key}>
-            <GoalCard goal={g} kpi={kpis.find((k) => k.id === g.kpi.id)} level={level} first={i === 0} last={i === goals.length - 1}
+            <GoalCard goal={g} kpi={kpis.find((k) => k.id === g.kpi.id)} level={level} ownerId={ownerId} periodType={periodType} date={date}
+              first={i === 0} last={i === goals.length - 1}
               onPut={(patch) => put(g.key, patch)} onUp={() => move(i, i - 1)} onDown={() => move(i, i + 1)}
               onRemove={() => onChange(goals.filter((x) => x.key !== g.key))}
               stored={saved?.goals.find((x) => x.id === g.id)} periods={saved && comparedPeriods(saved)} />
@@ -83,10 +88,13 @@ export function GoalsEditor({ level, periodType, goals, onChange, saved }: {
   );
 }
 
-function GoalCard({ goal, kpi, level, first, last, stored, periods, onPut, onUp, onDown, onRemove }: {
+function GoalCard({ goal, kpi, level, ownerId, periodType, date, first, last, stored, periods, onPut, onUp, onDown, onRemove }: {
   goal: GoalDraft;
   kpi: Kpi | undefined;
   level: Level;
+  ownerId: string | undefined;
+  periodType: PeriodType;
+  date: string;
   first: boolean;
   last: boolean;
   stored: Goal | undefined;
@@ -118,7 +126,7 @@ function GoalCard({ goal, kpi, level, first, last, stored, periods, onPut, onUp,
       </div>
       <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field label={`${tx('Target')} (${unit})`} htmlFor={`${id}-target`}>
-          <Input id={`${id}-target`} inputMode="decimal" value={goal.target} onChange={(e) => onPut({ target: e.target.value })} />
+          <Input id={`${id}-target`} inputMode="decimal" value={goal.target} onChange={(e) => onPut(typedTarget(goal, e.target.value))} />
         </Field>
         <Field label={tx('Weight in %')} htmlFor={`${id}-weight`}>
           <Input id={`${id}-weight`} inputMode="decimal" value={goal.weight} onChange={(e) => onPut({ weight: e.target.value })} />
@@ -143,6 +151,20 @@ function GoalCard({ goal, kpi, level, first, last, stored, periods, onPut, onUp,
             }} />
         ))}
       </div>
+      {goal.kpi.automatic && (level === 'company' || ownerId) && (
+        <CopiedTarget goal={goal} stored={stored} level={level} ownerId={ownerId} periodType={periodType} date={date} onPut={onPut} />
+      )}
+      {!goal.kpi.automatic && level !== 'employee' && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={goal.rollUp} onChange={(e) => onPut({ rollUp: e.target.checked })} />
+          <span>{tx('Add up the figures of the goals handed down from this one')}
+            <span className="block text-xs text-muted-foreground">{tx('Nobody types figures in here then.')}</span>
+          </span>
+        </label>
+      )}
+      {stored?.handedDownFrom && (
+        <p className="text-xs text-muted-foreground">{tx('Handed down from {{name}}', { name: stored.handedDownFrom.owner })}</p>
+      )}
       {goal.kpi.unit === 'number' && goal.kpi.method === 'sum' && filters.includes('productCategoryId') && !goal.filters.productCategoryId && (
         <Note>{tx('Units are counted in each product’s base unit. Choose a product category if pieces, kilograms and litres would be added together.')}</Note>
       )}
@@ -158,6 +180,39 @@ function GoalCard({ goal, kpi, level, first, last, stored, periods, onPut, onUp,
     </div>
   );
 }
+
+/** Targets the company already has: one click copies the number, and a later change of it is shown (LIF-11). */
+function CopiedTarget({ goal, stored, level, ownerId, periodType, date, onPut }: {
+  goal: GoalDraft; stored: Goal | undefined; level: Level; ownerId: string | undefined; periodType: PeriodType; date: string;
+  onPut: (patch: Partial<GoalDraft>) => void;
+}) {
+  const found = useExistingTargets({
+    level, ownerId: level === 'company' ? undefined : ownerId, periodType, date, kpiId: goal.kpi.id, scope: goal.scope,
+    filters: Object.fromEntries(Object.entries(goal.filters).map(([k, v]) => [k, v.id])),
+  }, true);
+  const source = goal.source;
+  const changed = source && stored?.source?.kind === source.kind && stored.source.id === source.id ? stored.source : null;
+  const offers = (found.data ?? []).filter((o) => !(source && o.kind === source.kind && o.id === source.id && o.amount === source.amount));
+  if (!source && !offers.length) return null;
+  return (
+    <div className="space-y-1.5 text-sm">
+      {source && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden />{tx('Copied from: {{source}}', { source: sourceName(source) })}
+        </p>
+      )}
+      {changed?.gone && <Note tone="warning">{tx('It does not exist any more.')}</Note>}
+      {changed && changed.now !== null && <Note tone="warning">{tx('It says {{amount}} now. The target here stays as it was copied.', { amount: figure(changed.now, goal.kpi) })}</Note>}
+      {offers.map((o) => (
+        <Button key={`${o.kind}-${o.id}`} type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal text-start" onClick={() => onPut(copied(o))}>
+          <Link2 className="me-1.5 h-4 w-4 shrink-0" aria-hidden />{tx('Use {{source}}: {{amount}}', { source: sourceName(o), amount: figure(o.amount, goal.kpi) })}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+const sourceName = (s: { kind: keyof typeof SOURCE_LABEL; name: string | null }) => [SOURCE_LABEL[s.kind], s.name].filter(Boolean).join(' ');
 
 function FilterField({ filter, required, value, onPick }: {
   filter: FilterKey;

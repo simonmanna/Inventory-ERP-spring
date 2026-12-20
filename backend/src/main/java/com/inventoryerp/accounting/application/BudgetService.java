@@ -364,6 +364,40 @@ public class BudgetService {
         return new ExpenseUse(budget, actual);
     }
 
+    /** What an approved budget plans for some months, in the sections of the profit and loss report. */
+    record Plan(String id, String name, Map<String, BigDecimal> sections) {
+
+        BigDecimal section(String key) {
+            return sections.getOrDefault(key, BigDecimal.ZERO);
+        }
+    }
+
+    /**
+     * The approved budgets of the whole company or of one cost centre that cover the months from {@code from} to
+     * {@code to} (performance module, LIF-11). A budget for one branch is left out: the ledger figures it would be
+     * compared with are those of the company.
+     */
+    List<Plan> approvedPlans(YearMonth from, YearMonth to, String costCenterId) {
+        List<Plan> out = new ArrayList<>();
+        for (Map<String, Object> b : SqlRows.list(jdbc.sql("SELECT id, name FROM \"Budget\" WHERE \"organizationId\" = ?"
+                + " AND \"deletedAt\" IS NULL AND status = 'approved' AND \"branchId\" IS NULL AND \"costCenterId\" IS NOT"
+                + " DISTINCT FROM ?::text AND date_trunc('month', \"startDate\") <= ?::date AND date_trunc('month',"
+                + " \"endDate\") >= ?::date ORDER BY \"startDate\" DESC, name").params(java.util.Arrays.asList(org(),
+                        costCenterId, from.atDay(1).toString(), to.atDay(1).toString())))) {
+            Map<String, BigDecimal> planned = new LinkedHashMap<>();
+            for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT \"accountId\", sum(amount) AS amount FROM"
+                    + " \"BudgetLine\" WHERE \"budgetId\" = ? AND period >= ? AND period <= ? GROUP BY 1").params(
+                            b.get("id"), from.toString(), to.toString()))) {
+                planned.put((String) l.get("accountId"), SqlRows.dec(l, "amount"));
+            }
+            Map<String, BigDecimal> sections = new LinkedHashMap<>();
+            accounts.meta(planned.keySet()).forEach((id, a) -> sections.merge(String.valueOf(a.reportSection()),
+                    planned.get(id), BigDecimal::add));
+            out.add(new Plan((String) b.get("id"), (String) b.get("name"), sections));
+        }
+        return out;
+    }
+
     /**
      * Per account: budget, actual, variance (actual - budget), variance % and whether it is favourable (income above
      * / expense below budget), with a monthly breakdown; totals for income, expense and net. {@code from} / {@code to}

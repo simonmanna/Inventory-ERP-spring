@@ -17,7 +17,7 @@ public class RoutedEventCatalog {
 
     /** Areas in display order; also the notification categories a user can opt out of. */
     public static final List<String> AREAS = List.of("sales", "purchasing", "inventory", "projects", "helpdesk", "hr",
-            "fleet", "maintenance", "production", "quality");
+            "fleet", "maintenance", "production", "quality", "performance");
 
     public static final List<String> CHANNELS = List.of("in_app", "email", "push", "sms");
 

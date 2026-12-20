@@ -16,8 +16,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * The night of one company (OPS-1): decisions whose event was lost, periods that ended, and the figures up to yesterday.
- * Running it again changes nothing, because each goal has one value per day.
+ * The night of one company (OPS-1): decisions whose event was lost, periods that ended, the figures up to yesterday, what
+ * the sources say about closed scorecards, and reminders. Running it again changes nothing, because each goal has one
+ * value per day and each reminder is noted.
  */
 @Service
 public class PerfNightlyService {
@@ -27,16 +28,23 @@ public class PerfNightlyService {
     private final PerfDb db;
     private final PerfFigures figures;
     private final PerfComparisons comparisons;
-    private final PerfScorecardService scorecards;
+    private final PerfEvaluations evaluations;
+    private final PerfReminders reminders;
+    private final PerfNotices notices;
+    private final PerfLifecycle life;
     private final AuditService audit;
     private final TransactionTemplate tx;
 
-    PerfNightlyService(PerfDb db, PerfFigures figures, PerfComparisons comparisons, PerfScorecardService scorecards,
-            AuditService audit, PlatformTransactionManager txm) {
+    PerfNightlyService(PerfDb db, PerfFigures figures, PerfComparisons comparisons, PerfEvaluations evaluations,
+            PerfReminders reminders, PerfNotices notices, PerfLifecycle life, AuditService audit,
+            PlatformTransactionManager txm) {
         this.db = db;
         this.figures = figures;
         this.comparisons = comparisons;
-        this.scorecards = scorecards;
+        this.evaluations = evaluations;
+        this.reminders = reminders;
+        this.notices = notices;
+        this.life = life;
         this.audit = audit;
         this.tx = new TransactionTemplate(txm);
     }
@@ -45,7 +53,7 @@ public class PerfNightlyService {
     public int run() {
         LocalDate today = BusinessZone.today();
         tx.execute(s -> db.strings("SELECT s.id FROM \"PerfScorecard\" s JOIN \"ApprovalRequest\" r ON r.id = s.\"requestId\""
-                + " WHERE s.\"organizationId\" = ? AND r.status <> 'pending'", org())).forEach(scorecards::settle);
+                + " WHERE s.\"organizationId\" = ? AND r.status <> 'pending'", org())).forEach(life::settle);
         tx.executeWithoutResult(s -> endPeriods(today));
         // calculated since the company's midnight, by this job or by Refresh after it: nothing new to add
         List<String> due = tx.execute(s -> db.strings("SELECT id FROM \"PerfScorecard\" WHERE \"organizationId\" = ? AND"
@@ -57,16 +65,19 @@ public class PerfNightlyService {
                     + failed);
         }
         comparisons.calculate(tx.execute(s -> comparisons.due(null)));
+        evaluations.check(tx.execute(s -> evaluations.dueForCheck()));
+        reminders.send(today);
         return due.size();
     }
 
     /** Active → Review on the day after the last one (EVA-1). */
     private void endPeriods(LocalDate today) {
-        for (String id : db.strings("UPDATE \"PerfScorecard\" SET status = 'review', version = version + 1, \"updatedAt\" = "
-                + PerfDb.NOW + " WHERE \"organizationId\" = ? AND status = 'active' AND \"endDate\" < ? RETURNING id", org(),
+        for (String id : db.strings("UPDATE \"PerfScorecard\" SET status = 'review', \"reviewAt\" = " + PerfDb.NOW + ","
+                + " version = version + 1, \"updatedAt\" = " + PerfDb.NOW + " WHERE \"organizationId\" = ? AND status = 'active' AND \"endDate\" < ? RETURNING id", org(),
                 today)) {
             audit.recordWithCommand(AuditInput.of("PerfScorecard", id, "update", Obj.of("status", "active"),
                     Obj.of("status", "review")));
+            notices.evaluationDue(id);
         }
     }
 }

@@ -12,6 +12,8 @@ import com.inventoryerp.performance.spi.KpiOwner;
 import com.inventoryerp.performance.spi.KpiParts;
 import com.inventoryerp.performance.spi.KpiQuery;
 import com.inventoryerp.performance.spi.KpiSource;
+import com.inventoryerp.performance.spi.KpiTarget;
+import com.inventoryerp.performance.spi.KpiTargetQuery;
 import com.inventoryerp.performance.spi.KpiUnit;
 import com.inventoryerp.sales.application.SalesReportKit.Filter;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
@@ -111,6 +113,37 @@ class SalesKpiSource implements KpiSource {
             out.put(o.key(), KpiParts.of(part, two ? whole : null)); // nothing sold is a real zero (CAL-6)
         }
         return out;
+    }
+
+    /** LIF-11: the sales targets of the same measure, person or team, days, branch and category. */
+    @Override
+    public List<KpiTarget> targets(KpiTargetQuery q) {
+        String metric = switch (q.key()) {
+            case NET_SALES, UNITS -> "revenue";
+            case PROFIT -> "gross_profit";
+            case ORDERS -> "order_count";
+            case CUSTOMERS -> "new_customers";
+            case CASH -> "collection";
+            default -> null;
+        };
+        boolean fits = switch (q.level()) {
+            case "company" -> true;
+            case "team" -> q.salesTeamId() != null;
+            case "employee" -> q.userId() != null;
+            default -> false; // sales targets know no departments
+        };
+        if (metric == null || !fits) {
+            return List.of();
+        }
+        String amount = UNITS.equals(q.key()) ? "t.quantity" : "t.amount";
+        return db.rows("SELECT t.id, " + amount + " AS amount FROM \"SalesTarget\" t WHERE t.\"organizationId\" = ? AND"
+                        + " COALESCE(t.metric, 'revenue') = ? AND t.month = ? AND " + SalesTargetService.PERIOD_END + " = ? AND"
+                        + " t.\"salespersonId\" IS NOT DISTINCT FROM ?::text AND t.\"teamId\" IS NOT DISTINCT FROM ?::text"
+                        + " AND t.\"branchId\" IS NOT DISTINCT FROM ?::text AND t.\"productCategoryId\" IS NOT DISTINCT"
+                        + " FROM ?::text AND " + amount + " > 0 ORDER BY t.\"createdAt\", t.id", org(), metric, q.from(), q.to(),
+                        q.userId(), q.salesTeamId(), q.filter(KpiFilter.BRANCH), q.filter(KpiFilter.CATEGORY)).stream()
+                .map(r -> new KpiTarget(KpiTarget.SALES_TARGET, str(r.get("id")), null, dec(r.get("amount")),
+                        Permissions.SALES__REPORT_READ)).toList();
     }
 
     private List<Share> shares(String sql, List<Object> params) {

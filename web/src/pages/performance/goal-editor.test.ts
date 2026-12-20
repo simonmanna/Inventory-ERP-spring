@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Kpi } from '@/features/performance/api';
-import { draftOf, equalWeights, fits, formOf, isNumber, numberText, openPoints, totalWeight } from './goal-editor';
+import type { ExistingTarget, Kpi } from '@/features/performance/api';
+import { copied, draftOf, equalWeights, fits, formOf, isNumber, numberText, openPoints, totalWeight, typedTarget } from './goal-editor';
 
 const kpi = (over: Partial<Kpi> = {}): Kpi => ({
   id: 'k', code: 'K', name: 'Net sales', description: null, area: 'sales', method: 'sum', unit: 'money', unitLabel: null,
@@ -40,7 +40,22 @@ describe('goal editor', () => {
 
   it('sends ids only and leaves empty fields out of the figures', () => {
     const g = { ...draftOf(kpi(), 'team'), filters: { branchId: { id: 'b1', name: 'Main' } }, target: '50,000', expectation: ' ' };
-    expect(formOf(g)).toEqual({ kpiId: 'k', scope: 'people', filters: { branchId: 'b1' }, expectation: null, target: '50000', weight: null });
+    expect(formOf(g)).toEqual({
+      kpiId: 'k', scope: 'people', filters: { branchId: 'b1' }, expectation: null, target: '50000', weight: null, rollUp: false, source: null,
+    });
+  });
+
+  it('keeps the source of a copied target until another number is typed (LIF-11)', () => {
+    const from: ExistingTarget = { kind: 'budget', id: 'b1', name: 'Budget 2027', amount: 50000 };
+    const g = { ...draftOf(kpi(), 'department'), ...copied(from) };
+    expect(formOf(g)).toMatchObject({ target: '50000', source: { kind: 'budget', id: 'b1' } });
+    expect(typedTarget(g, '50,000').source).toBe(from); // the same number in another spelling
+    expect(typedTarget(g, '51000')).toEqual({ target: '51000', source: null });
+    expect(typedTarget(g, '').source).toBeNull();
+  });
+
+  it('says when a goal adds up the goals below it (LIF-10)', () => {
+    expect(formOf({ ...draftOf(kpi({ automatic: false }), 'company'), rollUp: true }).rollUp).toBe(true);
   });
 
   it('names what is missing before submitting', () => {

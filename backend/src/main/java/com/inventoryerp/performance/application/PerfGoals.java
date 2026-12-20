@@ -6,6 +6,7 @@ import static com.inventoryerp.performance.application.PerfDb.org;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
 import com.inventoryerp.performance.application.PerfScorecardService.GoalInput;
+import com.inventoryerp.performance.application.PerfScorecardService.SourceInput;
 import com.inventoryerp.performance.spi.KpiDescriptor;
 import com.inventoryerp.performance.spi.KpiFilter;
 import com.inventoryerp.shared.web.ApiException;
@@ -40,11 +41,13 @@ class PerfGoals {
     private final PerfDb db;
     private final PerfKpiSources sources;
     private final PerfKpiService kpis;
+    private final PerfTargets targets;
 
-    PerfGoals(PerfDb db, PerfKpiSources sources, PerfKpiService kpis) {
+    PerfGoals(PerfDb db, PerfKpiSources sources, PerfKpiService kpis, PerfTargets targets) {
         this.db = db;
         this.sources = sources;
         this.kpis = kpis;
+        this.targets = targets;
     }
 
     /** The goals that are part of the scorecard, in their order. */
@@ -55,8 +58,11 @@ class PerfGoals {
 
     // ---- draft -----------------------------------------------------------------------------------------------------
 
-    /** Replaces the goals of a draft by {@code inputs}. Without any weight typed in, all goals weigh the same. */
-    void replace(Map<String, Object> scorecard, List<GoalInput> inputs, Viewer viewer) {
+    /**
+     * Replaces the goals of a draft by {@code inputs} and returns their ids in the same order. Without any weight typed in,
+     * all goals weigh the same.
+     */
+    List<String> replace(Map<String, Object> scorecard, List<GoalInput> inputs, Viewer viewer) {
         String scorecardId = (String) scorecard.get("id");
         Map<String, Map<String, Object>> existing = byId(active(scorecardId));
         List<Checked> goals = check(scorecard, inputs, existing, viewer);
@@ -65,27 +71,89 @@ class PerfGoals {
         // all off first and back on one by one, so that two goals can swap their filters
         db.update("UPDATE \"PerfGoal\" SET state = 'removed' WHERE \"scorecardId\" = ? AND \"organizationId\" = ? AND"
                 + " state = 'active'", scorecardId, org());
+        List<String> ids = new ArrayList<>();
         for (int i = 0; i < goals.size(); i++) {
             Checked g = goals.get(i);
+            Map<String, Object> was = g.input().id() == null ? null : existing.get(g.input().id());
             Map<String, Object> data = Obj.of("state", "active", "sortOrder", i, "scope", g.scope(), "filters",
                     g.filters(), "filterNames", g.filterNames(), "expectation",
                     PerfKpiService.blankToNull(g.input().expectation()), "target", g.input().target(), "weight",
-                    weights.get(i));
-            if (g.input().id() != null) {
+                    weights.get(i), "rollUp", g.input().rollUp(), "targetSource", targets.source(scorecard, g.input(),
+                            (String) g.kpi().get("sourceKey"), g.scope(), g.filters(), was));
+            if (was != null) {
+                ids.add(g.input().id());
                 db.patch("PerfGoal", g.input().id(), data);
-                Map<String, Object> was = existing.get(g.input().id());
                 if (!g.scope().equals(was.get("scope")) || !g.filters().equals(strings(was.get("filters")))) {
                     db.update("DELETE FROM \"PerfGoalComparison\" WHERE \"goalId\" = ? AND \"organizationId\" = ?",
                             g.input().id(), org()); // it measures something else now
                 }
             } else {
-                db.insert("PerfGoal", Obj.merge(copyOf(g.kpi()), Obj.merge(data, Obj.of("scorecardId", scorecardId))));
+                ids.add(db.insert("PerfGoal", Obj.merge(copyOf(g.kpi()), Obj.merge(data, Obj.of("scorecardId",
+                        scorecardId)))));
             }
         }
         // what was never submitted leaves no trace; what was stays for the history
         db.update("DELETE FROM \"PerfGoal\" g WHERE g.\"scorecardId\" = ? AND g.\"organizationId\" = ? AND g.state ="
                 + " 'removed' AND NOT EXISTS (SELECT 1 FROM \"PerfGoalTarget\" t WHERE t.\"goalId\" = g.id)", scorecardId,
                 org());
+        return ids;
+    }
+
+    /** A stored goal as the form sends it back unchanged. */
+    private static GoalInput input(Map<String, Object> g) {
+        Map<String, String> source = strings(g.get("targetSource"));
+        return new GoalInput((String) g.get("id"), (String) g.get("kpiId"), (String) g.get("scope"),
+                strings(g.get("filters")), (String) g.get("expectation"), dec(g.get("target")), dec(g.get("weight")),
+                Boolean.TRUE.equals(g.get("rollUp")), source.isEmpty() ? null : new SourceInput(source.get("kind"),
+                        source.get("id")));
+    }
+
+    /**
+     * LIF-7: puts the goals of one scorecard on the empty draft of another period, without their targets. Returns the ones
+     * that cannot be used any more, with the reason.
+     */
+    List<Map<String, Object>> copy(String fromId, Map<String, Object> draft, Viewer viewer) {
+        List<GoalInput> inputs = new ArrayList<>();
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        for (Map<String, Object> g : active(fromId)) {
+            GoalInput was = input(g);
+            GoalInput in = new GoalInput(null, was.kpiId(), was.scope(), was.filters(), was.expectation(), null, was.weight(),
+                    was.rollUp(), null);
+            try {
+                check(draft, in, null, viewer);
+                inputs.add(in);
+            } catch (ApiException e) {
+                skipped.add(Obj.of("name", g.get("name"), "reason", e.getMessage()));
+            }
+        }
+        replace(draft, inputs, viewer);
+        return skipped;
+    }
+
+    /** LIF-10: somebody below can be measured for it on their own. */
+    boolean canHandDown(Map<String, Object> goal, Map<String, Object> scorecard) {
+        KpiDescriptor d = sources.find((String) goal.get("sourceKey"));
+        return !"employee".equals(scorecard.get("level")) && (goal.get("sourceKey") == null || d != null && d.people());
+    }
+
+    /**
+     * LIF-10: puts a goal of the level above on this draft with its share of the target, or changes the share when the goal
+     * is there already. Without a weight it weighs what it weighs above.
+     */
+    void handDown(Map<String, Object> draft, Map<String, Object> above, BigDecimal target, BigDecimal weight,
+            Viewer viewer) {
+        List<Map<String, Object>> now = active((String) draft.get("id"));
+        Map<String, String> filters = strings(above.get("filters"));
+        Map<String, Object> there = now.stream().filter(g -> above.get("id").equals(g.get("parentGoalId"))).findFirst()
+                .or(() -> now.stream().filter(g -> above.get("kpiId").equals(g.get("kpiId")) && "people".equals(g.get("scope"))
+                        && filters.equals(strings(g.get("filters")))).findFirst()).orElse(null);
+        List<GoalInput> inputs = new ArrayList<>(now.stream().map(PerfGoals::input).toList());
+        int at = there == null ? inputs.size() : now.indexOf(there);
+        GoalInput was = there == null ? new GoalInput(null, (String) above.get("kpiId"), "people", filters,
+                (String) above.get("expectation"), null, dec(above.get("weight")), false, null) : inputs.remove(at);
+        inputs.add(at, new GoalInput(was.id(), was.kpiId(), was.scope(), was.filters(), was.expectation(), target,
+                weight == null ? was.weight() : weight, was.rollUp(), null));
+        db.patch("PerfGoal", replace(draft, inputs, viewer).get(at), Obj.of("parentGoalId", above.get("id")));
     }
 
     /** The KPI's definition as the goal keeps it (KPI-7). */
@@ -171,6 +239,10 @@ class PerfGoals {
         boolean changed = was == null || !scope.equals(was.get("scope")) || !filters.equals(strings(was.get("filters")));
         if (d != null && changed) {
             assertMayAdd(d, name, scope, filters.get(KpiFilter.BRANCH.key()), viewer);
+        }
+        if (in.rollUp() && (d != null || "employee".equals(scorecard.get("level")))) {
+            throw ApiException.badRequest(d != null ? name + " is measured by the system and cannot be added up from other"
+                    + " goals" : "Nothing can be handed down from the scorecard of an employee");
         }
         BigDecimal w = in.weight();
         if (w != null && (w.signum() <= 0 || w.compareTo(HUNDRED) > 0 || w.stripTrailingZeros().scale() > 2)) {
@@ -272,8 +344,8 @@ class PerfGoals {
     int propose(String scorecardId, String requestId, String reason) {
         int version = nextVersion(scorecardId);
         for (Map<String, Object> g : active(scorecardId)) {
-            insertTarget(scorecardId, (String) g.get("id"), version, dec(g.get("target")), dec(g.get("weight")), reason,
-                    requestId);
+            insertTarget(scorecardId, (String) g.get("id"), version, dec(g.get("target")), dec(g.get("weight")),
+                    g.get("targetSource"), reason, requestId);
         }
         return version;
     }
@@ -284,10 +356,10 @@ class PerfGoals {
     }
 
     private void insertTarget(String scorecardId, String goalId, int version, BigDecimal target, BigDecimal weight,
-            String reason, String requestId) {
+            Object source, String reason, String requestId) {
         db.insert("PerfGoalTarget", Obj.of("scorecardId", scorecardId, "goalId", goalId, "version", version, "target",
-                target, "weight", weight, "state", "proposed", "reason", reason, "requestId", requestId, "proposedAt",
-                PerfDb.now(), "proposedById", PerfDb.user()));
+                target, "weight", weight, "targetSource", source, "state", "proposed", "reason", reason, "requestId",
+                requestId, "proposedAt", PerfDb.now(), "proposedById", PerfDb.user()));
     }
 
     // ---- target change (LIF-3) -------------------------------------------------------------------------------------
@@ -304,7 +376,8 @@ class PerfGoals {
         List<Asked> asked = new ArrayList<>();
         for (Checked g : goals) {
             Map<String, Object> was = g.input().id() == null ? null : existing.get(g.input().id());
-            if (was != null && (!g.scope().equals(was.get("scope")) || !g.filters().equals(strings(was.get("filters"))))) {
+            if (was != null && (!g.scope().equals(was.get("scope")) || !g.filters().equals(strings(was.get("filters")))
+                    || g.input().rollUp() != Boolean.TRUE.equals(was.get("rollUp")))) {
                 throw ApiException.badRequest("What " + was.get("name") + " measures cannot change any more. Take it off"
                         + " and add it again with the other filters");
             }
@@ -322,16 +395,19 @@ class PerfGoals {
         for (int i = 0; i < goals.size(); i++) {
             Checked g = goals.get(i);
             String id = g.input().id();
+            Map<String, Object> source = targets.source(scorecard, g.input(), (String) g.kpi().get("sourceKey"), g.scope(),
+                    g.filters(), id == null ? null : existing.get(id));
             if (id == null) {
                 id = db.insert("PerfGoal", Obj.merge(copyOf(g.kpi()), Obj.of("scorecardId", scorecardId, "state",
                         "proposed", "sortOrder", i, "scope", g.scope(), "filters", g.filters(), "filterNames",
-                        g.filterNames(), "expectation", PerfKpiService.blankToNull(g.input().expectation()))));
+                        g.filterNames(), "rollUp", g.input().rollUp(), "expectation", PerfKpiService.blankToNull(
+                                g.input().expectation()))));
             }
             kept.add(id);
-            insertTarget(scorecardId, id, version, g.input().target(), g.input().weight(), reason, null);
+            insertTarget(scorecardId, id, version, g.input().target(), g.input().weight(), source, reason, null);
         }
         existing.keySet().stream().filter(id -> !kept.contains(id))
-                .forEach(id -> insertTarget(scorecardId, id, version, null, null, reason, null));
+                .forEach(id -> insertTarget(scorecardId, id, version, null, null, null, reason, null));
         return version;
     }
 
@@ -347,8 +423,9 @@ class PerfGoals {
     /** The approved version takes effect and the one before it becomes history. */
     void putInForce(String scorecardId, int version) {
         Map<String, Map<String, Object>> asked = new HashMap<>();
-        db.rows("SELECT \"goalId\", target, weight FROM \"PerfGoalTarget\" WHERE \"scorecardId\" = ? AND version = ? AND"
-                + " \"organizationId\" = ?", scorecardId, version, org()).forEach(r -> asked.put((String) r.get("goalId"), r));
+        db.rows("SELECT \"goalId\", target, weight, \"targetSource\" FROM \"PerfGoalTarget\" WHERE \"scorecardId\" = ? AND"
+                + " version = ? AND \"organizationId\" = ?", scorecardId, version, org()).forEach(r -> asked.put((String) r
+                        .get("goalId"), r));
         // goals that go first: the place of a goal taken off may be wanted by a new one with the same filters
         asked.forEach((goalId, t) -> {
             if (t.get("target") == null) {
@@ -358,7 +435,7 @@ class PerfGoals {
         asked.forEach((goalId, t) -> {
             if (t.get("target") != null) {
                 db.patch("PerfGoal", goalId, Obj.of("state", "active", "target", t.get("target"), "weight",
-                        t.get("weight")));
+                        t.get("weight"), "targetSource", t.get("targetSource")));
             }
         });
         db.update("UPDATE \"PerfGoalTarget\" SET state = 'replaced' WHERE \"scorecardId\" = ? AND \"organizationId\" = ?"

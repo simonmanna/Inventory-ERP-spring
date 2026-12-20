@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.files.FilesService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
 import com.inventoryerp.performance.spi.KpiMethod;
@@ -29,20 +30,24 @@ public class PerfEntryService {
     /** {@code whole} is the second part of an average, ratio or difference. */
     public record EntryInput(LocalDate date, BigDecimal part, BigDecimal whole, String note) {}
 
+    private static final String FILE_OWNER = "performance_entry";
+
     private final PerfDb db;
     private final PerfAccess access;
     private final PerfScorecards scorecards;
     private final PerfFigures figures;
     private final AuditService audit;
+    private final FilesService files;
     private final TransactionTemplate tx;
 
     PerfEntryService(PerfDb db, PerfAccess access, PerfScorecards scorecards, PerfFigures figures, AuditService audit,
-            PlatformTransactionManager txm) {
+            FilesService files, PlatformTransactionManager txm) {
         this.db = db;
         this.access = access;
         this.scorecards = scorecards;
         this.figures = figures;
         this.audit = audit;
+        this.files = files;
         this.tx = new TransactionTemplate(txm);
     }
 
@@ -52,15 +57,17 @@ public class PerfEntryService {
             Viewer viewer = access.viewer();
             Map<String, Object> goal = goal(goalId);
             Map<String, Object> card = card(goal, viewer);
-            List<Map<String, Object>> rows = db.rows("SELECT e.*, " + PerfScorecards.user("u") + " AS \"enteredBy\" FROM"
-                    + " \"PerfEntry\" e LEFT JOIN \"User\" u ON u.id = e.\"createdBy\" WHERE e.\"goalId\" = ? AND"
-                    + " e.\"organizationId\" = ? ORDER BY e.date DESC, e.\"createdAt\" DESC, e.id DESC", goalId, org());
+            // the figure that counts is the one typed last
+            List<Map<String, Object>> rows = db.rows("SELECT e.*, " + PerfScorecards.user("u") + " AS \"enteredBy\","
+                    + " f.filename AS \"fileName\" FROM \"PerfEntry\" e LEFT JOIN \"User\" u ON u.id = e.\"updatedBy\" LEFT"
+                    + " JOIN \"File\" f ON f.id = e.\"fileId\" WHERE e.\"goalId\" = ? AND e.\"organizationId\" = ? ORDER BY"
+                    + " e.date DESC, e.\"createdAt\" DESC, e.id DESC", goalId, org());
             return Obj.of("goal", PerfScorecards.goal(goal, card), "scorecard", Obj.of("id", card.get("id"), "owner",
                     card.get("ownerName"), "periodType", card.get("periodType"), "startDate", card.get("startDate"),
                     "endDate", card.get("endDate"), "status", card.get("status")), "canEnter",
-                    open(card) && mayEnter(viewer, card, goal), "entries", rows.stream().map(r -> {
+                    open(card) && !Boolean.TRUE.equals(goal.get("rollUp")) && mayEnter(viewer, card, goal), "entries", rows.stream().map(r -> {
                         Map<String, Object> out = PerfDb.json(r);
-                        out.remove("organizationId");
+                        List.of("organizationId", "fileId", "createdBy", "updatedBy").forEach(out::remove);
                         return out;
                     }).toList());
         });
@@ -90,16 +97,77 @@ public class PerfEntryService {
             Map<String, Object> before = entry(goalId, entryId);
             db.update("DELETE FROM \"PerfEntry\" WHERE id = ? AND \"organizationId\" = ?", entryId, org());
             audit.recordWithCommand(AuditInput.of("PerfEntry", entryId, "delete", json(goalId, input(before)), null));
+            removeFile(before);
         });
+    }
+
+    // ---- the file beside an entry ----------------------------------------------------------------------------------
+
+    /** Puts a file beside an entry, in place of the one that was there. */
+    public Map<String, Object> attach(String goalId, String entryId, String name, String contentType, byte[] bytes) {
+        locked(goalId, (goal, card) -> {
+            Map<String, Object> before = entry(goalId, entryId);
+            String fileId = (String) files.upload(name, contentType, bytes, FILE_OWNER, entryId).get("id");
+            setFile(goalId, before, fileId);
+        });
+        return list(goalId);
+    }
+
+    public Map<String, Object> detach(String goalId, String entryId) {
+        locked(goalId, (goal, card) -> {
+            Map<String, Object> before = entry(goalId, entryId);
+            if (before.get("fileId") == null) {
+                throw ApiException.notFound("File not found");
+            }
+            setFile(goalId, before, null);
+        });
+        return list(goalId);
+    }
+
+    /** A link that opens the file for one hour, for everybody who may read the goal. */
+    public Map<String, Object> file(String goalId, String entryId) {
+        return tx.execute(s -> {
+            card(goal(goalId), access.viewer());
+            String fileId = (String) entry(goalId, entryId).get("fileId");
+            if (fileId == null) {
+                throw ApiException.notFound("File not found");
+            }
+            return files.signDownload(fileId);
+        });
+    }
+
+    private void setFile(String goalId, Map<String, Object> entry, String fileId) {
+        String id = (String) entry.get("id");
+        db.patch("PerfEntry", id, Obj.of("fileId", fileId));
+        audit.recordWithCommand(AuditInput.of("PerfEntry", id, "update", Obj.of("goalId", goalId, "file",
+                fileName(entry.get("fileId"))), Obj.of("goalId", goalId, "file", fileName(fileId))));
+        removeFile(entry);
+    }
+
+    private String fileName(Object fileId) {
+        FilesService.FileMeta meta = fileId == null ? null : files.meta((String) fileId);
+        return meta == null ? null : meta.filename();
+    }
+
+    private void removeFile(Map<String, Object> entry) {
+        if (entry.get("fileId") != null) {
+            files.remove((String) entry.get("fileId"));
+        }
     }
 
     private interface Write {
         void apply(Map<String, Object> goal, Map<String, Object> card);
     }
 
-    /** Locks the scorecard, so that nothing is typed while its evaluation is being submitted, then shows the new figure. */
+    /** A change of what was typed in, with the new figure. */
     private Map<String, Object> write(String goalId, Write body) {
-        String scorecardId = tx.execute(s -> {
+        figures.calculate(List.of(locked(goalId, body)), BusinessZone.today());
+        return list(goalId);
+    }
+
+    /** Locks the scorecard, so that nothing is typed while its evaluation is being submitted. Returns its id. */
+    private String locked(String goalId, Write body) {
+        return tx.execute(s -> {
             Viewer viewer = access.viewer();
             Map<String, Object> goal = goal(goalId);
             db.rows("SELECT 1 FROM \"PerfScorecard\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE",
@@ -107,6 +175,9 @@ public class PerfEntryService {
             Map<String, Object> card = card(goal, viewer);
             if (goal.get("sourceKey") != null) {
                 throw ApiException.badRequest("The figures of " + goal.get("name") + " come from the system");
+            }
+            if (Boolean.TRUE.equals(goal.get("rollUp"))) {
+                throw ApiException.badRequest(goal.get("name") + " is added up from the goals handed down from it");
             }
             if (!mayEnter(viewer, card, goal)) {
                 throw ApiException.forbidden("Only the responsible person, the manager or the owner of the KPI can type"
@@ -118,8 +189,6 @@ public class PerfEntryService {
             body.apply(goal, card);
             return (String) card.get("id");
         });
-        figures.calculate(List.of(scorecardId), BusinessZone.today());
-        return list(goalId);
     }
 
     private static boolean open(Map<String, Object> card) {

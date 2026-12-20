@@ -25,4 +25,9 @@ public interface KpiSource {
      * an owner left out of the answer has no data (CAL-6). An exception keeps the last figures (SRC-4).
      */
     Map<String, KpiParts> measure(KpiQuery query);
+
+    /** Targets this module already holds for the KPI, for a goal to copy (LIF-11); none by default. */
+    default List<KpiTarget> targets(KpiTargetQuery query) {
+        return List.of();
+    }
 }

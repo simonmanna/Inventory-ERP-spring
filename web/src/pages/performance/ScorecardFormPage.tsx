@@ -17,6 +17,7 @@ import { tx } from '@/lib/i18n/tx';
 import { apiMessage, notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { GoalsEditor, OpenPoints, periodOf, readyToSubmit } from './GoalsEditor';
+import { ActionList } from './actions';
 import { afterSave } from './after-save';
 import { draftFrom, formOf, type GoalDraft } from './goal-editor';
 import { LEVEL_LABEL, PERIOD_LABEL } from './perf-format';
@@ -94,7 +95,7 @@ export function ScorecardNewPage() {
         </div>
         <Expectations value={expectations} onChange={setExpectations} />
       </div>
-      <GoalsEditor level={level} periodType={type} goals={goals} onChange={setGoals} />
+      <GoalsEditor level={level} ownerId={owner?.id} periodType={type} date={date ?? localDay()} goals={goals} onChange={setGoals} />
       <OpenPoints goals={goals} />
       {!has(PERMISSIONS.performance.manageAll) && (
         <p className="text-xs text-muted-foreground">{tx('You prepare scorecards for your own people, the teams you lead and the departments you manage.')}</p>
@@ -173,7 +174,13 @@ function EditForm({ card }: { card: Scorecard }) {
   return (
     <Shell title={card.owner.name} subtitle={`${LEVEL_LABEL[card.level]} · ${periodOf(card)}`} back={to}>
       <div className="rounded-xl border bg-card p-4 shadow-sm"><Expectations value={expectations} onChange={setExpectations} /></div>
-      <GoalsEditor level={card.level} periodType={card.periodType} goals={goals} onChange={setGoals} saved={card} />
+      {card.earlierActions.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-base font-semibold">{tx('Still open from earlier periods')}</h2>
+          <ActionList actions={card.earlierActions} withScorecard />
+        </section>
+      )}
+      <GoalsEditor level={card.level} ownerId={card.owner.id ?? undefined} periodType={card.periodType} date={card.startDate} goals={goals} onChange={setGoals} saved={card} />
       <OpenPoints goals={goals} />
       <Buttons busy={update.isPending || submit.isPending} canSave canSubmit={readyToSubmit(goals)} onSave={() => save(false)} onSubmit={() => save(true)}
         onCancel={() => navigate(to)} />
@@ -202,7 +209,7 @@ function ChangeForm({ card }: { card: Scorecard }) {
   return (
     <Shell title={tx('Change targets')} subtitle={`${card.owner.name} · ${periodOf(card)}`} back={to}>
       <Note>{tx('The present targets count until the change is approved. They stay in the history.')}</Note>
-      <GoalsEditor level={card.level} periodType={card.periodType} goals={goals} onChange={setGoals} saved={card} />
+      <GoalsEditor level={card.level} ownerId={card.owner.id ?? undefined} periodType={card.periodType} date={card.startDate} goals={goals} onChange={setGoals} saved={card} />
       <OpenPoints goals={goals} />
       <div className="grid gap-1.5">
         <Label htmlFor="reason">{tx('Why do the targets change?')} *</Label>

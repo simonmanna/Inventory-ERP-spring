@@ -2260,7 +2260,7 @@ Not verified yet: the tours driven by hand in a browser.
 ## Performance and goals (ADR-S104, extension: no Nest counterpart)
 
 [Spec](spec/performance.md). The specification and the ADR are the contract for five pull requests, each with an
-acceptance gate. V865–V868 are reserved.
+acceptance gate. Migrations: V865, V866 and V868 (V867 belongs to the delivery and returns work).
 - [x] Contract approved by the owner (2026-12-19); three client questions are open (spec 19.5)
 - [x] Existing reports count days in company time (spec SRC-3): ADR-S105, own pull request
 - [x] PR 1 foundation (V865): organisation teams, attendance check list, line managers as approvers, strict document
@@ -2286,7 +2286,17 @@ acceptance gate. V865–V868 are reserved.
 - [x] PR 3 screens: `/performance` (company), `/performance/scorecards`, `/performance/me`, `/performance/setup`; the
   previous period, the same period last year and the average of three beside each goal; a chart of every day. Tests:
   `PerfComparisonIT`, `goal-editor.test.ts`
-- [ ] PR 4 evaluation, PR 5 remaining KPIs, trends and reports
+- [x] PR 4 evaluation (V868): reasons and explanations, corrective actions, fixed results with "now X" beside them,
+  reopening, next period, leavers, handing down, targets copied from sales targets and budgets, seven notifications,
+  goal score of HR appraisals from closed scorecards (`ClosedResults`). Tests: `PerfEvaluationIT`, `PerfPlanningIT`,
+  `PerfActionIT`, `PerfAppraisalIT`, `PerfReminderIT`, `SalesLateCreditNoteIT`, `evaluation.test.ts`
+- [x] PUT /api/v1/performance/scorecards/:id/evaluation, PUT …/evaluation/comment, POST …/evaluation/submit, …/reopen,
+  …/end-early, …/next-period — PerfEvaluationController
+- [x] GET/POST /api/v1/performance/goals/:goalId/hand-down, GET /api/v1/performance/existing-targets —
+  PerfPlanningController
+- [x] GET/POST /api/v1/performance/actions, PATCH /api/v1/performance/actions/:id — PerfActionController
+- [x] GET /api/v1/performance/employees — PerfController; GET/PUT /api/v1/performance/reasons — PerfSetupController
+- [ ] PR 5 remaining KPIs, trends and reports
 
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 

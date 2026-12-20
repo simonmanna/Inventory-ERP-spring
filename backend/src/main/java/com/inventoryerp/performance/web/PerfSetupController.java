@@ -4,9 +4,11 @@ import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.performance.application.PerfApprovalGrid;
+import com.inventoryerp.performance.application.PerfReasons;
 import com.inventoryerp.performance.application.PerfSetup;
 import com.inventoryerp.performance.web.PerfRequests.BandsRequest;
 import com.inventoryerp.performance.web.PerfRequests.GridRequest;
+import com.inventoryerp.performance.web.PerfRequests.ReasonsRequest;
 import com.inventoryerp.performance.web.PerfRequests.SettingsRequest;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -18,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** {@code /performance/settings|rating-bands|approval-setup}: the setup screen. */
+/** {@code /performance/settings|rating-bands|reasons|approval-setup}: the setup screen. */
 @RestController
 @RequestMapping("/performance")
 @RequiresModule("performance")
@@ -26,10 +28,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class PerfSetupController {
 
     private final PerfSetup setup;
+    private final PerfReasons reasons;
     private final PerfApprovalGrid grid;
 
-    public PerfSetupController(PerfSetup setup, PerfApprovalGrid grid) {
+    public PerfSetupController(PerfSetup setup, PerfReasons reasons, PerfApprovalGrid grid) {
         this.setup = setup;
+        this.reasons = reasons;
         this.grid = grid;
     }
 
@@ -61,6 +65,23 @@ public class PerfSetupController {
     public List<Map<String, Object>> saveBands(@Valid @RequestBody BandsRequest b) {
         setup.ensure();
         return setup.saveBands(b.toInput());
+    }
+
+    @GetMapping("/reasons")
+    @RequirePermissions(value = {Permissions.PERFORMANCE__SELF, Permissions.PERFORMANCE__READ,
+        Permissions.PERFORMANCE__MANAGE, Permissions.PERFORMANCE__MANAGE_ALL, Permissions.PERFORMANCE__APPROVE,
+        Permissions.PERFORMANCE__CONFIGURE}, anyOf = true)
+    public List<Map<String, Object>> reasons() {
+        setup.ensure();
+        return reasons.list();
+    }
+
+    /** The whole list; a reason that an evaluation uses is switched off instead of deleted. */
+    @PutMapping("/reasons")
+    @RequirePermissions(Permissions.PERFORMANCE__CONFIGURE)
+    public List<Map<String, Object>> saveReasons(@Valid @RequestBody ReasonsRequest b) {
+        setup.ensure();
+        return reasons.save(b.toInput());
     }
 
     @GetMapping("/approval-setup")

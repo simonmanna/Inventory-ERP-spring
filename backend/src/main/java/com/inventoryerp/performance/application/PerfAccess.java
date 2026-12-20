@@ -10,6 +10,7 @@ import com.inventoryerp.kernel.security.PermissionService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -161,6 +162,15 @@ class PerfAccess {
 
     /** SEC-2 and SEC-4 as a condition on {@code "PerfScorecard" s}. */
     Condition visible(Viewer v) {
+        Condition above = above(v);
+        Condition own = own(v);
+        List<Object> params = new ArrayList<>(above.params());
+        params.addAll(own.params());
+        return v.seesAll() ? above : new Condition("(" + above.sql() + " OR " + own.sql() + ")", params);
+    }
+
+    /** Those above the owner and those who decide: they also see an evaluation that is not final yet. */
+    Condition above(Viewer v) {
         if (v.seesAll()) {
             return new Condition("TRUE", List.of());
         }
@@ -182,16 +192,6 @@ class PerfAccess {
         if (v.generalManager() && !v.limited()) {
             sql.append(" OR s.level = 'company'");
         }
-        if (v.employeeId() != null) {
-            // their own and their teams', once the targets have been approved
-            sql.append("""
-                     OR s."approvedAt" IS NOT NULL AND (s."employeeId" = ? OR EXISTS (
-                        SELECT 1 FROM "HrTeamMember" m WHERE m."teamId" = s."teamId" AND m."employeeId" = ?
-                           AND COALESCE(m."startDate", s."startDate") <= s."endDate"
-                           AND COALESCE(m."endDate", s."endDate") >= s."startDate"))""");
-            params.add(v.employeeId());
-            params.add(v.employeeId());
-        }
         Concerning mine = approving();
         Set<String> decides = new HashSet<>(mine.waiting());
         decides.addAll(mine.decided());
@@ -200,5 +200,26 @@ class PerfAccess {
             params.add(decides);
         }
         return new Condition(sql.append(")").toString(), params);
+    }
+
+    /** Their own and their teams', once the targets have been approved. */
+    Condition own(Viewer v) {
+        return v.employeeId() == null ? new Condition("FALSE", List.of()) : new Condition("""
+                s."approvedAt" IS NOT NULL AND (s."employeeId" = ? OR EXISTS (
+                    SELECT 1 FROM "HrTeamMember" m WHERE m."teamId" = s."teamId" AND m."employeeId" = ?
+                       AND COALESCE(m."startDate", s."startDate") <= s."endDate"
+                       AND COALESCE(m."endDate", s."endDate") >= s."startDate"))""", List.of(v.employeeId(), v.employeeId()));
+    }
+
+    /** Which of these scorecards somebody may open. */
+    Set<String> opens(Collection<?> scorecardIds, Viewer v) {
+        if (scorecardIds.isEmpty()) {
+            return Set.of();
+        }
+        Condition visible = visible(v);
+        List<Object> params = new ArrayList<>(List.of(org(), scorecardIds));
+        params.addAll(visible.params());
+        return set(db.strings("SELECT s.id FROM \"PerfScorecard\" s WHERE s.\"organizationId\" = ? AND s.id = ANY(?) AND "
+                + visible.sql(), params.toArray()));
     }
 }

@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.application.BudgetService.ExpenseUse;
+import com.inventoryerp.accounting.application.BudgetService.Plan;
 import com.inventoryerp.accounting.application.FinancialReportsService.Pnl;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.performance.spi.KpiDescriptor;
@@ -10,7 +11,11 @@ import com.inventoryerp.performance.spi.KpiOwner;
 import com.inventoryerp.performance.spi.KpiParts;
 import com.inventoryerp.performance.spi.KpiQuery;
 import com.inventoryerp.performance.spi.KpiSource;
+import com.inventoryerp.performance.spi.KpiTarget;
+import com.inventoryerp.performance.spi.KpiTargetQuery;
 import com.inventoryerp.performance.spi.KpiUnit;
+import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -87,6 +92,29 @@ class FinanceKpiSource implements KpiSource {
             q.owners().stream().map(KpiOwner::key).forEach(k -> out.put(k, parts));
         }
         return out;
+    }
+
+    /** LIF-11: what an approved budget plans for the same months, with the same cost centre, in the sections of the KPI. */
+    @Override
+    public List<KpiTarget> targets(KpiTargetQuery q) {
+        boolean wholeMonths = q.from().getDayOfMonth() == 1 && q.to().plusDays(1).getDayOfMonth() == 1;
+        if (!wholeMonths || !Set.of(REVENUE, EXPENSES, NET_PROFIT).contains(q.key())) {
+            return List.of();
+        }
+        return budgets.approvedPlans(YearMonth.from(q.from()), YearMonth.from(q.to()), q.filter(KpiFilter.COST_CENTRE))
+                .stream().map(p -> new KpiTarget(KpiTarget.BUDGET, p.id(), p.name(), planned(q.key(), p),
+                        Permissions.BUDGET__READ))
+                .filter(t -> t.amount().signum() != 0).toList();
+    }
+
+    private static BigDecimal planned(String key, Plan p) {
+        BigDecimal revenue = p.section("revenue").subtract(p.section("contra_revenue"));
+        return switch (key) {
+            case REVENUE -> revenue;
+            case EXPENSES -> p.section("operating_expense");
+            default -> revenue.add(p.section("other_income")).subtract(p.section("cogs"))
+                    .subtract(p.section("operating_expense")).subtract(p.section("other_expense"));
+        };
     }
 
     private Pnl sections(KpiQuery q) {

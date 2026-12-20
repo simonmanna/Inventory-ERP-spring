@@ -8,6 +8,7 @@ import { useMyPerformance, type EntryGoal, type ScorecardRow } from '@/features/
 import { wallDate } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { apiMessage } from '@/lib/notify';
+import { ActionList } from './actions';
 import { EntriesDialog } from './dialogs';
 import { LEVEL_LABEL, figure, percent, periodLabel, ratingNow } from './perf-format';
 import { GoalCounts, Note, StatusTag } from './perf-ui';
@@ -35,6 +36,7 @@ export function MyGoalsPage() {
               </ul>
             </Group>
           )}
+          {data.actions.length > 0 && <Group title={tx('Actions you have to do')}><ActionList actions={data.actions} withScorecard /></Group>}
           {data.employee && (
             <Group title={tx('My scorecards')}>
               {data.scorecards.length ? <Cards rows={data.scorecards} /> : <p className="text-sm text-muted-foreground">{tx('No approved goals for you yet.')}</p>}

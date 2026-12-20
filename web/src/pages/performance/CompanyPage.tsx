@@ -42,6 +42,11 @@ function Content({ data }: { data: CompanyView }) {
         <CompanyCard card={data.company} visible={data.companyVisible} />
         <Attention goals={data.goals} />
       </div>
+      {data.overdueActions > 0 && (
+        <Note tone="warning">
+          <Link to="/performance/actions?status=overdue" className="font-medium underline">{tx('{{n}} corrective actions are overdue', { n: data.overdueActions })}</Link>
+        </Note>
+      )}
       {nothing && data.companyVisible && (
         <Note>{tx('There are no scorecards for departments or teams in this period yet.')}</Note>
       )}

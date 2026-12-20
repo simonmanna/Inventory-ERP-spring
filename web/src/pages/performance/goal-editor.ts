@@ -1,15 +1,19 @@
-import type { FilterKey, Goal, GoalForm, Kpi, PeriodType } from '@/features/performance/api';
+import type { ExistingTarget, FilterKey, Goal, GoalForm, Kpi, PeriodType } from '@/features/performance/api';
 
 /** One goal while it is being written; texts as typed, names beside the ids for the pickers. */
 export interface GoalDraft {
   key: string;
   id?: string;
-  kpi: Pick<Kpi, 'id' | 'name' | 'unit' | 'unitLabel' | 'method' | 'lowerIsBetter'>;
+  kpi: Pick<Kpi, 'id' | 'name' | 'unit' | 'unitLabel' | 'method' | 'lowerIsBetter' | 'automatic'>;
   scope: 'people' | 'company';
   filters: Partial<Record<FilterKey, { id: string; name: string }>>;
   expectation: string;
   target: string;
   weight: string;
+  /** Nobody types it in: it adds up the goals handed down from it (LIF-10). */
+  rollUp: boolean;
+  /** The sales target or budget the target was copied from. */
+  source: ExistingTarget | null;
 }
 
 const PERIODS: PeriodType[] = ['week', 'month', 'quarter', 'year'];
@@ -29,18 +33,29 @@ export function draftOf(kpi: Kpi, level: string): GoalDraft {
     expectation: '',
     target: kpi.defaultTarget === null ? '' : String(kpi.defaultTarget),
     weight: kpi.defaultWeight === null ? '' : String(kpi.defaultWeight),
+    rollUp: false,
+    source: null,
   };
 }
 
 export const draftFrom = (g: Goal): GoalDraft => ({
   key: g.id,
   id: g.id,
-  kpi: { id: g.kpiId, name: g.name, unit: g.unit, unitLabel: g.unitLabel, method: g.method, lowerIsBetter: g.lowerIsBetter },
+  kpi: { id: g.kpiId, name: g.name, unit: g.unit, unitLabel: g.unitLabel, method: g.method, lowerIsBetter: g.lowerIsBetter, automatic: g.automatic },
   scope: g.scope,
   filters: Object.fromEntries(g.filters.map((f) => [f.key, { id: f.id, name: f.name ?? '' }])),
   expectation: g.expectation ?? '',
   target: g.target === null ? '' : String(g.target),
   weight: g.weight === null ? '' : String(g.weight),
+  rollUp: !!g.rollUp,
+  source: g.source ? { kind: g.source.kind, id: g.source.id, name: g.source.name, amount: g.source.amount } : null,
+});
+
+/** A copied target with its source, and a typed one without: another number has no source any more (LIF-11). */
+export const copied = (from: ExistingTarget): Pick<GoalDraft, 'target' | 'source'> => ({ target: String(from.amount), source: from });
+
+export const typedTarget = (g: GoalDraft, target: string): Pick<GoalDraft, 'target' | 'source'> => ({
+  target, source: g.source && isNumber(target) && Number(numberText(target)) === g.source.amount ? g.source : null,
 });
 
 /** "1 250,5" and "1,250.5" are typed often; only digits, a sign and one decimal point are sent. */
@@ -64,6 +79,8 @@ export const formOf = (g: GoalDraft): GoalForm => ({
   expectation: g.expectation.trim() || null,
   target: numberText(g.target),
   weight: numberText(g.weight),
+  rollUp: g.rollUp,
+  source: g.source && { kind: g.source.kind, id: g.source.id },
 });
 
 /** 33.33, 33.33 and 33.34: the last goal takes the remainder (CAL-4). */

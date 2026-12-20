@@ -57,6 +57,17 @@ public class PerfLookups {
         return db.rows(sql + " ORDER BY x.name, x.id LIMIT " + LIMIT, params.toArray());
     }
 
+    /** Everybody who works here, by name: an action can be agreed with a colleague of any department (EVA-5). */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> employees(String search) {
+        StringBuilder sql = new StringBuilder("SELECT x.id, x.code, x.name FROM (SELECT e.id, e.\"employeeCode\" AS code, "
+                + PerfAccess.NAME + " AS name FROM \"HrEmployee\" e WHERE e.\"organizationId\" = ? AND e.\"deletedAt\" IS"
+                + " NULL AND e.\"isActive\") x WHERE true");
+        List<Object> params = new ArrayList<>(List.of(org()));
+        search(sql, params, search, "concat_ws(' ', x.code, x.name)");
+        return db.rows(sql + " ORDER BY x.name, x.id LIMIT " + LIMIT, params.toArray());
+    }
+
     /** {@code own} are the ones the reader leads. */
     private record Choice(String sql, Set<String> own) {}
 
