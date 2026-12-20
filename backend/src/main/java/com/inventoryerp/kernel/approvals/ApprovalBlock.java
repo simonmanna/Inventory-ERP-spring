@@ -6,9 +6,11 @@ package com.inventoryerp.kernel.approvals;
  * it back. {@code code} goes to the screens, {@code text} completes "nobody can approve it: …".
  */
 enum ApprovalBlock {
+    NO_RULE("no_rule", "no approval rule covers it"),
     RULE_DELETED("rule_deleted", "the approval rule was deleted"),
     STAGE_MISSING("stage_missing", "the approval rule has no stage for it"),
     NO_DEPARTMENT_HEAD("no_department_head", "the department has no head who can decide"),
+    NO_LINE_MANAGER("no_line_manager", "whoever asks for it has no line manager who can decide"),
     NO_ASSIGNED_USER("no_assigned_user", "none of the assigned users can decide"),
     NO_ROLE_HOLDER("no_role_holder", "nobody else holds the assigned role"),
     RULE_UNREADABLE("rule_unreadable", "the approval rule cannot be read");

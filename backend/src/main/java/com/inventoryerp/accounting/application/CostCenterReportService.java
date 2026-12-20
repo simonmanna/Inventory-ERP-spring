@@ -135,6 +135,17 @@ public class CostCenterReportService {
         return out;
     }
 
+    /** The sections of one centre and everything below it: the accounts {@link #profitAndLoss} lists for them, added up. */
+    FinancialReportsService.Pnl sections(LocalDate from, LocalDate to, String costCenterId) {
+        Set<String> subtree = subtree(costCenterId, centers());
+        Map<String, BigDecimal> sum = new HashMap<>();
+        balances(from, to).stream().filter(b -> subtree.contains(b.costCenterId()))
+                .forEach(b -> sum.merge(b.section(), amount(b), BigDecimal::add));
+        java.util.function.Function<String, BigDecimal> of = k -> sum.getOrDefault(k, BigDecimal.ZERO);
+        return new FinancialReportsService.Pnl(of.apply("revenue"), of.apply("contra_revenue").negate(), of.apply("cogs"),
+                of.apply("operating_expense"), of.apply("other_income"), of.apply("other_expense"));
+    }
+
     /** Account rows × centre columns (+ unassigned and total), P&amp;L-signed amounts. */
     @Transactional(readOnly = true)
     public Map<String, Object> matrix(LocalDate from, LocalDate to) {

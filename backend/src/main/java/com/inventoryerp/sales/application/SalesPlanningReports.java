@@ -32,12 +32,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /**
- * Targets, forecasts and planning reports of the report center (ADR-S057). Targets are the monthly sales targets of
- * Commissions & Targets (company, branch, team, salesperson or product-category scope); actuals come from
- * {@link SalesReportFacts}.
+ * Targets, forecasts and planning reports of the report center (ADR-S057). Targets are those of Commissions & Targets
+ * (company, branch, team, salesperson or product-category scope), each compared with the actual of its own measure
+ * ({@link SalesTargetService}); other actuals come from {@link SalesReportFacts}.
  */
 @Component
 class SalesPlanningReports implements SalesReportSet {
@@ -47,11 +48,16 @@ class SalesPlanningReports implements SalesReportSet {
     private final SalesDb db;
     private final SalesReportFacts facts;
     private final SalesAnalyticsService analytics;
+    private final SalesTargetService targetService;
+    private final SalesAccess access;
 
-    SalesPlanningReports(SalesDb db, SalesReportFacts facts, SalesAnalyticsService analytics) {
+    SalesPlanningReports(SalesDb db, SalesReportFacts facts, SalesAnalyticsService analytics,
+            SalesTargetService targetService, SalesAccess access) {
         this.db = db;
         this.facts = facts;
         this.analytics = analytics;
+        this.targetService = targetService;
+        this.access = access;
     }
 
     @Override
@@ -59,7 +65,7 @@ class SalesPlanningReports implements SalesReportSet {
         List<Def> d = new ArrayList<>();
         List<String> tf = List.of("period", "branch", "salesperson", "category", "dimension");
         d.add(def("target-vs-actual", SalesRevenueReports.PERF, "Sales Target vs Actual",
-                "Monthly targets, achieved sales, remaining target and achievement % by scope.", tf,
+                "Targets, actuals of the same measure, remaining target and achievement % by scope.", tf,
                 f -> targets(f, f.dimension())));
         d.add(def("target-achievement", SalesRevenueReports.TEAM, "Sales Target Achievement",
                 "Individual targets vs actual sales per representative.", List.of("period", "salesperson"),
@@ -90,26 +96,55 @@ class SalesPlanningReports implements SalesReportSet {
 
     // ------------------------------------------------------------------ targets
 
-    List<Map<String, Object>> targetRows(Filter f) {
+    /** The measures a target can be set on, as the Targets tab names them. */
+    private static final Map<String, String> MEASURES = Map.of("revenue", "Revenue", "gross_profit", "Gross profit",
+            "collection", "Collections", "order_value", "Order value", "new_customers", "New customers",
+            "order_count", "Number of orders");
+    private static final Set<String> COUNTS = Set.of("new_customers", "order_count");
+
+    /** Targets whose period touches the report's, whatever they measure. */
+    private List<Map<String, Object>> targetRows(Filter f) {
         Sql s = new Sql("SELECT t.*, to_char(t.month, 'YYYY-MM') AS ym FROM \"SalesTarget\" t WHERE t.\"organizationId\" = ?"
-                + " AND t.month >= ? AND t.month <= ?", org(), f.from().withDayOfMonth(1), f.to());
+                + " AND t.month <= ? AND " + SalesTargetService.PERIOD_END + " >= ?", org(), f.to(), f.from());
         s.in("t.\"branchId\"", f.branchIds()).eq("t.\"salespersonId\"", f.salespersonId())
                 .eq("t.\"productCategoryId\"", f.categoryId());
-        s.add(" ORDER BY t.month");
-        return db.rows(s.toString(), s.params);
+        s.add(" ORDER BY t.month, t.id");
+        List<Map<String, Object>> rows = db.rows(s.toString(), s.params);
+        if (!access.canSeeCost()) {
+            rows.removeIf(t -> "gross_profit".equals(t.get("metric")));
+        }
+        return rows;
     }
 
-    /** Actual measures by (month, salesperson, team, branch, category). */
-    List<Map<String, Object>> actualCube(Filter f) {
-        Filter all = f.withPeriod(f.from().withDayOfMonth(1), f.to());
-        Filter wide = new Filter(all.from(), all.to(), List.of(), null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, all.asOf());
-        return facts.aggregate(wide, Dim.MONTH, Dim.SALESPERSON, Dim.TEAM, Dim.BRANCH, Dim.CATEGORY);
+    /**
+     * Targets set for one calendar month, for the reports that show a year month by month: a quarter's or a year's
+     * target belongs to no single month of it.
+     */
+    private static List<Map<String, Object>> monthly(List<Map<String, Object>> targets) {
+        return targets.stream().filter(t -> "month".equals(t.get("periodType")) && t.get("periodEnd") == null).toList();
     }
 
+    /** The monthly budget of sales: what the revenue targets say, never a number of customers or orders. */
+    private List<Map<String, Object>> monthlyRevenue(Filter f) {
+        return monthly(targetRows(f)).stream().filter(t -> "revenue".equals(t.get("metric"))).toList();
+    }
+
+    private static String measure(Map<String, Object> t) {
+        return MEASURES.getOrDefault(str(t.get("metric")), str(t.get("metric")));
+    }
+
+    private static String period(Map<String, Object> t) {
+        return "month".equals(t.get("periodType")) && t.get("periodEnd") == null ? str(t.get("ym"))
+                : t.get("month") + " – " + t.get("periodEndDate");
+    }
+
+    /**
+     * Every target against the actual of its own measure over its own period, exactly as the Targets tab shows it. Units
+     * of different measures are never added: the totals cover the one measure of the report, or its revenue targets.
+     */
     Report targets(Filter f, String dimension) {
         List<Map<String, Object>> targets = targetRows(f);
-        List<Map<String, Object>> cube = actualCube(f);
+        targetService.fillAll(targets);
         Map<String, Map<String, Object>> groups = new LinkedHashMap<>();
         Map<String, String> spNames = facts.names(Dim.SALESPERSON, targets.stream().map(t -> str(t.get("salespersonId")))
                 .toList());
@@ -117,31 +152,22 @@ class SalesPlanningReports implements SalesReportSet {
         Map<String, String> tmNames = facts.names(Dim.TEAM, targets.stream().map(t -> str(t.get("teamId"))).toList());
         Map<String, String> catNames = facts.names(Dim.CATEGORY, targets.stream().map(t -> str(t.get("productCategoryId")))
                 .toList());
+        boolean byMonth = "month".equals(dimension);
+        boolean bySalesperson = "salesperson".equals(dimension);
         for (Map<String, Object> t : targets) {
-            String ym = str(t.get("ym"));
-            BigDecimal rev = BigDecimal.ZERO;
-            BigDecimal qty = BigDecimal.ZERO;
-            for (Map<String, Object> c : cube) {
-                if (ym.equals(str(c.get("k0"))) && match(t.get("salespersonId"), c.get("k1"))
-                        && match(t.get("teamId"), c.get("k2")) && match(t.get("branchId"), c.get("k3"))
-                        && match(t.get("productCategoryId"), c.get("k4"))) {
-                    rev = rev.add(dec(c.get("revenue")));
-                    qty = qty.add(dec(c.get("baseQty")));
-                }
-            }
+            String period = period(t);
             String scope = scopeLabel(t, spNames, brNames, tmNames, catNames);
-            String key = "month".equals(dimension) ? ym : "salesperson".equals(dimension)
-                    ? SalesReportFacts.fmt(spNames.get(str(t.get("salespersonId")))) : scope + " · " + ym;
-            String label = "month".equals(dimension) ? ym : "salesperson".equals(dimension)
-                    ? (t.get("salespersonId") == null ? "(unassigned)" : spNames.getOrDefault(str(t.get("salespersonId")),
-                            "?")) : scope;
-            Map<String, Object> g = groups.computeIfAbsent(key, k -> Obj.of("label", label, "month",
-                    "month".equals(dimension) || "salesperson".equals(dimension) ? null : ym, "target", 0, "actual", 0,
-                    "targetQty", 0, "actualQty", 0));
+            String label = byMonth ? period : !bySalesperson ? scope : t.get("salespersonId") == null ? "(unassigned)"
+                    : spNames.getOrDefault(str(t.get("salespersonId")), "?");
+            String key = measure(t) + "|" + (byMonth ? period : bySalesperson ? t.get("salespersonId")
+                    : scope + "|" + period);
+            Map<String, Object> g = groups.computeIfAbsent(key, k -> Obj.of("label", label, "measure", measure(t),
+                    "month", byMonth || bySalesperson ? null : period, "target", 0, "actual", 0, "targetQty", 0,
+                    "actualQty", 0));
             g.put("target", money(dec(g.get("target")).add(dec(t.get("amount")))));
-            g.put("actual", money(dec(g.get("actual")).add(rev)));
+            g.put("actual", money(dec(g.get("actual")).add(dec(t.get("actualAmount")))));
             g.put("targetQty", num(dec(g.get("targetQty")).add(dec(t.get("quantity")))));
-            g.put("actualQty", num(dec(g.get("actualQty")).add(qty)));
+            g.put("actualQty", num(dec(g.get("actualQty")).add(dec(t.get("actualQuantity")))));
         }
         List<Map<String, Object>> rows = new ArrayList<>(groups.values());
         for (Map<String, Object> r : rows) {
@@ -154,30 +180,45 @@ class SalesPlanningReports implements SalesReportSet {
                     : ac.multiply(BigDecimal.valueOf(100)).compareTo(tg.multiply(BigDecimal.valueOf(80))) >= 0
                             ? "on_track" : "behind");
         }
-        Report rep = table(rows, "label|Scope|text", "month|Month|text", "target|Target|money", "actual|Actual|money",
-                "remaining|Remaining|money", "achievement|Achieved %|percent", "targetQty|Target qty|qty",
-                "actualQty|Actual qty|qty", "qtyAchievement|Qty achieved %|percent", "status|Status|status")
-                .sumTotals("target", "actual", "remaining");
-        if ("month".equals(dimension) || "salesperson".equals(dimension)) {
+        Set<String> measures = new java.util.LinkedHashSet<>(rows.stream().map(r -> str(r.get("measure"))).toList());
+        String unit = targets.stream().anyMatch(t -> COUNTS.contains(str(t.get("metric")))) ? "number" : "money";
+        Report rep = table(rows, "label|Scope|text", "measure|Measure|text", "month|Period|text", "target|Target|" + unit,
+                "actual|Actual|" + unit, "remaining|Remaining|" + unit, "achievement|Achieved %|percent",
+                "targetQty|Target qty|qty", "actualQty|Actual qty|qty", "qtyAchievement|Qty achieved %|percent",
+                "status|Status|status");
+        if (byMonth || bySalesperson) {
             rep.columns.removeIf(c -> c.key().equals("month"));
         }
         rep.total("label", "Total");
-        rep.total("achievement", pct(dec(rep.totals.get("actual")), dec(rep.totals.get("target"))));
-        rep.kpi("target", "Target", rep.totals.get("target"), "money")
-                .kpi("actual", "Achieved", rep.totals.get("actual"), "money")
-                .kpi("achievement", "Achievement", rep.totals.get("achievement"), "percent")
-                .kpi("remaining", "Remaining", rep.totals.get("remaining"), "money")
-                .kpi("achieved", "Targets met", rows.stream().filter(r -> "achieved".equals(r.get("status"))).count(),
-                        "count");
+        String summed = measures.size() <= 1 ? measures.stream().findFirst().orElse(null)
+                : measures.contains("Revenue") ? "Revenue" : null;
+        if (measures.size() <= 1 || summed != null) {
+            for (String k : List.of("target", "actual", "remaining")) {
+                rep.total(k, num(rows.stream().filter(r -> summed == null || summed.equals(r.get("measure")))
+                        .map(r -> dec(r.get(k))).reduce(BigDecimal.ZERO, BigDecimal::add)));
+            }
+            rep.total("achievement", pct(dec(rep.totals.get("actual")), dec(rep.totals.get("target"))));
+            rep.kpi("target", "Target", rep.totals.get("target"), unit(summed))
+                    .kpi("actual", "Achieved", rep.totals.get("actual"), unit(summed))
+                    .kpi("achievement", "Achievement", rep.totals.get("achievement"), "percent")
+                    .kpi("remaining", "Remaining", rep.totals.get("remaining"), unit(summed));
+        }
+        rep.kpi("achieved", "Targets met", rows.stream().filter(r -> "achieved".equals(r.get("status"))).count(),
+                "count");
         rep.chart("bar", "label", bar("target", "Target"), bar("actual", "Actual"));
+        if (measures.size() > 1) {
+            rep.chartData(rows.stream().filter(r -> summed == null || summed.equals(r.get("measure"))).toList());
+            rep.note(summed == null ? "The targets have different measures, so there is no total."
+                    : "Totals and chart cover the revenue targets only; targets on other measures are in the table.");
+        }
         if (targets.isEmpty()) {
             rep.note("No sales targets in this period — set them under Sales → Commissions & Targets.");
         }
         return rep;
     }
 
-    private static boolean match(Object target, Object actual) {
-        return target == null || String.valueOf(target).equals(String.valueOf(actual));
+    private static String unit(String measure) {
+        return COUNTS.stream().anyMatch(c -> MEASURES.get(c).equals(measure)) ? "number" : "money";
     }
 
     private static String scopeLabel(Map<String, Object> t, Map<String, String> sp, Map<String, String> br,
@@ -199,7 +240,8 @@ class SalesPlanningReports implements SalesReportSet {
     }
 
     Report targetPlan(Filter f) {
-        List<Map<String, Object>> targets = targetRows(f);
+        List<Map<String, Object>> all = targetRows(f);
+        List<Map<String, Object>> targets = monthly(all);
         Map<String, String> sp = facts.names(Dim.SALESPERSON, targets.stream().map(t -> str(t.get("salespersonId")))
                 .toList());
         Map<String, String> br = facts.names(Dim.BRANCH, targets.stream().map(t -> str(t.get("branchId"))).toList());
@@ -210,8 +252,8 @@ class SalesPlanningReports implements SalesReportSet {
         Map<String, Map<String, Object>> rows = new LinkedHashMap<>();
         for (Map<String, Object> t : targets) {
             String scope = scopeLabel(t, sp, br, tm, cat);
-            Map<String, Object> r = rows.computeIfAbsent(scope, k -> {
-                Map<String, Object> n = Obj.of("label", k, "total", 0);
+            Map<String, Object> r = rows.computeIfAbsent(measure(t) + "|" + scope, k -> {
+                Map<String, Object> n = Obj.of("label", scope, "measure", measure(t), "total", 0);
                 months.forEach(m -> n.put("c_" + m, 0));
                 return n;
             });
@@ -222,17 +264,26 @@ class SalesPlanningReports implements SalesReportSet {
             }
         }
         List<Map<String, Object>> out = new ArrayList<>(rows.values());
-        Report rep = new Report().col("label", "Scope", "text");
+        String unit = targets.stream().anyMatch(t -> COUNTS.contains(str(t.get("metric")))) ? "number" : "money";
+        Report rep = new Report().col("label", "Scope", "text").col("measure", "Measure", "text");
         List<String> sums = new ArrayList<>();
         for (String m : months) {
-            rep.col("c_" + m, m, "money");
+            rep.col("c_" + m, m, unit);
             sums.add("c_" + m);
         }
         sums.add("total");
-        rep.col("total", "Total", "money").rows(out).sumTotals(sums.toArray(String[]::new));
-        rep.total("label", "Total");
+        rep.col("total", "Total", unit).rows(out);
+        for (String k : sums) {
+            rep.total(k, num(out.stream().filter(r -> "Revenue".equals(r.get("measure"))).map(r -> dec(r.get(k)))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)));
+        }
+        rep.total("label", "Total revenue");
         rep.kpi("total", "Planned sales", rep.totals.get("total"), "money").kpi("scopes", "Target lines", out.size(),
                 "count");
+        if (targets.size() < all.size()) {
+            rep.note((all.size() - targets.size()) + " targets for a week, a quarter, a year or other dates are not planned"
+                    + " by month. Sales Target vs Actual shows them.");
+        }
         List<Map<String, Object>> data = new ArrayList<>();
         for (String m : months) {
             data.add(Obj.of("label", m, "value", rep.totals.get("c_" + m)));
@@ -245,7 +296,7 @@ class SalesPlanningReports implements SalesReportSet {
     }
 
     Report budget(Filter f) {
-        List<Map<String, Object>> targets = targetRows(f);
+        List<Map<String, Object>> targets = monthlyRevenue(f);
         boolean company = targets.stream().anyMatch(t -> t.get("salespersonId") == null && t.get("teamId") == null
                 && t.get("branchId") == null && t.get("productCategoryId") == null);
         Map<String, BigDecimal> budget = new HashMap<>();
@@ -283,7 +334,7 @@ class SalesPlanningReports implements SalesReportSet {
                         "percent");
         rep.chart("combo", "label", bar("budget", "Budget"), bar("actual", "Actual"), line("cumActual", "Actual YTD"));
         rep.note(company ? "Budget = company-level monthly sales targets." : targets.isEmpty()
-                ? "No sales targets in this period — set them under Sales → Commissions & Targets."
+                ? "No monthly revenue targets in this period — set them under Sales → Commissions & Targets."
                 : "No company-level targets; budget = sum of salesperson targets.");
         return rep;
     }
@@ -360,7 +411,7 @@ class SalesPlanningReports implements SalesReportSet {
         }
         BigDecimal base = idx3.signum() == 0 ? BigDecimal.ZERO : last3.divide(idx3, 2, RoundingMode.HALF_UP);
         Map<String, BigDecimal> target = new HashMap<>();
-        for (Map<String, Object> t : targetRows(f.withPeriod(first, first.plusYears(1).minusDays(1)))) {
+        for (Map<String, Object> t : monthlyRevenue(f.withPeriod(first, first.plusYears(1).minusDays(1)))) {
             if (t.get("salespersonId") == null && t.get("teamId") == null && t.get("productCategoryId") == null) {
                 target.merge(str(t.get("ym")), dec(t.get("amount")), BigDecimal::add);
             }

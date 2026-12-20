@@ -8,12 +8,17 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { DataTablePagination } from '@/components/list/data-table-pagination';
+import { EmployeePicker, employeeName } from '@/features/hr/EmployeePicker';
+import { useBranchOptions } from '@/features/hr/teams-api';
+import { apiMessage, notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { formatCurrency } from '@/lib/utils';
 
 const fmt = (n: number | string | null) =>
   n === null || n === undefined ? '—' : formatCurrency(n);
 
+const PAGE_SIZE = 50;
 const EMPLOYMENT_TYPES = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN', 'CASUAL', 'PROBATION'];
 const PAY_FREQUENCIES = ['MONTHLY', 'BIWEEKLY', 'WEEKLY', 'DAILY', 'HOURLY'];
 
@@ -34,13 +39,16 @@ export function HrEmployeesPage() {
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState<any>({ employmentType: 'FULL_TIME', payFrequency: 'MONTHLY' });
 
-  const { data } = useHrEmployees({ search: search || undefined, departmentId: departmentId || undefined, linked: linked || undefined, pageSize: 50 });
+  const [page, setPage] = useState(1);
+  const { data } = useHrEmployees({ search: search || undefined, departmentId: departmentId || undefined, linked: linked || undefined, page, pageSize: PAGE_SIZE });
+  const { data: branches } = useBranchOptions();
   const { data: depts } = useHrDepartments();
   const { data: positions } = useHrPositions();
   const create = useCreateHrEmployee();
   const update = useUpdateHrEmployee();
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
+  const total = data?.total ?? rows.length;
 
   const openCreate = () => {
     setEditing(null);
@@ -58,6 +66,9 @@ export function HrEmployeesPage() {
       payFrequency: e.payFrequency,
       departmentId: e.departmentId ?? '',
       positionId: e.positionId ?? '',
+      supervisorId: e.supervisorId ?? '',
+      supervisorName: employeeName(e.supervisor),
+      branchId: e.branchId ?? '',
       baseSalary: e.baseSalary ?? '',
       hourlyRate: e.hourlyRate ?? '',
     });
@@ -73,14 +84,20 @@ export function HrEmployeesPage() {
       payFrequency: form.payFrequency,
       departmentId: form.departmentId || null,
       positionId: form.positionId || null,
+      supervisorId: form.supervisorId || null,
+      branchId: form.branchId || null,
     };
     if (form.baseSalary !== '' && form.baseSalary !== null && form.baseSalary !== undefined)
       payload.baseSalary = Number(form.baseSalary);
     if (form.hourlyRate !== '' && form.hourlyRate !== null && form.hourlyRate !== undefined)
       payload.hourlyRate = Number(form.hourlyRate);
-    if (editing) await update.mutateAsync({ id: editing.id, dto: payload });
-    else await create.mutateAsync(payload);
-    setOpen(false);
+    try {
+      if (editing) await update.mutateAsync({ id: editing.id, dto: payload });
+      else await create.mutateAsync(payload);
+      setOpen(false);
+    } catch (err) {
+      notify.error(apiMessage(err, tx('The employee could not be saved')));
+    }
   };
 
   return (
@@ -96,18 +113,18 @@ export function HrEmployeesPage() {
       <div className="flex items-center gap-2">
         <input
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           placeholder={tx('Search code, name, email, phone…')}
           className="w-64 rounded-md border bg-card px-3 py-2 text-sm"
         />
-        <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="rounded-md border bg-card px-3 py-2 text-sm">
+        <select value={departmentId} onChange={(e) => { setDepartmentId(e.target.value); setPage(1); }} className="rounded-md border bg-card px-3 py-2 text-sm">
           <option value="">{tx('All departments')}</option>
           {(depts?.rows ?? []).map((d: any) => (
             <option key={d.id} value={d.id}>{d.name}</option>
           ))}
         </select>
         {/* "No login" is the worklist for keeping HR and POS users as one list. */}
-        <select value={linked} onChange={(e) => setLinked(e.target.value)} className="rounded-md border bg-card px-3 py-2 text-sm" aria-label={tx('Filter by system login')}>
+        <select value={linked} onChange={(e) => { setLinked(e.target.value); setPage(1); }} className="rounded-md border bg-card px-3 py-2 text-sm" aria-label={tx('Filter by system login')}>
           <option value="">{tx('Any login status')}</option>
           <option value="true">{tx('Has a login')}</option>
           <option value="false">{tx('No login')}</option>
@@ -116,7 +133,7 @@ export function HrEmployeesPage() {
 
       <Card>
         <CardHeader className="bg-muted/30 border-b rounded-t-lg">
-          <CardTitle className="text-sm">{rows.length} {tx('employees')}</CardTitle>
+          <CardTitle className="text-sm">{total} {tx('employees')}</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <div className="divide-y">
@@ -129,6 +146,8 @@ export function HrEmployeesPage() {
                     <p className="text-sm font-medium">{e.employeeCode} · {e.firstName}{e.lastName ? ' ' + e.lastName : ''}</p>
                     <p className="text-xs text-muted-foreground">
                       {e.department?.name ?? tx('No department')} · {e.position?.name ?? tx('No position')}
+                      {e.branch?.name ? ` · ${e.branch.name}` : ''}
+                      {e.supervisor ? ` · ${tx('Reports to {{name}}', { name: employeeName(e.supervisor) })}` : ''}
                       {e.email ? ` · ${e.email}` : ''}
                     </p>
                   </div>
@@ -141,6 +160,9 @@ export function HrEmployeesPage() {
               </div>
             ))}
           </div>
+          {total > PAGE_SIZE && (
+            <DataTablePagination page={page} pageSize={PAGE_SIZE} total={total} totalPages={Math.ceil(total / PAGE_SIZE)} onPageChange={setPage} />
+          )}
         </CardContent>
       </Card>
 
@@ -198,6 +220,33 @@ export function HrEmployeesPage() {
                   <option value="">{tx('None')}</option>
                   {(positions?.rows ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="employee-supervisor">{tx('Line manager')}</Label>
+                <EmployeePicker
+                  id="employee-supervisor"
+                  value={form.supervisorId ?? ''}
+                  label={form.supervisorName}
+                  clearLabel={tx('Nobody')}
+                  placeholder={tx('Nobody')}
+                  exclude={editing ? [editing.id] : []}
+                  onPick={(id, name) => setForm({ ...form, supervisorId: id, supervisorName: name })}
+                />
+              </div>
+              <div>
+                <Label htmlFor="employee-branch">{tx('Branch')}</Label>
+                <select id="employee-branch" value={form.branchId ?? ''} onChange={(e) => setForm({ ...form, branchId: e.target.value })} className="w-full rounded-md border bg-card px-3 py-2 text-sm">
+                  <option value="">{tx('None')}</option>
+                  {form.branchId && !(branches ?? []).some((b) => b.id === form.branchId) && (
+                    <option value={form.branchId}>{editing?.branch?.name ?? tx('Current branch')}</option>
+                  )}
+                  {(branches ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+                {editing && (
+                  <p className="mt-1 text-xs text-muted-foreground">{tx('For a move with a date, use Transfer on the employee page.')}</p>
+                )}
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">

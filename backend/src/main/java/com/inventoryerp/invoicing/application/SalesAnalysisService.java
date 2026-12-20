@@ -48,6 +48,14 @@ public class SalesAnalysisService {
               FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId"
              WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid')""";
 
+    /** The salesperson of a line: an employee, found by their login or their own id, else a user without a record. */
+    private static final String PERSON = """
+            SELECT h."firstName", h."lastName", h."departmentId" FROM "HrEmployee" h
+             WHERE h."organizationId" = ? AND (h."userId" = s."salespersonId" OR h.id = s."salespersonId")
+            UNION ALL
+            SELECT u."firstName", u."lastName", NULL FROM "User" u
+             WHERE u."organizationId" = ? AND u.id = s."salespersonId" LIMIT 1""";
+
     /** {@code GET /reports/ar/sales-analysis} filters; all optional. */
     public record Filter(String groupBy, String from, String to, String branchId, String productId, String partnerId,
             String departmentId) {}
@@ -72,7 +80,7 @@ public class SalesAnalysisService {
             throw ApiException.badRequest("groupBy must be one of: product, category, branch, customer, salesperson, month");
         }
         String org = TenantContext.organizationId();
-        List<Object> params = new ArrayList<>(List.of(org, org));
+        List<Object> params = new ArrayList<>(List.of(org, org, org, org));
         StringBuilder where = new StringBuilder(" WHERE true");
         if (has(f.from())) {
             where.append(" AND s.day >= ?");
@@ -107,7 +115,7 @@ public class SalesAnalysisService {
                 + " COALESCE(sum(s.quantity), 0) AS quantity, COALESCE(sum(s.subtotal), 0) AS amount FROM (" + LINES + ") s"
                 + " LEFT JOIN \"Product\" p ON p.id = s.\"productId\" LEFT JOIN \"ProductCategory\" c ON c.id ="
                 + " p.\"categoryId\" LEFT JOIN \"Branch\" b ON b.id = s.\"branchId\" LEFT JOIN \"Partner\" pa ON pa.id ="
-                + " s.\"partnerId\" LEFT JOIN \"HrEmployee\" e ON e.id = s.\"salespersonId\"" + where
+                + " s.\"partnerId\" LEFT JOIN LATERAL (" + PERSON + ") e ON true" + where
                 + " GROUP BY 1, 2 ORDER BY amount DESC LIMIT 1000").params(params));
         BigDecimal total = BigDecimal.ZERO;
         BigDecimal quantity = BigDecimal.ZERO;

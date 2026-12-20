@@ -8,6 +8,7 @@ import static com.inventoryerp.crm.application.CrmDb.str;
 import static com.inventoryerp.crm.application.CrmDb.strings;
 import static com.inventoryerp.crm.application.CrmDb.user;
 
+import com.inventoryerp.hr.application.HrSalesTeamLink;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.sales.application.SalesSettingsService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
@@ -46,14 +47,16 @@ public class CrmConfigService {
     private final CrmDb db;
     private final AuditService audit;
     private final SalesSettingsService sales;
+    private final HrSalesTeamLink organisation;
     /** Seeding in its own transaction, for callers in a read-only (or no) transaction. */
     private final TransactionTemplate seedTx;
 
-    public CrmConfigService(CrmDb db, AuditService audit, SalesSettingsService sales,
+    public CrmConfigService(CrmDb db, AuditService audit, SalesSettingsService sales, HrSalesTeamLink organisation,
             PlatformTransactionManager transactions) {
         this.db = db;
         this.audit = audit;
         this.sales = sales;
+        this.organisation = organisation;
         this.seedTx = new TransactionTemplate(transactions);
         this.seedTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -499,6 +502,7 @@ public class CrmConfigService {
             d.put("isActive", Boolean.TRUE.equals(in.get("isActive")));
         }
         Map<String, Object> row = unique("CrmTeam", id, d, "A team with this name already exists");
+        organisation.saved(str(row.get("id")));
         audit.record(AuditInput.of("CrmTeam", str(row.get("id")), id == null ? "create" : "update", null, in));
         return row;
     }
@@ -541,6 +545,7 @@ public class CrmConfigService {
                     + NOW + " WHERE id = ? AND \"organizationId\" = ? AND NOT (?::text = ANY(\"memberIds\"))", userId,
                     teamId, org(), userId);
         }
+        organisation.saved(teamId);
         audit.record(AuditInput.of("CrmTeam", teamId, "update", null, Obj.of("addMember", userId, "role", role)));
         return db.require("CrmTeam", teamId, "Not found");
     }
@@ -552,6 +557,7 @@ public class CrmConfigService {
         db.update("UPDATE \"CrmTeam\" SET \"memberIds\" = array_remove(\"memberIds\", ?::text), \"leaderId\" = CASE"
                 + " WHEN \"leaderId\" = ? THEN NULL ELSE \"leaderId\" END, \"updatedAt\" = " + NOW + " WHERE id = ? AND"
                 + " \"organizationId\" = ?", userId, userId, teamId, org());
+        organisation.saved(teamId);
         audit.record(AuditInput.of("CrmTeam", teamId, "update", null, Obj.of("removeMember", userId)));
         return db.require("CrmTeam", teamId, "Not found");
     }
@@ -609,6 +615,7 @@ public class CrmConfigService {
         }
         if ("CrmTeam".equals(table)) {
             db.update("UPDATE \"Deal\" SET \"teamId\" = NULL WHERE \"teamId\" = ? AND \"organizationId\" = ?", id, org());
+            organisation.deleted(id);
         }
         db.update("DELETE FROM \"" + table + "\" WHERE id = ? AND \"organizationId\" = ?", id, org());
         audit.record(AuditInput.of(table, id, "delete"));

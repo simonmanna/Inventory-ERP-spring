@@ -6,6 +6,7 @@ import static com.inventoryerp.hr.application.HrDb.org;
 import static com.inventoryerp.hr.application.HrDb.truthy;
 import static com.inventoryerp.hr.application.HrDb.user;
 
+import com.inventoryerp.core.domain.Branch;
 import com.inventoryerp.hr.domain.HrDepartment;
 import com.inventoryerp.hr.domain.HrEmployee;
 import com.inventoryerp.hr.domain.HrEmployeeLoan;
@@ -101,6 +102,7 @@ public class HrOrgService {
         List<Map<String, Object>> rows = w.list("name ASC", HrDb.take(query.get("take"), 100, 200),
                 HrDb.skip(query.get("skip")));
         hr.counts(rows, "employees", "HrEmployee", "departmentId", "positions", "HrPosition", "departmentId");
+        hr.oneAll(rows, "manager", HrEmployee.class, "managerId", SUPERVISOR);
         return HrDb.rows(rows, w.count());
     }
 
@@ -232,12 +234,20 @@ public class HrOrgService {
         if ("false".equals(query.get("linked"))) {
             w.and("\"userId\" IS NULL");
         }
-        w.search(query.get("search"), "employeeCode", "firstName", "lastName", "email", "phone");
-        List<Map<String, Object>> rows = w.list("\"employeeCode\" ASC", HrDb.take(query.get("take"), 50, 200),
-                HrDb.skip(query.get("skip")));
+        w.eqIf("branchId", query.get("branchId")).eqIf("supervisorId", query.get("supervisorId"))
+                .eqIf("employmentStatus", query.get("employmentStatus"));
+        if (truthy(query.get("search"))) {
+            String term = PosSql.contains(query.get("search"));
+            w.and("\"employeeCode\" ILIKE ? OR \"firstName\" ILIKE ? OR \"lastName\" ILIKE ? OR email ILIKE ?"
+                    + " OR phone ILIKE ? OR concat_ws(' ', \"firstName\", \"lastName\") ILIKE ?", term, term, term, term,
+                    term, term);
+        }
+        int take = HrDb.takeOf(query, 50, 200);
+        List<Map<String, Object>> rows = w.list("\"employeeCode\" ASC", take, HrDb.skipOf(query, take));
         hr.oneAll(rows, "department", HrDepartment.class, "departmentId");
         hr.oneAll(rows, "position", HrPosition.class, "positionId");
         hr.oneAll(rows, "supervisor", HrEmployee.class, "supervisorId", SUPERVISOR);
+        hr.oneAll(rows, "branch", Branch.class, "branchId", "id", "code", "name");
         return HrDb.rows(redactEmployees(rows, canSeeCompensation()), w.count());
     }
 
@@ -249,6 +259,7 @@ public class HrOrgService {
         hr.one(row, "department", HrDepartment.class, row.get("departmentId"));
         hr.one(row, "position", HrPosition.class, row.get("positionId"));
         hr.onePick(row, "supervisor", HrEmployee.class, row.get("supervisorId"), SUPERVISOR);
+        hr.onePick(row, "branch", Branch.class, row.get("branchId"), "id", "code", "name");
         List<Map<String, Object>> balances = hr.many(HrLeaveBalance.class, "employeeId", id, null, null);
         hr.oneAll(balances, "leaveType", HrLeaveType.class, "leaveTypeId");
         row.put("leaveBalances", balances);
@@ -283,6 +294,44 @@ public class HrOrgService {
                 }).toList();
     }
 
+    /**
+     * Checks the branch and the line manager of the form; an empty value means none. A line manager who already reports
+     * to the employee, directly or through others, would close a circle (docs/spec/performance.md, ORG-9).
+     */
+    private void assertPlace(String employeeId, Map<String, Object> dto) {
+        for (String field : List.of("branchId", "supervisorId")) {
+            if (dto.containsKey(field) && !truthy(dto.get(field))) {
+                dto.put(field, null);
+            }
+        }
+        if (dto.get("branchId") != null && hr.byId(Branch.class, dto.get("branchId")) == null) {
+            throw ApiException.notFound("Branch not found");
+        }
+        Object manager = dto.get("supervisorId");
+        if (manager == null) {
+            return;
+        }
+        if (manager.equals(employeeId)) {
+            throw ApiException.badRequest("An employee cannot be their own line manager");
+        }
+        if (hr.byId(HrEmployee.class, manager) == null) {
+            throw ApiException.notFound("Line manager not found");
+        }
+        if (employeeId != null && hr.jdbc().sql("""
+                        WITH RECURSIVE up(id) AS (
+                            SELECT :manager::text
+                            UNION
+                            SELECT e."supervisorId" FROM up JOIN "HrEmployee" e ON e.id = up.id
+                                   AND e."organizationId" = :org AND e."deletedAt" IS NULL
+                             WHERE e."supervisorId" IS NOT NULL)
+                        SELECT count(*) FROM up WHERE id = :employee""")
+                .param("manager", manager).param("org", org()).param("employee", employeeId).query(Long.class)
+                .single() > 0) {
+            throw ApiException.badRequest("This person already reports to the employee, directly or through others."
+                    + " Choose another line manager");
+        }
+    }
+
     private static void assertEnums(Map<String, Object> dto) {
         if (truthy(dto.get("employmentType")) && !EMPLOYMENT_TYPES.contains(dto.get("employmentType"))) {
             throw ApiException.badRequest("Invalid employmentType: " + PosSql.jsString(dto.get("employmentType")));
@@ -308,6 +357,7 @@ public class HrOrgService {
         }
         assertEnums(dto);
         assertMayWriteCompensation(dto);
+        assertPlace(null, dto);
         return hr.inTx(() -> {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("organizationId", orgId);
@@ -322,7 +372,7 @@ public class HrOrgService {
             data.put("hireDate", date(dto, "hireDate"));
             data.put("contractEndDate", date(dto, "contractEndDate"));
             data.put("probationEndDate", date(dto, "probationEndDate"));
-            for (String k : List.of("departmentId", "positionId", "supervisorId", "baseSalary")) {
+            for (String k : List.of("departmentId", "positionId", "supervisorId", "branchId", "baseSalary")) {
                 data.put(k, dto.get(k));
             }
             data.put("payFrequency", nz(dto.get("payFrequency"), "MONTHLY"));
@@ -343,7 +393,7 @@ public class HrOrgService {
     }
 
     static final List<String> EMPLOYEE_FIELDS = List.of("firstName", "lastName", "email", "phone", "photoUrl",
-            "gender", "address", "employmentType", "departmentId", "positionId", "supervisorId", "baseSalary",
+            "gender", "address", "employmentType", "departmentId", "positionId", "supervisorId", "branchId", "baseSalary",
             "payFrequency", "hourlyRate", "bankName", "bankAccountName", "bankAccountNumber", "mobileMoneyProvider",
             "mobileMoneyNumber", "taxNumber", "pensionNumber", "socialSecurityNumber", "isActive", "notes");
 
@@ -354,6 +404,7 @@ public class HrOrgService {
         }
         assertEnums(dto);
         assertMayWriteCompensation(dto);
+        assertPlace(id, dto);
         Map<String, Object> data = new LinkedHashMap<>();
         for (String f : EMPLOYEE_FIELDS) {
             if (dto.containsKey(f)) {

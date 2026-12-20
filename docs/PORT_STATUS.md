@@ -2259,11 +2259,49 @@ Not verified yet: the tours driven by hand in a browser.
 
 ## Performance and goals (ADR-S104, extension: no Nest counterpart)
 
-[Spec](spec/performance.md). **Approved, not built.** The specification and the ADR are the contract for five pull
-requests, each with an acceptance gate. V864–V867 are reserved.
+[Spec](spec/performance.md). The specification and the ADR are the contract for five pull requests, each with an
+acceptance gate. Migrations: V865, V866 and V868 (V867 is not used).
 - [x] Contract approved by the owner (2026-12-19); three client questions are open (spec 19.5)
-- [ ] Existing reports count days in company time (spec SRC-3), own pull request
-- [ ] PR 1 foundation, PR 2 engine, PR 3 screens, PR 4 evaluation, PR 5 remaining KPIs, trends and reports
+- [x] Existing reports count days in company time (spec SRC-3): ADR-S105, own pull request
+- [x] PR 1 foundation (V865): organisation teams, attendance check list, line managers as approvers, strict document
+  types, delegation of approvals; corrected sales target reports and salespeople. Tests: `HrTeamsIT`,
+  `HrAttendanceFiguresTest`, `HrAttendanceCheckIT`, `StrictApprovalsIT`, `SalesCommissionTargetIT`
+- [x] GET /api/v1/hr/teams, GET/PUT/DELETE /api/v1/hr/teams/:id, POST /api/v1/hr/teams — HrTeamController
+- [x] POST /api/v1/hr/teams/:id/members, PUT/DELETE /api/v1/hr/teams/:id/members/:memberId — HrTeamController
+- [x] GET /api/v1/hr/attendance/performance-summary[/:employeeId], GET/PUT /api/v1/hr/attendance/performance-rules —
+  HrTeamController
+- [x] GET/POST /api/v1/approvals/delegations, GET /api/v1/approvals/delegations/options,
+  POST /api/v1/approvals/delegations/:id/end — ApprovalsController
+- [x] PR 2 engine (V866): module `performance` (add-on of HR), KPI library, scorecards with approval and target changes,
+  typed-in figures, nightly and on-demand calculation, 13 automatic KPIs for sales and finance (`KpiSource` in `sales`,
+  `accounting`, `expenses`, `reporting`). Tests: `PerfScorecardIT`, `PerfSetupIT`, `PerfNightlyIT`, `PerfFiguresIT`,
+  `SalesKpiSourceIT`, `FinanceKpiSourceIT`, `KpiMathTest`, `PerfPeriodTest`, `PerformanceModuleAccessTest`
+- [x] GET/POST /api/v1/performance/kpis, GET/PATCH /api/v1/performance/kpis/:id — PerfKpiController
+- [x] GET/POST /api/v1/performance/scorecards, PATCH/DELETE /api/v1/performance/scorecards/:id, POST
+  /api/v1/performance/scorecards/:id/submit, …/withdraw, …/cancel, …/refresh, …/target-changes — PerfScorecardController
+- [x] GET /api/v1/performance/scorecards/:id, …/:id/progress — PerfScorecardViewController
+- [x] GET/POST /api/v1/performance/goals/:goalId/entries, PATCH/DELETE …/entries/:entryId — PerfEntryController
+- [x] GET /api/v1/performance/me, …/company, …/period, …/owners, …/filter-options — PerfController
+- [x] GET/PUT /api/v1/performance/settings, …/rating-bands, …/approval-setup — PerfSetupController
+- [x] PR 3 screens: `/performance` (company), `/performance/scorecards`, `/performance/me`, `/performance/setup`; the
+  previous period, the same period last year and the average of three beside each goal; a chart of every day. Tests:
+  `PerfComparisonIT`, `goal-editor.test.ts`
+- [x] PR 4 evaluation (V868): reasons and explanations, corrective actions, fixed results with "now X" beside them,
+  reopening, next period, leavers, handing down, targets copied from sales targets and budgets, seven notifications,
+  goal score of HR appraisals from closed scorecards (`ClosedResults`). Tests: `PerfEvaluationIT`, `PerfPlanningIT`,
+  `PerfActionIT`, `PerfAppraisalIT`, `PerfReminderIT`, `SalesLateCreditNoteIT`, `evaluation.test.ts`
+- [x] PUT /api/v1/performance/scorecards/:id/evaluation, PUT …/evaluation/comment, POST …/evaluation/submit, …/reopen,
+  …/end-early, …/next-period — PerfEvaluationController
+- [x] GET/POST /api/v1/performance/goals/:goalId/hand-down, GET /api/v1/performance/existing-targets —
+  PerfPlanningController
+- [x] GET/POST /api/v1/performance/actions, PATCH /api/v1/performance/actions/:id — PerfActionController
+- [x] GET /api/v1/performance/employees — PerfController; GET/PUT /api/v1/performance/reasons — PerfSetupController
+- [x] PR 5 rest (no migration): eight KPIs for stock, purchasing, staff and projects (`KpiSource` in `inventory`,
+  `procurement`, `hr`, `projects`), trends from closed scorecards, five reports in the report centre (`PerformanceFacts`),
+  one scorecard as PDF, demo data (`tools/demo-data/performance`). Tests: `OperationsKpiSourceIT`, `PerfTrendIT`,
+  `PerfTrendTest`, `PerfReportsIT`, `PerfWordsTest`, `report-words.test.ts`
+- [x] GET /api/v1/performance/trends, …/trends/owner — PerfController; GET /api/v1/performance/scorecards/:id/pdf —
+  PerfScorecardViewController
 
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 

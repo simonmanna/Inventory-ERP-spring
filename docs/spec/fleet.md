@@ -1628,7 +1628,7 @@ reservations) is short. The same guard runs for invoice auto-issue, `issue-undel
   `invoiced` for a draft too, and keeps the cash sale's mark. An invoice awaiting delivery (D4) is unchanged.
   Lock levels: invoice `Document` FOR UPDATE (L1), then reads only.
 
-## Delivery order fixes (2026-12-20, V867)
+## Delivery order fixes (2026-12-20, V869)
 
 - **New delivery order after a short close.** A delivery order closed short hands its goods back to the invoice. The
   unique source key (`FleetDeliveryOrder_source_key`) freed only cancelled orders, so the next order for the rest was
@@ -1645,3 +1645,5 @@ reservations) is short. The same guard runs for invoice auto-issue, `issue-undel
 - A minimum charge on nothing measured (product without weight data) is one lump sum; it was a division by zero.
 - **Manual form.** The price is left to the server (customer price list, else the catalogue price in the line's unit)
   unless one is typed, and a product with variants asks for one (`variants` in the product lookup).
+- **Notification of a dispatched trip.** A trip without a linked driver (typed name) made the whole notification fail, so
+  roles and users added to it were not told either. An empty event field now counts as "nobody" for that recipient only.

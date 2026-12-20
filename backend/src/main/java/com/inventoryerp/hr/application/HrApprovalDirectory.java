@@ -29,4 +29,12 @@ public class HrApprovalDirectory implements ApprovalOrgDirectory {
                         + " AND e.\"deletedAt\" IS NULL AND e.\"userId\" IS NOT NULL LIMIT 1")
                 .params(departmentId, TenantContext.organizationId()).query(String.class).optional().orElse(null);
     }
+
+    @Override
+    public String lineManagerOf(String userId) {
+        return jdbc.sql("SELECT m.\"userId\" FROM \"HrEmployee\" e JOIN \"HrEmployee\" m ON m.id = e.\"supervisorId\""
+                        + " WHERE e.\"organizationId\" = ? AND e.\"userId\" = ? AND e.\"deletedAt\" IS NULL"
+                        + " AND m.\"deletedAt\" IS NULL AND m.\"userId\" IS NOT NULL LIMIT 1")
+                .params(TenantContext.organizationId(), userId).query(String.class).optional().orElse(null);
+    }
 }

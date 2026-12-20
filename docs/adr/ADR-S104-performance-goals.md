@@ -1,11 +1,12 @@
 # ADR-S104 — Performance and goals: one scorecard module, figures supplied by each module
 
-- Status: **approved** by the owner (2026-12-19), see *Sign-off*. Not built yet.
+- Status: **approved** by the owner (2026-12-19), see *Sign-off*. Built in five steps, PR 1 to PR 5; what is merged stands in [`PORT_STATUS.md`](../PORT_STATUS.md).
 - Functional contract: [`docs/spec/performance.md`](../spec/performance.md). This ADR says **how it is built and why**;
   the specification says **what it must do**, in numbered rules that the tests refer to.
 - Builds on: ADR-S021 (alert sources, the plug-in pattern), ADR-S048 (HR talent), ADR-S057 (sales report facts),
   ADR-S061 (approval rules), ADR-S065 (notification routing).
-- Migrations: **V864–V867** reserved in [`migration-registry.md`](migration-registry.md).
+- Migrations: **V865, V866 and V868**, recorded in [`migration-registry.md`](migration-registry.md). V864 is the company time zone
+  (ADR-S105).
 
 ## Context
 
@@ -69,8 +70,9 @@ already uses.
 
 `performance` imports only the five modules on the last line. None of them reaches a module of the first line, so no
 cycle appears; `ModularityTests` proves it in every pull request. `performance` reads departments, teams and employees
-with plain SQL, as `crm` already does. HR and the Report centre read results through
-`performance.spi.PerformanceResults`.
+with plain SQL, as `crm` already does. HR reads the results of closed scorecards through `performance.spi.ClosedResults`,
+the Report centre reads rows through `performance.spi.PerformanceFacts`. Both answer only with what the person asking may
+open.
 
 ### 3. Organisation teams belong to HR
 
@@ -122,6 +124,11 @@ rates stay off the scorecards until the client's attendance rules are confirmed 
 
 Performance documents need a named approver. When none can be found, submitting is refused with a message saying what to
 set up (spec APR-5).
+
+The stricter rules belong to document types, not to this module: a module names its types with a `StrictApprovals` bean,
+and the engine then refuses a submission nobody can decide on, keeps the people in the snapshot key `makerIds` and their
+delegates away from the decision, asks for a reason on a rejection and offers delegation. Types nobody names keep the
+behaviour of ADR-S061.
 
 ### 8. HR reads the result, payroll never does
 
@@ -186,7 +193,9 @@ Performance writes to its own tables only. It posts nothing to the ledger, stock
 ## Delivery
 
 Documents first (this ADR and the specification), then five pull requests, each with an acceptance gate (spec
-section 18). Work stops at each gate until the owner accepts it. Merging and deploying need the owner's word each time.
+section 18) whose evidence is in the pull request. On 2026-12-20 the owner asked for the whole module without a stop
+between the gates and authorised merging its pull requests once all their checks have passed (spec 19.7). Deploying
+needs the owner's word.
 
 ## Sign-off
 

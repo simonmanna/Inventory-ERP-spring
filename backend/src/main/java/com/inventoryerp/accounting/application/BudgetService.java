@@ -287,6 +287,117 @@ public class BudgetService {
 
     // ------------------------------------------------------------------ budget vs actual
 
+    /** Debits and credits per account and month, in the branch and cost centre of the budget. */
+    private Map<String, Map<String, BigDecimal[]>> actualByMonth(Map<String, Object> b, ZoneId zone, Instant start,
+            Instant endExcl) {
+        StringBuilder sql = new StringBuilder("SELECT l.\"accountId\", to_char(e.\"postingDate\" AT TIME ZONE 'UTC' AT"
+                + " TIME ZONE ?, 'YYYY-MM') AS period, sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c FROM"
+                + " \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ?"
+                + " AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" >= ? AND e.\"postingDate\" < ?"
+                // a closed month's P&L is not zero spend (review 2026-11-15, R-2)
+                + LedgerQueries.CLOSING_FILTER);
+        List<Object> params = new ArrayList<>(List.of(zone.getId(), org(), FiscalPeriodControl.ts(start),
+                FiscalPeriodControl.ts(endExcl)));
+        if (b.get("branchId") != null) {
+            sql.append(" AND l.\"branchId\" = ?");
+            params.add(b.get("branchId"));
+        }
+        if (b.get("costCenterId") != null) {
+            sql.append(" AND l.\"costCenterId\" = ?");
+            params.add(b.get("costCenterId"));
+        }
+        sql.append(" GROUP BY l.\"accountId\", 2");
+        Map<String, Map<String, BigDecimal[]>> actualRaw = new LinkedHashMap<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql(sql.toString()).params(params))) {
+            actualRaw.computeIfAbsent((String) r.get("accountId"), k -> new TreeMap<>())
+                    .put((String) r.get("period"), new BigDecimal[] {SqlRows.dec(r, "d"), SqlRows.dec(r, "c")});
+        }
+        return actualRaw;
+    }
+
+    /** Expense accounts of one budget: what was planned and what was spent. */
+    record ExpenseUse(BigDecimal budget, BigDecimal actual) {}
+
+    /**
+     * The expense totals of {@link #vsActual} from {@code from} up to and including {@code to}. A month that is not over
+     * counts with the part of its budget for the days that are (performance module). Null when the budget does not
+     * cover any of these days.
+     */
+    ExpenseUse expenseUse(String id, LocalDate from, LocalDate to) {
+        Map<String, Object> b = header(id);
+        LocalDate first = YearMonth.from((LocalDate) b.get("startDate")).atDay(1);
+        LocalDate last = YearMonth.from((LocalDate) b.get("endDate")).atEndOfMonth();
+        LocalDate start = from.isBefore(first) ? first : from;
+        LocalDate end = to.isAfter(last) ? last : to;
+        if (end.isBefore(start)) {
+            return null;
+        }
+        ZoneId zone = OrgDates.orgTimezone(jdbc, org());
+        Map<String, Map<String, BigDecimal[]>> spent = actualByMonth(b, zone, start.atStartOfDay(zone).toInstant(),
+                end.plusDays(1).atStartOfDay(zone).toInstant());
+        Map<String, BigDecimal> planned = new LinkedHashMap<>();
+        YearMonth open = YearMonth.from(end);
+        BigDecimal share = end.equals(open.atEndOfMonth()) ? BigDecimal.ONE : BigDecimal.valueOf(end.getDayOfMonth())
+                .divide(BigDecimal.valueOf(open.lengthOfMonth()), 12, RoundingMode.HALF_UP);
+        for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT \"accountId\", period, amount FROM \"BudgetLine\""
+                + " WHERE \"budgetId\" = ? AND period >= ? AND period <= ?").params(id, YearMonth.from(start).toString(),
+                        open.toString()))) {
+            BigDecimal amount = SqlRows.dec(l, "amount");
+            planned.merge((String) l.get("accountId"), open.toString().equals(l.get("period")) ? amount.multiply(share)
+                    : amount, BigDecimal::add);
+        }
+        Set<String> ids = new HashSet<>(planned.keySet());
+        ids.addAll(spent.keySet());
+        BigDecimal budget = BigDecimal.ZERO;
+        BigDecimal actual = BigDecimal.ZERO;
+        for (Map.Entry<String, AccountMeta> e : accounts.meta(ids).entrySet()) {
+            AccountMeta a = e.getValue();
+            if (isIncome(a) || !planned.containsKey(e.getKey())
+                    && !AccountClassification.isProfitAndLoss(a.classification())) {
+                continue;
+            }
+            budget = budget.add(planned.getOrDefault(e.getKey(), BigDecimal.ZERO));
+            for (BigDecimal[] dc : spent.getOrDefault(e.getKey(), Map.of()).values()) {
+                actual = actual.add(AccountClassification.displayBalance(dc[0].subtract(dc[1]), a.normalBalance()));
+            }
+        }
+        return new ExpenseUse(budget, actual);
+    }
+
+    /** What an approved budget plans for some months, in the sections of the profit and loss report. */
+    record Plan(String id, String name, Map<String, BigDecimal> sections) {
+
+        BigDecimal section(String key) {
+            return sections.getOrDefault(key, BigDecimal.ZERO);
+        }
+    }
+
+    /**
+     * The approved budgets of the whole company or of one cost centre that cover the months from {@code from} to
+     * {@code to} (performance module, LIF-11). A budget for one branch is left out: the ledger figures it would be
+     * compared with are those of the company.
+     */
+    List<Plan> approvedPlans(YearMonth from, YearMonth to, String costCenterId) {
+        List<Plan> out = new ArrayList<>();
+        for (Map<String, Object> b : SqlRows.list(jdbc.sql("SELECT id, name FROM \"Budget\" WHERE \"organizationId\" = ?"
+                + " AND \"deletedAt\" IS NULL AND status = 'approved' AND \"branchId\" IS NULL AND \"costCenterId\" IS NOT"
+                + " DISTINCT FROM ?::text AND date_trunc('month', \"startDate\") <= ?::date AND date_trunc('month',"
+                + " \"endDate\") >= ?::date ORDER BY \"startDate\" DESC, name").params(java.util.Arrays.asList(org(),
+                        costCenterId, from.atDay(1).toString(), to.atDay(1).toString())))) {
+            Map<String, BigDecimal> planned = new LinkedHashMap<>();
+            for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT \"accountId\", sum(amount) AS amount FROM"
+                    + " \"BudgetLine\" WHERE \"budgetId\" = ? AND period >= ? AND period <= ? GROUP BY 1").params(
+                            b.get("id"), from.toString(), to.toString()))) {
+                planned.put((String) l.get("accountId"), SqlRows.dec(l, "amount"));
+            }
+            Map<String, BigDecimal> sections = new LinkedHashMap<>();
+            accounts.meta(planned.keySet()).forEach((id, a) -> sections.merge(String.valueOf(a.reportSection()),
+                    planned.get(id), BigDecimal::add));
+            out.add(new Plan((String) b.get("id"), (String) b.get("name"), sections));
+        }
+        return out;
+    }
+
     /**
      * Per account: budget, actual, variance (actual - budget), variance % and whether it is favourable (income above
      * / expense below budget), with a monthly breakdown; totals for income, expense and net. {@code from} / {@code to}
@@ -318,28 +429,7 @@ public class BudgetService {
             budget.computeIfAbsent((String) l.get("accountId"), k -> new TreeMap<>())
                     .merge((String) l.get("period"), SqlRows.dec(l, "amount"), BigDecimal::add);
         }
-        StringBuilder sql = new StringBuilder("SELECT l.\"accountId\", to_char(e.\"postingDate\" AT TIME ZONE 'UTC' AT"
-                + " TIME ZONE ?, 'YYYY-MM') AS period, sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c FROM"
-                + " \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ?"
-                + " AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" >= ? AND e.\"postingDate\" < ?"
-                // a closed month's P&L is not zero spend (review 2026-11-15, R-2)
-                + LedgerQueries.CLOSING_FILTER);
-        List<Object> params = new ArrayList<>(List.of(zone.getId(), org(), FiscalPeriodControl.ts(start),
-                FiscalPeriodControl.ts(endExcl)));
-        if (b.get("branchId") != null) {
-            sql.append(" AND l.\"branchId\" = ?");
-            params.add(b.get("branchId"));
-        }
-        if (b.get("costCenterId") != null) {
-            sql.append(" AND l.\"costCenterId\" = ?");
-            params.add(b.get("costCenterId"));
-        }
-        sql.append(" GROUP BY l.\"accountId\", 2");
-        Map<String, Map<String, BigDecimal[]>> actualRaw = new LinkedHashMap<>();
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql(sql.toString()).params(params))) {
-            actualRaw.computeIfAbsent((String) r.get("accountId"), k -> new TreeMap<>())
-                    .put((String) r.get("period"), new BigDecimal[] {SqlRows.dec(r, "d"), SqlRows.dec(r, "c")});
-        }
+        Map<String, Map<String, BigDecimal[]>> actualRaw = actualByMonth(b, zone, start, endExcl);
         // ADR-PROCUREMENT-001 W5: open purchase commitments (memo, no GL) per account and month.
         Map<String, Map<String, BigDecimal>> committedRaw = commitments.committedByAccount(
                 (String) b.get("branchId"), (String) b.get("costCenterId"), from.toString(), to.toString());

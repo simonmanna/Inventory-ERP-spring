@@ -20,18 +20,18 @@ function ReportCard({ r }: { r: ReportDefinition }) {
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-gray-900">
           {r.engine && <Sparkles className="h-4 w-4 shrink-0 text-blue-600" aria-label={tx('Report engine')} />}
-          <span className="line-clamp-2">{r.title}</span>
+          <span className="line-clamp-2">{tx(r.title)}</span>
         </div>
         <Badge variant="outline" className={`shrink-0 text-[10px] ${LEVEL_STYLE[r.level] ?? ''}`}>{tx(r.level.toLowerCase())}</Badge>
       </div>
-      <p className="mt-2 line-clamp-3 flex-1 text-xs text-gray-500">{r.description ?? ' '}</p>
+      <p className="mt-2 line-clamp-3 flex-1 text-xs text-gray-500">{r.description ? tx(r.description) : '\u00a0'}</p>
       <div className="mt-3 flex items-center justify-between border-t pt-2 text-xs">
         <span className="text-gray-400">
           {r.engine ? tx('Engine report') : r.webRoute ? tx('Dedicated screen') : tx('Available through the API')}
         </span>
         {to && (
           <span className="flex items-center gap-1 font-medium text-blue-600">
-            {tx('Open')} {r.engine ? <ArrowRight className="h-3 w-3" /> : <ExternalLink className="h-3 w-3" />}
+            {tx('Open')} {r.engine ? <ArrowRight className="h-3 w-3 rtl:rotate-180" /> : <ExternalLink className="h-3 w-3" />}
           </span>
         )}
       </div>
@@ -63,9 +63,9 @@ export function ReportCategoryPage() {
   return (
     <div className="space-y-4">
       <Link to="/reports/library" className="flex items-center gap-1 text-xs text-gray-500 hover:text-blue-700">
-        <ArrowLeft className="h-3 w-3" /> {tx('Report Library')}
+        <ArrowLeft className="h-3 w-3 rtl:rotate-180" /> {tx('Report Library')}
       </Link>
-      <div className="border-l-4 border-[#3b82f6] pl-4 space-y-1">
+      <div className="border-s-4 border-[#3b82f6] ps-4 space-y-1">
         <h1 className="flex items-center gap-2 text-3xl font-bold tracking-tight text-gray-900">
           <Icon className="h-7 w-7 text-blue-600" /> {tx(category?.title ?? meta.title)}
         </h1>
@@ -76,7 +76,7 @@ export function ReportCategoryPage() {
       </div>
 
       <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {REPORT_CATEGORIES.map((c) => (
+        {REPORT_CATEGORIES.filter((c) => !c.feature || (data ?? []).some((x) => x.code === c.code)).map((c) => (
           <NavLink
             key={c.slug}
             to={reportCategoryPath(c.slug)}
@@ -92,8 +92,8 @@ export function ReportCategoryPage() {
 
       <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-white p-3 shadow-sm">
         <div className="relative min-w-[240px] flex-1">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tx('Search reports')} className="h-9 pl-8 text-sm" />
+          <Search className="absolute start-2.5 top-2.5 h-4 w-4 text-gray-400" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tx('Search reports')} className="h-9 ps-8 text-sm" />
         </div>
         <select value={level} onChange={(e) => setLevel(e.target.value)} className="h-9 rounded-md border px-2 text-sm" aria-label={tx('Level')}>
           <option value="">{tx('All levels')}</option>

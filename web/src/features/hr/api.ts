@@ -545,13 +545,15 @@ export function useHrEmployees(params: {
   isActive?: string;
   /** 'true': has a login; 'false': employees who cannot sign in anywhere. */
   linked?: string;
+  branchId?: string;
   search?: string;
   page?: number;
   pageSize?: number;
-} = {}) {
+} = {}, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['hr', 'employees', params],
     queryFn: async () => (await api.get('/hr/employees', { params })).data,
+    enabled: options.enabled,
   });
 }
 

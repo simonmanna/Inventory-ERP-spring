@@ -299,6 +299,11 @@ interface NavItem {
   feature?: string;
 }
 
+/** Names of bands and groups that only a variable carries further down, as phrases for the translation check. */
+export const MENU_TEXTS = () => [
+  tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Operations'), tx('Categories'), tx('Cash & Bank'),
+];
+
 interface NavSection {
   /** Business-flow band (Sell, Buy & Stock, Finance, ...); a divider label opens each band. */
   zone?: string;
@@ -607,6 +612,7 @@ const NAV_SECTIONS: NavSection[] = [
         icon: c.icon,
         permission: PERMISSIONS.reportLibrary.read,
         group: 'Categories',
+        feature: c.feature,
       })),
     ],
   },
@@ -872,6 +878,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/hr/separations', label: tx('Separations'), icon: ClipboardCheck, permission: PERMISSIONS.hr.separation, group: 'Employees' },
       { to: '/hr/shifts', label: tx('Shifts'), icon: Clock, permission: PERMISSIONS.hr.attendance, group: 'Time' },
       { to: '/hr/attendance', label: tx('Attendance'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance, group: 'Time' },
+      { to: '/hr/attendance/check', label: tx('Attendance Check'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance, group: 'Time' },
       { to: '/hr/timesheets', label: tx('Timesheets'), icon: FileClock, permission: PERMISSIONS.hr.timesheet, group: 'Time' },
       { to: '/hr/leave', label: tx('Leave'), icon: CalendarDays, permission: PERMISSIONS.hr.leave, group: 'Time' },
       { to: '/hr/holidays', label: tx('Holidays'), icon: CalendarHeart, permission: PERMISSIONS.hr.holiday, group: 'Time' },
@@ -890,8 +897,24 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/hr/reports', label: tx('HR Reports'), icon: BarChart3, permission: PERMISSIONS.hr.report, reportId: 'hr.reports', group: 'Reporting' },
       { to: '/hr/analytics', label: tx('Workforce Analytics'), icon: BarChart3, permission: PERMISSIONS.hr.report, group: 'Reporting' },
       { to: '/hr/departments', label: tx('Departments'), icon: Building2, permission: PERMISSIONS.hr.employee, group: 'Configuration' },
+      { to: '/hr/teams', label: tx('Teams'), icon: Users2, permission: PERMISSIONS.hr.read, group: 'Configuration' },
       { to: '/hr/positions', label: tx('Positions'), icon: Briefcase, permission: PERMISSIONS.hr.employee, group: 'Configuration' },
       { to: '/hr/payroll/settings', label: tx('Payroll Settings'), icon: SettingsIcon, permission: PERMISSIONS.hr.payroll, group: 'Configuration' },
+    ],
+  },
+  {
+    // Performance and goals (ADR-S104): an add-on of HR with its own switch on the Modules screen.
+    zone: 'People',
+    title: 'Performance & Goals',
+    icon: Target,
+    items: [
+      { to: '/performance', label: tx('Company Performance'), icon: LayoutDashboard, permission: [PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/me', label: tx('My Goals'), icon: UserCircle, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
+      { to: '/performance/scorecards', label: tx('Scorecards'), icon: ClipboardList, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/actions', label: tx('Corrective Actions'), icon: ListChecks, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/trends', label: tx('Performance Trends'), icon: LineChart, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
+      { to: reportCategoryPath('performance-goals'), label: tx('Performance Reports'), icon: BarChart3, permission: PERMISSIONS.reportLibrary.read },
+      { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
     ],
   },
   {

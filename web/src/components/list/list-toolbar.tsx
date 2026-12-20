@@ -28,9 +28,9 @@ export function SearchInput({
 }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string }) {
   return (
     <div className={cn('relative min-w-[220px] flex-1 sm:max-w-sm', className)}>
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
       <Input
-        className="h-9 pl-9 pr-8"
+        className="h-9 pe-8 ps-9"
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -40,7 +40,7 @@ export function SearchInput({
           type="button"
           aria-label={tx('Clear search')}
           onClick={() => onChange('')}
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="absolute end-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -146,11 +146,11 @@ export function FilterChips({ chips, onClearAll }: { chips: ActiveChip[]; onClea
   if (!chips.length) return null;
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t pt-2.5">
-      <span className="mr-1 text-xs text-muted-foreground">{tx('Filters:')}</span>
+      <span className="me-1 text-xs text-muted-foreground">{tx('Filters:')}</span>
       {chips.map((c) => (
         <span
           key={c.key}
-          className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-primary"
+          className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 py-0.5 pe-1 ps-2.5 text-xs font-medium text-primary"
         >
           {c.label}
           <button

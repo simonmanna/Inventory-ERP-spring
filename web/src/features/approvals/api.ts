@@ -7,7 +7,7 @@ import type { ApprovalBlock } from './blocks';
 export type Priority = 'low' | 'medium' | 'high' | 'critical';
 export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
 export type InboxScope = 'mine' | 'requested' | 'all';
-export type ApproverScope = 'permission' | 'department_manager' | 'user' | 'role';
+export type ApproverScope = 'permission' | 'department_manager' | 'line_manager' | 'user' | 'role';
 
 export interface PersonRef {
   id: string;
@@ -36,6 +36,8 @@ export interface InboxCard {
   canSendBack: boolean;
   /** Set while nobody can approve the request: its rule is incomplete, broken or gone. */
   blocked: ApprovalBlock | null;
+  /** The caller would decide as the delegate of this person. */
+  onBehalfOf: PersonRef | null;
 }
 
 export type StageState =
@@ -54,6 +56,8 @@ export interface StageAssignee {
   reason: ApprovalBlock | null;
   permissions: string[];
   users: PersonRef[];
+  /** Who may decide today as the delegate of one of the users. */
+  standIns?: { person: PersonRef; onBehalfOf: PersonRef }[];
 }
 
 export interface TimelineStage {
@@ -64,6 +68,8 @@ export interface TimelineStage {
   approvals: number;
   decisions: {
     approver: PersonRef;
+    /** The person the approver decided for, as their delegate. */
+    onBehalfOf: PersonRef | null;
     status: 'approved' | 'rejected';
     comment: string | null;
     decidedAt: string;

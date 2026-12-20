@@ -1,5 +1,7 @@
 package com.inventoryerp.kernel.approvals;
 
+import com.inventoryerp.kernel.approvals.ApprovalAssignees.Person;
+import com.inventoryerp.kernel.approvals.ApprovalDelegationService.StandIn;
 import com.inventoryerp.kernel.approvals.ApprovalsService.Deciders;
 import com.inventoryerp.kernel.approvals.ApprovalsService.Waiting;
 import com.inventoryerp.kernel.events.EventBus;
@@ -11,6 +13,7 @@ import jakarta.annotation.PostConstruct;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -20,7 +23,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * Wires approval events to in-app notifications (port of {@code approvals-notifications.subscriber.ts}):
  * requested / step_advanced → the people {@link ApprovalsService#deciders} lets decide the current step, or the rule
- * administrators when nobody can; decided → the requester. Runs in the outbox worker (no tenant context, so it enters
+ * administrators when nobody can, and whoever stands in for those people; decided → the requester. Runs in the outbox worker (no tenant context, so it enters
  * the event's organization), deduplicated by {@code payload.dedupeKey}.
  */
 @Component
@@ -32,13 +35,17 @@ public class ApprovalsNotificationsSubscriber {
     private final JdbcClient jdbc;
     private final NotificationsService notifications;
     private final ApprovalsService approvals;
+    private final ApprovalAssignees assignees;
+    private final ApprovalDelegationService delegations;
 
     public ApprovalsNotificationsSubscriber(EventBus events, JdbcClient jdbc, NotificationsService notifications,
-            ApprovalsService approvals) {
+            ApprovalsService approvals, ApprovalAssignees assignees, ApprovalDelegationService delegations) {
         this.events = events;
         this.jdbc = jdbc;
         this.notifications = notifications;
         this.approvals = approvals;
+        this.assignees = assignees;
+        this.delegations = delegations;
     }
 
     @PostConstruct
@@ -67,7 +74,7 @@ public class ApprovalsNotificationsSubscriber {
         Deciders deciders = waiting.deciders();
         String document = humanize(entityType);
         if (deciders.blocked()) {
-            for (String userId : holders(orgId, List.of(Permissions.APPROVALS__MANAGE))) {
+            for (String userId : assignees.holdersOf(List.of(Permissions.APPROVALS__MANAGE))) {
                 send(orgId, userId, "approval.blocked:", requestId, waiting, "Approval blocked: " + document,
                         "A " + document + " is waiting, but nobody can approve it: " + deciders.block().text()
                                 + ". Repair the approval rule or send the request back.");
@@ -75,10 +82,19 @@ public class ApprovalsNotificationsSubscriber {
             return;
         }
         String name = waiting.stageName() == null || waiting.stageName().isEmpty() ? "" : " — " + waiting.stageName();
-        for (String userId : deciders.users() != null ? deciders.users() : holders(orgId, deciders.permissions())) {
-            if (!userId.equals(waiting.requesterId())) {
-                send(orgId, userId, "approval.pending:", requestId, waiting, "Approval needed: " + document,
-                        "A " + document + " is awaiting your approval (step " + waiting.stepOrder() + name + ").");
+        Set<String> people = approvals.eligible(deciders);
+        people.remove(waiting.requesterId());
+        for (String userId : people) {
+            send(orgId, userId, "approval.pending:", requestId, waiting, "Approval needed: " + document,
+                    "A " + document + " is awaiting your approval (step " + waiting.stepOrder() + name + ").");
+        }
+        List<StandIn> standIns = delegations.standIns(people, entityType);
+        Map<String, Person> names = assignees.users(standIns.stream().map(StandIn::userId).toList());
+        for (StandIn s : standIns) {
+            if (!people.contains(s.delegateId()) && !deciders.excluded().contains(s.delegateId())) {
+                send(orgId, s.delegateId(), "approval.pending:", requestId, waiting, "Approval needed: " + document,
+                        "A " + document + " is awaiting your approval for " + names.get(s.userId()).name() + " (step "
+                                + waiting.stepOrder() + name + ").");
             }
         }
     }
@@ -96,20 +112,6 @@ public class ApprovalsNotificationsSubscriber {
         payload.put("href", "/approvals?request=" + requestId);
         notifications.send(new NotificationsService.SendInput(orgId, userId, "in_app", "approval", title, body,
                 payload));
-    }
-
-    /** Active users with a role that grants any of the permissions. */
-    private List<String> holders(String orgId, List<String> permissions) {
-        return jdbc.sql("""
-                        SELECT u.id FROM "User" u WHERE u."organizationId" = :org AND u."isActive" = true
-                          AND u."deletedAt" IS NULL AND EXISTS (
-                          SELECT 1 FROM "_UserRoles" ur JOIN "Role" r ON r.id = ur."A"
-                          WHERE ur."B" = u.id AND r.permissions && CAST(:perms AS text[]))""")
-                .param("org", orgId)
-                .param("perms", "{" + String.join(",", permissions.stream()
-                        .map(s -> "\"" + s.replace("\"", "\\\"") + "\"").toList()) + "}")
-                .query(String.class)
-                .list();
     }
 
     void onDecided(JsonNode p) {

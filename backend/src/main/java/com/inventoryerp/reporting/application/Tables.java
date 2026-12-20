@@ -32,6 +32,10 @@ final class Tables {
         return new Column(key, label, "text");
     }
 
+    static Column note(String key, String label) {
+        return new Column(key, label, "note");
+    }
+
     static Column money(String key, String label) {
         return new Column(key, label, "money");
     }

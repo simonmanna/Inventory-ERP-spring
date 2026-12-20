@@ -54,7 +54,8 @@ public class ReportLibraryController {
     @RequirePermissions(Permissions.REPORT_LIBRARY__READ)
     public Map<String, Object> definition(@PathVariable String id) {
         ReportDefinition d = engine.definition(id);
-        return Obj.of("definition", d, "periodPresets", ReportPeriods.PRESETS.stream().sorted().toList(),
+        return Obj.of("definition", d, "defaultPeriod", engine.defaultPeriod(d), "choices", engine.choices(d),
+                "periodPresets", ReportPeriods.PRESETS.stream().sorted().toList(),
                 "compareOptions", d.accepts(FilterKey.COMPARE) ? ReportPeriods.COMPARE.stream().sorted().toList()
                         : List.of(), "layouts", d.accepts(FilterKey.LAYOUT) ? layouts.list().stream().filter(l -> l
                                 .get("kind").equals(layoutKind(id))).toList()

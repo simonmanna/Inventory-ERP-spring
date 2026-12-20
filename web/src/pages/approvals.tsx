@@ -47,6 +47,7 @@ import {
   useTimeline,
 } from '@/features/approvals/api';
 import { blockText } from '@/features/approvals/blocks';
+import { DelegationsDialog } from '@/features/approvals/DelegationsDialog';
 
 // ---- presentation helpers ----------------------------------------------------------------------------------------
 
@@ -220,6 +221,7 @@ export function ApprovalsPage() {
               <SummaryChip label={tx('Decided today')} value={summary.data.decidedToday} tone="success" />
             </>
           )}
+          <DelegationsDialog />
           <Button variant="outline" size="sm" asChild>
             <Link to="/approval-workflows">
               <Settings2 className="mr-1 h-4 w-4" />
@@ -409,6 +411,9 @@ function InboxItem({ card, active, onClick }: { card: InboxCard; active: boolean
         </span>
         {card.amount != null && <span className="shrink-0 font-semibold">{money(card.amount, card.currency)}</span>}
       </div>
+      {card.onBehalfOf && (
+        <div className="mt-1 text-xs font-medium">{tx('You decide for {{person}}', { person: card.onBehalfOf.name })}</div>
+      )}
     </button>
   );
 }
@@ -559,7 +564,11 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
                     <Avatar person={d.approver} size="sm" />
                     <div className="min-w-0">
                       <div>
-                        <span className="font-medium">{d.approver.name}</span>{' '}
+                        <span className="font-medium">
+                          {d.onBehalfOf
+                            ? tx('{{delegate}} for {{person}}', { delegate: d.approver.name, person: d.onBehalfOf.name })
+                            : d.approver.name}
+                        </span>{' '}
                         <span className={d.status === 'approved' ? 'text-emerald-600' : 'text-red-600'}>
                           {d.status === 'approved' ? tx('approved') : tx('rejected')}
                         </span>{' '}
@@ -581,6 +590,9 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
       <div className="mt-auto border-t p-5">
         {t.canDecide ? (
           <div className="space-y-3">
+            {r.onBehalfOf && (
+              <p className="text-sm font-medium">{tx('You decide for {{person}}', { person: r.onBehalfOf.name })}</p>
+            )}
             <Textarea
               rows={2}
               placeholder={tx('Comment (required to reject)')}

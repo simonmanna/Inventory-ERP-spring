@@ -258,6 +258,13 @@ public final class DomainEvents {
     public static final String MANUFACTURING_ORDER_COMPLETED = "manufacturing.order.completed";
     public static final String MANUFACTURING_ORDER_CANCELLED = "manufacturing.order.cancelled";
     public static final String TASK_ASSIGNED = "task.assigned";
+    public static final String PERFORMANCE_SCORECARD_DECIDED = "performance.scorecard.decided";
+    public static final String PERFORMANCE_GOAL_BEHIND = "performance.goal.behind";
+    public static final String PERFORMANCE_ENTRY_MISSING = "performance.entry.missing";
+    public static final String PERFORMANCE_EVALUATION_DUE = "performance.evaluation.due";
+    public static final String PERFORMANCE_EVALUATION_OVERDUE = "performance.evaluation.overdue";
+    public static final String PERFORMANCE_ACTION_DUE = "performance.action.due";
+    public static final String PERFORMANCE_ACTION_OVERDUE = "performance.action.overdue";
     public static final String CRM_DEAL_ASSIGNED = "crm.deal.assigned";
     public static final String QUALITY_CAPA_CREATED = "quality.capa.created";
     public static final String QUALITY_CONTROL_CHECK_DONE = "quality_control.check.done";

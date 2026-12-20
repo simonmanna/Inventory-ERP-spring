@@ -261,8 +261,8 @@ public class HrAttendanceService {
                 w.and("date < ?", SqlRows.ts(HrDb.addDays(HrDb.attendanceDay(query.get("to"), tz), 1)));
             }
         }
-        List<Map<String, Object>> rows = w.list("date DESC, \"createdAt\" DESC", HrDb.take(query.get("take"), 50, 200),
-                HrDb.skip(query.get("skip")));
+        int take = HrDb.takeOf(query, 50, 200);
+        List<Map<String, Object>> rows = w.list("date DESC, \"createdAt\" DESC", take, HrDb.skipOf(query, take));
         hr.oneAll(rows, "employee", HrEmployee.class, "employeeId", EMPLOYEE_REF);
         hr.oneAll(rows, "shift", HrShift.class, "shiftId");
         return HrDb.rows(rows, w.count());

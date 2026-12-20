@@ -161,6 +161,8 @@ app:
     rental: ${ENABLE_RENTAL:false}
     repair: ${ENABLE_REPAIR:false}
     hr: ${ENABLE_HR:false}
+    # Performance & Goals (ADR-S104): an add-on of HR, deployed with it unless ENABLE_PERFORMANCE says otherwise.
+    performance: ${ENABLE_PERFORMANCE:${ENABLE_HR:false}}
     orders: ${ENABLE_ORDERS:false}
     communication: ${ENABLE_COMMUNICATION:false}
     fleet: ${ENABLE_FLEET:false}
