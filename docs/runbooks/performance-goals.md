@@ -41,10 +41,10 @@ sets it up in a company afterwards. The release also makes the time zone of a co
    |---|---|
    | `GET /api/v1/health` | 200 |
    | `SELECT max(version::int) FROM flyway_schema_history` | 868 |
-   | `SELECT company_zone('<company id>')` | the zone of the company |
+   | `SELECT o.code, z.zone, z.today FROM bi.company_zones z JOIN "Organization" o ON o.id = z."organizationId"` | zone and date of every company |
    | Menu of an administrator | Performance & Goals, HR → Teams |
    | Menu of everybody else | unchanged, until a role gets a permission |
-   | The job, 20 minutes past the hour | no line "performance figures failed" in the log |
+   | The job, 20 minutes past the hour | no line "performance figures failed" or "could not be measured" in the log |
 
 ## 3. Setting up a company
 
