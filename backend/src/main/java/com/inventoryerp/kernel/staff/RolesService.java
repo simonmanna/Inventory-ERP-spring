@@ -12,7 +12,9 @@ import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -127,6 +129,38 @@ public class RolesService {
                 throw ApiException.conflict("Role \"" + dto.name() + "\" already exists");
             }
         }
+        return save(current, dto);
+    }
+
+    /**
+     * Gives the role exactly {@code granted} out of the permissions in {@code area} and leaves every other permission as it
+     * is. For a module with a screen of its own for its permissions; the role is locked, so two changes at the same moment
+     * add up. Answers whether anything changed.
+     */
+    @Transactional
+    public boolean updateArea(String id, Collection<String> area, Collection<String> granted) {
+        List<Role> rows = em.createQuery("select r from Role r where r.id = :id and r.organizationId = :org", Role.class)
+                .setParameter("id", id)
+                .setParameter("org", TenantContext.organizationId())
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+        if (rows.isEmpty()) {
+            throw ApiException.notFound("Role " + id + " not found");
+        }
+        Role role = rows.getFirst();
+        List<String> now = role.getPermissions() == null ? List.of() : role.getPermissions();
+        List<String> next = new ArrayList<>(now);
+        next.removeAll(area);
+        next.addAll(granted);
+        if (new HashSet<>(next).equals(new HashSet<>(now))) {
+            return false;
+        }
+        save(role, new UpdateRole(null, null, next));
+        return true;
+    }
+
+    private Map<String, Object> save(Role current, UpdateRole dto) {
+        String id = current.getId();
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("name", current.getName());
         before.put("permissions", current.getPermissions() == null ? null : List.copyOf(current.getPermissions()));

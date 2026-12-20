@@ -659,7 +659,9 @@ public class ApprovalHubService {
         Deciders d = approvals.deciders(r.getEntityType(), wf, step, lk.policy(r.getPolicyId()), scope,
                 r.getCreatedById());
         Standing standing = lk.caller.standing(r.getEntityType(), d, !d.blocked());
-        boolean mayAct = userId != null && !userId.equals(r.getCreatedById()) && standing.refusal() == null;
+        // a strict type keeps its makers out in refusal(), every other type keeps the requester out here
+        boolean mayAct = userId != null && standing.refusal() == null
+                && (delegations.strict(r.getEntityType()) || !userId.equals(r.getCreatedById()));
         if (!mayAct || d.blocked()) {
             return new Access(false, mayAct, d.block(), null);
         }

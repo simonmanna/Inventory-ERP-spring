@@ -23,6 +23,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router';
+import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -648,7 +649,7 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
               ? tx('Waiting on a rule administrator.')
               : r.status === 'pending'
                 ? tx('Waiting on {{who}}.', {
-                    who: t.stages.find((s) => s.state === 'current')?.assignee.label ?? tx('the next approver'),
+                    who: assigneeLabel(t.stages.find((s) => s.state === 'current')) ?? tx('the next approver'),
                   })
                 : tx('This request is {{status}}.', { status: STATUS_LABEL[r.status].toLowerCase() })}
           </p>
@@ -692,7 +693,7 @@ function Stepper({ timeline }: { timeline: Timeline }) {
               isBlocked(s)
                 ? tx('Nobody')
                 : s.assignee.kind === 'permission' || s.assignee.kind === 'role'
-                  ? s.assignee.label
+                  ? assigneeLabel(s)
                   : undefined
             }
             blocked={isBlocked(s)}
@@ -702,6 +703,11 @@ function Stepper({ timeline }: { timeline: Timeline }) {
     </div>
   );
 }
+
+/** Who decides at a stage, in words; the server names a permission by its key. */
+const assigneeLabel = (s: TimelineStage | undefined) =>
+  s && s.assignee.kind === 'permission' && s.assignee.permissions.every((k) => k === PERMISSIONS.performance.approve)
+    ? tx('Anybody with the permission to approve') : s?.assignee.label;
 
 /** The request waits at this stage and nobody can decide it. */
 const isBlocked = (s: TimelineStage) => s.state === 'current' && s.assignee.kind === 'nobody';

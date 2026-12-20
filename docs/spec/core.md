@@ -68,7 +68,10 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
   `PaginationDto` validation (whitelist + class-validator messages). Prisma `include`s are rendered by
   each service (`render`), nested to-one includes ignore soft delete like Prisma.
 - Events are published after commit; product audit is fire-and-forget after commit (Nest order).
-- `CorePermissionSync` ports the boot-time permission catalog + Administrator role sync.
+- `CorePermissionSync` ports the boot-time permission catalog + Administrator role sync. One difference: a `performance:*`
+  permission is given to the Administrator roles only at the start that adds it to the catalog, so one that a company took
+  away stays away (owner 2026-12-20, [performance SEC-9](performance.md)). Every other permission comes back at each
+  start, like in Nest. Test `CorePermissionSyncIT`.
 
 ## Deviations
 

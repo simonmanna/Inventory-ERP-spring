@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useRole, useUpdateRole, usePermissionCatalog } from '@/features/staff/api';
 import type { PermissionGroup } from '@/features/staff/types';
+import { perfPermissionName } from '@/features/performance/permissions';
 import { tx } from '@/lib/i18n/tx';
 
 /** Prettify a resource key like "production_order" -> "Production Order". */
@@ -67,7 +68,7 @@ export function RoleEditPage() {
         ...g,
         permissions: g.permissions.filter(
           (p) =>
-            p.action.toLowerCase().includes(q) || p.key.toLowerCase().includes(q),
+            p.action.toLowerCase().includes(q) || p.key.toLowerCase().includes(q) || perfPermissionName(p.key)?.toLowerCase().includes(q),
         ),
       }))
       .filter((g) => g.permissions.length > 0);
@@ -335,7 +336,7 @@ export function RoleEditPage() {
                                 />
                                 <span className="flex-1">
                                   <span className="block text-sm font-medium leading-tight">
-                                    {p.action}
+                                    {perfPermissionName(p.key) ?? p.action}
                                   </span>
                                   <span className="block font-mono text-[10px] text-muted-foreground">
                                     {p.key}

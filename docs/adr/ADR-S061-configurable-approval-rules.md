@@ -135,7 +135,10 @@ Approved with ADR-S104 and `docs/spec/performance.md` section 10. Existing rules
      decide: the document cannot be submitted (400). Nothing is approved by itself;
    - the people in the snapshot key `makerIds` never decide, and nobody decides for them;
    - a department manager who may not decide is replaced by the line manager of whoever submitted;
-   - a rejection needs a comment, also through the API: "Give the reason for the rejection".
+   - a rejection needs a comment, also through the API: "Give the reason for the rejection";
+   - the bean may name two permissions (owner's decision of 2026-12-20). Holders of `decidesAll` decide beside the people
+     a rule names, and instead of them when it names nobody who can. Holders of `decidesOwn` are no longer kept away from
+     their own documents; the audit log then carries `ownDocument`. A missing, inactive or incomplete rule still blocks.
 3. **Delegation** (`ApprovalDelegation`, V865), offered for strict types only. For at most 90 days a delegate may decide
    what the person they stand in for may decide. Both can decide and count as one. The decision records both
    (`ApprovalDecision.onBehalfOfId`), and the hub, the timeline and the approvals report show "B for A". A right that

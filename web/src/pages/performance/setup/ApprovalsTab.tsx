@@ -31,10 +31,11 @@ export function ApprovalsTab() {
     <div className="space-y-4">
       <Problems grid={data} />
       <Section title={tx('Who approves')}>
-        <p className="text-sm text-muted-foreground">
-          {tx('Nobody approves their own proposal. If the approver is the person who asks, it goes to that person’s own line manager.')}
-          {!canSave && ` ${tx('To change it you also need the permission to manage approval workflows.')}`}
-        </p>
+        <div className="space-y-1 text-sm text-muted-foreground">
+          <p>{tx('If the approver is the person who asks, it goes to that person’s own line manager.')}</p>
+          <Everything approvers={data.approvers} />
+          {!canSave && <p>{tx('To change it you also need the permission to manage approval workflows.')}</p>}
+        </div>
         <div className="grid gap-3 lg:grid-cols-2">
           {LEVELS.map((level) => (
             <div key={level} className="rounded-xl border p-3">
@@ -62,6 +63,23 @@ export function ApprovalsTab() {
   );
 }
 
+/** The people who decide beside the rules below and wherever these name nobody (APR-14). */
+function Everything({ approvers }: { approvers: ApprovalGrid['approvers'] }) {
+  if (!approvers.length) return <p>{tx('Nobody has the permission to approve everything. Where nobody below can decide, nothing can be submitted.')}</p>;
+  const some = approvers.slice(0, 8).map((a) => (a.own ? tx('{{name}} (also their own proposals)', { name: a.name }) : a.name));
+  if (approvers.length > some.length) some.push(tx('and {{n}} more', { n: approvers.length - some.length }));
+  return (
+    <p>
+      {tx('These people may decide on everything, also where nobody below can:')}{' '}
+      <span className="font-medium text-foreground">{some.join(', ')}</span>.{' '}
+      <Link className="underline" to="/performance/setup?tab=permissions">{tx('Change the permissions')}</Link>
+    </p>
+  );
+}
+
+/** A rule made on the Approval Workflows screen may name other permissions. */
+const otherPermissions = (s: GridStep) => (s.approver === 'permission' ? (s.permissions ?? []).filter((k) => k !== PERMISSIONS.performance.approve) : []);
+
 function CellText({ cell }: { cell: GridCell }) {
   if (!cell.steps.length) return <StatusPill tone="warning">{tx('To be chosen')}</StatusPill>;
   return (
@@ -70,6 +88,7 @@ function CellText({ cell }: { cell: GridCell }) {
         <div key={i}>
           {cell.steps.length > 1 && `${i + 1}. `}{APPROVER_LABEL[s.approver]}
           {(s.approver === 'role' || s.approver === 'user') && <Chosen step={s} type={cell.entityType} />}
+          {otherPermissions(s).length > 0 && <span className="text-muted-foreground">: {s.permissions?.join(', ')}</span>}
           {s.requiredCount > 1 && ` · ${tx('{{n}} approvals', { n: s.requiredCount })}`}
         </div>
       ))}
@@ -145,7 +164,7 @@ function CellDialog({ cell, onClose }: { cell: GridCell; onClose: () => void }) 
               </div>
               {s.approver === 'role' && <Choices loading={meta.isLoading} options={(meta.data?.roles ?? []).map((r) => ({ id: r.id, name: r.name }))} chosen={s.roleIds} onChange={(roleIds) => put(i, { roleIds })} label={tx('Anybody with one of these roles')} />}
               {s.approver === 'user' && <Choices loading={meta.isLoading} options={(meta.data?.users ?? []).map((u) => ({ id: u.id, name: u.name }))} chosen={s.userIds} onChange={(userIds) => put(i, { userIds, requiredCount: Math.min(s.requiredCount, Math.max(1, userIds.length)) })} label={tx('These people')} />}
-              {(s.approver === 'role' || s.userIds.length > 1 && s.approver === 'user') && (
+              {(s.approver === 'role' || s.approver === 'permission' || s.userIds.length > 1 && s.approver === 'user') && (
                 <Field label={tx('Approvals needed')} htmlFor={`count-${i}`}>
                   <select id={`count-${i}`} className={selectClass} value={s.requiredCount} onChange={(e) => put(i, { requiredCount: Number(e.target.value) })}>
                     {Array.from({ length: s.approver === 'user' ? s.userIds.length : 5 }, (_, n) => n + 1).map((n) => <option key={n} value={n}>{n}</option>)}

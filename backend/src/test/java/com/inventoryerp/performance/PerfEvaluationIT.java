@@ -145,7 +145,7 @@ class PerfEvaluationIT extends PerfTestSupport {
 
         JsonNode evaluated = act(lena, id, "evaluation/submit");
         assertThat(evaluated.get("status").asString()).isEqualTo("evaluated");
-        for (P nobody : List.of(lena, carl, grace, boss)) {
+        for (P nobody : List.of(lena, carl, grace)) {
             assertThat(decide(nobody, evaluated, "approved", null).status()).as(nobody.name()).isEqualTo(400);
         }
         refused(carl, 400, "Figures can be typed while the scorecard is active or in review", "POST",

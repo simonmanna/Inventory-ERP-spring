@@ -77,6 +77,7 @@ export const SOURCE_LABEL: Record<ExistingTarget['kind'], string> = { sales_targ
 
 export const APPROVER_LABEL: Record<Approver, string> = {
   department_manager: tx('Department manager'), line_manager: tx('Line manager of the person who asks'), role: tx('Role'), user: tx('Named people'),
+  permission: tx('Anybody with the permission to approve'),
 };
 
 export const TARGET_STATE: Record<TargetVersion['state'], { label: string; tone: Tone }> = {

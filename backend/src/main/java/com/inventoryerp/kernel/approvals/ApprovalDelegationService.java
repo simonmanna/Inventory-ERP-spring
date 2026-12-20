@@ -75,7 +75,12 @@ public class ApprovalDelegationService {
     }
 
     boolean strict(String entityType) {
-        return strict.stream().anyMatch(s -> s.entityTypes().contains(entityType));
+        return strictness(entityType) != null;
+    }
+
+    /** What the module of a strict document type asks for, or {@code null} for every other type. */
+    StrictApprovals strictness(String entityType) {
+        return strict.stream().filter(s -> s.entityTypes().contains(entityType)).findFirst().orElse(null);
     }
 
     // ---- who stands in for whom today ---------------------------------------------------------------------------

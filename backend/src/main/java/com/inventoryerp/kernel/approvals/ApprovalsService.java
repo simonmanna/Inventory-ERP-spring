@@ -58,11 +58,15 @@ import tools.jackson.databind.json.JsonMapper;
  * until another holder of {@code approvals:manage} sends it back.
  *
  * <p>ADR-S104: a stage may be decided by the requester's line manager, and the document types a module names in
- * {@link StrictApprovals} are approved more strictly and can be delegated ({@link ApprovalDelegationService}).
+ * {@link StrictApprovals} are approved more strictly and can be delegated ({@link ApprovalDelegationService}). Such a module
+ * may also name a permission that lets its holders decide beside the rules, and one that lets an approver decide on their
+ * own document.
  */
 @Service
 public class ApprovalsService {
 
+    /** Step scope: the holders of one of the permissions chosen on the stage decide. The default. */
+    public static final String PERMISSION = "permission";
     /** Step scope: the manager of the document's department decides, not permission holders. */
     public static final String DEPARTMENT_MANAGER = "department_manager";
     /** Step scope: the line manager of whoever submitted the document decides. */
@@ -73,8 +77,8 @@ public class ApprovalsService {
     public static final String USER = "user";
     /** Step scope: the holders of any role in {@code approverRoleIds} decide. */
     public static final String ROLE = "role";
-    /** Every scope a stage can be saved with; {@code permission} is the default. */
-    public static final List<String> APPROVER_SCOPES = List.of("permission", DEPARTMENT_MANAGER, LINE_MANAGER, USER,
+    /** Every scope a stage can be saved with. */
+    public static final List<String> APPROVER_SCOPES = List.of(PERMISSION, DEPARTMENT_MANAGER, LINE_MANAGER, USER,
             ROLE);
     /** Not a scope but an answer: nobody can decide now, see {@link ApprovalBlock}. */
     public static final String NOBODY = "nobody";
@@ -335,15 +339,18 @@ public class ApprovalsService {
     }
 
     /**
-     * The people who would decide first on a {@link StrictApprovals} document of this requester, so that they can be told it
-     * is late; empty when nobody could approve it.
+     * The people to tell that a {@link StrictApprovals} document of this requester is late, because they would decide first;
+     * empty when nobody could approve it.
      */
     @Transactional(readOnly = true)
     public Set<String> firstDeciders(String entityType, Map<String, Object> snapshot, String requesterId) {
         Scope scope = new Scope(snapshot, requesterId);
         Workflow wf = resolveWorkflow(entityType, scope);
-        return nobodyApproves(entityType, wf, scope) != null ? Set.of()
-                : eligible(deciders(entityType, wf, applicableSteps(wf, scope).getFirst(), null, scope, requesterId));
+        if (nobodyApproves(entityType, wf, scope) != null) {
+            return Set.of();
+        }
+        ApprovalStep first = applicableSteps(wf, scope).getFirst();
+        return toTell(deciders(entityType, wf, first, null, scope, requesterId), first.getRequiredCount());
     }
 
     private String nobodyApproves(String entityType, Workflow wf, Scope scope) {
@@ -370,15 +377,25 @@ public class ApprovalsService {
 
     /** The people who may decide, without their delegates: a person and their delegate count as one (APR-9). */
     Set<String> eligible(Deciders d) {
-        Set<String> people = new LinkedHashSet<>(d.users() != null ? d.users() : assignees.holdersOf(d.permissions()));
+        Set<String> people = new LinkedHashSet<>(d.users() != null ? d.users() : Set.of());
+        people.addAll(assignees.holdersOf(d.permissions()));
         people.removeAll(d.excluded());
         return people;
     }
 
     /**
-     * Decide the request's current step; one decision per (request, step, approver). Never the requester. While nobody
-     * can approve ({@link ApprovalBlock}), another holder of {@code approvals:manage} may still reject. A delegate's
-     * decision is recorded with the person they stand in for, and counts as that person's.
+     * Whom a waiting step is announced to: the people its rule names. Whoever may decide beside them is told only when the
+     * named are too few for the approvals it needs.
+     */
+    Set<String> toTell(Deciders d, int requiredCount) {
+        return d.users() != null && d.users().size() >= requiredCount ? new LinkedHashSet<>(d.users()) : eligible(d);
+    }
+
+    /**
+     * Decide the request's current step; one decision per (request, step, approver). Never the requester, except where a
+     * module lets a permission decide that ({@link StrictApprovals#decidesOwn}). While nobody can approve
+     * ({@link ApprovalBlock}), another holder of {@code approvals:manage} may still reject. A delegate's decision is recorded
+     * with the person they stand in for, and counts as that person's.
      */
     @Transactional
     public Map<String, Object> decide(String requestId, String status, String comment) {
@@ -417,11 +434,11 @@ public class ApprovalsService {
         if (standing.refusal() != null) {
             throw ApiException.badRequest(standing.refusal());
         }
-        if (userId.equals(req.getCreatedById())) {
+        boolean strict = delegations.strict(req.getEntityType());
+        if (!strict && userId.equals(req.getCreatedById())) { // a strict type keeps its makers out in refusal()
             throw ApiException.badRequest("You cannot approve a request you created");
         }
-        if ("rejected".equals(status) && (comment == null || comment.isBlank())
-                && delegations.strict(req.getEntityType())) {
+        if (strict && "rejected".equals(status) && (comment == null || comment.isBlank())) {
             throw ApiException.badRequest("Give the reason for the rejection");
         }
         if (sod.enforced(req.getEntityType())) {
@@ -507,6 +524,9 @@ public class ApprovalsService {
         nv.put("comment", comment);
         if (standing.onBehalfOf() != null) {
             nv.put("onBehalfOf", standing.onBehalfOf());
+        }
+        if (strict && scope.makers().contains(userId)) {
+            nv.put("ownDocument", true);
         }
         audit.recordInTx(AuditInput.of("ApprovalRequest", req.getId(), "approved".equals(status) ? "approve" : "reject",
                 null, nv));
@@ -795,10 +815,11 @@ public class ApprovalsService {
     }
 
     /**
-     * Who may decide a step. {@code kind} is {@code department_manager}, {@code user} or {@code role} when named users
-     * resolved ({@code users} then holds them), {@code permission} when a decider must hold one of {@code permissions},
-     * or {@code nobody} with the {@code block} that keeps everyone from approving. Nobody in {@code excluded} decides,
-     * for themselves or for others ({@link StrictApprovals}).
+     * Who may decide a step: {@code users}, and whoever holds one of {@code permissions}. {@code kind} is
+     * {@code department_manager}, {@code line_manager}, {@code user} or {@code role} when named users resolved,
+     * {@code permission} when only a permission decides ({@code users} is then {@code null}), or {@code nobody} with the
+     * {@code block} that keeps everyone from approving. Nobody in {@code excluded} decides, for themselves or for others
+     * ({@link StrictApprovals}).
      */
     record Deciders(String kind, Set<String> users, List<String> permissions, ApprovalBlock block,
             Set<String> excluded) {
@@ -811,9 +832,16 @@ public class ApprovalsService {
             return new Deciders(kind, users, permissions, block, Set.copyOf(people));
         }
 
+        /** The same people, and the holders of {@code permission} beside them. */
+        Deciders and(String permission) {
+            Set<String> all = new LinkedHashSet<>(permissions);
+            all.add(permission);
+            return new Deciders(kind, users, List.copyOf(all), block, excluded);
+        }
+
         /** Holders of any of these permissions; with none given, holders of {@code approvals:decide}. */
         static Deciders holders(List<String> permissions) {
-            return new Deciders("permission", null,
+            return new Deciders(PERMISSION, null,
                     permissions.isEmpty() ? List.of(Permissions.APPROVALS__DECIDE) : permissions, null, Set.of());
         }
 
@@ -836,17 +864,15 @@ public class ApprovalsService {
             if (block != null) {
                 return !approving && held.contains(Permissions.APPROVALS__MANAGE) ? null : block.refusal();
             }
-            if (users != null) {
-                if (users.contains(userId)) {
-                    return null;
-                }
-                return switch (kind) {
-                    case DEPARTMENT_MANAGER -> "Only the department manager can decide on this step";
-                    case LINE_MANAGER -> "Only the line manager can decide on this step";
-                    default -> "You are not assigned to decide on this step";
-                };
+            if (users != null && users.contains(userId) || permissions.stream().anyMatch(held::contains)) {
+                return null;
             }
-            return permissions.stream().anyMatch(held::contains) ? null : "You are not allowed to decide on this step";
+            return switch (kind) {
+                case DEPARTMENT_MANAGER -> "Only the department manager can decide on this step";
+                case LINE_MANAGER -> "Only the line manager can decide on this step";
+                case USER, ROLE -> "You are not assigned to decide on this step";
+                default -> "You are not allowed to decide on this step";
+            };
         }
     }
 
@@ -894,12 +920,39 @@ public class ApprovalsService {
      */
     Deciders deciders(String entityType, Workflow wf, ApprovalStep step, ApprovalPolicy policy, Scope scope,
             String requesterId) {
-        if (delegations.strict(entityType)) {
-            return find(wf, step, policy, scope, scope.makers(), true).without(scope.makers());
+        StrictApprovals strict = delegations.strictness(entityType);
+        if (strict != null) {
+            Set<String> excluded = without(scope.makers(), strict.decidesOwn());
+            return withHolders(find(wf, step, policy, scope, excluded, true).without(excluded), strict.decidesAll());
         }
         Deciders found = find(wf, step, policy, scope, requesterId == null ? Set.of() : Set.of(requesterId), false);
         return found.blocked() && ControlledConfigService.ENTITY_TYPE.equals(entityType)
                 ? Deciders.holders(List.of(Permissions.APPROVALS__MANAGE)) : found;
+    }
+
+    /** These people but for the holders of {@code permission}. */
+    private Set<String> without(Set<String> people, String permission) {
+        Set<String> out = new LinkedHashSet<>(people);
+        if (permission != null) {
+            out.removeIf(p -> permissions.permissionsOf(TenantContext.organizationId(), p).contains(permission));
+        }
+        return out;
+    }
+
+    /**
+     * Holders of {@code permission} decide beside the people a rule names, and instead of them when it names nobody who
+     * can. A rule that is broken or gone stays closed, and so does one that has no such holder either: then its own reason
+     * says what is missing.
+     */
+    private Deciders withHolders(Deciders d, String permission) {
+        if (permission == null || d.blocked() && !d.block().nobodyNamed()) {
+            return d;
+        }
+        if (!d.blocked()) {
+            return d.and(permission);
+        }
+        Deciders holders = Deciders.holders(List.of(permission)).without(d.excluded());
+        return eligible(holders).isEmpty() ? d : holders;
     }
 
     /**
@@ -918,7 +971,7 @@ public class ApprovalsService {
         if (step == null) {
             return Deciders.nobody(ApprovalBlock.STAGE_MISSING);
         }
-        String kind = step.getApproverScope() == null ? "permission" : step.getApproverScope();
+        String kind = step.getApproverScope() == null ? PERMISSION : step.getApproverScope();
         if (!readable(step.getConditions()) || !APPROVER_SCOPES.contains(kind)) {
             return Deciders.nobody(ApprovalBlock.RULE_UNREADABLE);
         }
@@ -979,7 +1032,7 @@ public class ApprovalsService {
     }
 
     /** What a pending request waits for, as the notifications need it. */
-    record Waiting(int stepOrder, String stageName, String requesterId, Deciders deciders) {}
+    record Waiting(int stepOrder, String stageName, int requiredCount, String requesterId, Deciders deciders) {}
 
     /** Who can decide a request now; {@code null} when it is gone or already resolved. */
     @Transactional(readOnly = true)
@@ -998,8 +1051,9 @@ public class ApprovalsService {
         Scope scope = new Scope(snapshot(req), req.getCreatedById());
         ApprovalStep step = currentStep(wf, req, scope);
         Deciders deciders = deciders(req.getEntityType(), wf, step, policy, scope, req.getCreatedById());
-        return step == null ? new Waiting(req.getCurrentStep(), null, req.getCreatedById(), deciders)
-                : new Waiting(step.getStepOrder(), step.getName(), req.getCreatedById(), deciders);
+        return step == null
+                ? new Waiting(req.getCurrentStep(), null, req.getRequiredCount(), req.getCreatedById(), deciders)
+                : new Waiting(step.getStepOrder(), step.getName(), step.getRequiredCount(), req.getCreatedById(), deciders);
     }
 
     private static Map<String, Object> event(String orgId, ApprovalRequest req) {

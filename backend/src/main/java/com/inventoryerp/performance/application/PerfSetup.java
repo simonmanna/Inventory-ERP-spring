@@ -28,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The module's settings and rating bands, and what a company starts with: the bands of CAL-8, the automatic KPIs, the
- * reasons of EVA-3, and the approval rules for employees and teams (APR-2). Departments and the company get none (APR-13).
+ * reasons of EVA-3, and the approval rules of APR-2 and APR-13.
  */
 @Service
 public class PerfSetup {

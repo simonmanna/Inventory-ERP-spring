@@ -4,10 +4,12 @@ import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.performance.application.PerfApprovalGrid;
+import com.inventoryerp.performance.application.PerfPermissions;
 import com.inventoryerp.performance.application.PerfReasons;
 import com.inventoryerp.performance.application.PerfSetup;
 import com.inventoryerp.performance.web.PerfRequests.BandsRequest;
 import com.inventoryerp.performance.web.PerfRequests.GridRequest;
+import com.inventoryerp.performance.web.PerfRequests.PermissionsRequest;
 import com.inventoryerp.performance.web.PerfRequests.ReasonsRequest;
 import com.inventoryerp.performance.web.PerfRequests.SettingsRequest;
 import jakarta.validation.Valid;
@@ -20,7 +22,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** {@code /performance/settings|rating-bands|reasons|approval-setup}: the setup screen. */
+/** {@code /performance/settings|rating-bands|reasons|approval-setup|permissions}: the setup screen. */
 @RestController
 @RequestMapping("/performance")
 @RequiresModule("performance")
@@ -30,11 +32,13 @@ public class PerfSetupController {
     private final PerfSetup setup;
     private final PerfReasons reasons;
     private final PerfApprovalGrid grid;
+    private final PerfPermissions permissions;
 
-    public PerfSetupController(PerfSetup setup, PerfReasons reasons, PerfApprovalGrid grid) {
+    public PerfSetupController(PerfSetup setup, PerfReasons reasons, PerfApprovalGrid grid, PerfPermissions permissions) {
         this.setup = setup;
         this.reasons = reasons;
         this.grid = grid;
+        this.permissions = permissions;
     }
 
     @GetMapping("/settings")
@@ -97,5 +101,18 @@ public class PerfSetupController {
     public Map<String, Object> saveApprovals(@Valid @RequestBody GridRequest b) {
         setup.ensure();
         return grid.save(b.toInput());
+    }
+
+    @GetMapping("/permissions")
+    @RequirePermissions(Permissions.PERFORMANCE__CONFIGURE)
+    public List<Map<String, Object>> permissions() {
+        return permissions.list();
+    }
+
+    /** Changes the roles of Staff > Roles, so it needs that permission too (SEC-9). */
+    @PutMapping("/permissions")
+    @RequirePermissions({Permissions.PERFORMANCE__CONFIGURE, Permissions.ROLE__UPDATE})
+    public List<Map<String, Object>> savePermissions(@Valid @RequestBody PermissionsRequest b) {
+        return permissions.save(b.toInput());
     }
 }
