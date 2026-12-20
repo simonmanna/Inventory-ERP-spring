@@ -14,8 +14,8 @@ import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 
-const time = (d: string | null) => (d ? new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '—');
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '—');
+const time = (d: string | null) => (d ? new Date(d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—');
+const date = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined) : '—');
 
 const TODAY_STYLE: Record<string, string> = {
   PRESENT: 'bg-emerald-100 text-emerald-800',

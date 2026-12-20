@@ -28,7 +28,7 @@ import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '—');
+const date = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined) : '—');
 
 const STATUS_STYLE: Record<string, string> = {
   ENROLLED: 'bg-sky-100 text-sky-800',

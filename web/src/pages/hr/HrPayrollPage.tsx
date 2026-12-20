@@ -7,8 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { tx } from '@/lib/i18n/tx';
+import { toast } from 'sonner';
+import { apiErrorMessage } from '@/lib/api-error';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 const RUN_STATUS: Record<string, string> = {
   DRAFT: 'bg-muted text-muted-foreground',
@@ -81,8 +84,13 @@ export function HrPayrollPage() {
                 <div className="flex items-center gap-2">
                   {r.status === 'DRAFT' && <Button size="sm" variant="outline" onClick={() => calculate.mutate(r.id)}>{tx('Calculate')}</Button>}
                   {r.status === 'CALCULATED' && <Button size="sm" onClick={() => approve.mutate(r.id)}>{tx('Approve & post')}</Button>}
+                  {/* Accounting Wave D12: a paid run is corrected in the next run; the server also refuses a run whose
+                      statutory deductions were remitted for its period, and that refusal is shown. */}
                   {r.status === 'APPROVED' && (
-                    <Button size="sm" variant="outline" onClick={() => { if (confirm(tx('Reverse this run and void its GL entry?'))) reverse.mutate({ id: r.id }); }}>{tx('Reverse')}</Button>
+                    <Button size="sm" variant="outline" onClick={() => {
+                      if (!confirm(tx('Reverse this run and void its GL entry?'))) return;
+                      reverse.mutate({ id: r.id }, { onError: (e) => toast.error(apiErrorMessage(e, tx('Failed to reverse the run'))) });
+                    }}>{tx('Reverse')}</Button>
                   )}
                   <Badge variant="outline" className={RUN_STATUS[r.status] ?? ''}>{r.status.replace(/_/g, ' ')}</Badge>
                 </div>

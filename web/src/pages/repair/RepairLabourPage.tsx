@@ -7,6 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
+import { orgCurrencyCode } from '@/lib/format';
 
 export function RepairLabourPage() {
   const { data } = useRepairLabourTypes();
@@ -72,7 +74,7 @@ export function RepairLabourPage() {
           <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-4">
             <Input placeholder={tx('Code (LBR-DIAG)')} value={form.code} onChange={(e) => set('code', e.target.value)} />
             <Input placeholder={tx('Name (Diagnostic check)')} value={form.name} onChange={(e) => set('name', e.target.value)} />
-            <Input type="number" placeholder={tx('Price (Rp)')} value={form.price} onChange={(e) => set('price', e.target.value)} />
+            <Input type="number" placeholder={tx('Price ({{v1}})', { v1: orgCurrencyCode() })} value={form.price} onChange={(e) => set('price', e.target.value)} />
             <Input type="number" placeholder={tx('Duration (min)')} value={form.durationMinutes} onChange={(e) => set('durationMinutes', e.target.value)} />
             <Input className="sm:col-span-2" placeholder={tx('Billing product ID (service product)')} value={form.productId} onChange={(e) => set('productId', e.target.value)} />
             <Input className="sm:col-span-2" placeholder={tx('Description')} value={form.description} onChange={(e) => set('description', e.target.value)} />
@@ -104,7 +106,7 @@ export function RepairLabourPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">{tx('Rp')} {Number(t.price ?? 0).toLocaleString('id-ID')}</span>
+                  <span className="text-sm font-medium">{formatCurrency(t.price)}</span>
                   <Button size="sm" variant="outline" onClick={() => openEdit(t)}>{tx('Edit')}</Button>
                   <Button size="sm" variant="ghost" onClick={() => del.mutateAsync(t.id)}>{tx('Delete')}</Button>
                 </div>

@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { date } from '@/lib/format';
+import { date, orgCurrencyCode } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 
 const STATUS_FILTERS = [
@@ -158,7 +158,7 @@ export function RepairWarrantiesPage() {
           </CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
             <Input className="sm:col-span-2" placeholder={tx('Claim description')} value={claimForm.description} onChange={(e) => setClaimForm((f) => ({ ...f, description: e.target.value }))} />
-            <Input type="number" placeholder={tx('Amount (Rp)')} value={claimForm.amount} onChange={(e) => setClaimForm((f) => ({ ...f, amount: e.target.value }))} />
+            <Input type="number" placeholder={tx('Amount ({{v1}})', { v1: orgCurrencyCode() })} value={claimForm.amount} onChange={(e) => setClaimForm((f) => ({ ...f, amount: e.target.value }))} />
             <div className="flex items-end gap-2">
               <Button onClick={submitClaim} disabled={createClaim.isPending}>{tx('File claim')}</Button>
               <Button variant="ghost" onClick={() => setClaimFor(null)}>{tx('Cancel')}</Button>
