@@ -370,12 +370,12 @@ public class HrDb {
      * Rows of a list: {@code take} as Nest reads it, else the {@code pageSize} the web sends (docs/spec/hr.md, deviation
      * "pickers beyond 50 people").
      */
-    public static int take(Map<String, String> query, int def, int max) {
+    public static int takeOf(Map<String, String> query, int def, int max) {
         return take(query.get("take") != null ? query.get("take") : query.get("pageSize"), def, max);
     }
 
     /** First row of a list: {@code skip}, else the {@code page} the web sends. */
-    public static int skip(Map<String, String> query, int take) {
+    public static int skipOf(Map<String, String> query, int take) {
         if (query.get("skip") != null || query.get("page") == null) {
             return skip(query.get("skip"));
         }

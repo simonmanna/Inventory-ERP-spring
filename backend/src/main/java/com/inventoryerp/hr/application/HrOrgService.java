@@ -242,8 +242,8 @@ public class HrOrgService {
                     + " OR phone ILIKE ? OR concat_ws(' ', \"firstName\", \"lastName\") ILIKE ?", term, term, term, term,
                     term, term);
         }
-        int take = HrDb.take(query, 50, 200);
-        List<Map<String, Object>> rows = w.list("\"employeeCode\" ASC", take, HrDb.skip(query, take));
+        int take = HrDb.takeOf(query, 50, 200);
+        List<Map<String, Object>> rows = w.list("\"employeeCode\" ASC", take, HrDb.skipOf(query, take));
         hr.oneAll(rows, "department", HrDepartment.class, "departmentId");
         hr.oneAll(rows, "position", HrPosition.class, "positionId");
         hr.oneAll(rows, "supervisor", HrEmployee.class, "supervisorId", SUPERVISOR);
