@@ -4,7 +4,6 @@ import static com.inventoryerp.performance.application.PerfDb.org;
 
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
-import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
 import com.inventoryerp.performance.application.PerfScorecards.Filter;
 import com.inventoryerp.shared.web.ApiException;
@@ -247,8 +246,8 @@ public class PerfScorecardService {
                 PerfLifecycle.assertManages(viewer, card);
             } else if (!PerfScorecards.LIVE.contains(status)) {
                 throw ApiException.badRequest("A scorecard that is " + status + " cannot be cancelled");
-            } else if (!viewer.has(Permissions.PERFORMANCE__APPROVE)) {
-                throw ApiException.forbidden("Missing required permission(s): " + Permissions.PERFORMANCE__APPROVE);
+            } else {
+                PerfLifecycle.assertUndoes(viewer, card);
             }
             if (card.get("requestId") != null) {
                 life.withdrawRequest(card, "The scorecard was cancelled");

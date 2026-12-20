@@ -400,9 +400,12 @@ public class OrganizationsService {
                 .params(UUID.randomUUID().toString(), orgId).update();
     }
 
-    /** Upsert every permission key (resource/action split on the last ':' or '.'). */
+    /** Upsert the permission keys (resource/action split on the last ':' or '.') but for those {@link CorePermissionSync} adds. */
     static void upsertPermissionCatalog(JdbcClient jdbc) {
         for (String k : Permissions.ALL) {
+            if (CorePermissionSync.grantedOnce(k)) {
+                continue;
+            }
             String separator = k.contains(":") ? ":" : ".";
             int idx = k.lastIndexOf(separator);
             String resource = idx >= 0 ? k.substring(0, idx) : k;

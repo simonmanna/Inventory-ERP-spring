@@ -1,5 +1,6 @@
 package com.inventoryerp.performance.application;
 
+import com.inventoryerp.core.application.BranchScopeService;
 import com.inventoryerp.kernel.approvals.StrictApprovals;
 import com.inventoryerp.kernel.security.Permissions;
 import java.util.List;
@@ -20,6 +21,12 @@ class PerfApprovals implements StrictApprovals {
     static final String EVALUATION = "performance_evaluation";
     static final List<String> TYPES = List.of(TARGETS, TARGET_CHANGE, EVALUATION);
 
+    private final BranchScopeService branches;
+
+    PerfApprovals(BranchScopeService branches) {
+        this.branches = branches;
+    }
+
     @Override
     public Set<String> entityTypes() {
         return Set.copyOf(TYPES);
@@ -28,6 +35,12 @@ class PerfApprovals implements StrictApprovals {
     @Override
     public String decidesAll() {
         return Permissions.PERFORMANCE__APPROVE;
+    }
+
+    /** Not for somebody limited to branches: they keep what they own or manage, whatever their role may do (SEC-4). */
+    @Override
+    public boolean everywhere(String userId) {
+        return !branches.restricted(userId);
     }
 
     @Override

@@ -111,6 +111,12 @@ public class BranchScopeService {
         return new DataScope(true, Set.copyOf(branches), Set.copyOf(locations));
     }
 
+    /** Whether somebody of this company is limited to branches or locations; {@link #scope()} answers it for the caller. */
+    public boolean restricted(String userId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"UserDataScope\" WHERE \"organizationId\" = ? AND \"userId\" = ?)")
+                .params(TenantContext.organizationId(), userId).query(Boolean.class).single();
+    }
+
     /** 403 when the current user may not reach this branch. */
     public void assertBranch(String branchId) {
         if (!scope().allowsBranch(branchId)) {

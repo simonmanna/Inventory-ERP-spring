@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -180,7 +181,7 @@ public class ApprovalHubService {
     }
 
     /**
-     * Requests for some document types that wait although nobody can decide on them, as the rules and the people are now:
+     * Requests for some document types that wait although nobody can finish them, as the rules and the people are now:
      * {@code {requestId, entityType, entityId, reference, createdAt, reason}}. Such a document has to be withdrawn and
      * submitted again, or its rule repaired.
      */
@@ -189,8 +190,8 @@ public class ApprovalHubService {
         List<Map<String, Object>> out = new ArrayList<>();
         for (String type : entityTypes) {
             for (ApprovalRequest r : query("pending", type, null, null)) {
-                Deciders d = approvals.waitingOn(r.getId()).deciders();
-                if (!d.blocked() && !approvals.eligible(d).isEmpty()) {
+                String reason = approvals.stuck(r);
+                if (reason == null) {
                     continue;
                 }
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -199,7 +200,7 @@ public class ApprovalHubService {
                 m.put("entityId", r.getEntityId());
                 m.put("reference", reference(ApprovalsService.snapshot(r), r.getEntityId()));
                 m.put("createdAt", r.getCreatedAt());
-                m.put("reason", d.blocked() ? d.block().text() : "nobody can give an approval");
+                m.put("reason", reason);
                 out.add(m);
             }
         }
@@ -658,18 +659,15 @@ public class ApprovalHubService {
         ApprovalStep step = ApprovalsService.currentStep(wf, r, scope);
         Deciders d = approvals.deciders(r.getEntityType(), wf, step, lk.policy(r.getPolicyId()), scope,
                 r.getCreatedById());
-        Standing standing = lk.caller.standing(r.getEntityType(), d, !d.blocked());
+        Predicate<Standing> spent = ApprovalsService.spent(ds, step == null ? r.getCurrentStep() : step.getStepOrder(), wf);
+        Standing standing = lk.caller.standing(r.getEntityType(), d, !d.blocked(), spent);
         // a strict type keeps its makers out in refusal(), every other type keeps the requester out here
         boolean mayAct = userId != null && standing.refusal() == null
                 && (delegations.strict(r.getEntityType()) || !userId.equals(r.getCreatedById()));
         if (!mayAct || d.blocked()) {
             return new Access(false, mayAct, d.block(), null);
         }
-        int current = step == null ? r.getCurrentStep() : step.getStepOrder();
-        boolean distinct = wf != null && Boolean.TRUE.equals(wf.row().getEnforceDistinctApprovers());
-        return new Access(ds.stream().noneMatch(x -> standing.tookPart(x)
-                && (x.getStepOrder() == current || distinct && x.getStepOrder() < current)), false, null,
-                standing.onBehalfOf());
+        return new Access(!spent.test(standing), false, null, standing.onBehalfOf());
     }
 
     private Map<String, Object> card(ApprovalRequest r, Lookups lk, List<ApprovalDecision> ds, Access access,

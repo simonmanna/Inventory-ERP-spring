@@ -59,4 +59,14 @@ class CorePermissionSyncIT extends ApiTestSupport {
         sync.sync();
         assertThat(held()).doesNotContain(NEW_KEY);
     }
+
+    @Test
+    @DisplayName("a company created before that start has finished does not cost the others the new permission")
+    void newCompanyFirst() {
+        jdbc.sql("DELETE FROM \"Permission\" WHERE key = ?").param(NEW_KEY).update();
+        without(NEW_KEY);
+        OrganizationsService.upsertPermissionCatalog(jdbc);
+        sync.sync();
+        assertThat(held()).contains(NEW_KEY);
+    }
 }

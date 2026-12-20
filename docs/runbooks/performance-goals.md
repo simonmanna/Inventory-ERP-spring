@@ -57,7 +57,8 @@ In this order. Each step needs the one before it.
 3. **Permissions** (Performance → Setup → Permissions): at first administrators may do everything and nobody else anything.
    Give "Own goals" to everybody with goals and "Manage their own people" to those who prepare them. "See every scorecard"
    opens those of the whole company. For the reports also `report_library:read` (Staff → Roles), which only Administrator
-   and Manager hold from the start. A change counts at once.
+   and Manager hold from the start. A change counts at once; the menu of somebody who is signed in follows when they reload
+   the page. Somebody limited to branches keeps only what they own or manage, whatever their role may do.
 4. **Approvers** (Performance → Setup → Who approves): for employees and teams it is the manager of the department, for
    departments and the company whoever has the permission "Approve everything", at first the administrators. They also stand
    in where a department has no manager. Choose the general manager and whoever decides above them as soon as it is known.

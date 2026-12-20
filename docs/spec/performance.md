@@ -425,7 +425,8 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
 - **APR-4** Nobody approves their own work, except an approver with the permission `performance:approve_own`. Without it
   the submitter, anyone who changed the targets since the last approval, and the responsible person cannot decide, and
   neither can a delegate of theirs on their behalf. The permission alone makes nobody an approver. When it is used, the
-  history and the audit log say that it was their own proposal. Administrators hold it at first and lose it like any
+  history and the audit log say that it was their own proposal, also when a delegate decided for them. Reopening or
+  cancelling a scorecard one answers for needs it as well (SEC-1). Administrators hold it at first and lose it like any
   other permission (SEC-9).
 - **APR-5** When no approver can be found for a step, submitting is refused: "Nobody can approve this yet. Ask your
   administrator to choose an approver for {level} scorecards in Performance setup." A step never passes by itself, and it
@@ -444,7 +445,8 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
   - It can be ended early and stops by itself after the last day.
 - **APR-9** When a step needs two approvals, a person and their delegate count as one.
 - **APR-10** When the approval rules change while a request waits, the current rules decide who may approve. If nobody
-  can, nobody does: the manager withdraws and submits again. Setup lists such requests.
+  can, nobody does: the manager withdraws and submits again. Setup lists such requests, also those that still need more
+  approvals than people are left.
 - **APR-11** Every scorecard shows its approval history: who submitted, approved or rejected, when, for whom, and why.
 - **APR-12** Changing the approval grid needs `performance:configure` and `approvals:manage`, because it writes the same
   rules as the Approval Workflows screen. Every change is logged.
@@ -452,11 +454,12 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
   `performance:approve` for departments and the company, because only the client knows who stands above those. The module
   never proposes a role or a person. A cell that somebody empties shows "To be chosen", and submitting is refused (APR-5)
   until it is filled again.
-- **APR-14** Holders of `performance:approve` may decide on every step of every request of this module: beside the
-  approver the rule names, and in their place when the rule names nobody who can decide, for example in a department
-  without a manager or for a role nobody has. A rule that is missing, switched off or incomplete still blocks (APR-5). The
-  request is in the inbox of every holder; they are told about it only when the named approvers are too few. Setup names
-  them above the grid.
+- **APR-14** Holders of `performance:approve` may decide on every step of every request of this module, unless they are
+  limited to branches (SEC-4): beside the approver the rule names, and in their place when the rule names nobody who can
+  decide, for example in a department without a manager or for a role nobody has. Without a complete rule that is switched
+  on nothing can be submitted (APR-5); a rule switched off later still decides on the requests that wait under it. The
+  request is in the inbox of every holder; they are told about it only when the named approvers, without whoever
+  submitted, are too few. Setup names the holders above the grid.
 
 ## 11. Evaluation, reasons and actions
 
@@ -502,7 +505,7 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
   | `performance:manage` | Prepare and evaluate for your people, the teams you lead and the departments you manage |
   | `performance:manage_all` | The same for everyone |
   | `performance:approve` | Approve or reject whatever waits (APR-14), reopen a closed scorecard, cancel an active one |
-  | `performance:approve_own` | An approver may decide on what they prepared or answer for (APR-4) |
+  | `performance:approve_own` | An approver may decide on what they prepared or answer for (APR-4), and reopen or cancel a scorecard they answer for |
   | `performance:configure` | KPI library, approvers, rating bands, reasons, settings; see who may do what |
 
   The approver named by the rules needs no permission. Everybody else needs `performance:approve`. At first the role
@@ -519,8 +522,9 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
   | Holder of `performance:read` or `manage_all` | All |
 
 - **SEC-3** Any other scorecard is "not found", in lists, details, reports and exports alike.
-- **SEC-4** A person limited to certain branches keeps only what they own or manage, also with `performance:read`.
-  Company figures are hidden from them.
+- **SEC-4** A person limited to certain branches keeps only what they own or manage: `performance:read`, `manage_all` and
+  `approve` open nothing more for them. They decide where a rule or their position names them. Company figures are hidden
+  from them, unless a rule makes them the approver of the company.
 - **SEC-5** An automatic KPI can be added only by someone who may open the report it must equal. Gross profit and stock
   turnover also need the existing permission to see cost. A manager may always add attendance and lateness for their own
   people. Once approved, a figure is visible to everyone who may open that scorecard.
@@ -530,10 +534,13 @@ Employee productivity has no single measure. Each role gets the KPIs that descri
 - **SEC-8** With the module switched off for a company, its routes are refused and its data is kept.
 - **SEC-9** A company changes at any time which role may do what. Setup → Permissions shows every role with its
   permissions in this module, in plain words, and how many people hold it. These are the permissions of Staff → Roles, not
-  a copy; the other permissions of a role stay as they are. Seeing them needs `performance:configure`, changing them also
-  `role:update`. A change counts at once, also for requests that already wait, and is logged with the role. What is taken
-  from the administrators stays away after a restart or an upgrade. A permission that a later release adds to the module
-  is given to them once, with the first start of that release.
+  a copy; the other permissions of a role stay as they are. Only what was ticked or unticked is changed, so two people do
+  not undo each other's changes. Seeing them needs `performance:configure`, changing them also `role:update`. A change
+  counts as soon as it is saved, also for requests that already wait, and is logged with the role; further servers of the
+  same installation follow within a minute. The menu of somebody who is signed in follows when they reload the page, at the
+  latest with the next renewal of their session (15 minutes). What is taken from the administrators stays away after a
+  restart or an upgrade. A permission that a later release adds to the module is given to them once, with the first start
+  of that release.
 
 ## 14. HR appraisal
 
@@ -615,7 +622,7 @@ Parts are `NUMERIC(20,6)`. No money or quantity uses floating point.
 | `GET /performance/period`, `/performance/owners`, `/performance/filter-options` | What a form offers: the period around a day, the owners you may prepare for, the values of a filter |
 | `GET/POST /performance/actions`, `PATCH /:id`, `GET /performance/employees` | Corrective actions, and who can be given one |
 | `GET/PUT /performance/settings`, `/rating-bands`, `/reasons`, `/approval-setup` | Setup |
-| `GET/PUT /performance/permissions` | Which role may do what in the module (SEC-9) |
+| `GET/PATCH /performance/permissions` | Which role may do what in the module; `PATCH` takes `{roles: [{id, add, remove}]}` (SEC-9) |
 | `GET/POST /hr/teams`, `GET/PUT/DELETE /hr/teams/:id`, `POST …/members`, `PUT/DELETE …/members/:memberId` | Organisation teams |
 | `GET /hr/attendance/performance-summary`, `…/:employeeId` | HR check list, and its days for one person |
 | `GET/PUT /hr/attendance/performance-rules` | The two answers of ATT-13 |
@@ -788,7 +795,7 @@ where the name and the date are kept.
 | B5 | Rows that only say "On leave" or "Off day" are no attendance record. Somebody with nothing else is "No data" | ATT-11 |
 | B6 | When the company does not use shifts, lateness comes from the days HR records by hand. A day recorded as Present without a clock-in was judged on time by whoever recorded it | ATT-7 |
 | B7 | Submitting is also refused when a step needs more approvals than there are people who may decide | APR-5 |
-| B8 | The step goes to the submitter's line manager only when the department has a manager who may not decide. A department without a manager is an incomplete setup: submitting is refused | APR-3, APR-5 |
+| B8 | The step goes to the submitter's line manager only when the department has a manager who may not decide. In a department without a manager the holders of `performance:approve` decide; when there is none, submitting is refused | APR-3, APR-5, APR-14 |
 | B9 | A holder of `approvals:manage` cannot make themselves the delegate of somebody else. The form shows names only, no e-mail addresses | APR-8 |
 | B10 | A new customer belongs to the salesperson and the branch of the first sale, and is counted once. An office invoice has a day and no time, so of two sales on one day the one entered first is the first | section 8 |
 | B11 | The Refund Report listed every payment that leaves the company to somebody who is also a customer, so paying the bill of such a supplier looked like a refund. It now lists refunds to customers only, and Cash collected uses the same condition. A payment taken at a till named no branch, so the payment reports left it out when they were limited to one. It now belongs to the branch of the till, in the reports and here | SRC-2 |
@@ -826,5 +833,6 @@ where the name and the date are kept.
 | B43 | A trend begins with the first closed scorecard among those shown. Empty periods before it are left out; later gaps and the newest period stay. How many periods are asked for does not change | TRD-4, REP-3 |
 | B44 | A change of permissions also counts for requests that were submitted before it, like a change of the rules | APR-10, SEC-9 |
 | B45 | `performance:approve_own` is of use only to somebody who may approve: a holder of `performance:approve` or an approver the rules name | APR-4 |
-| B46 | Holders of `performance:approve` see a scorecard only while it waits for them and after they decided. Seeing all of them is `performance:read` | SEC-2 |
+| B46 | Holders of `performance:approve` see a scorecard only while it waits for them and after they decided. Seeing all of them is `performance:read`. In the Approvals inbox they can also read the earlier requests of the module and what was said about them; a request carries no figures | SEC-2 |
 | B47 | An administrator needs no employee record to prepare, submit, approve and close | SEC-1 |
+| B48 | Somebody who stands in for several people gives one approval per step, for the first of them who has not decided yet | APR-8, APR-9 |

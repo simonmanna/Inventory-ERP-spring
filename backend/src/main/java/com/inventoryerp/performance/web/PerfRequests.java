@@ -292,13 +292,15 @@ final class PerfRequests {
             @Valid List<RolePermissionsRequest> roles) {
 
         List<RoleInput> toInput() {
-            return roles.stream().map(r -> new RoleInput(r.id(), r.permissions())).toList();
+            return roles.stream().map(r -> new RoleInput(r.id(), r.add() == null ? List.of() : r.add(),
+                    r.remove() == null ? List.of() : r.remove())).toList();
         }
     }
 
-    /** {@code permissions}: what the role may do in this module from now on; empty takes everything away. */
-    record RolePermissionsRequest(@NotBlank(message = EMPTY) String id, @NotNull(message = EMPTY)
-            @Size(max = 20, message = "must contain no more than 20 elements") List<@NotNull(message = EMPTY) String> permissions) {}
+    /** The permissions of this module the role gets and loses; the ones not named stay as they are. */
+    record RolePermissionsRequest(@NotBlank(message = EMPTY) String id,
+            @Size(max = 20, message = "must contain no more than 20 elements") List<@NotNull(message = EMPTY) String> add,
+            @Size(max = 20, message = "must contain no more than 20 elements") List<@NotNull(message = EMPTY) String> remove) {}
 
     /** One cell of the approval grid; no steps means "To be chosen" (APR-13). */
     record CellRequest(

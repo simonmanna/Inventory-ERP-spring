@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { RolePermissions } from '@/features/performance/api';
-import { lastHolder } from './last-holder';
+import { changeOf, lastHolder } from './rights';
 
 const role = (id: string, users: number, ...permissions: string[]): RolePermissions => ({ id, name: id, isSystem: false, users, permissions });
+
+describe('what is sent for a role (SEC-9)', () => {
+  it('names only what was ticked or unticked', () => {
+    expect(changeOf(role('a', 1, 'x', 'y'), ['y', 'z'])).toEqual({ id: 'a', add: ['z'], remove: ['x'] });
+    expect(changeOf(role('a', 1, 'x', 'y'), ['y', 'x'])).toEqual({ id: 'a', add: [], remove: [] });
+  });
+});
 
 describe('last holder of a permission (SEC-9)', () => {
   it('warns when the only role with people would lose it', () => {

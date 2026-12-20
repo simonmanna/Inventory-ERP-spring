@@ -12,7 +12,8 @@ import java.util.Set;
  * <li>The people named in the snapshot key {@code makerIds} (comma separated: who prepared the document, and who answers
  * for what it says) do not decide, and nobody decides for them (APR-4), unless they hold {@link #decidesOwn}.
  * <li>A department manager who may not decide is replaced by the line manager of whoever submitted (APR-3).
- * <li>Holders of {@link #decidesAll} decide beside the approver a rule names (APR-14).
+ * <li>Holders of {@link #decidesAll} decide beside the approver a rule names (APR-14), as far as {@link #everywhere} lets
+ * them.
  * <li>A rejection says why (APR-6).
  * <li>Approvals can be delegated (APR-8, {@link ApprovalDelegationService}).
  * </ul>
@@ -29,6 +30,14 @@ public interface StrictApprovals {
      */
     default String decidesAll() {
         return null;
+    }
+
+    /**
+     * Whether {@link #decidesAll} is of use to this holder. A module says no for somebody who may see only a part of the
+     * company; a rule can still name them.
+     */
+    default boolean everywhere(String userId) {
+        return true;
     }
 
     /**

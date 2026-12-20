@@ -14,7 +14,7 @@ import { apiMessage, notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { afterSave } from '../after-save';
 import { Note } from '../perf-ui';
-import { lastHolder } from './last-holder';
+import { changeOf, lastHolder } from './rights';
 
 const p = PERMISSIONS.performance;
 
@@ -50,7 +50,10 @@ export function PermissionsTab() {
           </li>
         ))}
       </ul>
-      <p className="text-sm text-muted-foreground">{tx('Whoever should open the performance reports also needs the permission to read reports.')}</p>
+      <ul className="space-y-1 text-sm text-muted-foreground">
+        <li>{tx('Whoever should open the performance reports also needs the permission to read reports.')}</li>
+        <li>{tx('Somebody who is limited to branches keeps only what they own or manage, whatever their role may do here.')}</li>
+      </ul>
       {role && <RightsDialog role={role} roles={data} onClose={() => setRole(null)} />}
     </Section>
   );
@@ -69,8 +72,9 @@ function Summary({ permissions }: { permissions: string[] }) {
 function RightsDialog({ role, roles, onClose }: { role: RolePermissions; roles: RolePermissions[]; onClose: () => void }) {
   const [chosen, setChosen] = useState<string[]>(role.permissions);
   const save = useSaveRolePermissions();
-  const same = chosen.length === role.permissions.length && chosen.every((k) => role.permissions.includes(k));
-  const send = () => afterSave(save.mutateAsync([{ id: role.id, permissions: chosen }]), () => {
+  const change = changeOf(role, chosen);
+  const same = !change.add.length && !change.remove.length;
+  const send = () => afterSave(save.mutateAsync([change]), () => {
     notify.success(tx('Permissions saved'));
     onClose();
   }, (err) => notify.error(apiMessage(err, tx('The permissions could not be saved'))));
@@ -99,7 +103,7 @@ function RightsDialog({ role, roles, onClose }: { role: RolePermissions; roles: 
           <Note tone="warning">{tx('Nobody could open this page any more. The permission can be given back under Roles & Permissions.')}</Note>
         )}
         {lastHolder(roles, role.id, p.approve, chosen) && (
-          <Note tone="warning">{tx('Nobody could approve any more where the chosen approver is missing, for example in a department without a manager.')}</Note>
+          <Note tone="warning">{tx('Nobody could approve any more where “Anybody with the permission to approve” is chosen, or where the chosen approver is missing.')}</Note>
         )}
         <DialogFooter className="gap-2">
           <Button variant="outline" disabled={save.isPending} onClick={onClose}>{tx('Cancel')}</Button>

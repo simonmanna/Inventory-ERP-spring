@@ -82,8 +82,7 @@ public class ApprovalsNotificationsSubscriber {
             return;
         }
         String name = waiting.stageName() == null || waiting.stageName().isEmpty() ? "" : " — " + waiting.stageName();
-        Set<String> people = approvals.toTell(deciders, waiting.requiredCount());
-        people.remove(waiting.requesterId());
+        Set<String> people = approvals.toTell(entityType, deciders, waiting.requiredCount(), waiting.requesterId());
         for (String userId : people) {
             send(orgId, userId, "approval.pending:", requestId, waiting, "Approval needed: " + document,
                     "A " + document + " is awaiting your approval (step " + waiting.stepOrder() + name + ").");

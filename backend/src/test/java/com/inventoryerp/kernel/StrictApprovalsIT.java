@@ -8,6 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.inventoryerp.ApiTestSupport;
+import com.inventoryerp.kernel.approvals.ApprovalHubService;
+import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -19,6 +22,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -29,6 +33,9 @@ class StrictApprovalsIT extends ApiTestSupport {
 
     static final String EXCLUDED = "You prepared this document or answer for it, so somebody else has to decide";
     static final String NOT_YOURS = "You are not assigned to decide on this step";
+
+    @Autowired
+    ApprovalHubService hub;
 
     String everything;
     /** Writes the rules; holds every permission. */
@@ -433,6 +440,16 @@ class StrictApprovalsIT extends ApiTestSupport {
         assertThat(texts(holder, both)).hasSize(1);
         approves(member, both, "pending");
         approves(holder, both, "approved");
+
+        // the only person named is the one who asks: whoever else can decide is told
+        User head = user("Sina", role(DECIDES_OWN), null);
+        String three = permitted(9);
+        rule(three, step(1, "user", "approverUserIds", List.of(head.id())));
+        String own = request(head, three);
+        drainOutboxFully();
+        assertThat(waitsFor(head, three, own)).isTrue();
+        assertThat(texts(head, own)).isEmpty();
+        assertThat(texts(holder, own)).hasSize(1);
     }
 
     @Test
@@ -450,6 +467,24 @@ class StrictApprovalsIT extends ApiTestSupport {
         assertThat(okAs(maker, 200, "GET", "/approvals/" + id + "/timeline", null).get("stages").get(0).get("decisions")
                 .get(0).get("onBehalfOf").get("id").asString()).isEqualTo(holder.id());
         refused(deputy, request(holder, type), NOT_YOURS);
+    }
+
+    @Test
+    @DisplayName("APR-4: the record calls it an own document too when the delegate of whoever prepared it decided")
+    void ownThroughADelegate() {
+        User head = user("Olga", role(DECIDES_OWN), null);
+        User deputy = person("Dora", null);
+        String type = permitted(10);
+        rule(type, step(1, "user", "approverUserIds", List.of(head.id())));
+        delegate(head, head, deputy, type);
+        String own = request(head, type);
+        approves(deputy, own, "approved");
+        String other = request(person("Mira", null), type);
+        approves(deputy, other, "approved");
+        for (String[] c : new String[][] {{own, "true"}, {other, "-"}}) {
+            assertThat(jdbc.sql("SELECT COALESCE(\"newValues\"->>'ownDocument', '-') FROM \"AuditLog\" WHERE \"entityId\" = ?"
+                    + " AND action = 'approve'").param(c[0]).query(String.class).list()).containsExactly(c[1]);
+        }
     }
 
     // ---- delegation ---------------------------------------------------------------------------------------------
@@ -578,6 +613,51 @@ class StrictApprovalsIT extends ApiTestSupport {
         refused(ana, reverse, "A person and their delegate decide once on a step, and one of you already did");
         refused(ben, reverse, "You already decided on this step");
         approves(carl, reverse, "approved");
+    }
+
+    @Test
+    @DisplayName("APR-8, APR-9: who stands in for two people decides for the one who has not decided yet")
+    void delegateOfTwo() {
+        User ana = person("Anke", null);
+        User ben = person("Bodo", null);
+        User dan = person("Dan", null);
+        User maker = person("Maik", null);
+        String type = type(19);
+        rule(type, step(1, "user", "approverUserIds", List.of(ana.id(), ben.id()), "requiredCount", 2));
+        delegate(ana, ana, dan, type);
+        delegate(ben, ben, dan, type);
+        String id = request(maker, type);
+        approves(ana, id, "pending");
+        assertThat(waitsFor(dan, type, id)).isTrue();
+        approves(dan, id, "approved");
+        assertThat(jdbc.sql("SELECT \"onBehalfOfId\" FROM \"ApprovalDecision\" WHERE \"requestId\" = ? AND \"approverId\" = ?")
+                .params(id, dan.id()).query(String.class).single()).isEqualTo(ben.id());
+
+        String next = request(maker, type);
+        approves(dan, next, "pending");
+        refused(dan, next, "You already decided on this step"); // one person gives one approval, for whomever
+    }
+
+    @Test
+    @DisplayName("APR-10: a request that needs more approvals than people are left is listed as stuck")
+    void stuck() {
+        User ana = person("Antje", null);
+        User ben = person("Bernd", null);
+        User maker = person("Marc", null);
+        String type = type(20);
+        rule(type, step(1, "user", "approverUserIds", List.of(ana.id(), ben.id()), "requiredCount", 2));
+        String id = request(maker, type);
+        assertThat(stuck(type)).isEmpty();
+        approves(ana, id, "pending");
+        assertThat(stuck(type)).as("one more is needed and one is left").isEmpty();
+        jdbc.sql("UPDATE \"User\" SET \"isActive\" = false WHERE id = ?").param(ben.id()).update();
+        permissionService.evictAll();
+        assertThat(stuck(type)).containsExactly(id + ": stage \"Stage 1\" needs 1 approval(s) and nobody can give one");
+    }
+
+    List<String> stuck(String type) {
+        return TenantContext.run(TenantStore.user(otherOrg, admin.id()), () -> hub.stuck(List.of(type))).stream()
+                .map(m -> m.get("requestId") + ": " + m.get("reason")).toList();
     }
 
     @Test

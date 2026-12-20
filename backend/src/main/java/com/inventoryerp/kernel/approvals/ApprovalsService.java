@@ -25,7 +25,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -350,7 +352,8 @@ public class ApprovalsService {
             return Set.of();
         }
         ApprovalStep first = applicableSteps(wf, scope).getFirst();
-        return toTell(deciders(entityType, wf, first, null, scope, requesterId), first.getRequiredCount());
+        return toTell(entityType, deciders(entityType, wf, first, null, scope, requesterId), first.getRequiredCount(),
+                requesterId);
     }
 
     private String nobodyApproves(String entityType, Workflow wf, Scope scope) {
@@ -366,29 +369,82 @@ public class ApprovalsService {
             if (d.blocked()) {
                 return d.block().text();
             }
-            int people = eligible(d).size();
-            if (people < step.getRequiredCount()) {
-                return "stage \"" + step.getName() + "\" needs " + step.getRequiredCount() + " approval(s) and "
-                        + (people == 0 ? "nobody" : "only " + people) + " can give one";
+            String why = tooFew(step.getName(), step.getRequiredCount(), eligible(entityType, d).size());
+            if (why != null) {
+                return why;
             }
         }
         return null;
     }
 
+    private static String tooFew(String stage, int needed, int people) {
+        return people >= needed ? null : "stage \"" + stage + "\" needs " + needed + " approval(s) and "
+                + (people == 0 ? "nobody" : "only " + people) + " can give one";
+    }
+
+    /**
+     * Why nobody can finish the step a request waits at, as the rules and the people are now, or {@code null}: the people
+     * left are fewer than the approvals it still needs (APR-10).
+     */
+    String stuck(ApprovalRequest r) {
+        Waiting w = waitingOn(r.getId());
+        if (w.deciders().blocked()) {
+            return w.deciders().block().text();
+        }
+        Set<String> left = eligible(r.getEntityType(), w.deciders());
+        int given = 0;
+        for (ApprovalDecision d : decisions(r.getId())) {
+            if (d.getStepOrder() == w.stepOrder()) {
+                given++;
+                left.remove(d.getApproverId());
+                left.remove(d.getOnBehalfOfId());
+            }
+        }
+        return tooFew(w.stageName(), w.requiredCount() - given, left.size());
+    }
+
     /** The people who may decide, without their delegates: a person and their delegate count as one (APR-9). */
-    Set<String> eligible(Deciders d) {
+    Set<String> eligible(String entityType, Deciders d) {
         Set<String> people = new LinkedHashSet<>(d.users() != null ? d.users() : Set.of());
-        people.addAll(assignees.holdersOf(d.permissions()));
+        String all = decidesAll(entityType);
+        people.addAll(assignees.holdersOf(d.permissions().stream().filter(k -> !k.equals(all)).toList()));
+        if (d.permissions().contains(all)) {
+            people.addAll(decidersOfAll(entityType));
+        }
         people.removeAll(d.excluded());
         return people;
     }
 
+    /** Everybody whom {@link StrictApprovals#decidesAll} lets decide on every document of a type. */
+    @Transactional(readOnly = true)
+    public Set<String> decidersOfAll(String entityType) {
+        StrictApprovals strict = delegations.strictness(entityType);
+        if (strict == null || strict.decidesAll() == null) {
+            return Set.of();
+        }
+        Set<String> people = assignees.holdersOf(List.of(strict.decidesAll()));
+        people.removeIf(p -> !strict.everywhere(p));
+        return people;
+    }
+
+    private String decidesAll(String entityType) {
+        StrictApprovals strict = delegations.strictness(entityType);
+        return strict == null || strict.decidesAll() == null ? "" : strict.decidesAll();
+    }
+
     /**
-     * Whom a waiting step is announced to: the people its rule names. Whoever may decide beside them is told only when the
-     * named are too few for the approvals it needs.
+     * Whom a waiting step is announced to: the people its rule names, without whoever submitted the document. Whoever may
+     * decide beside them is told only when these are too few for the approvals it needs.
      */
-    Set<String> toTell(Deciders d, int requiredCount) {
-        return d.users() != null && d.users().size() >= requiredCount ? new LinkedHashSet<>(d.users()) : eligible(d);
+    Set<String> toTell(String entityType, Deciders d, int requiredCount, String submitterId) {
+        Set<String> named = new LinkedHashSet<>(d.users() != null ? d.users() : Set.of());
+        named.remove(submitterId);
+        if (named.size() >= requiredCount) {
+            return named;
+        }
+        Set<String> people = eligible(entityType, d);
+        people.remove(submitterId);
+        return people;
     }
 
     /**
@@ -430,7 +486,8 @@ public class ApprovalsService {
         Deciders deciders = deciders(req.getEntityType(), wf, step, policy, scope, req.getCreatedById());
 
         List<String> perms = permissions.current();
-        Standing standing = caller().standing(req.getEntityType(), deciders, !"rejected".equals(status));
+        Standing standing = caller().standing(req.getEntityType(), deciders, !"rejected".equals(status),
+                spent(decisions, req.getCurrentStep(), wf));
         if (standing.refusal() != null) {
             throw ApiException.badRequest(standing.refusal());
         }
@@ -525,7 +582,8 @@ public class ApprovalsService {
         if (standing.onBehalfOf() != null) {
             nv.put("onBehalfOf", standing.onBehalfOf());
         }
-        if (strict && scope.makers().contains(userId)) {
+        Set<String> makers = scope.makers();
+        if (strict && (makers.contains(userId) || makers.contains(standing.onBehalfOf()))) {
             nv.put("ownDocument", true);
         }
         audit.recordInTx(AuditInput.of("ApprovalRequest", req.getId(), "approved".equals(status) ? "approve" : "reject",
@@ -890,23 +948,50 @@ public class ApprovalsService {
         }
     }
 
-    /** The signed-in user as the engine sees them; whom they stand in for is looked up once per document type. */
+    /**
+     * Whether a right was used already: on this step, or on an earlier one when the rule wants other people on every step.
+     */
+    static Predicate<Standing> spent(List<ApprovalDecision> decisions, int step, Workflow wf) {
+        boolean distinct = wf != null && Boolean.TRUE.equals(wf.row().getEnforceDistinctApprovers());
+        return s -> decisions.stream().anyMatch(d -> s.tookPart(d)
+                && (d.getStepOrder() == step || distinct && d.getStepOrder() < step));
+    }
+
+    /**
+     * The signed-in user as the engine sees them. Whom they stand in for and which permissions count is looked up once per
+     * document type.
+     */
     final class Caller {
         private final String userId = TenantContext.userId();
         private final List<String> held = permissions.current();
         private final Map<String, List<String>> principals = new HashMap<>();
+        private final Map<String, List<String>> counting = new HashMap<>();
 
         Standing standing(String entityType, Deciders deciders, boolean approving) {
-            String refusal = deciders.refusal(userId, held, approving);
-            if (refusal != null && !deciders.blocked() && !deciders.excluded().contains(userId)) {
-                for (String person : principals.computeIfAbsent(entityType, t -> delegations.principals(userId, t))) {
-                    if (deciders.refusal(person, permissions.permissionsOf(TenantContext.organizationId(), person),
-                            approving) == null) {
-                        return new Standing(null, userId, person);
-                    }
-                }
+            return standing(entityType, deciders, approving, s -> false);
+        }
+
+        /** Somebody who stands in for several people acts for the first one whose right is not {@code spent}. */
+        Standing standing(String entityType, Deciders deciders, boolean approving, Predicate<Standing> spent) {
+            Standing own = new Standing(deciders.refusal(userId, counting(entityType, userId), approving), userId, null);
+            if (own.refusal() == null || deciders.blocked() || deciders.excluded().contains(userId)) {
+                return own;
             }
-            return new Standing(refusal, userId, null);
+            List<Standing> rights = principals.computeIfAbsent(entityType, t -> delegations.principals(userId, t)).stream()
+                    .filter(p -> deciders.refusal(p, counting(entityType, p), approving) == null)
+                    .map(p -> new Standing(null, userId, p)).toList();
+            return rights.stream().filter(spent.negate()).findFirst().orElse(rights.isEmpty() ? own : rights.getFirst());
+        }
+
+        /** The permissions of a person, without {@link StrictApprovals#decidesAll} where it is of no use to them. */
+        private List<String> counting(String entityType, String person) {
+            return counting.computeIfAbsent(entityType + ':' + person, k -> {
+                List<String> all = Objects.equals(person, userId) ? held
+                        : permissions.permissionsOf(TenantContext.organizationId(), person);
+                String everything = decidesAll(entityType);
+                return !all.contains(everything) || delegations.strictness(entityType).everywhere(person) ? all
+                        : all.stream().filter(p -> !p.equals(everything)).toList();
+            });
         }
     }
 
@@ -923,7 +1008,8 @@ public class ApprovalsService {
         StrictApprovals strict = delegations.strictness(entityType);
         if (strict != null) {
             Set<String> excluded = without(scope.makers(), strict.decidesOwn());
-            return withHolders(find(wf, step, policy, scope, excluded, true).without(excluded), strict.decidesAll());
+            return withHolders(entityType, find(wf, step, policy, scope, excluded, true).without(excluded),
+                    strict.decidesAll());
         }
         Deciders found = find(wf, step, policy, scope, requesterId == null ? Set.of() : Set.of(requesterId), false);
         return found.blocked() && ControlledConfigService.ENTITY_TYPE.equals(entityType)
@@ -944,7 +1030,7 @@ public class ApprovalsService {
      * can. A rule that is broken or gone stays closed, and so does one that has no such holder either: then its own reason
      * says what is missing.
      */
-    private Deciders withHolders(Deciders d, String permission) {
+    private Deciders withHolders(String entityType, Deciders d, String permission) {
         if (permission == null || d.blocked() && !d.block().nobodyNamed()) {
             return d;
         }
@@ -952,7 +1038,7 @@ public class ApprovalsService {
             return d.and(permission);
         }
         Deciders holders = Deciders.holders(List.of(permission)).without(d.excluded());
-        return eligible(holders).isEmpty() ? d : holders;
+        return eligible(entityType, holders).isEmpty() ? d : holders;
     }
 
     /**

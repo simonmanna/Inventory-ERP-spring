@@ -141,6 +141,10 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+/** What the signed-in person may do now; undefined without an answer, then the list they have stays in use. */
+export const ownPermissions = (): Promise<string[] | undefined> =>
+  api.get<{ permissions?: string[] }>('/auth/me').then((r) => r.data.permissions, () => undefined);
+
 // ---- Automatic refresh on 401 (single-flight) ----
 let refreshing: Promise<string | null> | null = null;
 
@@ -148,13 +152,14 @@ async function refresh(): Promise<string | null> {
   const refreshToken = useAuthStore.getState().refreshToken;
   if (!refreshToken) return null;
   try {
-    const res = await axios.post<{ accessToken: string; refreshToken: string; organization?: SessionOrganization }>(
+    const res = await axios.post<{ accessToken: string; refreshToken: string; permissions?: string[]; organization?: SessionOrganization }>(
       `${baseURL}/auth/refresh`,
       { refreshToken },
     );
-    const { organization, setOrganization, setTokens } = useAuthStore.getState();
+    const { organization, setOrganization, setPermissions, setTokens } = useAuthStore.getState();
     setTokens(res.data.accessToken, res.data.refreshToken);
-    // Its time zone or currency can have changed since sign-in.
+    // What they may do, or the time zone or currency of the company, can have changed since sign-in.
+    if (res.data.permissions) setPermissions(res.data.permissions);
     if (res.data.organization) setOrganization({ ...organization, ...res.data.organization });
     return res.data.accessToken;
   } catch {

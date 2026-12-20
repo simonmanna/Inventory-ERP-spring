@@ -10,7 +10,7 @@ export const PERF_PERMISSIONS: { key: string; name: string; hint: string }[] = [
   { key: p.manage, name: tx('Manage their own people'), hint: tx('Set targets and evaluate for the people, teams and departments they lead.') },
   { key: p.manageAll, name: tx('Manage everybody'), hint: tx('Set targets and evaluate for everybody, also for the company itself.') },
   { key: p.approve, name: tx('Approve everything'), hint: tx('Decide on every proposal, beside the approver chosen under “Who approves” and also where that approver is missing. Reopen a closed scorecard and cancel a running one.') },
-  { key: p.approveOwn, name: tx('Approve their own proposals'), hint: tx('An approver may also decide on what they prepared themselves or answer for. Without this, somebody else has to.') },
+  { key: p.approveOwn, name: tx('Approve their own proposals'), hint: tx('An approver may also decide on what they prepared themselves or answer for, and reopen or cancel a scorecard they answer for. Without this, somebody else has to.') },
   { key: p.configure, name: tx('Performance setup'), hint: tx('Change the KPIs, the approvers, the rating bands, the reasons and the settings, and open this page.') },
 ];
 

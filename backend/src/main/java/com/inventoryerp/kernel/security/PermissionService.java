@@ -2,6 +2,7 @@ package com.inventoryerp.kernel.security;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.inventoryerp.kernel.crud.AfterCommit;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.sql.Array;
 import java.time.Duration;
@@ -46,8 +47,16 @@ public class PermissionService {
         return granted;
     }
 
-    /** Drop every cached entry (role or user changed). */
+    /**
+     * Drop every cached entry (role or user changed): now, and again once the change is committed, because until then other
+     * requests still read the old state and would keep it for a minute.
+     */
     public void evictAll() {
+        clear();
+        AfterCommit.run(this::clear);
+    }
+
+    private void clear() {
         cache.invalidateAll();
         clientCache.invalidateAll();
     }

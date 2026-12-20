@@ -133,12 +133,12 @@ public class RolesService {
     }
 
     /**
-     * Gives the role exactly {@code granted} out of the permissions in {@code area} and leaves every other permission as it
-     * is. For a module with a screen of its own for its permissions; the role is locked, so two changes at the same moment
-     * add up. Answers whether anything changed.
+     * Adds and takes away the permissions named and leaves every other one as it is, for a module with a screen of its own
+     * for its permissions. The role is locked and only differences are sent, so nobody undoes what somebody else changed in
+     * the meantime. Answers whether anything changed.
      */
     @Transactional
-    public boolean updateArea(String id, Collection<String> area, Collection<String> granted) {
+    public boolean change(String id, Collection<String> add, Collection<String> remove) {
         List<Role> rows = em.createQuery("select r from Role r where r.id = :id and r.organizationId = :org", Role.class)
                 .setParameter("id", id)
                 .setParameter("org", TenantContext.organizationId())
@@ -150,8 +150,8 @@ public class RolesService {
         Role role = rows.getFirst();
         List<String> now = role.getPermissions() == null ? List.of() : role.getPermissions();
         List<String> next = new ArrayList<>(now);
-        next.removeAll(area);
-        next.addAll(granted);
+        next.removeAll(remove);
+        add.stream().filter(k -> !next.contains(k)).forEach(next::add);
         if (new HashSet<>(next).equals(new HashSet<>(now))) {
             return false;
         }

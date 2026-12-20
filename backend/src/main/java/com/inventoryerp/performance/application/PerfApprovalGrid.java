@@ -124,10 +124,10 @@ public class PerfApprovalGrid {
                 hub.stuck(PerfApprovals.TYPES), "missing", missing());
     }
 
-    /** Who holds the permission to approve, by name; {@code own}: their own proposals too. */
+    /** Who may decide on everything, by name; {@code own}: their own proposals too. */
     private List<Map<String, Object>> approvers() {
         Set<String> own = people.holdersOf(List.of(Permissions.PERFORMANCE__APPROVE_OWN));
-        return people.users(people.holdersOf(MAY_APPROVE)).values().stream()
+        return people.users(approvals.decidersOfAll(PerfApprovals.TARGETS)).values().stream()
                 .sorted(Comparator.comparing(p -> p.name().toLowerCase(Locale.ROOT)))
                 .map(p -> Obj.of("id", p.id(), "name", p.name().isEmpty() ? p.email() : p.name(), "own",
                         own.contains(p.id()))).toList();

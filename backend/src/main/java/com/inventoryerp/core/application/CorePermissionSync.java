@@ -31,6 +31,13 @@ public class CorePermissionSync {
     /** Permissions that are granted once; taking them away from an administrator stays. */
     private static final String GRANTED_ONCE = "performance:";
 
+    /**
+     * Only this class may add such a key to the catalog: being new there is what tells the next start to grant it.
+     */
+    static boolean grantedOnce(String key) {
+        return key.startsWith(GRANTED_ONCE);
+    }
+
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
 
@@ -72,7 +79,7 @@ public class CorePermissionSync {
     }
 
     private void grant(Set<String> added) {
-        List<String> due = Permissions.ALL.stream().filter(k -> !k.startsWith(GRANTED_ONCE) || added.contains(k)).toList();
+        List<String> due = Permissions.ALL.stream().filter(k -> !grantedOnce(k) || added.contains(k)).toList();
         record Admin(String id, String[] permissions) {}
         List<Admin> admins = jdbc.sql("SELECT id, permissions FROM \"Role\" WHERE name = 'Administrator' ORDER BY id"
                         + " FOR UPDATE")

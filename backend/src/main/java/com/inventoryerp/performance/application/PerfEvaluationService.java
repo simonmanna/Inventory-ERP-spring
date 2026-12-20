@@ -2,7 +2,6 @@ package com.inventoryerp.performance.application;
 
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
-import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
@@ -117,9 +116,7 @@ public class PerfEvaluationService {
     /** Closed → Review (LIF-6). */
     public Map<String, Object> reopen(String id, int version, String reason) {
         life.change(id, version, (card, viewer) -> {
-            if (!viewer.has(Permissions.PERFORMANCE__APPROVE)) {
-                throw ApiException.forbidden("Missing required permission(s): " + Permissions.PERFORMANCE__APPROVE);
-            }
+            PerfLifecycle.assertUndoes(viewer, card);
             PerfLifecycle.assertStatus(card, "closed", "Only a closed scorecard can be opened again");
             evaluations.reopen(id, reason);
             life.save(card, Obj.of("status", "review", "reviewAt", PerfDb.now()));

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api, resolveAssetUrl } from '@/lib/api';
+import { api, ownPermissions, resolveAssetUrl } from '@/lib/api';
 import type { Paged } from '@/features/hr/teams-api';
 import { useAuthStore } from '@/stores/auth.store';
 
@@ -514,6 +514,13 @@ export interface RolePermissions {
   permissions: string[];
 }
 
+/** The permissions a role gets and loses; the ones not named stay as they are. */
+export interface RoleChange {
+  id: string;
+  add: string[];
+  remove: string[];
+}
+
 /** Where a row of results is heading; results are percentages, the change is in points. */
 export interface Trend {
   latest: number | null;
@@ -769,8 +776,9 @@ export const useRatingBands = () =>
 export const useApprovalGrid = () =>
   useQuery<ApprovalGrid>({ queryKey: [...ROOT, 'approval-setup'], queryFn: () => get('/performance/approval-setup') });
 
+/** Asked again whenever the list is opened: roles also change under Staff, and by other people. */
 export const useRolePermissions = () =>
-  useQuery<RolePermissions[]>({ queryKey: [...ROOT, 'permissions'], queryFn: () => get('/performance/permissions') });
+  useQuery<RolePermissions[]>({ queryKey: [...ROOT, 'permissions'], queryFn: () => get('/performance/permissions'), staleTime: 0 });
 
 // ---- writing ----
 
@@ -938,10 +946,9 @@ export function useSaveRolePermissions() {
   const qc = useQueryClient();
   const setPermissions = useAuthStore((s) => s.setPermissions);
   return useMutation({
-    mutationFn: async (roles: { id: string; permissions: string[] }[]) => {
-      const { data: saved } = await api.put<RolePermissions[]>('/performance/permissions', { roles });
-      const own = await get<{ permissions?: string[] }>('/auth/me').catch(() => null); // saved all the same
-      return { saved, own: own?.permissions };
+    mutationFn: async (roles: RoleChange[]) => {
+      const { data: saved } = await api.patch<RolePermissions[]>('/performance/permissions', { roles });
+      return { saved, own: await ownPermissions() };
     },
     onSuccess: ({ saved, own }) => {
       qc.setQueryData([...ROOT, 'permissions'], saved);

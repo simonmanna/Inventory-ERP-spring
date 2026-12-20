@@ -32,7 +32,7 @@ export function ApprovalsTab() {
       <Problems grid={data} />
       <Section title={tx('Who approves')}>
         <div className="space-y-1 text-sm text-muted-foreground">
-          <p>{tx('If the approver is the person who asks, it goes to that person’s own line manager.')}</p>
+          <p>{tx('If the approver is the person who asks, it goes to that person’s own line manager, unless they may approve their own proposals.')}</p>
           <Everything approvers={data.approvers} />
           {!canSave && <p>{tx('To change it you also need the permission to manage approval workflows.')}</p>}
         </div>

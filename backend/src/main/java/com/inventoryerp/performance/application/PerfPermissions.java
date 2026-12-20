@@ -9,6 +9,7 @@ import com.inventoryerp.shared.web.ApiException;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,8 +23,8 @@ public class PerfPermissions {
     /** The permissions of the module, in the order of the catalogue. */
     static final List<String> KEYS = Permissions.ALL.stream().filter(k -> k.startsWith("performance:")).toList();
 
-    /** What a role may do in this module from now on. */
-    public record RoleInput(String id, List<String> permissions) {}
+    /** What a role may do from now on and what no longer. Only differences, so nobody undoes the change of somebody else. */
+    public record RoleInput(String id, List<String> add, List<String> remove) {}
 
     private final PerfDb db;
     private final RolesService roles;
@@ -53,14 +54,15 @@ public class PerfPermissions {
     @Transactional
     public List<Map<String, Object>> save(List<RoleInput> inputs) {
         for (RoleInput in : inputs) {
-            List<String> unknown = in.permissions().stream().filter(k -> !KEYS.contains(k)).toList();
+            List<String> unknown = Stream.concat(in.add().stream(), in.remove().stream()).filter(k -> !KEYS.contains(k))
+                    .toList();
             if (!unknown.isEmpty()) {
                 throw ApiException.badRequest("Not a permission of Performance & Goals: " + String.join(", ", unknown));
             }
         }
         // one order for everybody, so that two people who save at the same moment do not wait for each other
-        inputs.stream().sorted(Comparator.comparing(RoleInput::id)).forEach(in -> roles.updateArea(in.id(), KEYS,
-                KEYS.stream().filter(in.permissions()::contains).toList()));
+        inputs.stream().sorted(Comparator.comparing(RoleInput::id))
+                .forEach(in -> roles.change(in.id(), in.add(), in.remove()));
         return list();
     }
 }

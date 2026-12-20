@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -110,9 +111,9 @@ public class PerfSetupController {
     }
 
     /** Changes the roles of Staff > Roles, so it needs that permission too (SEC-9). */
-    @PutMapping("/permissions")
+    @PatchMapping("/permissions")
     @RequirePermissions({Permissions.PERFORMANCE__CONFIGURE, Permissions.ROLE__UPDATE})
-    public List<Map<String, Object>> savePermissions(@Valid @RequestBody PermissionsRequest b) {
+    public List<Map<String, Object>> changePermissions(@Valid @RequestBody PermissionsRequest b) {
         return permissions.save(b.toInput());
     }
 }
