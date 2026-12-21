@@ -1307,6 +1307,19 @@ Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `p
 organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
 Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
 
+### Multi-currency tender (ADR-S106; design accepted 2026-12-21, nothing built yet)
+
+A till will take payment in several currencies in one sale and give change in any currency its drawer holds
+([ADR](../adr/ADR-S106-pos-multi-currency-tender.md): rules, three numeric proofs, phases MC-0 to MC-5). Nest has no
+counterpart, so every rule there is a deviation; they are listed in the ADR ("Deviations from Nest") and wait for the
+owner's approval. All are additions: a client that sends none of the new fields is served as before, and a company
+with no till currency sees nothing of the feature.
+
+Until phases MC-2 and MC-3 are merged the present rule stands: POS tenders, change, shifts and receipts are in the
+company's currency only, and a tender into an account held in another currency is refused with "POS tenders must use
+the organization currency; convert foreign currency through treasury first". Each phase adds its own entry here with
+its routes, messages and tests.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

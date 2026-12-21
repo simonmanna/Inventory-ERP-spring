@@ -1,0 +1,329 @@
+# ADR-S106 — A till takes payment in several currencies
+
+- Status: **accepted as a design** (owner, 2026-12-21: the plan was approved together with a reviewer's six additions).
+  **Nothing is built yet.** Each phase below is its own pull request, and the phase that builds a rule updates this
+  file. Until then the code behaves as ADR-S076 says: the till takes the company's currency only
+- Builds on: [ADR-S054](ADR-S054-shared-fx-resolution-realised-fx.md) (rate resolution),
+  [ADR-S076](ADR-S076-foreign-currency-treasury.md) (accounts held in a currency, carrying value, realised FX),
+  [ADR-S082](ADR-S082-fx2-functional-currency-rate-policies.md) (rate types, approval, policies per context)
+- Changes, once MC-2 and MC-3 are merged: the row "POS, register shifts: functional only" of ADR-S076 and point P-12 of
+  [`docs/accounting/FX-TREASURY-PLAN.md`](../accounting/FX-TREASURY-PLAN.md)
+- Migrations: **V870–V879** reserved ([registry](migration-registry.md)); each lands with the phase that uses it
+- Extension: no NestJS counterpart. New routes and request fields are additive; a client that sends none of them gets
+  today's behaviour
+
+## Context
+
+Shops and restaurants take several currencies at one till, often in one sale: part in the company's currency, part in
+US dollars, part in a neighbour's currency, and they give change back in whatever the drawer holds.
+
+The till cannot record this. Every POS payment path is in the company's currency, and two guards refuse foreign money on
+purpose:
+
+- `TenderAccount.resolve`: "POS tenders must use the organization currency; convert foreign currency through treasury
+  first";
+- `PaymentService.record`: "A foreign-currency payment settles documents only: no withholding, store credit, deposit,
+  cash session, refund or POS invoice".
+
+A shift holds one float, one expected amount, one count and one difference. Receipts print one "paid" and one "change".
+So today a cashier who takes 10 USD either records it as local money at a rate worked out by hand, or keeps it outside
+the system. Both leave the drawer and the books apart, and nobody can say how many dollars should be in the drawer.
+
+The accounting side already has what is needed: a rate table with types, approval and policies, cash accounts held in a
+currency with a carrying value, journal lines that carry a currency amount and a functional amount, and realised gain
+and loss. This ADR puts the till on that engine. It does not add a second one.
+
+## Owner decisions (2026-12-21)
+
+| Point | Decision |
+|---|---|
+| Drawer | Each accepted currency has its own drawer balance, float, count and over/short |
+| Change | The cashier chooses: the company's currency or any accepted currency the drawer holds, also split |
+| Rate | A manager sets the till rate. A cashier cannot change it. It is stored on the payment and printed on the receipt |
+| Scope | Web tills (restaurant and retail), cash, mobile money and bank. The Android till follows as a second step |
+| Review additions | Buy and sell rates; change suggestions; rate history; refund policies; denominations as data; a reconciliation gate before any screen; one phase per pull request |
+
+## Decision
+
+### 1. Three currencies, kept apart
+
+| Concept | Meaning | Where it lives |
+|---|---|---|
+| Tender currency | What the customer hands over or gets back | `tenderCurrencyId`, `tenderAmount`, `tenderRate`, `tenderRateId` on the payment and on each cash-out line |
+| Functional currency | The company's books | `Payment.amount`, allocations, the invoice and every existing total. Unchanged |
+| Account currency | What a drawer or a bank account holds | `Account.currencyId` of the account the leg posts to |
+
+In this release the tender currency of a leg must be the currency of its account ("USD cash goes to the USD drawer");
+anything else is refused. The three are stored separately all the same, so that a later release can land a tender in an
+account of another currency by conversion without a change of schema.
+
+### 2. Prices stay in the company's currency
+
+The bill is an invoice in the functional currency, as today. The till shows the amount due in each accepted currency.
+Cash rounding stays a rule of the functional currency: a cash leg in any currency makes the bill due at its cash total.
+
+### 3. Till currencies and drawers
+
+- A company lists the currencies its tills accept (`PosTillCurrency`): active, order, one rate or two, change allowed.
+- A register has one drawer account per accepted currency (`CashRegisterCurrencyAccount`). It is a cash account held in
+  that currency (`Account.currencyId`, designated as in ADR-S076). The register's existing drawer account stays the
+  drawer of the functional currency.
+- A mobile-money or bank payment method is in the currency of its account. "Bank USD" is a payment method that points at
+  a USD bank account; nothing else marks it.
+- Card, gift card, store credit, tips and customer-tab payments stay in the functional currency in this release.
+
+### 4. Two till rates: taking and giving
+
+- For each till currency there is a rate for taking payment (**buy**) and a rate for giving it out as change or refund
+  (**sell**). A company that wants one rate for both says so per currency (`rateMode = single`); then the buy rate is
+  used for both.
+- They are rows of the existing `CurrencyRate` table with two new rate types, `till_buy` and `till_sell`. No existing
+  lookup asks for these types, so no other transaction can pick a till rate up by accident, and the general rate route
+  keeps refusing them.
+- Direction is the engine's: functional units per 1 unit of the foreign currency.
+- **The sell rate may not be lower than the buy rate.** Otherwise a customer gains by paying in one currency and taking
+  the change in the other.
+- Value of a tender = `round(tenderAmount × buy rate, functional decimals)`, half up. Value of a cash-out =
+  `round(amount × sell rate, functional decimals)`. The server computes both.
+- The till sends the id of the rate row it showed. If that is no longer the rate in force, the server refuses, so the
+  cashier sees the new amount before taking the money (the same idea as `expectedTotal`).
+
+### 5. Rate control, history and audit
+
+- A till rate is entered with a reason, which is mandatory. Permission: `currency:update`, as for every other rate.
+- New policy context `pos`. Its default is: approved rates only, and a second person approves (`currency:approve`; the
+  person who entered a rate cannot decide on it, as `CurrencyService.decideRate` already rules). A shop with one manager
+  switches the second person off in the rate policy; then a rate is in force as entered.
+- A rate is in force from its stated time or its approval, whichever is later. A rate cannot start in the past.
+- **A till rate is never overwritten.** Every change is a new row. The general rate route replaces a row that has the
+  same pair, time and type; the till-rate path does not use it. A database guard, like the evidence guards of V826,
+  allows one change only, pending to approved or rejected, and no delete.
+- Each row keeps: pair, side, the rate it replaced, the new rate, who entered it, who approved it, when it was entered,
+  when it was approved, from when it applies, and the reason. Each change is also written to the audit log.
+- Every payment and every cash-out line stores the rate and the id of the rate row. The journal keeps its own snapshot
+  (`JournalEntryFxRate`). A later rate never changes an earlier transaction.
+
+### 6. Change
+
+- Only one tender may be more than what is still owed, and it must be cash.
+- Change is a list of cash legs from the drawers of this shift. Their values (foreign legs at the sell rate) must add up
+  exactly to the change due. A foreign amount that does not divide exactly is completed in the functional currency.
+- A leg that is larger than the drawer's balance in its currency is refused, naming the currency.
+- **Suggestions.** One function, the same on every client, so that the Android till can port it as it is:
+  1. all of it in the functional currency (preselected);
+  2. for the currency that was over-tendered, then for each other currency that allows change, in till order:
+     `n = floor(change ÷ (sell rate × smallest note)) × smallest note`, capped at what the drawer holds;
+     when `n > 0`, the option is `n` in that currency and the rest in the functional currency.
+
+  At most three options are shown. The cashier may edit any leg; the server checks the result whatever was suggested.
+  In a shift with a blind count the till is not told the balances, so options are not capped and the server's refusal
+  names the currency that is short.
+
+### 7. Posting
+
+- Foreign cash in is valued at the buy rate.
+- Foreign cash out is relieved at the drawer's carrying rate (ADR-S076). The difference to the value given, which is the
+  sell rate or the refund policy's rate, is realised gain or loss (`fx_gain`, `fx_loss`).
+- The inflows of an entry are applied before its outflows.
+- The POS tender path passes its own rate legs with context `pos` to `PostingService.post`, which stores one snapshot
+  per currency pair. The source mapping of `PostingService.fxContext` does not change: the sale itself stays functional.
+- Rows are locked in one order: the shift, then the drawer accounts by id. Tills that share a drawer meet on one account.
+
+### 8. Refunds
+
+- A refund is linked to the original payment (`Payment.refundOfId`, already used by the POS refund) and to its journal
+  entry. Its value is always the functional amount the invoice received.
+- A company setting lists the pay-out policies that are allowed and the default:
+
+  | Policy | Pay-out |
+  |---|---|
+  | `base_original` (default) | Functional currency at the original value. No exchange difference |
+  | `tender_original` | The original tender currency at the rate stored on the original payment |
+  | `tender_current` | The original tender currency at today's approved sell rate. Needs a manager's approval at the till |
+
+- A sale paid with several tenders is refunded share by share over its original payments, as today. Each share follows
+  its own payment.
+- No more goes back in a currency than was received in it on that payment.
+- A foreign bank or mobile-money tender goes back to the same account at the original rate.
+- A refund to store credit stays in functional value.
+
+### 9. Stored amounts
+
+`Payment.amount` and the allocation stay in the functional currency, so every existing reader (reports, refunds,
+`amountPaid`, sales by method) stays correct without change. The tender side is stored next to it. For the same reason
+the movements of the functional drawer keep their table and meaning, and the movements of a foreign drawer get their own
+rows: no existing sum can add two currencies by accident.
+
+### 10. Denominations are data
+
+Notes and coins are rows per currency (`CurrencyDenomination`: face value, note or coin, active, order), for the
+functional currency too. Shift counts, quick-cash buttons and change suggestions read them. The lists in the client code
+stop being the source. Starter lists are seeded as rows that a company can edit.
+
+### 11. Shift
+
+- Per accepted currency: opening float, movements, expected amount, counted amount, difference and denomination count.
+  The functional currency keeps its present columns.
+- A shift cannot close while a currency with a balance is not counted.
+- Over or short of a currency posts to `cash_short_over` at the drawer's carrying rate. The approval threshold compares
+  the total of all currencies in functional value.
+- Pay-in, pay-out and banking name their currency. Banking a foreign drawer into an account of the same currency is a
+  plain move; into another currency it is an exchange with the received amount stated.
+- X and Z reports and the closing statement gain a block per currency. The functional totals stay as they are.
+
+### 12. A sale made offline
+
+The till keeps the rate rows it last received. A sale made offline carries the id of the rate it used, and the server
+keeps that rate: the money was really taken at it. When the rate in force at that moment was another one, the sale is
+still accepted and is listed for review.
+
+### 13. The unchanged path
+
+A sale with tenders and change in the functional currency only runs the present code and posts the present journals,
+including the present netting of change on the cash leg. A company with no till currency sees nothing of this feature.
+
+### 14. Release switch
+
+The phases merge one at a time into a branch that is also deployed. An installation setting, off by default, decides
+whether till currencies can be set up and foreign tenders taken. It is switched on in tests, and on an installation only
+after the reconciliation gate has passed. Switching it off again stops new foreign tenders; drawers that already hold
+foreign cash are still counted, banked and reported.
+
+## Numeric proofs
+
+Functional currency SSP. One note of 1 USD is the smallest USD denomination.
+
+### A. Three currencies in, change in the functional currency
+
+Buy rates: 1 USD = 4,500 and 1 UGX = 1.2. Bill 100,000. The customer hands 10 USD, 20,000 UGX and 40,000 SSP.
+
+| Tender | Value | Applied to the bill | Still owed after |
+|---|---|---|---|
+| 10 USD | 45,000 | 45,000 | 55,000 |
+| 20,000 UGX | 24,000 | 24,000 | 31,000 |
+| 40,000 SSP | 40,000 | 31,000 | 0, change 9,000 |
+
+| Journal line | Currency amount | Functional |
+|---|---|---|
+| Dr Drawer USD | 10 USD | 45,000 |
+| Dr Drawer UGX | 20,000 UGX | 24,000 |
+| Dr Drawer SSP (40,000 in, 9,000 change out, netted as today) | | 31,000 |
+| Cr Receivable | | 100,000 |
+
+Debits 100,000 = credits 100,000. Three payments are stored with amounts 45,000, 24,000 and 31,000.
+
+### B. Change with a sell rate
+
+Bill 100,000. The customer hands 100 USD. Buy 4,500, so the value is 450,000 and the change 350,000. Sell 4,600.
+
+Suggestions: (1) 350,000 SSP; (2) `floor(350,000 ÷ 4,600) = 76` USD, worth 349,600, and 400 SSP.
+
+With option 2 and a USD drawer that holds 200 USD carried at 4,500 before the sale:
+
+| Journal line | Currency amount | Functional |
+|---|---|---|
+| Dr Drawer USD (in, buy rate) | 100 USD | 450,000 |
+| Cr Receivable | | 100,000 |
+| Cr Drawer USD (change, carrying rate 4,500) | 76 USD | 342,000 |
+| Cr FX gain, 76 × (4,600 − 4,500) | | 7,600 |
+| Cr Drawer SSP (change) | | 400 |
+
+Debits 450,000 = credits 450,000. The drawer then holds 224 USD at 1,008,000, still 4,500 each.
+
+The order of rule 7 matters when the drawer is carried at another rate. Had it held 100 USD at 4,400 (440,000), the
+inflow makes 200 USD at 890,000, so 4,450 each; the 76 USD leave at 338,200 and the gain is 349,600 − 338,200 = 11,400.
+
+With one rate for both directions (4,500) the suggestion is 77 USD and 3,500 SSP, and there is no gain line.
+
+### C. Refund after the rate moved
+
+Sale of 100,000 paid with 25 USD at 4,500 (value 112,500, change 12,500 SSP). The next day: buy 4,700, sell 4,800. The
+goods come back in full. The refund is worth 100,000, whatever the policy.
+
+| Policy | Rate | Customer gets | Check |
+|---|---|---|---|
+| `base_original` | — | 100,000 SSP | 100,000 |
+| `tender_original` | 4,500 | 22 USD + 1,000 SSP | 99,000 + 1,000 |
+| `tender_current` | 4,800 | 20 USD + 4,000 SSP | 96,000 + 4,000 |
+
+No policy pays back more than the 25 USD that came in. With the drawer carried at 4,500: `tender_original` relieves
+99,000 for a value of 99,000, no difference; `tender_current` relieves 90,000 for a value of 96,000, a gain of 6,000.
+With the drawer carried at 4,600, `tender_original` relieves 101,200 for a value of 99,000, a loss of 2,200.
+
+## Reconciliation gate (MC-3.5, before any screen is built)
+
+A till can look right and still post wrong figures. So the screens are not built before these are proved, through the
+API and in integration tests, with the results written to `docs/audits/`:
+
+| Proof | How |
+|---|---|
+| Foreign cash equals the ledger | Per drawer account and currency: ledger balance in the currency = floats + movements of that currency; the carrying value ties to the journal lines. A read-only report, and the same check as SQL |
+| Shifts reconcile per currency | Expected = float + in − change − refunds ± movements; the posted over or short = counted − expected, for each currency |
+| Refunds reverse correctly | Each of the three policies: entries, link to the original payment and entry, refunded ≤ received per currency, part refunds, sales paid with several tenders |
+| Exchange differences | Total gain and loss = total of (value given − carrying value) of foreign cash out; the trial balance balances; proofs A to C to the cent |
+| No negative drawer | Sales at the same moment that give change from one shared drawer: no balance below zero, no deadlock |
+| No duplicate from offline | The same idempotency key or sync `opId` sent again, also after a rate change: one payment, the till's rate kept |
+| Existing tills untouched | A sale in the functional currency only posts the same journal as before |
+
+## Phases
+
+One phase is one branch and one pull request, tested and able to merge alone. A phase starts when the one before it has
+been reviewed.
+
+| Phase | Content | Migrations |
+|---|---|---|
+| MC-0 | This ADR, number reservations | none |
+| MC-1 | Till rates (two types, reason, history, guard, policy context), till currencies, drawer accounts, denominations, refund-policy setting, release switch, their routes | rate types and guard; till set-up tables |
+| MC-2 | Tender in a till currency, change legs, refunds, receipts, offline replay | tender columns on `Payment`, cash-out lines |
+| MC-3 | Shift per currency: open, movements, close, over/short, banking, X/Z reports | shift currency tables |
+| MC-3.5 | The reconciliation gate. Stop for sign-off | none expected |
+| MC-4 | Web tills: payment screen, set-up, shift screens, languages, offline | none |
+| MC-5 | Check in the browser as a cashier, documents | none |
+| later | Android till | planned separately |
+
+The plan put every table into MC-1. A table now lands with the phase whose code and tests use it, because a merged
+migration cannot be edited and a table drawn before its code is the one most likely to be wrong.
+
+The payment screen of MC-4 shows only: currency, amount received, its functional value, what is still owed, change due,
+suggested change, and the rate in one line. No setting can be reached from it. It is accepted when a foreign cash sale
+with change takes four taps (currency, amount or quick note, suggestion, settle) and proof A at most nine.
+
+## Rollback and recovery
+
+**Rollback** is undoing the release, and it is safe as long as no foreign tender was recorded:
+
+- switch the release switch off, or deactivate the till currencies: tills behave as before;
+- an older build runs on the new schema: every new column is nullable, every new table is unused by it, and the two new
+  rate types are never asked for by its lookups. The migrations stay.
+
+**Recovery** is what is left once foreign tenders exist. An older build must not run then: it would close shifts without
+the foreign drawers. The records are corrected forward, never edited:
+
+| Fault | Recovery |
+|---|---|
+| A wrong till rate was approved | Enter the right rate; it is a new row. Sales already made keep their rate. A sale that must be corrected is refunded and sold again |
+| A tender was taken in the wrong currency | Refund the sale to the original tender and take the payment again |
+| A drawer count of a currency was wrong | The over or short is already posted; a correction is a movement in that currency in the next shift, with its reason |
+| Foreign cash is left in drawers after the switch is turned off | Shifts still count it; bank it or exchange it through the shift's banking |
+
+## Deviations from Nest (for the owner's approval)
+
+All are additions. A client that sends none of the new fields is served as before.
+
+| # | Nest | Now, when a company has till currencies |
+|---|---|---|
+| 1 | A till takes the company's currency only; a tender into an account held in another currency is refused | A till takes each till currency in cash, mobile money and bank |
+| 2 | Change is one amount in the company's currency | Change is a list of legs, in any currency the drawer holds |
+| 3 | One float, count and difference per shift | One per currency |
+| 4 | An entered rate replaces a row with the same pair, time and type | Still so for the general rate types. A till rate is insert-only, has a reason, and keeps the rate it replaced |
+| 5 | A refund pays back functional amounts | Three pay-out policies; the value refunded is unchanged |
+| 6 | Notes and coins are lists in the client code | Rows per currency |
+
+## Points still open for the owner
+
+1. Two rates are the default for a new till currency; one rate is a switch.
+2. A till rate needs a second person by default; a shop with one manager switches that off.
+3. The default refund policy is `base_original`; the other two are opt-in.
+4. Card, gift card, store credit, tips and customer-tab payments stay functional in this release.
+5. A sale made offline keeps the rate the till had and is listed for review when the rate had changed.
+6. The starter denomination lists need a check by someone who handles the notes daily, before MC-1 seeds them.

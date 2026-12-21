@@ -2358,6 +2358,21 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   `retail-extras.test.ts`; Android JVM unit tests (PackUnits, HidScanBuffer, EscPos, SalePayload, SnapshotPull,
   RoomMigration16).
 
+## POS multi-currency tender (ADR-S106, V870–V879 reserved; deviation from Nest)
+
+[ADR](adr/ADR-S106-pos-multi-currency-tender.md). A till takes several currencies in one sale, gives change in any
+currency its drawer holds, and counts each currency at shift close. One phase per pull request; a phase starts when
+the one before it has been reviewed.
+- [x] MC-0: design accepted by the owner (2026-12-21), numbers reserved
+- [ ] MC-1: till rates (buy and sell, reason, history, approval), till currencies, drawer accounts, denominations,
+  refund-policy setting, release switch
+- [ ] MC-2: tender in a till currency, change legs, refunds, receipts, offline replay
+- [ ] MC-3: shift per currency (open, movements, close, over/short, banking, X/Z reports)
+- [ ] MC-3.5: reconciliation gate, then sign-off
+- [ ] MC-4: web tills (payment screen, set-up, shift screens, am and ar, offline)
+- [ ] MC-5: check in the browser as a cashier; owner approval of the deviations
+- [ ] Android till (planned separately)
+
 ## Company time zone (ADR-S105, V864; deviation from Nest)
 
 [ADR](adr/ADR-S105-company-time-zone.md). Each company's own time zone cuts its days, weeks, months, quarters and years
