@@ -507,9 +507,16 @@ interface TabDao {
     @Query("DELETE FROM local_tabs WHERE tableId = :tableId") suspend fun delete(tableId: String)
 }
 
+/** A sale's checkout op: its id is the sale's local id; the payload names the customer (`partnerId`). */
+data class SaleCheckoutPayload(val opId: String, val payloadJson: String)
+
 @Dao
 interface OpQueueDao {
     @Insert suspend fun enqueue(op: OpQueueEntity)
+
+    /** POS report: checkout payloads in [from, until), to put customer names on receipts (ops are never pruned). */
+    @Query("SELECT opId, payloadJson FROM op_queue WHERE type = 'sale.checkout' AND occurredAt >= :from AND occurredAt < :until")
+    suspend fun saleCheckouts(from: Long, until: Long): List<SaleCheckoutPayload>
 
     @Query("SELECT * FROM op_queue WHERE status = 'queued' ORDER BY deviceSeq LIMIT :limit")
     suspend fun nextBatch(limit: Int = 100): List<OpQueueEntity>

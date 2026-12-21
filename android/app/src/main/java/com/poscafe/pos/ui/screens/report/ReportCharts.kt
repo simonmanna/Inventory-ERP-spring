@@ -148,7 +148,14 @@ internal fun TrendChart(
 
 /** Ring chart with the total in its hole. */
 @Composable
-internal fun Donut(amounts: List<Double>, center: String, caption: String, modifier: Modifier = Modifier) {
+internal fun Donut(
+    amounts: List<Double>,
+    center: String,
+    caption: String,
+    modifier: Modifier = Modifier,
+    /** One per amount; the chart palette when null. */
+    colors: List<Color>? = null,
+) {
     val reveal = rememberReveal(amounts)
     val total = amounts.sum().coerceAtLeast(0.0001)
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -161,7 +168,7 @@ internal fun Donut(amounts: List<Double>, center: String, caption: String, modif
             var start = -90f
             amounts.forEachIndexed { i, a ->
                 val sweep = (a / total * 360f).toFloat() * reveal
-                drawArc(chartColor(i), start, if (amounts.size > 1) (sweep - 1.5f).coerceAtLeast(0.5f) else sweep, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
+                drawArc(colors?.getOrNull(i) ?: chartColor(i), start, if (amounts.size > 1) (sweep - 1.5f).coerceAtLeast(0.5f) else sweep, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
                 start += sweep
             }
         }
@@ -294,6 +301,47 @@ internal fun Waterfall(steps: List<WaterStep>, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+}
+
+/**
+ * Soft wave under a KPI: the shape of the period (by hour or day), no axes. A flat line when nothing sold, so the
+ * card keeps its shape.
+ */
+@Composable
+internal fun Sparkline(values: List<Double>, color: Color, modifier: Modifier = Modifier) {
+    val reveal = rememberReveal(values)
+    Canvas(modifier.fillMaxWidth().height(30.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.dp.toPx()
+        val lo = values.minOrNull()?.coerceAtMost(0.0) ?: 0.0
+        val hi = values.maxOrNull() ?: 0.0
+        if (values.size < 2 || hi - lo < 0.0001) {
+            drawLine(color.copy(alpha = 0.35f), Offset(0f, h - stroke), Offset(w, h - stroke), strokeWidth = stroke, cap = StrokeCap.Round)
+            return@Canvas
+        }
+        val step = w / (values.size - 1)
+        // Keep a margin so the stroke is not clipped at the peak.
+        fun pt(i: Int) = Offset(i * step, h - stroke - ((values[i] - lo) / (hi - lo)).toFloat() * (h - stroke * 2) * reveal)
+        val line = Path()
+        values.indices.forEach { i ->
+            val p = pt(i)
+            if (i == 0) line.moveTo(p.x, p.y)
+            else {
+                val prev = pt(i - 1)
+                val mx = (prev.x + p.x) / 2
+                line.cubicTo(mx, prev.y, mx, p.y, p.x, p.y)
+            }
+        }
+        val area = Path().apply {
+            addPath(line)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0f))))
+        drawPath(line, color.copy(alpha = 0.75f), style = Stroke(width = stroke, cap = StrokeCap.Round))
     }
 }
 
