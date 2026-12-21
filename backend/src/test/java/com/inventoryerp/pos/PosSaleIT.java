@@ -565,6 +565,8 @@ class PosSaleIT extends ApiTestSupport {
         // + gift-card write-off: GET /pos/gift-cards, POST /pos/gift-cards/{id}/write-off and .../write-off/reverse
         // + POS readiness W3: GET /pos/stock-levels
         // + POS readiness W4: GET /pos/catalog/products, /categories, /resolve-barcode, /variants
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(260);
+        // + ADR-S106 MC-1: 11 till-currency set-up routes (5 /pos/till-currencies, 4 /pos/till-rates,
+        //   2 /pos/denominations)
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(271);
     }
 }
