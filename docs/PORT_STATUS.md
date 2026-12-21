@@ -2364,8 +2364,9 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
 currency its drawer holds, and counts each currency at shift close. One phase per pull request; a phase starts when
 the one before it has been reviewed.
 - [x] MC-0: design accepted by the owner (2026-12-21), numbers reserved
-- [ ] MC-1: till rates (buy and sell, reason, history, approval), till currencies, drawer accounts, denominations,
-  refund-policy setting, release switch
+- [x] MC-1: till rates (buy and sell, reason, history, approval), till currencies, drawer accounts, denominations,
+  refund-policy setting, release switch (V870–V871; 11 routes under `/pos`, listed in `docs/spec/pos.md`). Set-up
+  only: no sale, shift or receipt reads it yet, and it is off on an installation until `POS_MULTI_CURRENCY_ENABLED`
 - [ ] MC-2: tender in a till currency, change legs, refunds, receipts, offline replay
 - [ ] MC-3: shift per currency (open, movements, close, over/short, banking, X/Z reports)
 - [ ] MC-3.5: reconciliation gate, then sign-off

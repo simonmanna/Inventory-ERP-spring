@@ -147,6 +147,11 @@ app:
   timezone: ${APP_TIMEZONE:UTC}
   throttle:
     enabled: ${THROTTLE_ENABLED:true}
+  pos:
+    # ADR-S106: tills that take payment in other currencies. Off until the reconciliation gate of the ADR has passed
+    # on this installation; while off, till currencies cannot be set up and tills are told of none.
+    multi-currency:
+      enabled: ${POS_MULTI_CURRENCY_ENABLED:false}
   storage:
     driver: ${STORAGE_DRIVER:local}
     local-dir: ${STORAGE_LOCAL_DIR:./var/uploads}

@@ -279,6 +279,8 @@ public class PosSettingsService {
         out.put("serviceCharge", serviceChargeOf(config).toMap());
         // R-series: the retail till settings with their defaults (docs/spec/pos-retail.md).
         out.put("retail", RetailSettings.of(config.get("retail")).toMap());
+        // ADR-S106: tills that take other currencies (refund pay-out policies), with their defaults.
+        out.put("multiCurrency", MultiCurrencySettings.of(config.get("multiCurrency")).toMap());
         JsonNode approval = pricing.discountApproval();
         out.put("discountApproval", Obj.of("tier1",
                 PosSql.js(PricingPolicy.resolveDiscountThreshold(approval == null ? null : approval.get("tier1")))));
@@ -302,6 +304,12 @@ public class PosSettingsService {
     public RetailSettings retail() {
         Map<String, Object> config = moduleConfig(org());
         return RetailSettings.of(config == null ? null : config.get("retail"));
+    }
+
+    /** ADR-S106: this organisation's settings for tills that take other currencies (defaults when never saved). */
+    public MultiCurrencySettings multiCurrency() {
+        Map<String, Object> config = moduleConfig(org());
+        return MultiCurrencySettings.of(config == null ? null : config.get("multiCurrency"));
     }
 
     private static ServiceChargePolicy serviceChargeOf(Map<String, Object> config) {
@@ -358,6 +366,16 @@ public class PosSettingsService {
                 }
             }
             patch.put("retail", merged);
+        }
+        if (patch.get("multiCurrency") instanceof Map<?, ?> mc) {
+            // ADR-S106: a partial multiCurrency patch keeps the stored keys it does not name.
+            Map<String, Object> merged = new LinkedHashMap<>();
+            if (config.get("multiCurrency") instanceof Map<?, ?> old) {
+                merged.putAll(PosSql.map(old));
+            }
+            merged.putAll(PosSql.map(mc));
+            MultiCurrencySettings.validate(merged);
+            patch.put("multiCurrency", MultiCurrencySettings.of(merged).toMap());
         }
         config.putAll(patch);
         String json = EntityJson.toJson(config);
