@@ -41,9 +41,27 @@ object PosReport {
         val cashierName: (String) -> String,
         val groupOf: (menuItemId: String?, productId: String?) -> String,
         val unitCostOf: (menuItemId: String?, productId: String?) -> Double,
+        /** The customer a sale was rung up for (its checkout op's partner), null for a walk-in. */
+        val customerOf: (saleId: String) -> String? = { null },
     )
 
     data class Tender(val method: String, val amount: Double)
+
+    /** A refund or void recorded against a sale, on any date. */
+    data class RefundInfo(val type: String, val amount: Double, val reason: String?, val at: Instant)
+
+    /** What a receipt shows on its pill. Refunds and voids win over the sync state. */
+    enum class SaleStatus(val label: String) {
+        Paid("Paid"),
+        Pending("Pending sync"),
+        Failed("Sync failed"),
+        PartRefunded("Part refund"),
+        Refunded("Refunded"),
+        Voided("Voided"),
+    }
+
+    /** How a period is compared: the same span one day, week or month back, or the equal span just before. */
+    enum class Compare { Day, Week, Month, Span }
 
     data class Line(
         val name: String,
@@ -69,11 +87,43 @@ object PosReport {
         val tenders: List<Tender>,
         val lines: List<Line>,
         val synced: Boolean,
+        /** The server rejected it (sync failed); see [syncNote]. */
+        val failed: Boolean = false,
+        val syncNote: String? = null,
+        /** Customer name, null for a walk-in. */
+        val customer: String? = null,
+        val cashier: String = "",
+        val tableId: String? = null,
+        /** Refunds and voids against this sale, whenever they happened (filled in by [build]). */
+        val refundRows: List<RefundInfo> = emptyList(),
     ) {
         val primaryMethod: String get() = tenders.maxByOrNull { it.amount }?.method ?: "cash"
+        val refunded: Double get() = refundRows.sumOf { it.amount }
+        val voided: Boolean get() = refundRows.any { it.type == "void" }
+        val itemCount: Double get() = lines.sumOf { it.qty }
+        val cost: Double get() = lines.sumOf { it.cost }
+
+        /** The receipt's pill; a standalone till never syncs, so it has no sync states. */
+        fun status(standalone: Boolean = false): SaleStatus = when {
+            voided -> SaleStatus.Voided
+            refunded > 0.0049 && refunded >= total - 0.005 -> SaleStatus.Refunded
+            refunded > 0.0049 -> SaleStatus.PartRefunded
+            standalone -> SaleStatus.Paid
+            failed -> SaleStatus.Failed
+            !synced -> SaleStatus.Pending
+            else -> SaleStatus.Paid
+        }
     }
 
-    data class Bucket(val key: String, val label: String, val count: Int, val qty: Double, val amount: Double)
+    data class Bucket(
+        val key: String,
+        val label: String,
+        val count: Int,
+        val qty: Double,
+        val amount: Double,
+        /** Gross profit in the bucket (filled for [Result.byHour]). */
+        val profit: Double = 0.0,
+    )
 
     data class ItemRow(
         val name: String,
@@ -91,7 +141,7 @@ object PosReport {
         val profit: Double get() = amount - cost
     }
 
-    data class DayRow(val date: LocalDate, val count: Int, val amount: Double)
+    data class DayRow(val date: LocalDate, val count: Int, val amount: Double, val profit: Double = 0.0)
 
     data class CashFlow(
         val cashSales: Double,
@@ -195,10 +245,43 @@ object PosReport {
             tenders = netTenders,
             lines = lines,
             synced = e.syncStatus == "pushed",
+            failed = e.syncStatus == "failed",
+            syncNote = e.lastError?.takeIf { e.syncStatus == "failed" },
+            customer = lookups.customerOf(e.id),
+            cashier = lookups.cashierName(e.actorUserId),
+            tableId = e.tableId,
         )
     }
 
+    /**
+     * The window a period is compared with: today with yesterday, this week so far with the same days last week,
+     * this month so far with the same days last month (a whole month with the whole month before), anything else
+     * with the equal span just before it.
+     */
+    fun previousWindow(from: LocalDate, to: LocalDate, compare: Compare): Pair<LocalDate, LocalDate> = when (compare) {
+        Compare.Day -> from.minusDays(1) to to.minusDays(1)
+        Compare.Week -> from.minusWeeks(1) to to.minusWeeks(1)
+        Compare.Month -> {
+            val endsMonth = to.dayOfMonth == to.lengthOfMonth()
+            val prevTo = to.minusMonths(1).let { if (endsMonth) it.withDayOfMonth(it.lengthOfMonth()) else it }
+            from.minusMonths(1) to prevTo
+        }
+        Compare.Span -> {
+            val days = java.time.temporal.ChronoUnit.DAYS.between(from, to) + 1
+            from.minusDays(days) to from.minusDays(1)
+        }
+    }
+
+    /** Percentage change, or null when there is nothing to compare with. */
+    fun change(now: Double, before: Double): Double? =
+        if (kotlin.math.abs(before) < 0.005) null else (now - before) / kotlin.math.abs(before) * 100
+
     private fun parse(s: String) = runCatching { json.parseToJsonElement(s).jsonArray }.getOrNull() ?: JsonArray(emptyList())
+
+    /** Receipts, takings and profit falling in one hour or day. */
+    private data class Slot(val count: Int = 0, val amount: Double = 0.0, val profit: Double = 0.0) {
+        fun plus(amount: Double, profit: Double) = Slot(count + 1, this.amount + amount, this.profit + profit)
+    }
 
     fun build(
         sales: List<LocalSaleEntity>,
@@ -212,7 +295,16 @@ object PosReport {
         val end = filter.to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val inRange = { at: Long -> at in start until end }
 
-        val all = sales.filter { it.syncStatus != "discarded" && inRange(it.occurredAt) }.map { toSale(it, lookups) }
+        // A discarded refund was rejected by the server and given up on: like a discarded sale, it never happened.
+        val liveRefunds = refunds.filter { it.syncStatus != "discarded" }
+        // Every refund given (the caller passes them up to now) marks its sale, whatever the period.
+        val refundsBySale = liveRefunds.groupBy { it.saleLocalId }
+        val all = sales.filter { it.syncStatus != "discarded" && inRange(it.occurredAt) }.map { e ->
+            val s = toSale(e, lookups)
+            refundsBySale[s.id]?.let { rs ->
+                s.copy(refundRows = rs.sortedBy { it.occurredAt }.map { RefundInfo(it.type, it.amount, it.reason, Instant.ofEpochMilli(it.occurredAt)) })
+            } ?: s
+        }
         val picked = all.filter { s ->
             (filter.sessionId == null || s.sessionId == filter.sessionId) &&
                 (filter.cashierId == null || s.cashierId == filter.cashierId) &&
@@ -234,7 +326,7 @@ object PosReport {
         val saleById = all.associateBy { it.id }
         val entityById = sales.associateBy { it.id }
         val pickedIds = picked.map { it.id }.toSet()
-        val refundRows = refunds.filter { r ->
+        val refundRows = liveRefunds.filter { r ->
             inRange(r.occurredAt) && (
                 filter.activeCount == 0 || r.saleLocalId in pickedIds ||
                     (filter.activeCount == 1 && filter.sessionId != null && r.cashSessionLocalId == filter.sessionId)
@@ -254,18 +346,24 @@ object PosReport {
             }
         }
 
+        // Gross profit of one sale in this view; summed over the picked sales it is exactly Result.profit.
+        fun profitOf(s: Sale): Double {
+            val v = valueOf(s)
+            return v - s.tax * (v / s.total.coerceAtLeast(0.01)) - s.lines.filter(lineOk).sumOf { it.cost }
+        }
+
         val heat = List(7) { MutableList(24) { 0.0 } }
-        val hours = MutableList(24) { 0 to 0.0 }
-        val days = sortedMapOf<LocalDate, Pair<Int, Double>>()
+        val hours = MutableList(24) { Slot() }
+        val days = sortedMapOf<LocalDate, Slot>()
         var d = filter.from
-        while (!d.isAfter(filter.to)) { days[d] = 0 to 0.0; d = d.plusDays(1) }
+        while (!d.isAfter(filter.to)) { days[d] = Slot(); d = d.plusDays(1) }
         picked.forEach { s ->
             val t = s.at.atZone(zone)
             val v = valueOf(s)
+            val p = profitOf(s)
             heat[t.dayOfWeek.value - 1][t.hour] += v
-            hours[t.hour] = (hours[t.hour].first + 1) to (hours[t.hour].second + v)
-            val (c, a) = days[t.toLocalDate()] ?: (0 to 0.0)
-            days[t.toLocalDate()] = (c + 1) to (a + v)
+            hours[t.hour] = hours[t.hour].plus(v, p)
+            days[t.toLocalDate()] = (days[t.toLocalDate()] ?: Slot()).plus(v, p)
         }
 
         val itemRows = picked.flatMap { s -> s.lines.filter(lineOk).map { s.id to it } }
@@ -309,8 +407,8 @@ object PosReport {
             byMethod = methodTotals.map { (m, ca) -> Bucket(m, methodLabel(m), ca.first, 0.0, ca.second) }.sortedByDescending { it.amount },
             byCashier = buckets({ it.cashierId }, lookups.cashierName),
             byOrderType = buckets({ it.orderType }, ::orderTypeLabel),
-            byHour = hours.mapIndexed { h, (c, a) -> Bucket(h.toString(), "%02d".format(h), c, 0.0, a) },
-            byDay = days.map { (date, ca) -> DayRow(date, ca.first, ca.second) },
+            byHour = hours.mapIndexed { h, slot -> Bucket(h.toString(), "%02d".format(h), slot.count, 0.0, slot.amount, slot.profit) },
+            byDay = days.map { (date, slot) -> DayRow(date, slot.count, slot.amount, slot.profit) },
             heat = heat,
             items = itemRows,
             groups = groupRows,

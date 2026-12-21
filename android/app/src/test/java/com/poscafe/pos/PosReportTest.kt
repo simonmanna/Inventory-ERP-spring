@@ -116,6 +116,94 @@ class PosReportTest {
     }
 
     @Test
+    fun `receipt status - refunds and voids win over sync state`() {
+        val later = LocalRefundEntity("r2", "b", null, "refund", "cold", 5000.0, null, "s1", at(18), "queued", null)
+        val void = LocalRefundEntity("r3", "e", null, "void", "wrong item", 4000.0, "mgr", "s1", at(16), "pushed", null)
+        val dropped = LocalRefundEntity("r4", "f", null, "refund", null, 6000.0, null, "s1", at(16), "discarded", null)
+        val more = sales + listOf(
+            sale("e", 15, 4000.0, tea2, """[{"method":"cash","amount":4000}]"""),
+            sale("f", 15, 6000.0, tea2, """[{"method":"cash","amount":6000}]""", status = "queued"),
+            sale("g", 16, 8000.0, tea2, """[{"method":"cash","amount":8000}]""", status = "failed"),
+        )
+        val r = PosReport.build(more, refunds + later + void + dropped, moves, PosReport.Filter(day, day), zone, lookups)
+        val byId = r.sales.associateBy { it.id }
+        assertEquals(PosReport.SaleStatus.Refunded, byId.getValue("a").status())
+        assertEquals(PosReport.SaleStatus.PartRefunded, byId.getValue("b").status())
+        assertEquals(PosReport.SaleStatus.Voided, byId.getValue("e").status())
+        // A discarded refund never happened: the sale is just waiting to sync.
+        assertEquals(PosReport.SaleStatus.Pending, byId.getValue("f").status())
+        assertEquals(PosReport.SaleStatus.Failed, byId.getValue("g").status())
+        // A standalone till has nothing to sync.
+        assertEquals(PosReport.SaleStatus.Paid, byId.getValue("g").status(standalone = true))
+        // ...and the discarded refund is out of the money too: 10000 + 5000 + 4000.
+        assertEquals(19000.0, r.refunds, 0.001)
+        assertEquals(1, r.voidCount)
+    }
+
+    @Test
+    fun `receipts carry customer, cashier and the refunds given later`() {
+        val withCustomers = PosReport.Lookups(
+            cashierName = lookups.cashierName,
+            groupOf = lookups.groupOf,
+            unitCostOf = lookups.unitCostOf,
+            customerOf = { id -> if (id == "b") "John Kamau" else null },
+        )
+        val r = PosReport.build(sales, refunds, moves, PosReport.Filter(day, day), zone, withCustomers)
+        val b = r.sales.first { it.id == "b" }
+        assertEquals("John Kamau", b.customer)
+        assertEquals("John", b.cashier)
+        assertEquals(null, r.sales.first { it.id == "a" }.customer)
+        assertEquals(listOf("refund"), r.sales.first { it.id == "a" }.refundRows.map { it.type })
+    }
+
+    @Test
+    fun `profit by hour and day adds up to the profit`() {
+        val r = build()
+        // Gross 30000, tax 3000, cost of 3 teas 3000.
+        assertEquals(24000.0, r.profit, 0.001)
+        assertEquals(r.profit, r.byHour.sumOf { it.profit }, 0.001)
+        assertEquals(r.profit, r.byDay.sumOf { it.profit }, 0.001)
+        assertEquals(10000.0 - 1000.0 - 2000.0, r.byHour[9].profit, 0.001)
+    }
+
+    @Test
+    fun `periods compare with the same span one step back`() {
+        val thu = LocalDate.of(2026, 12, 17)
+        assertEquals(thu.minusDays(1) to thu.minusDays(1), PosReport.previousWindow(thu, thu, PosReport.Compare.Day))
+        // This week so far (Mon-Thu) against last week's Mon-Thu.
+        assertEquals(
+            LocalDate.of(2026, 12, 7) to LocalDate.of(2026, 12, 10),
+            PosReport.previousWindow(LocalDate.of(2026, 12, 14), thu, PosReport.Compare.Week),
+        )
+        // This month so far against the same days of last month; a whole month against the whole month before.
+        assertEquals(
+            LocalDate.of(2026, 11, 1) to LocalDate.of(2026, 11, 17),
+            PosReport.previousWindow(LocalDate.of(2026, 12, 1), thu, PosReport.Compare.Month),
+        )
+        assertEquals(
+            LocalDate.of(2026, 2, 1) to LocalDate.of(2026, 2, 28),
+            PosReport.previousWindow(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 31), PosReport.Compare.Month),
+        )
+        assertEquals(
+            LocalDate.of(2026, 10, 1) to LocalDate.of(2026, 10, 31),
+            PosReport.previousWindow(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), PosReport.Compare.Month),
+        )
+        // Any other span against the equal span just before it.
+        assertEquals(
+            LocalDate.of(2026, 11, 18) to LocalDate.of(2026, 11, 24),
+            PosReport.previousWindow(LocalDate.of(2026, 11, 25), LocalDate.of(2026, 12, 1), PosReport.Compare.Span),
+        )
+    }
+
+    @Test
+    fun `change is a percentage, or null with nothing before`() {
+        assertEquals(12.5, PosReport.change(112.5, 100.0)!!, 0.0001)
+        // A loss halved is a 50 % improvement, not a 50 % fall.
+        assertEquals(50.0, PosReport.change(-50.0, -100.0)!!, 0.0001)
+        assertEquals(null, PosReport.change(100.0, 0.0))
+    }
+
+    @Test
     fun `multi-day range fills empty days`() {
         val r = build(PosReport.Filter(day.minusDays(2), day))
         assertEquals(3, r.byDay.size)
