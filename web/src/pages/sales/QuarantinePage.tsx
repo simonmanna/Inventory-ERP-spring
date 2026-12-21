@@ -15,10 +15,13 @@ import { tx } from '@/lib/i18n/tx';
 import { Field } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useHeaderOptions } from './OrderHeaderFields';
+import { LoadError } from '@/components/money/money-ui';
 
 interface Held {
   productId: string; variantId: string | null; locationId: string; locationName: string; productName: string;
-  sku: string | null; quantity: number; unitCost: number; value: number; lastInAt: string | null;
+  sku: string | null; quantity: number; lastInAt: string | null; serialTracking?: boolean;
+  /** Only for users who may see cost. */
+  unitCost?: number; value?: number;
 }
 const th = 'px-3 py-2';
 
@@ -26,13 +29,14 @@ const th = 'px-3 py-2';
 export function QuarantinePage() {
   const qc = useQueryClient();
   const qk = ['sales', 'quarantine'];
-  const { data } = useQuery({ queryKey: qk, queryFn: async () => (await api.get<Held[]>('/sales/quarantine')).data });
+  const { data, isError, isFetching, refetch } = useQuery({ queryKey: qk, queryFn: async () => (await api.get<Held[]>('/sales/quarantine')).data });
   const canRelease = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.returnWrite));
   const canScrap = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.returnWriteOff));
   const [acting, setActing] = useState<{ row: Held; kind: 'release' | 'scrap' } | null>(null);
   return (
     <div className="space-y-4">
       <ListPageHeader icon={ShieldAlert} title={tx('Rejected goods')} description={tx('Goods the customer rejected at delivery wait here. Release them back to stock after checking them, or scrap them.')} />
+      {isError && <LoadError message={tx('The rejected goods could not be loaded.')} onRetry={() => void refetch()} retrying={isFetching} />}
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[720px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr><th className={th}>{tx('Product')}</th><th className={th}>{tx('Location')}</th><th className={th}>{tx('Since')}</th><th className={`${th} text-right`}>{tx('Quantity')}</th><th className={`${th} text-right`}>{tx('Value')}</th><th /></tr></thead>
@@ -43,7 +47,7 @@ export function QuarantinePage() {
                 <td className={th}>{r.locationName}</td>
                 <td className={th}>{r.lastInAt ? date(r.lastInAt) : '—'}</td>
                 <td className={`${th} text-right tabular-nums`}>{Number(r.quantity)}</td>
-                <td className={`${th} text-right tabular-nums`}>{money(r.value)}</td>
+                <td className={`${th} text-right tabular-nums`}>{r.value == null ? '—' : money(r.value)}</td>
                 <td className={`${th} whitespace-nowrap text-right`}>
                   {canRelease && <Button size="sm" variant="outline" onClick={() => setActing({ row: r, kind: 'release' })}>{tx('Release')}</Button>}{' '}
                   {canScrap && <Button size="sm" variant="outline" onClick={() => setActing({ row: r, kind: 'scrap' })}>{tx('Scrap')}</Button>}
@@ -65,21 +69,24 @@ function ActDialog({ row, kind, onClose, onDone }: { row: Held; kind: 'release' 
   const [qty, setQty] = useState(String(Number(row.quantity)));
   const [locationId, setLocationId] = useState('');
   const [notes, setNotes] = useState('');
+  const [serialText, setSerialText] = useState('');
+  const serials = serialText.split(/[\s,;]+/).filter(Boolean);
   const [busy, setBusy] = useState(false);
   const submit = () => {
     setBusy(true);
-    idempotentPost(`/sales/quarantine/${kind}`, { productId: row.productId, variantId: row.variantId, fromLocationId: row.locationId, quantity: Number(qty), notes, ...(kind === 'release' ? { locationId } : {}) })
+    idempotentPost(`/sales/quarantine/${kind}`, { productId: row.productId, variantId: row.variantId, fromLocationId: row.locationId, quantity: Number(qty), notes, ...(row.serialTracking ? { serialNumbers: serials } : {}), ...(kind === 'release' ? { locationId } : {}) })
       .then(() => { toast.success(kind === 'release' ? tx('Released to stock') : tx('Scrapped')); onDone(); onClose(); })
       .catch((e) => toast.error(apiErrorMessage(e, tx('Action failed'))))
       .finally(() => setBusy(false));
   };
-  const ok = Number(qty) > 0 && Number(qty) <= Number(row.quantity) && (kind === 'release' ? !!locationId : !!notes.trim());
+  const ok = (!row.serialTracking || serials.length === Number(qty)) && Number(qty) > 0 && Number(qty) <= Number(row.quantity) && (kind === 'release' ? !!locationId : !!notes.trim());
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader><DialogTitle>{kind === 'release' ? tx('Release {{v1}}', { v1: row.productName }) : tx('Scrap {{v1}}', { v1: row.productName })}</DialogTitle></DialogHeader>
         <div className="space-y-3">
           <Field label={tx('Quantity')}><Input type="number" min={0} max={Number(row.quantity)} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+          {row.serialTracking && <Field label={`${tx('Serial numbers, comma separated')} (${serials.length}/${Number(qty) || 0})`}><Input value={serialText} onChange={(e) => setSerialText(e.target.value)} /></Field>}
           {kind === 'release' && (
             <Field label={tx('Back to location')}>
               <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
@@ -89,7 +96,7 @@ function ActDialog({ row, kind, onClose, onDone }: { row: Held; kind: 'release' 
             </Field>
           )}
           <Field label={kind === 'release' ? tx('Notes') : tx('Reason (required)')}><Input value={notes} maxLength={300} onChange={(e) => setNotes(e.target.value)} /></Field>
-          {kind === 'scrap' && <p className="text-xs text-muted-foreground">{tx('Scrapped goods are issued as waste at their cost ({{v1}} each).', { v1: money(row.unitCost) })}</p>}
+          {kind === 'scrap' && row.unitCost != null && <p className="text-xs text-muted-foreground">{tx('Scrapped goods are issued as waste at their cost ({{v1}} each).', { v1: money(row.unitCost) })}</p>}
         </div>
         <DialogFooter><Button variant="outline" onClick={onClose} disabled={busy}>{tx('Cancel')}</Button><Button disabled={busy || !ok} onClick={submit}>{kind === 'release' ? tx('Release') : tx('Scrap')}</Button></DialogFooter>
       </DialogContent>

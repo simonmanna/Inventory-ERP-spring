@@ -7,7 +7,7 @@ sets it up in a company afterwards. The release also makes the time zone of a co
 
 1. **Migrations come in order.** The release ends at V868 (V864 time zone, V865 and V866 teams, approvals and scorecards,
    V868 evaluations). Flyway refuses a number below the highest one it has applied. A branch with a lower number that is not
-   merged yet (V867, delivery and returns) must be in the release, or it needs a new number before its own deployment.
+   merged yet needs a new number before its own deployment. V867 is not used; delivery and returns took V869.
 2. **Back up the database** and try the restore. The migrations add tables, functions, columns and wider checks. V864 also
    rebuilds twelve views of the BI schema. They change no amount.
 3. **Choose the time zone.** `APP_TIMEZONE` is the zone of the installation, `Organization.timezone` the zone of a company.

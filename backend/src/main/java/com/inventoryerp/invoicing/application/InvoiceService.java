@@ -875,6 +875,9 @@ public class InvoiceService {
         jdbc.sql("SELECT id FROM \"Document\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
                 .query().listOfRows();
         assertNothingSettled(id, (String) doc.get("documentNumber"));
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.beforeCancel(id));
+        }
         voidDownPaymentDeposit(id, (String) doc.get("documentNumber"), reason);
         // ADR-S094 C1b: the down payments this invoice deducted become available again.
         deposits.getObject().releaseConsumption(id);

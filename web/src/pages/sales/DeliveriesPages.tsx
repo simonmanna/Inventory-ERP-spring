@@ -19,6 +19,8 @@ import type { SalesDelivery } from '@/features/sales/delivery-api';
 import { kg } from '@/pages/fleet/weighbridge/weighbridge-format';
 import { DeliveryWeighbridgeTab, VerificationPill, WeighSummary } from './delivery/DeliveryWeighbridge';
 import { DispatchDialog } from './delivery/DeliveryActionsHost';
+import { ConfirmDeliveryDialog } from './delivery/DeliveryActionDialogs';
+import { LoadError } from '@/components/money/money-ui';
 import { idempotentPost } from '@/lib/idempotent-request';
 
 type DeliveryWeigh = Pick<SalesDelivery, 'weighTicketNumber' | 'weighNetKg' | 'weighVerification' | 'weighbridgeTickets' | 'weighbridge'>;
@@ -70,7 +72,8 @@ function PagedDeliveries({ failed }: { failed?: boolean }) {
   return (
     <div className="space-y-3">
       <Input className="max-w-sm" placeholder={tx('Search delivery, order, customer, plate…')} value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} />
-      <DeliveryTable rows={rows} />
+      {q.isError ? <LoadError message={tx('The deliveries could not be loaded.')} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        : q.isLoading ? <p className="text-sm text-muted-foreground">{tx('Loading…')}</p> : <DeliveryTable rows={rows} />}
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         <span>{tx('Showing')} {rows.length} / {total}</span>
         {rows.length < total && <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => setLimit((l) => l + PAGE)}>{tx('Load more')}</Button>}
@@ -89,7 +92,8 @@ export function DeliveriesPage() {
         <TabsList><TabsTrigger value="all">{tx('All')}</TabsTrigger><TabsTrigger value="failed">{tx('Failed or short')}</TabsTrigger><TabsTrigger value="recon">{tx('Reconciliation')}</TabsTrigger></TabsList>
         <TabsContent value="all" className="mt-3"><PagedDeliveries /></TabsContent>
         <TabsContent value="failed" className="mt-3"><PagedDeliveries failed /></TabsContent>
-        <TabsContent value="recon" className="mt-3">
+        <TabsContent value="recon" className="mt-3 space-y-3">
+          {recon.isError && <LoadError message={tx('The reconciliation could not be loaded.')} onRetry={() => void recon.refetch()} retrying={recon.isFetching} />}
           <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
             <table className="w-full min-w-[960px] text-sm">
               <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr><th className={th}>{tx('Order')}</th><th className={th}>{tx('Line')}</th>{['Ordered', 'Sent', 'Accepted', 'Damaged', 'Rejected', 'Billable', 'Invoiced', 'To invoice', '% delivered'].map((h) => <th key={h} className={`${th} text-right`}>{tx(h)}</th>)}</tr></thead>
@@ -112,7 +116,7 @@ export function DeliveryPage() {
   const { id } = useParams();
   const qc = useQueryClient();
   const qk = ['sales', 'delivery', id];
-  const { data: d } = useQuery({ queryKey: qk, queryFn: async () => (await api.get<Delivery>(`/sales/deliveries/${id}`)).data });
+  const { data: d, isError, isFetching, refetch } = useQuery({ queryKey: qk, queryFn: async () => (await api.get<Delivery>(`/sales/deliveries/${id}`)).data });
   const canWrite = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.deliveryWrite));
   const canApprove = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.deliveryApprove));
   // X-8: the issue and confirm routes need their own permissions (sales:delivery:dispatch / :confirm), not write.
@@ -120,22 +124,11 @@ export function DeliveryPage() {
   const canConfirm = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.deliveryConfirm));
   const [issueOpen, setIssueOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [receiver, setReceiver] = useState('');
-  const [phone, setPhone] = useState('');
-  const [entry, setEntry] = useState<Record<string, { deliveredQty: number; damagedQty: number; rejectedQty: number; reason: string }>>({});
   const [podOpen, setPodOpen] = useState(false);
   const done = () => { toast.success(tx('Done')); void qc.invalidateQueries({ queryKey: ['sales'] }); };
   const fail = (e: unknown) => toast.error(apiErrorMessage(e, tx('Action failed')));
+  if (!d && isError) return <LoadError message={tx('The delivery could not be loaded.')} onRetry={() => void refetch()} retrying={isFetching} />;
   if (!d) return <p className="text-sm text-muted-foreground">{tx('Loading…')}</p>;
-  const openPod = () => {
-    setEntry(Object.fromEntries((d.lines ?? []).map((l) => [l.id, { deliveredQty: n(l.dispatchedQty), damagedQty: 0, rejectedQty: 0, reason: '' }])));
-    setPodOpen(true);
-  };
-  const submitPod = () => {
-    setBusy(true);
-    idempotentPost(`/sales/deliveries/${id}/confirm`, { receiverName: receiver, receiverPhone: phone || undefined, lines: Object.entries(entry).map(([loadLineId, e]) => ({ loadLineId, ...e, reason: e.reason || undefined })) })
-      .then(() => { setPodOpen(false); done(); }).catch(fail).finally(() => setBusy(false));
-  };
   const photo = async (f: File | undefined) => {
     if (!f) return;
     const dataUrl = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(f); });
@@ -153,10 +146,11 @@ export function DeliveryPage() {
     <div className="space-y-4">
       <div className="text-sm"><Link to="/sales/deliveries" className="font-medium text-primary hover:underline">{tx('Deliveries')}</Link><span className="mx-1.5 text-muted-foreground">/</span><span className="font-semibold">{d.code}</span><span className="ml-3 text-muted-foreground">{tx(d.status)}</span></div>
       <div className="flex flex-wrap gap-2">
+        {podOpen && <ConfirmDeliveryDialog delivery={d as unknown as SalesDelivery} onClose={() => setPodOpen(false)} />}
         {issueOpen && <DispatchDialog delivery={d as unknown as SalesDelivery} onClose={() => setIssueOpen(false)} />}
         {waiting && canApprove && <Button disabled={busy} onClick={() => { setBusy(true); idempotentPost(`/sales/deliveries/${id}/approve`).then(done).catch(fail).finally(() => setBusy(false)); }}><CheckCircle2 className="mr-1.5 h-4 w-4" />{tx('Approve')}</Button>}
-        {d.status === 'planned' && canDispatch && <Button disabled={waiting} onClick={() => setIssueOpen(true)}><PackageCheck className="mr-1.5 h-4 w-4" />{tx('Issue stock')}</Button>}
-        {['dispatched', 'in_transit'].includes(d.status) && canConfirm && <Button onClick={openPod}><CheckCircle2 className="mr-1.5 h-4 w-4" />{tx('Confirm delivery')}</Button>}
+        {['planned', 'loading', 'weighed'].includes(d.status) && canDispatch && <Button disabled={waiting} onClick={() => setIssueOpen(true)}><PackageCheck className="mr-1.5 h-4 w-4" />{tx('Issue stock')}</Button>}
+        {['dispatched', 'in_transit'].includes(d.status) && canConfirm && <Button onClick={() => setPodOpen(true)}><CheckCircle2 className="mr-1.5 h-4 w-4" />{tx('Confirm delivery')}</Button>}
         {d.deliveryNoteNumber && <Button variant="outline" onClick={note}><FileText className="mr-1.5 h-4 w-4" />{tx('Delivery note')}</Button>}
         {canWrite && <label className="inline-flex h-9 cursor-pointer items-center rounded-md border bg-background px-3 text-sm hover:bg-muted"><Camera className="mr-1.5 h-4 w-4" />{tx('Add photo')}<input type="file" accept="image/*" className="hidden" onChange={(e) => { void photo(e.target.files?.[0]); e.target.value = ''; }} /></label>}
       </div>
@@ -179,19 +173,6 @@ export function DeliveryPage() {
       {(d.weighbridgeTickets?.length ?? 0) > 0 && <DeliveryWeighbridgeTab d={d} />}
       {d.pod && <p className="text-sm">{tx('Received by')} <strong>{d.pod.receiverName}</strong> {d.pod.receiverPhone} · {date(d.pod.receivedAt)}</p>}
       {(d.photos?.length ?? 0) > 0 && <p className="text-sm text-muted-foreground">{d.photos!.length} {tx('photos attached')}</p>}
-      <Dialog open={podOpen} onOpenChange={setPodOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader><DialogTitle>{tx('Confirm delivery')}</DialogTitle></DialogHeader>
-          <div className="grid gap-3 sm:grid-cols-2"><Field label={tx('Received by')}><Input value={receiver} onChange={(e) => setReceiver(e.target.value)} /></Field><Field label={tx('Phone')}><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></Field></div>
-          <table className="w-full text-sm"><thead className="text-left text-xs text-muted-foreground"><tr><th>{tx('Product')}</th><th className="w-20">{tx('Delivered')}</th><th className="w-20">{tx('Damaged')}</th><th className="w-20">{tx('Rejected')}</th></tr></thead>
-            <tbody>{(d.lines ?? []).map((l) => { const e = entry[l.id]; if (!e) return null; const set = (p: Partial<typeof e>) => setEntry((x) => ({ ...x, [l.id]: { ...e, ...p } })); return (
-              <tr key={l.id} className="border-t"><td className="py-1">{l.productName}</td>
-                <td className="py-1 pl-1"><Input type="number" min={0} value={e.deliveredQty} onChange={(v) => set({ deliveredQty: Number(v.target.value) })} /></td>
-                <td className="py-1 pl-1"><Input type="number" min={0} value={e.damagedQty} onChange={(v) => set({ damagedQty: Number(v.target.value) })} /></td>
-                <td className="py-1 pl-1"><Input type="number" min={0} value={e.rejectedQty} onChange={(v) => set({ rejectedQty: Number(v.target.value) })} /></td></tr>); })}</tbody></table>
-          <DialogFooter><Button variant="outline" onClick={() => setPodOpen(false)}>{tx('Cancel')}</Button><Button disabled={!receiver.trim() || busy} onClick={submitPod}>{tx('Confirm')}</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

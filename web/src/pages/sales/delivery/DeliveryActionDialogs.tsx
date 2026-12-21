@@ -16,7 +16,7 @@ import { Labeled } from './DeliveryEditorDialog';
 import { REASON_OPTIONS, fromLocalInput, n, qty, toLocalInput } from './delivery-ui';
 import { CustomerWeightFields, emptyWeightForm, uploadWeightEvidence, weightBody, type WeightForm } from './CustomerWeight';
 
-type Entry = { delivered: string; rejected: string; damaged: string; reason: string; notes: string };
+type Entry = { delivered: string; rejected: string; damaged: string; reason: string; notes: string; serials: string[] };
 
 /**
  * Proof of delivery: per product the accepted, rejected and damaged quantities (the rest is a shortage), the receiver,
@@ -26,9 +26,12 @@ type Entry = { delivered: string; rejected: string; damaged: string; reason: str
 export function ConfirmDeliveryDialog({ delivery, onClose }: { delivery: SalesDelivery; onClose: () => void }) {
   const lines = delivery.lines ?? [];
   const [e, setE] = useState<Record<string, Entry>>(() => Object.fromEntries(lines.map((l) => [l.id, {
-    delivered: String(n(l.dispatchedQty)), rejected: '', damaged: '', reason: '', notes: '',
+    delivered: String(n(l.dispatchedQty)), rejected: '', damaged: '', reason: '', notes: '', serials: [],
   }])));
-  const now = toLocalInput(new Date().toISOString());
+  // The inputs hold whole minutes: a default left as it is means "now" and is left to the server, or a delivery confirmed
+  // in the minute it was dispatched would carry a time before the dispatch and be refused.
+  const [now] = useState(() => toLocalInput(new Date().toISOString()));
+  const chosen = (v: string) => (v === now ? undefined : fromLocalInput(v) ?? undefined);
   const [receiver, setReceiver] = useState(delivery.siteContactName ?? '');
   const [phone, setPhone] = useState(delivery.siteContactPhone ?? '');
   const [arrived, setArrived] = useState(now);
@@ -46,23 +49,28 @@ export function ConfirmDeliveryDialog({ delivery, onClose }: { delivery: SalesDe
     const sent = n(l.dispatchedQty);
     const shortage = sent - n(x.delivered) - n(x.rejected) - n(x.damaged);
     const needsReason = Math.abs(shortage) > 1e-9 && !x.reason;
-    return { l, x, sent, shortage, needsReason };
+    // A part of a serial-tracked line came back: the server needs to know which units (all of them when all came back).
+    const back = n(x.rejected);
+    const pickSerials = (l.serialNumbers?.length ?? 0) > 0 && back > 0 && back < sent;
+    const wantSerials = pickSerials ? Math.round(back * (l.serialNumbers!.length / sent)) : 0;
+    return { l, x, sent, shortage, needsReason, pickSerials, wantSerials };
   });
   const problems: string[] = [];
   if (!receiver.trim()) problems.push(tx('Enter the receiver name'));
   if (rows.some((r) => r.shortage < -1e-9)) problems.push(tx('Delivered, rejected and damaged cannot exceed what was dispatched'));
   if (rows.some((r) => r.needsReason)) problems.push(tx('Give a reason for each shortage'));
+  if (rows.some((r) => r.pickSerials && r.x.serials.length !== r.wantSerials)) problems.push(tx('Tick the serial numbers that came back'));
   if (rows.some((r) => [r.x.delivered, r.x.rejected, r.x.damaged].some((v) => n(v) < 0))) problems.push(tx('Quantities must not be less than 0'));
   if (arrived && received && new Date(arrived) > new Date(received)) problems.push(tx('Arrival must be before the confirmation time'));
   if (weighOpen) problems.push(...cw.problems);
 
   const confirm = useDeliveryAction(async () => {
     await idempotentPost(`/sales/deliveries/${delivery.id}/confirm`, {
-      receiverName: receiver.trim(), receiverPhone: phone.trim() || undefined, receivedAt: fromLocalInput(received) ?? undefined,
-      arrivedAt: fromLocalInput(arrived) ?? undefined, notes: remarks.trim() || undefined, signature: pad.current?.dataUrl() ?? undefined,
-      lines: rows.map(({ l, x }) => ({
+      receiverName: receiver.trim(), receiverPhone: phone.trim() || undefined, receivedAt: chosen(received),
+      arrivedAt: chosen(arrived), notes: remarks.trim() || undefined, signature: pad.current?.dataUrl() ?? undefined,
+      lines: rows.map(({ l, x, pickSerials }) => ({
         loadLineId: l.id, deliveredQty: n(x.delivered), rejectedQty: n(x.rejected), damagedQty: n(x.damaged),
-        reason: x.reason || undefined, notes: x.notes || undefined,
+        reason: x.reason || undefined, notes: x.notes || undefined, rejectedSerialNumbers: pickSerials ? x.serials : undefined,
       })),
       customerWeight: weighOpen && cw.body ? cw.body : undefined,
     });
@@ -94,9 +102,21 @@ export function ConfirmDeliveryDialog({ delivery, onClose }: { delivery: SalesDe
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ l, x, sent, shortage, needsReason }) => (
+              {rows.map(({ l, x, sent, shortage, needsReason, pickSerials, wantSerials }) => (
                 <tr key={l.id} className="border-t align-top">
-                  <td className="px-3 py-2"><span className="font-medium">{l.productName}</span><span className="block text-xs text-muted-foreground">{l.uomCode}</span></td>
+                  <td className="px-3 py-2"><span className="font-medium">{l.productName}</span><span className="block text-xs text-muted-foreground">{l.uomCode}</span>
+                    {pickSerials && (
+                      <fieldset className="mt-2 max-h-32 space-y-1 overflow-y-auto">
+                        <legend className="text-xs font-medium">{tx('Serial numbers that came back')} ({x.serials.length}/{wantSerials})</legend>
+                        {l.serialNumbers!.map((sn) => (
+                          <label key={sn} className="flex items-center gap-1.5 font-mono text-xs">
+                            <input type="checkbox" checked={x.serials.includes(sn)}
+                              onChange={(ev) => patch(l.id, { serials: ev.target.checked ? [...x.serials, sn] : x.serials.filter((v) => v !== sn) })} />{sn}
+                          </label>
+                        ))}
+                      </fieldset>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums">{qty(sent)}</td>
                   {(['delivered', 'rejected', 'damaged'] as const).map((k) => (
                     <td key={k} className="px-2 py-1.5">

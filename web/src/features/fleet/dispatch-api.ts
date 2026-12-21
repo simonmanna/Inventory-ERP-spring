@@ -249,6 +249,9 @@ export interface DeliveryOrder {
   sourceNumber: string | null;
   stockMode: 'dispatch' | 'invoiced';
   goodsInvoiceId: string | null;
+  /** The invoice of that id was cancelled, so it can be invoiced again (detail only). */
+  goodsInvoiceCancelled?: boolean;
+  chargesInvoiceCancelled?: boolean;
   goodsInvoiceNumber: string | null;
   chargesInvoiceId: string | null;
   locationId: string;
@@ -416,6 +419,8 @@ export interface ProductOption {
   id: string; code: string | null; name: string; uomId: string | null; uomCode: string | null;
   salesPrice: string | null; trackInventory: boolean; batchTracking: boolean;
   tonnesPerUnit: string | null; m3PerUnit: string | null;
+  /** Active variants; a product that has some is delivered per variant. */
+  variants?: Array<{ id: string; name: string }>;
 }
 
 export interface CustomerOption { id: string; code: string | null; name: string; phone: string | null }

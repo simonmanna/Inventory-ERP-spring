@@ -1438,3 +1438,22 @@ SELECT 'customers', count(*) FROM "Partner" p JOIN "HrEmployee" e ON e.id = p."s
 ```
 
 Tests: `SalesCommissionTargetIT` (`targetReportByMeasure`, `employeeAsSalesperson`), `SalesReportCenterIT`.
+
+## Delivery & Returns fixes (2026-12-20, no sales migration)
+
+- **Returns.** A replacement order keeps the returned variant. A return that holds one order line twice (two deliveries,
+  billed on two invoices) credits each invoice for its own part; `creditAmount` is the total of those credit notes
+  (`creditNoteId` stays the first one).
+- **Send again (SF-26).** `qtyRedeliver` counts as open quantity in availability, reservations, backorders and the open
+  order reports, and the order's reservations are re-planned at once.
+- **Data scope.** Complaints follow the branch of their order (one without an order: who recorded or handles it). Rejected
+  goods are released only into a location of the user's scope; the default quarantine belongs to no branch and stays
+  visible to all. Backorders show a branch user their own branch (it was 403). An unknown `assignedToId` is 404.
+- **Cost.** `unitCost` and `value` of rejected goods are sent only with `sales:cost:read`. `serialTracking` is added.
+- **Deliveries list.** `failed=true` ("Failed or short") includes deliveries where less arrived than was sent.
+- **Screens.** The delivery's own page uses the full confirmation dialog (reason, shortage, signature), can issue a
+  loading or weighed delivery, and a part rejection of serial-tracked goods asks which units came back. Closing a return
+  shows what is posted and how a refund is paid; approve, receive and inspect ask for confirmation. Complaints can be
+  recorded on their page. Pages that fail to load say so and offer a retry.
+- **Confirmation time.** The dialog's times are whole minutes. A default left unchanged is not sent and the server uses
+  its own clock; a delivery confirmed in the minute it was dispatched was refused ("before the dispatch time").

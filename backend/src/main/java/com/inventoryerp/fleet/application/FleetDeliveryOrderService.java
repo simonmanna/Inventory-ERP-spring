@@ -212,8 +212,13 @@ public class FleetDeliveryOrderService {
                 + " \"productName\" FROM \"FleetDeliveryDiscrepancy\" x JOIN \"FleetLoad\" l ON l.id = x.\"loadId\" JOIN"
                 + " \"Product\" pr ON pr.id = x.\"productId\" WHERE x.\"organizationId\" = ? AND x.\"deliveryOrderId\" = ?"
                 + " ORDER BY x.\"createdAt\"").params(FleetDb.org(), id)));
-        o.put("charges", SqlRows.list(db.jdbc().sql("SELECT * FROM \"FleetDeliveryCharge\" WHERE \"organizationId\" = ?"
-                + " AND \"deliveryOrderId\" = ? ORDER BY \"createdAt\"").params(FleetDb.org(), id)));
+        o.put("charges", SqlRows.list(db.jdbc().sql("SELECT c.* FROM \"FleetDeliveryCharge\" c WHERE c.\"organizationId\" = ?"
+                + " AND c.\"deliveryOrderId\" = ? AND NOT EXISTS (SELECT 1 FROM \"Document\" d WHERE d.id = c.\"invoiceId\""
+                + " AND d.status::text IN " + DeliveryInvoicing.RELEASED + ") ORDER BY c.\"createdAt\"").params(FleetDb.org(), id)));
+        // A cancelled invoice no longer bills this order: the screen offers "Create invoice" again.
+        o.put("goodsInvoiceCancelled", "document".equals(o.get("goodsInvoiceKind"))
+                && DeliveryInvoicing.released(db, (String) o.get("goodsInvoiceId")));
+        o.put("chargesInvoiceCancelled", DeliveryInvoicing.released(db, (String) o.get("chargesInvoiceId")));
         o.put("weighbridgeTickets", FleetWeighbridgeRuleService.linkedTickets(db, "deliveryOrderId", id));
         o.putAll(progress(id));
         return o;
@@ -871,7 +876,9 @@ public class FleetDeliveryOrderService {
                     + " ? AND d.\"documentType\" = 'sales_invoice' AND d.status::text IN ('draft', 'posted', 'paid') AND"
                     + " (d.\"documentNumber\" ILIKE ? OR p.name ILIKE ?) AND NOT EXISTS (SELECT 1 FROM"
                     + " \"FleetDeliveryOrder\" f WHERE f.\"organizationId\" = d.\"organizationId\" AND f.\"sourceType\" ="
-                    + " 'invoice' AND f.\"sourceId\" = d.id AND f.status <> 'cancelled') ORDER BY d.\"issueDate\" DESC"
+                    + " 'invoice' AND f.\"sourceId\" = d.id AND f.status <> 'cancelled' AND NOT (f.status = 'closed' AND"
+                    // closed short with goods left: the invoice is awaiting delivery and takes a new delivery order
+                    + " d.data->>'" + InvoiceGoodsService.AWAITING + "' IS NOT NULL)) ORDER BY d.\"issueDate\" DESC"
                     + " LIMIT 50").params(FleetDb.org(), like, like));
         }
         return SqlRows.list(db.jdbc().sql("SELECT o.id, o.\"orderNumber\" AS number, o.status::text AS status,"
@@ -936,6 +943,9 @@ public class FleetDeliveryOrderService {
             FleetLoadFactors.Factor f = factors.forProduct((String) p.get("id"));
             p.put("tonnesPerUnit", f.tonnesPerUnit());
             p.put("m3PerUnit", f.m3PerUnit());
+            p.put("variants", SqlRows.list(db.jdbc().sql("SELECT id, name FROM \"ProductVariant\" WHERE \"productId\" = ?"
+                    + " AND \"organizationId\" = ? AND \"isActive\" AND \"deletedAt\" IS NULL ORDER BY name")
+                    .params(p.get("id"), FleetDb.org())));
             out.add(p);
         }
         return out;

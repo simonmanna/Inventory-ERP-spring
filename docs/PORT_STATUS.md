@@ -2260,7 +2260,7 @@ Not verified yet: the tours driven by hand in a browser.
 ## Performance and goals (ADR-S104, extension: no Nest counterpart)
 
 [Spec](spec/performance.md). The specification and the ADR are the contract for five pull requests, each with an
-acceptance gate. Migrations: V865, V866 and V868 (V867 belongs to the delivery and returns work).
+acceptance gate. Migrations: V865, V866 and V868 (V867 is not used).
 - [x] Contract approved by the owner (2026-12-19); three client questions are open (spec 19.5)
 - [x] Existing reports count days in company time (spec SRC-3): ADR-S105, own pull request
 - [x] PR 1 foundation (V865): organisation teams, attendance check list, line managers as approvers, strict document

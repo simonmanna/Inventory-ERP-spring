@@ -54,7 +54,7 @@ export function DeliveryOrderDetailPage() {
   const canPlan = has(PERMISSIONS.fleetDispatch.plan) && live;
   const remaining = o.lines.some((l) => Number(l.remainingQty) > 0);
   const canInvoice = has(PERMISSIONS.fleetDispatch.update) && has(PERMISSIONS.invoice.create)
-    && ['delivered', 'closed'].includes(o.status) && (!o.goodsInvoiceId || !o.chargesInvoiceId);
+    && ['delivered', 'closed'].includes(o.status) && (!o.goodsInvoiceId || !o.chargesInvoiceId || o.goodsInvoiceCancelled || o.chargesInvoiceCancelled);
 
   const run = async (fn: () => Promise<unknown>, ok: string, fail: string) => {
     try {

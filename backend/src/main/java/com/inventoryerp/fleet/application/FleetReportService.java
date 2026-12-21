@@ -158,8 +158,10 @@ public class FleetReportService {
         }
         Map<String, BigDecimal> charges = new HashMap<>();
         for (Map<String, Object> c : SqlRows.list(db.jdbc().sql("SELECT \"deliveryOrderId\" AS k, sum(amount) AS v"
-                + " FROM \"FleetDeliveryCharge\" WHERE \"organizationId\" = ? AND \"deliveryOrderId\" = ANY(?::text[])"
-                + " GROUP BY \"deliveryOrderId\"").params(org, orderIds))) {
+                + " FROM \"FleetDeliveryCharge\" c WHERE \"organizationId\" = ? AND \"deliveryOrderId\" = ANY(?::text[])"
+                // a charge on a cancelled invoice earned nothing (it may be billed again on a new one)
+                + " AND NOT EXISTS (SELECT 1 FROM \"Document\" d WHERE d.id = c.\"invoiceId\" AND d.status::text IN "
+                + DeliveryInvoicing.RELEASED + ") GROUP BY \"deliveryOrderId\"").params(org, orderIds))) {
             charges.put((String) c.get("k"), SqlRows.dec(c, "v"));
         }
         Map<String, Map<String, Object>> orderTrips = new HashMap<>();

@@ -24,6 +24,12 @@ public interface InvoicePostGuard {
     default void afterCancel(String documentId) {}
 
     /**
+     * Called inside the cancelling transaction of a posted invoice, once its row is locked and before anything is
+     * reversed: a module refuses the cancel while something still depends on the posted invoice. Throwing rolls back.
+     */
+    default void beforeCancel(String documentId) {}
+
+    /**
      * ADR-S094 C4b: called inside the posting transaction of a credit note, after its journal entry, settlement and
      * restock: a module queues what the credit settles outside (the fiscal credit note of a sale invoice). Called for
      * every posted credit note. Throwing rolls the post back.
