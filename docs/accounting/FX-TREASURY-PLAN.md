@@ -117,6 +117,9 @@
 - **P-12 Out of scope (stated, refused explicitly, not silently).** POS drawers and cash sessions (functional only),
   expense / petty-cash / advance payments from foreign accounts, payroll, customer deposits / store credit in foreign
   currency, intercompany. Open: should expenses from foreign accounts join phase 2?
+  *2026-12-21:* POS drawers and cash sessions leave this list with
+  [ADR-S106](../adr/ADR-S106-pos-multi-currency-tender.md) (design accepted, not built yet); until its phases MC-2 and
+  MC-3 are merged the refusal stands.
 
 ---
 
