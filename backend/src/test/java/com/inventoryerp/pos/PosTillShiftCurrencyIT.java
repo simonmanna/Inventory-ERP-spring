@@ -219,6 +219,14 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         assertThat(done.body().get("status").asString()).isEqualTo("closed");
         assertThat(done.body().get("varianceStatus").asString()).as("4,620 in all: below the approval threshold")
                 .isEqualTo("pending_review");
+        // the answer states each drawer of another currency, so the till shows the result of the whole count
+        Map<String, JsonNode> answered = new LinkedHashMap<>();
+        done.body().get("currencies").forEach(c -> answered.put(c.get("currency").asString(), c));
+        assertThat(answered.keySet()).containsExactlyInAnyOrder(t.usd(), t.ugx());
+        assertThat(new BigDecimal(answered.get(t.usd()).get("expected").asString())).isEqualByComparingTo("10");
+        assertThat(new BigDecimal(answered.get(t.usd()).get("counted").asString())).isEqualByComparingTo("9");
+        assertThat(new BigDecimal(answered.get(t.usd()).get("difference").asString())).isEqualByComparingTo("-1");
+        assertThat(new BigDecimal(answered.get(t.ugx()).get("difference").asString())).isEqualByComparingTo("100");
 
         Map<String, Object> usdRow = row(t, t.sessionId(), t.usd());
         assertThat(dec(usdRow.get("closingExpected"))).isEqualByComparingTo("10");

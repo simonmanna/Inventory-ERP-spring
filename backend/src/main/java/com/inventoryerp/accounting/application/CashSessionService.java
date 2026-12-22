@@ -624,6 +624,11 @@ public class CashSessionService {
                     "sessionId", sid, "expected", plain(done.expected()), "counted", plain(counted),
                     "variance", plain(done.difference()))));
             Map<String, Object> result = session(sid);
+            // ADR-S106: what each drawer of another currency was counted at, as a handover answers it (absent for a
+            // shift without one), so the till states the result of the whole drawer.
+            if (!done.currencies().isEmpty()) {
+                result.put("currencies", CashSessionCurrencies.views(done.currencies()));
+            }
             BusinessOutcome.record(jdbc, result, true);
             return result;
         });

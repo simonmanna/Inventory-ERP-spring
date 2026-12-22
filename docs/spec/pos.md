@@ -1546,7 +1546,7 @@ ways; posted difference −1 / −4,500); a movement without its entry is found 
 reconciliation; eight sales at once on a drawer that holds change for three; a sale sent twice and an offline sale
 pushed twice after the rate moved; 401 without a token and another company sees nothing.
 
-#### MC-4: the web tills. No new route; five answers gain an optional key
+#### MC-4: the web tills. No new route; six answers gain an optional key
 
 Nothing shows on a till whose company has no till currency, or on an installation with the release switch off: the
 screens below read `GET /pos/till-currencies` and draw their currency parts only when it answers `enabled` with at
@@ -1561,6 +1561,7 @@ every other company is the one it was):
 | `GET /cash-registers/{id}/drawer-balance` | `currencies[]`: `currencyCode`, `decimals`, `accountId`, `ledger` | The register's drawers of other currencies a shift would open with (offered at the tills, or still holding cash) and what the ledger says each holds |
 | `GET /cash-sessions/{id}/drop-targets` | `currencies[]`: `currency`, `decimals`; `currencyId` on a safe | The currencies the shift keeps a drawer in; a safe held in another currency names it (a bank always did) |
 | `GET /pos/payment-accounts` | `currencyId` | On an account held in another currency. The open-shift screen offers only accounts in the company's currency as the source of its float |
+| `POST /cash-sessions/close`, `POST /cash-sessions/{id}/force-close` | `currencies[]`: `currency`, `expected`, `counted`, `difference`, `differenceBase` | What each drawer of another currency was counted at, in the shape a handover answers. The till states the result of the whole count on its closing screen and closing statement |
 | `GET /returns/invoices/{id}` | `tenderCurrencies[]` | The other currencies the sale was paid in. The returns screen asks how such money goes back only then |
 
 **A refusal that can be sent again.** A sale that names another currency is checked before anything of it is locked
@@ -1570,6 +1571,11 @@ settle): the rate the till showed, the drawers, the legs of the change, what the
 key once the cashier has looked at the amounts. The payment runs the same checks again under its locks. The till also
 checks the change against what the drawers hold before it sends the sale ("The CCY drawer does not hold that much"),
 unless a blind count hides the amounts.
+
+**A blind count stays blind.** The server's refusal of change a drawer cannot give names the amount the drawer
+holds ("The CCY drawer holds only N; give the rest of the change in BASE") only to a caller who may see it. A
+cashier who closes blind (`blindClose` on, no `cash_session:approve_variance`) is told "The CCY drawer does not hold
+that much; give the rest of the change in BASE", so a refused sale cannot be used to read a drawer.
 
 Screens (`web/src`):
 

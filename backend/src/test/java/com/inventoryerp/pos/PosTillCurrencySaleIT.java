@@ -187,6 +187,32 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
         reconciles(t);
     }
 
+    @Test
+    @DisplayName("a cashier who closes blind is not told what a drawer holds by a refused change; a supervisor is")
+    void blindCashierIsNotToldWhatTheDrawerHolds() {
+        Till t = till();
+        okAs(t.b(), 200, "PATCH", "/pos/settings",
+                Map.of("sharedDrawer", true, "capabilities", Map.of("blindClose", true)));
+        String role = UUID.randomUUID().toString();
+        String[] permissions = {"pos:checkout", "pos:read"};
+        jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
+                        + " VALUES (?, ?, ?, false, ?, now())")
+                .params(role, t.b().org(), "Cashier-" + role, permissions).update();
+        String email = "cashier-" + UUID.randomUUID() + "@blind.test";
+        createUser(t.b().org(), email, "Some@12345", role);
+        Books cashier = new Books(t.b().org(), t.b().code(), login(t.b().code(), email, "Some@12345"), null);
+
+        // 100,000 bill, 330,000 handed over, change asked as 50 USD from an empty USD drawer
+        Res blind = moneyAs(cashier, "POST", "/pos/checkout",
+                sale(t, List.of(tender(t, null, 100000, 330000)), List.of(leg(t, t.usd(), 50))));
+        assertThat(blind.status()).as(blind.raw().body()).isEqualTo(400);
+        assertThat(blind.body().get("message").asString()).isEqualTo(
+                "The " + t.usd() + " drawer does not hold that much; give the rest of the change in " + t.base());
+        assertThat(refused(t, 400, List.of(tender(t, null, 100000, 330000)), List.of(leg(t, t.usd(), 50))))
+                .as("the owner may approve a difference, so the drawer is not hidden from them")
+                .contains("The " + t.usd() + " drawer holds only 0");
+    }
+
     // ------------------------------------------------------------------ refusals
 
     @Test

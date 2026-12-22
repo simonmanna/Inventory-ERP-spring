@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.kernel.common.OfflineReplay;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -13,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -87,13 +89,15 @@ public class TillTenderService {
     private final TillRateService rates;
     private final TillCurrencySwitch gate;
     private final AccountDeterminationService determination;
+    private final ObjectProvider<CashSessionHooks> hooks;
 
     public TillTenderService(JdbcClient jdbc, TillRateService rates, TillCurrencySwitch gate,
-            AccountDeterminationService determination) {
+            AccountDeterminationService determination, ObjectProvider<CashSessionHooks> hooks) {
         this.jdbc = jdbc;
         this.rates = rates;
         this.gate = gate;
         this.determination = determination;
+        this.hooks = hooks;
     }
 
     // ------------------------------------------------------------------ taking payment
@@ -358,8 +362,11 @@ public class TillTenderService {
             BigDecimal held = ForeignCash.balance(jdbc, org, account, code).foreign()
                     .add(cashIn.getOrDefault(code, BigDecimal.ZERO));
             if (!offline && l.amount().compareTo(held) > 0) {
-                throw ApiException.badRequest("The " + code + " drawer holds only " + plain(held.max(BigDecimal.ZERO))
-                        + "; give the rest of the change in " + base);
+                // a cashier who closes blind is never told what a drawer holds, in a refusal either
+                throw ApiException.badRequest(callerClosesBlind()
+                        ? "The " + code + " drawer does not hold that much; give the rest of the change in " + base
+                        : "The " + code + " drawer holds only " + plain(held.max(BigDecimal.ZERO))
+                                + "; give the rest of the change in " + base);
             }
             BigDecimal value = l.amount().multiply(sell.rate()).setScale(baseScale, RoundingMode.HALF_UP);
             legs.add(new Leg("change", code, true, l.amount(), sell.rate(), sell.rateId(), TillRateService.SELL, value,
@@ -485,6 +492,18 @@ public class TillTenderService {
                         + " ('sale', 'pay_in', 'adjustment') THEN m.amount ELSE -m.amount END) FROM \"CashMovement\" m"
                         + " WHERE m.\"cashSessionId\" = ? AND m.\"organizationId\" = ?), 0)")
                 .params(cashSessionId, organizationId, cashSessionId, organizationId).query(BigDecimal.class).single();
+    }
+
+    /**
+     * Whether the caller counts the drawer blind at the close of the shift ({@link CashSessionService#blindFor}): the
+     * company's tills close blind and the caller may not approve a difference.
+     */
+    private boolean callerClosesBlind() {
+        if (TenantContext.permissions().contains(Permissions.CASH_SESSION__APPROVE_VARIANCE)) {
+            return false;
+        }
+        CashSessionHooks h = hooks.getIfAvailable();
+        return h != null && h.blindClose();
     }
 
     private void assertBaseFunds(String org, Drawers drawers, BigDecimal amount, String base, boolean offline) {

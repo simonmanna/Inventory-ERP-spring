@@ -384,8 +384,14 @@ export const ShiftCloseDialog: React.FC<Props> = (props) => {
   return offline ? <OfflineShiftCloseDialog {...props} /> : <OnlineShiftCloseDialog {...props} />;
 };
 
-const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClosed }) => {
+const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, onClose, onClosed }) => {
   const [step, setStep] = useState<Step>('check');
+  // The till has no open shift the moment the close is recorded. The result of the close (what was counted in each
+  // currency, the closing statement) stays on screen until the cashier closes it.
+  const closedSession = useRef<Props['session']>(null);
+  if (openSession) closedSession.current = openSession;
+  // `||`, not `??`: a till with no open shift is given an empty answer, which is not null.
+  const session = openSession || (step === 'done' ? closedSession.current : null);
   const [counted, setCounted] = useState('');
   const [notes, setNotes] = useState('');
   const [varianceReason, setVarianceReason] = useState('');
@@ -789,6 +795,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
   showSummaryRef.current = showSummary;
 
   const variance = Number(result?.closingDifference ?? 0);
+  // ADR-S106: a drawer of another currency that was not exact (the close answers each one).
+  const currencyOff = (((result as any)?.currencies ?? []) as Array<Record<string, any>>)
+    .some((c) => Math.abs(Number(c.difference ?? 0)) > 1e-9);
   const stepIndex = STEPS.findIndex((s) => s.key === step);
   /* Live drawer difference on the confirm step (display only — the server
    * recomputes authoritatively at close time). */
@@ -808,10 +817,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
             {step === 'done' ? tx('Shift closed') : tx('Close shift')}
           </DialogTitle>
           <DialogDescription>
-            {step === 'check' && 'First, a quick look for anything still open on this shift.'}
-            {step === 'count' && 'Count the cash in the drawer and enter what you find.'}
-            {step === 'confirm' && 'Last look before the drawer is sealed for the day.'}
-            {step === 'done' && 'The drawer is sealed and the Z-report is stored.'}
+            {step === 'check' && tx('First, a quick look for anything still open on this shift.')}
+            {step === 'count' && tx('Count the cash in the drawer and enter what you find.')}
+            {step === 'confirm' && tx('Last look before the drawer is sealed for the day.')}
+            {step === 'done' && tx('The drawer is sealed and the Z-report is stored.')}
           </DialogDescription>
 
           {/* Step rail */}
@@ -1408,7 +1417,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                   <p>{tx('Nothing more for you to do — the shift is closed and flagged for review.')}</p>
                 </Notice>
               ) : null}
-              {variance === 0 ? (
+              {variance === 0 && !currencyOff ? (
                 <Notice tone="ok" title={tx('Nice count')}>
                   <p>{tx('Cash on hand matched the books exactly.')}</p>
                 </Notice>
