@@ -5,6 +5,7 @@ import static com.inventoryerp.invoicing.application.DocumentBuilderService.ts;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.accounting.application.CashCurrencyMovements;
 import com.inventoryerp.accounting.application.CashSessionService;
 import com.inventoryerp.accounting.application.CurrencyService;
 import com.inventoryerp.accounting.application.ForeignCash;
@@ -13,6 +14,7 @@ import com.inventoryerp.accounting.application.TreasuryGuards;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.accounting.application.TenderAccount;
+import com.inventoryerp.accounting.application.TillTenderService;
 import com.inventoryerp.documents.domain.Document;
 import com.inventoryerp.invoicing.domain.Payment;
 import com.inventoryerp.invoicing.domain.PaymentAllocation;
@@ -327,6 +329,46 @@ public class PaymentService {
 
     private static final ThreadLocal<BigDecimal> REFUND_CARRYING_RATE = new ThreadLocal<>();
 
+    private static final ThreadLocal<TillTenderService.Side> TILL_SIDE = new ThreadLocal<>();
+
+    /**
+     * ADR-S106 (MC-2): a POS receipt whose tender, or whose change, is in a till currency. {@code dto.amount} stays what
+     * the tender pays of the invoice in the functional currency, so allocations and every existing reader are
+     * unchanged; {@code side} carries what was handed over and what goes back as change, each with its rate row. One
+     * journal entry: the tender in at the buy rate, the receivable, each change leg out at the drawer's carrying value,
+     * and the difference to the value given as realised exchange gain or loss. Runs in the caller's transaction.
+     */
+    @Transactional
+    public Map<String, Object> createTillReceipt(PaymentInput dto, TillTenderService.Side side,
+            boolean allowSessionOwnerMismatch) {
+        notInFuture(jdbc, dto.paymentDate(), "A receipt");
+        TILL_SIDE.set(side);
+        try {
+            return record(dto, "inbound", null, allowSessionOwnerMismatch, true);
+        } finally {
+            TILL_SIDE.remove();
+        }
+    }
+
+    /**
+     * ADR-S106 (MC-2, rule 8): a POS refund paid out, in part or in full, in the currency its original tender came in.
+     * {@code dto.amount} is the functional value refunded; {@code side.legs} say what leaves which drawer. Runs in the
+     * caller's transaction.
+     */
+    @Transactional
+    public Map<String, Object> createTillRefund(PaymentInput dto, TillTenderService.Side side,
+            boolean allowSessionOwnerMismatch) {
+        TILL_SIDE.set(side);
+        try {
+            return record(dto, "outbound", "receivable", allowSessionOwnerMismatch, true);
+        } finally {
+            TILL_SIDE.remove();
+        }
+    }
+
+    /** A change or refund leg as it was posted: the leg and the carrying value the ledger relieved for it. */
+    private record TillPosted(TillTenderService.Leg leg, BigDecimal carrying) {}
+
     /**
      * FX-3: refund a foreign-currency credit in its own currency ({@code dto.currencyCode}). The receivable is relieved
      * at the credit's carrying rate; the cash at the refund rate (functional account) or at the foreign account's
@@ -416,6 +458,14 @@ public class PaymentService {
             throw ApiException.badRequest("A foreign-currency payment settles documents only: no withholding, store"
                     + " credit, deposit, cash session, refund or POS invoice");
         }
+        TillTenderService.Side till = TILL_SIDE.get();
+        if (till != null && (foreign || withholding.signum() > 0 || !"receivable".equals(counterType)
+                || !TillTenderService.FOREIGN_METHODS.contains(method)
+                || ("inbound".equals(direction) && allocations.stream().anyMatch(a -> a.invoiceId() == null
+                        || a.invoiceId().isEmpty()))
+                || ("outbound".equals(direction) && dto.refundOfId() == null))) {
+            throw ApiException.badRequest("A tender in a till currency settles a POS invoice, or refunds one");
+        }
         String supplierBankAccountId = null;
         if ("outbound".equals(direction) && "payable".equals(counterType)) {
             // Purchase readiness B1: serialise payments to one supplier (the PO pay route takes the same row lock,
@@ -441,6 +491,10 @@ public class PaymentService {
             com.inventoryerp.accounting.application.ControlAccountGuards.assertNotControl(jdbc, org,
                     "Deposit application account", dto.accountId());
             resolved = new TenderAccount.Resolved(dto.accountId(), "GEN", null);
+        } else if (till != null && till.tender() != null) {
+            // ADR-S106: the drawer the register keeps for the tender currency, or the named account held in it
+            resolved = TenderAccount.resolveTill(jdbc, determination, org, method, dto.accountId(), dto.cashSessionId(),
+                    till.tender().currency());
         } else {
             resolved = TenderAccount.resolve(jdbc, determination, org, method, dto.accountId(), dto.cashSessionId(),
                     foreign ? payCurrency : null);
@@ -458,7 +512,8 @@ public class PaymentService {
             throw ApiException.badRequest("Cash session belongs to a different cashier");
         }
         if ("cash".equals(method) && "outbound".equals(direction) && resolved.cashSessionId() != null
-                && netCash.compareTo(cashSessions.expectedCash(resolved.cashSessionId())) > 0) {
+                && (till == null ? netCash : till.baseLegTotal())
+                        .compareTo(cashSessions.expectedCash(resolved.cashSessionId())) > 0) {
             throw ApiException.badRequest("The drawer does not contain enough cash for this payment");
         }
         String counterAccount = "receivable".equals(counterType)
@@ -507,6 +562,16 @@ public class PaymentService {
             fxs = new FxSettlement(fxs.rate(), fxs.carrying(), fxs.counterBase(), relieved,
                     fxs.counterBase().subtract(relieved), fxs.counterCurrency(), fxs.amount());
         }
+        // ADR-S106: the currency side is worked out before the row is written: a payment is evidence, and its tender
+        // and exchange difference cannot be added afterwards (guard_payment)
+        List<TillPosted> tillPosted = new ArrayList<>();
+        List<Line> tillJournal = till == null ? null : tillLines(till, direction, cashAccount, counterAccount, amount,
+                dto.partnerId(), org, tillPosted);
+        BigDecimal tillFx = Money.ZERO;
+        for (TillPosted p : tillPosted) {
+            tillFx = tillFx.add(p.leg().value().subtract(p.carrying()));
+        }
+        TillTenderService.Tender tendered = till == null ? null : till.tender();
         String journalCode = resolved.journalCode();
         int year = BusinessZone.day(EntityPatch.toInstant(dto.paymentDate())).getYear();
         String paymentNumber = "inbound".equals(direction) ? sequence.next("payment:" + year, "PAY-" + year + "-", 6)
@@ -516,20 +581,27 @@ public class PaymentService {
                         + " \"paymentDate\", \"paymentMethod\", \"accountId\", \"cashSessionId\", \"refundOfId\", amount,"
                         + " \"withholdingAmount\", \"allocatedAmount\", \"unallocatedAmount\", reference, status, \"branchId\","
                         + " \"currencyId\", \"exchangeRate\", \"rateSource\", \"fxAmount\", \"supplierBankAccountId\","
-                        + " \"createdAt\", \"updatedAt\")"
-                        + " VALUES (?, ?, ?, ?::\"PaymentDirection\", ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'posted', ?, ?, ?, ?, ?, ?, "
-                        + NOW + ", " + NOW + ")")
+                        + " \"tenderCurrencyId\", \"tenderAmount\", \"tenderRate\", \"tenderRateId\","
+                        + " \"tenderRateReview\", \"createdAt\", \"updatedAt\")"
+                        + " VALUES (?, ?, ?, ?::\"PaymentDirection\", ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'posted', ?, ?, ?, ?, ?, ?,"
+                        + " ?, ?, ?, ?, ?, " + NOW + ", " + NOW + ")")
                 .params(paymentId, org, paymentNumber, direction, dto.partnerId(), ts(dto.paymentDate()), method,
                         cashAccount, dto.cashSessionId(), dto.refundOfId(), amount, withholding, amount, dto.reference(),
                         dto.branchId(), fxs == null ? null : payCurrency, fxs == null ? BigDecimal.ONE : fxs.rate().rate(),
-                        fxs == null ? null : fxs.rate().source(), fxs == null ? Money.ZERO : fxs.fx(),
-                        supplierBankAccountId)
+                        fxs == null ? null : fxs.rate().source(), till != null ? tillFx : fxs == null ? Money.ZERO
+                                : fxs.fx(),
+                        supplierBankAccountId, tendered == null ? null : tendered.currency(),
+                        tendered == null ? null : tendered.amount(), tendered == null ? null : tendered.rate(),
+                        tendered == null ? null : tendered.rateId(),
+                        tendered != null && tendered.review() ? Boolean.TRUE : null)
                 .update();
         if ("store_credit".equals(method)) {
             storeCredit(dto, direction, amount, paymentId, org, userId);
         }
         List<Line> lines = new ArrayList<>();
-        if (fxs != null) {
+        if (till != null) {
+            lines.addAll(tillJournal);
+        } else if (fxs != null) {
             lines.addAll(fxLines(fxs, direction, counterAccount, cashAccount, dto.partnerId(), payCurrency, foreignCash,
                     DEPOSIT_METHOD.equals(method)));
         } else if ("inbound".equals(direction) && withholding.signum() > 0) {
@@ -555,9 +627,14 @@ public class PaymentService {
         // FX-2 B: a foreign payment snapshots the rate it settled at (type, context, policy rate, override reason).
         Map<String, Object> entry = posting.post(PostingRequest.of(journalCode, EntityPatch.toInstant(dto.paymentDate()),
                 verb + " " + paymentNumber + " · " + partner.get("name"), "payment", paymentId, "payment:" + paymentId,
-                lines), fxs == null ? null : List.of(fxs.rate()));
+                lines), till != null ? tillRates(till, baseCode, EntityPatch.toInstant(dto.paymentDate()))
+                        : fxs == null ? null : List.of(fxs.rate()));
         jdbc.sql("UPDATE \"Payment\" SET \"journalEntryId\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ?")
                 .params(entry.get("id"), paymentId).update();
+        if (till != null) {
+            recordTillSide(till, tillPosted, direction, method, paymentId, (String) entry.get("id"), dto, allocations,
+                    org, cashAccount);
+        }
         if (withholding.signum() > 0 && withholdingCertificates != null) {
             Instant payDate = EntityPatch.toInstant(dto.paymentDate());
             BigDecimal rate = withholdingTaxId == null ? null : jdbc.sql("SELECT rate FROM \"Tax\" WHERE id = ?")
@@ -654,8 +731,22 @@ public class PaymentService {
             if (!java.util.Objects.equals(session.get("userId"), userId) && !allowSessionOwnerMismatch) {
                 throw ApiException.badRequest("Cash session belongs to a different cashier");
             }
-            cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId, "inbound".equals(direction) ? "sale"
-                    : dto.refundOfId() != null ? "refund" : "supplier_payment", netCash);
+            if (till == null) {
+                cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId, "inbound".equals(direction) ? "sale"
+                        : dto.refundOfId() != null ? "refund" : "supplier_payment", netCash);
+            } else {
+                // ADR-S106 rule 9: the functional drawer moves by what it really took in or gave out. A tender in the
+                // functional currency took in the amount paid plus the value of the change given in other currencies;
+                // a tender in another currency took nothing in, so its functional change is a movement of its own.
+                BigDecimal baseOut = till.baseLegTotal();
+                if ("inbound".equals(direction) && till.tender() == null) {
+                    cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId, "sale",
+                            amount.add(till.foreignLegValue()));
+                } else if (baseOut.signum() > 0) {
+                    cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId,
+                            "inbound".equals(direction) ? "change" : "refund", baseOut);
+                }
+            }
         }
         audit.recordInTx(AuditInput.of("Payment", paymentId, "create", null, Obj.of("paymentNumber", paymentNumber,
                 "direction", direction, "amount", JsNumbers.dec(amount), "partnerId", dto.partnerId())));
@@ -672,6 +763,118 @@ public class PaymentService {
             BusinessOutcome.record(jdbc, outcome, true);
         }
         return result;
+    }
+
+    /**
+     * ADR-S106 rule 7: the journal lines of a till payment with a currency side. Money in another currency comes in at
+     * the buy rate; each leg in another currency leaves at the drawer's carrying value, counted after this payment's own
+     * inflow, and the difference to the value given is realised exchange gain or loss. A leg in the functional currency
+     * is netted on the functional cash line when that is where the money came in, and is its own credit otherwise.
+     */
+    private List<Line> tillLines(TillTenderService.Side till, String direction, String cashAccount,
+            String counterAccount, BigDecimal amount, String partnerId, String org, List<TillPosted> posted) {
+        List<Line> lines = new ArrayList<>();
+        TillTenderService.Tender tender = till.tender();
+        boolean inbound = "inbound".equals(direction);
+        if (inbound) {
+            lines.add(tender != null
+                    ? Line.debit(cashAccount, JsNumbers.dec(tender.value()), null).inCurrency(tender.currency(),
+                            JsNumbers.dec(tender.amount()))
+                    : Line.debit(cashAccount, JsNumbers.dec(amount.add(till.foreignLegValue())), null));
+            lines.add(new Line(counterAccount, null, JsNumbers.dec(amount), partnerId, null, null, null, null));
+        } else {
+            lines.add(new Line(counterAccount, JsNumbers.dec(amount), null, partnerId, null, null, null, null));
+        }
+        BigDecimal fx = Money.ZERO;
+        for (TillTenderService.Leg leg : till.legs()) {
+            String label = ("refund".equals(leg.kind()) ? "Refund " : "Change ") + leg.currency() + " "
+                    + JsNumbers.dec(leg.amount());
+            if (!leg.foreign()) {
+                if (!(inbound && tender == null)) {
+                    lines.add(Line.credit(leg.accountId(), JsNumbers.dec(leg.amount()), label));
+                }
+                posted.add(new TillPosted(leg, leg.amount()));
+                continue;
+            }
+            ForeignCash.Balance held = ForeignCash.balance(jdbc, org, leg.accountId(), leg.currency());
+            if (inbound && tender != null && leg.accountId().equals(cashAccount)) {
+                held = new ForeignCash.Balance(held.foreign().add(tender.amount()), held.base().add(tender.value()));
+            }
+            if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
+                ForeignCash.assertFunds(held, leg.amount(), "The " + leg.currency() + " drawer", leg.currency());
+            }
+            BigDecimal relieved = ForeignCash.relieve(held, leg.amount(), leg.rate());
+            lines.add(Line.credit(leg.accountId(), JsNumbers.dec(relieved), label + " @ " + JsNumbers.dec(leg.rate()))
+                    .inCurrency(leg.currency(), JsNumbers.dec(leg.amount())));
+            fx = fx.add(leg.value().subtract(relieved));
+            posted.add(new TillPosted(leg, relieved));
+        }
+        if (fx.signum() > 0) {
+            lines.add(Line.credit(determination.mapped("fx_gain"), JsNumbers.dec(fx), "Realised FX · till"));
+        } else if (fx.signum() < 0) {
+            lines.add(Line.debit(determination.mapped("fx_loss"), JsNumbers.dec(fx.negate()), "Realised FX · till"));
+        }
+        return lines;
+    }
+
+    /** The rates a till payment used, for the entry's snapshot (context {@code pos}; one row per currency pair). */
+    private static List<CurrencyService.Resolution> tillRates(TillTenderService.Side till, String baseCode,
+            Instant at) {
+        List<CurrencyService.Resolution> rates = new ArrayList<>();
+        if (till.tender() != null) {
+            rates.add(new CurrencyService.Resolution(till.tender().currency(), baseCode, till.tender().rate(), "table",
+                    at, "till_buy", "pos", null, null));
+        }
+        for (TillTenderService.Leg leg : till.legs()) {
+            if (leg.foreign()) {
+                rates.add(new CurrencyService.Resolution(leg.currency(), baseCode, leg.rate(), "table", at,
+                        leg.rateType(), "pos", null, null));
+            }
+        }
+        return rates;
+    }
+
+    /**
+     * The records of a till payment's currency side: the tender on the payment, a {@code PosCashOutLine} per leg, the
+     * movements of the drawers of other currencies, and what went back in the original's currency on a refund.
+     */
+    private void recordTillSide(TillTenderService.Side till, List<TillPosted> posted, String direction, String method,
+            String paymentId, String entryId, PaymentInput dto, List<AllocationInput> allocations, String org,
+            String cashAccount) {
+        TillTenderService.Tender tender = till.tender();
+        boolean drawer = "cash".equals(method) && dto.cashSessionId() != null;
+        String invoiceId = allocations.stream().map(AllocationInput::invoiceId).filter(i -> i != null && !i.isEmpty())
+                .findFirst().orElse(null);
+        if (invoiceId == null && dto.refundOfId() != null) {
+            invoiceId = jdbc.sql("SELECT \"invoiceId\" FROM \"PaymentAllocation\" WHERE \"paymentId\" = ? AND"
+                            + " \"invoiceId\" IS NOT NULL LIMIT 1").param(dto.refundOfId()).query(String.class).optional()
+                    .orElse(null);
+        }
+        if (drawer && tender != null && "inbound".equals(direction)) {
+            CashCurrencyMovements.record(jdbc, new CashCurrencyMovements.Movement(dto.cashSessionId(), tender.currency(),
+                    cashAccount, "sale", tender.amount(), tender.value(), paymentId, entryId, null, null));
+        }
+        for (TillPosted p : posted) {
+            TillTenderService.Leg leg = p.leg();
+            jdbc.sql("INSERT INTO \"PosCashOutLine\" (id, \"organizationId\", \"paymentId\", \"invoiceId\","
+                            + " \"cashSessionId\", kind, \"accountId\", \"currencyCode\", amount, rate, \"rateId\","
+                            + " \"baseAmount\", \"carryingAmount\", \"refundPolicy\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                            + " ?, ?, ?, ?)")
+                    .params(UUID.randomUUID().toString(), org, paymentId, invoiceId, dto.cashSessionId(), leg.kind(),
+                            leg.accountId(), leg.currency(), leg.amount(), leg.rate(), leg.rateId(), leg.value(),
+                            p.carrying(), leg.refundPolicy())
+                    .update();
+            if (drawer && leg.foreign()) {
+                CashCurrencyMovements.record(jdbc, new CashCurrencyMovements.Movement(dto.cashSessionId(),
+                        leg.currency(), leg.accountId(), leg.kind(), leg.amount(), p.carrying(), paymentId, entryId,
+                        null, null));
+            }
+        }
+        if ("outbound".equals(direction) && tender != null) {
+            jdbc.sql("UPDATE \"Payment\" SET \"tenderRefundedAmount\" = coalesce(\"tenderRefundedAmount\", 0) + ?,"
+                            + " \"updatedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\" = ?")
+                    .params(tender.amount(), dto.refundOfId(), org).update();
+        }
     }
 
     /**

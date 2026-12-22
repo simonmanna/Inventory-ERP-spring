@@ -985,7 +985,8 @@ public class SyncPushService {
                         ? billing.refundWithHeldStock(invoiceId, reason, str(payload.get("overrideById")),
                                 str(payload.get("overridePin")), str(payload.get("cashSessionId")), lines)
                         : billing.refund(invoiceId, reason, str(payload.get("overrideById")),
-                                str(payload.get("overridePin")), disposition, str(payload.get("cashSessionId")), lines);
+                                str(payload.get("overridePin")), disposition, str(payload.get("cashSessionId")), lines,
+                                null, str(payload.get("refundPolicy")));
                 if (holdStock) {
                     stockOps.holdRefundRestock(stockCtx(device, op), invoiceId, res == null ? null
                             : (String) res.get("refundId"), lines);

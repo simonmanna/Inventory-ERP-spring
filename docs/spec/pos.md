@@ -1307,7 +1307,7 @@ Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `p
 organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
 Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
 
-### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 built)
+### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 and MC-2 built)
 
 A till will take payment in several currencies in one sale and give change in any currency its drawer holds
 ([ADR](../adr/ADR-S106-pos-multi-currency-tender.md): rules, three numeric proofs, phases MC-0 to MC-5). Nest has no
@@ -1315,10 +1315,10 @@ counterpart, so every rule there is a deviation; they are listed in the ADR ("De
 owner's approval. All are additions: a client that sends none of the new fields is served as before, and a company
 with no till currency sees nothing of the feature.
 
-Until phases MC-2 and MC-3 are merged the present rule stands: POS tenders, change, shifts and receipts are in the
-company's currency only, and a tender into an account held in another currency is refused with "POS tenders must use
-the organization currency; convert foreign currency through treasury first". Each phase adds its own entry here with
-its routes, messages and tests.
+A request that names no till currency keeps the present rule: a tender into an account held in another currency is
+refused with "POS tenders must use the organization currency; convert foreign currency through treasury first". Until
+MC-3 is merged a shift counts the functional drawer only. Each phase adds its own entry here with its routes, messages
+and tests.
 
 #### MC-1: set-up (V870–V871). No sale, shift or receipt reads it yet
 
@@ -1373,6 +1373,69 @@ Tests: `TillRateIT` (two rates and their ids, one rate, second person and paired
 and the database guard, effective time, refusals, company isolation) and `TillCurrencySetupIT` (add and change a
 currency, drawers, notes and coins, refund setting, company isolation, permissions, release switch). The new routes are
 covered by `AuthorizationMatrixIT` and `GetRouteSweepIT`, and the three new tables by `TenantRowSecurityIT`.
+
+#### MC-2: taking payment, change and refunds (V872–V873). No new route
+
+Optional fields on `POST /pos/checkout`, `POST /pos/tabs/{tableId}/settle`, `POST /pos/invoices/{id}/payments` and
+`POST /pos/split-bills/{billId}/settle`; a request without them runs the code it ran before.
+
+| Field | Meaning |
+|---|---|
+| `tenders[].amount` | Unchanged: what the tender pays of the bill, in the company's currency. Tenders still add up to the amount due |
+| `tenders[].tenderCurrency`, `tenderAmount`, `rateId` | A tender in a till currency: the currency, how much of it was handed over, and the **buy** rate row the till showed (`buy.rateId` of `GET /pos/till-currencies`). Methods `cash`, `mobile_money`, `bank` |
+| `tenders[].tenderAmount` alone | Cash in the company's currency that is more than `amount`: what was handed over. `amountTendered` is not read when any tender carries one of these fields |
+| `change[]` (`currency`, `amount`, `rateId`) | How the change is given. A leg in a till currency names the **sell** rate row. Left out: all of it in the company's currency |
+| `refundPolicy` on `POST /pos/invoices/{id}/refund` | `base_original`, `tender_original` or `tender_current`; left out: the company's default (`multiCurrency.defaultRefundPolicy`) |
+
+Responses: `change` stays one number, the value of the change in the company's currency. `changeLines[]` (`currency`,
+`amount`, `value`, and `rate`, `rateId` for another currency) is added when a tender or a leg was in another currency.
+A refund paid out in another currency adds `refundPolicy` and `payoutLines[]` (`currency`, `amount`, `value`).
+
+What the server does:
+
+- Value of a tender = `round(tenderAmount × buy rate)` to the company currency's decimals, half up; value of a change
+  leg = `round(amount × sell rate)`. One tender may be worth more than it pays, and it must be cash. The legs add up
+  exactly to the change due.
+- Cash goes to the drawer account the register keeps for that currency; a mobile-money or bank tender to the named
+  account, which must be held in the tender currency.
+- One journal entry per payment: the tender in at the buy rate, the receivable for `amount`, each leg in another
+  currency out at the drawer's carrying value (after this payment's own inflow), the difference to the value given on
+  `fx_gain` / `fx_loss`, a functional leg on the functional drawer. The entry keeps a rate snapshot per currency
+  (`JournalEntryFxRate`, context `pos`, type `till_buy` / `till_sell`).
+- Records: `Payment.tenderCurrencyId`, `tenderAmount`, `tenderRate`, `tenderRateId` (written with the row),
+  `PosCashOutLine` per leg (kind `change` or `refund`, value given and carrying value relieved), `CashCurrencyMovement`
+  per drawer of another currency. The functional drawer's `CashMovement` is a `sale` of what it took in, or, for a
+  tender in another currency, a `change` of what it gave out.
+- Refund. The value refunded is always the functional amount the invoice received. Cash that came in another currency
+  goes back as the policy says: `base_original` in the company's currency; `tender_original` in the tender currency at
+  the rate stored on the payment; `tender_current` at the sell rate in force. The amount in the currency is whole
+  notes (smallest active face value), at most what was received in it and what the drawer holds; the rest is paid in
+  the company's currency. A mobile-money or bank tender in another currency goes back to its own account at the
+  original rate, whatever the policy.
+- Offline replay: the rate row the till named is kept; `Payment.tenderRateReview` is set and the invoice gets the audit
+  entry `offline_till_rate_variance` when it was not the rate in force at that time. Drawer balances do not refuse a
+  replay; change the till did not state is completed in the company's currency.
+- Receipts name the company's currency code (the Nest receipt printed `UGX` for every company), add a line per tender
+  in another currency (`USD 100 @ 4,500:` and its value) and the change per currency.
+
+Messages: "The CCY rate has changed. Check the amount with the customer again" (409, `code: TILL_RATE_CHANGED`,
+`currency`) · "rateId is required for CCY: the rate the till showed" · "CCY is not one of the company's till
+currencies" · "CCY has no approved till rate" · "tenderAmount is required for a CCY tender" · "CCY amounts take at most
+N decimals" · "A card payment is taken in BASE only" · "CCY 10 is worth BASE 45000; it cannot pay BASE 100000" · "Only
+one tender may be more than what is owed, and it must be cash" · "A cash tip is taken in BASE. Take it from BASE cash,
+or record the tip on its own" · "No change is due for these tenders" · "Change names CCY twice" · "Change cannot be
+given in CCY" · "The change adds up to BASE X; the change due is BASE Y" · "The CCY drawer holds only N; give the rest
+of the change in BASE" · "The drawer does not hold enough BASE for this change" · "Register R has no CCY drawer. Name
+its CCY drawer account under till currencies" · "Select the CCY mobile money account for this payment" · "Account A is
+not held in CCY; a CCY payment needs an account held in CCY" · "Refund policy P is not allowed for this company" ·
+"CCY has no approved till rate; refund in BASE". With the release switch off a tender or leg in another currency
+answers 409.
+
+Tests: `PosTillCurrencySaleIT` — example A (three currencies in), example B (change at the sell rate, and with one
+rate), change in another currency from functional cash, the refusals above, a changed rate, a mobile-money tender in
+another currency and its refund, example C (the three refund policies after the rate moved), the cap at what was
+received, the unchanged journal of a functional sale, the release switch, an offline sale that keeps its rate. Each
+ends with the shift's reconciliation free of issues.
 
 ## Status
 

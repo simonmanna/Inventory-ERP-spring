@@ -350,6 +350,22 @@ public class SessionReconciliation {
                 allocationsByPayment.computeIfAbsent((String) a.get("paymentId"), k -> new ArrayList<>()).add(a);
             }
         }
+        // ADR-S106: what payments of this shift gave out as change or refund pay-out, and the movements of its
+        // drawers of other currencies, by payment
+        Map<String, List<Map<String, Object>>> cashOutByPayment = new HashMap<>();
+        Map<String, List<Map<String, Object>>> currencyMovesByPayment = new HashMap<>();
+        if (!allPaymentIds.isEmpty()) {
+            for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT * FROM \"PosCashOutLine\" WHERE"
+                    + " \"organizationId\" = :org AND \"paymentId\" IN (:ids)").param("org", organizationId)
+                    .param("ids", allPaymentIds))) {
+                cashOutByPayment.computeIfAbsent((String) l.get("paymentId"), k -> new ArrayList<>()).add(l);
+            }
+            for (Map<String, Object> m : SqlRows.list(jdbc.sql("SELECT * FROM \"CashCurrencyMovement\" WHERE"
+                    + " \"organizationId\" = :org AND \"paymentId\" IN (:ids)").param("org", organizationId)
+                    .param("ids", allPaymentIds))) {
+                currencyMovesByPayment.computeIfAbsent((String) m.get("paymentId"), k -> new ArrayList<>()).add(m);
+            }
+        }
         for (Map<String, Object> p : payments) {
             int sign = "inbound".equals(p.get("direction")) ? 1 : -1;
             BigDecimal settled = SqlRows.dec(p, "amount").subtract(SqlRows.dec(p, "withholdingAmount"));
@@ -385,7 +401,10 @@ public class SessionReconciliation {
                     postedAmount = postedAmount.add(SqlRows.dec(l, "debit").subtract(SqlRows.dec(l, "credit")));
                 }
             }
-            if (postedAmount.compareTo(settled.multiply(BigDecimal.valueOf(sign))) != 0) {
+            List<Map<String, Object>> cashOut = cashOutByPayment.getOrDefault((String) p.get("id"), List.of());
+            boolean tillSide = p.get("tenderCurrencyId") != null || !cashOut.isEmpty();
+            if (postedAmount.compareTo(tillSide ? tillAccountNet(p, cashOut, sign)
+                    : settled.multiply(BigDecimal.valueOf(sign))) != 0) {
                 issues.add("Payment " + number + " differs from its account journal");
             }
             Map<String, BigDecimal> allocatedAr = new LinkedHashMap<>();
@@ -409,7 +428,12 @@ public class SessionReconciliation {
                 }
             }
             List<Map<String, Object>> cashMoves = movements.stream().filter(m -> Objects.equals(m.get("paymentId"), p.get("id"))).toList();
-            if ("cash".equals(method)) {
+            if (tillSide) {
+                if (!tillMovementsMatch(p, cashOut, sign, "cash".equals(method), cashMoves,
+                        currencyMovesByPayment.getOrDefault((String) p.get("id"), List.of()))) {
+                    issues.add("Payment " + number + " differs from the physical drawer movement");
+                }
+            } else if ("cash".equals(method)) {
                 List<String> allowed = sign == 1 ? List.of("sale")
                         : p.get("refundOfId") != null ? List.of("refund") : List.of("supplier_payment", "refund");
                 if (!Objects.equals(accountId, drawerAccountId) || cashMoves.size() != 1
@@ -496,7 +520,7 @@ public class SessionReconciliation {
         BigDecimal expectedCash = SqlRows.dec(session, "openingFloat").add(movementTotal(movements, "sale"))
                 .add(movementTotal(movements, "pay_in")).add(movementTotal(movements, "adjustment"))
                 .subtract(movementTotal(movements, "pay_out")).subtract(movementTotal(movements, "refund"))
-                .subtract(movementTotal(movements, "supplier_payment"));
+                .subtract(movementTotal(movements, "supplier_payment")).subtract(movementTotal(movements, "change"));
         BigDecimal ledgerCash = drawerAccountId == null ? BigDecimal.ZERO
                 : accountLedgerBalance(jdbc, organizationId, drawerAccountId);
         BigDecimal expectedLedger = open ? expectedCash
@@ -603,6 +627,10 @@ public class SessionReconciliation {
         totals.put("payOutsTotal", plain(movementTotal(movements, "pay_out")));
         totals.put("adjustments", plain(movementTotal(movements, "adjustment")));
         totals.put("expectedCash", plain(expectedCash));
+        if (movementTotal(movements, "change").signum() != 0) {
+            // ADR-S106: change given from this drawer for tenders taken in other currencies (absent without any)
+            totals.put("changeForOtherCurrencies", plain(movementTotal(movements, "change")));
+        }
         if (serviceCharge.signum() != 0) {
             totals.put("serviceChargeTotal", plain(serviceCharge)); // ADR-S099: net of tax, part of netRevenue
         }
@@ -629,6 +657,74 @@ public class SessionReconciliation {
         out.put("byMethod", new ArrayList<>(byMethod.values()));
         out.put("report", report);
         return out;
+    }
+
+    /**
+     * ADR-S106: what the journal of a till payment with a currency side moved on the payment's own account, in that
+     * account's currency. A tender in another currency came in for its amount less the change given back in it; a
+     * tender in the functional currency took in what it paid plus the value of the change given in other currencies
+     * (its functional change is netted); a refund gave out the leg of its account.
+     */
+    private static BigDecimal tillAccountNet(Map<String, Object> p, List<Map<String, Object>> cashOut, int sign) {
+        BigDecimal ownLegs = BigDecimal.ZERO;
+        BigDecimal otherCurrencyValue = BigDecimal.ZERO;
+        for (Map<String, Object> l : cashOut) {
+            if (Objects.equals(l.get("accountId"), p.get("accountId"))) {
+                ownLegs = ownLegs.add(SqlRows.dec(l, "amount"));
+            } else {
+                otherCurrencyValue = otherCurrencyValue.add(SqlRows.dec(l, "baseAmount"));
+            }
+        }
+        if (sign < 0) {
+            return ownLegs.negate();
+        }
+        return p.get("tenderCurrencyId") != null ? SqlRows.dec(p, "tenderAmount").subtract(ownLegs)
+                : SqlRows.dec(p, "amount").add(otherCurrencyValue);
+    }
+
+    /**
+     * ADR-S106: the drawer movements a till payment with a currency side must have. The functional drawer: one sale of
+     * what it took in (tender in the functional currency), or one {@code change} / {@code refund} of its functional
+     * legs (none without such a leg). The drawers of other currencies: the tender in and each leg out, to the unit.
+     */
+    private static boolean tillMovementsMatch(Map<String, Object> p, List<Map<String, Object>> cashOut, int sign,
+            boolean cash, List<Map<String, Object>> cashMoves, List<Map<String, Object>> currencyMoves) {
+        if (!cash) {
+            return cashMoves.isEmpty() && currencyMoves.isEmpty();
+        }
+        String tenderCurrency = (String) p.get("tenderCurrencyId");
+        BigDecimal functionalLegs = BigDecimal.ZERO;
+        BigDecimal otherCurrencyValue = BigDecimal.ZERO;
+        List<String> expected = new ArrayList<>();
+        for (Map<String, Object> l : cashOut) {
+            boolean ownCurrency = SqlRows.dec(l, "rate").compareTo(BigDecimal.ONE) == 0 && l.get("rateId") == null;
+            if (ownCurrency) {
+                functionalLegs = functionalLegs.add(SqlRows.dec(l, "amount"));
+            } else {
+                otherCurrencyValue = otherCurrencyValue.add(SqlRows.dec(l, "baseAmount"));
+                expected.add(l.get("kind") + "|" + l.get("currencyCode") + "|" + plain(SqlRows.dec(l, "amount")));
+            }
+        }
+        if (sign > 0 && tenderCurrency != null) {
+            expected.add("sale|" + tenderCurrency + "|" + plain(SqlRows.dec(p, "tenderAmount")));
+        }
+        List<String> actual = new ArrayList<>();
+        for (Map<String, Object> m : currencyMoves) {
+            actual.add(m.get("movementType") + "|" + m.get("currencyCode") + "|" + plain(SqlRows.dec(m, "amount")));
+        }
+        java.util.Collections.sort(expected);
+        java.util.Collections.sort(actual);
+        if (!expected.equals(actual)) {
+            return false;
+        }
+        String type = sign < 0 ? "refund" : tenderCurrency == null ? "sale" : "change";
+        BigDecimal amount = sign > 0 && tenderCurrency == null ? SqlRows.dec(p, "amount").add(otherCurrencyValue)
+                : functionalLegs;
+        if (amount.signum() == 0) {
+            return cashMoves.isEmpty();
+        }
+        return cashMoves.size() == 1 && type.equals(String.valueOf(cashMoves.getFirst().get("movementType")))
+                && SqlRows.dec(cashMoves.getFirst(), "amount").compareTo(amount) == 0;
     }
 
     /**

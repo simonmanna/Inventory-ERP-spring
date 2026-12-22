@@ -1,0 +1,582 @@
+package com.inventoryerp.accounting.application;
+
+import com.inventoryerp.kernel.common.OfflineReplay;
+import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.web.ApiException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+
+/**
+ * ADR-S106 (MC-2): the currency side of a till payment. It turns what a till sent (a tender in a till currency, the
+ * legs of the change, a refund pay-out policy) into what the payment posts: currency, amount, the rate row and its
+ * rate, the functional value and the account of every leg. It writes nothing; {@code PaymentService} posts the result.
+ *
+ * <p>Three currencies are kept apart (ADR-S106 rule 1): the tender currency (what the customer hands over or gets
+ * back), the functional currency ({@code Payment.amount}, the invoice) and the account currency (what a drawer holds).
+ * In this release a leg's tender currency is its account's currency.
+ */
+@Service
+public class TillTenderService {
+
+    private static final BigDecimal EPS = new BigDecimal("0.000001");
+
+    /** Tender methods a till may take in another currency (rule 3). */
+    public static final List<String> FOREIGN_METHODS = List.of("cash", "bank", "mobile_money");
+
+    /** A tender as the till sent it: {@code amount} is what it pays of the bill, in the functional currency. */
+    public record TenderIn(String method, BigDecimal amount, String accountId, String tenderCurrency,
+            BigDecimal tenderAmount, String rateId) {}
+
+    /** One leg of the change as the till sent it. */
+    public record LegIn(String currency, BigDecimal amount, String rateId) {}
+
+    /** The tender side of a payment: what was handed over in {@code currency}, and what it is worth. */
+    public record Tender(String currency, BigDecimal amount, BigDecimal rate, String rateId, BigDecimal value,
+            boolean review) {}
+
+    /**
+     * Money given out of {@code accountId}: a leg of the change or of a refund pay-out. {@code value} is what it is
+     * worth to the customer in the functional currency; for the company's own currency it is the amount.
+     */
+    public record Leg(String kind, String currency, boolean foreign, BigDecimal amount, BigDecimal rate, String rateId,
+            String rateType, BigDecimal value, String accountId, String refundPolicy) {}
+
+    /**
+     * The till side of one payment. {@code tender} is null when the money came in (or goes back) in the functional
+     * currency only; {@code legs} are posted on this payment's journal entry.
+     */
+    public record Side(Tender tender, List<Leg> legs) {
+
+        /** The functional value of the legs paid in another currency. */
+        public BigDecimal foreignLegValue() {
+            return legs.stream().filter(Leg::foreign).map(Leg::value).reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+
+        /** The total of the legs paid in the functional currency. */
+        public BigDecimal baseLegTotal() {
+            return legs.stream().filter(l -> !l.foreign()).map(Leg::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+    }
+
+    /**
+     * A sale's tenders, resolved. {@code sides} is aligned with the tenders sent ({@code null}: an ordinary tender in
+     * the functional currency); {@code order} is the order to post them in, the over-tendered one last so that the
+     * money of the sale is in the drawers before change leaves them (rule 7). {@code foreign} is false when nothing in
+     * the request is in another currency: the caller then runs the unchanged path with {@code handed} as the cash
+     * handed over.
+     */
+    public record Plan(boolean foreign, List<Side> sides, List<Integer> order, BigDecimal handed, BigDecimal changeDue,
+            List<Leg> change) {}
+
+    private record TillCurrency(String code, boolean active, boolean single, boolean allowChange, int decimals) {}
+
+    private record Drawers(String sessionId, String registerId, String registerCode, String baseAccountId) {}
+
+    private final JdbcClient jdbc;
+    private final TillRateService rates;
+    private final TillCurrencySwitch gate;
+    private final AccountDeterminationService determination;
+
+    public TillTenderService(JdbcClient jdbc, TillRateService rates, TillCurrencySwitch gate,
+            AccountDeterminationService determination) {
+        this.jdbc = jdbc;
+        this.rates = rates;
+        this.gate = gate;
+        this.determination = determination;
+    }
+
+    // ------------------------------------------------------------------ taking payment
+
+    /**
+     * Resolve the tenders and the change of one payment request, or return {@code null} when it names no other
+     * currency, no handed amount per tender and no change leg (the request of a till that knows nothing of this).
+     *
+     * <p>Rules (ADR-S106 4 and 6): a tender in a till currency is worth {@code round(tenderAmount × buy rate)}; the till
+     * names the rate row it showed and is refused when that is no longer the rate in force; only one tender may be worth
+     * more than it pays, and it must be cash; the legs of the change (other currencies at the sell rate) add up exactly
+     * to the change due; a leg cannot be more than its drawer holds. An offline replay keeps the till's rates, marks a
+     * tender whose rate was not the one in force for review, completes a change short of the amount due in the
+     * functional currency and is not refused for a drawer balance: the money has already changed hands.
+     *
+     * @param cashTip a cash tip taken out of the cash handed over (functional currency), or zero
+     * @param at      when the payment happened
+     * @param lock    lock the drawer accounts the change leaves (inside the payment's transaction)
+     */
+    public Plan plan(List<TenderIn> tenders, List<LegIn> changeIn, String cashSessionId, BigDecimal cashTip, Instant at,
+            boolean lock) {
+        String org = org();
+        String base = ForeignCash.functional(jdbc, org).toUpperCase();
+        List<LegIn> change = changeIn == null ? List.of() : changeIn;
+        boolean named = !change.isEmpty();
+        boolean anyForeign = false;
+        for (TenderIn t : tenders) {
+            boolean foreignTender = isForeign(t.tenderCurrency(), base);
+            anyForeign |= foreignTender;
+            named |= foreignTender || t.tenderAmount() != null;
+        }
+        if (!named) {
+            return null;
+        }
+        for (LegIn l : change) {
+            anyForeign |= isForeign(l.currency(), base);
+        }
+        boolean offline = OfflineReplay.active();
+        int baseScale = scale(base);
+        Instant when = at == null ? Instant.now() : at;
+        if (anyForeign) {
+            gate.requireOn();
+        }
+        Drawers drawers = cashSessionId == null ? null : drawers(org, cashSessionId);
+
+        List<Tender> resolved = new ArrayList<>();
+        List<BigDecimal> extras = new ArrayList<>();
+        List<Integer> overs = new ArrayList<>();
+        Map<String, BigDecimal> cashIn = new LinkedHashMap<>();
+        BigDecimal handed = BigDecimal.ZERO;
+        for (int i = 0; i < tenders.size(); i++) {
+            TenderIn t = tenders.get(i);
+            BigDecimal applied = t.amount();
+            Tender tender = null;
+            BigDecimal value;
+            if (isForeign(t.tenderCurrency(), base)) {
+                tender = foreignTender(org, base, baseScale, t, when, offline);
+                value = tender.value();
+            } else if (t.tenderAmount() != null) {
+                value = t.tenderAmount();
+                if (value.signum() <= 0 || value.stripTrailingZeros().scale() > baseScale) {
+                    throw ApiException.badRequest("tenderAmount must be a positive " + base + " amount");
+                }
+            } else {
+                value = applied;
+            }
+            if (applied.compareTo(value.add(EPS)) > 0) {
+                throw ApiException.badRequest((tender == null ? base : tender.currency()) + " "
+                        + plain(tender == null ? value : tender.amount()) + " is worth " + base + " " + plain(value)
+                        + "; it cannot pay " + base + " " + plain(applied));
+            }
+            BigDecimal extra = value.subtract(applied);
+            if (extra.compareTo(EPS) > 0 && !"cash".equals(t.method())) {
+                if (!offline) {
+                    throw ApiException.badRequest("Only one tender may be more than what is owed, and it must be cash");
+                }
+                // an offline sale whose price the server corrected: the account is credited with what the bill took,
+                // as for a tender in the company's currency, and the payment is listed for review
+                if (tender != null) {
+                    tender = new Tender(tender.currency(), applied.divide(tender.rate(), scale(tender.currency()),
+                            RoundingMode.HALF_UP), tender.rate(), tender.rateId(), applied, true);
+                }
+                value = applied;
+                extra = BigDecimal.ZERO;
+            }
+            if (extra.compareTo(EPS) > 0) {
+                overs.add(i);
+            }
+            if (tender != null) {
+                if ("cash".equals(t.method())) {
+                    drawerOf(org, required(drawers), tender.currency());
+                    cashIn.merge(tender.currency(), tender.amount(), BigDecimal::add);
+                } else {
+                    TenderAccount.resolveTill(jdbc, determination, org, t.method(), t.accountId(), null,
+                            tender.currency());
+                }
+            }
+            resolved.add(tender);
+            extras.add(extra.max(BigDecimal.ZERO));
+            handed = handed.add(value);
+        }
+        if (overs.size() > 1 && !offline) {
+            throw ApiException.badRequest("Only one tender may be more than what is owed, and it must be cash");
+        }
+        // the tender the change is given from; an offline sale the server re-priced may have more than one tender over
+        // what it pays, and each other one gives its difference back in the company's currency
+        int over = overs.isEmpty() ? -1 : overs.getLast();
+        BigDecimal tip = cashTip == null ? BigDecimal.ZERO : cashTip;
+        if (tip.signum() > 0 && over >= 0 && resolved.get(over) != null) {
+            throw ApiException.badRequest("A cash tip is taken in " + base + ". Take it from " + base
+                    + " cash, or record the tip on its own");
+        }
+        BigDecimal changeDue = (over < 0 ? BigDecimal.ZERO : extras.get(over)).subtract(tip);
+        if (changeDue.compareTo(EPS.negate()) < 0) {
+            throw ApiException.badRequest("Cash handed over is invalid for these tenders");
+        }
+        changeDue = changeDue.max(BigDecimal.ZERO);
+
+        Map<Integer, List<Leg>> legsOf = new LinkedHashMap<>();
+        List<Leg> all = new ArrayList<>();
+        for (int i : overs) {
+            List<Leg> legs = i == over
+                    ? changeLegs(org, base, baseScale, change, changeDue, drawers, when, offline, cashIn)
+                    : List.of(new Leg("change", base, false, extras.get(i), BigDecimal.ONE, null, null, extras.get(i),
+                            drawers == null ? null : drawers.baseAccountId(), null));
+            legsOf.put(i, legs);
+            all.addAll(legs);
+        }
+        if (over < 0 && !change.isEmpty()) {
+            throw ApiException.badRequest("No change is due for these tenders");
+        }
+        BigDecimal totalChange = all.stream().map(Leg::value).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (!anyForeign) {
+            return new Plan(false, List.of(), List.of(), handed, totalChange, all);
+        }
+        BigDecimal baseFromForeign = BigDecimal.ZERO;
+        for (int i : overs) {
+            if (resolved.get(i) != null) {
+                // a tender in another currency brought no functional cash in, so its functional change needs the drawer
+                baseFromForeign = baseFromForeign.add(legsOf.get(i).stream().filter(l -> !l.foreign()).map(Leg::amount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add));
+            }
+        }
+        assertBaseFunds(org, drawers, baseFromForeign, base, offline);
+        List<Side> sides = new ArrayList<>();
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < tenders.size(); i++) {
+            List<Leg> legs = legsOf.getOrDefault(i, List.of());
+            sides.add(resolved.get(i) == null && legs.isEmpty() ? null : new Side(resolved.get(i), legs));
+            if (!overs.contains(i)) {
+                order.add(i);
+            }
+        }
+        order.addAll(overs);
+        if (lock) {
+            TreeSet<String> accounts = new TreeSet<>();
+            all.stream().filter(Leg::foreign).forEach(l -> accounts.add(l.accountId()));
+            if (!accounts.isEmpty()) {
+                TreasuryGuards.lockAccounts(jdbc, org, new ArrayList<>(accounts));
+            }
+        }
+        return new Plan(true, sides, order, handed, totalChange, all);
+    }
+
+    private Tender foreignTender(String org, String base, int baseScale, TenderIn t, Instant when, boolean offline) {
+        String code = t.tenderCurrency().trim().toUpperCase();
+        if (!FOREIGN_METHODS.contains(t.method())) {
+            throw ApiException.badRequest("A " + t.method().replace('_', ' ') + " payment is taken in " + base
+                    + " only");
+        }
+        TillCurrency ccy = tillCurrency(org, code);
+        if (ccy == null || (!ccy.active() && !offline)) {
+            throw ApiException.badRequest(code + " is not one of the company's till currencies");
+        }
+        BigDecimal amount = t.tenderAmount();
+        if (amount == null || amount.signum() <= 0) {
+            throw ApiException.badRequest("tenderAmount is required for a " + code + " tender");
+        }
+        if (amount.stripTrailingZeros().scale() > ccy.decimals()) {
+            throw ApiException.badRequest(code + " amounts take at most " + ccy.decimals() + " decimals");
+        }
+        TillRateService.InForce buy = rate(org, base, ccy, t.rateId(), true, when, offline);
+        boolean review = false;
+        if (offline) {
+            TillRateService.Pair now = rates.inForce(code, when, ccy.single());
+            review = now == null || !now.buy().rateId().equals(buy.rateId());
+        }
+        return new Tender(code, amount, buy.rate(), buy.rateId(),
+                amount.multiply(buy.rate()).setScale(baseScale, RoundingMode.HALF_UP), review);
+    }
+
+    /**
+     * The rate a leg is valued at. Online it is the rate in force, and the till must have named that row; offline it is
+     * the row the till named, whatever is in force now (rule 12).
+     */
+    private TillRateService.InForce rate(String org, String base, TillCurrency ccy, String rateId, boolean buy,
+            Instant when, boolean offline) {
+        if (rateId == null || rateId.isBlank()) {
+            throw ApiException.badRequest("rateId is required for " + ccy.code() + ": the rate the till showed");
+        }
+        if (offline) {
+            return jdbc.sql("SELECT id, rate FROM \"CurrencyRate\" WHERE id = ? AND \"organizationId\" = ? AND"
+                            + " \"fromCode\" = ? AND \"toCode\" = ? AND \"rateType\" IN ('till_buy', 'till_sell') AND"
+                            + " status = 'approved'")
+                    .params(rateId, org, ccy.code(), base)
+                    .query((rs, n) -> new TillRateService.InForce(rs.getString("id"), rs.getBigDecimal("rate"), when))
+                    .optional().orElseThrow(() -> ApiException.badRequest("The " + ccy.code()
+                            + " rate this sale used is not an approved till rate of the company"));
+        }
+        TillRateService.Pair pair = rates.inForce(ccy.code(), when, ccy.single());
+        if (pair == null) {
+            throw ApiException.badRequest(ccy.code() + " has no approved till rate");
+        }
+        TillRateService.InForce side = buy ? pair.buy() : pair.sell();
+        if (!side.rateId().equals(rateId)) {
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("code", "TILL_RATE_CHANGED");
+            extra.put("currency", ccy.code());
+            throw new ApiException(HttpStatus.CONFLICT, "The " + ccy.code() + " rate has changed. Check the amount"
+                    + " with the customer again", extra);
+        }
+        return side;
+    }
+
+    private List<Leg> changeLegs(String org, String base, int baseScale, List<LegIn> change, BigDecimal changeDue,
+            Drawers drawers, Instant when, boolean offline, Map<String, BigDecimal> cashIn) {
+        if (changeDue.compareTo(EPS) <= 0) {
+            if (!change.isEmpty()) {
+                throw ApiException.badRequest("No change is due for these tenders");
+            }
+            return List.of();
+        }
+        List<Leg> legs = new ArrayList<>();
+        BigDecimal sum = BigDecimal.ZERO;
+        BigDecimal baseTotal = BigDecimal.ZERO;
+        TreeSet<String> seen = new TreeSet<>();
+        for (LegIn l : change) {
+            String code = l.currency() == null ? "" : l.currency().trim().toUpperCase();
+            if (!seen.add(code)) {
+                throw ApiException.badRequest("Change names " + code + " twice");
+            }
+            if (l.amount() == null || l.amount().signum() <= 0) {
+                throw ApiException.badRequest("Change amounts must be positive");
+            }
+            if (!isForeign(code, base)) {
+                if (l.amount().stripTrailingZeros().scale() > baseScale) {
+                    throw ApiException.badRequest(base + " amounts take at most " + baseScale + " decimals");
+                }
+                baseTotal = baseTotal.add(l.amount());
+                sum = sum.add(l.amount());
+                continue;
+            }
+            TillCurrency ccy = tillCurrency(org, code);
+            if (ccy == null || ((!ccy.active() || !ccy.allowChange()) && !offline)) {
+                throw ApiException.badRequest("Change cannot be given in " + code);
+            }
+            if (l.amount().stripTrailingZeros().scale() > ccy.decimals()) {
+                throw ApiException.badRequest(code + " amounts take at most " + ccy.decimals() + " decimals");
+            }
+            TillRateService.InForce sell = rate(org, base, ccy, l.rateId(), false, when, offline);
+            String account = drawerOf(org, required(drawers), code);
+            BigDecimal held = ForeignCash.balance(jdbc, org, account, code).foreign()
+                    .add(cashIn.getOrDefault(code, BigDecimal.ZERO));
+            if (!offline && l.amount().compareTo(held) > 0) {
+                throw ApiException.badRequest("The " + code + " drawer holds only " + plain(held.max(BigDecimal.ZERO))
+                        + "; give the rest of the change in " + base);
+            }
+            BigDecimal value = l.amount().multiply(sell.rate()).setScale(baseScale, RoundingMode.HALF_UP);
+            legs.add(new Leg("change", code, true, l.amount(), sell.rate(), sell.rateId(), TillRateService.SELL, value,
+                    account, null));
+            sum = sum.add(value);
+        }
+        BigDecimal gap = changeDue.subtract(sum);
+        if (change.isEmpty() || (offline && gap.compareTo(EPS) > 0)) {
+            baseTotal = baseTotal.add(gap);
+        } else if (gap.abs().compareTo(EPS) > 0) {
+            throw ApiException.badRequest("The change adds up to " + base + " " + plain(sum) + "; the change due is "
+                    + base + " " + plain(changeDue));
+        }
+        if (baseTotal.signum() > 0) {
+            legs.add(new Leg("change", base, false, baseTotal, BigDecimal.ONE, null, null, baseTotal,
+                    drawers == null ? null : drawers.baseAccountId(), null));
+        }
+        return legs;
+    }
+
+    // ------------------------------------------------------------------ refund pay-out
+
+    /**
+     * How the refund of {@code share} (functional) of one original payment is paid out, or {@code null} when it goes
+     * back in the functional currency the present way (the original was not in another currency, the policy is
+     * {@code base_original}, or the amount is smaller than the smallest note).
+     *
+     * <p>Rule 8: cash goes back in the original tender currency at the rate stored on the original payment
+     * ({@code tender_original}) or at the sell rate in force ({@code tender_current}), in whole notes of the currency
+     * and never more than was received in it or than the drawer holds; the rest in the functional currency. A bank or
+     * mobile-money tender in another currency always goes back to its own account at the original rate.
+     */
+    public Side refund(String originalPaymentId, BigDecimal share, String policy, String cashSessionId, boolean lock) {
+        String org = org();
+        Map<String, Object> p = jdbc.sql("SELECT \"paymentMethod\", \"accountId\", \"tenderCurrencyId\","
+                        + " \"tenderAmount\", \"tenderRate\", \"tenderRateId\", coalesce(\"tenderRefundedAmount\", 0) AS"
+                        + " refunded FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(originalPaymentId, org).query().listOfRows().stream().findFirst().orElse(null);
+        if (p == null || p.get("tenderCurrencyId") == null) {
+            return null;
+        }
+        String base = ForeignCash.functional(jdbc, org).toUpperCase();
+        int baseScale = scale(base);
+        String code = ((String) p.get("tenderCurrencyId")).toUpperCase();
+        String method = (String) p.get("paymentMethod");
+        BigDecimal left = ((BigDecimal) p.get("tenderAmount")).subtract((BigDecimal) p.get("refunded"));
+        int decimals = scale(code);
+        if (!"cash".equals(method)) {
+            BigDecimal originalRate = (BigDecimal) p.get("tenderRate");
+            BigDecimal amount = share.divide(originalRate, decimals, RoundingMode.HALF_UP).min(left);
+            if (amount.signum() <= 0) {
+                throw ApiException.badRequest("Nothing is left to return in " + code + " on the original payment");
+            }
+            String account = (String) p.get("accountId");
+            if (lock) {
+                TreasuryGuards.lockAccounts(jdbc, org, List.of(account));
+            }
+            return new Side(new Tender(code, amount, originalRate, (String) p.get("tenderRateId"), share, false),
+                    List.of(new Leg("refund", code, true, amount, originalRate, (String) p.get("tenderRateId"),
+                            TillRateService.BUY, share, account, "tender_original")));
+        }
+        if (policy == null || "base_original".equals(policy) || !gate.isOn()) {
+            return null;
+        }
+        TillCurrency ccy = tillCurrency(org, code);
+        BigDecimal rate;
+        String rateId;
+        String rateType;
+        if ("tender_current".equals(policy)) {
+            TillRateService.Pair pair = ccy == null ? null : rates.inForce(code, Instant.now(), ccy.single());
+            if (pair == null) {
+                throw ApiException.badRequest(code + " has no approved till rate; refund in " + base);
+            }
+            rate = pair.sell().rate();
+            rateId = pair.sell().rateId();
+            rateType = TillRateService.SELL;
+        } else {
+            rate = (BigDecimal) p.get("tenderRate");
+            rateId = (String) p.get("tenderRateId");
+            rateType = TillRateService.BUY;
+        }
+        Drawers drawers = required(cashSessionId == null ? null : drawers(org, cashSessionId));
+        String account = drawerOf(org, drawers, code);
+        if (lock) {
+            TreasuryGuards.lockAccounts(jdbc, org, List.of(account));
+        }
+        BigDecimal note = smallestNote(org, code, decimals);
+        BigDecimal held = ForeignCash.balance(jdbc, org, account, code).foreign();
+        BigDecimal cap = share.divide(rate, 10, RoundingMode.DOWN).min(left).min(held.max(BigDecimal.ZERO));
+        BigDecimal amount = cap.divide(note, 0, RoundingMode.DOWN).multiply(note).stripTrailingZeros();
+        if (amount.scale() < 0) {
+            amount = amount.setScale(0);
+        }
+        BigDecimal value = amount.multiply(rate).setScale(baseScale, RoundingMode.HALF_UP);
+        while (amount.signum() > 0 && value.compareTo(share) > 0) {
+            amount = amount.subtract(note);
+            value = amount.multiply(rate).setScale(baseScale, RoundingMode.HALF_UP);
+        }
+        if (amount.signum() <= 0) {
+            return null;
+        }
+        List<Leg> legs = new ArrayList<>();
+        legs.add(new Leg("refund", code, true, amount, rate, rateId, rateType, value, account, policy));
+        BigDecimal rest = share.subtract(value);
+        if (rest.signum() > 0) {
+            legs.add(new Leg("refund", base, false, rest, BigDecimal.ONE, null, null, rest, drawers.baseAccountId(),
+                    policy));
+        }
+        return new Side(new Tender(code, amount, rate, rateId, value, false), legs);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** Whether {@code currency} names a currency other than the company's own. */
+    public static boolean isForeign(String currency, String base) {
+        return currency != null && !currency.isBlank() && !currency.trim().equalsIgnoreCase(base);
+    }
+
+    /** The cash a shift's own drawer should hold now (its float and its movements; rule 9). */
+    public static BigDecimal baseDrawerCash(JdbcClient jdbc, String organizationId, String cashSessionId) {
+        return jdbc.sql("SELECT coalesce((SELECT s.\"openingFloat\" FROM \"CashSession\" s WHERE s.id = ? AND"
+                        + " s.\"organizationId\" = ?), 0) + coalesce((SELECT sum(CASE WHEN m.\"movementType\"::text IN"
+                        + " ('sale', 'pay_in', 'adjustment') THEN m.amount ELSE -m.amount END) FROM \"CashMovement\" m"
+                        + " WHERE m.\"cashSessionId\" = ? AND m.\"organizationId\" = ?), 0)")
+                .params(cashSessionId, organizationId, cashSessionId, organizationId).query(BigDecimal.class).single();
+    }
+
+    private void assertBaseFunds(String org, Drawers drawers, BigDecimal amount, String base, boolean offline) {
+        if (amount.signum() <= 0 || offline) {
+            return;
+        }
+        BigDecimal held = baseDrawerCash(jdbc, org, required(drawers).sessionId());
+        if (amount.compareTo(held) > 0) {
+            throw ApiException.badRequest("The drawer does not hold enough " + base + " for this change");
+        }
+    }
+
+    private static Drawers required(Drawers drawers) {
+        if (drawers == null) {
+            throw ApiException.badRequest("Select an open register for a cash payment");
+        }
+        return drawers;
+    }
+
+    private Drawers drawers(String org, String cashSessionId) {
+        return jdbc.sql("SELECT s.id, s.status::text AS status, s.\"cashRegisterId\", r.code,"
+                        + " coalesce(s.\"drawerAccountId\", r.\"defaultAccountId\") AS drawer FROM \"CashSession\" s"
+                        + " JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE s.id = ? AND"
+                        + " s.\"organizationId\" = ?")
+                .params(cashSessionId, org)
+                .query((rs, n) -> {
+                    if (!"open".equals(rs.getString("status"))) {
+                        throw ApiException.badRequest("The selected register session is closed or unavailable."
+                                + " Resolve this sale before changing its register.");
+                    }
+                    return new Drawers(rs.getString("id"), rs.getString("cashRegisterId"), rs.getString("code"),
+                            rs.getString("drawer"));
+                })
+                .optional().orElseThrow(() -> ApiException.badRequest("The selected register session is closed or"
+                        + " unavailable. Resolve this sale before changing its register."));
+    }
+
+    /** The account that holds the register's cash of {@code currency}. */
+    private String drawerOf(String org, Drawers drawers, String currency) {
+        return drawerAccount(jdbc, org, drawers.registerId(), currency).orElseThrow(() -> ApiException.badRequest(
+                "Register " + drawers.registerCode() + " has no " + currency + " drawer. Name its " + currency
+                        + " drawer account under till currencies"));
+    }
+
+    /** The drawer account of a register for a till currency, if one is named. */
+    public static java.util.Optional<String> drawerAccount(JdbcClient jdbc, String organizationId, String registerId,
+            String currency) {
+        return jdbc.sql("SELECT \"accountId\" FROM \"CashRegisterCurrencyAccount\" WHERE \"organizationId\" = ? AND"
+                        + " \"cashRegisterId\" = ? AND \"currencyCode\" = ?")
+                .params(organizationId, registerId, currency).query(String.class).optional();
+    }
+
+    private TillCurrency tillCurrency(String org, String code) {
+        return jdbc.sql("SELECT t.\"currencyCode\", t.\"isActive\", t.\"rateMode\", t.\"allowChange\","
+                        + " c.\"decimalPlaces\" FROM \"PosTillCurrency\" t JOIN \"Currency\" c ON c.code ="
+                        + " t.\"currencyCode\" WHERE t.\"organizationId\" = ? AND t.\"currencyCode\" = ?")
+                .params(org, code)
+                .query((rs, n) -> new TillCurrency(rs.getString(1), rs.getBoolean(2), "single".equals(rs.getString(3)),
+                        rs.getBoolean(4), rs.getInt(5)))
+                .optional().orElse(null);
+    }
+
+    /** The smallest note or coin the company counts for {@code currency} (its starter list until it saved its own). */
+    BigDecimal smallestNote(String org, String currency, int decimals) {
+        BigDecimal stored = jdbc.sql("SELECT min(\"faceValue\") FROM \"CurrencyDenomination\" WHERE"
+                        + " \"organizationId\" = ? AND \"currencyCode\" = ? AND \"isActive\"")
+                .params(org, currency).query(BigDecimal.class).optional().orElse(null);
+        if (stored != null) {
+            return stored.stripTrailingZeros();
+        }
+        boolean any = jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"CurrencyDenomination\" WHERE \"organizationId\" = ?"
+                + " AND \"currencyCode\" = ?)").params(org, currency).query(Boolean.class).single();
+        List<BigDecimal> starter = any ? List.of() : StarterDenominations.of(currency, decimals);
+        return starter.stream().min(BigDecimal::compareTo).orElse(BigDecimal.ONE.movePointLeft(decimals))
+                .stripTrailingZeros();
+    }
+
+    private int scale(String currency) {
+        Integer dp = jdbc.sql("SELECT \"decimalPlaces\" FROM \"Currency\" WHERE upper(code) = ?").param(currency)
+                .query(Integer.class).optional().orElse(null);
+        return dp == null ? 2 : dp;
+    }
+
+    static Timestamp ts(Instant i) {
+        return Timestamp.valueOf(i.atOffset(ZoneOffset.UTC).toLocalDateTime());
+    }
+
+    private static String plain(BigDecimal v) {
+        return TillRateService.plain(v);
+    }
+
+    private static String org() {
+        return TenantContext.organizationId();
+    }
+}

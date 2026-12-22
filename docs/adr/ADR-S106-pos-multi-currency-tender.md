@@ -287,7 +287,7 @@ been reviewed.
 |---|---|---|
 | MC-0 | This ADR, number reservations | none |
 | MC-1 (built) | Till rates (two types, reason, history, guard, policy context), till currencies, drawer accounts, denominations, refund-policy setting, release switch, their routes | V870 rate types and guard; V871 till set-up tables |
-| MC-2 | Tender in a till currency, change legs, refunds, receipts, offline replay | tender columns on `Payment`, cash-out lines |
+| MC-2 (built) | Tender in a till currency, change legs, refunds, receipts, offline replay | V872 drawer movement type `change`; V873 tender columns on `Payment`, `PosCashOutLine`, `CashCurrencyMovement` |
 | MC-3 | Shift per currency: open, movements, close, over/short, banking, X/Z reports | shift currency tables |
 | MC-3.5 | The reconciliation gate. Stop for sign-off | none expected |
 | MC-4 | Web tills: payment screen, set-up, shift screens, languages, offline | none |
@@ -296,6 +296,29 @@ been reviewed.
 
 The plan put every table into MC-1. A table now lands with the phase whose code and tests use it, because a merged
 migration cannot be edited and a table drawn before its code is the one most likely to be wrong.
+
+How MC-2 was built, where the rules above left a choice:
+
+- **Request.** `amount` of a tender stays what it pays of the bill in the functional currency. A tender in a till
+  currency adds `tenderCurrency`, `tenderAmount` and `rateId`; a functional cash tender that is over-paid states what
+  was handed over as its own `tenderAmount`. Change is `change[]` (`currency`, `amount`, `rateId`); left out, all of it
+  is functional. A request with none of these fields runs the code it ran before, line for line.
+- **Drawer movements.** The functional drawer keeps `CashMovement`; its sale row is what the drawer took in (the amount
+  paid plus the value of change given in other currencies). A tender in another currency brings no functional cash in,
+  so its functional change is a row of the new type `change`. Drawers of other currencies have their own table,
+  `CashCurrencyMovement`, so no existing total can add two currencies.
+- **Payment rows are evidence.** The tender is written with the row (`guard_payment`); the one figure that moves later
+  is `tenderRefundedAmount`, which only grows and is held within `tenderAmount` by a CHECK.
+- **Refund pay-out.** The server works the legs out: whole notes of the currency (the smallest active face value), never
+  more than was received in it or than the drawer holds, the rest functional. Every POS refund already needs a
+  manager's approval, and that approval covers `tender_current`.
+- **A cash tip** is functional (owner point 4), so it is refused when the over-paid cash is in another currency: "A cash
+  tip is taken in SSP. Take it from SSP cash, or record the tip on its own".
+- **Offline.** A replayed sale keeps the rate row its till named and is never refused for a drawer balance; when that
+  row was not the rate in force at the time, the payment carries `tenderRateReview` and the invoice an audit entry
+  `offline_till_rate_variance`. Change the till did not state is completed in the functional currency.
+- **Receipts** print the company's own currency code where the Nest receipt printed `UGX` for every company, one line
+  per tender in another currency (`USD 100 @ 4,500:`), and the change per currency when any of it left in another one.
 
 The payment screen of MC-4 shows only: currency, amount received, its functional value, what is still owed, change due,
 suggested change, and the rate in one line. No setting can be reached from it. It is accepted when a foreign cash sale
@@ -333,6 +356,10 @@ All are additions. A client that sends none of the new fields is served as befor
 | 6 | Notes and coins are lists in the client code | Rows per currency |
 | 7 | `GET /pos/settings` has no `multiCurrency` key | It returns `multiCurrency` (allowed refund policies and the default), for every company, with its defaults (built in MC-1) |
 | 8 | No routes under `/pos/till-currencies`, `/pos/till-rates`, `/pos/denominations` | Eleven new routes (built in MC-1; listed in `docs/spec/pos.md`) |
+| 9 | A tender is `accountId`, `method`, `amount`, `reference`; a refund has no pay-out choice | Optional `tenderCurrency`, `tenderAmount`, `rateId` on a tender, `change[]` on checkout, tab settle, invoice payment and split-bill settle, `refundPolicy` on a refund (built in MC-2) |
+| 10 | Responses carry `change` as one number | `change` stays the value in the company's currency; `changeLines[]` is added when a tender or a leg was in another currency, and a refund adds `refundPolicy` and `payoutLines[]` (built in MC-2) |
+| 11 | Drawer movement types: sale, refund, supplier_payment, pay_in, pay_out, adjustment | One more, `change`, written only for a tender in another currency whose change left the functional drawer (built in MC-2) |
+| 12 | Every receipt prints `UGX` before its amounts | The company's own currency code. A company with UGX books prints what it printed (built in MC-2) |
 
 ## Points still open for the owner
 
@@ -342,3 +369,9 @@ All are additions. A client that sends none of the new fields is served as befor
 4. Card, gift card, store credit, tips and customer-tab payments stay functional in this release.
 5. A sale made offline keeps the rate the till had and is listed for review when the rate had changed.
 6. The starter denomination lists need a check by someone who handles the notes daily, before MC-1 seeds them.
+7. A cash tip cannot be taken out of over-paid cash in another currency (MC-2); the cashier takes it from functional
+   cash or records it on its own.
+8. The server decides the legs of a refund pay-out in another currency (whole notes, the rest functional); the cashier
+   chooses the policy, not the amounts.
+9. An offline sale whose price the server corrected keeps its tenders; the difference is booked as change in the
+   functional currency and shows as cash over at the count, as it does today for functional cash.
