@@ -291,7 +291,7 @@ been reviewed.
 | MC-3 (built) | Shift per currency: open, movements, close, over/short, banking, X/Z reports | V874 `CashSessionCurrency` |
 | MC-3.5 (built) | The reconciliation gate: read-only report, integrity check I29, the checks as SQL, the record in `docs/audits/2026-12-22-pos-multi-currency-reconciliation.md` | none |
 | MC-4 (built) | Web tills: payment screen, set-up, shift screens, languages, offline | none |
-| MC-5 | Check in the browser as a cashier, documents | none |
+| MC-5 (built) | Check in the browser as a cashier, a manager and an administrator; the faults it found, fixed; the record in `docs/audits/2026-12-22-pos-multi-currency-browser-check.md` | none |
 | later | Android till | planned separately |
 
 The plan put every table into MC-1. A table now lands with the phase whose code and tests use it, because a merged

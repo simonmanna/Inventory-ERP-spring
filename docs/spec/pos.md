@@ -1620,6 +1620,17 @@ offline, counts, hidden amounts, opening floats, change text, closing statement)
 `PosTillShiftCurrencyIT.dialogsAreToldOfEachCurrency` for the answers, `PosTillCurrencySaleIT.refusedSaleMayBeSentAgain`
 for the early check.
 
+#### MC-5: the check in the browser
+
+The screens above were used as a cashier, a manager and an administrator on the production bundle, on a cafe and a
+retail till, in English, Amharic and Arabic: [record](../audits/2026-12-22-pos-multi-currency-browser-check.md)
+(19 flows, the taps counted, 14 faults found and fixed, the points left for the owner). What the check changed is
+written into the MC-4 section above: the early check of a sale, the keys on `GET /pos/payment-accounts`,
+`GET /returns/invoices/{id}` and on the close of a shift, the accounts a shift counts, the blind refusal. Tests
+added by the check: `PosTillCurrencySaleIT.refusedSaleMayBeSentAgain` and
+`.blindCashierIsNotToldWhatTheDrawerHolds`, the close answer in `PosTillShiftCurrencyIT`, and
+`shift-tracked-accounts.test.ts`.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,
