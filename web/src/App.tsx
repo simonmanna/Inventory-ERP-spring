@@ -447,7 +447,7 @@ const appRoutes = (
             {/* Static segments must stay ahead of /accounts/:id. */}
             <Route path="/accounts/categories" element={<RequirePermission permission={PERMISSIONS.accountCategory.read}><AccountCategoriesPage /></RequirePermission>} />
             <Route path="/accounts/:id" element={<RequirePermission permission={PERMISSIONS.account.read}><AccountDetailPage /></RequirePermission>} />
-            {/* Money & Accounts — overview keeps the old /accounts/cash-accounts URL. */}
+            {/* Cash and Banks — overview keeps the old /accounts/cash-accounts URL. */}
             <Route path="/accounts/cash-accounts" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyOverviewPage /></RequirePermission>} />
             <Route path="/accounts/cash-accounts/accounts" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyAccountsPage /></RequirePermission>} />
             <Route path="/accounts/cash-accounts/activity" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyActivityPage /></RequirePermission>} />

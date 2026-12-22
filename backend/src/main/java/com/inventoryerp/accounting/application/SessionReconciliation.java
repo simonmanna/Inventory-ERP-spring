@@ -266,7 +266,7 @@ public class SessionReconciliation {
     /**
      * Accounts the terminal asks the cashier to count at close. ADR-S106: an account held in another currency is not
      * among them. What its provider shows is in that currency, and a shift's expectation is kept in the company's; it
-     * is reconciled in its own currency in Cash and Bank.
+     * is reconciled in its own currency in Cash and Banks.
      */
     List<String> trackedTenderAccountIds() {
         return paymentMethods.terminalPaymentMethods().stream()

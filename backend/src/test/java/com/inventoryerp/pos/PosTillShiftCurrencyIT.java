@@ -499,7 +499,7 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
                 .isEqualTo("Dollar wallet".equals(m.get("label").asString())));
 
         // the close of the shift asks what the wallet in the company's currency shows, not the one held in another
-        // currency: what its provider shows is in that currency (it is reconciled in Cash and Bank)
+        // currency: what its provider shows is in that currency (it is reconciled in Cash and Banks)
         Res unchecked = close(t, t.sessionId(), 0, null, null, null);
         assertThat(unchecked.status()).as(unchecked.raw().body()).isEqualTo(400);
         assertThat(unchecked.body().get("message").asString()).contains("Enter closing balances for: Wallet (or");

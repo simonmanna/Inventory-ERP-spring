@@ -67,7 +67,7 @@ const SHOW_CASH_MOVEMENTS = true;
    ========================================================================== */
 
 const CashRegistersPage: React.FC = () => {
-  // `?tab=history` deep-links from Money & Accounts (variances, cash awaiting banking).
+  // `?tab=history` deep-links from Cash and Banks (variances, cash awaiting banking).
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab');
   const [tab, setTab] = useState<Tab>(initialTab === 'history' || initialTab === 'reconciliation' ? initialTab : 'register');

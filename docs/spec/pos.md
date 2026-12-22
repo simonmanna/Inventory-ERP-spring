@@ -1605,7 +1605,7 @@ Choices made in this phase (for the owner):
 - A wallet or bank account held in another currency is not counted at the close of a shift (nor at a handover):
   what its provider shows is in that currency, while a shift keeps its expectation in the company's. The close asks
   for the accounts in the company's currency as before (`SessionReconciliation.trackedTenderAccountIds`); the other
-  ones are reconciled in their own currency in Cash and Bank. Counting them in the shift, in their currency, is a
+  ones are reconciled in their own currency in Cash and Banks. Counting them in the shift, in their currency, is a
   later step.
 - Other currencies are offered only on a till with an open shift. Payments taken elsewhere (customer tab, credit
   payment, sales screens) stay in the company's currency, as the ADR's rule 4 says.

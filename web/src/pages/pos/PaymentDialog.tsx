@@ -673,7 +673,7 @@ export const PaymentDialog: React.FC<Props> = ({
                   <AlertTriangle className="h-4 w-4" /> {tx('No')} {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('account is set up')}
                 </div>
                 <p className="text-xs text-amber-700">
-                  A {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('payment has to land in a named finance account. Ask finance to add one under Money & Accounts, then connect it in Settings → Payment methods — the mode will appear here automatically.')}
+                  A {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('payment has to land in a named finance account. Ask finance to add one under Cash and Banks, then connect it in Settings → Payment methods — the mode will appear here automatically.')}
                 </p>
                 <Link
                   to="/settings/payment-methods"
