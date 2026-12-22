@@ -668,3 +668,77 @@ export const useForecastMonitoring = () =>
     queryKey: ['decision-forecast-monitoring'],
     queryFn: async () => (await api.get<ForecastMonitor[]>('/decision/forecasts/monitoring')).data,
   });
+
+// ── DC-4 demand and customer intelligence ─────────────────────────────────────────────────────────────────────
+
+export type DemandStatus = 'stockout_risk' | 'reorder' | 'dead' | 'overstock' | 'slow' | 'ok';
+
+export interface DemandRow {
+  productId: string; productName: string; onHand: Decimal; reserved: Decimal; stockValue: Decimal | null;
+  unitsWindow: Decimal; dailyVelocity: Decimal; coverDays: Decimal | null; stockOutDate: string | null;
+  leadTimeDays: number; reorderPoint: Decimal; suggestedQty: Decimal; hasRule: boolean; lastSaleMonth: string | null;
+  abcClass: 'A' | 'B' | 'C' | null; status: DemandStatus; evidence: Record<string, unknown>;
+}
+
+export interface DemandView { lastJob: DcJob | null; asOf: string | null; counts: Partial<Record<DemandStatus, number>>; items: DemandRow[] }
+
+export type RiskBand = 'low' | 'medium' | 'high' | 'very_high' | 'insufficient';
+export type ChurnBand = 'active' | 'slipping' | 'lapsed' | 'insufficient';
+export type Segment = 'champion' | 'loyal' | 'new' | 'at_risk' | 'lost' | 'regular' | 'inactive';
+
+export interface EvidenceDoc { id: string; kind: string; number: string | null; due: string | null; paid: string | null; amount: Decimal; days: number }
+
+export interface CustomerScore {
+  partnerId: string; partnerName: string; paidInvoices: number; avgDaysLate: Decimal | null; riskScore: number | null;
+  riskBand: RiskBand; creditLimit: Decimal | null; exposure: Decimal | null; projectedExposure30: Decimal | null;
+  breach30: boolean; revenue12m: Decimal; grossProfit12m: Decimal; purchases12m: number; lastPurchase: string | null;
+  churnBand: ChurnBand; value12m: Decimal | null; segment: Segment; factors: Record<string, unknown>;
+  evidence: { late?: EvidenceDoc[]; overdue?: EvidenceDoc[] };
+}
+
+export interface CustomersView {
+  lastJob: DcJob | null; asOf: string | null; bands: Partial<Record<RiskBand, number>>;
+  segments: Partial<Record<Segment, number>>; customers: CustomerScore[];
+}
+
+const scoresBusy = (j: DcJob | null | undefined) => j?.status === 'queued' || j?.status === 'running';
+
+export const useDemand = (status: DemandStatus | '') =>
+  useQuery({
+    queryKey: ['decision-demand', status],
+    queryFn: async () => (await api.get<DemandView>('/decision/demand', { params: status ? { status } : {} })).data,
+    refetchInterval: (q) => (scoresBusy(q.state.data?.lastJob) ? 5000 : false),
+  });
+
+export const useCustomerScores = (band: RiskBand | '', segment: Segment | '') =>
+  useQuery({
+    queryKey: ['decision-customers', band, segment],
+    queryFn: async () => (await api.get<CustomersView>('/decision/customers', {
+      params: { ...(band ? { band } : {}), ...(segment ? { segment } : {}) },
+    })).data,
+    refetchInterval: (q) => (scoresBusy(q.state.data?.lastJob) ? 5000 : false),
+  });
+
+export const useCustomerScore = (partnerId: string | undefined) =>
+  useQuery({
+    queryKey: ['decision-customer', partnerId],
+    queryFn: async () => (await api.get<CustomerScore>(`/decision/customers/${partnerId}`)).data,
+    enabled: !!partnerId,
+  });
+
+export const useRunScores = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => (await api.post<DcJob>('/decision/intelligence/runs')).data,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['decision-demand'] });
+      qc.invalidateQueries({ queryKey: ['decision-customers'] });
+    },
+  });
+};
+
+export const useDraftRequisition = () =>
+  useMutation({
+    mutationFn: async (body: { lines: Array<{ productId: string; quantity: number }>; note?: string }) =>
+      (await api.post<{ id: string; requestNumber?: string }>('/decision/demand/requisition', body)).data,
+  });

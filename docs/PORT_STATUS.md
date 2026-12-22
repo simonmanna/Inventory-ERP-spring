@@ -2571,7 +2571,13 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] GET /api/v1/decision/forecasts, POST /api/v1/decision/forecasts/runs, GET /api/v1/decision/forecasts/runs/:id,
   POST /api/v1/decision/forecasts/runs/:id/verify, GET /api/v1/decision/forecasts/monitoring,
   GET /api/v1/decision/jobs/:id — DecisionForecastController
-- [ ] DC-4 demand and customer intelligence
+- [x] DC-4 demand and customer intelligence (V884): nightly scoring job; per product pace, cover, stock-out date,
+  reorder suggestion (inventory's own rule where one exists), not selling / too much / slow, ABC; draft purchase request
+  only through `PurchaseRequestsService.create` (ArchUnit); per customer late-payment points, credit in 30 days against
+  `CreditService`, buying rhythm, expected profit, RFM segment, evidence documents; `/decision/demand`,
+  `/decision/customers`; tests `DemandEngineTest`, `CustomerScoringTest`, `DecisionIntelligenceIT`. Awaiting gate review
+- [x] POST /api/v1/decision/intelligence/runs, GET /api/v1/decision/demand, POST /api/v1/decision/demand/requisition,
+  GET /api/v1/decision/customers, GET /api/v1/decision/customers/:partnerId — DecisionIntelligenceController
 - [ ] DC-5 insights and Business Health Scorecard
 - [ ] DC-6 goal-seek, Monte Carlo, optimization, Decision Register, Action Board
 - [ ] DC-7 AI advisor (off by default), executive brief

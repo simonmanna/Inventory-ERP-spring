@@ -140,6 +140,14 @@ public class DcJobs {
         return r == null ? null : get((String) r.get("id"));
     }
 
+    /** The newest finished job of a kind of the caller's company, or null. */
+    @Transactional(readOnly = true)
+    public Job latestDone(String kind) {
+        Map<String, Object> r = db.row("SELECT id FROM \"DcJob\" WHERE \"organizationId\" = ? AND kind = ? AND status ="
+                + " 'done' ORDER BY \"finishedAt\" DESC, id DESC LIMIT 1", DcDb.org(), kind);
+        return r == null ? null : get((String) r.get("id"));
+    }
+
     private static Object json(Object v) {
         return v == null ? null : DcHash.read(v.toString(), Object.class);
     }

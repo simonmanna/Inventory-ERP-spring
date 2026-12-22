@@ -133,6 +133,9 @@ export function useDecisionRights() {
     approve: finance && has(PERMISSIONS.decision.approve),
     configure: has(PERMISSIONS.decision.configure),
     budget: has(PERMISSIONS.budget.create),
+    customers: has(PERMISSIONS.decision.customers),
+    scores: has(PERMISSIONS.decision.view) && has(PERMISSIONS.decision.simulate),
+    requisition: has(PERMISSIONS.decision.approve) && has(PERMISSIONS.procurement.purchaseRequest.create),
   };
 }
 

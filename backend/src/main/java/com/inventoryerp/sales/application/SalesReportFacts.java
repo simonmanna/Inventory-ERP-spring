@@ -400,6 +400,36 @@ public class SalesReportFacts {
         return List.copyOf(out.values());
     }
 
+    /**
+     * Net sales of one customer on one day (credit notes subtracted) and the number of sales documents behind them
+     * (ADR-S107 DC-4).
+     */
+    public record CustomerDay(String partnerId, LocalDate date, BigDecimal revenue, BigDecimal cost, long documents) {}
+
+    /**
+     * The sales fact per customer and day in {@code [from, to]} for the given branches (empty = all the caller may
+     * see); rows without a customer are left out. The same rows the sales reports show.
+     */
+    public List<CustomerDay> customerDays(LocalDate from, LocalDate to, List<String> branchIds) {
+        Filter f = new Filter(from, to, branchIds == null ? List.of() : branchIds, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null);
+        Map<String, CustomerDay> out = new LinkedHashMap<>();
+        Sql s = base(f, "SELECT f.\"partnerId\" AS p, " + Dim.DAY.sql() + " AS d, f.type AS t, sum(f.revenue) AS r,"
+                + " sum(f.cost) AS c, count(DISTINCT f.\"documentId\") AS n");
+        s.add(" AND f.\"partnerId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
+            String key = r.get("p") + "|" + r.get("d");
+            CustomerDay prev = out.getOrDefault(key, new CustomerDay(str(r.get("p")), LocalDate.parse(str(r.get("d"))),
+                    BigDecimal.ZERO, BigDecimal.ZERO, 0));
+            boolean credit = "credit_note".equals(r.get("t"));
+            BigDecimal rev = credit ? dec(r.get("r")).negate() : dec(r.get("r"));
+            BigDecimal cost = credit ? dec(r.get("c")).negate() : dec(r.get("c"));
+            out.put(key, new CustomerDay(prev.partnerId(), prev.date(), prev.revenue().add(rev), prev.cost().add(cost),
+                    prev.documents() + (credit ? 0 : dec(r.get("n")).longValue())));
+        }
+        return List.copyOf(out.values());
+    }
+
     /** Adds gross, margin, margin %, average order value and cost coverage to a measures row. */
     static Map<String, Object> enrich(Map<String, Object> r) {
         BigDecimal rev = dec(r.get("revenue"));

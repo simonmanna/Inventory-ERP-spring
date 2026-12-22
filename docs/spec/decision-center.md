@@ -380,6 +380,81 @@ Errors: `horizonMonths must be between 1 and 24` (400) · `A forecast run is alr
   (a) accept the synthetic gate for now and re-run the backtest report on DEMO once it has 13+ months; (b) load a
   realistic multi-year history into a separate demo company and report on it. No demo data was loaded.
 
+## DC-4 Demand and customer intelligence
+
+A scoring job (V884, job kind `scores`) works out demand per product and scores per customer every night at 04:10
+with the forecasts (one job of each kind per company), or when a user with `decision:view` + `decision:simulate`
+starts one. The screens read the latest finished job. Nothing is posted; a reorder suggestion becomes a purchase
+request only as a **draft**, through procurement's own `PurchaseRequestsService.create`.
+
+### Routes
+
+| Verb | Path | Permission | Status | Answer |
+|---|---|---|---|---|
+| POST | `/decision/intelligence/runs` | view + simulate | 202 | the queued scoring job |
+| GET | `/decision/demand?status=` | view | 200 | last job, as-of date, count per status, up to 1 000 products (most urgent first) |
+| POST | `/decision/demand/requisition` `{lines:[{productId, quantity}], note?}` | approve + `purchase_request:create` | 201 | the draft purchase request |
+| GET | `/decision/customers?band=&segment=` | customers | 200 | last job, as-of date, count per risk band and segment, up to 1 000 customers |
+| GET | `/decision/customers/{partnerId}` | customers | 200 | one customer: points, factors and the documents behind them |
+
+Errors: `A scoring run is already queued or running` (409) · `Customer score not found` (404) ·
+`Choose at least one product` (400) · `Each product may appear once` (400) · `Product not found` (404); the body
+rules (1–100 lines, quantity above zero, note up to 500) answer 400 as every route does.
+
+### Demand (DC-DEM)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-DEM-1 | Products: stockable and consumable, not deleted, with stock, a sale in the last 180 days, or an active replenishment rule. On hand = all non-virtual locations; reserved = active reservations; available = on hand − reserved. Per product, all warehouses together (DEV-8). | `DecisionIntelligenceIT.demandAndRequisition` |
+| DC-DEM-2 | Pace = units sold less returned in the last 90 days (the sales facts of the sales reports) ÷ 90, never below 0. Cover days = available ÷ pace (0 when nothing is available); stock-out date = as-of + ⌊cover⌋. No pace → no cover and no date. | `DemandEngineTest.enoughStock`, `.stockoutRisk`, `.outToday` |
+| DC-DEM-3 | With active replenishment rules: their summed min / max / reorder quantity and the inventory module's own `ReplenishmentCalculator.suggest`; reorder point = min; lead time = the longest rule lead time. Without: lead time 14 days, reorder point = pace × (lead time + 7), and at or below it order up to pace × (lead time + 30), whole units rounded up. | `DemandEngineTest.rule`, `.stockoutRisk` |
+| DC-DEM-4 | Status, first that applies: runs out before a delivery (selling and cover < lead time) · order now (suggestion > 0) · not selling (stock, no sale in 180 days) · too much stock (above the rules' max, or cover > 365 days) · slow moving (cover > 180 days) · fine. | `DemandEngineTest.dead`, `.overstockAndSlow` |
+| DC-DEM-5 | ABC by stock value (the valuation service's quant value) at 80 / 95 % with the inventory module's `AbcClassifier`. | (classifier tested in inventory) |
+| DC-DEM-6 | "Create draft purchase request": one line per chosen product (each once), quantity in the product's base unit, delivery location and preferred supplier from its rule when the product has exactly one; `demandSource` `reorder`, `demandRef` `decision:<job>`. Only `PurchaseRequestsService.create` is called (ArchUnit: no other method of it); the request stays a draft for procurement to submit and approve. Audited `draft_requisition`. | `DecisionIntelligenceIT.demandAndRequisition`, `DecisionIsolationTest.draftRequisitionsOnly` |
+| DC-RET-3 | Scoring jobs and their demand and customer rows are removed after 7 days, except the newest finished one (the one the screens show), which no retention rule removes. | `DecisionIntelligenceIT.retention` |
+
+### Customers (DC-CUS)
+
+Scores are **rule-based assessments**, not ratings or probabilities; the screen says so and every score keeps its
+points, factors and documents.
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-CUS-1 | Customers with a sale in the last 24 months or an open receivable. Paid invoices = sales invoices (documents) and POS invoices paid in full, due in the last 365 days; the day paid = the latest valid payment allocated to it or deposit applied to it (DEV-9). | `DecisionIntelligenceIT.customerScore` |
+| DC-CUS-2 | Late-payment risk points, 0–100, from at least 3 paid invoices (else "not enough history"): average days late weighted by amount (early = 0) 0 → 0, 1–15 → 10, 16–30 → 20, 31–60 → 30, over 60 → 40; share paid late × 20; share of today's open receivable overdue × 20; any item over 90 days overdue +10; paying later than before (invoices due in the last 90 days late on average > 10 days longer than the earlier ones, 2+ of each) +10. Bands: < 25 low, < 50 medium, < 75 high, else very high. | `CustomerScoringTest.riskPoints`, `.insufficient`, `DecisionIntelligenceIT.customerScore` |
+| DC-CUS-3 | Credit in 30 days = exposure now (the credit module's own figure) + average monthly sales of the last 3 complete months − open items due within 30 days × the share paid on time; over the limit when the effective limit is above 0 and the projection exceeds it. | `CustomerScoringTest.creditProjection` |
+| DC-CUS-4 | Buying rhythm (3+ purchase days in 24 months): days since the last purchase ÷ median days between purchases; ≤ 1.5 buying as usual, ≤ 3 overdue for a purchase, else stopped buying. | `CustomerScoringTest.churn`, `DecisionIntelligenceIT.customerScore` |
+| DC-CUS-5 | Profit expected, next 12 months = gross profit of the last 12 months × 1 / 0.5 / 0 by buying rhythm; none without enough history. | `CustomerScoringTest.churn` |
+| DC-CUS-6 | RFM among customers who bought in the last 12 months: recency, purchase days and net sales each 1–5 = 1 + ⌊5 × customers strictly worse ÷ customers⌋ (max 5). Segments, first that applies: best (all ≥ 4), loyal (F ≥ 4), new (F = 1, R ≥ 4), at risk (R ≤ 2, F ≥ 3), lost (R = 1), regular; others "no purchase in 12 months". | `CustomerScoringTest.rfm` |
+| DC-CUS-7 | Evidence: the 5 latest-paid late invoices (most days late first) and the 5 oldest overdue items, each linked to its document. | `DecisionIntelligenceIT.customerScore` |
+
+### Screens
+
+- `/decision/demand` — Demand planning (`decision:view`): status chips with counts, a table (available, a day, days
+  left, runs out, suggested order, stock value, ABC); a row opens "why" (pace, available, rule or assumed lead time,
+  last sale). With `decision:approve` + `purchase_request:create`: tick products, edit quantities, "Create draft
+  purchase request".
+- `/decision/customers` — Customer intelligence (`decision:customers`): risk and segment filters with counts, the
+  number that may pass their limit in 30 days, a table (risk, owed now, credit in 30 days, buying, sales, profit
+  expected, segment) and a side panel with the points, credit figures and the documents behind the score.
+
+### Gate evidence (DC-4)
+
+- Stock-out by hand (`DemandEngineTest`): 180 sold in 90 days, 100 on hand, 10 reserved → 2 a day, 45 days, out on
+  as-of + 45, reorder point 42, nothing to order; 20 on hand → 10 days < 14 → runs out before a delivery, order
+  88 − 20 = 68; rule min 50 / max 120, 40 on hand → order 80 (inventory's own rule), lead time 5.
+- API (`DecisionIntelligenceIT`): 45 units invoiced today, 10 on hand → 0.5 a day, 20 days, out on today + 20, reorder
+  point 10.5, order 12; the draft purchase request is `draft` with `demandSource` `reorder` and `demandRef`
+  `decision:<job>`.
+- Customer score reconciled to its documents: invoices of 300 / 200 / 400 / 500 paid 10 days late, on time, not yet,
+  20 days late → average 13.0 days (10 points), 2 of 3 late (13), all 400 open overdue (20), nothing over 90 days, no
+  trend → **43, medium**; purchases 30, 20, 10 days apart, 40 days since → median 20, ratio 2.00, overdue for a
+  purchase; evidence lists the two late invoices and the overdue one (20 days); exposure equals `CreditService`.
+- Hand-worked points (`CustomerScoringTest.riskPoints`): 20 + 16 + 6 + 10 + 10 = 62, high; credit projection
+  1 500 + 400 − 1 000 × 0.2 = 1 700.
+- Nothing posted (journal, stock ledger, payments unchanged by a scoring run); another company sees no scores and
+  cannot order DEMO's products (404); authorization matrix for every route; 409 on a second run while one is queued.
+
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 
 Checked with read-only queries on the live database, company DEMO:
@@ -402,6 +477,8 @@ Checked with read-only queries on the live database, company DEMO:
 | DEV-6 | Forecast runs freeze the series they read in their own `inputs` instead of naming a baseline snapshot. | A forecast needs complete months, 48 of them, month-end cash and sales units that a baseline does not hold; the run stays reproducible (verify recomputes from the frozen inputs). | open |
 | DEV-7 | The Decision Center has its own Holt (same recursion and start, optimised parameters, doubles) instead of calling manufacturing's `DemandForecastCalculator`. | Module boundary: manufacturing is not a dependency of decision; a test pins both to the same result, and manufacturing is unchanged. | open |
 | DEV-5 | Working capital is a stored scenario kind and the baseline also freezes the ledger's receivable and payable balances (`BusinessState.ledger`). | So working-capital runs are versioned and verifiable like the others, and the ratios equal `mgmt.ratios` (open documents can differ from the ledger). | open |
+| DEV-8 | Demand is per product over all warehouses, not per item and warehouse as the ADR first said. | The sales facts carry the branch, not the location the goods left from, so a per-warehouse pace would be invented; replenishment rules per location are summed. | open |
+| DEV-9 | A paid invoice's payment day is derived (latest valid allocated payment or applied deposit). | Neither `Document` nor `Invoice` stores the day it was paid in full. | open |
 | DEV-2 | `ReportEngine.readContext` builds a report context without the report permission check. | The Decision Center has its own permissions; a user with `decision:finance` but no report-centre permission must still see the overview. Read-only. | open |
 
 ## Owner sign-off table
@@ -430,7 +507,12 @@ Developers propose; the owner decides.
 | Returned goods restocked by default (DC-PRC-4) | yes | open |
 | Fee rate default (DC-PRC-4) | variable-revenue cost accounts ÷ net revenue, last 12 months | open |
 | Health formulas and weights (DC-5) | proposed in DC-5 | open |
-| Risk score thresholds and labels (DC-4) | proposed in DC-4 | open |
+| Risk points and bands (DC-CUS-2) | as DC-CUS-2; at least 3 paid invoices | open |
+| Credit projection (DC-CUS-3) | 3-month average sales; open items due in 30 days × on-time share | open |
+| Buying rhythm and value (DC-CUS-4/5) | ratios 1.5 / 3; value factors 1 / 0.5 / 0 | open |
+| Demand defaults (DC-DEM-2/3/4) | 90-day pace; lead time 14 days without a rule; safety 7 days; order up to 30 days; dead 180 days; slow 180, overstock 365 days of cover | open |
+| Who sees demand planning (DC-4) | `decision:view` (stock values included) | open |
+| Who may draft a purchase request (DC-DEM-6) | `decision:approve` + `purchase_request:create` | open |
 | Decision Register approval roles (DC-6) | proposed in DC-6 | open |
 | Data categories allowed to an external LLM (DC-7) | aggregates only | open |
 | Forecasts visible outside finance? | no | open |
