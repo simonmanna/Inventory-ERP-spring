@@ -1,5 +1,6 @@
 package com.inventoryerp.decision.web;
 
+import com.inventoryerp.decision.application.PlanningModel;
 import com.inventoryerp.decision.application.PricingModel;
 import com.inventoryerp.decision.application.ScenarioModel;
 import com.inventoryerp.decision.application.ScenarioService.AssumptionSet;
@@ -13,30 +14,42 @@ public final class ScenarioRequests {
 
     private ScenarioRequests() {}
 
-    /** Give {@code business} for a business scenario, {@code pricing} for a pricing scenario. */
+    /**
+     * Give the assumptions of the scenario's kind only: {@code business}, {@code pricing}, {@code cashflow},
+     * {@code workingCapital} (kind {@code working_capital}) or {@code expansion}.
+     */
     public record CreateScenario(@NotBlank @Size(max = 120) String name, @Size(max = 2000) String description,
             @NotBlank String kind, String baselineId, ScenarioModel.Assumptions business,
-            PricingModel.Assumptions pricing, @Size(max = 500) String note) {
+            PricingModel.Assumptions pricing, PlanningModel.CashFlowAssumptions cashflow,
+            PlanningModel.WorkingCapitalAssumptions workingCapital, PlanningModel.ExpansionAssumptions expansion,
+            @Size(max = 500) String note) {
 
         AssumptionSet assumptions() {
-            return new AssumptionSet(business, pricing);
+            return new AssumptionSet(business, pricing, cashflow, workingCapital, expansion);
         }
     }
 
     public record UpdateScenario(@Size(max = 120) String name, @Size(max = 2000) String description,
-            ScenarioModel.Assumptions business, PricingModel.Assumptions pricing, @Size(max = 500) String note) {
+            ScenarioModel.Assumptions business, PricingModel.Assumptions pricing,
+            PlanningModel.CashFlowAssumptions cashflow, PlanningModel.WorkingCapitalAssumptions workingCapital,
+            PlanningModel.ExpansionAssumptions expansion, @Size(max = 500) String note) {
 
         AssumptionSet assumptions() {
-            return new AssumptionSet(business, pricing);
+            return new AssumptionSet(business, pricing, cashflow, workingCapital, expansion);
         }
     }
 
-    public record Preview(ScenarioModel.Assumptions business, PricingModel.Assumptions pricing) {
+    public record Preview(ScenarioModel.Assumptions business, PricingModel.Assumptions pricing,
+            PlanningModel.CashFlowAssumptions cashflow, PlanningModel.WorkingCapitalAssumptions workingCapital,
+            PlanningModel.ExpansionAssumptions expansion) {
 
         AssumptionSet assumptions() {
-            return new AssumptionSet(business, pricing);
+            return new AssumptionSet(business, pricing, cashflow, workingCapital, expansion);
         }
     }
+
+    /** DC-BUD-1: the budget's name (default: the scenario's name). */
+    public record AdoptBudget(@Size(max = 120) String name) {}
 
     public record Copy(@Size(max = 120) String name) {}
 

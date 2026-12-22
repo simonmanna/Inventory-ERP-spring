@@ -13,18 +13,18 @@ import {
   useBaselines, useCreateBaseline, useCreateScenario, usePricingProducts, useScenarios, useScenarioTemplates,
   type ScenarioKind,
 } from '@/features/decision/api';
-import { NativeSelect, Pill, statusLabel, statusTone, useDecisionRights } from './shared';
+import { NativeSelect, Pill, kindLabel, statusLabel, statusTone, useDecisionRights } from './shared';
 
-function NewScenarioDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function NewScenarioDialog({ open, onClose, initialKind = 'business', initialBaseline = '' }: { open: boolean; onClose: () => void; initialKind?: ScenarioKind; initialBaseline?: string }) {
   const navigate = useNavigate();
   const templates = useScenarioTemplates();
   const baselines = useBaselines(open);
   const createBaseline = useCreateBaseline();
   const create = useCreateScenario();
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<ScenarioKind>('business');
+  const [kind, setKind] = useState<ScenarioKind>(initialKind);
   const [template, setTemplate] = useState('realistic');
-  const [baselineId, setBaselineId] = useState('');
+  const [baselineId, setBaselineId] = useState(initialBaseline);
   const [search, setSearch] = useState('');
   const [productId, setProductId] = useState('');
   const debounced = useDebouncedValue(search, 300);
@@ -35,13 +35,13 @@ function NewScenarioDialog({ open, onClose }: { open: boolean; onClose: () => vo
     const business = kind === 'business'
       ? (template === 'blank' ? { horizonMonths: 12, profile: 'average' as const, baseMonths: 12, drivers: [] } : templates.data?.[template])
       : undefined;
-    create.mutate(
-      { name: name.trim(), kind, baselineId: baselineId || undefined, business, pricing: kind === 'pricing' ? { lookbackMonths: 12, items: [{ productId }] } : undefined },
-      {
-        onSuccess: (d) => { onClose(); navigate(`/decision/scenarios/${d.scenario.id}`); },
-        onError: (err) => notify.error(apiMessage(err, tx('Could not create the scenario'))),
-      },
-    );
+    const planning = kind === 'cashflow' ? { cashflow: { horizonMonths: 12, items: [] } }
+      : kind === 'working_capital' ? { workingCapital: { lookbackMonths: 12, rampMonths: 3, horizonMonths: 12 } }
+        : kind === 'expansion' ? { expansion: { type: 'branch' as const, label: name.trim(), investment: 0, monthlyRevenue: 0, grossMarginPct: 30, horizonMonths: 60, rampMonths: 6 } }
+          : {};
+    create.mutateAsync({ name: name.trim(), kind, baselineId: baselineId || undefined, business, pricing: kind === 'pricing' ? { lookbackMonths: 12, items: [{ productId }] } : undefined, ...planning })
+      .then((d) => { onClose(); navigate(`/decision/scenarios/${d.scenario.id}`); },
+        (err) => notify.error(apiMessage(err, tx('Could not create the scenario'))));
   };
 
   return (
@@ -55,6 +55,9 @@ function NewScenarioDialog({ open, onClose }: { open: boolean; onClose: () => vo
             <NativeSelect className="mt-1 w-full" label={tx('Kind')} value={kind} onChange={(v) => setKind(v as ScenarioKind)}>
               <option value="business">{tx('Business: volume, prices, costs')}</option>
               <option value="pricing">{tx('Pricing: products, margins, discounts')}</option>
+              <option value="cashflow">{tx('Cash flow: the next months\' bank balance')}</option>
+              <option value="working_capital">{tx('Working capital: collect, stock and pay days')}</option>
+              <option value="expansion">{tx('Expansion: a branch, staff, equipment or product line')}</option>
             </NativeSelect></label>
           <label className="block"><span className="font-medium">{tx('Baseline')}</span>
             <NativeSelect className="mt-1 w-full" label={tx('Baseline')} value={baselineId} onChange={setBaselineId}>
@@ -149,6 +152,9 @@ export function ScenariosPage() {
             <option value="">{tx('All kinds')}</option>
             <option value="business">{tx('Business')}</option>
             <option value="pricing">{tx('Pricing')}</option>
+            <option value="cashflow">{tx('Cash flow')}</option>
+            <option value="working_capital">{tx('Working capital')}</option>
+            <option value="expansion">{tx('Expansion')}</option>
           </NativeSelect>
         </div>
         {isLoading ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : data.length === 0 ? (
@@ -166,7 +172,7 @@ export function ScenariosPage() {
                   <tr key={s.id} className="border-t border-border/50">
                     <td className="py-1.5"><input type="checkbox" aria-label={`${tx('Compare')} ${s.name}`} checked={picked.includes(s.id)} disabled={!s.lastRunId} onChange={() => toggle(s.id)} /></td>
                     <td className="py-1.5"><Link className="font-medium text-primary hover:underline" to={`/decision/scenarios/${s.id}`}>{s.name}</Link></td>
-                    <td className="py-1.5">{s.kind === 'business' ? tx('Business') : tx('Pricing')}</td>
+                    <td className="py-1.5">{kindLabel(s.kind)}</td>
                     <td className="py-1.5"><Pill tone={statusTone(s.status)}>{statusLabel(s.status)}</Pill></td>
                     <td className="py-1.5">{s.baselineAsOf}</td>
                     <td className="py-1.5 text-end tabular-nums">{s.currentVersion}</td>

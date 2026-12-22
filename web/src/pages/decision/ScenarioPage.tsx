@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Archive, CheckCircle2, Copy, Loader2, Play, Plus, Save, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import { ArrowLeft, Archive, CheckCircle2, Copy, Landmark, Loader2, Play, Plus, Save, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -14,13 +14,18 @@ import { Panel } from '@/pages/sales/dashboard/widgets';
 import { compactMoney } from '@/pages/sales/dashboard/utils';
 import {
   fetchElasticity, useBaselineAccounts, useCopyScenario, usePreviewScenario, usePricingProducts, useScenario,
-  useScenarioAction, useUpdateScenario, useVerifyRun,
-  type BusinessAssumptions, type BusinessResult, type Driver, type DriverType, type PricingAssumptions,
-  type PricingItem, type PricingResult, type RunVerification,
+  useAdoptBudget, useScenarioAction, useUpdateScenario, useVerifyRun,
+  type AnyResult, type BudgetAdoption, type BusinessAssumptions, type BusinessResult, type CashFlowAssumptions,
+  type Driver, type DriverType, type ExpansionAssumptions, type PricingAssumptions, type PricingItem,
+  type PricingResult, type RunVerification, type WorkingCapitalAssumptions,
 } from '@/features/decision/api';
 import {
-  DRIVER_TYPES, NativeSelect, Pill, amount, changeTone, driverLabel, elasticityReason, flagText, monthLabel, num, pct,
-  signed, statusLabel, statusTone, useDecisionRights, warningText,
+  CashFlowEditor, CashFlowResultView, ExpansionEditor, ExpansionResultView, WorkingCapitalEditor,
+  WorkingCapitalResultView,
+} from './PlanningViews';
+import {
+  DRIVER_TYPES, NativeSelect, Pill, amount, changeTone, driverLabel, elasticityReason, flagText, kindLabel, monthLabel,
+  num, pct, signed, statusLabel, statusTone, useDecisionRights, warningText,
 } from './shared';
 
 const HORIZONS = [3, 6, 12, 24, 36, 60];
@@ -283,6 +288,17 @@ function PricingResultView({ r }: { r: PricingResult }) {
   );
 }
 
+/** The result view of a run's engine. */
+function ResultView({ r }: { r: AnyResult }) {
+  switch (r.engine) {
+    case 'pricing': return <PricingResultView r={r} />;
+    case 'cashflow': return <CashFlowResultView r={r} />;
+    case 'working-capital': return <WorkingCapitalResultView r={r} />;
+    case 'expansion': return <ExpansionResultView r={r} />;
+    default: return <BusinessResultView r={r as BusinessResult} />;
+  }
+}
+
 function VerifyLine({ v }: { v: RunVerification }) {
   const ok = v.resultIntact && v.baselineIntact && v.reproduced;
   return (
@@ -308,6 +324,11 @@ export function ScenarioPage() {
   const preview = usePreviewScenario(id);
   const [business, setBusiness] = useState<BusinessAssumptions | null>(null);
   const [pricing, setPricing] = useState<PricingAssumptions | null>(null);
+  const [cashflow, setCashflow] = useState<CashFlowAssumptions | null>(null);
+  const [workingCapital, setWorkingCapital] = useState<WorkingCapitalAssumptions | null>(null);
+  const [expansion, setExpansion] = useState<ExpansionAssumptions | null>(null);
+  const [adopted, setAdopted] = useState<BudgetAdoption | null>(null);
+  const adopt = useAdoptBudget(id);
   const [dirty, setDirty] = useState(false);
   const [checked, setChecked] = useState<RunVerification | null>(null);
 
@@ -315,14 +336,22 @@ export function ScenarioPage() {
     if (data && !dirty) {
       setBusiness(data.assumptions.business);
       setPricing(data.assumptions.pricing);
+      setCashflow(data.assumptions.cashflow);
+      setWorkingCapital(data.assumptions.workingCapital);
+      setExpansion(data.assumptions.expansion);
     }
   }, [data, dirty]);
 
   const payload = useMemo(() => {
     if (business) return { business: { ...business, drivers: (business.drivers ?? []).map((d) => clean(d)) } };
     if (pricing) return { pricing: { ...clean(pricing), items: pricing.items.map((i) => clean(i)) } };
+    if (cashflow) {
+      return { cashflow: { ...clean(cashflow), business: cashflow.business ? { ...cashflow.business, drivers: (cashflow.business.drivers ?? []).map((d) => clean(d)) } : undefined, items: (cashflow.items ?? []).map((i) => clean(i)) } };
+    }
+    if (workingCapital) return { workingCapital: clean(workingCapital) };
+    if (expansion) return { expansion: clean(expansion) };
     return null;
-  }, [business, pricing]);
+  }, [business, pricing, cashflow, workingCapital, expansion]);
   const debounced = useDebouncedValue(payload, 600);
   const editable = !!data && data.scenario.status === 'draft' && rights.simulate;
   const previewMutate = preview.mutate;
@@ -351,7 +380,7 @@ export function ScenarioPage() {
             <h1 className="text-xl font-semibold">{s.name}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <Pill tone={statusTone(s.status)}>{statusLabel(s.status)}</Pill>
-              <span>{s.kind === 'business' ? tx('Business') : tx('Pricing')}</span>
+              <span>{kindLabel(s.kind)}</span>
               <span>{`${tx('Version')} ${s.currentVersion}`}</span>
               <span>{`${tx('Baseline')} ${s.baselineAsOf}`}</span>
             </div>
@@ -371,6 +400,12 @@ export function ScenarioPage() {
               <ShieldCheck className="me-1 h-4 w-4" aria-hidden />{tx('Finalize')}
             </Button>
           )}
+          {rights.approve && rights.budget && s.kind === 'business' && s.status === 'final' && (
+            <Button variant="outline" disabled={adopt.isPending} onClick={() => adopt.mutateAsync(undefined)
+              .then((b) => { setAdopted(b); notify.success(tx('Draft budget created')); }, onError(tx('Could not create the budget')))}>
+              <Landmark className="me-1 h-4 w-4" aria-hidden />{tx('Adopt as draft budget')}
+            </Button>
+          )}
           {rights.simulate && (
             <Button variant="outline" disabled={copy.isPending} onClick={() => copy.mutateAsync(undefined).then((d) => navigate(`/decision/scenarios/${d.scenario.id}`), onError(tx('Could not copy')))}>
               <Copy className="me-1 h-4 w-4" aria-hidden />{tx('Copy')}
@@ -383,10 +418,22 @@ export function ScenarioPage() {
           )}
         </div>
       </header>
+      {adopted && (
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-sm dark:border-emerald-500/30 dark:bg-emerald-500/10">
+          <p className="font-medium">{`${tx('Draft budget')} "${adopted.name}" · ${adopted.lines} ${tx('lines')} · ${monthLabel(adopted.from)} – ${monthLabel(adopted.to)}`}</p>
+          <p className="text-xs text-muted-foreground">{tx('It stays a draft until accounting approves it in Budgets.')}</p>
+          {adopted.skipped.length > 0 && <p className="mt-1 text-xs">{`${tx('Left out')}: ${adopted.skipped.map((k) => `${k.code} ${k.name} (${k.reason})`).join('; ')}`}</p>}
+          {adopted.notBudgeted.length > 0 && <p className="mt-1 text-xs">{`${tx('No account, so not in the budget')}: ${adopted.notBudgeted.join(', ')}`}</p>}
+          <Link className="mt-1 inline-block text-xs text-primary hover:underline" to={`/budgets/${adopted.budgetId}`}>{tx('Open the budget')}</Link>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-5 2xl:grid-cols-[minmax(0,34rem)_minmax(0,1fr)]">
         <Panel title={tx('Assumptions')} hint={editable ? tx('Changes show at once on the right; save them as a new version.') : tx('Read-only: only a draft can be changed. Copy it to try something else.')}>
           {business && <BusinessEditor value={business} disabled={!editable} baselineId={s.baselineId} onChange={(v) => change(() => setBusiness(v))} />}
           {pricing && <PricingEditor value={pricing} disabled={!editable} baselineId={s.baselineId} known={known} onChange={(v) => change(() => setPricing(v))} />}
+          {cashflow && <CashFlowEditor value={cashflow} disabled={!editable} onChange={(v) => change(() => setCashflow(v))} />}
+          {workingCapital && <WorkingCapitalEditor value={workingCapital} disabled={!editable} current={shown && 'levers' in shown ? shown.ratios : undefined} onChange={(v) => change(() => setWorkingCapital(v))} />}
+          {expansion && <ExpansionEditor value={expansion} disabled={!editable} onChange={(v) => change(() => setExpansion(v))} />}
         </Panel>
         <div className="space-y-3">
           {dirty && preview.isError && <p className="rounded-md bg-rose-50 p-2 text-sm text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">{apiMessage(preview.error, tx('These assumptions cannot be calculated.'))}</p>}
@@ -399,7 +446,7 @@ export function ScenarioPage() {
             </div>
           )}
           {!shown && !preview.isPending && <p className="rounded-xl border p-6 text-center text-sm text-muted-foreground">{tx('Not run yet. Change an assumption to see a preview, or run and save it.')}</p>}
-          {shown && 'items' in shown ? <PricingResultView r={shown} /> : shown ? <BusinessResultView r={shown as BusinessResult} /> : null}
+          {shown && <ResultView r={shown} />}
         </div>
       </div>
     </div>

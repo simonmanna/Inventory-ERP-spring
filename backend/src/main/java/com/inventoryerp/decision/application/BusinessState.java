@@ -22,7 +22,15 @@ import java.util.Map;
  */
 public record BusinessState(int schemaVersion, LocalDate asOf, String zone, String currency, List<String> branchScope,
         List<String> months, Map<String, Pnl> pnl, Map<String, Map<String, Pnl>> pnlByBranch, List<Branch> branches,
-        List<AccountLine> accounts, Cash cash, OpenSide receivables, OpenSide payables, Stock stock) {
+        List<AccountLine> accounts, Cash cash, OpenSide receivables, OpenSide payables, Stock stock, Ledger ledger) {
+
+    /** A state without ledger balances (tests and pure engines that do not need them). */
+    public BusinessState(int schemaVersion, LocalDate asOf, String zone, String currency, List<String> branchScope,
+            List<String> months, Map<String, Pnl> pnl, Map<String, Map<String, Pnl>> pnlByBranch, List<Branch> branches,
+            List<AccountLine> accounts, Cash cash, OpenSide receivables, OpenSide payables, Stock stock) {
+        this(schemaVersion, asOf, zone, currency, branchScope, months, pnl, pnlByBranch, branches, accounts, cash,
+                receivables, payables, stock, null);
+    }
 
     public static final int SCHEMA_VERSION = 1;
 
@@ -62,4 +70,10 @@ public record BusinessState(int schemaVersion, LocalDate asOf, String zone, Stri
 
     /** Inventory and work in progress as the ledger carries them at {@code asOf}. */
     public record Stock(BigDecimal value) {}
+
+    /**
+     * DC-WC-1: the ledger's trade balances at {@code asOf}, as {@code mgmt.ratios} reads them: receivables = debit balance
+     * of the {@code receivable} category, payables = credit balance of the {@code payable} category (positive).
+     */
+    public record Ledger(BigDecimal receivable, BigDecimal payable) {}
 }

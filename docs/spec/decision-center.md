@@ -199,7 +199,7 @@ time. Nothing is written to the books.
 `Scenario not found` · `Run not found` · `Scenario version not found` · `Baseline not found` · `Product not found` ·
 `Only a draft scenario can be changed` · `Run the scenario before finalizing it` · `An archived scenario cannot be run` ·
 `The scenario is already archived` · `Compare between 2 and 5 scenarios` · `Scenario <name> has not been run` ·
-`kind must be business or pricing` · `Give the assumptions of the scenario's kind: business or pricing` ·
+`kind must be one of business, pricing, cashflow, working_capital, expansion` · `Give the assumptions of the scenario's kind only` ·
 `Every product of a pricing scenario must exist` · `name is required (at most 120 characters)` ·
 `horizonMonths must be between 1 and 60` · `profile must be average or last_year` · `baseMonths must be between 1 and 24`.
 
@@ -230,6 +230,85 @@ Hand-calculated cases, all exact:
   pricing a product without sales at cost 60 → minimum price 60.00, price for 30 % margin 85.71; books row counts
   unchanged.
 
+## DC-2 Cash flow, working capital, expansion
+
+Three more scenario kinds on the same versions, runs, verify, finalize and compare as DC-1: `cashflow`,
+`working_capital`, `expansion` (request field `cashflow`, `workingCapital`, `expansion`). Their runs freeze the
+company settings they used (minimum cash, discount rate) as inputs, so verify still reproduces after the settings
+change. A final business scenario can become a **draft** budget.
+
+### Routes
+
+| Verb | Path | Permission | Status | Answer |
+|---|---|---|---|---|
+| GET | `/decision/planning/position?baselineId&lookbackMonths` | finance | 200 | cash, ratios (DC-WC-1), aging, open totals, minimum cash, discount rate |
+| POST | `/decision/scenarios/{id}/adopt-budget` | approve + finance + `budget:create` | 201 | the draft budget: id, lines, months, accounts left out, driver lines not budgeted |
+
+All scenario routes of DC-1 take the three new kinds.
+
+### Cash flow (DC-CF)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-CF-1 | Assumptions: `horizonMonths` 1–24 (default 12), optional business drivers (`business`, horizon ignored), `collectionDays` / `paymentDays` 0–730 (default today's DSO / DPO), `delay` {`sharePct` 0–100, `days` 1–365}, `overdueCollectionPct` (default 100), `over90CollectionPct` (default 0), `minimumCash` (default the company setting), at most 100 items. | `PlanningEnginesTest.cashValidation` |
+| DC-CF-2 | Open receivables and payables fall in the month of their due date (issue date when none); overdue and as-of-month items in the first month. Receivables overdue 1–90 days are collected at `overdueCollectionPct`, over 90 days at `over90CollectionPct`; the rest is reported as doubtful. | `PlanningEnginesTest.cashFlow` |
+| DC-CF-3 | The P&L month by month comes from `ScenarioEngine.project` (the same projection as a business scenario): net revenue (with extra deductions) is collected, cost of sales paid as purchases, operating and other expenses paid in the month, other income received in the month. | `PlanningEnginesTest.followsDrivers` |
+| DC-CF-4 | A flow of month i paid L days later: λ = L ÷ 30; the share 1 − frac(λ) lands ⌊λ⌋ months later, frac(λ) one month after that. What falls beyond the horizon is reported apart. | `PlanningEnginesTest.cashFlow` |
+| DC-CF-5 | Depreciation and amortisation (account code 5600 or name with depreciation / amortisation, as `mgmt.ratios`) are costs without cash: left out and reported. | `PlanningEnginesTest.cashFlow`, `DecisionPlanningIT.cashFlow` |
+| DC-CF-6 | Late payers: `sharePct` of every collection (open and new) arrives `days` later. | `PlanningEnginesTest.delayShock` |
+| DC-CF-7 | Items outside the P&L (equipment, loans in and out, tax, owner, asset sale, other): signed amount in a month or every month to `endMonth`. | `PlanningEnginesTest.cashFlow` |
+| DC-CF-8 | Each column is rounded per month to 2 decimals; net = sum of the rounded columns; closing = opening + net. Tax on sales (VAT) is not projected. | `PlanningEnginesTest.cashFlow` |
+| DC-CF-9 | Summary: lowest balance and month, months below the minimum, first such month, recovery month (first month at or above the minimum after the last month below it; none when the horizon ends below). | `PlanningEnginesTest.cashFlow`, `DecisionPlanningIT.cashFlow` |
+
+### Working capital (DC-WC)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-WC-1 | Period: from the first day of the first month with postings within the last `lookbackMonths` (1–24, default 12) to the as-of date. Balances at the as-of date from the ledger (receivable, inventory + work in progress, payable categories, frozen in the baseline). DSO = receivables × days ÷ net revenue; DIO = inventory × days ÷ cost of sales; DPO = payables × days ÷ cost of sales; CCC = DSO + DIO − DPO; one decimal HALF_UP — **the same figures as `mgmt.ratios` for the same period**. | `PlanningEnginesTest.ratios`, `DecisionPlanningIT.workingCapitalEqualsRatios` |
+| DC-WC-2 | Targets in days (none = keep today): target balance = daily flow × target days; released = current − target (receivables, inventory) or target − current (payables). Reached linearly over `rampMonths` (0–24, default 3), the last ramp month takes the rounding rest. Carrying value = released × the company discount rate, a year. | `PlanningEnginesTest.targets`, `DecisionPlanningIT.workingCapitalEqualsRatios` |
+
+### Expansion (DC-EXP)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-EXP-1 | One project: type (branch, warehouse, hire, equipment, product, market, other), label, investment and its month, horizon 6–120 months (default 60), full monthly revenue, gross margin −100…100 %, monthly fixed cost, start month, ramp months (default 6) and first-month share, growth a year after the ramp (−50…200 %), working capital as % of a month's revenue (0–1200), residual value, discount rate a year (default the company setting). Before tax. | `PlanningEnginesTest.expansionValidation` |
+| DC-EXP-2 | Revenue = full × ramp × growth (ramp = share + (1 − share) × k ÷ ramp months; growth compounds monthly after the ramp); profit = revenue × margin − fixed cost; cash = profit − change in working capital − investment, plus residual value and the working capital back in the last month. Break-even month: first month from which profit stays ≥ 0; payback month: first month the cumulative cash is ≥ 0 after its last negative month; ROI = net cash ÷ investment. | `PlanningEnginesTest.expansion`, `.growthAndWorkingCapital`, `DecisionPlanningIT.expansion` |
+| DC-EXP-3 | NPV at the monthly rate (1 + r)^(1/12) − 1: the investment at the start of its month, every other flow at the end of its month. | `PlanningEnginesTest.npvTiming` |
+| DC-EXP-4 | IRR: monthly rate by bisection (−99 % … +100 % a month), annualised, to 0.1 %; none when the NPV does not change sign. | `PlanningEnginesTest.npvTiming`, `.expansion` |
+
+### Draft budget (DC-BUD)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-BUD-1 | Only a **final business** scenario. Through `BudgetService.create` (the accounting module's own service and rules): one line per account and projected month on the account's normal side (contra revenue positive), rounded to 2 decimals; summary, inactive and not-budgetable accounts and negative months are listed, not written; driver lines without an account are listed as not budgeted; branch = the baseline's only branch, else none. The budget is created **draft** and stays draft until accounting approves it; the Decision Center never calls any other `BudgetService` method (ArchUnit). Audited (`adopt_budget`). | `DecisionPlanningIT.adoptAsBudget`, `DecisionIsolationTest.draftBudgetsOnly` |
+
+### Screens
+
+- `/decision/planning` — Financial planning: today's cash, DSO / DIO / DPO, money tied up, open documents from a
+  chosen baseline; start a cash-flow, working-capital or expansion scenario; the planning scenarios.
+- `/decision/scenarios/:id` — the editors and results of the three kinds; "Adopt as draft budget" on a final
+  business scenario (needs `budget:create`).
+- Compare shows cash at the end, lowest balance, months below the minimum, cash released, CCC, NPV, payback and
+  largest cash need.
+
+### Gate evidence (DC-2)
+
+- `mgmt.ratios` equality (`DecisionPlanningIT`): company with receivables 2,150, inventory 500, payables 1,200, net
+  revenue 3,150, cost of sales 1,500 over the period from its first month to today: DSO, DIO, DPO and CCC equal the
+  report's `CURRENT` values for the same from/to. On live DEMO the same check needs a run against the live data (not
+  done: no access from tests; to be checked in the browser after deployment).
+- Cash flow (`PlanningEnginesTest`, hand-worked): opening 1,500, minimum 450 → May 510, June 420 (below), July 530,
+  August 840; after the horizon 1,500 to collect and 400 to pay; doubtful 100; depreciation 200 left out. API:
+  4,800 → 4,425 → 5,050 → 5,675; with minimum 5,000 the new run shows a deficit in month 1 and recovery in month 2,
+  while the earlier run still verifies.
+- Working capital: DSO 30.0, DIO 30.0, DPO 20.0, CCC 40.0; targets DSO 20 and DPO 30 release 1,500 (1,000 + 500)
+  over 3 months, 225 a year at 15 %.
+- Expansion: investment 12,000, ramp 50 % → 75 % → 100 %, margin 40 %, fixed 1,200 → break-even month 2, payback
+  month 17, net cash 5,700, ROI 47.5 %, largest cash need 12,200; 1,000 now and 1,120 in a year at 12 % → NPV 0.00,
+  IRR 12.0 %.
+- Draft budget: volume +10 % → revenue line 1,732.50, cost of sales 825 for the first month, 9 lines, depreciation
+  account (not budgetable) listed, the new "Guard" cost listed as not budgeted; budget status draft.
+
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 
 Checked with read-only queries on the live database, company DEMO:
@@ -249,6 +328,7 @@ Checked with read-only queries on the live database, company DEMO:
 | DEV-1 | Migrations: V880 holds baselines and audit only, V881 settings and cost classes; scenarios, runs, jobs and data-quality checks come with the phases that use them (scenarios V882, forecasts V883, demand/customer V884, insights/health V885, decisions V886, advisor V887). | No table sits empty and untested; data-quality findings are computed on request in DC-0, nothing to store yet. | open |
 | DEV-3 | The async job table `DcJob` comes with DC-3 (V883), not with DC-1 as the ADR first said. | DC-1 runs are synchronous and fast (tested budget < 1 s); a job table without a job would sit untested. | open |
 | DEV-4 | `BusinessState.AccountLine` gained `stepCapacity` (schema version stays 1: DC-0 was never deployed). | Without it a step cost cannot be replayed from the frozen baseline, so verify could not reproduce a run. | open |
+| DEV-5 | Working capital is a stored scenario kind and the baseline also freezes the ledger's receivable and payable balances (`BusinessState.ledger`). | So working-capital runs are versioned and verifiable like the others, and the ratios equal `mgmt.ratios` (open documents can differ from the ledger). | open |
 | DEV-2 | `ReportEngine.readContext` builds a report context without the report permission check. | The Decision Center has its own permissions; a user with `decision:finance` but no report-centre permission must still see the overview. Read-only. | open |
 
 ## Owner sign-off table
@@ -260,6 +340,10 @@ Developers propose; the owner decides.
 | Default cost classes (DC-COST-2) and step capacities | as DC-COST-2; capacities entered per account | open |
 | Minimum cash | 0 | open |
 | Discount rate for NPV | 15 % a year | open |
+| Cash-flow defaults (DC-CF-1) | collect / pay in today's DSO / DPO; overdue 1–90 days collected 100 %, over 90 days 0 %; 30-day month | open |
+| Working-capital ramp (DC-WC-2) | 3 months | open |
+| Expansion defaults (DC-EXP-1) | 60 months, 6-month ramp from 0 %, before tax | open |
+| Who may adopt a scenario as budget (DC-BUD-1) | `decision:approve` + `decision:finance` + `budget:create` | open |
 | History used | 24 months | open |
 | Stale after | 14 days | open |
 | Baseline retention | 180 days | open |

@@ -115,6 +115,59 @@ public final class ScenarioEngine {
         return new BaseSelection(complete, List.copyOf(base), profile);
     }
 
+    /**
+     * The scenario month by month and account by account, unrounded: {@code accounts} maps an account id to its value
+     * in each month (income positive, cost positive, contra revenue negative, as the baseline carries them); the
+     * extra lines of the drivers are given per month. Used by the cash-flow projection (DC-CF-3) and by "adopt as
+     * budget" (DC-BUD-1); {@link #run} gives the same figures summed and rounded.
+     */
+    public record Projection(List<String> months, List<String> baseMonths, String profile,
+            Map<String, BigDecimal[]> accounts, BigDecimal[] deductions, BigDecimal[] newFixed, BigDecimal[] newIncome,
+            List<String> warnings) {}
+
+    public static Projection project(BusinessState s, Assumptions a) {
+        ScenarioModel.validate(a, s);
+        List<String> warnings = new ArrayList<>();
+        BaseSelection sel = select(s, a, warnings);
+        YearMonth first = YearMonth.from(s.asOf()).plusMonths(1);
+        int h = a.horizon();
+        List<String> months = new ArrayList<>();
+        Map<String, BigDecimal[]> accounts = new LinkedHashMap<>();
+        BigDecimal[] deductions = zeros(h);
+        BigDecimal[] newFixed = zeros(h);
+        BigDecimal[] newIncome = zeros(h);
+        for (int i = 1; i <= h; i++) {
+            YearMonth ym = first.plusMonths(i - 1);
+            months.add(ym.toString());
+            Factors f = factors(a.driversOrEmpty(), i);
+            BigDecimal revenue = BigDecimal.ZERO;
+            for (AccountLine l : s.accounts()) {
+                BigDecimal moved = move(l, baseAmount(l, sel.base(), sel.profile(), ym, sel.complete()), f);
+                accounts.computeIfAbsent(l.id(), k -> zeros(h))[i - 1] = moved;
+                if (l.section().equals("revenue")) {
+                    revenue = revenue.add(moved);
+                }
+            }
+            if (f.deductionPts.signum() != 0) {
+                deductions[i - 1] = revenue.multiply(f.deductionPts, MC).divide(HUNDRED, MC).negate();
+            }
+            for (BigDecimal v : f.newFixed.values()) {
+                newFixed[i - 1] = newFixed[i - 1].add(v);
+            }
+            for (BigDecimal v : f.newIncome.values()) {
+                newIncome[i - 1] = newIncome[i - 1].add(v);
+            }
+        }
+        return new Projection(List.copyOf(months), sel.base(), sel.profile(), accounts, deductions, newFixed,
+                newIncome, warnings);
+    }
+
+    private static BigDecimal[] zeros(int n) {
+        BigDecimal[] z = new BigDecimal[n];
+        java.util.Arrays.fill(z, BigDecimal.ZERO);
+        return z;
+    }
+
     public static Result run(BusinessState s, Assumptions a) {
         ScenarioModel.validate(a, s);
         List<String> warnings = new ArrayList<>();
