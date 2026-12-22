@@ -173,7 +173,9 @@ public class RentalReturnService {
         }
         // Deviation from Nest (docs/spec/rental.md): the agreement is returned when nothing is still out, or when this
         // return names every line and what is still out was reported missing on it. Nest only looked at which lines were
-        // named, so returning 3 of 5 units closed the agreement and the other 2 could never come back.
+        // named, so returning 3 of 5 units closed the agreement and the other 2 could never come back. Missing units
+        // reported otherwise keep it partially returned, so a later return can still bring them back (settling closes
+        // it from either status).
         Map<Object, BigDecimal> missingNow = new HashMap<>();
         for (Map<String, Object> i : items) {
             BigDecimal missing = RentalRows.dec(RentalRows.numOr(i, "quantityMissing", 0)).max(BigDecimal.ZERO);

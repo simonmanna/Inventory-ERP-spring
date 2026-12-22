@@ -308,6 +308,26 @@ class RentalStockLifecycleIT extends InventoryAuditSupport {
     }
 
     @Test
+    @DisplayName("INV-prod A8 (review): units reported missing after the other line came back keep the agreement open,"
+            + " so they can still come back")
+    void missingAfterTheOtherLineStaysReturnable() {
+        String p = rentable("A8-LATE", false, 8);
+        units(p, 8);
+        String q = rentable("A8-LATE2", false, 3);
+        units(q, 3);
+        List<String> ag = checkedOut(List.of(Map.of("productId", p, "quantity", 5, "unitRate", 20),
+                Map.of("productId", q, "quantity", 1, "unitRate", 20)));
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(2), "quantity", 1)));
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 5, "quantityMissing", 2)));
+        assertThat(status(ag.get(0))).as("2 units reported missing are still out").isEqualTo("partially_returned");
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("2");
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 2)));
+        assertThat(status(ag.get(0))).isEqualTo("returned");
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("0");
+        assertBooksGreen();
+    }
+
+    @Test
     @DisplayName("INV-prod A8: two lines returned on different days close the agreement once nothing is out")
     void linesReturnedSeparatelyClose() {
         String p = rentable("A8-TWO", false, 3);
