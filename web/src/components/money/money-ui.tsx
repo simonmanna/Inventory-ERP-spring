@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { NavLink } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import {
   AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BriefcaseBusiness, ChevronLeft, ChevronRight, CircleDashed, CreditCard,
-  HandCoins, Landmark, Receipt, RotateCcw, ScrollText, ShoppingBag, Smartphone, SlidersHorizontal,
+  HandCoins, Landmark, LayoutDashboard, Receipt, RotateCcw, ScrollText, ShoppingBag, Smartphone, SlidersHorizontal,
   Truck, Users, Vault, Wallet, KeyRound, type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { tx } from '@/lib/i18n/tx';
+import { MONEY_SECTIONS, moneySectionOf } from '@/lib/money-sections';
 import { addDays, useOrgTimezone, ymdInZone } from '@/lib/dates';
 
 // ───────────────────────────── Amounts ─────────────────────────────
@@ -60,7 +61,7 @@ export { money };
 export { addDays, useOrgTimezone };
 
 /**
- * Today in the organisation's calendar. "Today" everywhere in Money & Accounts
+ * Today in the organisation's calendar. "Today" everywhere in Cash and Banks
  * means this date, so a 01:30 Kampala sale is today's sale in Kampala even when
  * the browser or the server clock is on UTC.
  */
@@ -179,46 +180,58 @@ export function MoneyPageHeader({ title, description, actions }: { title: string
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
         {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2 xl:shrink-0">{actions}</div> : null}
     </div>
   );
 }
 
-const SECTION_TABS = [
-  { to: '/accounts/cash-accounts', label: tx('Overview'), end: true, permission: PERMISSIONS.account.read },
-  { to: '/accounts/cash-accounts/accounts', label: tx('Accounts'), end: false, permission: PERMISSIONS.account.read },
-  { to: '/accounts/cash-accounts/activity', label: tx('Activity'), end: false, permission: PERMISSIONS.account.read },
-  { to: '/accounts/cash-accounts/settlements', label: tx('Settlements'), end: false, permission: PERMISSIONS.cashSession.reconcile },
+/** Each section says in a few words what it is for, so nobody has to open it to find out. */
+const SECTION_TABS: { to: string; label: string; hint: string; icon: LucideIcon; permission: string }[] = [
+  { to: MONEY_SECTIONS.overview, label: tx('Overview'), hint: tx('How much money we have now'), icon: LayoutDashboard, permission: PERMISSIONS.account.read },
+  { to: MONEY_SECTIONS.accounts, label: tx('Accounts'), hint: tx('Each cash, bank and mobile-money account'), icon: Wallet, permission: PERMISSIONS.account.read },
+  { to: MONEY_SECTIONS.activity, label: tx('Money Activity'), hint: tx('Money in, out and moved'), icon: ArrowLeftRight, permission: PERMISSIONS.account.read },
+  { to: MONEY_SECTIONS.settlements, label: tx('Settlements'), hint: tx('Card and mobile money paid to the bank'), icon: Landmark, permission: PERMISSIONS.cashSession.reconcile },
 ];
 
 /** Routed section navigation: real links (history, reload, deep links), styled as tabs. */
 export function MoneySectionNav() {
   const hasPermission = useAuthStore((s) => s.hasPermission);
+  const current = moneySectionOf(useLocation().pathname);
   return (
-    <nav aria-label={tx('Money & Accounts sections')} className="-mx-1 overflow-x-auto">
-      <div className="flex min-w-max gap-1 border-b px-1">
-        {SECTION_TABS.filter((t) => hasPermission(t.permission)).map((t) => (
-          <NavLink
-            key={t.to}
-            to={t.to}
-            end={t.end}
-            className={({ isActive }) => cn(
-              'inline-flex min-h-[44px] items-center border-b-2 px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              isActive ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {t.label}
-          </NavLink>
-        ))}
-      </div>
+    <nav aria-label={tx('Cash and Banks sections')}>
+      <ul className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {SECTION_TABS.filter((t) => hasPermission(t.permission)).map((t) => {
+          const active = t.to === current;
+          const Icon = t.icon;
+          return (
+            <li key={t.to}>
+              <Link
+                to={t.to}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'flex h-full min-h-[44px] items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  active ? 'border-primary bg-primary/5' : 'bg-card hover:border-primary/50 hover:bg-accent/40',
+                )}
+              >
+                <Icon className={cn('h-5 w-5 shrink-0', active ? 'text-primary' : 'text-muted-foreground')} aria-hidden />
+                <span className="min-w-0">
+                  <span className={cn('block text-sm font-semibold', active ? 'text-primary' : 'text-foreground')}>{t.label}</span>
+                  <span className="hidden text-xs text-muted-foreground sm:block">{t.hint}</span>
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </nav>
   );
 }
 
-export function MoneyPage({ title, description, actions, children }: { title: string; description?: string; actions?: ReactNode; children: ReactNode }) {
+/** One header for every section, so people always know where they are; the tabs say which section is open. */
+export function MoneyPage({ description, actions, children }: { description?: string; actions?: ReactNode; children: ReactNode }) {
   return (
     <div className="mx-auto w-full max-w-7xl space-y-5 p-4 md:p-6">
-      <MoneyPageHeader title={title} description={description} actions={actions} />
+      <MoneyPageHeader title={tx('Cash and Banks')} description={description} actions={actions} />
       <MoneySectionNav />
       {children}
     </div>
