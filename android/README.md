@@ -377,6 +377,34 @@ sale total, so items, groups and payment methods reconcile with net sales (`PosR
 `PosReportTest`; the screen in `PosReportScreenTest`, which can save screenshots to
 `$POS_SNAPSHOT_DIR`).
 
+When a payment-method filter is on, a sale paid with two methods counts under each method with the
+same share of its cost as of its amount. Before this, the whole cost landed under each method, so a
+filtered profit could go wrong, even negative.
+
+## Summary
+
+The dashboard's **Summary** tile, and the first entry in the POS sidebar, open a one-page summary of
+the period. It has four cards:
+
+- **Sales**: what customers paid, tax included. It shows the change from the period before and a
+  small trend line, then receipts, the average sale, the tax in the amount and any refunds.
+- **Expenses**: the total, then the biggest categories as bars. A category typed in different cases
+  counts once, and the smallest ones fold into *Other*.
+- **Sales vs cost of goods**: one bar splits the sales without tax into the cost of goods and the
+  gross profit, with the cost share and the margin.
+- **Profit after expenses**: gross profit less expenses, in red when the expenses are bigger.
+
+The filters are kept short: Today, This Week, This Month or Custom (quick picks such as last month,
+or two dates), plus a cashier and a payment method. Both filters narrow sales and expenses alike.
+Each figure is compared with the period before. The share icon exports the summary as CSV.
+
+The Summary uses the same engine and data as the POS report, so the two show the same sales, cost
+and profit. Only expenses recorded on this till are included: expenses entered in the web ERP are
+not synced down to the device, and the screen says so. The figures are in `PosSummary` (tested in
+`PosSummaryTest`), the periods in `ReportWindow` (`SummaryLogicTest`), and the screen is tested in
+`SummaryScreenTest`. It replaces the old Reports screen. That screen also listed purchases, stock
+in and out, and waste; the web ERP still covers those.
+
 ## Not built yet
 
 - Bluetooth SPP printing (TCP 9100 works; the transport seam is in place)

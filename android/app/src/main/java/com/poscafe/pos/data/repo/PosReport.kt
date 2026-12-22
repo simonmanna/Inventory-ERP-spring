@@ -346,10 +346,18 @@ object PosReport {
             }
         }
 
+        // Cost attributed like the amount: a payment-method leg carries its share of the sale's cost, so a sale paid
+        // half in cash and half by card shows half its cost under Cash.
+        fun costOf(s: Sale): Double {
+            val cost = s.lines.filter(lineOk).sumOf { it.cost }
+            if (filter.group != null || filter.method == null) return cost
+            return cost * (valueOf(s) / s.total.coerceAtLeast(0.01)).coerceIn(0.0, 1.0)
+        }
+
         // Gross profit of one sale in this view; summed over the picked sales it is exactly Result.profit.
         fun profitOf(s: Sale): Double {
             val v = valueOf(s)
-            return v - s.tax * (v / s.total.coerceAtLeast(0.01)) - s.lines.filter(lineOk).sumOf { it.cost }
+            return v - s.tax * (v / s.total.coerceAtLeast(0.01)) - costOf(s)
         }
 
         val heat = List(7) { MutableList(24) { 0.0 } }
@@ -403,7 +411,7 @@ object PosReport {
             refundCount = refundRows.count { it.type == "refund" },
             voidCount = refundRows.count { it.type == "void" },
             itemsSold = pickedLines.sumOf { it.qty },
-            cogs = pickedLines.sumOf { it.cost },
+            cogs = picked.sumOf { costOf(it) },
             byMethod = methodTotals.map { (m, ca) -> Bucket(m, methodLabel(m), ca.first, 0.0, ca.second) }.sortedByDescending { it.amount },
             byCashier = buckets({ it.cashierId }, lookups.cashierName),
             byOrderType = buckets({ it.orderType }, ::orderTypeLabel),
