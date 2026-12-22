@@ -364,6 +364,10 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE occurredAt >= :since")
     suspend fun since(since: Long): List<ExpenseEntity>
 
+    /** Expenses dated in [from, until), less the ones the server refused and a manager discarded. */
+    @Query("SELECT * FROM expenses WHERE occurredAt >= :from AND occurredAt < :until AND syncStatus != 'discarded'")
+    suspend fun between(from: Long, until: Long): List<ExpenseEntity>
+
     @Insert suspend fun insert(row: ExpenseEntity)
     @Query("DELETE FROM expenses WHERE id = :id") suspend fun delete(id: String)
 
