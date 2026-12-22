@@ -60,13 +60,18 @@ public class DcRetentionService {
                 + " CURRENT_DATE - ? AND EXISTS (SELECT 1 FROM \"DcHealthScore\" n WHERE n.\"organizationId\" ="
                 + " h.\"organizationId\" AND n.month = h.month AND (n.\"asOf\", n.id) > (h.\"asOf\", h.id))", org,
                 SUPERSEDED_DAYS);
+        // DC-RET-4: advice no run has produced for the retention period goes, unless a decision was registered from it
+        int recommendations = db.update("DELETE FROM \"DcRecommendation\" WHERE \"organizationId\" = ? AND NOT active"
+                + " AND status <> 'registered' AND \"updatedAt\" < CURRENT_TIMESTAMP - make_interval(days => ?)", org,
+                days);
         Map<String, Integer> out = new LinkedHashMap<>();
         out.put("scenarios", scenarios);
         out.put("baselines", baselines);
         out.put("forecasts", forecasts);
         out.put("jobs", jobs);
         out.put("health", health);
-        if (scenarios + baselines + forecasts + jobs + health > 0) {
+        out.put("recommendations", recommendations);
+        if (scenarios + baselines + forecasts + jobs + health + recommendations > 0) {
             audit.record("retention", org, "purge", new LinkedHashMap<>(out));
         }
         return out;

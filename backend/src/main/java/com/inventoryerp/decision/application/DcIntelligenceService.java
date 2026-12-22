@@ -68,13 +68,15 @@ public class DcIntelligenceService {
     private final PurchaseRequestsService requests;
     private final DcAudit audit;
     private final DcInsightService insights;
+    private final DcActionService actions;
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
 
     DcIntelligenceService(DcDb db, DcJobs jobs, LedgerFacts facts, SalesReportFacts sales,
             InventoryValuationService valuation, CreditService credit, PurchaseRequestsService requests, DcAudit audit,
-            DcInsightService insights, PlatformTransactionManager tm) {
+            DcInsightService insights, DcActionService actions, PlatformTransactionManager tm) {
         this.insights = insights;
+        this.actions = actions;
         this.db = db;
         this.jobs = jobs;
         this.facts = facts;
@@ -158,6 +160,7 @@ public class DcIntelligenceService {
                 db.insert("DcCustomerScore", row);
             }
             insights.write(job.id(), asOf, found);
+            actions.refresh(job.id(), found, insights.weights());
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("asOf", asOf.toString());
             result.put("products", demand.size());

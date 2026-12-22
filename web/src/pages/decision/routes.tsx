@@ -13,6 +13,10 @@ const InsightsPage = lazy(() => import('./InsightsPage').then((m) => ({ default:
 const DemandPage = lazy(() => import('./DemandPage').then((m) => ({ default: m.DemandPage })));
 const CustomersPage = lazy(() => import('./CustomersPage').then((m) => ({ default: m.CustomersPage })));
 const PlanningPage = lazy(() => import('./PlanningPage').then((m) => ({ default: m.PlanningPage })));
+const ActionBoardPage = lazy(() => import('./ActionBoardPage').then((m) => ({ default: m.ActionBoardPage })));
+const DecisionsPage = lazy(() => import('./DecisionsPage').then((m) => ({ default: m.DecisionsPage })));
+const DecisionPage = lazy(() => import('./DecisionsPage').then((m) => ({ default: m.DecisionPage })));
+const AnalysisPage = lazy(() => import('./AnalysisPage').then((m) => ({ default: m.AnalysisPage })));
 
 const P = PERMISSIONS.decision;
 
@@ -22,6 +26,10 @@ export const decisionRoutes = (
     <Route path="/decision" element={<RequirePermission permission={P.view}><DecisionOverviewPage /></RequirePermission>} />
     <Route path="/decision/setup" element={<RequirePermission permission={P.view}><DecisionSetupPage /></RequirePermission>} />
     <Route path="/decision/forecasts" element={<RequirePermission permission={P.finance}><ForecastsPage /></RequirePermission>} />
+    <Route path="/decision/actions" element={<RequirePermission permission={P.view}><ActionBoardPage /></RequirePermission>} />
+    <Route path="/decision/decisions" element={<RequirePermission permission={P.view}><DecisionsPage /></RequirePermission>} />
+    <Route path="/decision/decisions/:id" element={<RequirePermission permission={P.view}><DecisionPage /></RequirePermission>} />
+    <Route path="/decision/analysis" element={<RequirePermission permission={P.finance}><AnalysisPage /></RequirePermission>} />
     <Route path="/decision/insights" element={<RequirePermission permission={P.view}><InsightsPage /></RequirePermission>} />
     <Route path="/decision/demand" element={<RequirePermission permission={P.view}><DemandPage /></RequirePermission>} />
     <Route path="/decision/customers" element={<RequirePermission permission={P.customers}><CustomersPage /></RequirePermission>} />

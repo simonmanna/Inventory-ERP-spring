@@ -78,6 +78,7 @@ const MODULES: { name: string; types: string[] }[] = [
   { name: tx('Operations'), types: ['fleet_meter_correction', 'quarry_explosive_issue'] },
   { name: tx('POS'), types: ['pos_discount', 'pos_refund'] },
   { name: tx('Performance & Goals'), types: ['performance_targets', 'performance_target_change', 'performance_evaluation'] },
+  { name: tx('Decision Center'), types: ['decision'] },
   { name: tx('Controls'), types: ['config_change'] },
 ];
 

@@ -523,6 +523,141 @@ above 0` (400).
   finance findings and no KPI values. A company with 4 earlier months gets no spike; weights do not leak between
   companies; nothing posted; authorization matrix.
 
+## DC-6 Goals, optimization, Action Board and Decision Register
+
+Goal seek, sensitivity and capital allocation answer at once on today's baseline; Monte Carlo runs as a background job
+(`DcJob` kind `montecarlo`, V886). The Action Board turns each nightly scoring run's findings into advice; the Decision
+Register records decisions with the figures they were expected to give and compares them later with the books.
+Nothing here posts, and no other module's data changes: carrying out a decision is done in the owning module.
+
+### Routes
+
+| Verb | Path | Permission | Status | Answer |
+|---|---|---|---|---|
+| POST | `/decision/analysis/goal-seek` `{metric, target, horizonMonths, levers:[{type, min, max, elasticity}]}` | finance + simulate | 200 | per lever the value that reaches the target (all roots) or the closest result and its bound; combined paths |
+| POST | `/decision/analysis/sensitivity` `{metric, horizonMonths, levers:[{type, delta}]}` | finance + simulate | 200 | tornado rows, largest swing first |
+| POST | `/decision/analysis/monte-carlo` `{metric, horizonMonths, iterations, seed, variables, correlations}` | finance + simulate | 202 | the queued job |
+| GET | `/decision/analysis/monte-carlo` | finance | 200 | the latest Monte Carlo job with its result (or null) |
+| POST | `/decision/analysis/allocation` `{capital, step, useCash, p10Floor, options:[{key, label, curve, min, max, downside}]}` | finance + simulate | 200 | the split, expected and P10 return, capital left, what binds |
+| GET | `/decision/actions?status=&horizon=` | view | 200 | last scoring job, counts per status, the recommendations the caller may read (best first; default open ones) |
+| PUT | `/decision/actions/{id}/status` `{status, note}` | view + simulate | 200 | the recommendation (proposed / accepted / dismissed; dismissal needs a note) |
+| GET | `/decision/decisions?status=` | view | 200 | decisions, newest change first (500) |
+| GET | `/decision/decisions/{id}` | view | 200 | the decision, its figures per metric and month, totals, the next steps the caller may take |
+| POST | `/decision/decisions` | view + simulate | 201 | a draft (from a business scenario run, or with figures typed in; optionally from a recommendation) |
+| PUT | `/decision/decisions/{id}` | view + simulate | 200 | the draft after the change |
+| POST | `/decision/decisions/{id}/submit` | view + simulate | 200 | submitted (an approval request when a workflow for `decision` exists) |
+| POST | `/decision/decisions/{id}/approve` · `/reject` `{note}` | approve | 200 | approved (baseline frozen) / rejected |
+| POST | `/decision/decisions/{id}/implement` `{date}` | approve | 200 | implemented |
+| POST | `/decision/decisions/{id}/review` `{outcome, lessons}` | approve | 200 | reviewed (actuals frozen) |
+| POST | `/decision/decisions/{id}/cancel` `{note}` | view + simulate | 200 | cancelled (draft or submitted only) |
+
+Errors (verbatim): `target is required` · `metric must be one of net_profit, gross_profit, net_revenue` ·
+`Choose at least one lever` · `Each lever may appear once` · `<lever>: the range must rise and stay within <floor> and
+<ceiling>` · `delta must be above 0 and at most 100` · `iterations must be between 100 and 10000` · `Between 1 and 10
+variables are needed` · `variable key must be a lever or inflation_pct` · `The correlation matrix must have one row per
+variable` · `The correlations contradict each other (the matrix is not positive semi-definite)` · `A Monte Carlo run is
+already queued or running` (409) · `capital must be above 0` · `Cash and bank are at or below the minimum cash: nothing
+to invest` · `Recommendation not found` (404) · `Say why the recommendation is dismissed` · `A decision is already
+registered for this recommendation` (409) · `Decision not found` (404) · `Scenario run not found` (404) · `Only a
+business scenario run gives expected figures per month` · `Give either a scenario run or expected figures, not both` ·
+`ownerId must be an active user of this company` · `Add the expected figures before submitting` · `The person who
+submitted a decision cannot approve or reject it` (403) · `This decision is waiting in the approvals inbox; it is
+approved there` (409) · `Say why the decision is rejected` · `Describe the outcome` · `Only a draft or submitted decision
+can be cancelled` (409) · `The decision is <status>, not <status>` (409) · `The decision was changed by someone else:
+reload it` (409).
+
+### Goal seek and sensitivity (DC-GS, DC-SEN)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-GS-1 | A lever is a business-scenario driver (volume, price, discounts and returns in points, unit cost, fixed costs) applied from the first projected month on today's baseline, in its own unit; default ranges volume −50…100, price −30…50, discounts −10…10, unit and fixed costs −50…50; the scenario engine (DC-SCN) computes the metric (net profit, gross profit or net revenue) over the horizon. | `DecisionRegisterIT.goalSeekAndSensitivity` |
+| DC-GS-2 | The range is scanned on 41 points; every point meeting the target and every sign change is refined by bisection, so a result that is not monotonic gives all its roots; the root nearest 0 (the smallest change) is chosen. | `GoalSeekEngineTest.twoRoots` |
+| DC-GS-3 | When no point meets the target, the closest result is given with its bound (`lower`, `upper`) or `interior` for a best value inside the range (golden-section refinement). | `GoalSeekEngineTest.closest`, `DecisionRegisterIT.goalSeekAndSensitivity` |
+| DC-GS-4 | Combined paths: every lever moves towards the target by the same share of its range (all levers; revenue levers; cost levers when both kinds are chosen). | `DecisionRegisterIT.goalSeekAndSensitivity` |
+| DC-SEN-1 | Tornado: each lever alone at −delta and +delta (default 10, discounts 2 points); rows by swing. | `DecisionRegisterIT.goalSeekAndSensitivity` |
+
+### Monte Carlo (DC-MC)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-MC-1 | A background job (one at a time per company, 100–10 000 draws, seed default 1); up to 10 variables: the five levers and `inflation_pct`. | `DecisionRegisterIT.monteCarlo` |
+| DC-MC-2 | Distributions: triangular (min, mode, max), normal (mean, sd; cut to min/max when given), uniform (min, max), lognormal (median, σ of the log), discrete (values, probabilities summing to 1). | `MonteCarloEngineTest.quantiles` |
+| DC-MC-3 | Correlation by Gaussian copula: the user's matrix must be symmetric with 1 on the diagonal and positive semi-definite (Cholesky); the same seed, inputs and draws give the same result. | `MonteCarloEngineTest`, `DecisionRegisterIT.monteCarlo` |
+| DC-MC-4 | Structural links live in the model, not the matrix: price moves volume by the elasticity entered on the price variable; inflation raises unit and fixed costs by the same percentage. | (model) |
+| DC-MC-5 | Result: mean, P10/P50/P90 (type-7 quantiles), min, max, chance of a loss (metric < 0), chance that cash — today's cash and bank plus net profit month by month — goes under the minimum cash in any month, a 20-bin histogram, the baseline. | `MonteCarloEngineTest.summary`, `DecisionRegisterIT.monteCarlo` |
+
+### Capital allocation (DC-OPT)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-OPT-1 | Each option has a return curve (amount → return over the horizon, straight lines through (0, 0) and the points, flat after the last), a minimum, a maximum and a downside share (P10 return = return × (1 − downside)); up to 12 options, 400 steps. | `AllocationEngineTest` |
+| DC-OPT-2 | Dynamic programming over equal steps finds the best split exactly on the step grid whether or not the curves have diminishing returns; money no option pays for stays as cash (`curves`). | `AllocationEngineTest.concave`, `.nonConcave`, `.leftover` |
+| DC-OPT-3 | With a P10 floor the objective is (1 − λ) × expected + λ × P10 for the smallest λ in 0, 0.05 … 1 that meets it; none → `infeasible` with the most cautious split. | `AllocationEngineTest.riskAndMinimums` |
+| DC-OPT-4 | "Keep the minimum cash" caps the capital at cash and bank less the minimum cash. | `DecisionRegisterIT.allocation` |
+
+### Action Board (DC-ACT)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-ACT-1 | Each scoring run turns its findings, and the scorecard's weakest areas scoring under 60, into recommendations, one row per source (`insight:<rule>:<subject>`, `health:<area>`), kept across runs: status and note stay; a source the run no longer produces becomes inactive. | `DecisionRegisterIT.actionBoard` |
+| DC-ACT-2 | What each rule recommends, its horizon and confidence: cash → protect cash (3 months, high); stock-out → order (3, high); credit breach → review credit (3, medium); budget overrun → hold back spending (3, medium); expense / discount / returns / stock-loss spikes → find out why (3, medium); manual entries → review them (3, low); supplier price rise → talk to the supplier (6, low); write-offs → reduce losses (6, medium); low margin → review price or cost (6, medium); discount excess → tighten discounts (6, medium); loss branch → turnaround plan (12, medium); unprofitable customer → review terms (6, low); weak health area → improve it (12, low). | `DcActionRulesTest` |
+| DC-ACT-3 | Expected effect = the finding's amount; for leaks measured over 3 months (low margin, discount excess, write-offs, loss branch) or 12 months (unprofitable customer by profit) it is spread over the horizon (amount × horizon ÷ window); one-off figures count once; none when the finding has no amount. | `DcActionRulesTest.impact` |
+| DC-ACT-4 | Rank = urgency points (critical 100, warning 50, information 10) × confidence (high 1, medium 0.7, low 0.4) + 10 × log10(1 + expected effect). | `DcActionRulesTest.rank`, `DecisionRegisterIT.actionBoard` |
+| DC-ACT-5 | Audiences as DC-INS-8. A reader sees the open ones (proposed, accepted) by default; filter by status and horizon. | `DecisionRegisterIT.actionBoard` |
+| DC-ACT-6 | Accept, dismiss (with a reason) or reopen; "Register a decision" opens a draft linked to it, which closes it (`registered`, once). | `DecisionRegisterIT.actionBoard` |
+
+### Decision Register (DC-DEC)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-DEC-1 | A decision has a title, a reason, an owner (an active user of the company, default the creator), dates to carry out and review, and expected figures per metric (net revenue, gross profit, net profit, operating expenses) and month. | `DecisionRegisterIT.decisionRegister` |
+| DC-DEC-2 | Expected figures come from a stored business scenario run (its scenario side, every month, all four metrics) or are typed in (at most 240 rows, `YYYY-MM`, each metric once a month); a draft can be edited. | `DecisionRegisterIT.decisionRegister` |
+| DC-DEC-3 | Life: draft → submitted → approved / rejected → implemented → reviewed; cancelled from draft or submitted. With an approval workflow for entity type `decision` the submit raises an approval request (snapshot amount = expected net profit) and the approvals inbox decides (`approval.decided` applies it); without one, a holder of `decision:approve` who did not submit it decides. | `DecisionRegisterIT.decisionRegister`, `.approvalsInbox` |
+| DC-DEC-4 | At approval the forecast without the decision is frozen per metric and month: the scenario run's baseline side, else the latest stored forecast (not withheld) of net revenue, gross profit and net profit (`baselineSource`). | `DecisionRegisterIT.decisionRegister` |
+| DC-DEC-5 | Actuals are the income statement of each complete month from the books (the caller's branch scope); shown live while approved or implemented, frozen at review with the outcome and lessons. | `DecisionRegisterIT.decisionRegister` |
+| DC-DEC-6 | Per month: variance = actual − expected, lift = actual − without; totals per metric with lifts over months that have both figures. The page says a difference shows what changed, not that the decision caused it. | `DcActionRulesTest.totals`, `DecisionRegisterIT.decisionRegister` |
+| DC-DEC-7 | Implemented decisions whose review date has come raise alerts of type `decision_review_due` ("Decisions due for review", daily, bell + e-mail, weekly repeat, to `decision:approve`). | `DecisionRegisterIT.decisionRegister` |
+| DC-DEC-8 | Readers without `decision:finance` see the decision but not its figures. Every change is audited (`DcAuditEvent`). | `DecisionRegisterIT.decisionRegister` |
+
+### Retention (DC-RET-4)
+
+Recommendations no run has produced for the retention period (`DcSetting.retentionDays`) are deleted unless a decision
+was registered from them; Monte Carlo jobs go with the other finished jobs (DC-RET-3). A decision keeps its expected
+figures when its scenario is archived and purged (the run link becomes empty).
+
+### Screens
+
+- `/decision/actions` — Action Board (`decision:view`): status and horizon filters with counts, one card per
+  recommendation with its effect, horizon, confidence and links (finding, scorecard, simulate, register a decision).
+- `/decision/analysis` — Goals and optimization (`decision:finance`; working needs `decision:simulate`): goal seek, tornado,
+  Monte Carlo (variables, correlation of two, seed, histogram), capital allocation.
+- `/decision/decisions` and `/decision/decisions/:id` — Decision Register: list with status filter and "review due",
+  new-decision form (from a simulation or typed in), detail with the next steps the reader may take, the table of
+  expected, without and actual figures, outcome and lessons; a notice while the approvals inbox decides.
+- Settings → Approval workflows lists "Decision Center decisions" (entity type `decision`).
+
+### Gate evidence (DC-6)
+
+- Engines by hand: goal seek 1 000 + 50x = 2 000 → 20; 1 000 − (x − 10)² = 900 → roots 0 and 20, 0 chosen; out of
+  reach → upper bound; hump → interior 12.3. Monte Carlo: same seed same draws; correlation 0.7 recovered within 0.02 on
+  10 000 draws with marginal means and deviations kept; a contradictory 3 × 3 matrix refused; Cholesky [[1, .6], [.6, 1]]
+  → 0.6 / 0.8; Φ⁻¹(0.975) = 1.95996; uniform −10…30 → P50 ≈ 10, chance of loss ≈ 25 %. Allocation: stock 0.5 then 0.2
+  a unit after 40, marketing 0.3 → 40 / 60, return 38, P10 27; equipment paying only from 60 → 60 / 40, return 52 (greedy
+  would miss it); P10 floor 30 → all to the safe option, floor 50 infeasible; minimum 30 respected; flat curves leave 70.
+- API (`DecisionRegisterIT`, 12 months: revenue 10 000, cost of sales 6 000, salaries 2 000; cash 74 000): target net
+  profit 36 000 over 12 months from 24 000 → volume +25 %, price +10 %, unit cost −16.67 %, fixed costs −50 %; all
+  levers together reach 36 000; 1 000 000 is out of reach → volume 100 % gives 72 000 (upper). Tornado: price ±10 %
+  → 12 000…36 000 first; volume ±10 % → 19 200…28 800. Monte Carlo (2 000 draws, ~0.6 s): same seed → same P10/P50;
+  P50 23 735 around the baseline 24 000; correlation 0.9 widens P10–P90 from 18 087 to 24 542. Allocation by hand
+  40 / 60; minimum cash 70 000 → only 4 000 can be invested; 80 000 → refused. Action Board: cash 74 000 under a minimum
+  of 80 000 → "protect cash", effect 6 000, critical, high, rank 137.7822; dismissal needs a reason and survives the next
+  run; registered once; stale advice purged. Decision from a "volume +10 %" run: 3 months × 4 metrics, net profit
+  expected 2 400; submitter cannot approve (403); approver approves → baseline 2 000 from the run, expected lift 1 200;
+  implemented → review-due alert; reviewed. A decision on the last two closed months: actual 2 000 each against 2 500
+  (variance −500), frozen at review, total 4 000. With a workflow for `decision`: request at submit, the route refuses,
+  the inbox approves with its comment. A `decision:view` reader sees no figures and cannot analyse; another company
+  sees nothing; nothing posted (journal, stock ledger, payments, budgets); authorization matrices.
+
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 
 Checked with read-only queries on the live database, company DEMO:
@@ -551,6 +686,10 @@ Checked with read-only queries on the live database, company DEMO:
 | DEV-11 | One alert type `decision_warning` for all early warnings, not one per warning. | The subject key names the warning; one type keeps the alert settings page short. | open |
 | DEV-12 | The overall health score is computed when read, from the stored area scores and today's weights. | A weight change shows at once and the trend compares like with like. | open |
 | DEV-13 | `audit.anomalies` is not run by the Decision Center; it counts manual entries to cash, bank or revenue per month by the same definition and links to the report. | The report needs the report-centre permission and a request object; the count is what the anomaly test needs. | open |
+| DEV-14 | Decision approval uses the approvals engine only when the company adds a workflow for entity type `decision`; otherwise the register's own rule applies (a holder of `decision:approve` who did not submit it). | The ADR's extension point 8 asks for the existing approvals framework; a company without a workflow still needs a separation-of-duties rule, and quarry/expense documents follow the same "workflow if configured" pattern. | open |
+| DEV-15 | Capital allocation uses exact dynamic programming on a step grid for every curve shape instead of greedy marginal allocation for concave curves plus a bounded search otherwise. | One method is simpler to test and is exact on the grid in both cases (equal to greedy for concave curves); 12 options × 400 steps stay well under a second. | open |
+| DEV-16 | Monte Carlo draws levers of the business scenario engine; sales → receivables / stock links through DSO / DIO are not drawn (cash = today's cash plus monthly net profit). | The cash-flow engine is a separate model (DC-CF); drawing it per iteration is a later step if the owner wants it. | open |
+| DEV-17 | Optimization of discounts or prices per product under margin limits is not a separate DC-6 optimizer; DC-1's pricing simulator already finds the best discount and the price for a target margin (DC-PRC-5/6). | No duplicate engine. | open |
 | DEV-2 | `ReportEngine.readContext` builds a report context without the report permission check. | The Decision Center has its own permissions; a user with `decision:finance` but no report-centre permission must still see the overview. Read-only. | open |
 
 ## Owner sign-off table
@@ -589,7 +728,11 @@ Developers propose; the owner decides.
 | Demand defaults (DC-DEM-2/3/4) | 90-day pace; lead time 14 days without a rule; safety 7 days; order up to 30 days; dead 180 days; slow 180, overstock 365 days of cover | open |
 | Who sees demand planning (DC-4) | `decision:view` (stock values included) | open |
 | Who may draft a purchase request (DC-DEM-6) | `decision:approve` + `purchase_request:create` | open |
-| Decision Register approval roles (DC-6) | proposed in DC-6 | open |
+| Decision Register approval roles (DC-DEC-3) | submit with `decision:simulate`; approve, carry out and review with `decision:approve`, never by the submitter; or an approval workflow for `decision` | open |
+| Goal-seek ranges and sensitivity steps (DC-GS-1, DC-SEN-1) | volume −50…100, price −30…50, discounts ±10 points, costs ±50; steps 10 % / 2 points | open |
+| Monte Carlo limits (DC-MC-1) | 100–10 000 draws, 10 variables, default seed 1 | open |
+| Action Board rules, effect and rank (DC-ACT-2/3/4) | as DC-ACT-2..4 | open |
+| Who receives "decisions due for review" (DC-DEC-7) | `decision:approve` | open |
 | Data categories allowed to an external LLM (DC-7) | aggregates only | open |
 | Forecasts visible outside finance? | no | open |
 | Demo history for the DC-3 gate | see DEMO data assessment | open |
