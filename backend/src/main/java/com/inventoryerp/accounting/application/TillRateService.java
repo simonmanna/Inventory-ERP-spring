@@ -1,0 +1,360 @@
+package com.inventoryerp.accounting.application;
+
+import com.inventoryerp.kernel.audit.AuditService;
+import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.web.ApiException;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * ADR-S106: the rates a till uses for a currency other than the company's own (extension; no Nest counterpart).
+ *
+ * <p>A till currency has a rate for taking payment ({@code till_buy}) and, unless the company uses one rate for both
+ * directions, a rate for giving it out as change or a refund ({@code till_sell}). Both are functional units per 1
+ * unit of the currency, entered together and decided together.
+ *
+ * <p>A till rate is never overwritten: every change is a new row that keeps the rate it replaced, who entered it and
+ * why. {@link CurrencyService#upsertRate}, which replaces a row with the same pair, time and type, refuses these types.
+ */
+@Service
+public class TillRateService {
+
+    /** Rate type of the rate for taking payment. */
+    public static final String BUY = "till_buy";
+
+    /** Rate type of the rate for giving change or a refund. */
+    public static final String SELL = "till_sell";
+
+    /** Rate policy context of the till. */
+    public static final String CONTEXT = "pos";
+
+    private static final int MAX_DECIMALS = 8;
+    private static final BigDecimal MAX_RATE = new BigDecimal("10000000000");
+
+    /** One side's rate in force: its row, the rate and since when it applies. */
+    public record InForce(String rateId, BigDecimal rate, Instant since) {}
+
+    /** The two rates in force for a currency; with one rate for both directions {@code sell} is the buy rate. */
+    public record Pair(InForce buy, InForce sell) {}
+
+    /** A new rate as entered; {@code sellRate} is left out by a company that uses one rate. */
+    public record Entry(String currencyCode, BigDecimal buyRate, BigDecimal sellRate, Instant effectiveAt,
+            String reason) {}
+
+    private final JdbcClient jdbc;
+    private AuditService audit;
+
+    public TillRateService(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Autowired(required = false)
+    void setAudit(AuditService audit) {
+        this.audit = audit;
+    }
+
+    static boolean isTillType(Object rateType) {
+        return BUY.equals(rateType) || SELL.equals(rateType);
+    }
+
+    /** Whether a till rate waits for a second person. On unless the company switched it off. */
+    public boolean approvalRequired() {
+        return jdbc.sql("SELECT \"requireApprovedRate\" FROM \"FxRatePolicy\" WHERE \"organizationId\" = ? AND"
+                + " context = ?").params(org(), CONTEXT).query(Boolean.class).optional().orElse(true);
+    }
+
+    /** The company's till-rate policy. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> policy() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("context", CONTEXT);
+        out.put("requireApproval", approvalRequired());
+        return out;
+    }
+
+    /** Store whether a till rate needs a second person. */
+    @Transactional
+    public Map<String, Object> savePolicy(boolean requireApproval) {
+        jdbc.sql("INSERT INTO \"FxRatePolicy\" (id, \"organizationId\", context, \"rateType\", \"requireApprovedRate\","
+                        + " \"allowStatedRate\", \"updatedBy\") VALUES (?, ?, ?, ?, ?, false, ?) ON CONFLICT"
+                        + " (\"organizationId\", context) DO UPDATE SET \"requireApprovedRate\" ="
+                        + " EXCLUDED.\"requireApprovedRate\", \"updatedBy\" = EXCLUDED.\"updatedBy\", \"updatedAt\" = ?")
+                .params(UUID.randomUUID().toString(), org(), CONTEXT, BUY, requireApproval, TenantContext.userId(),
+                        ts(Instant.now()))
+                .update();
+        Map<String, Object> out = policy();
+        audited("FxRatePolicy", CONTEXT, "update", new LinkedHashMap<>(out));
+        return out;
+    }
+
+    /**
+     * Enter a new rate for {@code e.currencyCode()}. It replaces nothing: the rows before it stay as they were. The
+     * rate waits as {@code pending} when the company's policy asks for a second person, and is in force from its
+     * stated time or its approval, whichever is later.
+     */
+    @Transactional
+    public Map<String, Object> enter(Entry e, boolean singleRate) {
+        String org = org();
+        String base = ForeignCash.functional(jdbc, org);
+        String code = e.currencyCode() == null ? "" : e.currencyCode().trim().toUpperCase();
+        if (code.isEmpty()) {
+            throw ApiException.badRequest("currencyCode should not be empty");
+        }
+        if (code.equalsIgnoreCase(base)) {
+            throw ApiException.badRequest(code + " is the company's own currency; it has no till rate");
+        }
+        String reason = e.reason() == null ? "" : e.reason().trim();
+        if (reason.length() < 3) {
+            throw ApiException.badRequest("Give the reason for the new rate");
+        }
+        BigDecimal buy = checked("buyRate", e.buyRate());
+        BigDecimal sell = null;
+        if (singleRate) {
+            if (e.sellRate() != null && e.sellRate().compareTo(buy) != 0) {
+                throw ApiException.badRequest(code + " uses one rate for both directions; leave sellRate out, or switch "
+                        + code + " to two rates");
+            }
+        } else {
+            if (e.sellRate() == null) {
+                throw ApiException.badRequest("Give the rate for giving change (sellRate), or switch " + code
+                        + " to one rate");
+            }
+            sell = checked("sellRate", e.sellRate());
+            if (sell.compareTo(buy) < 0) {
+                throw ApiException.badRequest("The rate for giving change (" + plain(sell) + ") cannot be lower than the"
+                        + " rate for taking payment (" + plain(buy) + ")");
+            }
+        }
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant from = e.effectiveAt() == null ? now : e.effectiveAt().truncatedTo(ChronoUnit.MILLIS);
+        if (from.isBefore(now.minusSeconds(60))) {
+            throw ApiException.badRequest("A till rate cannot start in the past");
+        }
+        if (from.isBefore(now)) {
+            from = now;
+        }
+        // One entry at a time per currency: the rate replaced and the free moment are read under this lock.
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?))::text").param("till-rate:" + org + ":" + code)
+                .query(String.class).list();
+        while (taken(org, code, base, from)) {
+            from = from.plusMillis(1);
+        }
+        Pair before = inForce(code, now, singleRate);
+        boolean pending = approvalRequired();
+        String status = pending ? "pending" : "approved";
+        String buyId = insert(org, code, base, from, now, buy, BUY, status, reason,
+                before == null ? null : before.buy().rate());
+        String sellId = sell == null ? null : insert(org, code, base, from, now, sell, SELL, status, reason,
+                before == null ? null : before.sell().rate());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("currencyCode", code);
+        out.put("baseCurrency", base);
+        out.put("effectiveAt", from);
+        out.put("status", status);
+        out.put("reason", reason);
+        out.put("buy", side(buyId, buy, before == null ? null : before.buy().rate()));
+        out.put("sell", sell == null ? null : side(sellId, sell, before == null ? null : before.sell().rate()));
+        return out;
+    }
+
+    /**
+     * The rates in force for {@code currencyCode} at {@code at}, or {@code null} when the company has no approved rate
+     * yet. The sell rate is the one entered with the buy rate in force; without one, or with {@code singleRate}, the
+     * buy rate serves both directions. Opens no transaction of its own.
+     */
+    public Pair inForce(String currencyCode, Instant at, boolean singleRate) {
+        String org = org();
+        String base = ForeignCash.functional(jdbc, org);
+        record Row(String id, BigDecimal rate, Timestamp asOf, Instant since) {}
+        Row buy = jdbc.sql("SELECT id, rate, \"asOf\", greatest(\"asOf\", coalesce(\"approvedAt\", \"asOf\")) AS since"
+                        + " FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND \"fromCode\" = ? AND \"toCode\" = ? AND"
+                        + " \"rateType\" = ? AND status = 'approved' AND greatest(\"asOf\", coalesce(\"approvedAt\","
+                        + " \"asOf\")) <= ? ORDER BY \"asOf\" DESC LIMIT 1")
+                .params(org, currencyCode, base, BUY, ts(at))
+                .query((rs, n) -> new Row(rs.getString("id"), rs.getBigDecimal("rate"), rs.getTimestamp("asOf"),
+                        instant(rs.getTimestamp("since"))))
+                .optional().orElse(null);
+        if (buy == null) {
+            return null;
+        }
+        InForce buySide = new InForce(buy.id(), buy.rate(), buy.since());
+        if (singleRate) {
+            return new Pair(buySide, buySide);
+        }
+        InForce sellSide = jdbc.sql("SELECT id, rate FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND"
+                        + " \"fromCode\" = ? AND \"toCode\" = ? AND \"rateType\" = ? AND status = 'approved' AND"
+                        + " \"asOf\" = ?")
+                .params(org, currencyCode, base, SELL, buy.asOf())
+                .query((rs, n) -> new InForce(rs.getString("id"), rs.getBigDecimal("rate"), buy.since()))
+                .optional().orElse(buySide);
+        return new Pair(buySide, sellSide);
+    }
+
+    /**
+     * Every till rate the company entered, newest first; for one currency when {@code currencyCode} is given. Each row
+     * says which rate it replaced, who entered and who approved it, when, and why.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> history(String currencyCode, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT r.id, r.\"fromCode\", r.\"rateType\", r.rate, r.\"previousRate\","
+                + " r.\"asOf\", r.status, r.reason, r.\"createdBy\", r.\"createdAt\", r.\"approvedBy\", r.\"approvedAt\","
+                + " nullif(btrim(concat_ws(' ', cu.\"firstName\", cu.\"lastName\")), '') AS \"createdByName\","
+                + " nullif(btrim(concat_ws(' ', au.\"firstName\", au.\"lastName\")), '') AS \"approvedByName\""
+                + " FROM \"CurrencyRate\" r LEFT JOIN \"User\" cu ON cu.id = r.\"createdBy\""
+                + " LEFT JOIN \"User\" au ON au.id = r.\"approvedBy\""
+                + " WHERE r.\"organizationId\" = ? AND r.\"rateType\" IN (?, ?)");
+        List<Object> params = new ArrayList<>(List.of(org(), BUY, SELL));
+        if (currencyCode != null && !currencyCode.isBlank()) {
+            sql.append(" AND r.\"fromCode\" = ?");
+            params.add(currencyCode.trim().toUpperCase());
+        }
+        sql.append(" ORDER BY r.\"asOf\" DESC, r.\"rateType\" ASC LIMIT ?");
+        params.add(Math.max(1, Math.min(limit, 500)));
+        return jdbc.sql(sql.toString()).params(params).query((rs, n) -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            Instant asOf = instant(rs.getTimestamp("asOf"));
+            Instant approvedAt = instant(rs.getTimestamp("approvedAt"));
+            String status = rs.getString("status");
+            m.put("id", rs.getString("id"));
+            m.put("currencyCode", rs.getString("fromCode"));
+            m.put("side", BUY.equals(rs.getString("rateType")) ? "buy" : "sell");
+            m.put("rate", num(rs.getBigDecimal("rate")));
+            m.put("previousRate", num(rs.getBigDecimal("previousRate")));
+            m.put("effectiveAt", asOf);
+            m.put("inForceSince", !"approved".equals(status) ? null
+                    : approvedAt != null && approvedAt.isAfter(asOf) ? approvedAt : asOf);
+            m.put("status", status);
+            m.put("reason", rs.getString("reason"));
+            m.put("enteredBy", rs.getString("createdBy"));
+            m.put("enteredByName", rs.getString("createdByName"));
+            m.put("enteredAt", instant(rs.getTimestamp("createdAt")));
+            m.put("approvedBy", rs.getString("approvedBy"));
+            m.put("approvedByName", rs.getString("approvedByName"));
+            m.put("approvedAt", approvedAt);
+            return m;
+        }).list();
+    }
+
+    /**
+     * The decision on a pending till rate ({@link CurrencyService#decideRate} has already checked that it is pending
+     * and that the caller did not enter it). The rate entered with it, the other direction of the same moment, gets
+     * the same decision, so the two rates of a currency never come from different entries. An approval is refused
+     * while a rate entered later is already approved: the older one would take over from it. Returns the ids of the
+     * rows decided.
+     */
+    static List<String> decide(JdbcClient jdbc, String org, Map<String, Object> row, boolean approve, String me) {
+        Object from = row.get("fromCode");
+        Object to = row.get("toCode");
+        Object asOf = row.get("asOf");
+        if (approve) {
+            boolean newer = jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND"
+                            + " \"fromCode\" = ? AND \"toCode\" = ? AND \"rateType\" IN (?, ?) AND status = 'approved'"
+                            + " AND \"asOf\" > ?)")
+                    .params(org, from, to, BUY, SELL, asOf).query(Boolean.class).single();
+            if (newer) {
+                throw ApiException.conflict("A newer rate for " + from + " is already approved; reject this one");
+            }
+        }
+        return jdbc.sql("UPDATE \"CurrencyRate\" SET status = ?, \"approvedBy\" = ?, \"approvedAt\" = ? WHERE"
+                        + " \"organizationId\" = ? AND \"fromCode\" = ? AND \"toCode\" = ? AND \"asOf\" = ? AND"
+                        + " \"rateType\" IN (?, ?) AND status = 'pending' RETURNING id")
+                .params(approve ? "approved" : "rejected", me, ts(Instant.now().truncatedTo(ChronoUnit.MILLIS)), org,
+                        from, to, asOf, BUY, SELL)
+                .query(String.class).list();
+    }
+
+    private boolean taken(String org, String code, String base, Instant asOf) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND \"fromCode\" = ?"
+                        + " AND \"toCode\" = ? AND \"asOf\" = ? AND \"rateType\" IN (?, ?))")
+                .params(org, code, base, ts(asOf), BUY, SELL).query(Boolean.class).single();
+    }
+
+    private String insert(String org, String code, String base, Instant asOf, Instant now, BigDecimal rate,
+            String type, String status, String reason, BigDecimal previous) {
+        String id = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"CurrencyRate\" (id, \"organizationId\", \"fromCode\", \"toCode\", \"asOf\", rate, source,"
+                        + " \"createdBy\", \"rateType\", status, reason, \"previousRate\", \"createdAt\") VALUES (?, ?, ?,"
+                        + " ?, ?, ?, 'till', ?, ?, ?, ?, ?, ?)")
+                .params(id, org, code, base, ts(asOf), rate, TenantContext.userId(), type, status, reason, previous,
+                        ts(now))
+                .update();
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("fromCode", code);
+        values.put("toCode", base);
+        values.put("rateType", type);
+        values.put("rate", plain(rate));
+        values.put("previousRate", previous == null ? null : plain(previous));
+        values.put("effectiveAt", asOf.toString());
+        values.put("status", status);
+        values.put("reason", reason);
+        audited("CurrencyRate", id, "create", values);
+        return id;
+    }
+
+    private static Map<String, Object> side(String id, BigDecimal rate, BigDecimal previous) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", id);
+        m.put("rate", num(rate));
+        m.put("previousRate", num(previous));
+        return m;
+    }
+
+    private static BigDecimal checked(String field, BigDecimal rate) {
+        if (rate == null || rate.signum() <= 0) {
+            throw ApiException.badRequest(field + " must be greater than zero");
+        }
+        BigDecimal r = rate.stripTrailingZeros();
+        if (r.scale() > MAX_DECIMALS) {
+            throw ApiException.badRequest(field + " takes at most " + MAX_DECIMALS + " decimals");
+        }
+        if (r.compareTo(MAX_RATE) >= 0) {
+            throw ApiException.badRequest(field + " is too large");
+        }
+        return r.scale() < 0 ? r.setScale(0) : r;
+    }
+
+    private void audited(String entity, String entityId, String action, Map<String, Object> values) {
+        if (audit != null && TenantContext.optionalOrganizationId() != null) {
+            audit.recordWithCommand(AuditInput.of(entity, entityId, action, null, values));
+        }
+    }
+
+    static String plain(BigDecimal v) {
+        return v.stripTrailingZeros().toPlainString();
+    }
+
+    /** A rate as a plain JSON number: no trailing zeros, never in exponent form. */
+    public static BigDecimal num(BigDecimal v) {
+        if (v == null) {
+            return null;
+        }
+        BigDecimal r = v.stripTrailingZeros();
+        return r.scale() < 0 ? r.setScale(0) : r;
+    }
+
+    private static Timestamp ts(Instant i) {
+        return Timestamp.valueOf(i.atOffset(ZoneOffset.UTC).toLocalDateTime());
+    }
+
+    private static Instant instant(Timestamp t) {
+        return t == null ? null : t.toLocalDateTime().toInstant(ZoneOffset.UTC);
+    }
+
+    private static String org() {
+        return TenantContext.organizationId();
+    }
+}

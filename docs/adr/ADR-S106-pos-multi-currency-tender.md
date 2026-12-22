@@ -1,8 +1,10 @@
 # ADR-S106 — A till takes payment in several currencies
 
 - Status: **accepted as a design** (owner, 2026-12-21: the plan was approved together with a reviewer's six additions).
-  **Nothing is built yet.** Each phase below is its own pull request, and the phase that builds a rule updates this
-  file. Until then the code behaves as ADR-S076 says: the till takes the company's currency only
+  **Built so far: MC-1**, the set-up (till rates, till currencies, drawer accounts, notes and coins, the refund-policy
+  setting, the release switch). No sale, shift or receipt reads it yet. Each phase below is its own pull request, and
+  the phase that builds a rule updates this file. Until MC-2 and MC-3 the code behaves as ADR-S076 says: the till takes
+  the company's currency only
 - Builds on: [ADR-S054](ADR-S054-shared-fx-resolution-realised-fx.md) (rate resolution),
   [ADR-S076](ADR-S076-foreign-currency-treasury.md) (accounts held in a currency, carrying value, realised FX),
   [ADR-S082](ADR-S082-fx2-functional-currency-rate-policies.md) (rate types, approval, policies per context)
@@ -94,6 +96,13 @@ Cash rounding stays a rule of the functional currency: a cash leg in any currenc
 - New policy context `pos`. Its default is: approved rates only, and a second person approves (`currency:approve`; the
   person who entered a rate cannot decide on it, as `CurrencyService.decideRate` already rules). A shop with one manager
   switches the second person off in the rate policy; then a rate is in force as entered.
+- The `pos` policy holds one choice, second person or not, and is read and saved through the till's own route
+  (`/pos/till-rates/policy`, `currency:policy` to change it). It is not one of the ten contexts of ADR-S082: those choose
+  among the four general rate types, and a till uses its own two.
+- The two rates of one entry are decided together: approving or rejecting either one decides both, so the buy and the
+  sell rate in force always come from the same entry.
+- A pending rate cannot be approved once a rate entered after it is approved; it would take over from the newer one.
+  It can be rejected.
 - A rate is in force from its stated time or its approval, whichever is later. A rate cannot start in the past.
 - **A till rate is never overwritten.** Every change is a new row. The general rate route replaces a row that has the
   same pair, time and type; the till-rate path does not use it. A database guard, like the evidence guards of V826,
@@ -156,9 +165,13 @@ rows: no existing sum can add two currencies by accident.
 
 ### 10. Denominations are data
 
-Notes and coins are rows per currency (`CurrencyDenomination`: face value, note or coin, active, order), for the
-functional currency too. Shift counts, quick-cash buttons and change suggestions read them. The lists in the client code
-stop being the source. Starter lists are seeded as rows that a company can edit.
+Notes and coins are rows per currency (`CurrencyDenomination`: face value, note or coin, active), for the functional
+currency too. They are listed largest first, so there is no order to maintain, and "note or coin" may be left empty.
+Shift counts, quick-cash buttons and change suggestions read them. The lists in the client code stop being the source.
+
+A currency a company never set up answers with a starter list: the list the shift-close count already uses for that
+currency in the web client, and the usual 1-2-5 steps for a currency without one. Adding a till currency stores the
+starter list as rows, for that currency and for the company's own, and from then on the company edits the rows.
 
 ### 11. Shift
 
@@ -273,7 +286,7 @@ been reviewed.
 | Phase | Content | Migrations |
 |---|---|---|
 | MC-0 | This ADR, number reservations | none |
-| MC-1 | Till rates (two types, reason, history, guard, policy context), till currencies, drawer accounts, denominations, refund-policy setting, release switch, their routes | rate types and guard; till set-up tables |
+| MC-1 (built) | Till rates (two types, reason, history, guard, policy context), till currencies, drawer accounts, denominations, refund-policy setting, release switch, their routes | V870 rate types and guard; V871 till set-up tables |
 | MC-2 | Tender in a till currency, change legs, refunds, receipts, offline replay | tender columns on `Payment`, cash-out lines |
 | MC-3 | Shift per currency: open, movements, close, over/short, banking, X/Z reports | shift currency tables |
 | MC-3.5 | The reconciliation gate. Stop for sign-off | none expected |
@@ -318,6 +331,8 @@ All are additions. A client that sends none of the new fields is served as befor
 | 4 | An entered rate replaces a row with the same pair, time and type | Still so for the general rate types. A till rate is insert-only, has a reason, and keeps the rate it replaced |
 | 5 | A refund pays back functional amounts | Three pay-out policies; the value refunded is unchanged |
 | 6 | Notes and coins are lists in the client code | Rows per currency |
+| 7 | `GET /pos/settings` has no `multiCurrency` key | It returns `multiCurrency` (allowed refund policies and the default), for every company, with its defaults (built in MC-1) |
+| 8 | No routes under `/pos/till-currencies`, `/pos/till-rates`, `/pos/denominations` | Eleven new routes (built in MC-1; listed in `docs/spec/pos.md`) |
 
 ## Points still open for the owner
 

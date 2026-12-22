@@ -1307,7 +1307,7 @@ Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `p
 organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
 Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
 
-### Multi-currency tender (ADR-S106; design accepted 2026-12-21, nothing built yet)
+### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 built)
 
 A till will take payment in several currencies in one sale and give change in any currency its drawer holds
 ([ADR](../adr/ADR-S106-pos-multi-currency-tender.md): rules, three numeric proofs, phases MC-0 to MC-5). Nest has no
@@ -1319,6 +1319,60 @@ Until phases MC-2 and MC-3 are merged the present rule stands: POS tenders, chan
 company's currency only, and a tender into an account held in another currency is refused with "POS tenders must use
 the organization currency; convert foreign currency through treasury first". Each phase adds its own entry here with
 its routes, messages and tests.
+
+#### MC-1: set-up (V870–V871). No sale, shift or receipt reads it yet
+
+Off on an installation until `POS_MULTI_CURRENCY_ENABLED=true` (`TillCurrencySwitch`). While off, the three set-up
+writes marked ⏻ answer 409 "Taking payment in other currencies is not switched on for this installation" and
+`GET /pos/till-currencies` answers `enabled: false` with no currency.
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /pos/till-currencies[?cashRegisterId=]` | `pos:checkout` | What a till needs: `enabled`, `baseCurrency` (code, name, symbol, decimals, active face values) and each **active till currency that has a rate in force**: `rateMode`, `allowChange`, `buy` and `sell` (`rateId`, `rate`, `inForceSince`), face values, and `hasDrawer` when a register is named |
+| `GET /pos/till-currencies/setup` | `pos:read` | Every till currency, active or not: the same fields plus `isActive`, `sortOrder`, `pendingRates`, `drawerAccounts`, `ready`; and `requireRateApproval` |
+| `PUT /pos/till-currencies/{code}` ⏻ | `setting:update` | Add a currency or change `isActive`, `sortOrder`, `rateMode` (`single` \| `buy_sell`, default `buy_sell`), `allowChange`; a field left out keeps its value. The first save stores the starter notes of the currency and of the company's own currency |
+| `GET /pos/till-currencies/drawers[?cashRegisterId=]` | `cash_register:read` | The drawer account of each register per till currency |
+| `PUT /pos/till-currencies/{code}/drawers/{cashRegisterId}` ⏻ | `cash_register:update` | Name the drawer account (`accountId`): an active cash or petty-cash account held in that currency (ADR-S076) |
+| `POST /pos/till-rates` ⏻ (201) | `currency:update` | Enter a rate: `currencyCode`, `buyRate`, `sellRate` (left out with one rate), `effectiveAt` (left out = now), `reason`. Always new rows; `pending` when the policy asks for a second person |
+| `GET /pos/till-rates/history[?currencyCode=&limit=]` | `currency:read` | Every till rate, newest first: side, rate, the rate it replaced, effective time, in force since, status, reason, who entered and who approved it, when |
+| `GET /pos/till-rates/policy` | `currency:read` | `requireApproval` (default `true`) |
+| `PUT /pos/till-rates/policy` | `currency:policy` | Switch the second person on or off |
+| `GET /pos/denominations/{code}` | `pos:read` | Notes and coins of a currency, largest first; `starter: true` while the company has stored none |
+| `PUT /pos/denominations/{code}` | `setting:update` | Replace the list (`denominations[]`: `faceValue`, `kind` `note` \| `coin` or empty, `isActive`) |
+| `PATCH /pos/settings` → `multiCurrency` | `setting:update` | `refundPolicies` (subset of `base_original`, `tender_original`, `tender_current`; default `[base_original]`) and `defaultRefundPolicy` (one of the allowed). `GET /pos/settings` returns it with its defaults |
+
+A pending till rate is decided through the existing `POST /currencies/rates/{id}/approve|reject` (`currency:approve`);
+either row of an entry decides both. `POST /currencies/rates` keeps refusing the types `till_buy` and `till_sell`, and
+`GET /fx-rate-policies` keeps its ten contexts.
+
+Rules and their messages:
+
+- Rates: "Give the reason for the new rate" · "buyRate must be greater than zero" · "buyRate takes at most 8 decimals" ·
+  "The rate for giving change (X) cannot be lower than the rate for taking payment (Y)" · "Give the rate for giving
+  change (sellRate), or switch CCY to one rate" · "CCY uses one rate for both directions; leave sellRate out, or switch
+  CCY to two rates" · "A till rate cannot start in the past" (more than 60 seconds back) · "effectiveAt must be a valid
+  ISO 8601 date string" · "CCY is not one of the company's till currencies; add it first".
+- Approval: "You cannot approve or reject an exchange rate you entered" (403, existing) · "A newer rate for CCY is
+  already approved; reject this one" (409).
+- A till rate row cannot be changed or deleted in the database (trigger `CurrencyRate_till_rate_guard`): the one change
+  allowed is pending to approved or rejected. "CurrencyRate <id> is a till rate and cannot be updated; enter a new
+  rate instead".
+- A rate is in force from the later of its stated time and its approval. The sell rate in force is the one entered with
+  the buy rate in force; with one rate, or when that entry has no sell rate, the buy rate serves both directions.
+- Till currencies: "CCY is the company's own currency; a till currency is another currency" · "Currency CCY is not in
+  the currency list" (404) · "Currency CCY is not active".
+- Drawers: "Cash register not found" (404) · "Account not found" (404) · "Account 1234 is not active" · "A drawer
+  account must be a cash account; 1234 is not" · "Account 1234 is not held in CCY; a CCY drawer needs a cash account
+  held in CCY" · "Drawer account 1234 still holds CCY 25; bank it before changing the account".
+- Notes and coins: "faceValue must be greater than zero" · "CCY amounts take at most N decimals" · "Face value 5 is
+  listed twice" · "Keep at least one note or coin of CCY active".
+- Refund setting: "multiCurrency.refundPolicies should not be empty" · "multiCurrency.defaultRefundPolicy must be one of
+  the allowed refund policies: …".
+
+Tests: `TillRateIT` (two rates and their ids, one rate, second person and paired decision, older pending rate, history
+and the database guard, effective time, refusals, company isolation) and `TillCurrencySetupIT` (add and change a
+currency, drawers, notes and coins, refund setting, company isolation, permissions, release switch). The new routes are
+covered by `AuthorizationMatrixIT` and `GetRouteSweepIT`, and the three new tables by `TenantRowSecurityIT`.
 
 ## Status
 
