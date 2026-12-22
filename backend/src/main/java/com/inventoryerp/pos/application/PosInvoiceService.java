@@ -562,13 +562,14 @@ public class PosInvoiceService {
             throw ApiException.badRequest("Set a quantity before billing: " + String.join(", ", unquantified));
         }
         String timing = stockPostingTiming();
+        List<Map<String, Object>> toIssue = notIssued(orderId, orgId, items);
         String atpMode = settings.resolveString("inventory.atpMode", SettingContext.EMPTY);
         if (atpMode != null && !"post_commit".equals(atpMode)) {
-            atpCheck(items, atpMode, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
+            atpCheck(toIssue, atpMode, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                     : (String) dto.get("cashSessionId"), orderId);
         }
-        assertBlockedItemsInStock(items, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
-                : (String) dto.get("cashSessionId"));
+        assertBlockedItemsInStock(toIssue, order.get("cashSessionId") != null
+                ? (String) order.get("cashSessionId") : (String) dto.get("cashSessionId"));
         if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
             assertVariantsChosen(items, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                     : (String) dto.get("cashSessionId"));
@@ -874,12 +875,14 @@ public class PosInvoiceService {
      *
      * <p>The same pass refuses a bill with a stock-moving line when the till has no stock location at all (no active
      * register location, no {@code pos.stockLocationId}, and more than one warehouse): its stock job could only fail.
+     *
+     * <p>{@code items} leaves out the lines already issued ({@link #notIssued}).
      */
     private void assertBlockedItemsInStock(List<Map<String, Object>> items, String cashSessionId) {
+        String orgId = org();
         if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
             return;
         }
-        String orgId = org();
         String warehouse = locations.resolve(orgId, sessionLocation(cashSessionId));
         Map<List<String>, BigDecimal> need = new LinkedHashMap<>();
         for (Map<String, Object> it : items) {
@@ -2374,6 +2377,24 @@ public class PosInvoiceService {
 
     // ─── reservations / fiscal ───
 
+    /** Whether the order's stock was already issued (its stock posting finished). */
+    private boolean stockIssued(String orderId, String orgId) {
+        return orderId != null && jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE \"orderId\" = ? AND"
+                + " \"organizationId\" = ? AND status = 'done'").params(orderId, orgId).query(Long.class).single() > 0;
+    }
+
+    /**
+     * The order's lines whose stock has not been issued yet. Under an order-level stock timing the goods of a line may
+     * have left before the bill: what is on hand now belongs to other sales, so availability is not asked again for
+     * them. A line added after that issue is still checked.
+     */
+    private List<Map<String, Object>> notIssued(String orderId, String orgId, List<Map<String, Object>> items) {
+        Set<String> issued = new java.util.HashSet<>(jdbc.sql("SELECT unnest(\"postedLineKeys\") FROM"
+                + " \"StockPostingJob\" WHERE \"orderId\" = ? AND \"organizationId\" = ? AND status = 'done'")
+                .params(orderId, orgId).query(String.class).list());
+        return items.stream().filter(it -> !issued.contains(String.valueOf(it.get("id")))).toList();
+    }
+
     private void reserveForInvoice(Map<String, Object> invoice, String orderId) {
         String mode = reservations.mode();
         if (mode == null || "none".equals(mode)) {
@@ -2382,8 +2403,7 @@ public class PosInvoiceService {
         String orgId = org();
         // T-1: stock already issued for this order (posted at confirmation) is not reserved again — such a
         // reservation would never be consumed.
-        if (orderId != null && jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE \"orderId\" = ? AND"
-                + " \"organizationId\" = ? AND status = 'done'").params(orderId, orgId).query(Long.class).single() > 0) {
+        if (stockIssued(orderId, orgId)) {
             return;
         }
         String warehouse = saleLocation(invoice); // IIP P2-1: at the till, where the sale issues

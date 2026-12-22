@@ -320,7 +320,7 @@ export function WastePage() {
               <k.icon className="h-8 w-8 shrink-0 text-muted-foreground" />
               <div className="min-w-0">
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">{k.label}</p>
-                {k.value === null ? <Skeleton className="mt-1 h-6 w-20" /> : <p className={`truncate text-lg font-semibold tabular-nums ${k.tone}`}>{k.value}</p>}
+                {k.value === null && summary.isError ? <p className="text-lg">—</p> : k.value === null ? <Skeleton className="mt-1 h-6 w-20" /> : <p className={`truncate text-lg font-semibold tabular-nums ${k.tone}`}>{k.value}</p>}
               </div>
             </CardContent>
           </Card>
@@ -453,7 +453,9 @@ export function WastePage() {
       )}
 
       {tab === 'summary' && (
-        summary.isLoading ? <Skeleton className="h-64 w-full" /> : summary.data && (
+        summary.isLoading ? <Skeleton className="h-64 w-full" /> : summary.isError ? (
+          <Card><CardContent className="p-8 text-center text-destructive">{errMsg(summary.error, tx('Failed to load the summary'))}</CardContent></Card>
+        ) : summary.data && (
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardContent className="space-y-3 p-4">

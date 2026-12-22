@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { api } from '@/lib/api';
-import { useIdempotencyKey } from '@/lib/idempotency';
+import { idempotentPost } from '@/lib/idempotent-request';
+import { notifyApiError } from '@/lib/api-error';
 import { apiMessage, notify } from '@/lib/notify';
 import { dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
@@ -50,7 +51,6 @@ export default function ProductImportPage() {
   const [fileName, setFileName] = useState<string | null>(null);
   const [fileErrors, setFileErrors] = useState<string[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const applyKey = useIdempotencyKey();
 
   const runs = useQuery({
     queryKey: ['product-import-runs'],
@@ -64,11 +64,10 @@ export default function ProductImportPage() {
   });
 
   const applyMut = useMutation({
-    mutationFn: async () => (await api.post<Run>(`${BASE}/apply`, {
+    mutationFn: () => idempotentPost<Run>(`${BASE}/apply`, {
       rows, previewToken: preview?.previewToken, approve: true, fileName,
-    }, applyKey.config())).data,
+    }),
     onSuccess: (r) => {
-      applyKey.settle();
       notify.success(tx('Products imported'), `${r.runCode} · ${r.createdCount} ${tx('new')}, ${r.updatedCount} ${tx('updated')}`);
       setPreview(null);
       setRows([]);
@@ -77,8 +76,7 @@ export default function ProductImportPage() {
       qc.invalidateQueries({ queryKey: ['products'] });
     },
     onError: (e) => {
-      applyKey.settle(e);
-      notify.error(apiMessage(e, tx('Import failed')));
+      notifyApiError(e, tx('Import failed'));
       if ((e as { response?: { status?: number } })?.response?.status === 409) setPreview(null);
     },
   });

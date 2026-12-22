@@ -381,6 +381,12 @@ public class ReplenishmentService {
                 + " \"InventoryReplenishmentAlert\" a" + where, params, q);
     }
 
+    /**
+     * Dismiss an open alert: its rule stays quiet until stock recovers and falls again. An alert that was asked for but
+     * that no document answers any more (none was ever raised, or it was cancelled, rejected or has arrived) is closed
+     * instead ({@code resolved}, with the reason), so the next scan raises the rule again while stock is short; before,
+     * nothing could close it and it silenced its rule for good. An alert a live document answers is refused.
+     */
     @Transactional
     public Map<String, Object> dismiss(String id, Map<String, Object> dto) {
         if (blank(dto.get("reason"))) {
@@ -392,10 +398,25 @@ public class ReplenishmentService {
                 + " \"updatedAt\" = " + NOW + " WHERE id = ? AND \"organizationId\" = ? AND status = 'open'")
                 .params(str(dto.get("reason")), id, org()).update();
         if (n == 0) {
-            throw ApiException.badRequest("Only an open alert can be dismissed");
+            return closeUnanswered(id, str(dto.get("reason")));
         }
         audit.recordInTx(AuditInput.of("InventoryReplenishmentAlert", id, "update", Obj.of("status", "open"),
                 Obj.of("status", "dismissed", "reason", dto.get("reason"))));
+        return alert(id);
+    }
+
+    private Map<String, Object> closeUnanswered(String id, String reason) {
+        Map<String, Object> a = SqlRows.one(jdbc.sql("SELECT id, status, \"documentType\", \"documentId\","
+                + " \"productId\", \"variantId\" FROM"
+                + " \"InventoryReplenishmentAlert\" WHERE id = ? AND \"organizationId\" = ? AND status IN ('requested',"
+                + " 'requisitioned') FOR UPDATE").params(id, org()));
+        if (a == null || a.get("documentId") != null && !answerOver(a)) {
+            throw ApiException.badRequest("Only an open alert can be dismissed");
+        }
+        jdbc.sql("UPDATE \"InventoryReplenishmentAlert\" SET status = 'resolved', \"statusReason\" = ?, \"resolvedAt\" = "
+                + NOW + ", \"updatedAt\" = " + NOW + " WHERE id = ?").params("Closed: " + reason, id).update();
+        audit.recordInTx(AuditInput.of("InventoryReplenishmentAlert", id, "update", Obj.of("status", a.get("status")),
+                Obj.of("status", "resolved", "reason", reason)));
         return alert(id);
     }
 
@@ -511,17 +532,19 @@ public class ReplenishmentService {
                 rule.get("maxQty") == null ? null : SqlRows.dec(rule, "maxQty"),
                 rule.get("reorderQty") == null ? null : SqlRows.dec(rule, "reorderQty"));
         Map<String, Object> live = SqlRows.one(jdbc.sql("SELECT id, status, \"documentType\", \"documentId\","
-                + " \"documentNumber\" FROM \"InventoryReplenishmentAlert\" WHERE"
+                + " \"documentNumber\", \"productId\", \"variantId\" FROM \"InventoryReplenishmentAlert\" WHERE"
                 + " \"ruleId\" = ? AND \"organizationId\" = ? AND status IN " + LIVE + " FOR UPDATE")
                 .params(ruleId, org()));
         boolean shortOnHand = available.compareTo(min) < 0;
-        if (live != null && !"open".equals(live.get("status")) && suggested.signum() > 0 && answerDied(live)) {
-            // IPR S5: the transfer or request that answered the alert was cancelled or rejected: its incoming supply
-            // is gone, so the alert opens again (refreshed) and counts as raised (automatic request, notification).
+        if (live != null && !"open".equals(live.get("status")) && suggested.signum() > 0 && answerOver(live)) {
+            // IPR S5: the transfer or request that answered the alert was cancelled or rejected, or all its goods have
+            // arrived and stock is still short: no more supply comes from it, so the alert opens again (refreshed) and
+            // counts as raised (automatic request, notification).
             jdbc.sql("UPDATE \"InventoryReplenishmentAlert\" SET status = 'open', \"statusReason\" = ?, \"onHand\" = ?,"
                     + " reserved = ?, available = ?, incoming = ?, \"suggestedQty\" = ?, \"updatedAt\" = " + NOW
                     + " WHERE id = ?")
-                    .params("Re-opened: " + humanDocument(live) + " was cancelled or rejected", onHand, reserved,
+                    .params("Re-opened: " + humanDocument(live) + (answerDied(live)
+                            ? " was cancelled or rejected" : " brings no more goods and stock is still short"), onHand, reserved,
                             available, incoming, suggested, live.get("id"))
                     .update();
             return new Checked((String) live.get("id"), false, 0);
@@ -582,6 +605,40 @@ public class ReplenishmentService {
         List<String> status = jdbc.sql("SELECT status::text FROM \"" + table + "\" WHERE id = ? AND \"organizationId\" = ?")
                 .params(id, org()).query(String.class).list();
         return status.isEmpty() || "cancelled".equals(status.getFirst()) || "rejected".equals(status.getFirst());
+    }
+
+    /**
+     * {@link #answerDied}, or nothing more will come from the document: the transfer has finished, every purchase order
+     * line made from the request has arrived (or was cancelled, or its order closed), or every production order planned
+     * from the request has ended.
+     */
+    private boolean answerOver(Map<String, Object> alert) {
+        if (answerDied(alert)) {
+            return true;
+        }
+        String over = switch (String.valueOf(alert.get("documentType"))) {
+            case "stock_transfer" -> "SELECT EXISTS (SELECT 1 FROM \"StockTransfer\" WHERE id = :id AND"
+                    + " \"organizationId\" = :org AND status::text IN ('completed', 'reversed'))";
+            case "purchase_request" -> "SELECT EXISTS (SELECT 1 FROM \"PurchaseRequest\" WHERE id = :id AND"
+                    + " \"organizationId\" = :org AND status::text = 'converted') AND NOT EXISTS (SELECT 1 FROM"
+                    + " \"PurchaseOrderLine\" l JOIN \"PurchaseRequestLine\" r ON r.id = l.\"requestLineId\" JOIN"
+                    + " \"PurchaseOrder\" o ON o.id = l.\"purchaseOrderId\" WHERE r.\"purchaseRequestId\" = :id AND"
+                    + " l.\"organizationId\" = :org AND l.\"productId\" = :product AND (:variant::text IS NULL OR"
+                    + " l.\"variantId\" = :variant::text) AND o.\"deletedAt\" IS NULL AND o.status::text NOT IN"
+                    + " ('received', 'closed', 'cancelled') AND l.quantity - l.\"receivedQuantity\" -"
+                    + " l.\"cancelledQuantity\" > 0)";
+            case "production_request" -> "SELECT EXISTS (SELECT 1 FROM \"ProductionRequest\" WHERE id = :id AND"
+                    + " \"organizationId\" = :org AND status::text = 'planned') AND NOT EXISTS (SELECT 1 FROM"
+                    + " \"ProductionRequestLine\" r JOIN \"ProductionPlanLine\" p ON p.\"planId\" = r.\"plannedLineId\""
+                    + " AND p.\"productId\" = r.\"productId\" JOIN \"ProductionOrder\" o ON o.id = p.\"generatedOrderId\""
+                    + " WHERE r.\"requestId\" = :id AND r.\"organizationId\" = :org AND r.\"productId\" = :product AND"
+                    + " (:variant::text IS NULL OR p.\"variantId\" = :variant::text) AND o.status::text NOT IN"
+                    + " ('completed', 'cancelled'))";
+            default -> null;
+        };
+        return over != null && jdbc.sql(over).param("id", alert.get("documentId")).param("org", org())
+                .param("product", alert.get("productId")).param("variant", alert.get("variantId"))
+                .query(Boolean.class).single();
     }
 
     private static String humanDocument(Map<String, Object> alert) {
