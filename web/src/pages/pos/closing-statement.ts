@@ -11,7 +11,7 @@ import { dateAs } from '@/lib/format';
 const W = 44;
 
 import { orgCur } from '@/features/pos/currency';
-const orgName = () => useAuthStore.getState().organization?.name || 'ABILIZ CAFE AND PATISSERIE';
+const orgName = () => useAuthStore.getState().organization?.name ?? '';
 const money = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
 const cur = (n: number | string | null | undefined) => `${orgCur()} ${money(n)}`;
 
@@ -88,7 +88,7 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
   const totals = p.totals ?? {};
 
   out.push('='.repeat(W));
-  out.push(center(orgName().toUpperCase()));
+  if (orgName()) out.push(center(orgName().toUpperCase()));
   out.push(center('CASH REGISTER CLOSING'));
   out.push(center('STATEMENT SUMMARY'));
   out.push('-'.repeat(W));

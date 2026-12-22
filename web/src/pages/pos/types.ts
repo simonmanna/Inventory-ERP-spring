@@ -225,6 +225,9 @@ export interface XReport {
     /** Net revenue, ex-tax. */
     netRevenue: string;
     taxTotal: string;
+    /** Everything taken back in this shift, incl. tax; `noReceiptReturns` is the part without a receipt (absent when none). */
+    refundedTotal?: string;
+    noReceiptReturns?: string;
     /** Revenue and VAT reversed by refunds rung in this shift. */
     refundedRevenue?: string;
     refundedTax?: string;
@@ -490,6 +493,8 @@ export interface CreditStatus {
   /** Headroom left, or null when there is no limit. */
   available: number | null;
   creditHold: boolean;
+  /** Whether a customer without a limit may buy on account (absent on an older server). */
+  allowUnlimited?: boolean;
 }
 
 /* ============== Order → Invoice → Receipt (DDD split) ============== */

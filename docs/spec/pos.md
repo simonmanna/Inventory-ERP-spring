@@ -1631,6 +1631,15 @@ added by the check: `PosTillCurrencySaleIT.refusedSaleMayBeSentAgain` and
 `.blindCashierIsNotToldWhatTheDrawerHolds`, the close answer in `PosTillShiftCurrencyIT`, and
 `shift-tracked-accounts.test.ts`.
 
+### Till rehearsal in a shop (2026-12-22, branch `fix/retail-till-rehearsal`; awaiting owner approval)
+
+A shop day on the retail till, checked against the ledger; the list of changes is in
+[pos-retail.md](pos-retail.md) ("Till rehearsal"). What a café or rental till gets from it: receipt names that continue
+on the next row with amount columns that grow, the service charge and rounding in rows of their own, the payments of a
+mixed sale, the credit rule on `GET /pos/customers/{id}/credit`, the approval kinds `no_sale` and `cash_out`, product
+pictures that stay, returns without a receipt in the X/Z and period reports. The rule that the open orders of a floor
+stop a shift from closing is unchanged there.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

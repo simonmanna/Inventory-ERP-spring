@@ -23,8 +23,8 @@ import { offlineOp, routePosWrite } from './pos-sync';
  */
 
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { api } from '@/lib/api';
-import { getApiBaseUrl } from '@/lib/api';
+import { api, getApiBaseUrl } from '@/lib/api';
+import { useOnline } from '@/lib/offline/reachability';
 
 export interface QueuedSale {
   organizationId?: string;
@@ -246,6 +246,8 @@ export async function submitSaleOperation(endpoint: string, input: any, key: str
       await idbPut({ ...sale, failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data }, FAILED_STORE);
       await removePending(key);
       if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+      // Refused while the cashier waited: they have the reason and the cart. Only a sale sent later is kept for review.
+      if (!prior) await discardFailed(key);
     }
     throw error;
   }
@@ -519,6 +521,16 @@ export async function replayAll(onResult?: (sale: QueuedSale, result: 'ok' | 'er
   return unresolved;
 }
 
+/**
+ * Whether the server runs on the till's own PC: then there is no connection to watch. Reached by any other address, over
+ * the internet or the shop's network, it can be out of reach while the till is not.
+ */
+export function serverOnThisPc(apiBase: string = getApiBaseUrl(), page: string = window.location.href): boolean {
+  let host: string;
+  try { host = new URL(apiBase || '/', page).hostname; } catch { return false; }
+  return host === 'localhost' || host === '[::1]' || /^127\./.test(host);
+}
+
 /* ====================== React hook ====================== */
 
 export interface OfflineQueueState {
@@ -536,18 +548,23 @@ export interface OfflineQueueState {
  *   4. Auto-replay on a 15s timer whenever online && pending.length > 0 (previously replay fired only on
  *      the browser online event — which never fires without internet, so queued sales were stuck in IndexedDB forever).
  *
- * With `monitor: false` (connection mode "offline" — a local-only install
- * where the API and database run on this PC) none of the connectivity work
- * runs: no health polling, no online/offline listeners, no auto-replay timers.
- * `online` is always true and only the cheap pending-count poll remains, so a
- * payment interrupted by a stopped service can still be retried by hand.
+ * With `monitor: false` (a local-only install, the API and database on this PC) none of the connectivity work runs: no
+ * health polling, no online/offline listeners, no timers. `online` is always true.
+ *
+ * In both modes the sales are sent as soon as a request that got no answer is followed by one that did (the app-wide
+ * reachability of `lib/offline/reachability.ts`): nobody has to press anything after an outage.
+ *
+ * `onSent` runs after sales were sent, to read again what they changed.
  *
  * Returns the live state for the badge + indicator.
  */
 export function useOfflineQueue(
-  { monitor = true }: { monitor?: boolean } = {},
+  { monitor = true, onSent }: { monitor?: boolean; onSent?: () => void } = {},
 ): Omit<OfflineQueueState, 'failed'> & { replay: () => Promise<void> } {
-  const [online, setOnline] = useState<boolean>(true); // start optimistic; health check will correct
+  const [healthy, setOnline] = useState<boolean>(true); // start optimistic; health check will correct
+  /** What the last requests of the till say, sooner than the next health check. */
+  const answered = useOnline();
+  const online = !monitor || (healthy && answered);
   const [pending, setPending] = useState<QueuedSale[]>([]);
   const [replaying, setReplaying] = useState(false);
   const healthCheckRef = useRef<number | null>(null);
@@ -562,16 +579,23 @@ export function useOfflineQueue(
   }, []);
 
   // Replay function - defined early so it can be used in useEffects
+  const running = useRef(false);
+  const onSentRef = useRef(onSent);
+  onSentRef.current = onSent;
   const replay = useCallback(async () => {
-    if (replaying) return;
+    if (running.current) return; // the timers, the focus event and the button may ask at the same time
+    running.current = true;
     setReplaying(true);
     try {
-      await replayAll();
+      let sent = false;
+      await replayAll((_sale, result) => { if (result === 'ok') sent = true; });
       setPending(await listPending());
+      if (sent) onSentRef.current?.();
     } finally {
+      running.current = false;
       setReplaying(false);
     }
-  }, [replaying]);
+  }, []);
 
   // Store replay in ref for use in other useEffects
   useEffect(() => {
@@ -582,6 +606,13 @@ export function useOfflineQueue(
   useEffect(() => {
     if (!monitor) setOnline(true);
   }, [monitor]);
+
+  // The server answers again: send what was sold meanwhile.
+  const wasAnswered = useRef(true);
+  useEffect(() => {
+    if (answered && !wasAnswered.current) void replayRef.current?.();
+    wasAnswered.current = answered;
+  }, [answered]);
 
   // Wire up online/offline listeners as fast-path hints only
   useEffect(() => {

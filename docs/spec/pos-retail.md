@@ -209,3 +209,58 @@ and unit-tested but not yet tried on devices (runbook §1, §6).
 10. Gift cards (`/pos/gift-cards`, `gift_card` tender, 2195 liability), no-receipt returns (`/pos/returns/no-receipt`,
     2196 clearing), POS fiscal recovery routes, buy-X-get-Y promotions and promotions / default lists on walk-in POS
     bills (Nest priced POS bills from the catalog only).
+
+## Till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; **deviations awaiting owner approval**)
+A whole shop day was run on the retail till: two tills, scans, sizes, price lists, discounts, split payment, gift card,
+parked sale, sale without a connection, returns with and without a receipt, cash movements and every report, each step
+checked against the ledger. The points below came out of it. No migration, no new route; every answer only gains keys.
+
+### Server
+1. **Closing a shift in a shop.** In retail mode a shift answers for its own parked sales, and for those of its branch
+   that no open shift answers for. A sale parked on till 2 no longer stops till 1 from closing. Café and rental tills keep
+   the rule of one floor per branch (`SessionReconciliation.heldOrdersOf`).
+2. **Printed receipt** (`ReceiptLayout`). An item name continues on the next row instead of being cut at a fixed column
+   (four sizes of one drink printed the same text), and the amount columns grow with the largest amount. A discounted
+   bill whose prices hold the tax starts with the total of the goods, less the discount. The service charge and the
+   rounding have rows of their own and are no item lines (`serviceCharge`, `rounding` on the receipt answer). A sale paid
+   in several ways lists each payment (`payments`), where it said only MIXED.
+3. **`GET /pos/settings` → `receipt`** `{businessName, contact[], taxId, footer}`: the head and foot the server prints, so
+   that a receipt the till prints itself (no connection) carries the shop's own details.
+4. **Reports.** The rounding and the service charge of a bill are groups of their own ("Rounding", "Service charge"),
+   with no quantity, instead of "Uncategorised" items. A return without a receipt counts in the refunds of the X/Z report
+   (`totals.noReceiptReturns`, part of `refundedTotal`) and of the daily, weekly and monthly summary.
+5. **`GET /pos/customers/{id}/credit` → `allowUnlimited`**: whether a customer without a limit may buy on account
+   (organisation setting `credit.allowUnlimited`). The till showed "No limit" and the server refused the sale.
+6. **Approval kinds** of `POST /pos/override/verify`: `no_sale` (right `pos:override`) and `cash_out` (right
+   `cash_session:cash_out`), so that a manager approves both with a PIN alone.
+7. **`GET /cash-sessions/{id}/drop-targets` → `expenses`** `[{id, code, name}]`: the expense accounts a cash-out may go to.
+   The till offered every account of the ledger. Cost of goods is left out: goods are bought through purchasing.
+8. **`GET /pos/auth/staff` → `canSell`, `canApproveShift`**: the handover offers only people who can take payments, and
+   managers who may approve it.
+9. **Product pictures.** The signed address of a file stays the same for a quarter of an hour (it is valid 45 to 60
+   minutes), the download limit counts per file, and the browser may keep a picture until its address expires. Every
+   refresh of the product list used to download all pictures again until the limit left the tiles empty.
+
+### Till
+1. The panel, the payment window, the customer display and the printed bill show the prices the server charges (price
+   list, carton price, promotion), with the tax in a row of its own; amounts have the decimals of the currency.
+2. A sale that needs a manager is approved once, before the payment window opens, with every reason in one window.
+3. Payment: the typed amount counts as the payment, so *Settle* needs no *Add* first; the change shows while typing; a
+   barcode scanned into the amount box is put back and named; the window does not close while a payment is on its way.
+4. Returns are taken on the till: scan the receipt or find the sale, enter what comes back, a supervisor approves.
+5. A scan is a scan wherever the cursor stands, also right after a search by name; a code read in part is refused.
+6. Cash in / cash out ask "where does it come from / go to" in groups (expenses, petty cash and safe, bank and mobile
+   money, loans), and a cash-out is approved with the manager's PIN.
+7. A till whose shift belongs to a colleague says so at once (drawers not shared) and offers the ways on: the cashier's own
+   shift, or taking the till over. The top bar names the till and the cashier, in amber for a shift of an earlier day.
+8. Sales made without a connection are sent as soon as the server answers again; the till shows that it is offline. A
+   refusal the cashier has already seen is not kept as a failed sale. No check runs where the server is on the same PC.
+9. Parked sales have a list without tables, guests and order types; one is given up in a window that asks why.
+10. A line that asks for more than there is says "Only n in stock". The sale is not stopped.
+11. Reports speak of cashiers, leave out tables and order types, show no decimals for a currency without them, and say
+    that they are loading instead of showing a day of zeros.
+12. A cashier starts on the till after signing in (the dashboard has nothing for them), the kitchen pages are not in the
+    menu of a shop, and messages no longer cover *Close shift* and *Log off*.
+
+The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
+flow is unchanged.

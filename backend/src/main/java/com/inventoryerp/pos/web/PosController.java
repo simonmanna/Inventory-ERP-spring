@@ -126,7 +126,7 @@ public class PosController {
     @GetMapping("/settings")
     @RequirePermissions(Permissions.POS__READ)
     public Map<String, Object> getSettings() {
-        return settings.getPosSettings();
+        return settings.getTillSettings();
     }
 
     @PostMapping("/operation-approval")

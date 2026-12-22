@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { PAPER_COLUMNS, billText, lineDiscount, wrapText, type BillInput } from '../bill-text';
+
+const shop = { businessName: 'Corner Shop', contact: ['Plot 1, Main Street', 'Tel: 0700 000 000'], taxId: '1000000000', footer: 'Goods sold are not returned.\nThank you!' };
+const bill = (over: Partial<BillInput>): string => billText({
+  type: 'bill', shop, lines: [{ name: 'Cola 300 ml', quantity: 2, unitPrice: 2500, discountPercent: 0 }], total: 5000,
+  currency: 'UGX', decimals: 0, ...over,
+});
+const flat = (s: string) => s.replace(/\s+/g, ' ');
+
+describe('the receipt a till prints without the server', () => {
+  it("carries the shop's own head, tax number and foot", () => {
+    const text = bill({});
+    expect(text).toContain('CORNER SHOP');
+    expect(text).toContain('Plot 1, Main Street');
+    expect(text).toContain('TIN: 1000000000');
+    expect(text).toContain('Goods sold are not returned.');
+  });
+
+  it('prints no name at all rather than another business when the shop is not known', () => {
+    const first = bill({ shop: {} }).split('\n').slice(0, 3);
+    expect(first[0]).toBe('='.repeat(PAPER_COLUMNS));
+    expect(first[1]).toBe('-'.repeat(PAPER_COLUMNS));
+    expect(bill({ shop: {} })).toContain('Thank you for your visit!');
+  });
+
+  it('keeps every row inside the paper, with long names and amounts over a million', () => {
+    const text = bill({
+      lines: [
+        { name: 'Single malt whisky aged eighteen years 70 cl gift box', quantity: 12, unitPrice: 1250000, discountPercent: 0 },
+        { name: 'Water', quantity: 1, unitPrice: 1000, discountPercent: 0 },
+      ],
+      total: 15001000,
+    });
+    for (const row of text.split('\n')) expect(row.length).toBeLessThanOrEqual(PAPER_COLUMNS);
+    expect(text).toContain('15,000,000');
+    expect(flat(text)).toContain('gift box');
+  });
+
+  it('shows rows that lead to the total: line discounts, the order discount and cash rounding', () => {
+    const text = flat(bill({
+      lines: [
+        { name: 'Cola', quantity: 2, unitPrice: 2500, discountPercent: 10 },
+        { name: 'Beer', quantity: 1, unitPrice: 5000, discountPercent: 0, discountAmount: 500 },
+      ],
+      discountAmount: 900, discountPercent: 10, total: 8100, rounding: 50,
+    }));
+    expect(text).toContain('(discount 10%: -500)');
+    expect(text).toContain('(discount: -500)');
+    expect(text).toContain('Subtotal UGX 10,000');
+    expect(text).toContain('Discount -UGX 1,900');
+    expect(text).toContain('Rounding UGX 50');
+    expect(text).toContain('TOTAL UGX 8,100');
+  });
+
+  it('says what was paid by each method, and the change', () => {
+    const paid = { tenders: [{ method: 'cash', amount: 3000 }, { method: 'mobile_money', amount: 2000 }], tendered: 10000, change: 5000 };
+    const text = flat(bill({ paid, methodLabel: (m) => (m === 'cash' ? 'Cash' : 'Mobile Money'), info: ['Receipt: T1-000012', 'Cashier: Ann'] }));
+    expect(text).toContain('Receipt: T1-000012');
+    expect(text).toContain('Paid: Cash UGX 3,000');
+    expect(text).toContain('Paid: Mobile Money UGX 2,000');
+    expect(text).toContain('Cash tendered UGX 10,000');
+    expect(text).toContain('Change UGX 5,000');
+  });
+
+  it('prints no prices on a kitchen ticket', () => {
+    const text = bill({ type: 'kot' });
+    expect(text).toContain('KITCHEN ORDER TICKET');
+    expect(text).not.toContain('2,500');
+    expect(text).not.toContain('TIN');
+  });
+});
+
+describe('line discount and wrapping', () => {
+  it('takes an amount off the whole line, never more than the line', () => {
+    expect(lineDiscount({ name: 'x', quantity: 1, unitPrice: 400, discountPercent: 0, discountAmount: 500 })).toBe(400);
+    expect(lineDiscount({ name: 'x', quantity: 4, unitPrice: 1000, discountPercent: 25 })).toBe(1000);
+  });
+
+  it('breaks at blanks and cuts a word that is too long', () => {
+    expect(wrapText('one two three', 7)).toEqual(['one two', 'three']);
+    expect(wrapText('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij']);
+    expect(wrapText('', 5)).toEqual(['']);
+  });
+});

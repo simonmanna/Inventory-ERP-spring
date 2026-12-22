@@ -1,22 +1,19 @@
-import { useAuthStore } from '@/stores/auth.store';
 import { useMemo, useState } from 'react';
 import { Printer, Download, X, CheckCircle2 } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { toast } from 'sonner';
+import { useAuthStore } from '@/stores/auth.store';
+import { usePosSettings } from '@/features/pos/api';
+import { orgCur } from '@/features/pos/currency';
+import { TENDER_KIND_LABEL } from '@/features/pos/payment-accounts';
+import { currencyDecimals } from '@/lib/format';
+import { printHtml } from '@/lib/print-html';
 import { tx } from '@/lib/i18n/tx';
+import { billText, type BillPaid, type ReceiptLine } from './bill-text';
 
-export interface ReceiptLine {
-  name: string;
-  quantity: number;
-  unitPrice: number;
-  discountPercent: number;
-  note?: string;
-  /** Selected modifier names, e.g. ["Large", "Extra shot"]. Printed under the item. */
-  modifiers?: string[];
-  variantName?: string;
-  accompanimentNames?: string[];
-}
+export type { ReceiptLine } from './bill-text';
 
 interface Props {
   open: boolean;
@@ -37,111 +34,19 @@ interface Props {
   grandTotal?: number;
   /** ADR-S099: the bill's service charge (net of tax), printed as its own row. */
   serviceCharge?: { label: string; amount: number };
-  onPrint?: () => void;
+  /** Rows under the shop's head: receipt number, time, who served. */
+  info?: string[];
+  /** Tax added to the prices, and what cash rounding added or took off. */
+  tax?: number;
+  rounding?: number;
+  /** A sale made without the server: what was paid and given back. */
+  paid?: BillPaid;
+  /** Prints through the server. Absent, or answered with false: the browser prints what the preview shows. */
+  onPrint?: () => void | Promise<boolean | void>;
 }
 
-const money = (n: number | string) => Number(n || 0).toLocaleString();
-const currencyOf = () => useAuthStore.getState().organization?.currencyCode ?? '';
-const ugx = (n: number | string) => `${currencyOf()} ${money(n)}`;
-
-/**
- * Build a standalone 80mm monospace thermal document for the bill / KOT and
- * print it through a hidden iframe — the same isolated-print mechanism the
- * settlement receipt uses. `window.print()` on the app page pulls in the whole
- * UI; this prints only the ticket.
- */
-function buildThermalHtml(p: {
-  type: 'bill' | 'kot';
-  lines: ReceiptLine[];
-  total: number;
-  discountPercent?: number;
-  discountAmount?: number;
-  orderTypeLabel?: string;
-  tableLabel?: string;
-  customerName?: string;
-  subtitle?: string;
-  previousSubtotal?: number;
-  grandTotal?: number;
-  serviceCharge?: { label: string; amount: number };
-}): string {
-  const W = 44;
-  const out: string[] = [];
-  const center = (s: string) => {
-    const pad = Math.max(0, Math.floor((W - s.length) / 2));
-    return ' '.repeat(pad) + s;
-  };
-  const two = (l: string, r: string) => {
-    const gap = Math.max(1, W - l.length - r.length);
-    return l + ' '.repeat(gap) + r;
-  };
-
-  out.push('='.repeat(W));
-  out.push(center('ABILIZ CAFE AND PATISSERIE'));
-  out.push(center('AFEE COMPLEX, KASANGA'));
-  out.push(center('Kampala, Uganda'));
-  out.push(center('Tel: +256757920771'));
-  if (p.orderTypeLabel) out.push(center(p.orderTypeLabel));
-  if (p.tableLabel) out.push(center(p.tableLabel));
-  if (p.customerName) out.push(center('Customer: ' + p.customerName));
-  if (p.subtitle) out.push(center(p.subtitle));
-  if (p.type === 'kot') out.push(center('** KITCHEN ORDER TICKET **'));
-  out.push('-'.repeat(W));
-
-  if (p.type === 'kot') {
-    // Kitchen ticket: quantity + item + modifiers/notes, no prices.
-    if (p.lines.length === 0) out.push(center(tx('No items')));
-    for (const it of p.lines) {
-      out.push(`${('x' + it.quantity).padStart(4)}  ${it.name.slice(0, W - 6)}`);
-      if (it.variantName) out.push(`       ${it.variantName}`);
-      if (it.accompanimentNames?.length) out.push(`       + ${it.accompanimentNames.join(', ')}`);
-      if (it.modifiers?.length) out.push(`       + ${it.modifiers.join(', ')}`);
-      if (it.note) out.push(`       Note: ${it.note}`);
-    }
-    out.push('-'.repeat(W));
-    out.push(center(tx('Prepare and serve with care')));
-  } else {
-    const descW = 26;
-    const qtyW = 3;
-    const priceW = 7;
-    const totalW = 5;
-    out.push(`${'Item'.padEnd(descW)} ${'Qty'.padStart(qtyW)} ${'Price'.padStart(priceW)} ${'Total'.padStart(totalW)}`);
-    out.push('-'.repeat(W));
-    if (p.lines.length === 0) out.push(center(tx('No items')));
-    let subtotal = 0;
-    for (const it of p.lines) {
-      const lineTotal = it.unitPrice * it.quantity;
-      subtotal += lineTotal;
-      out.push(
-        `${it.name.slice(0, descW).padEnd(descW)} ${String(it.quantity).padStart(qtyW)} ${money(it.unitPrice).padStart(priceW)} ${money(lineTotal).padStart(totalW)}`,
-      );
-      if (it.variantName) out.push(`  ${it.variantName}`);
-      if (it.accompanimentNames?.length) out.push(`  + ${it.accompanimentNames.join(', ')}`);
-      if (it.modifiers?.length) out.push(`  + ${it.modifiers.join(', ')}`);
-      if (it.discountPercent > 0) out.push(`  -${it.discountPercent}% disc`);
-      if (it.note) out.push(`  Note: ${it.note}`);
-    }
-    out.push('-'.repeat(W));
-    out.push(two('Subtotal', ugx(subtotal)));
-    if (p.discountPercent && p.discountPercent > 0) {
-      out.push(two(`Discount (${p.discountPercent}%)`, '-' + money(p.discountAmount ?? 0)));
-    }
-    if (p.serviceCharge && p.serviceCharge.amount > 0) {
-      out.push(two(p.serviceCharge.label, ugx(p.serviceCharge.amount)));
-    }
-    if (p.subtitle && p.previousSubtotal != null && p.grandTotal != null) {
-      out.push(two(tx('Previous Total'), ugx(p.previousSubtotal)));
-      out.push(two(tx('Additional Total'), ugx(p.total)));
-      out.push('='.repeat(W));
-      out.push(two(tx('Grand Total Due'), ugx(p.grandTotal)));
-    } else {
-      out.push('='.repeat(W));
-      out.push(two('TOTAL', ugx(p.total)));
-    }
-    out.push('-'.repeat(W));
-    out.push(center(tx('Thank you for your visit!')));
-  }
-
-  const text = out.join('\n');
+/** A standalone 80mm monospace document of the bill / KOT: printing the app's own page would pull in the whole UI. */
+function thermalHtml(text: string): string {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   return `<!DOCTYPE html>
@@ -171,20 +76,31 @@ function buildThermalHtml(p: {
 export const ReceiptPreview: React.FC<Props> = ({
   open, onClose, type, title, lines, total,
   discountPercent, discountAmount, orderTypeLabel, tableLabel, customerName,
-  subtitle, previousSubtotal, grandTotal, serviceCharge, onPrint,
+  subtitle, previousSubtotal, grandTotal, serviceCharge, info, tax, rounding, paid, onPrint,
 }) => {
   const [printed, setPrinted] = useState(false);
+  // The shop's own head and foot, kept on the device with the till settings.
+  const { data: posSettings } = usePosSettings();
+  const orgName = useAuthStore((st) => st.organization?.name);
+  const shop = posSettings?.receipt;
 
   const html = useMemo(
-    () => buildThermalHtml({
-      type, lines, total, discountPercent, discountAmount,
+    () => thermalHtml(billText({
+      type, lines, total, discountPercent, discountAmount, tax, rounding, info, paid,
       orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal, serviceCharge,
-    }),
-    [type, lines, total, discountPercent, discountAmount, orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal, serviceCharge],
+      shop: { ...shop, businessName: shop?.businessName || orgName },
+      currency: orgCur(), decimals: currencyDecimals(orgCur()),
+      methodLabel: (m) => TENDER_KIND_LABEL[m] ?? m.replace(/_/g, ' '),
+    })),
+    [type, lines, total, discountPercent, discountAmount, tax, rounding, info, paid, orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal, serviceCharge, shop, orgName],
   );
 
-  const doPrint = () => {
-    onPrint?.();
+  const doPrint = async () => {
+    const byServer = onPrint ? await onPrint() : false;
+    if (byServer === false && !(await printHtml(html))) {
+      toast.error(tx('This browser could not print. Download the receipt and print it from there.'));
+      return;
+    }
     setPrinted(true);
   };
 
@@ -202,7 +118,7 @@ export const ReceiptPreview: React.FC<Props> = ({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
-      <DialogContent className="sm:max-w-[420px] p-0 overflow-hidden">
+      <DialogContent className="sm:max-w-[420px] p-0 overflow-hidden" data-sale-receipt>
         <DialogHeader className="bg-gradient-to-r from-slate-700 to-slate-900 text-white p-4">
           <DialogTitle className="text-white text-base font-bold flex items-center gap-2">
             <Printer className="h-4 w-4" /> {title}
@@ -216,7 +132,6 @@ export const ReceiptPreview: React.FC<Props> = ({
           <div className="p-8 flex flex-col items-center justify-center min-h-[200px] text-center">
             <CheckCircle2 className="h-12 w-12 text-green-500 mb-3" />
             <p className="text-base font-semibold text-slate-800">{tx('Sent to printer')}</p>
-            <p className="text-sm text-slate-500 mt-1">{tx('The')} {type === 'kot' ? 'KOT' : 'bill'} {tx('has been sent to the thermal printer.')}</p>
           </div>
         ) : (
           <div className="bg-slate-200 p-4 flex justify-center">
@@ -233,7 +148,7 @@ export const ReceiptPreview: React.FC<Props> = ({
               <Download className="h-4 w-4 mr-1" /> {tx('Download HTML')}
             </Button>
             {!printed && (
-              <Button onClick={doPrint} style={{ background: '#16a34a' }}>
+              <Button onClick={() => void doPrint()} style={{ background: '#16a34a' }}>
                 <Printer className="h-4 w-4 mr-1" /> {tx('Print')} {type === 'kot' ? 'KOT' : tx('Bill')}
               </Button>
             )}

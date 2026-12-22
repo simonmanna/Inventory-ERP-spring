@@ -36,12 +36,20 @@ const DISPOSITIONS: Array<{ value: StockDisposition; label: string; hint: string
 const num = (v: string | number | null | undefined) => Number(v ?? 0);
 const fmtQty = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 3 });
 
-function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
+export function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
   const currency = useOrgCurrency();
   const [search, setSearch] = useState('');
   const debounced = useDebouncedValue(search, 300);
-  const { data, isLoading } = useReturnableInvoices(debounced.trim());
-  const rows = data ?? [];
+  const { data, isLoading, isFetching } = useReturnableInvoices(debounced.trim());
+  const rows = useMemo(() => data ?? [], [data]);
+  /** The number scanned or typed with Enter: its sale opens as soon as the list has it. */
+  const [wanted, setWanted] = useState('');
+  useEffect(() => {
+    if (!wanted || isFetching || debounced.trim() !== wanted) return;
+    setWanted('');
+    const hit = rows.find((r) => r.invoiceNumber.toLowerCase() === wanted.toLowerCase()) ?? (rows.length === 1 ? rows[0] : undefined);
+    if (hit) onPick(hit.id);
+  }, [wanted, isFetching, debounced, rows, onPick]);
 
   return (
     <Card>
@@ -54,7 +62,8 @@ function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
           <Input
             autoFocus
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setWanted(''); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setWanted(search.trim()); } }}
             placeholder={tx('Scan or type receipt # / customer name…')}
             className="pl-9"
           />
@@ -91,7 +100,14 @@ function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
   );
 }
 
-function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onChangeSale: () => void }) {
+export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
+  invoice: ReturnableInvoice;
+  onChangeSale: () => void;
+  /** At the till: cash goes back out of this shift's drawer. */
+  tillSessionId?: string;
+  /** At the till: called with the return recorded, in place of opening its page. */
+  onDone?: (refundId: string) => void;
+}) {
   const navigate = useNavigate();
   const currency = useOrgCurrency();
   const create = useCreateReturn();
@@ -120,8 +136,10 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
   const paidCash = refundTo !== 'store_credit'
     && invoice.tenders.some((t) => t.paymentMethod === 'cash' && num(t.amount) - num(t.refundedAmount) > 0);
   useEffect(() => {
-    if (!cashSessionId && registers.length === 1) setCashSessionId(registers[0].id);
-  }, [registers, cashSessionId]);
+    if (cashSessionId) return;
+    if (tillSessionId && registers.some((r) => r.id === tillSessionId)) setCashSessionId(tillSessionId);
+    else if (registers.length === 1) setCashSessionId(registers[0].id);
+  }, [registers, cashSessionId, tillSessionId]);
 
   const selections = invoice.lines
     .map((l) => ({ line: l, q: Math.min(num(qty[l.id]), num(l.remaining)) }))
@@ -162,7 +180,8 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
         toast.info(tx('Hand back {{amounts}}', { amounts: res.payoutLines!.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ') }), { duration: 15000 });
       }
       notifyRefundTips(res.tips, (v) => money(v, currency));
-      navigate(`/returns/${res.refundId}`, { replace: true });
+      if (onDone) onDone(res.refundId);
+      else navigate(`/returns/${res.refundId}`, { replace: true });
     } catch (e: any) {
       if (e?.response?.status === 409) {
         toast.info(tx('This return is already being processed.'));

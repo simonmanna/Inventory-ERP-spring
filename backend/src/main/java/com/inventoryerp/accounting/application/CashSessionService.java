@@ -1304,7 +1304,8 @@ public class CashSessionService {
     /**
      * POS readiness W3: where the cashier of an open shift may send drawer cash from the till. {@code safes} are the
      * cash and petty-cash accounts that are no register's drawer (a safe drop is a pay-out to one of them);
-     * {@code banks} are the bank accounts (a deposit through {@link #recordBankDeposit}). The cashier holds no
+     * {@code banks} are the bank accounts (a deposit through {@link #recordBankDeposit}); {@code expenses} are what a
+     * cash-out may be spent on, cost of goods left out (goods are bought through purchasing). The cashier holds no
      * {@code account:read}, so the till cannot list accounts itself. No balance is returned.
      */
     public Map<String, Object> dropTargets(String sessionId) {
@@ -1347,7 +1348,13 @@ public class CashSessionService {
                 safes.add(row);
             }
         }
-        Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks);
+        List<Map<String, Object>> expenses = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name FROM \"Account\" a"
+                + " JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
+                + " AND c.classification::text = 'expense' AND c.key <> 'cost_of_goods_sold' AND a.\"isActive\" = true"
+                + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.\"deprecatedAt\" IS NULL"
+                + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").param(organizationId));
+        Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks,
+                "expenses", expenses);
         List<Map<String, Object>> currencies = sessionCurrencies.shiftCurrencies(sessionId);
         if (!currencies.isEmpty()) {
             out.put("currencies", currencies);

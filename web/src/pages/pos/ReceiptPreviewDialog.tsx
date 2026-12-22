@@ -135,7 +135,7 @@ export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoice
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-[640px] p-0 overflow-hidden">
+      <DialogContent className="sm:max-w-[640px] p-0 overflow-hidden" data-sale-receipt>
         <DialogHeader className="bg-gradient-to-r from-slate-700 to-slate-900 text-white p-4">
           <DialogTitle className="text-white text-base font-bold flex items-center gap-2">
             <Printer className="h-4 w-4" /> {tx('Receipt')} {invoiceNumber ?? ''}

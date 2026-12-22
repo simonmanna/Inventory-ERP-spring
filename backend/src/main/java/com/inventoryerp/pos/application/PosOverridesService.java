@@ -50,7 +50,9 @@ public class PosOverridesService {
             "write_off", "pos:write_off",
             "shift_handover", "pos:override",
             // R-series: a no-sale drawer opening (retail.noSaleRequiresApproval)
-            "no_sale", "pos:override");
+            "no_sale", "pos:override",
+            // Cash taken out of the drawer at the till: the right the cash movement itself asks the approver for
+            "cash_out", "cash_session:cash_out");
 
     private static final String PIN_ONLY_SENTINEL = "pin-only-override";
     private static final SecureRandom RANDOM = new SecureRandom();

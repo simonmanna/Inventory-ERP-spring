@@ -2518,6 +2518,18 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
   `PosTillCatalogIT` (7), `PosReceiptHeaderTest`, web `w5-join-till.test.ts`
 - Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix
 
+### Retail till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; `docs/spec/pos-retail.md` "Till rehearsal"; no migration)
+- [x] No new route. Keys added: `GET /pos/settings` `receipt`; `GET /pos/customers/{id}/credit` `allowUnlimited`;
+  `GET /cash-sessions/{id}/drop-targets` `expenses`; `GET /pos/auth/staff` `canSell`, `canApproveShift`; receipts
+  `payments`, `serviceCharge`, `rounding`; reports `noReceiptReturns`; `POST /pos/override/verify` takes the kinds
+  `no_sale` and `cash_out`
+- [x] Shift close in retail mode answers for its own parked sales; signed picture addresses are stable and cacheable
+- [x] Web tills: server prices on screen, one approval per sale, returns on the till, scans after a search, offline sales
+  sent by themselves, notice when the shift belongs to a colleague, reports in shop words
+- Tests: `PosRetailShopDayIT` (7), `ReceiptLayoutTest`, `SignedAddressTest`, `SecurityChecklistIT.picturesMayBeKept`,
+  `PosTillW3IT.dropTargets`; web `priced-cart`, `sale-approval`, `till-search`, `offline-sales`, `bill-text`,
+  `landing-page`, `w3-till`
+
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 
 No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.

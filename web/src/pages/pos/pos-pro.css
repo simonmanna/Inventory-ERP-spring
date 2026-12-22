@@ -36,6 +36,9 @@ body.pos-terminal-fullscreen .app-shell-header {
 }
 
 /* ============== Topbar ============== */
+/* Messages stand below the top bar of the till: they covered "Close shift" and "Log off". */
+body:has(.pos-shell-pro) [data-sonner-toaster][data-y-position='top'] { top: 68px !important; }
+
 .pos-topbar-pro {
   display: flex;
   align-items: center;

@@ -102,6 +102,13 @@ class PosTillW3IT extends ApiTestSupport {
                 + " AND \"defaultAccountId\" IS NOT NULL AND \"deletedAt\" IS NULL").param(demoOrg).query(String.class).list();
         assertThat(ids(targets.get("safes"))).as("no register's drawer is a safe").doesNotContainAnyElementsOf(drawers);
         assertThat(targets.toString()).as("no balance leaves the back office").doesNotContain("balance");
+        List<String> spending = jdbc.sql("SELECT a.id FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                + " WHERE a.\"organizationId\" = ? AND c.classification::text = 'expense' AND c.key <> 'cost_of_goods_sold'"
+                + " AND a.\"isActive\" AND a.\"isPostable\" AND a.\"deletedAt\" IS NULL AND a.\"deprecatedAt\" IS NULL")
+                .param(demoOrg).query(String.class).list();
+        assertThat(spending).isNotEmpty();
+        assertThat(ids(targets.get("expenses"))).as("what a cash-out may be spent on, and nothing else")
+                .containsExactlyInAnyOrderElementsOf(spending);
 
         // Another cashier (till permissions only) cannot read this shift's targets; without the permission: 403.
         String cashier = tokenHolding("cash_session:open", "cash_session:read", "pos:read");

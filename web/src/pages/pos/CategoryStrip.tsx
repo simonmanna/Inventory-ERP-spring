@@ -5,6 +5,7 @@ import { ChefHat, ChevronLeft, ChevronRight, LayoutGrid } from 'lucide-react';
 import type { Category } from './types';
 import { tx } from '@/lib/i18n/tx';
 import { monogram, softTint } from './retail-tiles';
+import { TilePicture } from './MenuGrid';
 
 interface Props {
   categories: Category[];
@@ -104,11 +105,7 @@ const RetailCategoryStrip: React.FC<Props> = ({ categories, activeId, onSelect, 
               title={c.name}
             >
               <span className="pos-rcat-icon" style={{ background: tint.bg, color: tint.fg }}>
-                {thumb ? (
-                  <img src={thumb} alt="" loading="lazy"
-                    onError={(e) => { e.currentTarget.style.display = 'none'; (e.currentTarget.nextElementSibling as HTMLElement).style.display = ''; }} />
-                ) : null}
-                <span style={{ display: thumb ? 'none' : undefined }}>{monogram(c.name)}</span>
+                <TilePicture src={thumb}><span>{monogram(c.name)}</span></TilePicture>
               </span>
               <span className="pos-rcat-text">
                 <span className="pos-rcat-name">{c.name}</span>

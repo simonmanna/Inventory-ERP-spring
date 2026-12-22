@@ -26,6 +26,7 @@ public class PosSettingsService {
 
     private final JdbcClient jdbc;
     private final PricingPolicy pricing;
+    private final ReceiptHeader receiptHeader;
     private com.inventoryerp.core.application.UomConversionService uom;
 
     /** R-series: pack quantities in the sales unit (setter: keeps the constructor unchanged). */
@@ -34,9 +35,10 @@ public class PosSettingsService {
         this.uom = uom;
     }
 
-    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing) {
+    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing, ReceiptHeader receiptHeader) {
         this.jdbc = jdbc;
         this.pricing = pricing;
+        this.receiptHeader = receiptHeader;
     }
 
     /** Finance accounts a POS tender may land in (cash, bank, mobile money + the card clearing account). */
@@ -291,6 +293,16 @@ public class PosSettingsService {
         JsonNode approval = pricing.discountApproval();
         out.put("discountApproval", Obj.of("tier1",
                 PosSql.js(PricingPolicy.resolveDiscountThreshold(approval == null ? null : approval.get("tier1")))));
+        return out;
+    }
+
+    /**
+     * What a till reads when it starts: the settings, and the head and foot of its receipts, which it prints itself while
+     * the server cannot be reached.
+     */
+    public Map<String, Object> getTillSettings() {
+        Map<String, Object> out = getPosSettings();
+        out.put("receipt", receiptHeader.forTill());
         return out;
     }
 

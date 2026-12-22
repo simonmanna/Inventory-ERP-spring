@@ -11,6 +11,8 @@ import {
   PowerCircle,
   PanelLeft,
   PanelLeftClose,
+  AlertTriangle,
+  Store,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, ChevronDown } from 'lucide-react';
@@ -69,6 +71,8 @@ interface Props {
   ordersCount?: number;
   /** Dine-in: show the table-selector button; takeaway/delivery: hide it. */
   orderType?: 'dine-in' | 'takeaway' | 'delivery';
+  /** Retail: which till this is and who is signed in on it, always in sight. */
+  till?: { name: string; person?: string; note?: string; attention?: boolean };
   /** Extra nodes pinned to the right cluster (e.g. the offline indicator). */
   rightExtras?: React.ReactNode;
   /** Logged-in app-level user (first/last/email/role) for the profile menu. */
@@ -106,6 +110,7 @@ export const Topbar: React.FC<Props> = ({
   ordersCount = 0,
   orderType,
   rightExtras,
+  till,
   user,
 }) => {
   const { t } = useTranslation();
@@ -220,6 +225,16 @@ export const Topbar: React.FC<Props> = ({
       )}
 
       <div className="flex-1" />
+
+      {till ? (
+        <div
+          className={'pos-staff-pill mr-2 hidden min-w-0 max-w-[260px] lg:inline-flex' + (till.attention ? ' !border-amber-300 !bg-amber-400/25' : '')}
+          title={till.note} data-testid="till-pill"
+        >
+          {till.attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-200" /> : <Store className="ml-1 h-4 w-4 shrink-0 opacity-80" />}
+          <span className="truncate">{till.person ? `${till.name} · ${till.person}` : till.name}</span>
+        </div>
+      ) : null}
 
       {/* Shift open/close — right cluster, just before Log off. W4: only for staff who may do it (a waiter
           neither opens nor closes the shift). */}

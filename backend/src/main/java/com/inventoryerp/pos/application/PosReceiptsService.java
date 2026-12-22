@@ -1,6 +1,5 @@
 package com.inventoryerp.pos.application;
 
-import static com.inventoryerp.pos.application.JsFormat.padEnd;
 import static com.inventoryerp.pos.application.JsFormat.padStart;
 import static com.inventoryerp.pos.application.JsFormat.slice;
 import static com.inventoryerp.pos.application.PosSql.num;
@@ -16,7 +15,6 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
-import com.inventoryerp.kernel.common.ReadMemo;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.settings.SettingsService;
@@ -43,7 +41,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.openpdf.text.Document;
 import org.openpdf.text.Font;
@@ -68,6 +65,8 @@ public class PosReceiptsService {
 
     private static final Logger log = LoggerFactory.getLogger(PosReceiptsService.class);
     private static final int TICKET_W = 48;
+    private static final int PDF_W = 42;
+    private static final ReceiptLayout.Columns TICKET_COLUMNS = new ReceiptLayout.Columns(1, 3, 22, 8, 10);
     static final List<String> RECEIPT_PAYMENT_MODES = List.of("cash", "card", "mobile_money", "mixed", "credit");
     static final List<String> RECEIPT_SETTLEMENT_STATUSES = List.of("unsettled", "partially_settled", "settled",
             "written_off");
@@ -127,9 +126,10 @@ public class PosReceiptsService {
                 .replace("×", "x").replaceAll("[^\\x00-\\x7F]", "?");
     }
 
-    /** Invoice.subtotal is after discount: reconstruct the pre-discount subtotal. */
+    /** Invoice.subtotal is after discount: reconstruct the pre-discount subtotal (without charge and rounding rows). */
     private static double receiptSubtotal(Map<String, Object> inv) {
-        return num(inv.get("subtotal")) + num(inv.get("discountTotal")) - serviceChargeAmount(inv);
+        return PosSql.dec(inv.get("subtotal")).add(PosSql.dec(inv.get("discountTotal")))
+                .subtract(PosSql.dec(inv.get("rounding"))).doubleValue() - serviceChargeAmount(inv);
     }
 
     /** ADR-S099: the bill's service charge (net of tax), shown as its own total row; 0 when none. */
@@ -143,20 +143,18 @@ public class PosReceiptsService {
         return (sc == null || sc.get("label") == null ? "Service charge" : sc.get("label").toString()) + ":";
     }
 
-    /** ADR-S099: moves the service-charge line(s) out of the item rows into {@code inv.serviceCharge}. */
-    private static void separateServiceCharge(Map<String, Object> inv, List<Map<String, Object>> lines) {
-        BigDecimal amount = BigDecimal.ZERO;
-        String label = null;
-        for (java.util.Iterator<Map<String, Object>> it = lines.iterator(); it.hasNext();) {
-            Map<String, Object> l = it.next();
-            if (PosServiceCharge.LINE_KIND.equals(l.get("lineKind"))) {
-                amount = amount.add(PosSql.dec(l.get("subtotal")));
-                label = (String) l.get("description");
-                it.remove();
-            }
+    /**
+     * The lines of an invoice that are no goods get rows of their own: the service charge (ADR-S099, {@code
+     * inv.serviceCharge}) and the rounding to whole currency units ({@code inv.rounding}).
+     */
+    private static void separateNonItemLines(Map<String, Object> inv, List<Map<String, Object>> lines) {
+        Map<String, Object> service = ReceiptLayout.takeOut(lines, PosServiceCharge.LINE_KIND);
+        if (service != null) {
+            inv.put("serviceCharge", service);
         }
-        if (label != null) {
-            inv.put("serviceCharge", Obj.of("label", label, "amount", PosSql.js(amount)));
+        Map<String, Object> rounded = ReceiptLayout.takeOut(lines, PosRounding.LINE_KIND);
+        if (rounded != null) {
+            inv.put("rounding", rounded.get("amount"));
         }
     }
 
@@ -211,6 +209,39 @@ public class PosReceiptsService {
         if (foreign[0]) {
             inv.put("changeLines", change);
         }
+    }
+
+    /**
+     * What a sale paid in several ways was paid with ({@code payments}: label and amount). The receipt said only
+     * "MIXED". Tenders in another currency have their own rows ({@link #attachCurrencyLines}); absent for a sale paid
+     * in one way.
+     */
+    private void attachPayments(Map<String, Object> inv, String invoiceId, String orgId) {
+        if (!"mixed".equals(String.valueOf(inv.get("paymentMode")).toLowerCase())) {
+            return;
+        }
+        List<Map<String, Object>> payments = new ArrayList<>();
+        jdbc.sql("SELECT p.\"paymentMethod\"::text AS method, coalesce((SELECT m.label FROM \"PosPaymentMethod\" m WHERE"
+                        + " m.\"organizationId\" = p.\"organizationId\" AND m.\"accountId\" = p.\"accountId\" AND"
+                        + " m.\"deletedAt\" IS NULL ORDER BY m.\"isActive\" DESC, m.\"sortOrder\", m.id LIMIT 1), c.name) AS"
+                        + " name, x.amount FROM \"PaymentAllocation\" x JOIN \"Payment\" p ON p.id = x.\"paymentId\" LEFT JOIN"
+                        + " \"Account\" c ON c.id = p.\"accountId\" WHERE x.\"organizationId\" = ? AND x.\"invoiceId\" = ? AND"
+                        + " p.direction = 'inbound' AND p.\"tenderCurrencyId\" IS NULL AND p.status <> 'cancelled'"
+                        + " ORDER BY p.\"createdAt\", p.id")
+                .params(orgId, invoiceId)
+                .query((rs, n) -> payments.add(Obj.of("label", paymentLabel(rs.getString("method"), rs.getString("name")),
+                        "amount", PosSql.js(rs.getBigDecimal("amount")))))
+                .list();
+        if (!payments.isEmpty()) {
+            inv.put("payments", payments);
+        }
+    }
+
+    /** What a customer calls a payment: the wallet or bank by name, everything else by its kind. */
+    private static String paymentLabel(String method, String name) {
+        String kind = method == null ? "" : method.replace('_', ' ');
+        boolean byName = List.of("mobile_money", "bank_transfer", "bank").contains(method) && PosSql.truthy(name);
+        return byName ? name : kind.isEmpty() ? "Other" : kind.substring(0, 1).toUpperCase() + kind.substring(1);
     }
 
     private int posScale() {
@@ -270,11 +301,12 @@ public class PosReceiptsService {
             inv.put("documentNumber", inv.get("invoiceNumber"));
             inv.put("partner", partner);
             inv.put("cashierName", cashierName);
-            separateServiceCharge(inv, lines);
+            separateNonItemLines(inv, lines);
             inv.put("lines", lines);
             inv.put("orderType", orderType);
             inv.put("tableName", table == null ? null : table.get("name"));
             attachCurrencyLines(inv, invoiceId, orgId);
+            attachPayments(inv, invoiceId, orgId);
             return inv;
         }
         Map<String, Object> order = db.first(Order.class, "id = ? AND \"organizationId\" = ?", invoiceId, orgId);
@@ -371,40 +403,24 @@ public class PosReceiptsService {
         return out;
     }
 
-    /** Org-level setting value; memoized for the request ({@link ReadMemo}) so one receipt render reads it once. */
+    private ReceiptHeader receiptHeader;
+
+    /** Head and foot of a receipt (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setReceiptHeader(ReceiptHeader receiptHeader) {
+        this.receiptHeader = receiptHeader;
+    }
+
     private Object settingValue(String key) {
-        return ReadMemo.get(() -> Optional.ofNullable(settings.getValue(key)), "setting", org(), key).orElse(null);
+        return receiptHeader.settingValue(key);
     }
 
-    /** {@code receipt.header} / {@code receipt.footer} setting values. */
-    /**
-     * The receipt header setting, with R-series fallbacks from the organisation (name, company address / phone / TIN)
-     * for any field it leaves empty. Nest fell back to one cafe's name, address and phone number.
-     */
     private Map<String, Object> header() {
-        Map<String, Object> saved = PosSql.map(settingValue("receipt.header"));
-        Map<String, Object> h = saved == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(saved);
-        Map<String, Object> o = SqlRows.one(jdbc.sql("SELECT name, settings->>'address' AS address,"
-                + " settings->>'phone' AS phone, COALESCE(NULLIF(settings->>'taxNumber', ''), settings->>'tin') AS tin"
-                + " FROM \"Organization\" WHERE id = ?").param(org()));
-        if (o != null) {
-            fill(h, "businessName", o.get("name"));
-            fill(h, "addressLine1", o.get("address"));
-            fill(h, "phone", o.get("phone"));
-            fill(h, "taxId", o.get("tin"));
-        }
-        return h;
-    }
-
-    private static void fill(Map<String, Object> h, String key, Object value) {
-        Object cur = h.get(key);
-        if ((cur == null || cur.toString().isBlank()) && value != null && !value.toString().isBlank()) {
-            h.put(key, value.toString());
-        }
+        return receiptHeader.header();
     }
 
     private Map<String, Object> footer() {
-        return PosSql.map(settingValue("receipt.footer"));
+        return receiptHeader.footer();
     }
 
     /**
@@ -452,7 +468,7 @@ public class PosReceiptsService {
 
     private static String mode(Map<String, Object> inv) {
         Object m = inv.get("paymentMode");
-        return (PosSql.truthy(m) ? m.toString() : "CASH").toUpperCase();
+        return (PosSql.truthy(m) ? m.toString() : "CASH").toUpperCase().replace('_', ' ');
     }
 
     @SuppressWarnings("unchecked")
@@ -535,6 +551,114 @@ public class PosReceiptsService {
         return p == null ? null : (String) p.get("name");
     }
 
+    /** The item rows of a receipt or bill, each with its additions, its discount and its note. */
+    private List<String> itemBlock(List<Map<String, Object>> items, ReceiptLayout.Columns columns, int w) {
+        List<String> out = new ArrayList<>();
+        String pad = " ".repeat(columns.indent() + columns.qty() + 2);
+        int scale = posScale();
+        for (Map<String, Object> ln : items) {
+            out.addAll(ReceiptLayout.itemRows(ln, columns));
+            for (Object o : PosSql.list(ln.get("modifiers"))) {
+                Map<String, Object> m = PosSql.map(o);
+                out.add(pad + "+ " + slice(m.get("name") == null ? "" : m.get("name").toString(), w - pad.length() - 2));
+            }
+            for (Object a : PosSql.list(ln.get("accompanimentNames"))) {
+                out.add(pad + "+ " + slice(String.valueOf(a), w - pad.length() - 2));
+            }
+            String off = ReceiptLayout.discountNote(ln, scale);
+            if (off != null) {
+                out.add(pad + off);
+            }
+            if (PosSql.truthy(ln.get("note"))) {
+                out.add(pad + slice(ln.get("note").toString(), w - pad.length()));
+            }
+        }
+        return out;
+    }
+
+    /** From the subtotal to the total: the rows of every receipt and bill, so that they cannot differ. */
+    private List<String> amountBlock(Map<String, Object> inv, int w, String totalLabel) {
+        List<String> out = new ArrayList<>();
+        BigDecimal rounding = PosSql.dec(inv.get("rounding"));
+        BigDecimal gross = ReceiptLayout.discountedGross(inv, lines(inv));
+        if (gross != null) {
+            // The rows are prices with tax: from what they add up to, less the discount, to the total. A rounding below
+            // one unit of the currency is part of the discount.
+            BigDecimal total = PosSql.dec(inv.get("totalAmount"));
+            boolean ownRow = rounding.abs().compareTo(BigDecimal.ONE.movePointLeft(posScale())) >= 0;
+            BigDecimal off = gross.subtract(total).add(ownRow ? rounding : BigDecimal.ZERO);
+            out.add(two("Subtotal (incl. tax):", ugx(gross), w));
+            out.addAll(discountRows(inv, off, w));
+            if (ownRow) {
+                out.add(two("Rounding:", signed(rounding), w));
+            }
+            out.add(two(totalLabel, ugx(total), w));
+            if (num(inv.get("taxAmount")) > 0) {
+                out.add(two("  Before tax:", ugx(inv.get("subtotal")), w));
+                taxLines(inv).forEach((name, amount) -> out.add(two("  " + name + ":", ugx(amount), w)));
+            }
+            return out;
+        }
+        out.add(two("Subtotal:", ugx(receiptSubtotal(inv)), w));
+        if (num(inv.get("discountTotal")) > 0) {
+            out.addAll(discountRows(inv, PosSql.dec(inv.get("discountTotal")), w));
+        }
+        if (serviceChargeAmount(inv) > 0) {
+            out.add(two(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv)), w));
+        }
+        if (num(inv.get("taxAmount")) > 0) {
+            taxLines(inv).forEach((name, amount) -> out.add(two(name + ":", ugx(amount), w)));
+        }
+        if (rounding.signum() != 0) {
+            out.add(two("Rounding:", signed(rounding), w));
+        }
+        out.add(two(totalLabel, ugx(inv.get("totalAmount")), w));
+        return out;
+    }
+
+    private String signed(BigDecimal amount) {
+        return (amount.signum() < 0 ? "-" : "") + ugx(amount.abs());
+    }
+
+    /** The discount with its reason and approver. The rate is named only when every line got exactly that rate. */
+    private List<String> discountRows(Map<String, Object> inv, BigDecimal amount, int w) {
+        double rate = num(inv.get("discountValue"));
+        String tag = "fixed_amount".equals(inv.get("discountType")) ? " (fixed)"
+                : rate > 0 && lines(inv).stream().allMatch(l -> Math.abs(num(l.get("discountPercent")) - rate) < 0.0001)
+                        ? " (" + JsFormat.locale(rate) + "%)" : "";
+        List<String> out = new ArrayList<>(List.of(two("Discount" + tag + ":", "-" + ugx(amount), w)));
+        if (PosSql.truthy(inv.get("discountReason"))) {
+            out.add("  Why: " + slice(inv.get("discountReason").toString(), w - 7));
+        }
+        if (PosSql.truthy(inv.get("discountApprovedBy"))) {
+            out.add("  Approved: " + userName(inv.get("discountApprovedBy")));
+        }
+        return out;
+    }
+
+    /** What was paid and how, and the change. */
+    private List<String> paidBlock(Map<String, Object> inv, int w) {
+        List<String> out = new ArrayList<>();
+        out.add(two("Paid:", ugx(inv.get("amountPaid")), w));
+        for (Object o : PosSql.list(inv.get("payments"))) {
+            Map<String, Object> p = PosSql.map(o);
+            out.add(two("  " + p.get("label") + ":", ugx(p.get("amount")), w));
+        }
+        for (String[] t : tenderLines(inv)) {
+            out.add(two(t[0], t[1], w));
+        }
+        double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
+        double change = Math.max(0, tendered - num(inv.get("totalAmount")));
+        if (tendered > num(inv.get("amountPaid")) + 0.001) {
+            out.add(two("Cash tendered:", ugx(tendered), w));
+        }
+        if (change > 0) {
+            out.add(two("Change:", ugx(change), w));
+            out.addAll(changeLines(inv));
+        }
+        return out;
+    }
+
     /** Plain-text 48-column receipt. */
     public String buildTextReceipt(String invoiceId, boolean isReprint, String copyLabel) {
         return buildTextReceipt(resolveInvoice(invoiceId), isReprint, copyLabel);
@@ -573,65 +697,15 @@ public class PosReceiptsService {
             lines.add("Customer: " + cust);
         }
         lines.add("");
-        lines.add(" " + padStart("Qty", 3) + " " + padEnd("Item", 22) + " " + padStart("Price", 8) + " "
-                + padStart("Total", 10));
+        ReceiptLayout.Columns columns = TICKET_COLUMNS.fitting(lines(inv));
+        lines.add(columns.header());
         lines.add("-".repeat(r));
-        for (Map<String, Object> ln : lines(inv)) {
-            double qty = num(ln.get("quantity"));
-            double price = num(ln.get("unitPrice"));
-            double disc = num(ln.get("discountPercent"));
-            double lineTotal = qty * price * (1 - disc / 100);
-            String incl = PosSql.truthy(ln.get("taxInclusive")) ? " (incl)" : "";
-            String variant = PosSql.truthy(ln.get("variantName")) ? ln.get("variantName") + " " : "";
-            String desc = padEnd(slice(variant + ln.get("description") + incl, 22), 22);
-            lines.add(" " + padStart(JsFormat.str(qty), 3) + " " + desc + " " + padStart(JsFormat.locale(price), 8) + " "
-                    + padStart(JsFormat.locale(lineTotal), 10));
-            for (Object o : PosSql.list(ln.get("modifiers"))) {
-                Map<String, Object> m = PosSql.map(o);
-                lines.add("      + " + slice(m.get("name") == null ? "" : m.get("name").toString(), 22));
-            }
-            if (disc > 0) {
-                lines.add("      (discount " + JsFormat.str(disc) + "%)");
-            }
-            if (PosSql.truthy(ln.get("note"))) {
-                lines.add("      " + slice(ln.get("note").toString(), r - 6));
-            }
-        }
+        lines.addAll(itemBlock(lines(inv), columns, r));
         lines.add("");
         lines.add("");
         lines.add("-".repeat(r));
-        lines.add(padEnd("Subtotal:", r - 10) + padStart(ugx(receiptSubtotal(inv)), 10));
-        if (num(inv.get("discountTotal")) > 0) {
-            lines.add(padEnd("Discount:", r - 10) + padStart("-" + ugx(inv.get("discountTotal")), 10));
-        }
-        if (serviceChargeAmount(inv) > 0) {
-            lines.add(padEnd(serviceChargeLabel(inv), r - 10) + padStart(ugx(serviceChargeAmount(inv)), 10));
-        }
-        if (num(inv.get("taxAmount")) > 0) {
-            for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
-                lines.add(padEnd(t.getKey() + ":", r - 10) + padStart(ugx(t.getValue()), 10));
-            }
-        }
-        lines.add(padEnd("TOTAL:", r - 10) + padStart(ugx(inv.get("totalAmount")), 10));
-        lines.add(padEnd("Paid:", r - 10) + padStart(ugx(inv.get("amountPaid")), 10));
-        for (String[] t : tenderLines(inv)) {
-            lines.add(padEnd(t[0], r - 10) + padStart(t[1], 10));
-        }
-        double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
-        double change = Math.max(0, tendered - num(inv.get("totalAmount")));
-        if (tendered > num(inv.get("amountPaid")) + 0.001) {
-            lines.add(padEnd("Cash tendered:", r - 10) + padStart(ugx(tendered), 10));
-        }
-        if (change > 0) {
-            lines.add(padEnd("Change:", r - 10) + padStart(ugx(change), 10));
-            lines.addAll(changeLines(inv));
-        }
-        if (PosSql.truthy(inv.get("discountReason"))) {
-            lines.add("Why: " + inv.get("discountReason"));
-        }
-        if (PosSql.truthy(inv.get("discountApprovedBy"))) {
-            lines.add("Approved: " + userName(inv.get("discountApprovedBy")));
-        }
+        lines.addAll(amountBlock(inv, r, "TOTAL:"));
+        lines.addAll(paidBlock(inv, r));
         lines.add("-".repeat(r));
         for (String f : fiscalLines(inv)) {
             lines.add(f);
@@ -643,7 +717,7 @@ public class PosReceiptsService {
             lines.add("");
             lines.add(padStart("Signature: ____________________", r));
         } else {
-            lines.add(padStart(h(footer, "message", "Thank you!"), r));
+            lines.add(padStart(h(footer, "message", ReceiptHeader.THANKS), r));
         }
         return String.join("\n", lines);
     }
@@ -691,67 +765,13 @@ public class PosReceiptsService {
             lines.add("Customer: " + cust);
         }
         lines.add("-".repeat(w));
-        int qtyW = 3;
-        int descW = 26;
-        int priceW = 8;
-        int totalW = w - qtyW - 3 - descW - priceW;
-        lines.add(padStart("Qty", qtyW) + " " + padEnd("Item", descW) + " " + padStart("Price", priceW) + " "
-                + padStart("Total", totalW));
+        ReceiptLayout.Columns columns = new ReceiptLayout.Columns(0, 3, 26, 8, 6).fitting(lines(inv));
+        lines.add(columns.header());
         lines.add("-".repeat(w));
-        for (Map<String, Object> ln : lines(inv)) {
-            double qty = num(ln.get("quantity"));
-            double price = num(ln.get("unitPrice"));
-            double disc = num(ln.get("discountPercent"));
-            double lineTotal = qty * price * (1 - disc / 100);
-            String incl = PosSql.truthy(ln.get("taxInclusive")) ? " (incl)" : "";
-            String variant = PosSql.truthy(ln.get("variantName")) ? ln.get("variantName") + " " : "";
-            lines.add(padStart(JsFormat.str(qty), qtyW) + " " + padEnd(slice(variant + ln.get("description") + incl, descW),
-                    descW) + " " + padStart(JsFormat.locale(price), priceW) + " "
-                    + padStart(JsFormat.locale(lineTotal), totalW));
-            for (Object o : PosSql.list(ln.get("modifiers"))) {
-                Map<String, Object> m = PosSql.map(o);
-                lines.add("     + " + slice(m.get("name") == null ? "" : m.get("name").toString(), w - 6));
-            }
-            if (PosSql.truthy(ln.get("note"))) {
-                lines.add("     " + slice(ln.get("note").toString(), w - 6));
-            }
-        }
+        lines.addAll(itemBlock(lines(inv), columns, w));
         lines.add("-".repeat(w));
-        lines.add(two("Subtotal:", ugx(receiptSubtotal(inv)), w));
-        if (num(inv.get("discountTotal")) > 0) {
-            String typeTag = "fixed_amount".equals(inv.get("discountType")) ? " (fixed)"
-                    : PosSql.truthy(inv.get("discountValue")) && num(inv.get("discountValue")) > 0
-                            ? " (" + JsFormat.toFixed(num(inv.get("discountValue")), 1) + "%)" : "";
-            lines.add(two("Discount" + typeTag + ":", "-" + ugx(inv.get("discountTotal")), w));
-            if (PosSql.truthy(inv.get("discountReason"))) {
-                lines.add("  Why: " + inv.get("discountReason"));
-            }
-            if (PosSql.truthy(inv.get("discountApprovedBy"))) {
-                lines.add("  Approved: " + userName(inv.get("discountApprovedBy")));
-            }
-        }
-        if (serviceChargeAmount(inv) > 0) {
-            lines.add(two(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv)), w));
-        }
-        if (num(inv.get("taxAmount")) > 0) {
-            for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
-                lines.add(two(t.getKey() + ":", ugx(t.getValue()), w));
-            }
-        }
-        lines.add(two("TOTAL:", ugx(inv.get("totalAmount")), w));
-        lines.add(two("Paid:", ugx(inv.get("amountPaid")), w));
-        for (String[] t : tenderLines(inv)) {
-            lines.add(two(t[0], t[1], w));
-        }
-        double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
-        double change = Math.max(0, tendered - num(inv.get("totalAmount")));
-        if (tendered > num(inv.get("amountPaid")) + 0.001) {
-            lines.add(two("Cash tendered:", ugx(tendered), w));
-        }
-        if (change > 0) {
-            lines.add(two("Change:", ugx(change), w));
-            lines.addAll(changeLines(inv));
-        }
+        lines.addAll(amountBlock(inv, w, "TOTAL:"));
+        lines.addAll(paidBlock(inv, w));
         lines.add("-".repeat(w));
         for (String f : fiscalLines(inv)) {
             lines.add(f);
@@ -761,7 +781,7 @@ public class PosReceiptsService {
             lines.add("");
             lines.add(center("Signature: ____________________", w));
         } else {
-            lines.add(center(h(footer, "message", "Thank you!"), w));
+            lines.add(center(h(footer, "message", ReceiptHeader.THANKS), w));
         }
         String text = String.join("\n", lines);
         String escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
@@ -822,7 +842,6 @@ public class PosReceiptsService {
         Font helv9 = FontFactory.getFont(FontFactory.HELVETICA, 9);
         Font courier8 = FontFactory.getFont(FontFactory.COURIER, 8);
         Font courierBold8 = FontFactory.getFont(FontFactory.COURIER_BOLD, 8);
-        Font courierOblique7 = FontFactory.getFont(FontFactory.COURIER_OBLIQUE, 7);
         List<String> labels = includeCashier ? List.of("CUSTOMER COPY", "CASHIER COPY") : List.of("CUSTOMER COPY");
         boolean first = true;
         for (String copyLabel : labels) {
@@ -846,51 +865,22 @@ public class PosReceiptsService {
             Instant d = instant(inv.get("issueDate"));
             doc.add(new Paragraph(JsFormat.gbDate(d) + "     " + JsFormat.hhmm(d), helv9));
             doc.add(new Paragraph("Cashier: " + (inv.get("cashierName") == null ? "-" : inv.get("cashierName")), helv9));
-            doc.add(new Paragraph("Qty...Item............... Price....... Total", courierBold8));
-            doc.add(new Paragraph("-".repeat(42), courier8));
-            for (Map<String, Object> ln : lines(inv)) {
-                double qty = num(ln.get("quantity"));
-                double price = num(ln.get("unitPrice"));
-                String variant = PosSql.truthy(ln.get("variantName")) ? ln.get("variantName") + " " : "";
-                doc.add(new Paragraph(JsFormat.str(qty) + " " + padEnd(slice(variant + ln.get("description"), 18), 18) + " "
-                        + padStart(ugx(price), 8) + " " + padStart(ugx(qty * price), 9), courier8));
-                for (Object o : PosSql.list(ln.get("modifiers"))) {
-                    Map<String, Object> m = PosSql.map(o);
-                    doc.add(new Paragraph("      + " + slice(m.get("name") == null ? "" : m.get("name").toString(), 35),
-                            courierOblique7));
-                }
-                if (PosSql.truthy(ln.get("note"))) {
-                    doc.add(new Paragraph("      " + padEnd(slice(ln.get("note").toString(), 32), 32), courierOblique7));
-                }
+            ReceiptLayout.Columns columns = new ReceiptLayout.Columns(0, 3, 21, 8, 8).fitting(lines(inv));
+            doc.add(new Paragraph(columns.header(), courierBold8));
+            doc.add(new Paragraph("-".repeat(PDF_W), courier8));
+            List<String> body = new ArrayList<>(itemBlock(lines(inv), columns, PDF_W));
+            body.add("-".repeat(PDF_W));
+            body.addAll(amountBlock(inv, PDF_W, "Total:"));
+            body.addAll(paidBlock(inv, PDF_W));
+            for (String row : body) {
+                doc.add(new Paragraph(row, courier8));
             }
-            doc.add(new Paragraph("-".repeat(42), courier8));
-            doc.add(new Paragraph(padEnd("Subtotal:", 33) + padStart(ugx(receiptSubtotal(inv)), 9), courier8));
-            if (serviceChargeAmount(inv) > 0) {
-                doc.add(new Paragraph(padEnd(serviceChargeLabel(inv), 33) + padStart(ugx(serviceChargeAmount(inv)), 9),
-                        courier8));
-            }
-            if (num(inv.get("taxAmount")) > 0) {
-                for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
-                    doc.add(new Paragraph(padEnd(t.getKey() + ":", 33) + padStart(ugx(t.getValue()), 9), courier8));
-                }
-            }
-            doc.add(new Paragraph(padEnd("Total:", 33) + padStart(ugx(inv.get("totalAmount")), 9), courier8));
-            doc.add(new Paragraph(padEnd("Paid:", 33) + padStart(ugx(inv.get("amountPaid")), 9), courier8));
-            for (String[] t : tenderLines(inv)) {
-                doc.add(new Paragraph(padEnd(t[0], 28) + padStart(t[1], 14), courier8));
-            }
-            double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
-            double change = Math.max(0, tendered - num(inv.get("totalAmount")));
-            doc.add(new Paragraph(padEnd("Change:", 33) + padStart(ugx(change), 9), courier8));
-            for (String c : changeLines(inv)) {
-                doc.add(new Paragraph(c, courier8));
-            }
-            doc.add(new Paragraph(padEnd("Mode:", 33) + padStart(mode(inv), 9), courier8));
+            doc.add(new Paragraph(two("Mode:", mode(inv), PDF_W), courier8));
             doc.add(new Paragraph("-".repeat(42), courier8));
             for (String f : fiscalLines(inv)) {
                 doc.add(new Paragraph(f, courier8));
             }
-            doc.add(new Paragraph(h(footer, "message", "Thank you!"), helv9));
+            doc.add(new Paragraph(h(footer, "message", ReceiptHeader.THANKS), helv9));
         }
         doc.close();
         return out.toByteArray();
@@ -935,38 +925,6 @@ public class PosReceiptsService {
         return "Date " + JsFormat.gbDate(d) + "   " + JsFormat.hhmm(d);
     }
 
-    private static void ticketItemRows(List<Map<String, Object>> items, List<String> out) {
-        for (Map<String, Object> ln : items) {
-            double qty = num(ln.get("quantity"));
-            double price = num(ln.get("unitPrice"));
-            double disc = num(ln.get("discountPercent"));
-            double lineTotal = qty * price * (1 - disc / 100);
-            String incl = PosSql.truthy(ln.get("taxInclusive")) ? " (incl)" : "";
-            String variant = PosSql.truthy(ln.get("variantName")) ? ln.get("variantName") + " " : "";
-            String desc = padEnd(slice(variant + ln.get("description") + incl, 22), 22);
-            out.add(" " + padStart(JsFormat.str(qty), 3) + " " + desc + " " + padStart(JsFormat.locale(price), 8) + " "
-                    + padStart(JsFormat.locale(lineTotal), 10));
-            for (Object o : PosSql.list(ln.get("modifiers"))) {
-                Map<String, Object> m = PosSql.map(o);
-                out.add("      + " + slice(m.get("name") == null ? "" : m.get("name").toString(), 38));
-            }
-            for (Object a : PosSql.list(ln.get("accompanimentNames"))) {
-                out.add("      + " + slice(String.valueOf(a), 38));
-            }
-            if (disc > 0) {
-                out.add("      (discount " + JsFormat.str(disc) + "%)");
-            }
-            if (PosSql.truthy(ln.get("note"))) {
-                out.add("      " + slice(String.valueOf(ln.get("note")), 40));
-            }
-        }
-    }
-
-    private static String ticketTotal(String label, String value) {
-        int gap = Math.max(1, TICKET_W - label.length() - value.length());
-        return label + " ".repeat(gap) + value;
-    }
-
     /** Pre-payment bill. */
     public String buildTextBill(String invoiceId, boolean isReprint) {
         Map<String, Object> inv = resolveInvoice(invoiceId);
@@ -986,29 +944,14 @@ public class PosReceiptsService {
             lines.add("Table: " + inv.get("tableName"));
         }
         lines.add("");
-        lines.add(" " + padStart("Qty", 3) + " " + padEnd("Item", 22) + " " + padStart("Price", 8) + " "
-                + padStart("Total", 10));
+        ReceiptLayout.Columns columns = TICKET_COLUMNS.fitting(lines(inv));
+        lines.add(columns.header());
         lines.add("-".repeat(TICKET_W));
-        ticketItemRows(lines(inv), lines);
+        lines.addAll(itemBlock(lines(inv), columns, TICKET_W));
         lines.add("");
         lines.add("");
         lines.add("-".repeat(TICKET_W));
-        lines.add(ticketTotal("Subtotal:", ugx(receiptSubtotal(inv))));
-        if (num(inv.get("discountTotal")) > 0) {
-            lines.add(ticketTotal("Discount:", "-" + ugx(inv.get("discountTotal"))));
-        }
-        if (PosSql.truthy(inv.get("discountReason"))) {
-            lines.add(ticketTotal("Why:", inv.get("discountReason").toString()));
-        }
-        if (serviceChargeAmount(inv) > 0) {
-            lines.add(ticketTotal(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv))));
-        }
-        if (num(inv.get("taxAmount")) > 0) {
-            for (Map.Entry<String, Object> t : taxLines(inv).entrySet()) {
-                lines.add(ticketTotal(t.getKey() + ":", ugx(t.getValue())));
-            }
-        }
-        lines.add(ticketTotal("TOTAL DUE:", ugx(inv.get("totalAmount"))));
+        lines.addAll(amountBlock(inv, TICKET_W, "TOTAL DUE:"));
         lines.add("-".repeat(TICKET_W));
         lines.add("");
         lines.add("");
@@ -1308,9 +1251,7 @@ public class PosReceiptsService {
         List<String> lines = new ArrayList<>();
         boolean isInitial = kotNumber <= 1 && removeLines.isEmpty();
         lines.add("=".repeat(r));
-        String biz = header == null || !PosSql.truthy(header.get("businessName")) ? "ABILIZ CAKE & PATISSERIE"
-                : header.get("businessName").toString();
-        lines.add(biz.toUpperCase());
+        lines.add(h(header, "businessName", "").toUpperCase());
         lines.add("");
         lines.add(isInitial ? "*** KITCHEN ORDER TICKET ***" : "*** ADDITIONAL KOT ***");
         lines.add("KOT: #" + padStart(String.valueOf(kotNumber), 3, '0'));
@@ -1371,9 +1312,7 @@ public class PosReceiptsService {
         int r = TICKET_W;
         List<String> lines = new ArrayList<>();
         lines.add("=".repeat(r));
-        String biz = header == null || !PosSql.truthy(header.get("businessName")) ? "ABILIZ CAKE & PATISSERIE"
-                : header.get("businessName").toString();
-        lines.add(biz.toUpperCase());
+        lines.add(h(header, "businessName", "").toUpperCase());
         lines.add("");
         lines.add("*** CANCEL KOT ***");
         lines.add("KOT: #" + padStart(String.valueOf(kotNumber), 3, '0'));
@@ -1521,14 +1460,14 @@ public class PosReceiptsService {
             lines.add("Table: " + inv.get("tableName"));
         }
         lines.add("");
-        lines.add(" " + padStart("Qty", 3) + " " + padEnd("Item", 22) + " " + padStart("Price", 8) + " "
-                + padStart("Total", 10));
+        ReceiptLayout.Columns columns = TICKET_COLUMNS.fitting(unbilled);
+        lines.add(columns.header());
         lines.add("-".repeat(TICKET_W));
         double additionalSubtotal = 0;
         for (Map<String, Object> ln : unbilled) {
             additionalSubtotal += num(ln.get("quantity")) * num(ln.get("unitPrice")) * (1 - num(ln.get("discountPercent")) / 100);
         }
-        ticketItemRows(unbilled, lines);
+        lines.addAll(itemBlock(unbilled, columns, TICKET_W));
         if (unbilled.isEmpty()) {
             lines.add("  (no additional items)");
         }
@@ -1537,10 +1476,10 @@ public class PosReceiptsService {
         lines.add("");
         lines.add("");
         lines.add("-".repeat(TICKET_W));
-        lines.add(ticketTotal("Additional Total:", ugx(additionalSubtotal)));
-        lines.add(ticketTotal("Previous Total:", ugx(previousSubtotal)));
+        lines.add(two("Additional Total:", ugx(additionalSubtotal), TICKET_W));
+        lines.add(two("Previous Total:", ugx(previousSubtotal), TICKET_W));
         lines.add("=".repeat(TICKET_W));
-        lines.add(ticketTotal("GRAND TOTAL DUE:", ugx(grandTotal)));
+        lines.add(two("GRAND TOTAL DUE:", ugx(grandTotal), TICKET_W));
         lines.add("-".repeat(TICKET_W));
         lines.add("");
         lines.add("");

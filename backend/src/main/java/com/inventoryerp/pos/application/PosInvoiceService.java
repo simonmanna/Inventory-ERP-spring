@@ -2357,10 +2357,7 @@ public class PosInvoiceService {
             throw ApiException.badRequest("This customer is on credit hold — new credit sales are blocked");
         }
         if (status.creditLimit() <= 0) {
-            Object settingsJson = jdbc.sql("SELECT settings FROM \"Organization\" WHERE id = ?").param(orgId)
-                    .query(PosSql.SCALAR).optional().map(PosSql::java).orElse(null);
-            Map<String, Object> credit = settingsJson instanceof Map<?, ?> m ? PosSql.map(PosSql.map(m).get("credit")) : null;
-            if (credit != null && Boolean.TRUE.equals(credit.get("allowUnlimited"))) {
+            if (CreditStatus.unlimitedAllowed(jdbc, orgId)) {
                 return;
             }
             throw ApiException.badRequest(

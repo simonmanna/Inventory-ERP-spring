@@ -55,6 +55,8 @@ import { ShiftOpenDialog } from './ShiftOpenDialog';
 import { JoinOpenTill } from './JoinOpenTill';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
+import { offlineReceiptInfo, type BillPaid } from './bill-text';
+import { usePricedCart } from '@/features/pos/use-priced-cart';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
 import { TableSelectorDialog } from './TableSelectorDialog';
 import { MoveItemsDialog } from './MoveItemsDialog';
@@ -141,7 +143,8 @@ function cartToReceiptLines(ls: CartLine[]): ReceiptLine[] {
     name: l.name,
     quantity: l.quantity,
     unitPrice: l.unitPrice,
-    discountPercent: l.discountPercent,
+    discountPercent: l.discountType === 'fixed_amount' ? 0 : l.discountPercent,
+    discountAmount: l.discountType === 'fixed_amount' ? l.discountAmount : undefined,
     note: l.note,
     modifiers: l.modifiers?.map((m) => (m as any).kitchenPrintName ?? m.name).filter(Boolean),
     variantName: l.variantName,
@@ -301,6 +304,8 @@ const TerminalPage: React.FC = () => {
     lines: ReceiptLine[]; total: number; discountPercent: number; discountAmount: number;
     orderTypeLabel?: string; tableLabel?: string; customerName?: string;
     invoiceNumber?: string; invoiceId?: string; receiptHtml?: string;
+    /** A sale made without the server: what the receipt the till prints itself says on top of its lines. */
+    info?: string[]; paid?: BillPaid;
   } | null>(null);
   // W3: a finished sale changes what is left on the shelf; refresh the tile badges.
   const refetchStockLevels = stockLevels.refetch;
@@ -462,6 +467,8 @@ const TerminalPage: React.FC = () => {
   const serviceChargeRow = saleQuote.data?.serviceCharge
     ? { label: saleQuote.data.serviceCharge.label, amount: Number(saleQuote.data.serviceCharge.amount) }
     : undefined;
+  /** The cart at the prices charged, for the bill printed before payment. */
+  const billPriced = usePricedCart(saleQuote.data, serviceChargeRow?.amount ?? 0);
   const tableId = useCartStore((s) => s.tableId);
   const addLine = useCartStore((s) => s.addLine);
   const setQuantity = useCartStore((s) => s.setQuantity);
@@ -1674,7 +1681,7 @@ const TerminalPage: React.FC = () => {
    * the outage. Finish the sale here instead: release the drawer, show the
    * receipt marked as sync-pending, and serve the next customer. */
   const finishUnreachableSale = (finish: () => void, receipt: {
-    total: number; discountPercent: number; discountAmount?: number;
+    total: number; discountPercent: number; discountAmount?: number; paid?: BillPaid;
   }, error?: unknown) => {
     // ADR-S083 O2: a sale recorded as a sync op prints its provisional number (swapped for the final one on sync).
     const provisional = isRecordedOffline(error) ? error.op.provisionalNumber : undefined;
@@ -1690,17 +1697,24 @@ const TerminalPage: React.FC = () => {
       tableLabel: activeTableLabel ?? undefined,
       customerName: customer?.name,
       invoiceNumber: provisional,
+      info: offlineReceiptInfo(provisional, posUser?.firstName),
+      paid: receipt.paid,
     });
     finish();
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
     // Offline the quote cannot be had; the cart total stands in and the queued
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
     const isCredit = input.settleMode === 'credit';
     /* W2b: a bill paid (partly) in cash is invoiced at its cash-rounded total, as on the retail till. */
     const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal);
+    /** For the receipt this till prints itself when the server cannot be reached. */
+    const handedOver = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0) + (input.changeValue ?? 0);
+    const paidOffline: BillPaid | undefined = isCredit ? undefined : {
+      tenders: input.tenders.map((t) => ({ method: t.method, amount: t.amount })), tendered: handedOver, change: Math.max(0, handedOver - billed),
+    };
     /* Credit collects nothing, so there is no change to announce — say who now
      * owes what instead. */
     const settledToast = (invoiceNumber?: string) => {
@@ -1774,7 +1788,7 @@ const TerminalPage: React.FC = () => {
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
         if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
         notifySettleFailure(e);
-        if (!e?.response) { finishUnreachableSale(finishSettle, { total, discountPercent: effectiveTxPct }, e); return; }
+        if (!e?.response) { finishUnreachableSale(finishSettle, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e); return; }
         if (Number(e.response.status) < 500) toast.error(msg);
         throw e;
       }
@@ -1828,7 +1842,7 @@ const TerminalPage: React.FC = () => {
         if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
         notifySettleFailure(e);
         if (!e?.response) {
-          finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, { total, discountPercent: effectiveTxPct }, e);
+          finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e);
           return;
         }
         if (Number(e.response.status) < 500) toast.error(msg);
@@ -1914,7 +1928,7 @@ const TerminalPage: React.FC = () => {
         finishUnreachableSale(() => {
           clearCart(); setCustomer(null); setShowPayment(false);
           if (tableId) { tabSyncSig.current = ''; tableCartsRef.current.delete(tableId); setSelectedTableId(null); setTableView('grid'); }
-        }, { total, discountPercent: effectiveTxPct }, e);
+        }, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e);
         return;
       }
       if (Number(e.response.status) < 500) toast.error(msg);
@@ -2458,7 +2472,7 @@ const TerminalPage: React.FC = () => {
             onNote={onLineNote}
             onLineDiscount={onLineDiscount}
             onPrintBill={onPrintBill}
-            quotedTotal={saleQuote.data?.total}
+            quote={saleQuote.data}
             serviceCharge={serviceChargeRow}
             canOverridePrice={false}
             onCharge={onCharge}
@@ -2537,7 +2551,7 @@ const TerminalPage: React.FC = () => {
         onClose={() => setShowCloseShift(false)}
         onClosed={() => {
           refetchSession();
-          setTimeout(() => navigate('/pos/reports'), 600);
+          if (tillUserCan('pos:reports')) setTimeout(() => navigate('/pos/reports'), 600);
         }}
       />
       <CustomerDialog
@@ -2695,19 +2709,19 @@ const TerminalPage: React.FC = () => {
         onClose={() => setShowBillPreview(false)}
         type="bill"
         title={tx('Bill Receipt')}
-        lines={cartToReceiptLines(lines)}
+        lines={cartToReceiptLines(lines.map((l) => ({ ...l, unitPrice: billPriced.lines[l.lineId]?.unitPrice ?? l.unitPrice })))}
         total={total}
         serviceCharge={serviceChargeRow}
-        discountPercent={transactionDiscountPercent || undefined}
-        discountAmount={total - (saleQuote.data?.serviceCharge?.total ?? 0) - lines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
+        discountPercent={(transactionDiscountType !== 'fixed_amount' && transactionDiscountPercent) || undefined}
+        discountAmount={billPriced.discount}
+        tax={billPriced.tax}
         orderTypeLabel={orderTypeLabel ?? undefined}
         tableLabel={activeTableLabel ?? undefined}
         customerName={customer?.name}
         onPrint={async () => {
           const docId = selectedTable?.orders?.find((o) => !o.closedAt)?.orderId;
-          if (docId) {
-            try { await printBill.mutateAsync({ invoiceId: docId }); } catch { /* non-fatal */ }
-          }
+          if (!docId) return false;
+          try { await printBill.mutateAsync({ invoiceId: docId }); return true; } catch { return false; }
         }}
       />
 
@@ -2739,9 +2753,8 @@ const TerminalPage: React.FC = () => {
         grandTotal={additionalBillGrandTotal}
         onPrint={async () => {
           const docId = selectedTable?.orders?.find((o) => !o.closedAt)?.orderId;
-          if (docId) {
-            try { await printAdditionalBill.mutateAsync({ invoiceId: docId }); } catch { /* non-fatal */ }
-          }
+          if (!docId) return false;
+          try { await printAdditionalBill.mutateAsync({ invoiceId: docId }); return true; } catch { return false; }
         }}
       />
 
@@ -2769,7 +2782,7 @@ const TerminalPage: React.FC = () => {
           onClose={() => setLastCompleted(null)}
           type="bill"
           title={tx('Receipt {{v1}}', { v1: lastCompleted.invoiceNumber ?? '' })}
-          subtitle={tx('Offline — sync pending')}
+          subtitle={tx('Offline receipt. The final number follows.')}
           lines={lastCompleted.lines}
           total={lastCompleted.total}
           discountPercent={lastCompleted.discountPercent}
@@ -2777,6 +2790,8 @@ const TerminalPage: React.FC = () => {
           orderTypeLabel={lastCompleted.orderTypeLabel}
           tableLabel={lastCompleted.tableLabel}
           customerName={lastCompleted.customerName}
+          info={lastCompleted.info}
+          paid={lastCompleted.paid}
         />
       ) : null}
       {canReprint && (

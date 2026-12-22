@@ -5,6 +5,7 @@ import { draftPricing } from '@/features/pos/cart-payload';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { submitCashOperation } from '@/features/pos/cash-operation';
+import { counterpartKind, type CounterpartKind } from '@/features/pos/till-cash';
 import { useAuthStore } from '@/stores/auth.store';
 import { pointDeviceAtRegister, REGISTER_CHANGED } from '@/features/pos/till-register';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
@@ -368,7 +369,7 @@ export function useExpectedCash(sessionId?: string) {
 export function useRecordMovement() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { sessionId?: string; movementType: 'pay_in' | 'pay_out' | 'adjustment'; amount: number; /** ADR-S106: the drawer of another currency the movement is of. */ currency?: string; reason?: string; counterpartAccountId?: string; correctionOfSessionId?: string; approverEmail?: string; managerPin?: string }) =>
+    mutationFn: async (body: { sessionId?: string; movementType: 'pay_in' | 'pay_out' | 'adjustment'; amount: number; /** ADR-S106: the drawer of another currency the movement is of. */ currency?: string; reason?: string; counterpartAccountId?: string; correctionOfSessionId?: string; approvedById?: string; approverEmail?: string; managerPin?: string }) =>
       submitCashOperation('/cash-sessions/movement', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -422,9 +423,13 @@ export interface DropTarget {
   id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null;
   /** ADR-S106: false on an account that holds no money (an expense); set only in the list of counterparts. */
   cash?: boolean;
+  /** What the other side of a cash movement is (`counterpartKind`); set only in the list of counterparts. */
+  kind?: CounterpartKind;
 }
 export interface DropTargets {
   sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[];
+  /** What a cash-out may be spent on; absent from an older server. */
+  expenses?: DropTarget[];
   /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
   currencies?: Array<{ currency: string; decimals: number }>;
 }
@@ -450,9 +455,9 @@ export function tillUserCan(permission: string): boolean {
 }
 
 /**
- * W3: the accounts a Cash In / Cash Out may name as its other side, read when the dialog opens. A user holding
- * `account:read` gets every posting account. A cashier does not hold it: the account list is not requested, and the
- * list is the safes and banks of the shift's drop targets.
+ * W3: the accounts a Cash In / Cash Out may name as its other side, read when the dialog opens: those the server takes
+ * (it used to offer the whole chart, sales and stock accounts included). A cashier without `account:read` gets the
+ * safes, banks and expenses of the shift's drop targets.
  */
 export function useCounterpartAccounts(sessionId: string | undefined, enabled = true) {
   return useQuery({
@@ -463,13 +468,19 @@ export function useCounterpartAccounts(sessionId: string | undefined, enabled = 
     queryFn: async (): Promise<DropTarget[]> => {
       if (tillUserCan('account:read')) try {
         const all: DropTarget[] = [];
+        // A register's own drawer is never the other side: the server refuses it.
+        const drawers = new Set(((await api.get<any>('/cash-registers', { silentForbidden: true } as any).catch(() => null))?.data?.data ?? [])
+          .map((r: any) => r.defaultAccountId).filter(Boolean));
         for (let page = 1; page <= 50; page++) {
           const res = (await api.get<PaginatedResult<any>>('/accounts', {
             params: { page, pageSize: 1000 }, silentForbidden: true,
           } as any)).data;
           for (const a of res.data ?? []) {
             if (a.isPostable !== false && a.isActive && !a.deprecatedAt) {
-              all.push({ id: a.id, code: a.code, name: a.name, currencyId: a.currencyId ?? null, cash: a.category?.isCashEquivalent === true });
+              const kind = counterpartKind(a);
+              if (kind && !drawers.has(a.id)) {
+                all.push({ id: a.id, code: a.code, name: a.name, currencyId: a.currencyId ?? null, cash: a.category?.isCashEquivalent === true, kind });
+              }
             }
           }
           if (page >= (res.meta?.totalPages ?? 1) || (res.data ?? []).length === 0) break;
@@ -479,7 +490,11 @@ export function useCounterpartAccounts(sessionId: string | undefined, enabled = 
         if (e?.response?.status !== 403) throw e;
       }
       const targets = (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data;
-      return [...targets.safes, ...targets.banks].map((a) => ({ ...a, cash: true }));
+      return [
+        ...targets.safes.map((a) => ({ ...a, cash: true, kind: 'safe' as const })),
+        ...targets.banks.map((a) => ({ ...a, cash: true, kind: 'bank' as const })),
+        ...(targets.expenses ?? []).map((a) => ({ ...a, cash: false, kind: 'expense' as const })),
+      ];
     },
   });
 }
@@ -1025,7 +1040,7 @@ export function useSendToKitchen() {
 
 export function useVerifyOverride() {
   return useMutation({
-    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' }) =>
+    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' | 'no_sale' | 'cash_out' }) =>
       (await api.post('/pos/override/verify', body)).data,
   });
 }
