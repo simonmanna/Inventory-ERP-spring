@@ -101,7 +101,7 @@ export function MoneyOverviewPage() {
   const currency = data?.baseCurrency ?? null;
 
   const actions = canMove ? (
-    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
+    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap md:justify-end xl:flex-nowrap">
       <Button variant="outline" className="min-h-[44px]" onClick={() => setOp('in')}><ArrowDownLeft className="mr-2 h-4 w-4" aria-hidden /> <span className="sm:hidden">{tx('Money in')}</span><span className="hidden sm:inline">{tx('Record other money in')}</span></Button>
       <Button variant="outline" className="min-h-[44px]" onClick={() => setOp('out')}><ArrowUpRight className="mr-2 h-4 w-4" aria-hidden /> <span className="sm:hidden">{tx('Money out')}</span><span className="hidden sm:inline">{tx('Record other money out')}</span></Button>
       <Button className="col-span-2 min-h-[44px]" onClick={() => setOp('transfer')}><ArrowLeftRight className="mr-2 h-4 w-4" aria-hidden /> {tx('Transfer between accounts')}</Button>
@@ -120,7 +120,7 @@ export function MoneyOverviewPage() {
     : null;
 
   return (
-    <MoneyPage title={tx('Money & Accounts')} description={tx('See where your money is, what changed today, and what needs attention.')} actions={actions}>
+    <MoneyPage description={tx('See where your money is, what changed today, and what needs attention.')} actions={actions}>
       {isLoading ? (
         <div className="flex h-48 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-label={tx('Loading')} /></div>
       ) : isError || !data ? (
