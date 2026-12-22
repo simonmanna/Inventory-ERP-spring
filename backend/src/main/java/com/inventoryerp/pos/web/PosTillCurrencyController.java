@@ -81,8 +81,9 @@ public class PosTillCurrencyController {
 
     @GetMapping("/till-currencies")
     @RequirePermissions(Permissions.POS__CHECKOUT)
-    public Map<String, Object> forTill(@RequestParam(required = false) String cashRegisterId) {
-        return till.forTill(cashRegisterId);
+    public Map<String, Object> forTill(@RequestParam(required = false) String cashRegisterId,
+            @RequestParam(required = false) String cashSessionId) {
+        return till.forTill(cashRegisterId, cashSessionId);
     }
 
     @GetMapping("/till-currencies/setup")

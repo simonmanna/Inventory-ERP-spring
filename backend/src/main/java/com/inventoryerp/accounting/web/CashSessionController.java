@@ -46,7 +46,9 @@ public class CashSessionController {
             String adjustmentReason,
             String approvedById,
             String approverEmail,
-            String managerPin) {}
+            String managerPin,
+            // ADR-S106: what each drawer of another currency holds; one left out opens with its ledger balance.
+            @Valid List<CurrencyFloatRequest> openingCurrencies) {}
 
     /** {@code CloseSessionDto}. */
     public record CloseSessionRequest(
@@ -65,7 +67,27 @@ public class CashSessionController {
             Map<String, Object> closingDenomination,
             @Pattern(regexp = ISO, message = "must be a valid ISO 8601 date string") String occurredAt,
             String sessionId,
-            String syncOverrideReason) {}
+            String syncOverrideReason,
+            // ADR-S106: the count of each drawer of another currency.
+            @Valid List<CurrencyCountRequest> closingCurrencies) {}
+
+    /** ADR-S106: the count of one drawer of another currency at close ({@code denomination}: face value → count). */
+    public record CurrencyCountRequest(
+            @NotNull(message = "currency must be a string") String currency,
+            @NotNull(message = "counted must be a number conforming to the specified constraints")
+            @DecimalMin(value = "0", message = "counted must not be less than 0") BigDecimal counted,
+            Map<String, Object> denomination) {}
+
+    /**
+     * ADR-S106: what one drawer of another currency holds when the shift opens. {@code sourceAccountId}: the account,
+     * held in the same currency, that cash above the drawer's ledger came from.
+     */
+    public record CurrencyFloatRequest(
+            @NotNull(message = "currency must be a string") String currency,
+            @NotNull(message = "amount must be a number conforming to the specified constraints")
+            @DecimalMin(value = "0", message = "amount must not be less than 0") BigDecimal amount,
+            String sourceAccountId,
+            Map<String, Object> denomination) {}
 
     /** {@code RecordMovementDto}. */
     public record RecordMovementRequest(
@@ -79,7 +101,9 @@ public class CashSessionController {
             String approvedById,
             String approverEmail,
             String managerPin,
-            @Pattern(regexp = ISO, message = "must be a valid ISO 8601 date string") String occurredAt) {}
+            @Pattern(regexp = ISO, message = "must be a valid ISO 8601 date string") String occurredAt,
+            // ADR-S106: the drawer the movement is of; left out = the company's currency.
+            String currency) {}
 
     /** {@code ForceCloseSessionDto}. */
     public record ForceCloseRequest(
@@ -90,7 +114,8 @@ public class CashSessionController {
             Map<String, Object> closingAccounts,
             Map<String, Object> uncountedAccounts,
             Map<String, Object> closingDenomination,
-            String syncOverrideReason) {}
+            String syncOverrideReason,
+            @Valid List<CurrencyCountRequest> closingCurrencies) {}
 
     /** {@code BankDepositDto}. */
     public record BankDepositRequest(
@@ -103,7 +128,12 @@ public class CashSessionController {
             String notes,
             /* FX-4: the bank's rate when the destination bank is held in a foreign currency. */
             @jakarta.validation.constraints.Positive(message = "exchangeRate must be a positive number")
-            BigDecimal exchangeRate) {}
+            BigDecimal exchangeRate,
+            // ADR-S106: bank a drawer of another currency; receivedAmount is what a bank held in the company's
+            // currency credited for it.
+            String currency,
+            @jakarta.validation.constraints.Positive(message = "receivedAmount must be a positive number")
+            BigDecimal receivedAmount) {}
 
     /** {@code VarianceUpdateDto}. */
     public record VarianceUpdateRequest(
@@ -249,6 +279,34 @@ public class CashSessionController {
         out.put("sessionId", id);
         out.put("expectedCash", value == null ? null
                 : com.inventoryerp.accounting.application.PostingService.plain(value));
+        // ADR-S106: what each drawer of another currency should hold (absent without one, or for a blind close)
+        Map<String, String> other = sessions.visibleCurrencyExpected(id);
+        if (other != null && !other.isEmpty()) {
+            out.put("currencies", other);
+        }
+        return out;
+    }
+
+    /** The per-currency rows of a request as the service takes them ({@code null} stays {@code null}). */
+    private static List<Map<String, Object>> maps(List<?> rows) {
+        if (rows == null) {
+            return null;
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object row : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            if (row instanceof CurrencyFloatRequest f) {
+                m.put("currency", f.currency());
+                m.put("amount", f.amount());
+                m.put("sourceAccountId", f.sourceAccountId());
+                m.put("denomination", f.denomination());
+            } else if (row instanceof CurrencyCountRequest c) {
+                m.put("currency", c.currency());
+                m.put("counted", c.counted());
+                m.put("denomination", c.denomination());
+            }
+            out.add(m);
+        }
         return out;
     }
 
@@ -265,7 +323,8 @@ public class CashSessionController {
     public Map<String, Object> open(@Valid @RequestBody OpenSessionRequest dto) {
         return sessions.open(new CashSessionService.OpenInput(dto.openingSourceAccountId(), dto.openingAccounts(),
                 dto.cashRegisterId(), dto.openingFloat(), dto.notes(), dto.openingDenomination(), dto.autoAdjust(),
-                dto.occurredAt(), dto.adjustmentReason(), dto.approvedById(), dto.approverEmail(), dto.managerPin()));
+                dto.occurredAt(), dto.adjustmentReason(), dto.approvedById(), dto.approverEmail(), dto.managerPin(),
+                maps(dto.openingCurrencies())));
     }
 
     @PostMapping("/close")
@@ -276,7 +335,7 @@ public class CashSessionController {
         return sessions.close(new CashSessionService.CloseInput(dto.closingAccounts(), dto.uncountedAccounts(),
                 dto.pendingSyncCount(), dto.closingCounted(), dto.notes(), dto.varianceReason(), dto.varianceStatus(), null,
                 dto.approvedById(), dto.approverEmail(), dto.managerPin(), dto.closingDenomination(), dto.occurredAt(),
-                dto.sessionId(), dto.syncOverrideReason()), false);
+                dto.sessionId(), dto.syncOverrideReason(), maps(dto.closingCurrencies())), false);
     }
 
     @PostMapping("/movement")
@@ -285,7 +344,7 @@ public class CashSessionController {
     public Map<String, Object> recordMovement(@Valid @RequestBody RecordMovementRequest dto) {
         return sessions.recordMovement(dto.sessionId(), new CashSessionService.MovementInput(dto.counterpartAccountId(),
                 dto.correctionOfSessionId(), dto.movementType(), dto.amount(), dto.reason(), dto.occurredAt(),
-                dto.approvedById(), dto.approverEmail(), dto.managerPin()));
+                dto.approvedById(), dto.approverEmail(), dto.managerPin(), dto.currency()));
     }
 
     @PostMapping("/{id}/force-close")
@@ -294,7 +353,7 @@ public class CashSessionController {
     public Map<String, Object> forceClose(@PathVariable String id, @Valid @RequestBody ForceCloseRequest dto) {
         return sessions.close(new CashSessionService.CloseInput(dto.closingAccounts(), dto.uncountedAccounts(), null,
                 dto.closingCounted(), dto.notes(), dto.varianceReason(), null, null, null, null, null,
-                dto.closingDenomination(), null, id, dto.syncOverrideReason()), true);
+                dto.closingDenomination(), null, id, dto.syncOverrideReason(), maps(dto.closingCurrencies())), true);
     }
 
     @PostMapping("/{id}/banking")
@@ -302,7 +361,8 @@ public class CashSessionController {
     @RequirePermissions(Permissions.CASH_SESSION__CLOSE)
     public Map<String, Object> banking(@PathVariable String id, @Valid @RequestBody BankDepositRequest dto) {
         return sessions.recordBankDeposit(id, new CashSessionService.BankDepositInput(dto.destinationAccountId(), dto.amount(),
-                dto.bankName(), dto.reference(), dto.remainingFloat(), dto.notes(), dto.exchangeRate()));
+                dto.bankName(), dto.reference(), dto.remainingFloat(), dto.notes(), dto.exchangeRate(), dto.currency(),
+                dto.receivedAmount()));
     }
 
     @PatchMapping("/{id}/variance")

@@ -27,7 +27,15 @@ public final class CashCurrencyMovements {
 
     /** Add a movement; returns its id. */
     public static String record(JdbcClient jdbc, Movement m) {
-        String id = UUID.randomUUID().toString();
+        return record(jdbc, UUID.randomUUID().toString(), m);
+    }
+
+    /**
+     * Add a movement under {@code id} (the id its journal entry already names as its source). A shift that has no row
+     * for the currency yet (its drawer was named after it opened) gets one: its float is what the drawer's ledger held
+     * before the shift's own movements, so the count at close starts from the right figure (MC-3).
+     */
+    public static String record(JdbcClient jdbc, String id, Movement m) {
         jdbc.sql("INSERT INTO \"CashCurrencyMovement\" (id, \"organizationId\", \"cashSessionId\", \"currencyCode\","
                         + " \"accountId\", \"movementType\", amount, \"baseAmount\", \"paymentId\", \"journalEntryId\","
                         + " reason, \"counterpartAccountId\", \"performedBy\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
@@ -35,6 +43,20 @@ public final class CashCurrencyMovements {
                 .params(id, TenantContext.organizationId(), m.cashSessionId(), m.currency(), m.accountId(),
                         m.movementType(), m.amount(), m.baseAmount(), m.paymentId(), m.journalEntryId(), m.reason(),
                         m.counterpartAccountId(), TenantContext.userId())
+                .update();
+        // The float of a row made here is what the drawer's ledger held before this shift's own entries: the entry of
+        // this movement may hold more legs in the currency than the one recorded so far (tender in, change out).
+        jdbc.sql("INSERT INTO \"CashSessionCurrency\" (id, \"organizationId\", \"cashSessionId\", \"currencyCode\","
+                        + " \"accountId\", \"openingFloat\") SELECT ?, ?, ?, ?, ?, coalesce((SELECT sum(l.debit -"
+                        + " l.credit) FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
+                        + " WHERE l.\"organizationId\" = ? AND l.\"accountId\" = ? AND upper(l.\"currencyId\") = ? AND"
+                        + " e.status::text IN ('posted', 'reversed') AND e.id NOT IN (SELECT \"journalEntryId\" FROM"
+                        + " \"CashCurrencyMovement\" WHERE \"organizationId\" = ? AND \"cashSessionId\" = ? AND"
+                        + " \"currencyCode\" = ? AND \"journalEntryId\" IS NOT NULL)), 0) WHERE NOT EXISTS (SELECT 1"
+                        + " FROM \"CashSessionCurrency\" WHERE \"cashSessionId\" = ? AND \"currencyCode\" = ?)")
+                .params(UUID.randomUUID().toString(), TenantContext.organizationId(), m.cashSessionId(), m.currency(),
+                        m.accountId(), TenantContext.organizationId(), m.accountId(), m.currency().toUpperCase(),
+                        TenantContext.organizationId(), m.cashSessionId(), m.currency(), m.cashSessionId(), m.currency())
                 .update();
         return id;
     }

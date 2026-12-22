@@ -61,6 +61,14 @@ public class TillCurrencyService {
         this.audit = audit;
     }
 
+    private CashSessionService sessions;
+
+    /** MC-3: what a shift's drawers hold (setter: the constructor stays as tests build it). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSessions(CashSessionService sessions) {
+        this.sessions = sessions;
+    }
+
     // ------------------------------------------------------------------ what a till sees
 
     /**
@@ -71,6 +79,36 @@ public class TillCurrencyService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> forTill(String cashRegisterId) {
+        return forTill(cashRegisterId, null);
+    }
+
+    /**
+     * {@link #forTill(String)} for a shift: each currency (the company's too) also says what the shift's drawer of it
+     * should hold ({@code drawerHolds}), so the till suggests only change the drawer can give. A cashier who closes
+     * blind is not told ({@code blind: true}).
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> forTill(String cashRegisterId, String cashSessionId) {
+        Map<String, Object> out = forTill0(cashRegisterId);
+        if (cashSessionId == null || cashSessionId.isBlank() || !gate.isOn()) {
+            return out;
+        }
+        Map<String, String> holds = sessions.visibleDrawerHoldings(cashSessionId);
+        out.put("blind", holds == null);
+        if (holds != null) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> base = (Map<String, Object>) out.get("baseCurrency");
+            base.put("drawerHolds", holds.getOrDefault(String.valueOf(base.get("currencyCode")), "0"));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> currencies = (List<Map<String, Object>>) out.get("currencies");
+            for (Map<String, Object> m : currencies) {
+                m.put("drawerHolds", holds.getOrDefault(String.valueOf(m.get("currencyCode")), "0"));
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Object> forTill0(String cashRegisterId) {
         String org = org();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", gate.isOn());
@@ -261,6 +299,15 @@ public class TillCurrencyService {
                     + ccy.code() + " drawer needs a cash account held in " + ccy.code());
         }
         ForeignCash.requireDesignated(held);
+        // MC-3: a shift counts each drawer, so two registers cannot keep their money in one account
+        jdbc.sql("SELECT r.code FROM \"CashRegisterCurrencyAccount\" m JOIN \"CashRegister\" r ON r.id ="
+                        + " m.\"cashRegisterId\" WHERE m.\"organizationId\" = ? AND m.\"accountId\" = ? AND"
+                        + " m.\"cashRegisterId\" <> ? AND r.\"deletedAt\" IS NULL LIMIT 1")
+                .params(org, accountId, cashRegisterId).query(String.class).optional()
+                .ifPresent(other -> {
+                    throw ApiException.badRequest("Account " + acct.code() + " is already the drawer of register "
+                            + other + "; each register needs its own drawer account");
+                });
 
         record Mapping(String id, String accountId, String accountCode) {}
         Mapping old = jdbc.sql("SELECT m.id, m.\"accountId\", a.code FROM \"CashRegisterCurrencyAccount\" m"
