@@ -3,6 +3,7 @@
 package com.poscafe.pos.ui.screens.report
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -36,6 +37,7 @@ import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -62,11 +64,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +79,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.poscafe.pos.data.repo.PosReport
+import com.poscafe.pos.ui.components.Money
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Period
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Preset
 import com.poscafe.pos.ui.theme.LocalPosAccents
@@ -83,6 +89,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 /*
  * Pieces the POS report and the summary share: header colours, the period chips with their quick picks and date
@@ -440,5 +447,88 @@ internal fun rangeLabel(from: LocalDate, to: LocalDate, zone: ZoneId): String {
         from == to && from == today.minusDays(1) -> "Yesterday · ${from.format(DAY_LONG)}"
         from == to -> from.format(DAY_LONG)
         else -> "${from.format(DAY)} – ${to.format(DAY)} · ${Duration.between(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).toDays()} days"
+    }
+}
+
+/** "UGX 12,500", or "−UGX 12,500" below zero: the sign leads, as on the rest of the till. */
+internal fun signedMoney(v: Double): String = if (v < -0.005) "−" + Money.format(abs(v)) else Money.format(abs(v))
+
+/**
+ * Sales, refunds and net sales on three lines, each label joined to its amount by dots as on a till slip: what was
+ * sold, what went back, what is left. Refunds carry a minus, in red when there are any. Null (still loading) shows "—".
+ */
+@Composable
+internal fun SalesStatement(sales: Double?, refunds: Double?, net: Double?, modifier: Modifier = Modifier) {
+    val anyBack = (refunds ?: 0.0) > 0.005
+    Column(modifier) {
+        LeaderRow("Sales", sales?.let(::signedMoney) ?: "—")
+        LeaderRow(
+            "Refunds",
+            when {
+                refunds == null -> "—"
+                anyBack -> "−" + Money.format(refunds)
+                else -> Money.format(0.0)
+            },
+            valueColor = if (anyBack) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        LeaderRow("Net sales", net?.let(::signedMoney) ?: "—", strong = true)
+    }
+}
+
+/**
+ * A label, a line of dots and an amount. The amount always shows in full; a label too long for the line is cut short.
+ * The dots sit on the text's baseline, the row mirrors on a right-to-left phone, and a screen reader reads it as one.
+ */
+@Composable
+internal fun LeaderRow(label: String, value: String, valueColor: Color = Color.Unspecified, strong: Boolean = false) {
+    val dots = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    Layout(
+        content = {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (strong) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Canvas(Modifier) {
+                val r = 1.dp.toPx()
+                val step = 4.5.dp.toPx()
+                var x = r
+                while (x <= size.width - r) {
+                    drawCircle(dots, r, Offset(x, size.height - r))
+                    x += step
+                }
+            }
+            Text(
+                value,
+                style = (if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
+                    .copy(textDirection = TextDirection.Ltr),
+                fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold,
+                color = valueColor,
+                maxLines = 1,
+            )
+        },
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).semantics(mergeDescendants = true) {},
+    ) { (labelM, dotsM, valueM), constraints ->
+        val gap = 6.dp.roundToPx()
+        val minDots = 10.dp.roundToPx()
+        val dotHeight = 2.dp.roundToPx()
+        val v = valueM.measure(Constraints(maxWidth = constraints.maxWidth))
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth - v.width - 2 * gap - minDots else Constraints.Infinity
+        val l = labelM.measure(Constraints(maxWidth = room.coerceAtLeast(0)))
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else l.width + v.width + 2 * gap + minDots
+        val d = dotsM.measure(Constraints.fixed((width - l.width - v.width - 2 * gap).coerceAtLeast(0), dotHeight))
+        // Label and amount share one baseline, whatever their sizes; the dots rest on it.
+        fun baseline(p: androidx.compose.ui.layout.Placeable) = p[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: p.height
+        val base = maxOf(baseline(l), baseline(v))
+        val height = maxOf(base - baseline(l) + l.height, base - baseline(v) + v.height)
+        layout(width, height) {
+            l.placeRelative(0, base - baseline(l))
+            d.placeRelative(l.width + gap, base - dotHeight)
+            v.placeRelative(width - v.width, base - baseline(v))
+        }
     }
 }

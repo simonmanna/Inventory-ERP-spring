@@ -156,6 +156,10 @@ class PosSummaryTest {
         // Only the kept sale's profit is left: 270,000 - 40,000 tax - 190,000 cost.
         assertEquals(40_000.0, f.grossProfit, 0.001)
         assertEquals(40_000.0, f.afterExpenses, 0.001)
+        // The POS report's Total Profit is the same figure.
+        val r = PosReport.build(listOf(a, b), listOf(refund("v", "a", "void", 135_000.0)), emptyList(), PosReport.Filter(day, day), zone, lookups)
+        assertEquals(f.grossProfit, r.profit, 0.001)
+        assertEquals(1, r.voidCount)
     }
 
     @Test
