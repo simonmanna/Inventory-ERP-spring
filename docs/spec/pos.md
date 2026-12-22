@@ -1307,7 +1307,7 @@ Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `p
 organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
 Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
 
-### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 to MC-3 built)
+### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 to MC-3.5 built)
 
 A till will take payment in several currencies in one sale and give change in any currency its drawer holds
 ([ADR](../adr/ADR-S106-pos-multi-currency-tender.md): rules, three numeric proofs, phases MC-0 to MC-5). Nest has no
@@ -1509,6 +1509,41 @@ Tests: `PosTillShiftCurrencyIT` — a close with three counts (refusals, over an
 snapshot, the frozen count), the threshold over all currencies, the next shift opening with what the drawers hold and
 with counts that differ, pay-in / pay-out / adjustment / banking (same currency, exchange, third currency, after the
 close) and the treasury guard, a handover, a drawer named after the shift opened, an offline close without counts.
+
+#### MC-3.5: the reconciliation gate. One read-only route, one integrity check
+
+Record with the figures: [`docs/audits/2026-12-22-pos-multi-currency-reconciliation.md`](../audits/2026-12-22-pos-multi-currency-reconciliation.md).
+The same checks as SQL: `docs/audits/2026-12-22-pos-multi-currency-checks.sql`.
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /pos/reports/currency-reconciliation[?cashRegisterId=&days=]` | `pos:reports` | Compares the cash of other currencies with the ledger. `days` is how far back shifts are looked at (default 35, at most 400). Writes nothing |
+
+Answer: `asOf`, `baseCurrency`, `days`, `ok`, `issues[]` (one sentence per failure) and five sections. Each section
+that lists rows gives `checked`, `failed`, `truncated` (more than 500 failing rows) and only the failing `rows`.
+
+| Section | Compares | Fails when |
+|---|---|---|
+| `drawers[]` | Per register, currency and drawer account: `ledger` (`amount`, `value`), `ledgerBySource` (`movements`, `opening`, `variance`, `banking`, `other`), `movementsRecorded`, `movementsTie`, `negative`, `ok` | the balance is below zero, or the shift movements do not add up to what their entries put on the account |
+| `shifts` | Per shift and drawer: `openingFloat`, `movements`, `expected`; an open shift adds `ledger`; a counted one adds `counted`, `difference`, `differenceValue`, `postedDifference`, `postedDifferenceValue` | an open shift's drawer should hold another amount than the ledger holds (when it is the only open shift on the account), or the posted over / short is not counted − expected. A drawer left uncounted carries a `note` and does not fail |
+| `payments` | Each cash tender in another currency has its `sale` movement; each cash-out leg has its `change` or `refund` movement | one is missing or of another amount |
+| `refunds` | `tenderRefundedAmount` of an original payment = the refund payments linked to it; each refund payment has `refundOfId` and a journal entry | they differ or a link is missing |
+| `exchangeDifferences` | `expected` (Σ value given − carrying value over cash-out legs), `recordedOnPayments` (Σ `fxAmount`), `postedToExchangeAccounts`, `ok` | the three differ by more than 0.01 |
+
+With `cashRegisterId` only that register's drawers and shifts are read; an unknown id gives empty sections. Another
+company's rows are never read (row security and the organization filter).
+
+Integrity check **I29 `currency_drawers`** (`LedgerIntegrityService`, in `GET /reports/accounting/integrity[/live]` and
+the nightly ledger monitor; see `docs/spec/accounting.md`): no drawer of another currency holds less than nothing; each
+drawer movement of a shift is what its journal entry put on the drawer account, in the currency and in value; a counted
+shift's own journals moved each drawer by its count less its opening float. Skipped when no till of the company holds
+another currency.
+
+Tests: `PosTillCurrencyReconciliationIT` — one shift with sales, change, a refund, pay-in, pay-out, banking and a count
+that is one note short (every section ties; 47 USD at a carrying value of 211,500; exchange difference 7,600 three
+ways; posted difference −1 / −4,500); a movement without its entry is found by the report, by I29 and by the shift
+reconciliation; eight sales at once on a drawer that holds change for three; a sale sent twice and an offline sale
+pushed twice after the rate moved; 401 without a token and another company sees nothing.
 
 ## Status
 

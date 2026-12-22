@@ -2374,7 +2374,10 @@ the one before it has been reviewed.
 - [x] MC-3: shift per currency (V874; no new route: optional fields on shift open, close, force-close, handover,
   movement and banking). Float, movements, count and over/short per drawer, posted at carrying value; banking within
   the currency or as an exchange; reconciliation, X and Z reports carry a block per currency. `PosTillShiftCurrencyIT`
-- [ ] MC-3.5: reconciliation gate, then sign-off
+- [x] MC-3.5: reconciliation gate (no migration; route `GET /pos/reports/currency-reconciliation`, integrity check
+  I29 `currency_drawers`, the checks as SQL). All seven proofs pass:
+  [record](audits/2026-12-22-pos-multi-currency-reconciliation.md). `PosTillCurrencyReconciliationIT`. The owner's
+  sign-off of the record is open
 - [ ] MC-4: web tills (payment screen, set-up, shift screens, am and ar, offline)
 - [ ] MC-5: check in the browser as a cashier; owner approval of the deviations
 - [ ] Android till (planned separately)

@@ -289,7 +289,7 @@ been reviewed.
 | MC-1 (built) | Till rates (two types, reason, history, guard, policy context), till currencies, drawer accounts, denominations, refund-policy setting, release switch, their routes | V870 rate types and guard; V871 till set-up tables |
 | MC-2 (built) | Tender in a till currency, change legs, refunds, receipts, offline replay | V872 drawer movement type `change`; V873 tender columns on `Payment`, `PosCashOutLine`, `CashCurrencyMovement` |
 | MC-3 (built) | Shift per currency: open, movements, close, over/short, banking, X/Z reports | V874 `CashSessionCurrency` |
-| MC-3.5 | The reconciliation gate. Stop for sign-off | none expected |
+| MC-3.5 (built) | The reconciliation gate: read-only report, integrity check I29, the checks as SQL, the record in `docs/audits/2026-12-22-pos-multi-currency-reconciliation.md` | none |
 | MC-4 | Web tills: payment screen, set-up, shift screens, languages, offline | none |
 | MC-5 | Check in the browser as a cashier, documents | none |
 | later | Android till | planned separately |
@@ -338,6 +338,19 @@ How MC-3 was built, where the rules above left a choice:
   makes, and it states what the bank credited.
 - **One register, one drawer account per currency.** Treasury moves, expense payments and petty cash refuse a
   till-currency drawer account, as they refuse a register's functional drawer.
+
+How the gate (MC-3.5) was run:
+
+- **All seven proofs pass**, each as an integration test that runs on every build; the record with the figures is
+  `docs/audits/2026-12-22-pos-multi-currency-reconciliation.md`. No proof needed a change to MC-1, MC-2 or MC-3.
+- **The checks stay in the product.** `GET /pos/reports/currency-reconciliation` (read-only, `pos:reports`) compares
+  drawers, shifts, payments, refunds and exchange differences with the ledger; integrity check I29
+  (`currency_drawers`) runs with the nightly ledger monitor; the same checks exist as SQL for `psql`.
+- **The checks can fail.** A test writes a drawer movement without a journal entry and expects the report, I29 and
+  the shift reconciliation each to name it.
+- **Sign-off.** The plan stops here for the owner's sign-off. On 2026-12-22 the owner asked for all phases to be
+  finished together, so MC-4 was built on this result without a pause; the sign-off of the record is still the
+  owner's, before anything is merged.
 
 The payment screen of MC-4 shows only: currency, amount received, its functional value, what is still owed, change due,
 suggested change, and the rate in one line. No setting can be reached from it. It is accepted when a foreign cash sale
