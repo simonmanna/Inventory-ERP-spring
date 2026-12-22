@@ -378,6 +378,10 @@ class IipLockOrderRaceIT extends InventoryAuditSupport {
         String branch = insert("Branch", new LinkedHashMap<>(Map.of("organizationId", org, "code", "B-A5", "name",
                 "Branch A5", "updatedAt", now())));
         jdbc.sql("UPDATE \"InventoryLocation\" SET \"branchId\" = ? WHERE id = ?").params(branch, main).update();
+        // The invoice names no branch, so it issues from the company's oldest warehouse: make that main. The audit
+        // company's two warehouses can share a millisecond, and the update above can then put the other one first.
+        assertThat(asOrg(() -> jdbc.sql("UPDATE \"InventoryLocation\" SET \"createdAt\" = \"createdAt\" - interval"
+                + " '1 minute' WHERE id = ?").param(main).update())).isEqualTo(1);
         for (int round = 0; round < ROUNDS; round++) {
             String item = product("A5-" + round, Map.of("salesPrice", 100));
             receive(item, main, 20, 5, null);
