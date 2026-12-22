@@ -16,6 +16,7 @@ const PlanningPage = lazy(() => import('./PlanningPage').then((m) => ({ default:
 const ActionBoardPage = lazy(() => import('./ActionBoardPage').then((m) => ({ default: m.ActionBoardPage })));
 const DecisionsPage = lazy(() => import('./DecisionsPage').then((m) => ({ default: m.DecisionsPage })));
 const DecisionPage = lazy(() => import('./DecisionsPage').then((m) => ({ default: m.DecisionPage })));
+const AdvisorPage = lazy(() => import('./AdvisorPage').then((m) => ({ default: m.AdvisorPage })));
 const AnalysisPage = lazy(() => import('./AnalysisPage').then((m) => ({ default: m.AnalysisPage })));
 
 const P = PERMISSIONS.decision;
@@ -29,6 +30,7 @@ export const decisionRoutes = (
     <Route path="/decision/actions" element={<RequirePermission permission={P.view}><ActionBoardPage /></RequirePermission>} />
     <Route path="/decision/decisions" element={<RequirePermission permission={P.view}><DecisionsPage /></RequirePermission>} />
     <Route path="/decision/decisions/:id" element={<RequirePermission permission={P.view}><DecisionPage /></RequirePermission>} />
+    <Route path="/decision/advisor" element={<RequirePermission permission={P.view}><AdvisorPage /></RequirePermission>} />
     <Route path="/decision/analysis" element={<RequirePermission permission={P.finance}><AnalysisPage /></RequirePermission>} />
     <Route path="/decision/insights" element={<RequirePermission permission={P.view}><InsightsPage /></RequirePermission>} />
     <Route path="/decision/demand" element={<RequirePermission permission={P.view}><DemandPage /></RequirePermission>} />

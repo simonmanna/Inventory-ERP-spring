@@ -2600,4 +2600,12 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] GET /api/v1/decision/actions, PUT /api/v1/decision/actions/:id/status, GET|POST /api/v1/decision/decisions,
   GET|PUT /api/v1/decision/decisions/:id, POST /api/v1/decision/decisions/:id/{submit,approve,reject,implement,review,
   cancel} — DecisionRegisterController
-- [ ] DC-7 AI advisor (off by default), executive brief
+- [x] DC-7 AI Business Advisor and executive brief (V887): provider layer moved to `kernel.ai` (loss prevention
+  unchanged); questions routed by fixed rules to 8 read-only tools; deterministic answer card without any model;
+  optional AI narrative (off; company activation with key, provider terms and acknowledgement; category allowlist with
+  aliases; figure check against the payload; outbound log with payload SHA-256; daily limit; key bound to its company);
+  executive brief as cards and PDF; `/decision/advisor`. Tests `FigureCheckTest`, `DcAdvisorRulesTest`,
+  `DecisionAdvisorIT`, `LpAssistantIT`, `LpAssistantProvidersTest`. Awaiting gate review
+- [x] POST /api/v1/decision/advisor/ask, GET|PUT /api/v1/decision/advisor/settings, GET
+  /api/v1/decision/advisor/outbound, GET /api/v1/decision/brief, GET /api/v1/decision/brief/pdf —
+  DecisionAdvisorController

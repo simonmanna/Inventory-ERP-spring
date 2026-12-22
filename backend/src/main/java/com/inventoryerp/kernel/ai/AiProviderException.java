@@ -1,4 +1,4 @@
-package com.inventoryerp.lossprevention.application.assistant;
+package com.inventoryerp.kernel.ai;
 
 /**
  * A provider that did not answer. {@code transientFailure} when trying again may help (a timeout, a dropped
