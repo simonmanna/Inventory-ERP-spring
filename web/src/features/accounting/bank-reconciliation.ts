@@ -14,6 +14,8 @@ export interface StatementLineRow {
   note: string | null;
   matchedPaymentId: string | null;
   matchedPaymentNumber: string | null;
+  /** Entry number when the line is matched to a ledger line that has no payment. */
+  matchedEntryNumber?: string | null;
   /** ADR-S073: rule that matched the line and the entry a posting rule made. */
   matchedRuleId?: string | null;
   journalEntryId?: string | null;
@@ -42,6 +44,17 @@ export interface PaymentCandidate {
   partnerName: string | null;
 }
 
+/** A posted ledger line no statement line is matched to and no payment stands behind. */
+export interface LedgerItem {
+  id: string;
+  journalEntryId: string;
+  entryNumber: string;
+  postingDate: string;
+  description: string | null;
+  sourceType: string | null;
+  amount: string;
+}
+
 export interface ReconciliationRun {
   id: string;
   startedAt: string;
@@ -50,68 +63,6 @@ export interface ReconciliationRun {
   unmatched: number;
   totalAmount: string;
   notes: string | null;
-}
-
-export interface ParsedStatementLine {
-  postedAt: string;
-  externalRef: string;
-  description: string;
-  amount: number;
-}
-
-/** One CSV row into cells; a quoted cell may hold commas and doubled quotes. */
-function csvCells(row: string): string[] {
-  const cells: string[] = [];
-  let cell = '';
-  let quoted = false;
-  for (let i = 0; i < row.length; i++) {
-    const c = row[i];
-    if (c === '"') {
-      if (quoted && row[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else {
-        quoted = !quoted;
-      }
-    } else if (c === ',' && !quoted) {
-      cells.push(cell.trim());
-      cell = '';
-    } else {
-      cell += c;
-    }
-  }
-  cells.push(cell.trim());
-  return cells;
-}
-
-/**
- * Generic statement CSV: `date (YYYY-MM-DD), reference, description, amount`, outflows negative. A header row is
- * skipped. A row without a reference gets a stable one, so importing the same file twice adds nothing.
- */
-export function parseStatementCsv(text: string): { lines: ParsedStatementLine[]; errors: number[] } {
-  const lines: ParsedStatementLine[] = [];
-  const errors: number[] = [];
-  const seen = new Map<string, number>();
-  text.split(/\r?\n/).forEach((raw, index) => {
-    if (!raw.trim()) return;
-    const [date = '', reference = '', description = '', amountText = ''] = csvCells(raw);
-    const amount = Number(amountText.replace(/,/g, ''));
-    const valid = /^\d{4}-\d{2}-\d{2}$/.test(date) && amountText !== '' && Number.isFinite(amount);
-    if (!valid) {
-      if (index > 0) errors.push(index + 1);
-      return;
-    }
-    const base = `${date}|${amount}|${description}`;
-    const occurrence = (seen.get(base) ?? 0) + 1;
-    seen.set(base, occurrence);
-    lines.push({
-      postedAt: date,
-      externalRef: reference || `${base}|${occurrence}`,
-      description: description || reference || date,
-      amount,
-    });
-  });
-  return { lines, errors };
 }
 
 const KEY = 'bank-reconciliation';
@@ -157,19 +108,34 @@ export function usePaymentCandidates(lineId: string | undefined) {
   });
 }
 
+export function useLedgerCandidates(lineId: string | undefined) {
+  return useQuery({
+    queryKey: [KEY, 'ledger-candidates', lineId],
+    queryFn: async () => (await api.get<LedgerItem[]>(`/bank-reconciliation/lines/${lineId}/ledger-candidates`)).data,
+    enabled: !!lineId,
+  });
+}
+
+/** Unreconciled ledger lines up to a day, to state which are still on their way to the bank. */
+export function useLedgerItems(bankAccountId: string, asOf: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [KEY, 'ledger-items', bankAccountId, asOf],
+    queryFn: async () =>
+      (
+        await api.get<{ data: LedgerItem[]; truncated: boolean }>('/bank-reconciliation/ledger-items', {
+          params: { bankAccountId, asOf },
+        })
+      ).data,
+    enabled: enabled && !!bankAccountId && !!asOf,
+  });
+}
+
 function useReconciliationMutation<V, R>(fn: (vars: V) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
     onSuccess: () => qc.invalidateQueries({ queryKey: [KEY] }),
   });
-}
-
-export function useImportStatement() {
-  return useReconciliationMutation(
-    (input: { bankAccountId: string; currencyCode: string; lines: ParsedStatementLine[] }) =>
-      idempotentPost<{ imported: number; skipped: number }>('/bank-reconciliation/import', input),
-  );
 }
 
 export function useAutoMatch() {
@@ -182,8 +148,8 @@ export function useAutoMatch() {
 }
 
 export function useMatchLine() {
-  return useReconciliationMutation((input: { lineId: string; paymentId: string }) =>
-    idempotentPost(`/bank-reconciliation/lines/${input.lineId}/match`, { paymentId: input.paymentId }),
+  return useReconciliationMutation(({ lineId, ...target }: { lineId: string; paymentId?: string; journalLineId?: string }) =>
+    idempotentPost(`/bank-reconciliation/lines/${lineId}/match`, target),
   );
 }
 
@@ -211,14 +177,25 @@ export interface ReconciliationStatement {
   id?: string;
 }
 
-export function useReconciliationStatement(params: { bankAccountId: string; asOf: string; closingBalance: string }) {
+export function useReconciliationStatement(params: {
+  bankAccountId: string;
+  asOf: string;
+  closingBalance: string;
+  inTransitLineIds: string[];
+}) {
   const closing = params.closingBalance.trim();
+  const inTransit = params.inTransitLineIds.join(',');
   return useQuery({
-    queryKey: [KEY, 'statement', params.bankAccountId, params.asOf, closing],
+    queryKey: [KEY, 'statement', params.bankAccountId, params.asOf, closing, inTransit],
     queryFn: async () =>
       (
         await api.get<ReconciliationStatement>('/bank-reconciliation/statement', {
-          params: { bankAccountId: params.bankAccountId, asOf: params.asOf, closingBalance: closing },
+          params: {
+            bankAccountId: params.bankAccountId,
+            asOf: params.asOf,
+            closingBalance: closing,
+            inTransitLineIds: inTransit || undefined,
+          },
         })
       ).data,
     enabled: !!params.bankAccountId && !!params.asOf && closing !== '' && Number.isFinite(Number(closing)),
@@ -228,7 +205,39 @@ export function useReconciliationStatement(params: { bankAccountId: string; asOf
 /** Lock a reconciled statement (refused by the server unless the difference is zero). */
 export function useLockStatement() {
   return useReconciliationMutation(
-    (input: { bankAccountId: string; asOf: string; closingBalance: number; notes?: string }) =>
+    (input: { bankAccountId: string; asOf: string; closingBalance: number; notes?: string; inTransitLineIds?: string[] }) =>
       idempotentPost<ReconciliationStatement>('/bank-reconciliation/statement', input),
+  );
+}
+
+/** One lock of the account; a reopened one stays in the list with who reopened it and why. */
+export interface StatementLock {
+  id: string;
+  statementDate: string;
+  closingBalance: string;
+  lockedAt: string;
+  lockedByName: string | null;
+  reopenedAt: string | null;
+  reopenedByName: string | null;
+  reopenReason: string | null;
+  /** The lock in force: the only one that can be reopened. */
+  latest: boolean;
+}
+
+export function useStatementLocks(bankAccountId: string) {
+  return useQuery({
+    queryKey: [KEY, 'statements', bankAccountId],
+    queryFn: async () => (await api.get<StatementLock[]>('/bank-reconciliation/statements', { params: { bankAccountId } })).data,
+    enabled: !!bankAccountId,
+  });
+}
+
+/** Reopen the latest lock, with a reason (may be refused until somebody approves it). */
+export function useReopenStatement() {
+  return useReconciliationMutation((input: { id: string; reason: string }) =>
+    idempotentPost<{ statementDate: string; lockedThrough: string | null; withdrawnSignOffs: number }>(
+      `/bank-reconciliation/statements/${input.id}/reopen`,
+      { reason: input.reason },
+    ),
   );
 }

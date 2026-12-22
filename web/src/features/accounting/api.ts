@@ -1591,6 +1591,9 @@ export interface CashTransaction {
   baseDebit: string;
   baseCredit: string;
   runningBalance: string;
+  /** Signed, in the account's own currency; null on a company-currency account, "0" when only the book value moved. */
+  foreignAmount?: string | null;
+  foreignRunningBalance?: string | null;
 }
 
 export interface TransactionsResult {
@@ -1602,7 +1605,7 @@ export interface TransactionsResult {
   account: { id: string; code: string; name: string; accountType: string; bankName: string | null; accountNumber: string | null; currencyId: string | null; currentBalance: string; cashRegister?: { id: string; name: string; code: string } | null; registers?: { id: string; name: string; code: string }[] };
 }
 
-export function useCashAccountTransactions(id: string | undefined, params: { page?: number; pageSize?: number }) {
+export function useCashAccountTransactions(id: string | undefined, params: { page?: number; pageSize?: number; from?: string; to?: string }) {
   return useQuery({
     queryKey: ['cash-account-transactions', id, params],
     queryFn: async () =>

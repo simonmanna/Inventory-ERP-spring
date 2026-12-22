@@ -73,24 +73,31 @@ public class BankReconciliationService {
         int imported = 0;
         int skipped = 0;
         // R-8 (ADR-S076): a foreign-currency account reconciles in its own currency, so its statement must be in it
+        String accountCode = requireMoneyAccount(organizationId, bankAccountId);
         ForeignCash.Denomination fx = ForeignCash.of(jdbc, organizationId, bankAccountId);
-        if (fx != null) {
-            for (StatementLine l : lines) {
-                String c = l.currencyCode() != null ? l.currencyCode() : currencyCode != null ? currencyCode
-                        : fx.currency();
-                if (!c.equalsIgnoreCase(fx.currency())) {
-                    throw ApiException.badRequest("Statement lines in " + c + " cannot be imported into account "
-                            + fx.code() + ", which is held in " + fx.currency());
-                }
+        // Bank readiness (2026-12-22): a functional account likewise takes only lines in the company's currency
+        String held = fx != null ? fx.currency() : ForeignCash.functional(jdbc, organizationId);
+        for (StatementLine l : lines) {
+            String c = l.currencyCode() != null ? l.currencyCode() : currencyCode != null ? currencyCode : held;
+            if (!c.equalsIgnoreCase(held)) {
+                throw ApiException.badRequest("Statement lines in " + c + " cannot be imported into account "
+                        + accountCode + ", which is held in " + held);
             }
-            currencyCode = currencyCode == null ? fx.currency() : currencyCode;
         }
+        currencyCode = currencyCode == null ? held : currencyCode;
+        // one importer per account at a time, so the duplicate check below sees the other's lines
+        lockAccount(organizationId, bankAccountId);
         // B4: every line carries a duplicate key, unique per bank account (V656); a line already imported is skipped
         java.util.Map<String, Integer> occurrences = new java.util.HashMap<>();
         for (StatementLine l : lines) {
             Instant postedAt = OrgDates.parse(l.postedAt());
+            String key = freeKey(organizationId, bankAccountId, l, postedAt, dedupeKey(l, postedAt, occurrences));
+            if (key == null) {
+                skipped++;
+                continue;
+            }
+            // after the duplicate check: a month's file that overlaps the locked days it was locked with still imports
             assertUnlocked(organizationId, bankAccountId, postedAt);
-            String key = dedupeKey(l, postedAt, occurrences);
             int inserted = jdbc.sql("INSERT INTO \"BankStatementLine\" (id, \"organizationId\", \"bankAccountId\","
                             + " \"postedAt\", \"externalRef\", description, amount, \"currencyCode\", status, \"dedupeKey\")"
                             + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unmatched', ?) ON CONFLICT (\"organizationId\","
@@ -114,6 +121,38 @@ public class BankReconciliationService {
         AfterCommit.run(() -> events.publish("bank_statement.imported", body("organizationId", organizationId,
                 "bankAccountId", bankAccountId, "imported", i, "skipped", s)));
         return body("imported", imported, "skipped", skipped);
+    }
+
+    /**
+     * Banks put one reference on a payment and on its fee, so a reference alone does not make a duplicate: a line whose
+     * reference is taken by a line of another day or amount is kept, under a key that adds both. {@code null} when the
+     * line is already there.
+     */
+    private String freeKey(String org, String bankAccountId, StatementLine l, Instant postedAt, String key) {
+        if (!key.startsWith("ref:")) {
+            return key;
+        }
+        BigDecimal amount = l.amount() == null ? BigDecimal.ZERO : l.amount();
+        Map<String, Object> holder = SqlRows.one(jdbc.sql("SELECT amount, \"postedAt\" FROM \"BankStatementLine\" WHERE"
+                + " \"organizationId\" = ? AND \"bankAccountId\" = ? AND \"dedupeKey\" = ?").params(org, bankAccountId, key));
+        if (holder == null) {
+            return key;
+        }
+        java.time.LocalDate day = postedAt.atOffset(java.time.ZoneOffset.UTC).toLocalDate();
+        if (SqlRows.dec(holder, "amount").compareTo(amount.setScale(6, java.math.RoundingMode.HALF_UP)) == 0
+                && day.equals(((Instant) holder.get("postedAt")).atOffset(java.time.ZoneOffset.UTC).toLocalDate())) {
+            return null;
+        }
+        return key + "|" + day + "|" + amount.setScale(6, java.math.RoundingMode.HALF_UP).stripTrailingZeros()
+                .toPlainString();
+    }
+
+    /** The code of a cash, bank or wallet (or otherwise reconcilable) account of the company, or 404. */
+    private String requireMoneyAccount(String org, String accountId) {
+        return jdbc.sql("SELECT a.code FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE"
+                        + " a.id = ? AND a.\"organizationId\" = ? AND a.\"deletedAt\" IS NULL AND (c.\"isCashEquivalent\" OR"
+                        + " c.\"allowReconciliation\")").params(accountId, org).query(String.class).optional()
+                .orElseThrow(() -> ApiException.notFound("Bank account not found"));
     }
 
     /**
@@ -157,6 +196,9 @@ public class BankReconciliationService {
      */
     @Transactional
     public Map<String, Object> match(String bankAccountId, Double dateToleranceDays, String notes, boolean signed) {
+        if (bankAccountId == null || bankAccountId.isEmpty()) {
+            throw ApiException.badRequest("bankAccountId is required");
+        }
         String organizationId = TenantContext.organizationId();
         double tolerance = dateToleranceDays == null ? 3 : dateToleranceDays;
         String runId = UUID.randomUUID().toString();
@@ -424,6 +466,112 @@ public class BankReconciliationService {
         return body("id", lineId, "status", "matched", "matchedPaymentId", paymentId);
     }
 
+    /**
+     * Unreconciled ledger lines of the line's account, direction and size, closest date first (bank readiness): the
+     * transfers, expenses, settlements and payroll payments that have no Payment row, for a match by hand.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> ledgerCandidates(String lineId) {
+        String org = TenantContext.organizationId();
+        Map<String, Object> line = requireLine(lineId, org, false);
+        String accountId = (String) line.get("bankAccountId");
+        BigDecimal amount = SqlRows.dec(line, "amount");
+        ForeignCash.Denomination fx = ForeignCash.of(jdbc, org, accountId);
+        List<Object> params = new ArrayList<>(List.of(org, accountId));
+        String own = ownCurrencySql(fx, params);
+        params.add(amount);
+        params.add(FiscalPeriodControl.ts((Instant) line.get("postedAt")));
+        return renderLedgerItems(SqlRows.list(jdbc.sql(LEDGER_ITEMS.formatted(signedAmountSql(fx)) + own + " AND "
+                + signedAmountSql(fx) + " = ? ORDER BY abs(extract(epoch FROM e.\"postingDate\" - ?::timestamp)), l.id"
+                + " LIMIT 20").params(params)));
+    }
+
+    /**
+     * Ledger lines of the account up to {@code asOf} that no statement line is matched to, newest first: what a person
+     * reconciling the account may tick as still on its way to the bank (see {@link #statement}).
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> ledgerItems(String bankAccountId, Instant asOf) {
+        String org = TenantContext.organizationId();
+        requireMoneyAccount(org, bankAccountId);
+        ForeignCash.Denomination fx = ForeignCash.of(jdbc, org, bankAccountId);
+        List<Object> params = new ArrayList<>(List.of(org, bankAccountId));
+        String own = ownCurrencySql(fx, params);
+        params.add(bookCutoff(asOf));
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql(LEDGER_ITEMS.formatted(signedAmountSql(fx)) + own
+                + " AND e.\"postingDate\" <= ? ORDER BY e.\"postingDate\" DESC, l.id LIMIT " + (MAX_LEDGER_ITEMS + 1))
+                .params(params));
+        boolean more = rows.size() > MAX_LEDGER_ITEMS;
+        return body("data", renderLedgerItems(more ? rows.subList(0, MAX_LEDGER_ITEMS) : rows), "truncated", more);
+    }
+
+    private static final int MAX_LEDGER_ITEMS = 200;
+
+    /** Unreconciled posted lines {@code l} of entries {@code e}; {@code %s} is the signed amount. */
+    private static final String LEDGER_ITEMS = "SELECT l.id, e.id AS \"journalEntryId\", e.\"entryNumber\","
+            + " e.\"postingDate\", coalesce(e.description, l.description) AS description, e.\"sourceType\", %s AS amount"
+            + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ?"
+            + " AND l.\"accountId\" = ? AND e.status::text = 'posted' AND e.\"reversalOfId\" IS NULL AND "
+            + BankMatchingService.UNMATCHED_JOURNAL_LINE;
+
+    /** A ledger line's movement in the account's currency: money in positive. */
+    private static String signedAmountSql(ForeignCash.Denomination fx) {
+        return fx != null && fx.designated() ? "(l.debit - l.credit)" : "(l.\"baseDebit\" - l.\"baseCredit\")";
+    }
+
+    private static String ownCurrencySql(ForeignCash.Denomination fx, List<Object> params) {
+        if (fx == null || !fx.designated()) {
+            return "";
+        }
+        params.add(fx.currency());
+        return " AND upper(l.\"currencyId\") = ?";
+    }
+
+    private static List<Map<String, Object>> renderLedgerItems(List<Map<String, Object>> rows) {
+        rows.forEach(r -> r.put("amount", JsNumbers.dec(SqlRows.dec(r, "amount"))));
+        return rows;
+    }
+
+    /** Match one line by hand to an unreconciled ledger line of its account, of the same size and direction. */
+    @Transactional
+    public Map<String, Object> matchLedgerLine(String lineId, String journalLineId) {
+        String org = TenantContext.organizationId();
+        Map<String, Object> line = requireLine(lineId, org, true);
+        assertUnlocked(org, line);
+        String accountId = (String) line.get("bankAccountId");
+        lockAccount(org, accountId);
+        if (!"unmatched".equals(line.get("status"))) {
+            throw ApiException.badRequest("Only an unmatched line can be matched");
+        }
+        BigDecimal movement = ledgerItemAmount(org, accountId, journalLineId, null);
+        if (movement.compareTo(SqlRows.dec(line, "amount")) != 0) {
+            throw ApiException.badRequest("Ledger amount and direction must equal the statement line");
+        }
+        jdbc.sql("UPDATE \"BankStatementLine\" SET status = 'matched', \"matchedJournalLineId\" = ?, \"matchedRunId\" ="
+                + " NULL, note = NULL WHERE id = ? AND \"organizationId\" = ?").params(journalLineId, lineId, org).update();
+        audit.recordInTx(AuditInput.of("BankStatementLine", lineId, "update", null, body("matchedJournalLineId",
+                journalLineId)));
+        return body("id", lineId, "status", "matched", "matchedJournalLineId", journalLineId);
+    }
+
+    /** The movement of an unreconciled ledger line of the account, posted by {@code cutoff} when given; else refused. */
+    private BigDecimal ledgerItemAmount(String org, String accountId, String journalLineId, java.sql.Timestamp cutoff) {
+        ForeignCash.Denomination fx = ForeignCash.of(jdbc, org, accountId);
+        List<Object> params = new ArrayList<>(List.of(org, accountId));
+        String sql = LEDGER_ITEMS.formatted(signedAmountSql(fx)) + ownCurrencySql(fx, params) + " AND l.id = ?";
+        params.add(journalLineId);
+        if (cutoff != null) {
+            sql += " AND e.\"postingDate\" <= ?";
+            params.add(cutoff);
+        }
+        Map<String, Object> row = SqlRows.one(jdbc.sql(sql).params(params));
+        if (row == null) {
+            throw ApiException.badRequest("Ledger line is not an unreconciled posted line of this account"
+                    + (cutoff == null ? "" : " on the statement date"));
+        }
+        return SqlRows.dec(row, "amount");
+    }
+
     /** Clear a line that has no payment behind it (bank charge, transfer already journalled), with the reason. */
     @Transactional
     public Map<String, Object> excludeLine(String lineId, String note) {
@@ -478,7 +626,7 @@ public class BankReconciliationService {
     /** Latest locked statement date of an account, or null. */
     private Instant lockedThrough(String org, String bankAccountId) {
         return jdbc.sql("SELECT max(\"statementDate\") FROM \"BankReconciliationStatement\" WHERE \"organizationId\" = ?"
-                        + " AND \"bankAccountId\" = ?").params(org, bankAccountId)
+                        + " AND \"reopenedAt\" IS NULL AND \"bankAccountId\" = ?").params(org, bankAccountId)
                 .query((rs, n) -> rs.getTimestamp(1) == null ? null
                         : rs.getTimestamp(1).toLocalDateTime().toInstant(java.time.ZoneOffset.UTC))
                 .optional().orElse(null);
@@ -499,48 +647,86 @@ public class BankReconciliationService {
         assertUnlocked(org, (String) line.get("bankAccountId"), postedAt);
     }
 
+    /** The end of the statement day on the ledger's clock: a book item counts by its journal's posting date. */
+    private java.sql.Timestamp bookCutoff(Instant asOf) {
+        return FiscalPeriodControl.ts(AccountingDay.fromWallClock(asOf, AccountingDay.zone(jdbc)));
+    }
+
     /**
      * Reconciliation statement as of {@code asOf} for a statement closing balance (ACC-6). Proves
-     * {@code closing + outstanding book items = ledger + statement items not in the books}; outstanding book items are
-     * posted payments of the account up to {@code asOf} not matched to any statement line (inbound +, outbound −), at
-     * their movement in the account's currency (review R9); statement-only items are unmatched, non-excluded lines up
-     * to {@code asOf}. A line matched to a GL line (review R5) is in both the ledger and the statement, so like a
-     * payment-matched line it is in neither adjustment. The ledger and the payments use the same org-local day end.
+     * {@code closing + outstanding book items = ledger + statement items not in the books}, both sides as they stood at
+     * the end of that day (bank readiness, 2026-12-22):
+     * <ul>
+     *   <li><b>Outstanding book items</b>: in the ledger by the day, shown by the bank later or not yet. Posted payments
+     *       less what statement lines up to the day cover (a line of a later day does not count, even when it is already
+     *       imported and matched), other ledger lines matched to a line of a later day, and the ledger lines in
+     *       {@code inTransit}, which the person reconciling states are on their way.</li>
+     *   <li><b>Statement items not in the books</b>: lines up to the day that are unmatched, the open part of partly
+     *       matched ones, and lines whose payment or ledger entry is dated after the day.</li>
+     * </ul>
+     * Amounts are movements in the account's currency (review R9). A payment counts by its journal's posting date, and by
+     * its payment date only when it has no journal.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> statement(String bankAccountId, Instant asOf, BigDecimal closingBalance) {
+        return statement(bankAccountId, asOf, closingBalance, List.of());
+    }
+
+    /** As {@link #statement(String, Instant, BigDecimal)}, with the ledger lines stated to be in transit. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> statement(String bankAccountId, Instant asOf, BigDecimal closingBalance,
+            List<String> inTransit) {
         if (bankAccountId == null || bankAccountId.isEmpty()) {
             throw ApiException.badRequest("bankAccountId is required");
         }
         String org = TenantContext.organizationId();
         ForeignCash.Denomination fx = ForeignCash.of(jdbc, org, bankAccountId);
-        // One cut-off for the book side (review: the payments used the raw instant while the ledger used the accounting
-        // day): a payment counts by its journal's posting date — exactly when its cash line enters the ledger figure —
-        // and by its payment date only when it has no journal.
-        java.sql.Timestamp bookCutoff = FiscalPeriodControl.ts(AccountingDay.fromWallClock(asOf,
-                AccountingDay.zone(jdbc)));
-        BigDecimal ledger = ledgerBalance(org, bankAccountId, fx, bookCutoff);
-        BigDecimal outstanding = jdbc.sql("SELECT coalesce(sum(CASE WHEN p.direction::text = 'outbound' THEN -1"
-                        + " ELSE 1 END * (" + BankMatchingService.accountAmountSql("p") + " - "
-                        + BankMatchingService.allocatedSql("p") + ")), 0) FROM \"Payment\" p WHERE p.\"organizationId\" = ?"
-                        + " AND p.\"accountId\" = ? AND p.status = 'posted' AND coalesce((SELECT je.\"postingDate\" FROM"
-                        + " \"JournalEntry\" je WHERE je.id = p.\"journalEntryId\"), p.\"paymentDate\") <= ? AND NOT EXISTS"
-                        + " (SELECT 1 FROM \"BankStatementLine\" b WHERE b.\"organizationId\" = p.\"organizationId\" AND"
-                        + " b.\"matchedPaymentId\" = p.id)")
-                .params(org, bankAccountId, bookCutoff).query(BigDecimal.class).single();
+        java.sql.Timestamp book = bookCutoff(asOf);
+        java.sql.Timestamp day = FiscalPeriodControl.ts(asOf);
+        BigDecimal ledger = ledgerBalance(org, bankAccountId, fx, book);
+        String booked = "coalesce((SELECT je.\"postingDate\" FROM \"JournalEntry\" je WHERE je.id = p.\"journalEntryId\"),"
+                + " p.\"paymentDate\")";
+        BigDecimal payments = jdbc.sql("SELECT coalesce(sum(CASE WHEN p.direction::text = 'outbound' THEN -1 ELSE 1 END * ("
+                        + BankMatchingService.accountAmountSql("p") + " - coalesce((SELECT sum(m.amount) FROM"
+                        + " \"BankStatementMatch\" m JOIN \"BankStatementLine\" b ON b.id = m.\"statementLineId\" WHERE"
+                        + " m.\"organizationId\" = p.\"organizationId\" AND m.\"paymentId\" = p.id AND b.\"postedAt\" <= :day),"
+                        + " 0))), 0) FROM \"Payment\" p WHERE p.\"organizationId\" = :org AND p.\"accountId\" = :acct AND"
+                        + " p.status = 'posted' AND " + booked + " <= :book AND NOT EXISTS (SELECT 1 FROM"
+                        + " \"BankStatementLine\" b WHERE b.\"organizationId\" = p.\"organizationId\" AND"
+                        + " b.\"matchedPaymentId\" = p.id AND b.\"postedAt\" <= :day)")
+                .param("day", day).param("org", org).param("acct", bankAccountId).param("book", book)
+                .query(BigDecimal.class).single();
+        BigDecimal clearedLater = jdbc.sql("SELECT coalesce(sum(b.amount), 0) FROM \"BankStatementLine\" b JOIN"
+                        + " \"JournalLine\" l ON l.id = b.\"matchedJournalLineId\" JOIN \"JournalEntry\" e ON e.id ="
+                        + " l.\"journalEntryId\" WHERE b.\"organizationId\" = ? AND b.\"bankAccountId\" = ? AND"
+                        + " b.\"postedAt\" > ? AND e.\"postingDate\" <= ?")
+                .params(org, bankAccountId, day, book).query(BigDecimal.class).single();
+        BigDecimal transit = BigDecimal.ZERO;
+        List<String> stated = inTransit.stream().distinct().toList();
+        for (String id : stated) {
+            transit = transit.add(ledgerItemAmount(org, bankAccountId, id, book));
+        }
+        BigDecimal outstanding = payments.add(clearedLater).add(transit);
         // ADR-S073: a partially allocated line is unrecorded for its unallocated remainder.
-        BigDecimal unrecorded = jdbc.sql("SELECT coalesce(sum(CASE WHEN l.status = 'partial' THEN sign(l.amount) *"
-                        + " (abs(l.amount) - coalesce((SELECT sum(m.amount) FROM \"BankStatementMatch\" m WHERE"
-                        + " m.\"statementLineId\" = l.id), 0)) ELSE l.amount END), 0) FROM \"BankStatementLine\" l WHERE"
-                        + " l.\"organizationId\" = ? AND l.\"bankAccountId\" = ? AND l.status IN ('unmatched', 'partial')"
-                        + " AND l.\"postedAt\" <= ?")
-                .params(org, bankAccountId, FiscalPeriodControl.ts(asOf)).query(BigDecimal.class).single();
+        BigDecimal unrecorded = jdbc.sql("SELECT coalesce(sum(CASE WHEN l.status = 'unmatched' THEN l.amount ELSE"
+                        + " (CASE WHEN l.status = 'partial' THEN l.amount - sign(l.amount) * coalesce((SELECT sum(m.amount) FROM"
+                        + " \"BankStatementMatch\" m WHERE m.\"statementLineId\" = l.id), 0) ELSE 0 END)"
+                        + " + sign(l.amount) * coalesce((SELECT sum(m.amount) FROM \"BankStatementMatch\" m JOIN \"Payment\" p"
+                        + " ON p.id = m.\"paymentId\" WHERE m.\"statementLineId\" = l.id AND " + booked + " > :book), 0)"
+                        + " + (CASE WHEN EXISTS (SELECT 1 FROM \"Payment\" p WHERE p.id = l.\"matchedPaymentId\" AND " + booked
+                        + " > :book) OR EXISTS (SELECT 1 FROM \"JournalLine\" jl JOIN \"JournalEntry\" e ON e.id ="
+                        + " jl.\"journalEntryId\" WHERE jl.id = l.\"matchedJournalLineId\" AND e.\"postingDate\" > :book)"
+                        + " THEN l.amount ELSE 0 END) END), 0) FROM \"BankStatementLine\" l WHERE l.\"organizationId\" = :org"
+                        + " AND l.\"bankAccountId\" = :acct AND l.status IN ('unmatched', 'partial', 'matched') AND"
+                        + " l.\"postedAt\" <= :day")
+                .param("day", day).param("org", org).param("acct", bankAccountId).param("book", book)
+                .query(BigDecimal.class).single();
         BigDecimal closing = closingBalance == null ? BigDecimal.ZERO : closingBalance;
         BigDecimal difference = closing.add(outstanding).subtract(ledger.add(unrecorded));
         Instant locked = lockedThrough(org, bankAccountId);
         return currencyFields(org, fx, body("bankAccountId", bankAccountId, "asOf", JsonConfig.toJsIso(asOf),
                 "closingBalance", plain(closing), "ledgerBalance", plain(ledger), "outstandingBook", plain(outstanding),
-                "unrecordedStatement", plain(unrecorded), "difference", plain(difference), "reconciled",
+                "inTransit", plain(transit), "inTransitLineIds", stated, "unrecordedStatement", plain(unrecorded), "difference", plain(difference), "reconciled",
                 difference.abs().compareTo(new BigDecimal("0.01")) <= 0,
                 "lockedThrough", locked == null ? null : JsonConfig.toJsIso(locked)));
     }
@@ -557,7 +743,21 @@ public class BankReconciliationService {
     @Transactional
     public Map<String, Object> lockStatement(String bankAccountId, Instant asOf, BigDecimal closingBalance,
             String notes) {
+        return lockStatement(bankAccountId, asOf, closingBalance, notes, List.of());
+    }
+
+    /** As above; the ledger lines stated to be in transit are kept with the audit record of the sign-off. */
+    @Transactional
+    public Map<String, Object> lockStatement(String bankAccountId, Instant asOf, BigDecimal closingBalance,
+            String notes, List<String> inTransit) {
         String org = TenantContext.organizationId();
+        requireMoneyAccount(org, bankAccountId);
+        // Bank readiness: a lock freezes the account's ledger through its day, so a mistyped year would stop every
+        // posting to the bank until someone reopens it.
+        if (asOf.atOffset(java.time.ZoneOffset.UTC).toLocalDate().isAfter(AccountingDay.of(Instant.now(),
+                AccountingDay.zone(jdbc)))) {
+            throw ApiException.badRequest("The statement date cannot be in the future");
+        }
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(? || '|bankrec|' || ?, 0))").params(org, bankAccountId)
                 .query().listOfRows();
         if (sod != null) {
@@ -575,14 +775,19 @@ public class BankReconciliationService {
                     + " b.\"organizationId\" = ? AND b.\"bankAccountId\" = ? AND b.\"postedAt\" <= ? AND"
                     + " r.\"createdById\" IS NOT NULL").params(org, org, bankAccountId, FiscalPeriodControl.ts(asOf))
                     .query(String.class).list());
+            // an approval that cleared the reopened lock of this day does not clear the new one
+            long reopened = jdbc.sql("SELECT count(*) FROM \"BankReconciliationStatement\" WHERE \"organizationId\" = ? AND"
+                    + " \"bankAccountId\" = ? AND \"statementDate\" = ? AND \"reopenedAt\" IS NOT NULL")
+                    .params(org, bankAccountId, FiscalPeriodControl.ts(asOf)).query(Long.class).single();
             sod.assertSeparated(com.inventoryerp.kernel.approvals.SegregationOfDutiesService.BANK_STATEMENT_SIGNOFF,
-                    "BankReconciliationStatement", bankAccountId + "@" + asOf, makers);
+                    "BankReconciliationStatement", bankAccountId + "@" + asOf + (reopened == 0 ? "" : "#" + reopened),
+                    makers);
         }
         Instant locked = lockedThrough(org, bankAccountId);
         if (locked != null && !asOf.isAfter(locked)) {
             throw ApiException.badRequest("A reconciliation is already locked through " + FiscalPeriodControl.day(locked));
         }
-        Map<String, Object> s = statement(bankAccountId, asOf, closingBalance);
+        Map<String, Object> s = statement(bankAccountId, asOf, closingBalance, inTransit);
         if (!Boolean.TRUE.equals(s.get("reconciled"))) {
             throw ApiException.badRequest("Statement does not reconcile: difference " + s.get("difference")
                     + " (closing " + s.get("closingBalance") + " + outstanding book items " + s.get("outstandingBook")

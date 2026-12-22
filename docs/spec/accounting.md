@@ -1260,6 +1260,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   | `fiscal_period:lock` | `POST /fiscal-periods/{id}/lock`, which cannot be undone |
   | `fiscal_year:close` | `POST /fiscal-years/{id}/close` |
   | `bank_reconciliation:approve` | `POST /bank-reconciliation/statement`: signing off (locking) a reconciliation |
+  | `bank_reconciliation:reopen` | `POST /bank-reconciliation/statements/{id}/reopen` (2026-12-22, V875) |
 
   Matching stays `bank_account:update`. V825 grants the period permissions to every role holding
   `fiscal_period:update`, and `bank_reconciliation:approve` to every role holding `bank_account:update`, so nothing
@@ -1807,3 +1808,86 @@ Still open after Wave D (none of it is code in this module's posting engine):
 | A company with one user: the shift's own cashier may not reconcile it (Nest rule), so that user cannot make a shift final and cannot close a period with a till shift in it | owner | decided 2026-12-18 (S9), built in D13: a per-company switch |
 | Reversing a paid payroll run left its payments posted (N1) | owner | decided 2026-12-18 (S8), built in D12: refused |
 | Sign-off tables: `docs/spec/inventory-accounting-policy.md` (approver and date columns), ADR-S080 | owner | open |
+
+## Bank and cash readiness (2026-12-22)
+
+Review of money accounts, statement import and bank reconciliation. Migration V875 (reopening a lock). Tests:
+`BankCashReadinessIT`, `BankReconciliationReopenIT`, `BankStatementParserTest`, `Acc0BankReconciliationIT`.
+
+**Reconciliation proof**
+
+- Both sides of the proof are as of the statement day. A payment or ledger entry the bank shows on a later day is
+  outstanding, although it is already matched; a statement line whose payment or entry is dated later is unrecorded.
+- Ledger lines without a payment (transfers, expenses, settlements) that have not reached the bank are stated by the
+  person reconciling. `GET /bank-reconciliation/ledger-items?bankAccountId&asOf` lists the unreconciled ones (newest 200);
+  `inTransitLineIds` on `GET` and `POST /bank-reconciliation/statement` counts them as outstanding. A line that is matched
+  or dated after the day is refused (400). The ids stay in the audit record of the sign-off. They are never counted by
+  themselves, because an opening balance is also an unmatched ledger line.
+- A sign-off dated after the company's today is refused: a lock freezes the ledger through its day.
+- `GET /bank-reconciliation/lines/:lineId/ledger-candidates`, and `journalLineId` instead of `paymentId` on
+  `POST /bank-reconciliation/lines/:lineId/match`, match a line by hand to a ledger line of the same size and direction.
+
+**Reopening a locked reconciliation** (owner decision 2026-12-22, deviation: Nest has no locks)
+
+- `POST /bank-reconciliation/statements/:id/reopen {reason}` (idempotent) reopens the latest lock of an account.
+  `GET /bank-reconciliation/statements?bankAccountId` (`bank_account:read`) lists the locks, newest first (at most 100),
+  with who locked and who reopened them.
+- It is a new event on the lock, not an edit. The row keeps what it proved and gets `reopenedAt`, `reopenedBy`,
+  `reopenReason` and the approval request. A database trigger refuses every other change, a second reopening and a delete.
+  Every reader of the lock ignores reopened rows, so the freeze falls back to the lock before. Locking again adds a row.
+- Refused: no reason or one under 10 characters, a lock that is not the latest, one already reopened (400); a closed or
+  locked fiscal period, or a books lock date, on or after its day (400: the books rest on the reconciliation, so the period
+  is reopened first). A lock posts no entries, so there is nothing to reverse.
+- Permissions: view `bank_account:read`, match `bank_account:update`, lock `bank_reconciliation:approve`, reopen
+  `bank_reconciliation:reopen`, approve a reopening `bank_reconciliation:reopen_approve` (named in the workflow step), audit
+  `audit_log:read`. V875 gives the two new ones to Administrator and to the Finance Manager template only.
+- Approval is optional: a workflow for `bank_reconciliation_reopen` holds the reopening until somebody other than the
+  requester approves it. The request amount is the account's ledger balance on the day in the company's currency, so a
+  workflow can ask for it on large accounts only. One approval opens one lock once.
+- Audit: a success is written with the lock it reopened (who, when, balances). Every refused attempt that reaches the
+  service is written too, also one without the permission by a user who may see the reconciliation.
+- The "Bank accounts reconciled" signature of the open periods it covered is withdrawn, with an audit record.
+- Report `audit.reconciliation-reopenings`: reopenings and refused attempts with reason, user and approver, the statement
+  lines changed and entries posted behind the lock afterwards, and the new lock. It flags accounts still open.
+
+**Statement import**
+
+- camt.053: `CdtDbtInd` is the direction of the entry, also when `RvslInd` is true. Pending entries (`PDNG`) are left out
+  with a warning.
+- CSV: an amount column beside a debit / credit marker column, and amounts written `50.00 DR`, take their sign from it.
+- Excel (`.xlsx`, `.xls`; `format=excel`) is read like CSV, from the first sheet with a heading row. The content decides, not
+  the chosen format. PDF, password-protected workbooks and XML other than camt.053 are refused with the reason.
+- One date order and one decimal sign hold for a whole file. A date that can only be read one way decides (08/17 means
+  month first); without one the day is first, with a warning; a mixture is refused.
+- The file proves itself where it can: rows against the running balance, MT940 and camt.053 lines from the opening to the
+  closing balance. A difference is a warning, shown in the preview.
+- Transactions the bank marks failed, pending or declined are left out with a warning. A line of zero moves nothing and is
+  left out. A row with both a debit and a credit, or a figure like `1.2E+07`, is skipped with a warning.
+- MT940: blank entry dates, a currency letter after the mark and amounts without a comma are read; the line's day is the
+  booking date. An impossible date skips that line only.
+- A file about several bank accounts is refused. One about another account number than the chosen account's is a warning
+  (last four digits only). The currency in a CSV heading or column is checked like that of MT940 and camt.053.
+- Equal payments under one reference on one day are both kept. A file that overlaps locked days imports its new lines;
+  only an unknown line inside the locked days is refused.
+- Checked against 109 public sample files of other projects (among them ABN AMRO, ASN, Citi, ING, Knab, mBank, PostFinance,
+  Rabobank, Sberbank, Triodos). No file of a customer's own bank has been tried yet.
+- Two lines that share a bank reference but differ in day or amount (a payment and its fee) are both kept.
+- The import needs a money account of the company (404) and the currency that account is held in (400), also when the file
+  itself states another currency. `match` without `bankAccountId` is a 400.
+- The reconciliation page has no importer of its own any more: it opens the bank import page for its account, so one file
+  always gets the same line keys.
+
+**Money accounts and screens**
+
+- Create, change and removal of a money account are audited; of the account number only the last four characters are kept.
+  An unknown currency is refused. An empty bank name or number clears it (a missing one stays, as in Nest).
+- `POST /bank-accounts` needs a cash, bank or mobile-money account of the company (Nest checks nothing).
+- `/accounts/cash-flow/:id/transactions` is ordered by posting date, so the running balance is the balance after that line,
+  and takes `from` / `to`. Page numbers below 1 read as the first page; a page holds at most 200 rows.
+- The overview's figures for today leave out reversed entries and their reversals, as the activity page does; the activity
+  page totals do the same. A method paid straight into a bank account no longer asks for a settlement.
+- The activity taxonomy names the sources that fell under "Other" (customer deposits, payroll payments, petty cash, tips,
+  gift cards, rental deposits, tax settlements, opening balances and others).
+- The accounts screens show a foreign account's balance in its own currency beside its book value. Its ledger does too:
+  `foreignAmount` and `foreignRunningBalance` on `/accounts/cash-flow/:id/transactions` (null on a company-currency account
+  and on one whose foreign balance is not designated yet; a revaluation moves only the book value).

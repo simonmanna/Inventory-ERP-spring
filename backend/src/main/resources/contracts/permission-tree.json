@@ -88,7 +88,9 @@
     "close": "fiscal_year:close"
   },
   "bankReconciliation": {
-    "approve": "bank_reconciliation:approve"
+    "approve": "bank_reconciliation:approve",
+    "reopen": "bank_reconciliation:reopen",
+    "reopenApprove": "bank_reconciliation:reopen_approve"
   },
   "setting": {
     "read": "setting:read",
