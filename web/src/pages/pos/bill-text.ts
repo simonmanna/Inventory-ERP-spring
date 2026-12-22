@@ -92,9 +92,13 @@ export function wrapText(text: string, width: number): string[] {
 const center = (s: string) => ' '.repeat(Math.max(0, Math.floor((W - s.length) / 2))) + s;
 const two = (l: string, r: string) => l + ' '.repeat(Math.max(1, W - l.length - r.length)) + r;
 
+/** A time on paper, the way the server prints it ("05 Dec 2026, 21:05"): in figures alone it reads as 5 December or 12 May. */
+export const paperTime = (at: Date | string): string =>
+  dateAs(at, { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }, 'en-GB');
+
 /** The rows of a receipt the till prints without the server: its number until the sale is posted, the time, who served. */
 export function offlineReceiptInfo(number: string | undefined, servedBy: string | undefined, at: Date = new Date()): string[] {
-  const time = dateAs(at, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const time = paperTime(at);
   return [
     ...(number ? [`${tx('Receipt')}: ${number}`] : []),
     `${tx('Date')}: ${time}`,
@@ -178,8 +182,8 @@ export function billText(p: BillInput): string {
     const pct = p.discountPercent && p.discountPercent > 0 && offLines === 0 ? ` (${money(p.discountPercent)}%)` : '';
     out.push(two(`Discount${pct}`, `-${amount(offLines + offOrder)}`));
   }
-  if (p.tax) out.push(two(tx('Tax'), amount(p.tax)));
   if (p.serviceCharge && p.serviceCharge.amount > 0) out.push(two(p.serviceCharge.label, amount(p.serviceCharge.amount)));
+  if (p.tax) out.push(two(tx('Tax'), amount(p.tax)));
   if (p.rounding) out.push(two(tx('Rounding'), amount(p.rounding)));
   if (p.subtitle && p.previousSubtotal != null && p.grandTotal != null) {
     out.push(two(tx('Previous Total'), amount(p.previousSubtotal)));

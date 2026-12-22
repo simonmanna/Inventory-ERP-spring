@@ -33,6 +33,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -41,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import org.openpdf.text.Document;
 import org.openpdf.text.Font;
@@ -75,6 +77,10 @@ public class PosReceiptsService {
 
     /** Printer target ({@code kind}: tcp | windows | none). */
     public record Target(String kind, String host, int port, String printerName, String backend) {}
+
+    /** How long sales leave a printer alone that did not answer: each of them waited five seconds for it. */
+    private static final Duration LEAVE_ALONE = Duration.ofMinutes(1);
+    private final Map<Target, Instant> silentSince = new ConcurrentHashMap<>();
 
     private final PosDb db;
     private final JdbcClient jdbc;
@@ -692,7 +698,7 @@ public class PosReceiptsService {
         lines.add(rule);
         lines.add(h(header, "businessName", "").toUpperCase());
         lines.add("");
-        lines.addAll(contactLines(header, "Telephone: "));
+        contactLines(header, "Telephone: ").forEach(row -> lines.addAll(ReceiptLayout.wrap(row, r)));
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             lines.add("TIN/VAT: " + header.get("taxId"));
         }
@@ -727,7 +733,7 @@ public class PosReceiptsService {
             lines.add("");
             lines.add(padStart("Signature: ____________________", r));
         } else {
-            lines.add(padStart(h(footer, "message", ReceiptHeader.THANKS), r));
+            ReceiptLayout.wrap(h(footer, "message", ReceiptHeader.THANKS), r).forEach(row -> lines.add(padStart(row, r)));
         }
         return String.join("\n", lines);
     }
@@ -1549,7 +1555,7 @@ public class PosReceiptsService {
         int copies = merchantText != null ? 2 : 1;
         Target target = resolvePrintTarget();
         if ("none".equals(target.kind())) {
-            log.warn("[POS] No printer configured; receipt (customer):\n{}", customerText);
+            log.debug("[POS] No printer configured; the till prints receipt {}", inv.get("documentNumber"));
             printLifecycle.recordPrintLog(orgId, invoiceId, "RECEIPT", userId, null, copies, null, null, null, null);
             return Obj.of("ok", true, "backend", "console", "message", "No printer configured; " + copies + " receipt cop"
                     + (copies > 1 ? "ies" : "y") + " logged to server console.",
@@ -1571,6 +1577,7 @@ public class PosReceiptsService {
                 out.writeBytes(new byte[] {0x1B, 0x70, 0x00, 0x19, (byte) 0xFA});
             }
             sendRaw(target, out.toByteArray());
+            silentSince.remove(target);
             printLifecycle.recordPrintLog(orgId, invoiceId, "RECEIPT", userId, null, copies, null, null, null, null);
             Map<String, Object> res = Obj.of("ok", true, "backend", target.backend());
             if (merchantText != null) {
@@ -1588,12 +1595,18 @@ public class PosReceiptsService {
      * The receipt as its sale is paid, on the shop's network printer. Nest counted it as printed even when the server
      * had no printer, or could not reach it: the till was then refused the one original ("Receipt already printed"),
      * and with a server in the cloud no cashier ever got a receipt on paper. Now it counts only once it is printed.
+     *
+     * <p>After a printer did not answer, the sales of the next minute do not wait for it: the till prints them itself or
+     * the cashier presses Print, which always tries the printer.
      */
     public void printWithSale(String invoiceId, String userId) {
-        if ("none".equals(resolvePrintTarget().kind())) {
+        Target printer = resolvePrintTarget();
+        Instant silent = silentSince.get(printer);
+        if ("none".equals(printer.kind()) || (silent != null && silent.plus(LEAVE_ALONE).isAfter(Instant.now()))) {
             return;
         }
         if (Boolean.FALSE.equals(printReceipt(invoiceId, userId, false).get("ok"))) {
+            silentSince.put(printer, Instant.now());
             printLifecycle.releaseOriginalReceipt(invoiceId);
         }
     }

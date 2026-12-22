@@ -258,7 +258,11 @@ checked against the ledger. The points below came out of it. No migration, no ne
     was then the second one and refused ("Receipt already printed…"), so no cashier ever got a receipt on paper. Now the
     settlement leaves `receiptPrintCount` at 0 unless its printer printed, and `POST /pos/receipts/{id}/print` and
     `/reprint` send the paper along (`html`) when the server did not print it: the till prints it on the printer of its own
-    computer. One original per receipt, and copies for a manager only, as before.
+    computer. One original per receipt, and copies for a manager only, as before. The text of a receipt, with the name of
+    the customer, is no longer written to the server log.
+    A network printer that does not answer is left alone by the sales of the next minute (each of them waited five
+    seconds for it); *Print* always tries it, and the first print that works ends the pause. On the printer's ticket a long
+    address and a long foot continue on the next row, as on the receipt the till prints.
 13. **`GET /pos/reports/waiter-report`**: the rounding of a bill has quantity 0, as in the other item reports.
 
 ### Till
@@ -299,18 +303,34 @@ checked against the ledger. The points below came out of it. No migration, no ne
     close says in the cashier's language which parked sales are left and what to do with them, and looks again each time
     it is opened.
 15. Printing: the shop's network printer when the server reaches it, else the printer of this computer, for the receipt,
-    its copy, the closing summary, the gift-card slip and the printing after each sale. "Printed" is said only when it was.
+    its copy, the closing summary, the gift-card slip and the printing after each sale. "Printed" is said only when it was,
+    and nothing is printed by both. Times on paper name the month ("05 Dec 2026, 21:05"): in figures alone their order
+    came from the browser, and 05/12 reads as December here and as May elsewhere.
 16. A customer can be taken off a sale again ("Remove …"); choosing the walk-in customer does the same.
 17. The customer screen (`/pos/display`) is a page without the staff menu, opened from *More* → *Customer screen*. After the
     payment it shows the receipt number, the amount and the change (it said "UGX 0").
 18. X- and Z-report ask for a shift: X any open till, Z the finished shifts of the chosen days, with the cash counted and
     the difference. The Z tab asked for the open shift, which has none, and could show nothing.
 19. A printed report has all its columns (A4, landscape), the shop's name and the chosen filters, not the filter form. The
-    columns on the right, with the counted cash and the difference, were cut off.
+    columns on the right, with the counted cash and the difference, were cut off. The day, week and month summary says
+    that its revenue is after refunds.
 20. A new version of the web app waits while a window of the till is open (receipt, cash count, return). It reloaded the
     page under the receipt of the sale just paid.
-21. On a phone (up to 700 px) the products and the sale take turns on the screen, with the number of items and the total
-    always in sight. The sale covered the products, so nothing could be added by hand.
+21. Closing a shift: a wallet or bank account that took money waits for the balance its provider shows. A 0 was filled in
+    before the figures had arrived, and all the takings of the account were reported missing. The manager who signs off
+    is chosen from the staff of the till (`approvedById`) and enters a PIN; an e-mail address had to be typed.
+22. A money request that a check before the booking turned down (sign-in, licence, permission, too many requests) is over:
+    the cart and the drawer are free again. The till waited for its confirmation for good, and refused every other
+    operation of that kind. One without an answer is kept as before.
+    *Handover* is offered to those who may do it, and has a box for the reason of a difference at all times. On a till
+    that counts blind, or when only a wallet differed, the server asked for a reason that could not be entered.
+23. On a phone (up to 700 px) the products and the sale take turns on the screen, with the number of items and the total
+    always in sight. The sale covered the products, so nothing could be added by hand. Beside the sale the products take
+    as many columns as have room (five at most) and a name has three lines: on a screen of 1024 px and on an upright
+    tablet the size at the end of a name was cut off, and four sizes of one drink read the same.
 
 The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
-flow is unchanged.
+flow is unchanged. *Print Bill* there no longer reports "Bill already printed" for the bill it has just registered, and
+prints nothing more where the shop's network printer has printed it. A bill printed before is shown as a copy, which a
+manager prints (`POST /pos/receipts/{id}/reprint-bill`). The bill lists the service charge above the tax, as the receipt
+does. *Print KOT* is offered only where no kitchen printer took the ticket.

@@ -19,6 +19,7 @@ import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
+import { decodeError } from './ShiftCloseDialog';
 import {
   closingCounts, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
 } from '@/features/pos/currency-drawers';
@@ -152,7 +153,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       onDone();
       onClose();
     } catch (e: any) {
-      setErr(apiErrorMessage(e, tx('Handover failed')));
+      const refused = e?.response?.data?.code ? decodeError(e.response.data) : null;
+      setErr(refused ? `${refused.title}. ${refused.detail}` : apiErrorMessage(e, tx('Handover failed')));
     }
   };
 
@@ -215,9 +217,17 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
         <CurrencyDrawerCounts drawers={currencyDrawers} value={ccyCounts} onChange={setCcyCounts} stage="closing"
           hideExpected={!showClosingAmounts} />
 
-        {needsReason ? (
+        {/* Not only when a difference is known here: a blind till does not see it, and a wallet can differ too. */}
+        {hasCount ? (
           <div>
-            <Label>{tx('Variance reason *')}</Label>
+            <Label>
+              {needsReason ? tx('Variance reason *') : (
+                <>
+                  {tx('If the drawer or a wallet doesn’t balance, why?')}{' '}
+                  <span className="font-normal text-slate-400">{tx('(only needed if it does not balance)')}</span>
+                </>
+              )}
+            </Label>
             <Input
               value={varianceReason}
               onChange={(e) => setVarianceReason(e.target.value)}

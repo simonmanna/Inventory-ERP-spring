@@ -3,6 +3,8 @@ import { usePosAuthStore } from './pos-auth.store';
 import { useCartStore } from './cart.store';
 import { RecordedOfflineError } from './pos-ops';
 import { offlineOp, routePosWrite } from './pos-sync';
+import { nothingBooked } from './refusal';
+import { tx } from '@/lib/i18n/tx';
 /**
  * POS P11 — Offline mode + retry queue.
  *
@@ -71,7 +73,7 @@ function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB not available'));
+      reject(new Error(tx('IndexedDB not available')));
       return;
     }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -104,14 +106,14 @@ async function idbPut<T>(value: T, store: string = STORE): Promise<void> {
 async function insertEnvelope(value: QueuedSale): Promise<QueuedSale> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    const store = tx.objectStore(STORE);
+    const write = db.transaction(STORE, 'readwrite');
+    const store = write.objectStore(STORE);
     const request = store.get(value.idempotencyKey);
     let saved = value;
     request.onsuccess = () => { if (request.result) saved = request.result; else store.add(value); };
-    tx.oncomplete = () => resolve(saved);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error('Could not preserve payment'));
+    write.oncomplete = () => resolve(saved);
+    write.onerror = () => reject(write.error);
+    write.onabort = () => reject(write.error ?? new Error(tx('Could not preserve payment')));
   });
 }
 
@@ -222,7 +224,7 @@ async function nextSeq(): Promise<number> {
 export function operationIdentity() {
   const organizationId = useAuthStore.getState().organization?.id;
   const operatorId = usePosAuthStore.getState().user?.userId ?? useAuthStore.getState().user?.id;
-  if (!organizationId || !operatorId) throw new Error('Sign in before recording a payment');
+  if (!organizationId || !operatorId) throw new Error(tx('Sign in before recording a payment'));
   let terminalId = localStorage.getItem('pos-terminal-id');
   if (!terminalId) { terminalId = crypto.randomUUID(); localStorage.setItem('pos-terminal-id', terminalId); }
   return { organizationId, operatorId, terminalId };
@@ -233,7 +235,7 @@ export async function enqueueSale(payload: any, opts?: { endpoint?: string; idem
   const identity = operationIdentity();
   const existing = await idbGet<QueuedSale>(idempotencyKey);
   if (existing) {
-    if (existing.organizationId !== identity.organizationId || existing.operatorId !== identity.operatorId) throw new Error('This pending sale belongs to another operator or organization');
+    if (existing.organizationId !== identity.organizationId || existing.operatorId !== identity.operatorId) throw new Error(tx('This pending sale belongs to another operator or organization'));
     return existing; // immutable: a fallback can never replace an earlier body
   }
   const sale: QueuedSale = { ...identity, idempotencyKey, createdAt: Date.now(), attempts: 0, endpoint: opts?.endpoint ?? '/pos/checkout', seq: await nextSeq(), payload: JSON.parse(JSON.stringify(payload)) };
@@ -253,7 +255,7 @@ async function completedOperation(key: string, endpoint: string): Promise<{ resp
   const completed = await idbGet<QueuedSale & { response: any }>(key, COMPLETED_STORE);
   if (!completed) return null;
   const identity = operationIdentity();
-  if (completed.organizationId !== identity.organizationId || completed.operatorId !== identity.operatorId || completed.endpoint !== endpoint) throw new Error('The completed operation belongs to another operator or endpoint');
+  if (completed.organizationId !== identity.organizationId || completed.operatorId !== identity.operatorId || completed.endpoint !== endpoint) throw new Error(tx('The completed operation belongs to another operator or endpoint'));
   if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
   return completed;
 }
@@ -281,12 +283,12 @@ export async function submitSaleOperation(endpoint: string, input: any, key: str
     payload.approvalToken = approved.data.approvalToken;
     delete payload.overridePin;
   }
-  if (prior && (prior.endpoint !== endpoint || JSON.stringify(prior.payload) !== JSON.stringify(payload))) throw new Error('This sale has a pending payment. Resolve its original attempt before changing the payment or cart.');
+  if (prior && (prior.endpoint !== endpoint || JSON.stringify(prior.payload) !== JSON.stringify(payload))) throw new Error(tx('This sale has a pending payment. Resolve its original attempt before changing the payment or cart.'));
   return oneSender(key, true, async () => {
     const sent = await completedOperation(key, endpoint); // by another sender, while this one waited its turn
     if (sent) return sent.response;
     const sale = await enqueueSale(payload, { endpoint, idempotencyKey: key });
-    if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId || sale.endpoint !== endpoint || JSON.stringify(sale.payload) !== JSON.stringify(payload)) throw new Error('A concurrent payment already preserved a different request. Recover the original operation.');
+    if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId || sale.endpoint !== endpoint || JSON.stringify(sale.payload) !== JSON.stringify(payload)) throw new Error(tx('A concurrent payment already preserved a different request. Recover the original operation.'));
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: true });
     try {
       const result = await api.post(endpoint, sale.payload, { headers: { 'Idempotency-Key': key } });
@@ -296,7 +298,7 @@ export async function submitSaleOperation(endpoint: string, input: any, key: str
       if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
       return result.data;
     } catch (error: any) {
-      if (error?.response?.data?.safeToRetry) {
+      if (nothingBooked(error, !prior)) {
         await idbPut({ ...sale, failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data }, FAILED_STORE);
         await removePending(key);
         if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
@@ -314,14 +316,14 @@ function entityOperationSlot(endpoint: string) {
 }
 export function pendingEntityOperationKey(endpoint: string) { return localStorage.getItem(entityOperationSlot(endpoint)); }
 export async function submitEntitySaleOperation(endpoint: string, body: any) {
-  const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot) ?? newKey();
+  const slot = entityOperationSlot(endpoint), earlier = localStorage.getItem(slot), key = earlier ?? newKey();
   localStorage.setItem(slot, key);
   try { const result = await submitSaleOperation(endpoint, body, key); localStorage.removeItem(slot); return result; }
-  catch (e: any) { if (e?.response?.data?.safeToRetry) localStorage.removeItem(slot); throw e; }
+  catch (e: any) { if (nothingBooked(e, !earlier)) localStorage.removeItem(slot); throw e; }
 }
 export async function recoverEntitySaleOperation(endpoint: string) {
   const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot);
-  if (!key) throw new Error('No pending operation for this invoice');
+  if (!key) throw new Error(tx('No pending operation for this invoice'));
   try { const result = await recoverSaleOperation(key); localStorage.removeItem(slot); return result; }
   catch (e: any) { if (e?.response?.data?.safeToRetry) localStorage.removeItem(slot); throw e; }
 }
@@ -354,9 +356,9 @@ export async function recoverSaleOperation(key: string) {
   const recorded = await offlineOp(key);
   if (recorded) return offlineOpOutcome(recorded, key);
   const sale = await idbGet<QueuedSale>(key) ?? await idbGet<QueuedSale>(key, COMPLETED_STORE) ?? await idbGet<FailedSale>(key, FAILED_STORE);
-  if (!sale) throw new Error('The original operation is missing. Ask a manager to review the payment before starting another sale.');
+  if (!sale) throw new Error(tx('The original operation is missing. Ask a manager to review the payment before starting another sale.'));
   const identity = operationIdentity();
-  if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId) throw new Error('Recover this operation as its original operator');
+  if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId) throw new Error(tx('Recover this operation as its original operator'));
   const rejection = (sale as FailedSale).rejection;
   if (rejection?.safeToRetry) {
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
@@ -379,7 +381,7 @@ export async function enqueueCashMovement(_payload: {
   approverEmail?: string;
   managerPin?: string;
 }): Promise<QueuedSale> {
-  throw new Error('Cash movements require an online connection and verified approval. No manager credential is saved offline.');
+  throw new Error(tx('Cash movements require an online connection and verified approval. No manager credential is saved offline.'));
 }
 
 /**

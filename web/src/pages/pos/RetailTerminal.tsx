@@ -38,7 +38,6 @@ import { CameraScanPanel } from './CameraScanPanel';
 import { ScannerMenu, type LastScan } from './ScannerMenu';
 import { useSerialScanner } from './use-serial-scanner';
 import { loadScannerSettings, saveScannerSettings, type ScanSource, type ScannerSettings } from '@/features/pos/hw-scanner';
-import { PendingCashOperations } from './PendingCashOperations';
 import { NoSaleButton, CashInOutButton } from './cash/CashRegistersPage';
 import { useTillCashActions } from './cash/TillCashDialogs';
 import { tillUserCan, useTillStockLevels } from './api';
@@ -157,9 +156,10 @@ function toOrderLines(ls: CartLine[]): OrderLineBody[] { return ls.map(cartLineP
 /** Print the receipt as soon as the sale is paid (retail.autoPrintReceipt), the way the receipt window prints it. */
 async function autoPrint(invoiceId: string, html?: string) {
   try {
-    await finishPrint((await api.post<PrintAnswer>(`/pos/receipts/${invoiceId}/print`)).data, html);
+    // `silentForbidden`: "already printed" is no error here, the shop's printer had it with the payment.
+    await finishPrint((await api.post<PrintAnswer>(`/pos/receipts/${invoiceId}/print`, undefined, { silentForbidden: true } as any)).data, html);
   } catch (e: any) {
-    if (!isAlreadyPrinted(e)) toast.error(e?.response?.data?.message || tx('Print failed')); // printed with the sale already
+    if (!isAlreadyPrinted(e)) toast.error(e?.response?.data?.message || tx('Print failed'));
   }
 }
 
@@ -616,7 +616,7 @@ const RetailTerminal: React.FC = () => {
       await flushCurrentOrder();
       const switchingSignature = orderSig(useCartStore.getState().lines);
       const view: any = await resumeOrderMut.mutateAsync(id);
-      if (orderSig(useCartStore.getState().lines) !== switchingSignature) throw new Error('The cart changed while opening the order. Your changes are preserved.');
+      if (orderSig(useCartStore.getState().lines) !== switchingSignature) throw new Error(tx('The cart changed while opening the order. Your changes are preserved.'));
       const cartLines = (view.lines ?? []).map(serverLineToCart);
       flushQtyDrops();
       clearCart();
@@ -1506,7 +1506,6 @@ const RetailTerminal: React.FC = () => {
         refetchSession();
       }} />
       {showCamera && <CameraScanPanel onCode={onCameraCode} onClose={closeCamera} />}
-      <PendingCashOperations />
       {showPosLogin && !posUser ? (
         <PosLoginScreen
           onLoggedIn={() => { setShowPosLogin(false); refetchSession(); }}
@@ -1686,7 +1685,7 @@ const RetailTerminal: React.FC = () => {
             hideCafeFeatures
             onHold={newOrder}
             onHeldOrders={() => setShowOrders(true)}
-            onHandover={() => setShowHandover(true)}
+            onHandover={tillUserCan('pos:close_session') ? () => setShowHandover(true) : undefined}
             onCustomerProfile={() => setShowCustomerProfile(true)}
             moreActions={tillActions}
           />

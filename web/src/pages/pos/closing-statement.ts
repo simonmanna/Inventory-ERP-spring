@@ -1,6 +1,6 @@
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
-import { dateAs } from '@/lib/format';
+import { paperTime } from './bill-text';
 
 /**
  * Cash Register Closing Statement Summary — previewed after a shift close.
@@ -12,7 +12,8 @@ const W = 44;
 
 import { orgCur } from '@/features/pos/currency';
 const orgName = () => useAuthStore.getState().organization?.name ?? '';
-const money = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
+// 'en-US' as on the receipts: a browser that writes Arabic digits would send the printer signs it cannot print.
+const money = (n: number | string | null | undefined) => Number(n || 0).toLocaleString('en-US');
 const cur = (n: number | string | null | undefined) => `${orgCur()} ${money(n)}`;
 
 const center = (s: string) => {
@@ -23,8 +24,7 @@ const two = (l: string, r: string) => l + ' '.repeat(Math.max(1, W - l.length - 
 const methodLabel = (m: string) =>
   m.replace(/[_-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-const when = (iso: string | null | undefined) =>
-  iso ? dateAs(iso, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+const when = (iso: string | null | undefined) => (iso ? paperTime(iso) : '—');
 
 export interface ClosingStatementInput {
   openingFloat: number | string | null | undefined;

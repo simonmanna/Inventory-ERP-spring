@@ -3,7 +3,12 @@ package com.inventoryerp.pos;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -147,10 +152,8 @@ class PosSaleIT extends ApiTestSupport {
     @DisplayName("a network printer that does not answer: nothing counts as printed at the sale, the till gets the paper")
     void printerDoesNotAnswer() {
         try {
-            ok(200, "PUT", "/settings/pos.printerHost", Map.of("value", "127.0.0.1"));
-            ok(200, "PUT", "/settings/pos.printerPort", Map.of("value", 1));
-            JsonNode sale = money(200, "POST", "/pos/checkout", Map.of("cashSessionId", sessionId, "lines", List.of(line(1)),
-                    "tenders", List.of(Map.of("method", "cash", "amount", 100))));
+            networkPrinter(1);
+            JsonNode sale = cashSale();
             String invoiceId = sale.get("invoiceId").asString();
             assertThat(receiptPrints(invoiceId)).isZero();
             JsonNode print = ok(201, "POST", "/pos/receipts/" + invoiceId + "/print", null);
@@ -158,9 +161,62 @@ class PosSaleIT extends ApiTestSupport {
             assertThat(print.get("html").asString()).contains(sale.get("invoiceNumber").asString());
             assertThat(receiptPrints(invoiceId)).isEqualTo(1);
         } finally {
-            jdbc.sql("DELETE FROM \"Setting\" WHERE \"organizationId\" = ? AND key IN ('pos.printerHost', 'pos.printerPort')")
-                    .param(demoOrg).update();
+            noNetworkPrinter();
         }
+    }
+
+    @Test
+    @Order(2)
+    @DisplayName("a printer that was off is left alone by the next sales, and prints with them again once a print worked")
+    void printerIsBack() throws Exception {
+        InetAddress here = InetAddress.getLoopbackAddress();
+        int number;
+        try (ServerSocket free = new ServerSocket(0, 5, here)) {
+            number = free.getLocalPort();
+        }
+        try {
+            networkPrinter(number);
+            assertThat(receiptPrints(cashSale().get("invoiceId").asString())).as("switched off").isZero();
+            try (ServerSocket printer = new ServerSocket(number, 50, here)) {
+                printer.setSoTimeout(10_000);
+                JsonNode next = cashSale();
+                String invoiceId = next.get("invoiceId").asString();
+                assertThat(receiptPrints(invoiceId)).as("the sale did not wait for it").isZero();
+                assertThat(ok(201, "POST", "/pos/receipts/" + invoiceId + "/print", null).get("backend").asString())
+                        .isEqualTo("escpos");
+                assertThat(nextReceipt(printer)).contains(next.get("invoiceNumber").asString());
+                assertThat(receiptPrints(cashSale().get("invoiceId").asString())).as("printed with the sale").isEqualTo(1);
+            }
+        } finally {
+            noNetworkPrinter();
+        }
+    }
+
+    /** The next receipt that comes out of the printer; the kitchen tickets of the same sales come out there too. */
+    private static String nextReceipt(ServerSocket printer) throws IOException {
+        while (true) {
+            try (Socket ticket = printer.accept()) {
+                String text = new String(ticket.getInputStream().readAllBytes(), StandardCharsets.US_ASCII);
+                if (text.contains("CUSTOMER COPY")) {
+                    return text;
+                }
+            }
+        }
+    }
+
+    private JsonNode cashSale() {
+        return money(200, "POST", "/pos/checkout", Map.of("cashSessionId", sessionId, "lines", List.of(line(1)),
+                "tenders", List.of(Map.of("method", "cash", "amount", 100))));
+    }
+
+    private void networkPrinter(int port) {
+        ok(200, "PUT", "/settings/pos.printerHost", Map.of("value", "127.0.0.1"));
+        ok(200, "PUT", "/settings/pos.printerPort", Map.of("value", port));
+    }
+
+    private void noNetworkPrinter() {
+        jdbc.sql("DELETE FROM \"Setting\" WHERE \"organizationId\" = ? AND key IN ('pos.printerHost', 'pos.printerPort')")
+                .param(demoOrg).update();
     }
 
     @Test

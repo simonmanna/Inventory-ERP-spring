@@ -10,6 +10,7 @@ import { orgCur } from '@/features/pos/currency';
 import { TENDER_KIND_LABEL } from '@/features/pos/payment-accounts';
 import { currencyDecimals } from '@/lib/format';
 import { printHtml } from '@/lib/print-html';
+import { asCopy } from '@/features/pos/print-ticket';
 import { tx } from '@/lib/i18n/tx';
 import { billText, type BillPaid, type ReceiptLine } from './bill-text';
 import { ReceiptPaper } from './ReceiptPaper';
@@ -42,8 +43,12 @@ interface Props {
   rounding?: number;
   /** A sale made without the server: what was paid and given back. */
   paid?: BillPaid;
-  /** Prints through the server. Absent, or answered with false: the browser prints what the preview shows. */
-  onPrint?: () => void | Promise<boolean | void>;
+  /** The paper was printed before: this one is marked as a copy. */
+  copy?: boolean;
+  /** Why it cannot be printed now. It stands in the place of the button. */
+  blocked?: string;
+  /** Prints through the server. Absent, or answered with false: the browser prints what the preview shows. `refused`: nobody does. */
+  onPrint?: () => void | Promise<boolean | 'refused' | void>;
 }
 
 /** A standalone 80mm monospace document of the bill / KOT: printing the app's own page would pull in the whole UI. */
@@ -77,7 +82,7 @@ function thermalHtml(text: string): string {
 export const ReceiptPreview: React.FC<Props> = ({
   open, onClose, type, title, lines, total,
   discountPercent, discountAmount, orderTypeLabel, tableLabel, customerName,
-  subtitle, previousSubtotal, grandTotal, serviceCharge, info, tax, rounding, paid, onPrint,
+  subtitle, previousSubtotal, grandTotal, serviceCharge, info, tax, rounding, paid, copy, blocked, onPrint,
 }) => {
   const [printed, setPrinted] = useState(false);
   // The shop's own head and foot, kept on the device with the till settings.
@@ -85,7 +90,7 @@ export const ReceiptPreview: React.FC<Props> = ({
   const orgName = useAuthStore((st) => st.organization?.name);
   const shop = posSettings?.receipt;
 
-  const html = useMemo(
+  const original = useMemo(
     () => thermalHtml(billText({
       type, lines, total, discountPercent, discountAmount, tax, rounding, info, paid,
       orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal, serviceCharge,
@@ -96,8 +101,11 @@ export const ReceiptPreview: React.FC<Props> = ({
     [type, lines, total, discountPercent, discountAmount, tax, rounding, info, paid, orderTypeLabel, tableLabel, customerName, subtitle, previousSubtotal, grandTotal, serviceCharge, shop, orgName],
   );
 
+  const html = copy ? asCopy(original) : original;
+
   const doPrint = async () => {
     const byServer = onPrint ? await onPrint() : false;
+    if (byServer === 'refused') return;
     if (byServer === false && !(await printHtml(html))) {
       toast.error(tx('This browser could not print. Download the receipt and print it from there.'));
       return;
@@ -137,6 +145,7 @@ export const ReceiptPreview: React.FC<Props> = ({
         ) : (
           <ReceiptPaper html={html} title={tx('Preview')} />
         )}
+        {blocked && <p className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{blocked}</p>}
 
         <DialogFooter className="border-t border-slate-200 p-3 bg-slate-50 flex gap-2 justify-between">
           <Button variant="ghost" onClick={handleClose}>
@@ -146,7 +155,7 @@ export const ReceiptPreview: React.FC<Props> = ({
             <Button variant="outline" onClick={doDownload}>
               <Download className="h-4 w-4 mr-1" /> {tx('Download HTML')}
             </Button>
-            {!printed && (
+            {!printed && !blocked && (
               <Button onClick={() => void doPrint()} style={{ background: '#16a34a' }}>
                 <Printer className="h-4 w-4 mr-1" /> {tx('Print')} {type === 'kot' ? 'KOT' : paid ? '' : tx('Bill')}
               </Button>

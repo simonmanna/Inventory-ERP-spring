@@ -281,6 +281,8 @@ export function useCloseShift() {
       varianceStatus?: string;
       /** Accepted drawer difference: auto-recorded as a pay-out / pay-in movement. */
       autoAdjustCash?: boolean;
+      /** The manager who signs off, chosen from the staff of the till; by e-mail where that list cannot be read. */
+      approvedById?: string;
       approverEmail?: string;
       managerPin?: string;
       closingDenomination?: Record<string, number>;
@@ -896,11 +898,19 @@ export function useFireKitchen() {
   });
 }
 
-/** Print a pre-payment bill for a table's draft order. */
+/** Print a pre-payment bill for a table's draft order. The caller says so itself when the bill was printed before (403). */
 export function usePrintBill() {
   return useMutation({
     mutationFn: async (body: { invoiceId: string }) =>
-      (await api.post(`/pos/receipts/${body.invoiceId}/print-bill`, {})).data,
+      (await api.post(`/pos/receipts/${body.invoiceId}/print-bill`, {}, { silentForbidden: true } as any)).data,
+  });
+}
+
+/** A copy of a bill that was printed before: for a manager, and it leaves a trace. */
+export function useReprintBill() {
+  return useMutation({
+    mutationFn: async (body: { invoiceId: string; reason: string }) =>
+      (await api.post(`/pos/receipts/${body.invoiceId}/reprint-bill`, { reason: body.reason })).data,
   });
 }
 

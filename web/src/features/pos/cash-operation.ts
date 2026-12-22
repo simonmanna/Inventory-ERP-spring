@@ -1,6 +1,7 @@
 import { api } from '@/lib/api';
 import { operationIdentity } from './offline-queue';
 import { tx } from '@/lib/i18n/tx';
+import { nothingBooked } from './refusal';
 import { isRecordedOffline } from './pos-ops';
 import { routePosWrite } from './pos-sync';
 
@@ -19,7 +20,11 @@ export async function recoverCashOperation(slot: string) {
     const result = await api.post(operation.endpoint, operation.payload, { headers: { 'Idempotency-Key': operation.key } });
     localStorage.removeItem(slot);
     return result.data;
-  } catch (e: any) { if (e?.response?.data?.safeToRetry) localStorage.removeItem(slot); throw e; }
+  } catch (e: any) {
+    // Who may not do it at all did not do it before either, and cannot do it twice.
+    if (nothingBooked(e, false) || e?.response?.status === 403) localStorage.removeItem(slot);
+    throw e;
+  }
 }
 
 /** Retain an immutable financial request through a lost response. PINs are
@@ -38,14 +43,14 @@ export async function submitCashOperation(endpoint: string, body: any) {
   }
   const { managerPin, incomingPin, ...financialPayload } = body;
   const saved = previous ? JSON.parse(previous) : { key: crypto.randomUUID(), payload: financialPayload };
-  if (JSON.stringify(saved.payload) !== JSON.stringify(financialPayload)) throw new Error('A previous drawer operation is awaiting confirmation. Retry its original amount, register and reason before recording a different operation.');
+  if (JSON.stringify(saved.payload) !== JSON.stringify(financialPayload)) throw new Error(tx('A previous drawer operation is awaiting confirmation. Retry its original amount, register and reason before recording a different operation.'));
   localStorage.setItem(slot, JSON.stringify(saved));
   try {
     const result = await api.post(endpoint, { ...saved.payload, ...(managerPin ? { managerPin } : {}), ...(incomingPin ? { incomingPin } : {}) }, { headers: { 'Idempotency-Key': saved.key } });
     localStorage.removeItem(slot);
     return result.data;
   } catch (e: any) {
-    if (e?.response?.data?.safeToRetry) localStorage.removeItem(slot);
+    if (nothingBooked(e, !previous)) localStorage.removeItem(slot);
     throw e;
   }
 }

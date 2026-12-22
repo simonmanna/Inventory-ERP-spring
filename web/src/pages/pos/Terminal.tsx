@@ -1,6 +1,6 @@
 import { PendingSaleRecovery } from './PendingSaleRecovery';
 import { PrintHealthBanner } from './PrintHealthBanner';
-import { describeKotResult } from './print-jobs-api';
+import { describeKotResult, kitchenPrinterHas } from './print-jobs-api';
 import DeviceSyncBadge from './DeviceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PosLogoffButton } from './PosLogoffButton';
@@ -89,6 +89,7 @@ import {
   useFireKitchen,
 
   usePrintBill,
+  useReprintBill,
   usePrintKot,
   usePrintAdditionalBill,
   useReprintReceipt,
@@ -119,7 +120,7 @@ import { changeText } from '@/features/pos/till-currency';
 
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { usePosSettings } from '@/features/pos/api';
-import { finishPrint, printedByServer } from '@/features/pos/print-ticket';
+import { finishPrint, isAlreadyPrinted, printedByServer } from '@/features/pos/print-ticket';
 import { checkServerOnline, replayAll } from '@/features/pos/offline-queue';
 import { WedgeBuffer, createScanQueue, pickLookupRow, lookupRowToHit, scanTargetBlocked, errorBeep } from '@/features/pos/retail-scan';
 import { loadScannerSettings } from '@/features/pos/hw-scanner';
@@ -294,8 +295,11 @@ const TerminalPage: React.FC = () => {
 
   /* ============== Receipt preview (Sprint P3) ============== */
   const [showBillPreview, setShowBillPreview] = useState(false);
+  /** What became of the bill as its window opened: on paper already, left to this computer, printed before, or no answer. */
+  const [billPrint, setBillPrint] = useState<'server' | 'here' | 'before' | 'unknown'>('unknown');
   const [showKotPreview, setShowKotPreview] = useState(false);
   const [kotLines, setKotLines] = useState<CartLine[]>([]);
+  const [kotTaken, setKotTaken] = useState<ReturnType<typeof kitchenPrinterHas>>(null);
   const [kotCopy, setKotCopy] = useState(1);
   const [showAdditionalBillPreview, setShowAdditionalBillPreview] = useState(false);
   const [additionalBillLines, setAdditionalBillLines] = useState<CartLine[]>([]);
@@ -546,6 +550,7 @@ const TerminalPage: React.FC = () => {
   const saveTab = useSaveTab();
   const fireKitchen = useFireKitchen();
   const printBill = usePrintBill();
+  const reprintBill = useReprintBill();
   const printKot = usePrintKot();
   const queryClient = useQueryClient();
   const printAdditionalBill = usePrintAdditionalBill();
@@ -2038,9 +2043,11 @@ const TerminalPage: React.FC = () => {
       await flushCurrentOrder({ requireServer: true });
       const saved = (await api.get(`/pos/tabs/${selectedTableId!}`)).data as any;
       if (!saved?.id) { toast.error(tx('No open order on this table')); return; }
+      let print: typeof billPrint = 'unknown';
       try {
-        await printBill.mutateAsync({ invoiceId: saved.id });
-      } catch { /* non-fatal — print failure shouldn't block preview */ }
+        print = printedByServer(await printBill.mutateAsync({ invoiceId: saved.id })) ? 'server' : 'here';
+      } catch (e) { if (isAlreadyPrinted(e)) print = 'before'; /* non-fatal — print failure shouldn't block preview */ }
+      setBillPrint(print);
       setShowBillPreview(true);
     } catch (e: any) {
       toast.error(e?.response?.data?.message || tx('Failed to save order'));
@@ -2523,6 +2530,7 @@ const TerminalPage: React.FC = () => {
                 // Put anything not yet on the KDS board there too; its own paper
                 // step finds nothing left to print.
                 try { await fireKitchen.mutateAsync({ tableId }); } catch { /* the KDS never blocks a KOT */ }
+                setKotTaken(kitchenPrinterHas(result));
                 setKotLines(unprinted);
                 setKotCopy(Number(result?.kotNumber ?? (Number(saved?.kotPrintCount ?? 0) + 1)) || 1);
                 setShowKotPreview(true);
@@ -2725,10 +2733,22 @@ const TerminalPage: React.FC = () => {
         orderTypeLabel={orderTypeLabel ?? undefined}
         tableLabel={activeTableLabel ?? undefined}
         customerName={customer?.name}
+        copy={billPrint === 'before'}
+        blocked={billPrint === 'before' && !tillUserCan('pos:override')
+          ? tx('This bill was printed before. A manager can print it again.') : undefined}
+        // The server registered the bill as this window opened: asked a second time, it refused every bill.
         onPrint={async () => {
+          if (billPrint === 'server' || billPrint === 'here') return billPrint === 'server';
           const docId = selectedTable?.orders?.find((o) => !o.closedAt)?.orderId;
           if (!docId) return false;
-          try { return printedByServer(await printBill.mutateAsync({ invoiceId: docId })); } catch { return false; }
+          try {
+            return printedByServer(billPrint === 'before'
+              ? await reprintBill.mutateAsync({ invoiceId: docId, reason: 'Reprint from bill preview' })
+              : await printBill.mutateAsync({ invoiceId: docId }));
+          } catch (e: any) {
+            // With no answer the first time, "already printed" means that request did arrive: the paper is still to come.
+            return billPrint === 'before' && e?.response?.status === 403 ? 'refused' : false;
+          }
         }}
       />
 
@@ -2738,6 +2758,8 @@ const TerminalPage: React.FC = () => {
         type="kot"
         title={kotCopy > 1 ? tx('Additional KOT #{{kotCopy}}', { kotCopy }) : tx('Kitchen Order Ticket')}
         subtitle={kotCopy > 1 ? tx('ADDITIONAL KOT — NEW ITEMS ONLY') : tx('KITCHEN ORDER TICKET')}
+        blocked={kotTaken === 'printed' ? tx('This ticket went to the kitchen printer.')
+          : kotTaken === 'waiting' ? tx('The kitchen printer has not printed this ticket yet. It stays in its queue.') : undefined}
         lines={cartToReceiptLines(kotLines)}
         total={kotLines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
         orderTypeLabel={orderTypeLabel ?? undefined}

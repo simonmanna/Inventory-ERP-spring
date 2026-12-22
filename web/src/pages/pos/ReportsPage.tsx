@@ -1199,7 +1199,7 @@ const SalesSummaryView: React.FC<{
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Net revenue')} value={fmt(t.revenue)} sub={`${tx('before tax')} · ${salesCount(t.orders)}`} accent />
+        <ReportCard title={tx('Net revenue')} value={fmt(t.revenue)} sub={`${Number(t.refunds) ? tx('before tax, after refunds') : tx('before tax')} · ${salesCount(t.orders)}`} accent />
         <ReportCard title={tx('Gross sales')} value={fmt(t.grossSales)} sub={tx('incl. tax')} />
         <ReportCard title={tx('Avg order value')} value={fmt(t.avgOrderValue)} />
         <ReportCard title={tx('Discounts')} value={fmt(t.discounts)} />
@@ -1208,7 +1208,7 @@ const SalesSummaryView: React.FC<{
 
       <ReportTable<SalesSummaryReport['periods'][number]>
         title={tx('{{periodLabel}} breakdown — {{fromDate}} → {{toDate}}', { periodLabel: periodText, fromDate: range.fromDate, toDate: range.toDate })}
-        note={tx('Revenue is before tax. A period without sales is shown with zeros, so that a quiet day is not taken for a missing one.')}
+        note={tx('Revenue is before tax and after refunds. A period without sales is shown with zeros, so that a quiet day is not taken for a missing one.')}
         rows={periods}
         exportName={`${periodLabel.toLowerCase()}-breakdown-${suffix(range)}`}
         exportTitle={tx('{{periodLabel}} breakdown — {{fromDate}} → {{toDate}}', { periodLabel: periodText, fromDate: range.fromDate, toDate: range.toDate })}

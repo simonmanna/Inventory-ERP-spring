@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PAPER_COLUMNS, billText, lineDiscount, wrapText, type BillInput } from '../bill-text';
+import { PAPER_COLUMNS, billText, lineDiscount, offlineReceiptInfo, paperTime, wrapText, type BillInput } from '../bill-text';
 
 const shop = { businessName: 'Corner Shop', contact: ['Plot 1, Main Street', 'Tel: 0700 000 000'], taxId: '1000000000', footer: 'Goods sold are not returned.\nThank you!' };
 const bill = (over: Partial<BillInput>): string => billText({
@@ -53,6 +53,11 @@ describe('the receipt a till prints without the server', () => {
     expect(text).toContain('TOTAL UGX 8,100');
   });
 
+  it('lists the service charge above the tax, a part of which is on it', () => {
+    const text = flat(bill({ total: 5590, serviceCharge: { label: 'Service charge 10%', amount: 500 }, tax: 90 }));
+    expect(text).toContain('Subtotal UGX 5,000 Service charge 10% UGX 500 Tax UGX 90');
+  });
+
   it('says what was paid by each method, and the change', () => {
     const paid = { tenders: [{ method: 'cash', amount: 3000 }, { method: 'mobile_money', amount: 2000 }], tendered: 10000, change: 5000 };
     const text = flat(bill({ paid, methodLabel: (m) => (m === 'cash' ? 'Cash' : 'Mobile Money'), info: ['Receipt: T1-000012', 'Cashier: Ann'] }));
@@ -68,6 +73,13 @@ describe('the receipt a till prints without the server', () => {
     expect(text).toContain('KITCHEN ORDER TICKET');
     expect(text).not.toContain('2,500');
     expect(text).not.toContain('TIN');
+  });
+});
+
+describe('the time on paper', () => {
+  it('names the month, whatever the browser is set to: 05/12 reads as December here and as May elsewhere', () => {
+    expect(paperTime('2026-12-05T12:05:00Z')).toMatch(/^05 Dec 2026, \d\d:05$/);
+    expect(offlineReceiptInfo('T1-7', 'Ann', new Date('2026-12-05T12:05:00Z'))[1]).toMatch(/: 05 Dec 2026, \d\d:05$/);
   });
 });
 

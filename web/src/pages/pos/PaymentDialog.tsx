@@ -900,7 +900,7 @@ export const PaymentDialog: React.FC<Props> = ({
                   onChange={(e) => setReference(e.target.value)}
                   disabled={busy}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter(); } }}
-                  placeholder={selectedMethod?.provider ? `e.g. ${selectedMethod.provider.toUpperCase()}-12345` : tx('e.g. MTN-12345')}
+                  placeholder={tx('e.g. {{id}}', { id: selectedMethod?.provider ? `${selectedMethod.provider.toUpperCase()}-12345` : '1234567890' })}
                   className="font-mono"
                 />
               </div>

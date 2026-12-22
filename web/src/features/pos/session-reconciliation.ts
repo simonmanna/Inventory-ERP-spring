@@ -262,3 +262,14 @@ export function tenderAccountRows(input: {
     };
   });
 }
+
+/**
+ * The wallet and bank balances a shift is closed with: what the cashier typed, and 0 for an account nothing went
+ * through. Nothing is filled in before the figures of the shift are there: a zero that comes too early stays, and
+ * reports all that account took in as missing. An account marked as not counted has no balance.
+ */
+export function closingBalances(rows: readonly TenderAccountRow[], typed: Record<string, number>,
+  notCounted: Record<string, string>, loaded: boolean): Record<string, number> {
+  const idle = loaded ? rows.filter((r) => r.expected === 0).map((r) => [r.accountId, 0] as const) : [];
+  return Object.fromEntries([...idle, ...Object.entries(typed)].filter(([id]) => !(id in notCounted)));
+}

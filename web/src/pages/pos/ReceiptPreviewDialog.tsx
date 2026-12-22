@@ -67,7 +67,7 @@ export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoice
     try {
       // The print window was closed, or the paper jammed: the same receipt once more, without asking the server again.
       if (paper) { await printHtml(asCopy(paper)); return; }
-      const { data } = await api.post<PrintAnswer>(`/pos/receipts/${invoiceId}/print`);
+      const { data } = await api.post<PrintAnswer>(`/pos/receipts/${invoiceId}/print`, undefined, { silentForbidden: true } as any);
       if (printedByServer(data)) toast.success(tx('Receipt sent to printer'));
       else if (await finishPrint(data, receiptHtml)) setPaper(data.html || receiptHtml || null);
     } catch (e: any) {

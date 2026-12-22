@@ -67,6 +67,15 @@ describe('sales on their way to the server', () => {
     expect(await listFailed()).toEqual([]);
   });
 
+  it('a device that cannot keep the payment says so, and nothing is sent', async () => {
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore) {
+      this.transaction.abort();
+      return undefined as never;
+    });
+    await expect(submitSaleOperation('/pos/checkout', { lines: [] }, 'key-6')).rejects.toThrow('Could not preserve payment');
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('finished sales leave the device after a week', async () => {
     const now = Date.now();
     post.mockResolvedValue(answer('INV-4'));
