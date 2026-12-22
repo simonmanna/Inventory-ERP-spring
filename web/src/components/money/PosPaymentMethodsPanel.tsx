@@ -310,7 +310,7 @@ export function PosPaymentMethodsPanel() {
                 </select>
                 {!eligibleAccounts.length ? (
                   <p className="mt-1 text-[11px] text-amber-700">
-                    {tx('No')} {KIND_LABEL[form.kind].toLowerCase()} {tx('account exists yet. Add one under Money & Accounts → Accounts first.')}
+                    {tx('No')} {KIND_LABEL[form.kind].toLowerCase()} {tx('account exists yet. Add one under Cash and Banks → Accounts first.')}
                     {form.kind === 'card' ? tx(' A card method must use the account mapped as card_clearing.') : ''}
                   </p>
                 ) : null}

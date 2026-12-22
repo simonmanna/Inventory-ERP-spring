@@ -172,7 +172,6 @@ export function MoneySettlementsPage() {
 
   return (
     <MoneyPage
-      title={tx('Settlements')}
       description={tx('Card and mobile-money payments wait on the provider account until the provider pays them into your bank.')}
     >
       {isLoading ? (

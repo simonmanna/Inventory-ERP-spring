@@ -170,7 +170,6 @@ export function MoneyAccountsPage() {
 
   return (
     <MoneyPage
-      title={tx('Accounts')}
       description={tx('Every place the business holds money, what flows into each one, and its current book balance.')}
       actions={hasPermission(PERMISSIONS.account.create) ? (
         <Button className="min-h-[44px]" onClick={() => setDialog({ editing: null })}><Plus className="mr-2 h-4 w-4" /> {tx('Add account')}</Button>
