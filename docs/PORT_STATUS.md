@@ -2578,6 +2578,13 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   `/decision/customers`; tests `DemandEngineTest`, `CustomerScoringTest`, `DecisionIntelligenceIT`. Awaiting gate review
 - [x] POST /api/v1/decision/intelligence/runs, GET /api/v1/decision/demand, POST /api/v1/decision/demand/requisition,
   GET /api/v1/decision/customers, GET /api/v1/decision/customers/:partnerId — DecisionIntelligenceController
-- [ ] DC-5 insights and Business Health Scorecard
+- [x] DC-5 insights and Business Health Scorecard (V885): robust (median/MAD) anomaly test with minimum sample and
+  materiality on expenses, discounts, returns, stock losses, supplier prices, manual journals; profit leakage (low
+  margin, discount excess, write-offs, loss branches, unprofitable customers); early warnings (cash, budget, stock-out,
+  credit) as alert type `decision_warning`; health scorecard of 7 areas with configurable weights, coverage, weakest
+  areas, trend; `/decision/insights`, overview panel, weights in setup. Tests `AnomalyEngineTest`,
+  `HealthEngineTest`, `DecisionInsightIT`, `AlertsIT`. Awaiting gate review
+- [x] GET /api/v1/decision/insights, GET /api/v1/decision/health, GET|PUT /api/v1/decision/health/weights —
+  DecisionInsightController
 - [ ] DC-6 goal-seek, Monte Carlo, optimization, Decision Register, Action Board
 - [ ] DC-7 AI advisor (off by default), executive brief

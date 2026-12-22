@@ -9,6 +9,7 @@ import { KpiCard, Brief, num, numOrNull, pctText, type BriefItem } from '@/compo
 import { TrendChart, FlagPill } from '@/components/ops-dashboard/charts';
 import { Panel } from '@/pages/sales/dashboard/widgets';
 import { compactMoney } from '@/pages/sales/dashboard/utils';
+import { HealthPanel } from './HealthViews';
 import { useDecisionOverview, type DataQuality, type Finding, type Kpi, type Overview } from '@/features/decision/api';
 
 const GRADE_CLASS: Record<DataQuality['grade'], string> = {
@@ -171,6 +172,8 @@ export function DecisionOverviewPage() {
           {tx('Financial figures need the Decision Center finance permission. You can see the data quality of the books.')}
         </div>
       )}
+
+      <HealthPanel />
 
       {data.financeVisible && (
         <>

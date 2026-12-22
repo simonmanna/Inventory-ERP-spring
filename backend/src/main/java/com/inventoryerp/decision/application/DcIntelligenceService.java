@@ -31,7 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * DC-4 demand and customer intelligence (ADR-S107, DC-DEM-1..6, DC-CUS-1..7): a scoring job computes
  * {@link DemandEngine} per product and {@link CustomerScoring} per customer from the inventory, sales, receivables,
- * payments and credit of the company; the screens read the latest job. A reorder suggestion becomes a DRAFT purchase
+ * payments and credit of the company, then the DC-5 insights and health scorecard ({@link DcInsightService}); the
+ * screens read the latest job. A reorder suggestion becomes a DRAFT purchase
  * request only through procurement's own {@code PurchaseRequestsService.create} (DC-DEM-6).
  */
 @Service
@@ -66,12 +67,14 @@ public class DcIntelligenceService {
     private final CreditService credit;
     private final PurchaseRequestsService requests;
     private final DcAudit audit;
+    private final DcInsightService insights;
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
 
     DcIntelligenceService(DcDb db, DcJobs jobs, LedgerFacts facts, SalesReportFacts sales,
             InventoryValuationService valuation, CreditService credit, PurchaseRequestsService requests, DcAudit audit,
-            PlatformTransactionManager tm) {
+            DcInsightService insights, PlatformTransactionManager tm) {
+        this.insights = insights;
         this.db = db;
         this.jobs = jobs;
         this.facts = facts;
@@ -101,6 +104,7 @@ public class DcIntelligenceService {
         LocalDate asOf = facts.context(LocalDate.now(), LocalDate.now(), List.of()).today();
         List<DemandRow> demand = readTx.execute(s -> demand(asOf));
         List<CustomerRow> customers = readTx.execute(s -> customers(asOf));
+        DcInsightService.Computed found = readTx.execute(s -> insights.compute(asOf, demand, customers));
         return tx.execute(status -> {
             jobs.lock(job.id(), job.token());
             for (DemandRow d : demand) {
@@ -153,10 +157,12 @@ public class DcIntelligenceService {
                 row.put("formulaVersion", CustomerScoring.VERSION);
                 db.insert("DcCustomerScore", row);
             }
+            insights.write(job.id(), asOf, found);
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("asOf", asOf.toString());
             result.put("products", demand.size());
             result.put("customers", customers.size());
+            result.put("insights", found.insights().size());
             jobs.finish(job.id(), job.token(), result);
             return result;
         });

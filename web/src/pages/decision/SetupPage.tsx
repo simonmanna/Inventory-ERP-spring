@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { apiMessage, notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { PERMISSIONS } from '@erp/shared';
+import { HealthWeightsForm } from './HealthViews';
 import { Panel } from '@/pages/sales/dashboard/widgets';
 import {
   useBaselines, useCostClasses, useCreateBaseline, useDecisionSettings, useSetCostClass, useUpdateDecisionSettings,
@@ -179,6 +180,9 @@ export function DecisionSetupPage() {
           </Panel>
         )}
       </div>
+      <Panel title={tx('Health scorecard weights')} hint={tx('How much each area counts in the overall health score.')}>
+        <HealthWeightsForm canEdit={canConfigure} />
+      </Panel>
       {canFinance && (
         <Panel title={tx('How costs behave')} hint={tx('Used by every simulation: a cost that moves with volume, with revenue, stays fixed, or is fixed up to a capacity. The defaults follow the account type.')}>
           <CostClassTable canEdit={canConfigure} />
