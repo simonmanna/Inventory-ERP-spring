@@ -200,8 +200,18 @@ public class InventoryValuationService {
     }
 
     /**
+     * The organisation's costing key, as inventory's stock moves hold it (shared, from their start to their commit) and
+     * its cost policy activation takes it (exclusively): {@code StockService.costingLockKey(org, null)}.
+     */
+    public static String organisationCostingLockKey(String org) {
+        return "costing:" + org;
+    }
+
+    /**
      * Refuse pointing {@code stock_in_transit} at another account while goods are in transit under transit accounting
-     * (INV-prod A9): their value was posted to the old account and their receipt would credit the new one.
+     * (INV-prod A9): their value was posted to the old account and their receipt would credit the new one. The check
+     * holds the organisation's costing key exclusively, so a stock move in flight finishes first (its goods in transit
+     * are counted) and one started meanwhile waits and posts to the new account.
      */
     void assertTransitAccountFree(String accountId) {
         String org = TenantContext.organizationId();
@@ -210,6 +220,8 @@ public class InventoryValuationService {
                         com.inventoryerp.kernel.settings.SettingResolverService.SettingContext.EMPTY)) {
             return;
         }
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?)::bigint)").param(organisationCostingLockKey(org)).query()
+                .listOfRows();
         if (jdbc.sql("SELECT count(*) FROM \"StockItem\" s JOIN \"InventoryLocation\" l ON l.id = s.\"locationId\""
                 + " WHERE s.\"organizationId\" = ? AND l.type::text = 'transit' AND s.quantity <> 0").param(org)
                 .query(Long.class).single() > 0) {

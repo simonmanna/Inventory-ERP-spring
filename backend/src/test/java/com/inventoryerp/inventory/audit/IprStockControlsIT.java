@@ -4,16 +4,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.security.Permissions;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.flyway.autoconfigure.FlywayConnectionDetails;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -493,6 +504,97 @@ class IprStockControlsIT extends InventoryAuditSupport {
         } finally {
             use(shared);
         }
+    }
+
+    @Test
+    @DisplayName("INV-prod A9 (review): a switch of transit accounting, or of its account, waits for a stock move in flight"
+            + " and then counts the goods that move put in transit")
+    void transitSwitchWaitsForAMoveInFlight() throws Exception {
+        AuditOrg shared = new AuditOrg(org, orgCode, auditUserId, auditToken, main, alt, categoryId, uomId);
+        use(newOrg());
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            String p = product("IPR-A9R", Map.of("costPrice", 5));
+            okA(200, "POST", "/inventory/direct-stock/in", direct(main, List.of(item(p, 10, 5))));
+            JsonNode trf = dispatchedTransit(p, 3);
+            okA(200, "POST", "/inventory/transfers/" + trf.get("id").asString() + "/receive", receipt(trf.get("items")
+                    .get(0).get("id").asString(), 3, 0, 0, null, null, null));
+            String quant = asOrg(() -> jdbc.sql("SELECT s.id FROM \"StockItem\" s JOIN \"InventoryLocation\" l ON l.id ="
+                    + " s.\"locationId\" WHERE s.\"organizationId\" = ? AND s.\"productId\" = ? AND l.type::text = 'transit'")
+                    .params(org, p).query(String.class).single());
+            String key = "/settings/inventory.transitGlSeparation";
+            Res refused = whileAMoveIsInFlight(pool, quant, () -> api("PUT", key, Map.of("value", true)));
+            assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+            assertThat(refused.body().get("message").asString()).contains("in transit");
+
+            okA(200, "PUT", key, Map.of("value", true));
+            String other = asOrg(() -> jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE key = 'inventory'"
+                    + " AND \"organizationId\" = ?").param(org).query(String.class).optional().orElseThrow());
+            Res moved = whileAMoveIsInFlight(pool, quant, () -> api("PUT", "/account-mappings/stock_in_transit",
+                    Map.of("accountId", other, "force", true)));
+            assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
+            assertThat(moved.body().get("message").asString()).contains("in transit");
+            okA(200, "PUT", key, Map.of("value", false));
+        } finally {
+            pool.shutdownNow();
+            use(shared);
+        }
+    }
+
+    /**
+     * Plays a stock move in flight on a schema-owner connection: it holds the organisation's costing key shared, as every
+     * move does from its start to its commit. {@code change} is started and must wait for that key; the move then puts 3
+     * units into the transit quant {@code quant} and commits. Returns the answer of {@code change}; the quant is emptied
+     * again afterwards.
+     */
+    private Res whileAMoveIsInFlight(ExecutorService pool, String quant, java.util.concurrent.Callable<Res> change)
+            throws Exception {
+        try (Connection c = ownerConnection()) {
+            try (PreparedStatement ps = c.prepareStatement("SELECT pg_advisory_xact_lock_shared(hashtext(?)::bigint)")) {
+                ps.setString(1, "costing:" + org);
+                ps.executeQuery().close();
+            }
+            Future<Res> answer = pool.submit(change);
+            awaitWaiters(c, 1);
+            try (PreparedStatement ps = c.prepareStatement("UPDATE \"StockItem\" SET quantity = 3 WHERE id = ?")) {
+                ps.setString(1, quant);
+                assertThat(ps.executeUpdate()).isEqualTo(1);
+            }
+            c.commit();
+            return answer.get(60, TimeUnit.SECONDS);
+        } finally {
+            owner("UPDATE \"StockItem\" SET quantity = 0 WHERE id = '" + quant + "'");
+        }
+    }
+
+    private Connection ownerConnection() throws SQLException {
+        FlywayConnectionDetails o = ownerDetails.getIfAvailable();
+        String url = o != null && o.getJdbcUrl() != null ? o.getJdbcUrl() : System.getenv("JDBC_DATABASE_URL");
+        String user = o != null && o.getUsername() != null ? o.getUsername() : System.getenv("FLYWAY_USER");
+        String password = o != null && o.getPassword() != null ? o.getPassword() : System.getenv("FLYWAY_PASSWORD");
+        Connection c = DriverManager.getConnection(url, user, password);
+        c.setAutoCommit(false);
+        try (Statement s = c.createStatement()) {
+            s.execute("SET LOCAL lock_timeout = '20s'");
+        }
+        return c;
+    }
+
+    /** Wait until at least {@code n} other sessions of this database wait on a lock. */
+    private static void awaitWaiters(Connection c, int n) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            try (PreparedStatement ps = c.prepareStatement("SELECT count(*) FROM pg_stat_activity WHERE datname ="
+                    + " current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()");
+                    ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                if (rs.getInt(1) >= n) {
+                    return;
+                }
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("fewer than " + n + " sessions waiting on a lock");
     }
 
     private void use(AuditOrg o) {

@@ -82,7 +82,9 @@ INV-prod (2026-12-19, branch `phase/INV-prod`, approved with the plan; evidence
   400 "Only an open alert can be dismissed". The scan reopens an alert whose document finished short.
 - **A9: goods in transit.** The transit accounting setting cannot change while stock is in a transit location: 400
   "Stock is in transit. Receive or recall the open transfers before changing how goods in transit are kept in the
-  accounts". The same holds for the `stock_in_transit` account mapping while that setting is on.
+  accounts". The same holds for the `stock_in_transit` account mapping while that setting is on. Both checks hold the
+  organisation's costing lock exclusively, which every stock move holds shared until it commits: a move in flight
+  finishes first and its goods are counted; a move started meanwhile waits and uses the new setting.
 - **A10: smaller rules.** The ledger is ordered by `createdAt` then `seq`, so pages never repeat a row. The count list
   is filtered by the caller's locations before it is cut to 100. Approving an adjustment checks the location before
   an approval request is raised. Reversing a transfer needs access to both ends. `POST /warehouse/tasks`,
