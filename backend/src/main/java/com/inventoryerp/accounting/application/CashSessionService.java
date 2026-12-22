@@ -1493,6 +1493,9 @@ public class CashSessionService {
                         case "refund" -> refunds = refunds.add(amt);
                         case "supplier_payment" -> payOuts = payOuts.add(amt);
                         case "adjustment" -> adjustments = adjustments.add(amt);
+                        // ADR-S106: change given from this drawer for a tender in another currency is cash that was
+                        // taken in and went out again: it comes off the cash sales of the day
+                        case "change" -> sales = sales.subtract(amt);
                         default -> { }
                     }
                 }
@@ -1590,7 +1593,7 @@ public class CashSessionService {
         return open.getFirst();
     }
 
-    /** expected = opening + sales + pay-ins − pay-outs − refunds − supplier payouts ± adjustments. */
+    /** expected = opening + sales + pay-ins − pay-outs − refunds − supplier payouts − change ± adjustments. */
     BigDecimal computeExpected(Map<String, Object> session) {
         BigDecimal total = SqlRows.dec(session, "openingFloat");
         for (Map<String, Object> m : SqlRows.list(jdbc.sql("SELECT \"movementType\", amount FROM \"CashMovement\""
@@ -1598,7 +1601,8 @@ public class CashSessionService {
             BigDecimal amt = SqlRows.dec(m, "amount");
             switch (String.valueOf(m.get("movementType"))) {
                 case "sale", "pay_in", "adjustment" -> total = total.add(amt);
-                case "refund", "supplier_payment", "pay_out" -> total = total.subtract(amt);
+                // change (ADR-S106): given from this drawer for a tender taken in another currency
+                case "refund", "supplier_payment", "pay_out", "change" -> total = total.subtract(amt);
                 default -> { }
             }
         }

@@ -2367,7 +2367,10 @@ the one before it has been reviewed.
 - [x] MC-1: till rates (buy and sell, reason, history, approval), till currencies, drawer accounts, denominations,
   refund-policy setting, release switch (V870–V871; 11 routes under `/pos`, listed in `docs/spec/pos.md`). Set-up
   only: no sale, shift or receipt reads it yet, and it is off on an installation until `POS_MULTI_CURRENCY_ENABLED`
-- [ ] MC-2: tender in a till currency, change legs, refunds, receipts, offline replay
+- [x] MC-2: tender in a till currency (cash, mobile money, bank), change legs at the sell rate with the exchange
+  difference posted, three refund pay-out policies, receipts, offline replay (V872–V873; no new route: optional fields
+  on checkout, tab settle, invoice payment, split-bill settle and refund). `PosTillCurrencySaleIT` proves ADR examples
+  A, B and C to the unit. Shifts still count the functional drawer only until MC-3
 - [ ] MC-3: shift per currency (open, movements, close, over/short, banking, X/Z reports)
 - [ ] MC-3.5: reconciliation gate, then sign-off
 - [ ] MC-4: web tills (payment screen, set-up, shift screens, am and ar, offline)

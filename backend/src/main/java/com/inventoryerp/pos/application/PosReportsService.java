@@ -1090,6 +1090,8 @@ public class PosReportsService {
                 BigDecimal amt = dec(m.get("amount"));
                 switch (String.valueOf(m.get("movementType"))) {
                     case "sale" -> cash = cash.add(amt);
+                    // ADR-S106: change given from this drawer for a tender in another currency comes off its cash
+                    case "change" -> cash = cash.subtract(amt);
                     case "refund" -> refunds = refunds.add(amt);
                     case "pay_in" -> payIns = payIns.add(amt);
                     case "pay_out", "supplier_payment" -> payOuts = payOuts.add(amt);
