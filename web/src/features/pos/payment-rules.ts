@@ -3,6 +3,7 @@
  */
 import { idempotencyOf } from '@/lib/idempotent-request';
 import { apiErrorMessage } from '@/lib/api-error';
+import { keptOnDevice } from './refusal';
 import { tx } from '@/lib/i18n/tx';
 
 /**
@@ -13,6 +14,7 @@ import { tx } from '@/lib/i18n/tx';
 export function paymentErrorMessage(e: unknown, fallback: string): string {
   const known = idempotencyOf(e)?.message;
   if (known) return known;
+  if (keptOnDevice(e)) return tx('The server has not answered, so this may already be saved. Try again with the same amounts: it is never booked twice.');
   const server = apiErrorMessage(e, '');
   if (server) return server;
   const err = e as { response?: unknown; message?: unknown } | null | undefined;

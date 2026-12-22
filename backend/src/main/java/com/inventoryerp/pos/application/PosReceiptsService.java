@@ -935,9 +935,10 @@ public class PosReceiptsService {
     // ─────────────────────────── 48-column ticket frame ───────────────────────────
 
     private static List<String> ticketHeader(Map<String, Object> header) {
-        List<String> out = new ArrayList<>(List.of("=".repeat(TICKET_W),
-                h(header, "businessName", "").toUpperCase(), ""));
-        out.addAll(contactLines(header, "Telephone: "));
+        List<String> out = new ArrayList<>(List.of("=".repeat(TICKET_W)));
+        out.addAll(ReceiptLayout.wrap(h(header, "businessName", "").toUpperCase(), TICKET_W));
+        out.add("");
+        contactLines(header, "Telephone: ").forEach(row -> out.addAll(ReceiptLayout.wrap(row, TICKET_W)));
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             out.add("TIN/VAT: " + header.get("taxId"));
         }

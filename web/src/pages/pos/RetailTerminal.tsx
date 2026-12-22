@@ -56,7 +56,8 @@ import {
 import { useCombos } from './pos-features-api';
 import { usePosSettings, useTillStaff } from '@/features/pos/api';
 import { useCartStore, selectItemCount, selectTotal } from '@/features/pos/cart.store';
-import { isRecordedOffline, type RecordedOfflineError } from '@/features/pos/pos-ops';
+import { isRecordedOffline } from '@/features/pos/pos-ops';
+import { keptOnDevice, stillConfirming } from '@/features/pos/refusal';
 import { isClosedOrderError, isPriceMovedError, isStaleOrderError, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   WedgeBuffer, codeInBox, createScanLookup, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
@@ -1203,10 +1204,10 @@ const RetailTerminal: React.FC = () => {
   /* Customer display: show "paid / change" after a settle until the next sale starts. */
   const [displayPaid, setDisplayPaid] = useState<{ invoiceNumber?: string; total: number; tendered: number; change: number; changeText?: string } | null>(null);
 
-  /** A business refusal (4xx, not "still in progress") committed nothing: release the cart and its key. */
+  /** A business refusal of the first attempt (4xx, not "still in progress") committed nothing: release the cart and its key. */
   const releaseAfterRefusal = async (e: any) => {
     const status = Number(e?.response?.status ?? 0);
-    if (!e?.response || status < 400 || status >= 500 || status === 409) return;
+    if (status < 400 || status >= 500 || status === 409 || status === 408) return;
     const key = useCartStore.getState().idempotencyKey;
     await removePending(key).catch(() => undefined);
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
@@ -1241,6 +1242,7 @@ const RetailTerminal: React.FC = () => {
   };
 
   const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
+    if (useCartStore.getState().operationPending) throw stillConfirming(); // never paid twice
     if (!(await cartPriced())) throw new Error(tx('The server has not answered with a price yet. Try again.'));
     if (!serverUnreachable() && Number(quoteRef.current.data?.total) !== Number(total)) {
       throw new Error(tx('The total changed. Check the amount and settle again.'));
@@ -1288,23 +1290,25 @@ const RetailTerminal: React.FC = () => {
       setShowPayment(false);
       refetchSession();
     };
-    /* ADR-S083 O2: recorded as a sync op while offline — the sale is done at the till; print its provisional
-     * number and serve the next customer (the final number replaces it once it syncs). */
-    const finishOfflineSale = (e: RecordedOfflineError | null) => {
+    /* The payment is on this device: recorded as a sync op while offline (ADR-S083 O2, with a provisional number the
+     * final one replaces once it syncs), or sent without an answer: then it goes out again under the same key, never
+     * charged twice. The sale is done at the till: print its receipt and serve the next customer. */
+    const finishOfflineSale = (kept: unknown) => {
+      const number = isRecordedOffline(kept) ? kept.op.provisionalNumber : undefined;
       approval.current = null;
       useCartStore.setState({ operationPending: false });
-      if (e) toast.warning(tx('Recorded offline as {{n}} — it posts as soon as the connection returns. Do not ring it again.', { n: e.op.provisionalNumber ?? '' }));
+      if (number) toast.warning(tx('Recorded offline as {{n}} — it posts as soon as the connection returns. Do not ring it again.', { n: number }));
       else toast.warning(tx('Saved offline — it is sent as soon as the connection returns. Do not ring it again.'));
       setLastCompleted({
-        lines: saleLines, total: billed, invoiceNumber: e?.op.provisionalNumber,
+        lines: saleLines, total: billed, invoiceNumber: number,
         discountPercent: transactionDiscountPercent, discountAmount: priced.discount, customerName: customer?.name,
-        tax: priced.tax, rounding: billed - total, info: offlineReceiptInfo(e?.op.provisionalNumber, posUser?.firstName),
+        tax: priced.tax, rounding: billed - total, info: offlineReceiptInfo(number, posUser?.firstName),
         paid: isCredit ? undefined : {
           tenders: input.tenders.map((t) => ({ method: t.method, amount: t.amount })),
           tendered: handedOver, change: Math.max(0, handedOver - billed),
         },
       });
-      if (!isCredit) setDisplayPaid({ invoiceNumber: e?.op.provisionalNumber, total: billed, tendered: handedOver, change: Math.max(0, handedOver - billed) });
+      if (!isCredit) setDisplayPaid({ invoiceNumber: number, total: billed, tendered: handedOver, change: Math.max(0, handedOver - billed) });
       forgetQtyEdits();
       clearCart();
       setCustomer(null);
@@ -1350,21 +1354,18 @@ const RetailTerminal: React.FC = () => {
         finishSale(res);
         return;
       } catch (e: any) {
-        if (isRecordedOffline(e)) { finishOfflineSale(e); return; }
+        if (keptOnDevice(e)) { finishOfflineSale(e); return; }
         if (saved && isStaleOrderError(e)) { await recoverStaleSettle(activeOrderId, isPriceMovedError(e)); return; }
         if (!shouldFallbackToCheckout(e)) {
           await releaseAfterRefusal(e);
+          if (useCartStore.getState().operationPending) throw stillConfirming();
           if (isClosedOrderError(e) && await recoverClosedOrder(activeOrderId)) { setShowPayment(false); return; }
           const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
           if (await retryWithApproval(msg)) return;
           toast.error(msg);
           throw e;
         }
-        // Unreachable mid-sale: the settle attempt is dropped (if it did reach the server, the replacing checkout is
-        // refused there and lands in Sync dead letters — never a second sale) and the cart sells through checkout.
-        const key = useCartStore.getState().idempotencyKey;
-        await removePending(key).catch(() => undefined);
-        useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
+        // The order could not be saved, or has no offline form: this payment was not sent, the cart sells through checkout.
       }
     }
 
@@ -1390,15 +1391,9 @@ const RetailTerminal: React.FC = () => {
       const res = await checkout.mutateAsync({ ...payload, _idemKey: useCartStore.getState().idempotencyKey } as any);
       finishSale(res);
     } catch (e: any) {
-      if (isRecordedOffline(e)) { finishOfflineSale(e); return; }
-      if (!e?.response && !(e as any)?.needsConnection) {
-        // No answer and no sync device: the write-ahead copy stays in the offline queue and is replayed when the
-        // connection returns (same key — never charged twice). The till moves on to the next customer.
-        useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
-        finishOfflineSale(null);
-        return;
-      }
+      if (keptOnDevice(e)) { finishOfflineSale(e); return; }
       await releaseAfterRefusal(e);
+      if (useCartStore.getState().operationPending) throw stillConfirming();
       const msg = e?.response?.data?.message || e?.message || tx('Checkout failed');
       if (await retryWithApproval(msg)) return;
       toast.error(msg);

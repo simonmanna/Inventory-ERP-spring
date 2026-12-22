@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useCartStore } from '@/features/pos/cart.store';
-import { recoverSaleOperation } from '@/features/pos/offline-queue';
+import { isBeingPaid, recoverSaleOperation } from '@/features/pos/offline-queue';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 import { recoveredSale, type RecoveredSale } from '@/features/pos/payment-rules';
@@ -27,11 +27,14 @@ export function PendingSaleRecovery({ onRecovered }: { onRecovered?: (sale: Reco
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const attempt = async () => {
-      const { operationPending, idempotencyKey } = useCartStore.getState();
+      const { operationPending, idempotencyKey: key } = useCartStore.getState();
       if (stopped || !operationPending) return;
+      // The till itself still waits for the answer, and finishes the sale with it.
+      if (isBeingPaid(key)) { timer = setTimeout(attempt, RETRY_AFTER_MS); return; }
       try {
-        const result = await recoverSaleOperation(idempotencyKey);
-        if (stopped) return;
+        const result = await recoverSaleOperation(key);
+        // The answer lifts `operationPending`, so `stopped` is up by now: what counts is that this is still that cart.
+        if (useCartStore.getState().idempotencyKey !== key) return;
         useCartStore.getState().clear();
         const sale = recoveredSale(result);
         if (sale && handler.current) {
@@ -41,10 +44,11 @@ export function PendingSaleRecovery({ onRecovered }: { onRecovered?: (sale: Reco
           toast.success(tx('Confirmed {{v1}}. Receipt is available in Sales.', { v1: result.invoiceNumber ?? result.invoiceId }));
         }
       } catch (e: any) {
-        if (stopped) return;
-        // Rejected before any sale committed: the cart is unlocked, say why once.
-        if (e?.response?.data?.safeToRetry) { toast.error(e.response.data.message || e.message); return; }
-        timer = setTimeout(attempt, RETRY_AFTER_MS);
+        const cart = useCartStore.getState();
+        // Nothing was booked, or nothing on this device tells what was sent: the cart is free again. Say why, once.
+        if (e?.response?.data?.safeToRetry || (cart.idempotencyKey === key && !cart.operationPending)) {
+          toast.error(e.response?.data?.message || e.message, { duration: 10_000 });
+        } else if (!stopped) timer = setTimeout(attempt, RETRY_AFTER_MS);
       }
     };
     timer = setTimeout(attempt, RETRY_AFTER_MS);

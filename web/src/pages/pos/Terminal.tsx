@@ -110,8 +110,9 @@ import { useMenuItemBundle, useCombos } from './pos-features-api';
 import { useTillCashActions } from './cash/TillCashDialogs';
 import { tillUserCan, useTillStockLevels } from './api';
 import { menuStockIndex } from '@/features/pos/stock-badge';
-import { api, resolveAssetUrl, serverUnreachable, noteServerReachable } from '@/lib/api';
+import { api, resolveAssetUrl, serverUnreachable, noteServerReachable, wasNotified } from '@/lib/api';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
+import { keptOnDevice, stillConfirming } from '@/features/pos/refusal';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
 import type { CartLine, DiscountType, PaymentTender } from '@/features/pos/types';
 import { cartReadyToCommit, keepCartOnLogin } from '@/features/pos/cart-guard';
@@ -1642,17 +1643,12 @@ const TerminalPage: React.FC = () => {
       toast.warning(tx('Recorded offline as {{n}} — it posts as soon as the connection returns. Do not ring it again.', { n: e.op.provisionalNumber }));
       return;
     }
-    if (!e?.response) {
+    if (keptOnDevice(e)) {
       toast.warning(tx('Saved — this sale posts as soon as the connection returns. Do not ring it again.'));
       return;
     }
-    const status = Number(e.response.status);
-    if (status >= 500 || status === 408) {
-      toast.warning(tx('Payment not confirmed. Recover the original attempt before starting another sale.'));
-      return;
-    }
-    // A genuine 4xx: nothing committed and the cart is intact, so the message
-    // the server sent is the whole story — the caller surfaces it.
+    // Everything else keeps the payment window open, which shows why: still being
+    // confirmed, or a refusal that committed nothing and left the cart intact.
   }, []);
 
   /* F-02/F-03 — the server rejects a discount for exactly two fixable reasons:
@@ -1679,10 +1675,12 @@ const TerminalPage: React.FC = () => {
     return false;
   }, [requestDiscountReason, requestOverride]);
 
-  /* A settle whose request never reached the server (no response at all) is
-   * already safe: `submitSaleOperation` wrote the operation envelope to IndexedDB
-   * BEFORE the first attempt, so it replays under its own idempotency key the
-   * moment the API answers. What used to happen next was the problem — the error
+  /* A settle that was sent and got no answer (`keptOnDevice`) is already safe:
+   * `submitSaleOperation` wrote the operation envelope to IndexedDB BEFORE the
+   * first attempt, so it replays under its own idempotency key the moment the API
+   * answers. An order that could not be saved before its payment is NOT that: the
+   * payment was never made, and finishing the sale here lost it.
+   * What used to happen next to a safe one was the problem — the error
    * was rethrown with `operationPending` still raised, which locks the cart
    * store, so a single offline sale took the till out of service for the rest of
    * the outage. Finish the sale here instead: release the drawer, show the
@@ -1736,6 +1734,9 @@ const TerminalPage: React.FC = () => {
      * (online retries + offline replay) so a lost response never double-charges.
      * clear()/load() mint a fresh key once this sale is done. */
     const idemKey = useCartStore.getState().idempotencyKey;
+    /* The order as it stands on the screen goes to the server first. When the connection is lost at this very moment there
+     * is nothing to save to, just as when it was gone before: the payment then waits on this device. */
+    const saveFirst = () => flushCurrentOrder().catch((e: any) => { if (e?.response || !serverUnreachable()) throw e; });
     /* M4: settle the accumulated server tab instead of cart-checkout */
     if (isTabSettle && tableId) {
       const finishSettle = () => {
@@ -1754,7 +1755,7 @@ const TerminalPage: React.FC = () => {
         tableCartsRef.current.delete('walk-in');
       };
       try {
-        await flushCurrentOrder();
+        await saveFirst();
         const res = await settleTabMut.mutateAsync({
           tableId,
           overrideById: input.overrideById, overridePin: input.overridePin,
@@ -1795,8 +1796,9 @@ const TerminalPage: React.FC = () => {
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
         if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
-        if (!e?.response) { finishUnreachableSale(finishSettle, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e); return; }
-        if (Number(e.response.status) < 500) toast.error(msg);
+        if (keptOnDevice(e)) { finishUnreachableSale(finishSettle, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e); return; }
+        if (useCartStore.getState().operationPending) throw stillConfirming();
+        if (!wasNotified(e)) toast.error(msg);
         throw e;
       }
       return;
@@ -1808,7 +1810,7 @@ const TerminalPage: React.FC = () => {
     const activeOrderId = useCartStore.getState().orderId;
     if (activeOrderId && !tableId) {
       try {
-        await flushCurrentOrder();
+        await saveFirst();
         const res: any = await settleOrderMut.mutateAsync({
           orderId: activeOrderId,
           tenders: input.tenders,
@@ -1848,11 +1850,12 @@ const TerminalPage: React.FC = () => {
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
         if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
-        if (!e?.response) {
+        if (keptOnDevice(e)) {
           finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e);
           return;
         }
-        if (Number(e.response.status) < 500) toast.error(msg);
+        if (useCartStore.getState().operationPending) throw stillConfirming();
+        if (!wasNotified(e)) toast.error(msg);
         throw e;
       }
       return;
@@ -1931,14 +1934,15 @@ const TerminalPage: React.FC = () => {
       if (await recoverFromPricingRejection(msg, input, onSettle)) return;
       if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
       notifySettleFailure(e);
-      if (!e?.response) {
+      if (keptOnDevice(e)) {
         finishUnreachableSale(() => {
           clearCart(); setCustomer(null); setShowPayment(false);
           if (tableId) { tabSyncSig.current = ''; tableCartsRef.current.delete(tableId); setSelectedTableId(null); setTableView('grid'); }
         }, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e);
         return;
       }
-      if (Number(e.response.status) < 500) toast.error(msg);
+      if (useCartStore.getState().operationPending) throw stillConfirming();
+      if (!wasNotified(e)) toast.error(msg);
       throw e;
     }
   };

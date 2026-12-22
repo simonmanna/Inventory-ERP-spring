@@ -48,6 +48,7 @@ describe('payment dialog rules', () => {
       .toBe('A current server price quote is required before payment');
     expect(paymentErrorMessage({ idempotency: { message: 'This payment is still being confirmed.' }, response: { status: 409, data: { message: 'x' } } }, 'f'))
       .toBe('This payment is still being confirmed.');
+    expect(paymentErrorMessage(Object.assign(new Error('timeout of 30000ms exceeded'), { keptOnDevice: true }), 'Payment failed')).toMatch(/never booked twice/);
     expect(paymentErrorMessage(null, 'Payment failed')).toBe('Payment failed');
   });
 

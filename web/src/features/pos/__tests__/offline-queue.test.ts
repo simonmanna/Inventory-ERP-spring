@@ -9,7 +9,9 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api: 
 vi.mock('../pos-sync', () => ({ offlineOp: async () => undefined, routePosWrite: async (_e: string, body: unknown) => body }));
 
 import { useAuthStore } from '@/stores/auth.store';
-import { listFailed, listPending, replayAll, submitSaleOperation } from '../offline-queue';
+import { useCartStore } from '../cart.store';
+import { isBeingPaid, listFailed, listPending, recoverSaleOperation, replayAll, submitSaleOperation } from '../offline-queue';
+import { keptOnDevice } from '../refusal';
 
 const later = <T,>() => { let done!: (v: T) => void; const promise = new Promise<T>((r) => { done = r; }); return { promise, done }; };
 const answer = (invoiceNumber: string) => ({ data: { invoiceNumber } });
@@ -35,10 +37,12 @@ describe('sales on their way to the server', () => {
     const paying = submitSaleOperation('/pos/orders/o1/settle', { cashSessionId: 's1' }, 'key-1');
     await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(await listPending()).toHaveLength(1); // on the device before the first attempt
+    expect(isBeingPaid('key-1')).toBe(true); // whoever waits for the answer finishes the sale: nobody recovers it meanwhile
     expect(await replayAll()).toEqual([]);
     expect(post).toHaveBeenCalledTimes(1);
     server.done(answer('INV-1'));
     expect(await paying).toEqual({ invoiceNumber: 'INV-1' });
+    expect(isBeingPaid('key-1')).toBe(false);
     expect(await listPending()).toEqual([]);
   });
 
@@ -67,13 +71,94 @@ describe('sales on their way to the server', () => {
     expect(await listFailed()).toEqual([]);
   });
 
-  it('a device that cannot keep the payment says so, and nothing is sent', async () => {
-    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore) {
+  describe('a failure says what became of the payment', () => {
+    const failure = (key: string, body: object = { lines: [] }) => submitSaleOperation('/pos/checkout', body, key).then(() => null, (e) => e);
+    const failing = (method: 'add' | 'put', store: string) => {
+      const real = IDBObjectStore.prototype[method];
+      return vi.spyOn(IDBObjectStore.prototype, method).mockImplementation(function (this: IDBObjectStore, value: unknown) {
+        if (this.name !== store) return real.call(this, value);
+        this.transaction.abort(); // as a full device does
+        return undefined as never;
+      });
+    };
+
+    it('sent without an answer: it is on the device and goes out again', async () => {
+      post.mockRejectedValueOnce(new Error('Network Error'));
+      expect(keptOnDevice(await failure('key-7'))).toBe(true);
+      expect(await listPending()).toHaveLength(1);
+      post.mockResolvedValueOnce(answer('INV-7'));
+      await replayAll();
+    });
+
+    it('not kept by a full device: refused, never sent, and the cart is free', async () => {
+      useCartStore.setState({ idempotencyKey: 'key-6', operationPending: false });
+      failing('add', 'pending-sales');
+      const e = await failure('key-6');
+      expect(keptOnDevice(e)).toBe(false);
+      expect(e).toMatchObject({ message: expect.stringMatching(/could not keep the payment, so it was not sent/), response: { status: 409 } });
+      expect(post).not.toHaveBeenCalled();
+      expect(useCartStore.getState().operationPending).toBe(false);
+      expect(await listPending()).toEqual([]);
+    });
+
+    it('a manager\'s PIN nobody could check: refused, and no sale waits on the device', async () => {
+      post.mockRejectedValueOnce(new Error('Network Error'));
+      const e = await failure('key-8', { lines: [], overrideById: 'm1', overridePin: '0000' });
+      expect(keptOnDevice(e)).toBe(false);
+      expect(e).toMatchObject({ message: expect.stringMatching(/a manager PIN cannot be checked offline/), response: { status: 409 } });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(await listPending()).toEqual([]);
+    });
+
+    it('booked stays booked, and refused stays refused, when the device cannot note it', async () => {
+      failing('put', 'completed-sales');
+      post.mockResolvedValueOnce(answer('INV-9'));
+      expect(await submitSaleOperation('/pos/checkout', { lines: [] }, 'key-9')).toEqual({ invoiceNumber: 'INV-9' });
+      vi.restoreAllMocks();
+      failing('put', 'failed-sales');
+      const refused = Object.assign(new Error('HTTP 400'), { response: { status: 400, data: { message: 'No stock', safeToRetry: true } } });
+      post.mockRejectedValueOnce(refused);
+      expect(await failure('key-10')).toBe(refused);
+      expect(await listPending()).toEqual([]);
+    });
+  });
+
+  it('a queued sale the server refuses does not hold up the next one, even when the device cannot note it', async () => {
+    post.mockRejectedValue(new Error('Network Error'));
+    for (const key of ['key-11', 'key-12']) await submitSaleOperation('/pos/checkout', { key }, key).catch(() => undefined);
+    const real = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: unknown) {
+      if (this.name !== 'failed-sales') return real.call(this, value);
       this.transaction.abort();
       return undefined as never;
     });
-    await expect(submitSaleOperation('/pos/checkout', { lines: [] }, 'key-6')).rejects.toThrow('Could not preserve payment');
-    expect(post).not.toHaveBeenCalled();
+    post.mockReset();
+    post.mockRejectedValueOnce(Object.assign(new Error('HTTP 400'), { response: { status: 400, data: { message: 'No' } } })).mockResolvedValueOnce(answer('INV-12'));
+    expect((await replayAll()).map((x) => x.idempotencyKey)).toEqual(['key-11']);
+    expect((await listPending()).map((x) => x.idempotencyKey)).toEqual(['key-11']);
+    vi.restoreAllMocks();
+    post.mockResolvedValueOnce(answer('INV-11'));
+    expect(await replayAll()).toEqual([]);
+  });
+
+  it('a payment this device has no record of frees the cart under the same key', async () => {
+    useCartStore.setState({ idempotencyKey: 'key-13', operationPending: true });
+    await expect(recoverSaleOperation('key-13')).rejects.toThrow(/original operation is missing/);
+    expect(useCartStore.getState()).toMatchObject({ idempotencyKey: 'key-13', operationPending: false });
+  });
+
+  it('storage that did not open is asked again by the next payment', async () => {
+    vi.resetModules();
+    const fresh = await import('../offline-queue');
+    (await import('@/stores/auth.store')).useAuthStore.setState({ organization: { id: 'org' } as any, user: { id: 'u1' } as any });
+    vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+      const request: any = { error: new DOMException('busy', 'UnknownError') };
+      queueMicrotask(() => request.onerror());
+      return request;
+    });
+    await expect(fresh.submitSaleOperation('/pos/checkout', { lines: [] }, 'key-14')).rejects.toThrow(/could not keep the payment/);
+    post.mockResolvedValueOnce(answer('INV-14'));
+    expect(await fresh.submitSaleOperation('/pos/checkout', { lines: [] }, 'key-14')).toEqual({ invoiceNumber: 'INV-14' });
   });
 
   it('finished sales leave the device after a week', async () => {

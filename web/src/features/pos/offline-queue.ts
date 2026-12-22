@@ -3,7 +3,7 @@ import { usePosAuthStore } from './pos-auth.store';
 import { useCartStore } from './cart.store';
 import { RecordedOfflineError } from './pos-ops';
 import { offlineOp, routePosWrite } from './pos-sync';
-import { nothingBooked } from './refusal';
+import { keptOnDevice, nothingBooked, refusedHere } from './refusal';
 import { tx } from '@/lib/i18n/tx';
 /**
  * POS P11 — Offline mode + retry queue.
@@ -73,7 +73,7 @@ function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error(tx('IndexedDB not available')));
+      reject(new DOMException('IndexedDB is not available', 'NotSupportedError'));
       return;
     }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -87,34 +87,40 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(COMPLETED_STORE)) db.createObjectStore(COMPLETED_STORE, { keyPath: 'idempotencyKey' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      req.result.onclose = () => { dbPromise = null; }; // closed by the browser: opened again when it is needed
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
+  // Not opened this time: the next payment tries again, not only the next start of the till.
+  dbPromise.catch(() => { dbPromise = null; });
   return dbPromise;
 }
 
+/** Done when the writes are on the device. A full device ends them with `abort`, which is not an `error`: without it the till waited for good. */
+const written = (write: IDBTransaction) => new Promise<void>((resolve, reject) => {
+  write.oncomplete = () => resolve();
+  write.onerror = write.onabort = () => reject(write.error ?? new DOMException('Not stored', 'AbortError'));
+});
+
 async function idbPut<T>(value: T, store: string = STORE): Promise<void> {
-  const db = await openDb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).put(value);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const write = (await openDb()).transaction(store, 'readwrite');
+  write.objectStore(store).put(value);
+  return written(write);
 }
 
+/** A note the till can do without when the device cannot take it. */
+const tryPut = <T,>(value: T, store?: string): Promise<boolean> => idbPut(value, store).then(() => true, () => false);
+
 async function insertEnvelope(value: QueuedSale): Promise<QueuedSale> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const write = db.transaction(STORE, 'readwrite');
-    const store = write.objectStore(STORE);
-    const request = store.get(value.idempotencyKey);
-    let saved = value;
-    request.onsuccess = () => { if (request.result) saved = request.result; else store.add(value); };
-    write.oncomplete = () => resolve(saved);
-    write.onerror = () => reject(write.error);
-    write.onabort = () => reject(write.error ?? new Error(tx('Could not preserve payment')));
-  });
+  const write = (await openDb()).transaction(STORE, 'readwrite');
+  const store = write.objectStore(STORE);
+  const request = store.get(value.idempotencyKey);
+  let saved = value;
+  request.onsuccess = () => { if (request.result) saved = request.result; else store.add(value); };
+  await written(write);
+  return saved;
 }
 
 async function idbAll<T>(store: string = STORE): Promise<T[]> {
@@ -147,39 +153,27 @@ let prunedAt = 0;
 async function pruneCompleted(now = Date.now()): Promise<void> {
   if (now - prunedAt < 24 * 3_600_000) return;
   prunedAt = now;
-  const db = await openDb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(COMPLETED_STORE, 'readwrite');
-    const req = tx.objectStore(COMPLETED_STORE).openCursor();
-    req.onsuccess = () => {
-      const at = req.result;
-      if (!at) return;
-      if (!((at.value as QueuedSale).createdAt >= now - KEEP_COMPLETED_MS)) at.delete();
-      at.continue();
-    };
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const write = (await openDb()).transaction(COMPLETED_STORE, 'readwrite');
+  const req = write.objectStore(COMPLETED_STORE).openCursor();
+  req.onsuccess = () => {
+    const at = req.result;
+    if (!at) return;
+    if (!((at.value as QueuedSale).createdAt >= now - KEEP_COMPLETED_MS)) at.delete();
+    at.continue();
+  };
+  return written(write);
 }
 
 async function idbDel(key: string, store: string = STORE): Promise<void> {
-  const db = await openDb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const write = (await openDb()).transaction(store, 'readwrite');
+  write.objectStore(store).delete(key);
+  return written(write);
 }
 
 async function idbClear(store: string = STORE): Promise<void> {
-  const db = await openDb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const write = (await openDb()).transaction(store, 'readwrite');
+  write.objectStore(store).clear();
+  return written(write);
 }
 
 /**
@@ -260,8 +254,28 @@ async function completedOperation(key: string, endpoint: string): Promise<{ resp
   return completed;
 }
 
-/** Write-ahead operation envelope: persist before the FIRST network attempt. */
+/**
+ * Write-ahead operation envelope: persist before the FIRST network attempt. When it fails, the error says what became of
+ * the payment: an answer (`response`), of the server or of this device, that took nothing; or `keptOnDevice`.
+ */
 export async function submitSaleOperation(endpoint: string, input: any, key: string) {
+  paying.add(key);
+  try {
+    return await keepAndSend(endpoint, input, key);
+  } catch (e: any) {
+    if (e?.response || keptOnDevice(e)) throw e;
+    throw refusedHere(e instanceof DOMException
+      ? tx('This device could not keep the payment, so it was not sent. Free some space on it and try again.') : e.message);
+  } finally {
+    paying.delete(key);
+  }
+}
+
+const paying = new Set<string>();
+/** Whether somebody in this window waits for the answer to this payment, and finishes the sale with it. */
+export const isBeingPaid = (key: string): boolean => paying.has(key);
+
+async function keepAndSend(endpoint: string, input: any, key: string) {
   const completed = await completedOperation(key, endpoint);
   if (completed) return completed.response;
   const identity = operationIdentity();
@@ -279,7 +293,8 @@ export async function submitSaleOperation(endpoint: string, input: any, key: str
     // The grant is bound to WHAT it authorises; the server rejects it on any
     // other kind of operation, so a refund approval can never settle a discount.
     const overrideKind = /\/refund$/.test(endpoint) ? 'manual_refund' : /\/write-off$/.test(endpoint) ? 'write_off' : 'discount';
-    const approved = await api.post('/pos/operation-approval', { managerId: payload.overrideById, pin: payload.overridePin, operationKey: key, endpoint, payload, overrideKind });
+    const approved = await api.post('/pos/operation-approval', { managerId: payload.overrideById, pin: payload.overridePin, operationKey: key, endpoint, payload, overrideKind })
+      .catch((e) => { throw e?.response ? e : refusedHere(tx('This needs a connection: a manager PIN cannot be checked offline.')); });
     payload.approvalToken = approved.data.approvalToken;
     delete payload.overridePin;
   }
@@ -292,18 +307,20 @@ export async function submitSaleOperation(endpoint: string, input: any, key: str
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: true });
     try {
       const result = await api.post(endpoint, sale.payload, { headers: { 'Idempotency-Key': key } });
-      await idbPut({ ...sale, response: result.data }, COMPLETED_STORE);
+      await tryPut({ ...sale, response: result.data }, COMPLETED_STORE); // booked, whatever the device can still write down
       await removePending(key);
       void pruneCompleted().catch(() => undefined);
       if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
       return result.data;
     } catch (error: any) {
       if (nothingBooked(error, !prior)) {
-        await idbPut({ ...sale, failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data }, FAILED_STORE);
-        await removePending(key);
+        const noted = await tryPut({ ...sale, failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data }, FAILED_STORE);
+        if (noted || !prior) await removePending(key);
         if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
         // Refused while the cashier waited: they have the reason and the cart. Only a sale sent later is kept for review.
         if (!prior) await discardFailed(key);
+      } else if (!error?.response) {
+        error.keptOnDevice = true;
       }
       throw error;
     }
@@ -347,7 +364,8 @@ function offlineOpOutcome(op: import('@/lib/offline/types').SyncOp, key: string)
   }
   if (op.status === 'rejected' || op.status === 'held') {
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
-    throw new Error(`Offline sale ${provisional ?? ''} was not accepted by the server (${op.lastError ?? op.code ?? 'rejected'}). A supervisor reviews it under Sync dead letters.`);
+    throw new Error(tx('Offline sale {{number}} was not accepted by the server ({{reason}}). A supervisor reviews it under Sync dead letters.',
+      { number: provisional ?? '', reason: op.lastError ?? op.code ?? 'rejected' }));
   }
   throw new RecordedOfflineError({ opId: op.opId, clientId: key, type: op.type, provisionalNumber: provisional });
 }
@@ -356,7 +374,11 @@ export async function recoverSaleOperation(key: string) {
   const recorded = await offlineOp(key);
   if (recorded) return offlineOpOutcome(recorded, key);
   const sale = await idbGet<QueuedSale>(key) ?? await idbGet<QueuedSale>(key, COMPLETED_STORE) ?? await idbGet<FailedSale>(key, FAILED_STORE);
-  if (!sale) throw new Error(tx('The original operation is missing. Ask a manager to review the payment before starting another sale.'));
+  if (!sale) {
+    // The cart is free again under the same key: should the server have booked the payment, it answers with that sale.
+    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
+    throw refusedHere(tx('The original operation is missing. Ask a manager to review the payment before starting another sale.'));
+  }
   const identity = operationIdentity();
   if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId) throw new Error(tx('Recover this operation as its original operator'));
   const rejection = (sale as FailedSale).rejection;
@@ -498,7 +520,7 @@ async function sendQueued(sale: QueuedSale): Promise<ReplayOutcome> {
         'X-Offline-Recorded-At': new Date(sale.createdAt).toISOString(),
       },
     });
-    await idbPut({ ...sale, response: result.data }, COMPLETED_STORE);
+    await tryPut({ ...sale, response: result.data }, COMPLETED_STORE);
     await removePending(sale.idempotencyKey);
     return { status: 'ok' };
   } catch (e: any) {
@@ -515,12 +537,13 @@ async function sendQueued(sale: QueuedSale): Promise<ReplayOutcome> {
     if (status && status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 409 && status !== 408 && status !== 429) {
       // 4xx other than 408 (timeout) / 429 (rate-limit) — park for review.
       const failed: FailedSale = { ...next, failedAt: Date.now(), httpStatus: status, rejection: e?.response?.data };
-      await idbPut(failed, FAILED_STORE);
-      await removePending(sale.idempotencyKey);
-      return { status: 'rejected' };
+      if (await tryPut(failed, FAILED_STORE)) {
+        await removePending(sale.idempotencyKey);
+        return { status: 'rejected' };
+      }
     }
     // Network / 5xx / 408 / 429 — keep queued, update attempt count.
-    await idbPut(next);
+    await tryPut(next);
     return { status: 'stuck', sale: next };
   }
 }
@@ -621,10 +644,11 @@ export interface OfflineQueueState {
  *      the browser online event — which never fires without internet, so queued sales were stuck in IndexedDB forever).
  *
  * With `monitor: false` (a local-only install, the API and database on this PC) none of the connectivity work runs: no
- * health polling, no online/offline listeners, no timers. `online` is always true.
+ * health polling, no online/offline listeners. `online` is always true.
  *
  * In both modes the sales are sent as soon as a request that got no answer is followed by one that did (the app-wide
- * reachability of `lib/offline/reachability.ts`): nobody has to press anything after an outage.
+ * reachability of `lib/offline/reachability.ts`), and what still waits then every 15 seconds: nobody has to press
+ * anything after an outage.
  *
  * `onSent` runs after sales were sent, to read again what they changed.
  *
@@ -729,9 +753,9 @@ export function useOfflineQueue(
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
-  // Auto-replay timer: every 15s when online and pending > 0
+  // Auto-replay timer: every 15s while the server answers and something waits
   useEffect(() => {
-    if (monitor && online && pending.length > 0) {
+    if (online && answered && pending.length > 0) {
       replayTimerRef.current = window.setInterval(() => {
         if (online) replayRef.current?.(); // online captured in closure; re-check inside replay()
       }, 15_000);
@@ -739,7 +763,7 @@ export function useOfflineQueue(
     return () => {
       if (replayTimerRef.current) clearInterval(replayTimerRef.current);
     };
-  }, [online, pending.length, monitor]);
+  }, [online, answered, pending.length]);
 
   // Replay the moment the till window comes back into focus / becomes
   // visible — a queued payment should not sit behind the next timer tick

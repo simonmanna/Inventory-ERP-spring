@@ -546,7 +546,8 @@ class PosSaleIT extends ApiTestSupport {
         assertThat(badType.body().get("message").asString()).isEqualTo("Unknown orderType \"boat\"");
         Res badRange = as("GET", "/pos/reports/sales-report?fromDate=nope&toDate=" + today, null);
         assertThat(badRange.body().get("message").asString()).isEqualTo("Invalid fromDate/toDate");
-        JsonNode top = ok(200, "GET", "/pos/reports/top-items" + range, null);
+        // The list stops at 20 unless asked for more, and other tests sell in this company on the same day.
+        JsonNode top = ok(200, "GET", "/pos/reports/top-items" + range + "&limit=200", null);
         assertThat(top.toString()).contains(productId);
         JsonNode sold = ok(200, "GET", "/pos/reports/sold-items" + range + "&itemSearch=coffee", null);
         assertThat(sold.size()).isGreaterThanOrEqualTo(4);

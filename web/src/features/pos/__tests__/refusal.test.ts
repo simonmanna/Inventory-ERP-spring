@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useCartStore } from '../cart.store';
 import { pendingCashOperations, recoverCashOperation, submitCashOperation } from '../cash-operation';
 import { listFailed, listPending, submitSaleOperation } from '../offline-queue';
-import { nothingBooked } from '../refusal';
+import { nothingBooked, stillRunning } from '../refusal';
 
 const refused = (status: number, data: object = {}) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
 const HANDOVER = '/pos/shift/handover';
@@ -34,8 +34,18 @@ describe('a money request the server turned down', () => {
       expect(nothingBooked(refused(status), false)).toBe(false);
     }
     expect(nothingBooked(refused(400, { safeToRetry: true }), false)).toBe(true);
+    const neverSent = Object.assign(refused(503), { needsConnection: true }); // the back office without a connection
+    expect([nothingBooked(neverSent, true), nothingBooked(neverSent, false)]).toEqual([true, false]);
     for (const e of [refused(400), refused(409, { code: 'OPERATION_PENDING' }), refused(502), new Error('Network Error')]) {
       expect(nothingBooked(e, true)).toBe(false);
+    }
+  });
+
+  it('is told apart from one that is still running', () => {
+    expect(stillRunning(refused(409, { code: 'OPERATION_PENDING' }))).toBe(true);
+    expect(stillRunning(refused(409, { message: "Idempotency-Key 'k' is being processed concurrently; retry shortly" }))).toBe(true);
+    for (const e of [refused(409, { message: 'This needs a connection.' }), refused(400), new Error('Network Error'), null]) {
+      expect(stillRunning(e)).toBe(false);
     }
   });
 

@@ -401,7 +401,7 @@ export const PaymentDialog: React.FC<Props> = ({
     && added + entry.tender.amount >= dueFor([...tenders, entry.tender], total, cashTotal) - EPS;
   const list = useMemo(() => (covers && entry ? [...tenders, entry.tender] : tenders),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tenders, covers, entry?.tender.amount, entry?.tender.method, entry?.tender.accountId, entry?.tender.reference, entry?.tender.tenderAmount, entry?.tender.tenderCurrency]);
+    [tenders, covers, entry?.tender.amount, entry?.tender.method, entry?.tender.accountId, entry?.tender.reference, entry?.tender.tenderAmount, entry?.tender.tenderCurrency, entry?.tender.rateId]);
   const listRaw = useMemo(() => (covers && entry ? [...tenderRaw, entry.raw] : tenderRaw),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tenderRaw, covers, entry?.raw]);

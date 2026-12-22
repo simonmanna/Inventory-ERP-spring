@@ -244,6 +244,10 @@ describe('offline mid-sale fallback', () => {
     expect(shouldFallbackToCheckout(new RecordedOfflineError({ opId: 'o', clientId: 'c', type: 'sale.checkout' }))).toBe(false);
     expect(shouldFallbackToCheckout(null)).toBe(false);
   });
+
+  it('never sells the cart again when the payment itself was sent: only its answer may be lost', () => {
+    expect(shouldFallbackToCheckout(Object.assign(new Error('timeout of 30000ms exceeded'), { keptOnDevice: true }))).toBe(false);
+  });
 });
 
 describe('line voids', () => {

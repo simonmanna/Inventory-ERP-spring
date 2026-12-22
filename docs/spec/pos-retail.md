@@ -53,7 +53,9 @@ Currency rounding is NOT configurable: every POS bill total and every refund is 
   belong to {name}". `expiredStock = block` → 400 "The picked lot of {name} has expired and cannot be sold" /
   "Only {n} unexpired unit(s) of {name} in stock; expired stock cannot be sold" (only when expired stock is on hand there).
 - Checkout: `replacesOrderId` — the open, unbilled server order this sale replaces (an order-backed retail cart that
-  had to be sold through the offline checkout). The order is cancelled in the same transaction ("Sold as <invoice>").
+  had to be sold through the offline checkout). The order is cancelled once the sale is booked ("Sold as <invoice>"). An
+  order that is already paid refuses the sale before anything is written: 400 "This order is already billed as <invoice>.
+  Check that sale before you take the payment again."
 - Offline replay never refuses a discount for a missing reason/approval: the sale is kept, the note gets
   "Offline discount without approval" and an audit row `offline_discount_unapproved` is written.
 
@@ -262,8 +264,11 @@ checked against the ledger. The points below came out of it. No migration, no ne
     the customer, is no longer written to the server log.
     A network printer that does not answer is left alone by the sales of the next minute (each of them waited five
     seconds for it); *Print* always tries it, and the first print that works ends the pause. On the printer's ticket a long
-    address and a long foot continue on the next row, as on the receipt the till prints.
+    name, address or foot continues on the next row, as on the receipt the till prints.
 13. **`GET /pos/reports/waiter-report`**: the rounding of a bill has quantity 0, as in the other item reports.
+14. **`POST /pos/checkout` → `replacesOrderId`**: refused with 400 when that order has been paid ("This order is already
+    billed as …"). It was only written to the log, and the same goods were sold a second time. A sale replayed from the
+    device lands in the failed sales, where a manager sees it.
 
 ### Till
 1. The panel, the payment window, the customer display and the printed bill show the prices the server charges (price
@@ -328,6 +333,24 @@ checked against the ledger. The points below came out of it. No migration, no ne
     always in sight. The sale covered the products, so nothing could be added by hand. Beside the sale the products take
     as many columns as have room (five at most) and a name has three lines: on a screen of 1024 px and on an upright
     tablet the size at the end of a name was cut off, and four sizes of one drink read the same.
+
+24. **A payment without an answer is asked again, never sold again.** The retail till dropped a payment whose answer was
+    lost (connection gone, or slower than 30 seconds) and sold the cart once more through the checkout under a new key: two
+    invoices where the first had been booked. Now the payment stays on the device under its key and goes out again under
+    it; the server answers with the sale it has booked. After a server error the window says that the payment is still
+    being confirmed, the till asks again every ten seconds, and the receipt opens by itself. Before, the window named the
+    server error and the till stayed locked.
+25. **"Saved offline" is said only when it is true.** Both tills took every failure without an answer for a sale kept on the
+    device, and emptied the cart: also when the device could not store it, a manager's PIN could not be checked, or the
+    order could not be saved before its payment. Now the cart stays and the reason is shown (`refusal.ts` `keptOnDevice`).
+26. **The server restarts while the shop is open.** The web server in front of the API then answers with a page of its own
+    (502, 503, 504). That counted as "the server is there", so the till could neither price nor sell. It now counts as no
+    connection: the till sells offline and sends the sales when the API is back (`lib/api.ts` `answeredByGateway`). What
+    waits on the device is sent every 15 seconds, also where the server runs on the same PC.
+27. **A till stays signed in.** The session ended whenever its renewal, due every quarter of an hour, got no answer, and in
+    every window but one when several were open: each presented the refresh token that another window had used. Only a
+    refusal by the server ends it now, and the windows of a browser share what one of them has renewed. A PIN entered in
+    the seconds after a session had run out was answered "Authentication required"; the session is renewed first.
 
 The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
 flow is unchanged. *Print Bill* there no longer reports "Bill already printed" for the bill it has just registered, and
