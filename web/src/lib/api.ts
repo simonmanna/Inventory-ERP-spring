@@ -239,8 +239,8 @@ api.interceptors.response.use(
     }
     // A 401 for a wrong PIN (sign-in, manager override, approval, void/refund with a manager PIN) is an answer about the
     // PIN, not an expired access token: refreshing and re-sending it would count a second failed attempt against the
-    // lockout and hide the real message. The guard in front of the PIN check says so when it is the token: a till that
-    // was switched on in the morning found no staff to choose from.
+    // lockout and hide the real message. The guard in front of the PIN check says so when it is the token: the right PIN,
+    // entered just after the session had run out, was refused.
     const pinRequest = !!original && (/\/pos\/(auth|override)\b/.test(original.url ?? '')
       || (typeof original.data === 'string' && /"(managerPin|overridePin|incomingPin|pin)"\s*:/.test(original.data)))
       && (err.response?.data as any)?.message !== 'Authentication required';
