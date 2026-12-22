@@ -16,6 +16,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useCurrencies } from '@/features/accounting/api';
 import { usePosSettings } from '@/features/pos/api';
 import { apiErrorMessage } from '@/lib/api-error';
+import { companyInstant } from '@/lib/dates';
 import { dateTime } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
@@ -255,7 +256,8 @@ function NewRateDialog({ currency, base, needsApproval, onClose }: {
     try {
       const res: any = await enter.mutateAsync({
         currencyCode: currency.currencyCode, buyRate: b, sellRate: two ? s : undefined, reason: reason.trim(),
-        effectiveAt: at ? at.toISOString() : undefined,
+        // ADR-S105: the start time is typed on the company's clock, wherever this device is
+        effectiveAt: at ? companyInstant(startsAt) : undefined,
       });
       notify.success(res?.status === 'pending'
         ? tx('Rate entered. It takes effect once another person approves it.')
