@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Banknote, ChevronDown, Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react';
+import { Banknote, ChevronDown, Coins, Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { PERMISSIONS } from '@erp/shared';
 import { useAuthStore } from '@/stores/auth.store';
@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { tx } from '@/lib/i18n/tx';
+import { useSetTillDrawer, useTillCurrencySetup, useTillDrawers } from '@/features/pos/till-currency-api';
 
 type RegisterRow = RegisterConfig & { defaultAccount?: { id: string; code: string; name: string } | null; location?: { id: string; name: string } | null };
 
@@ -140,12 +141,95 @@ function RegisterDialog({ open, onClose, editing }: { open: boolean; onClose: ()
   );
 }
 
+/**
+ * ADR-S106: the account that holds a register's cash of each till currency. Cash in another currency goes to its own
+ * drawer account, held in that currency; a register without one does not take that currency as cash.
+ */
+function CurrencyDrawersDialog({ register, canEdit, onClose }: { register: RegisterRow; canEdit: boolean; onClose: () => void }) {
+  const { data: setup } = useTillCurrencySetup();
+  const { data: drawers = [], isLoading } = useTillDrawers(register.id);
+  const { data: accounts = [] } = useCashAccounts();
+  const setDrawer = useSetTillDrawer();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const choose = async (code: string, accountId: string) => {
+    if (!accountId) return;
+    setBusy(code);
+    try {
+      await setDrawer.mutateAsync({ code, cashRegisterId: register.id, accountId });
+      toast.success(tx('{{ccy}} drawer account saved', { ccy: code }));
+    } catch (err) {
+      toast.error(apiErrorMessage(err, tx('The drawer account was not saved')));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(v) => { if (!v && !setDrawer.isPending) onClose(); }}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tx('Other currencies of {{name}}', { name: register.name })}</DialogTitle>
+          <DialogDescription>
+            {tx('Cash in another currency is kept in its own drawer account, held in that currency. Each register needs its own.')}
+          </DialogDescription>
+        </DialogHeader>
+        {isLoading || !setup ? (
+          <div className="flex h-20 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label={tx('Loading')} /></div>
+        ) : setup.currencies.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            {tx('The tills take no other currency yet. Add one under')} <Link className="font-medium text-primary underline" to="/pos/settings">{tx('POS Settings')}</Link>.
+          </p>
+        ) : (
+          <div className="space-y-3" data-testid="currency-drawers-setup">
+            {setup.currencies.map((c) => {
+              const current = drawers.find((d) => d.currencyCode === c.currencyCode);
+              // Cash accounts held in the currency that are no other register's drawer.
+              const eligible = (accounts as CashAccount[]).filter((a) => ['cash', 'petty_cash'].includes(a.accountType)
+                && (a.currencyCode ?? a.currencyId ?? '').toString().toUpperCase() === c.currencyCode
+                && (a.id === current?.accountId || !(a.registers ?? []).some((r) => r.id !== register.id)));
+              return (
+                <div key={c.currencyCode} className="space-y-1">
+                  <Label htmlFor={`drawer-${c.currencyCode}`}>{c.currencyCode} <span className="font-normal text-muted-foreground">{c.name}</span></Label>
+                  <select
+                    id={`drawer-${c.currencyCode}`}
+                    className="min-h-[40px] w-full rounded-md border bg-background px-3 text-sm"
+                    value={current?.accountId ?? ''}
+                    disabled={!canEdit || busy === c.currencyCode}
+                    onChange={(e) => choose(c.currencyCode, e.target.value)}
+                  >
+                    <option value="">{tx('No {{ccy}} drawer', { ccy: c.currencyCode })}</option>
+                    {current && !eligible.some((a) => a.id === current.accountId)
+                      ? <option value={current.accountId}>{current.accountName} · {current.accountCode}</option> : null}
+                    {eligible.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.code}</option>)}
+                  </select>
+                  {eligible.length === 0 && !current ? (
+                    <p className="text-[11px] text-amber-700">
+                      {tx('No free cash account is held in {{ccy}}. Add one under Accounting → Cash & bank accounts, with {{ccy}} as its currency.', { ccy: c.currencyCode })}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <DialogFooter><Button variant="ghost" onClick={onClose} disabled={setDrawer.isPending}>{tx('Close')}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function RegistersSettingsPage() {
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canEdit = hasPermission(PERMISSIONS.cashRegister.update);
   const { data = [], isLoading } = useRegisterConfigs();
   const save = useSaveRegister();
   const [dialog, setDialog] = useState<{ editing: RegisterRow | null } | null>(null);
+  // ADR-S106: shown only when the company's tills take another currency.
+  const canSeeTill = hasPermission(PERMISSIONS.pos.read);
+  const { data: tillSetup } = useTillCurrencySetup(canSeeTill);
+  const { data: allDrawers = [] } = useTillDrawers(undefined, canSeeTill && (tillSetup?.currencies.length ?? 0) > 0);
+  const [currenciesOf, setCurrenciesOf] = useState<RegisterRow | null>(null);
   const rows = data as RegisterRow[];
 
   const toggle = async (r: RegisterRow) => {
@@ -185,11 +269,21 @@ export function RegistersSettingsPage() {
                   {tx('Drawer:')} {r.defaultAccount ? `${r.defaultAccount.name} (${r.defaultAccount.code})` : '—'}
                   {r.location ? tx(' · Stock from {{name}}', { name: r.location.name }) : ''}
                 </p>
+                {allDrawers.some((d) => d.cashRegisterId === r.id) ? (
+                  <p className="text-xs text-muted-foreground">
+                    {tx('Other currencies:')} {allDrawers.filter((d) => d.cashRegisterId === r.id).map((d) => `${d.currencyCode} → ${d.accountName}`).join(' · ')}
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.isActive ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
                   {r.isActive ? tx('Active') : tx('Inactive')}
                 </span>
+                {(tillSetup?.currencies.length ?? 0) > 0 ? (
+                  <Button variant="outline" size="sm" className="min-h-[40px]" onClick={() => setCurrenciesOf(r)}>
+                    <Coins className="mr-1 h-3.5 w-3.5" aria-hidden /> {tx('Other currencies')}
+                  </Button>
+                ) : null}
                 {canEdit ? (
                   <>
                     <Button variant="outline" size="sm" className="min-h-[40px]" onClick={() => setDialog({ editing: r })}><Pencil className="mr-1 h-3.5 w-3.5" aria-hidden /> {tx('Edit')}</Button>
@@ -204,6 +298,7 @@ export function RegistersSettingsPage() {
         </ul>
       )}
       <RegisterDialog open={!!dialog} onClose={() => setDialog(null)} editing={dialog?.editing ?? null} />
+      {currenciesOf ? <CurrencyDrawersDialog register={currenciesOf} canEdit={canEdit} onClose={() => setCurrenciesOf(null)} /> : null}
     </div>
   );
 }

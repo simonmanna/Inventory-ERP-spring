@@ -1307,6 +1307,330 @@ Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `p
 organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
 Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
 
+### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 to MC-4 built)
+
+A till will take payment in several currencies in one sale and give change in any currency its drawer holds
+([ADR](../adr/ADR-S106-pos-multi-currency-tender.md): rules, three numeric proofs, phases MC-0 to MC-5). Nest has no
+counterpart, so every rule there is a deviation; they are listed in the ADR ("Deviations from Nest") and wait for the
+owner's approval. All are additions: a client that sends none of the new fields is served as before, and a company
+with no till currency sees nothing of the feature.
+
+A request that names no till currency keeps the present rule: a tender into an account held in another currency is
+refused with "POS tenders must use the organization currency; convert foreign currency through treasury first". Each
+phase adds its own entry here with its routes, messages and tests.
+
+#### MC-1: set-up (V870–V871). No sale, shift or receipt reads it yet
+
+Off on an installation until `POS_MULTI_CURRENCY_ENABLED=true` (`TillCurrencySwitch`). While off, the three set-up
+writes marked ⏻ answer 409 "Taking payment in other currencies is not switched on for this installation" and
+`GET /pos/till-currencies` answers `enabled: false` with no currency.
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /pos/till-currencies[?cashRegisterId=]` | `pos:checkout` | What a till needs: `enabled`, `baseCurrency` (code, name, symbol, decimals, active face values) and each **active till currency that has a rate in force**: `rateMode`, `allowChange`, `buy` and `sell` (`rateId`, `rate`, `inForceSince`), face values, and `hasDrawer` when a register is named |
+| `GET /pos/till-currencies/setup` | `pos:read` | Every till currency, active or not: the same fields plus `isActive`, `sortOrder`, `pendingRates`, `drawerAccounts`, `ready`; and `requireRateApproval` |
+| `PUT /pos/till-currencies/{code}` ⏻ | `setting:update` | Add a currency or change `isActive`, `sortOrder`, `rateMode` (`single` \| `buy_sell`, default `buy_sell`), `allowChange`; a field left out keeps its value. The first save stores the starter notes of the currency and of the company's own currency |
+| `GET /pos/till-currencies/drawers[?cashRegisterId=]` | `cash_register:read` | The drawer account of each register per till currency |
+| `PUT /pos/till-currencies/{code}/drawers/{cashRegisterId}` ⏻ | `cash_register:update` | Name the drawer account (`accountId`): an active cash or petty-cash account held in that currency (ADR-S076) |
+| `POST /pos/till-rates` ⏻ (201) | `currency:update` | Enter a rate: `currencyCode`, `buyRate`, `sellRate` (left out with one rate), `effectiveAt` (left out = now), `reason`. Always new rows; `pending` when the policy asks for a second person |
+| `GET /pos/till-rates/history[?currencyCode=&limit=]` | `currency:read` | Every till rate, newest first: side, rate, the rate it replaced, effective time, in force since, status, reason, who entered and who approved it, when |
+| `GET /pos/till-rates/policy` | `currency:read` | `requireApproval` (default `true`) |
+| `PUT /pos/till-rates/policy` | `currency:policy` | Switch the second person on or off |
+| `GET /pos/denominations/{code}` | `pos:read` | Notes and coins of a currency, largest first; `starter: true` while the company has stored none |
+| `PUT /pos/denominations/{code}` | `setting:update` | Replace the list (`denominations[]`: `faceValue`, `kind` `note` \| `coin` or empty, `isActive`) |
+| `PATCH /pos/settings` → `multiCurrency` | `setting:update` | `refundPolicies` (subset of `base_original`, `tender_original`, `tender_current`; default `[base_original]`) and `defaultRefundPolicy` (one of the allowed). `GET /pos/settings` returns it with its defaults |
+
+A pending till rate is decided through the existing `POST /currencies/rates/{id}/approve|reject` (`currency:approve`);
+either row of an entry decides both. `POST /currencies/rates` keeps refusing the types `till_buy` and `till_sell`, and
+`GET /fx-rate-policies` keeps its ten contexts.
+
+Rules and their messages:
+
+- Rates: "Give the reason for the new rate" · "buyRate must be greater than zero" · "buyRate takes at most 8 decimals" ·
+  "The rate for giving change (X) cannot be lower than the rate for taking payment (Y)" · "Give the rate for giving
+  change (sellRate), or switch CCY to one rate" · "CCY uses one rate for both directions; leave sellRate out, or switch
+  CCY to two rates" · "A till rate cannot start in the past" (more than 60 seconds back) · "effectiveAt must be a valid
+  ISO 8601 date string" · "CCY is not one of the company's till currencies; add it first".
+- Approval: "You cannot approve or reject an exchange rate you entered" (403, existing) · "A newer rate for CCY is
+  already approved; reject this one" (409).
+- A till rate row cannot be changed or deleted in the database (trigger `CurrencyRate_till_rate_guard`): the one change
+  allowed is pending to approved or rejected. "CurrencyRate <id> is a till rate and cannot be updated; enter a new
+  rate instead".
+- A rate is in force from the later of its stated time and its approval. The sell rate in force is the one entered with
+  the buy rate in force; with one rate, or when that entry has no sell rate, the buy rate serves both directions.
+- Till currencies: "CCY is the company's own currency; a till currency is another currency" · "Currency CCY is not in
+  the currency list" (404) · "Currency CCY is not active".
+- Drawers: "Cash register not found" (404) · "Account not found" (404) · "Account 1234 is not active" · "A drawer
+  account must be a cash account; 1234 is not" · "Account 1234 is not held in CCY; a CCY drawer needs a cash account
+  held in CCY" · "Drawer account 1234 still holds CCY 25; bank it before changing the account".
+- Notes and coins: "faceValue must be greater than zero" · "CCY amounts take at most N decimals" · "Face value 5 is
+  listed twice" · "Keep at least one note or coin of CCY active".
+- Refund setting: "multiCurrency.refundPolicies should not be empty" · "multiCurrency.defaultRefundPolicy must be one of
+  the allowed refund policies: …".
+
+Tests: `TillRateIT` (two rates and their ids, one rate, second person and paired decision, older pending rate, history
+and the database guard, effective time, refusals, company isolation) and `TillCurrencySetupIT` (add and change a
+currency, drawers, notes and coins, refund setting, company isolation, permissions, release switch). The new routes are
+covered by `AuthorizationMatrixIT` and `GetRouteSweepIT`, and the three new tables by `TenantRowSecurityIT`.
+
+#### MC-2: taking payment, change and refunds (V872–V873). No new route
+
+Optional fields on `POST /pos/checkout`, `POST /pos/tabs/{tableId}/settle`, `POST /pos/orders/{id}/settle`,
+`POST /pos/invoices/{id}/payments` and `POST /pos/split-bills/{billId}/settle`; a request without them runs the code it
+ran before.
+
+| Field | Meaning |
+|---|---|
+| `tenders[].amount` | Unchanged: what the tender pays of the bill, in the company's currency. Tenders still add up to the amount due |
+| `tenders[].tenderCurrency`, `tenderAmount`, `rateId` | A tender in a till currency: the currency, how much of it was handed over, and the **buy** rate row the till showed (`buy.rateId` of `GET /pos/till-currencies`). Methods `cash`, `mobile_money`, `bank` |
+| `tenders[].tenderAmount` alone | Cash in the company's currency that is more than `amount`: what was handed over. `amountTendered` is not read when any tender carries one of these fields |
+| `change[]` (`currency`, `amount`, `rateId`) | How the change is given. A leg in a till currency names the **sell** rate row. Left out: all of it in the company's currency |
+| `refundPolicy` on `POST /pos/invoices/{id}/refund` | `base_original`, `tender_original` or `tender_current`; left out: the company's default (`multiCurrency.defaultRefundPolicy`) |
+
+Responses: `change` stays one number, the value of the change in the company's currency. `changeLines[]` (`currency`,
+`amount`, `value`, and `rate`, `rateId` for another currency) is added when a tender or a leg was in another currency.
+A refund paid out in another currency adds `refundPolicy` and `payoutLines[]` (`currency`, `amount`, `value`).
+
+What the server does:
+
+- Value of a tender = `round(tenderAmount × buy rate)` to the company currency's decimals, half up; value of a change
+  leg = `round(amount × sell rate)`. One tender may be worth more than it pays, and it must be cash. The legs add up
+  exactly to the change due.
+- Cash goes to the drawer account the register keeps for that currency; a mobile-money or bank tender to the named
+  account, which must be held in the tender currency.
+- One journal entry per payment: the tender in at the buy rate, the receivable for `amount`, each leg in another
+  currency out at the drawer's carrying value (after this payment's own inflow), the difference to the value given on
+  `fx_gain` / `fx_loss`, a functional leg on the functional drawer. The entry keeps a rate snapshot per currency
+  (`JournalEntryFxRate`, context `pos`, type `till_buy` / `till_sell`).
+- Records: `Payment.tenderCurrencyId`, `tenderAmount`, `tenderRate`, `tenderRateId` (written with the row),
+  `PosCashOutLine` per leg (kind `change` or `refund`, value given and carrying value relieved), `CashCurrencyMovement`
+  per drawer of another currency. The functional drawer's `CashMovement` is a `sale` of what it took in, or, for a
+  tender in another currency, a `change` of what it gave out.
+- Refund. The value refunded is always the functional amount the invoice received. Cash that came in another currency
+  goes back as the policy says: `base_original` in the company's currency; `tender_original` in the tender currency at
+  the rate stored on the payment; `tender_current` at the sell rate in force. The amount in the currency is whole
+  notes (smallest active face value), at most what was received in it and what the drawer holds; the rest is paid in
+  the company's currency. A mobile-money or bank tender in another currency goes back to its own account at the
+  original rate, whatever the policy.
+- Offline replay: the rate row the till named is kept; `Payment.tenderRateReview` is set and the invoice gets the audit
+  entry `offline_till_rate_variance` when it was not the rate in force at that time. Drawer balances do not refuse a
+  replay; change the till did not state is completed in the company's currency.
+- Receipts name the company's currency code (the Nest receipt printed `UGX` for every company), add a line per tender
+  in another currency (`USD 100 @ 4,500:` and its value) and the change per currency.
+
+Messages: "The CCY rate has changed. Check the amount with the customer again" (409, `code: TILL_RATE_CHANGED`,
+`currency`) · "rateId is required for CCY: the rate the till showed" · "CCY is not one of the company's till
+currencies" · "CCY has no approved till rate" · "tenderAmount is required for a CCY tender" · "CCY amounts take at most
+N decimals" · "A card payment is taken in BASE only" · "CCY 10 is worth BASE 45000; it cannot pay BASE 100000" · "Only
+one tender may be more than what is owed, and it must be cash" · "A cash tip is taken in BASE. Take it from BASE cash,
+or record the tip on its own" · "No change is due for these tenders" · "Change names CCY twice" · "Change cannot be
+given in CCY" · "The change adds up to BASE X; the change due is BASE Y" · "The CCY drawer holds only N; give the rest
+of the change in BASE" · "The drawer does not hold enough BASE for this change" · "Register R has no CCY drawer. Name
+its CCY drawer account under till currencies" · "Select the CCY mobile money account for this payment" · "Account A is
+not held in CCY; a CCY payment needs an account held in CCY" · "Refund policy P is not allowed for this company" ·
+"CCY has no approved till rate; refund in BASE". With the release switch off a tender or leg in another currency
+answers 409.
+
+Tests: `PosTillCurrencySaleIT` — example A (three currencies in), example B (change at the sell rate, and with one
+rate), change in another currency from functional cash, the refusals above, a changed rate, a mobile-money tender in
+another currency and its refund, example C (the three refund policies after the rate moved), the cap at what was
+received, the unchanged journal of a functional sale, the release switch, an offline sale that keeps its rate. Each
+ends with the shift's reconciliation free of issues.
+
+#### MC-3: the shift per currency (V874). No new route
+
+A shift has one row (`CashSessionCurrency`) per drawer it counts: every drawer of its register whose currency is
+offered to tills, or that holds money. The functional drawer keeps its columns on `CashSession`. A drawer named after
+the shift opened gets its row with its first movement (its float is what the ledger held before the shift's entries).
+A drawer account belongs to one register: "Account A is already the drawer of register R; each register needs its own
+drawer account". Treasury moves, expense payments and petty cash refuse a till-currency drawer account as they refuse
+a register's functional drawer.
+
+Optional fields (a request without them is served as before):
+
+| Route | Field | Meaning |
+|---|---|---|
+| `POST /cash-sessions/open` | `openingCurrencies[]`: `currency`, `amount`, `sourceAccountId?`, `denomination?` | What a drawer holds. Left out, the drawer opens with its ledger balance and nothing is posted |
+| `POST /cash-sessions/close`, `POST /cash-sessions/{id}/force-close`, `POST /pos/shift/handover` | `closingCurrencies[]`: `currency`, `counted`, `denomination?` | The count of a drawer |
+| `POST /cash-sessions/movement` | `currency` | The drawer the pay-in, pay-out or adjustment is of |
+| `POST /cash-sessions/{id}/banking` | `currency`, `receivedAmount` | Bank a drawer of another currency; `receivedAmount` is what a bank in the functional currency credited |
+| `GET /pos/till-currencies` | query `cashSessionId` | Adds `drawerHolds` to each currency (the functional one too) and `blind` |
+| sync ops `cash_session.open`, `cash_session.close`, `cash_session.movement` | the same fields in the payload | |
+
+Rules:
+
+- **Open.** A count above the ledger needs `sourceAccountId` (a cash or bank account held in the same currency; the
+  money moves at that account's carrying value) or `autoAdjust` (in against the cash clearing account at the buy rate
+  in force). A count below the ledger needs `autoAdjust`, a reason and an approver, as for the functional drawer (out
+  to the clearing account at the drawer's carrying value); the refusals `OPENING_SHORTAGE_REASON_REQUIRED` and
+  `MANAGER_APPROVAL_REQUIRED` then list the short drawers under `currencies`.
+- **What a drawer should hold** = its float + cash in − change − refunds + pay-ins − pay-outs ± adjustments, from
+  `CashCurrencyMovement`. While the shift is open this must equal the drawer's ledger balance in the currency;
+  otherwise the reconciliation carries the issue "The CCY drawer movements differ from its ledger balance", which
+  blocks the close like the same check on the functional drawer.
+- **Close, force-close, handover.** A drawer that should hold money must be counted: 400 `code: CURRENCY_NOT_COUNTED`
+  with `currencies`. A drawer that should be empty counts as zero when left out. Any difference needs the variance
+  reason. The approval threshold compares the functional difference plus each other difference at its carrying value,
+  all as absolute amounts, so an over in one currency does not hide a short in another. Each difference is posted to
+  `cash_short_over` (source `cash_session_variance`, key `cash_session_variance:<session>:<CCY>`): a short leaves at
+  the drawer's carrying value, an over comes in at its carrying rate (the buy rate in force when the drawer is empty).
+  A count is frozen by a database guard. A handover gives each drawer to the incoming shift with what was counted.
+- **A close made offline** that names no count for a drawer is not refused when it is replayed: that drawer stays
+  uncounted, its money stays on the ledger, and the next shift opens with it.
+- **Pay-in, pay-out, adjustment.** The counterpart is a cash or bank account held in the same currency (the money moves
+  at carrying value) or an account that is not cash or bank (equity, liability, expense; a pay-in then comes in at the
+  buy rate, a pay-out leaves at carrying value). A cash or bank account of another currency is refused: that is an
+  exchange. Approval, reason and ownership rules are those of the functional drawer. Rows go to
+  `CashCurrencyMovement` (journal source `cash_currency_movement`).
+- **Banking.** Into a bank held in the same currency: a plain move at carrying value. Into a bank in the functional
+  currency: an exchange, `receivedAmount` required, the difference to the carrying value on `fx_gain` / `fx_loss`. A
+  bank of a third currency is refused. From an open shift it is a `pay_out` movement; after the close it is a journal
+  entry with source `cash_session_banking`, as for the functional drawer.
+- **Reports.** `GET /cash-sessions/{id}/reconciliation`, the X report and the Z snapshot gain `currencies[]` (per
+  drawer: `openingFloat`, `cashCollected`, `changeGiven`, `cashRefunds`, `payInsTotal`, `payOutsTotal`, `adjustments`,
+  `expectedCash`, `ledgerBalance`, `carryingValue`, and after the close `closingCounted`, `closingExpected`,
+  `closingDifference`, `closingDifferenceBase`). `GET /cash-sessions/{id}` gains the same list,
+  `GET /cash-sessions/{id}/movements` gains `currencyMovements[]` with a running total per currency (within one
+  sale the money that came in is listed before its change), and
+  `GET /cash-sessions/{id}/expected` gains `currencies` (code → amount). All are absent for a shift without such a
+  drawer. A cashier who closes blind gets the amounts as `null`.
+
+Messages: "Count the CCY drawer before closing" (`CURRENCY_NOT_COUNTED`) · "This shift has no CCY drawer" · "The
+closing count names CCY twice" · "The opening float names CCY twice" · "Register R has no CCY drawer. Name its CCY
+drawer account under till currencies" · "The CCY count is above the drawer ledger (N). Choose the account the added
+CCY came from" · "The CCY count is below the drawer ledger (N). Reconcile the prior count or record the removal before
+opening" · "Choose a cash safe or bank account held in CCY as the source of the CCY float" · "The CCY drawer does not
+contain enough cash for this movement" · "Account A is not held in CCY; a CCY drawer movement goes to or comes from a
+cash or bank account held in CCY" · "A correction to a closed shift is recorded in the company's currency" · "Deposit
+CCY N exceeds the CCY on hand M" · "Bank CCY into an account held in CCY or in the company's currency; account A is
+held in OTHER" · "State what the bank credited in BASE for the CCY N (receivedAmount)" · "CCY has no approved till
+rate to value this cash at" · "The CCY drawer of this shift is already counted".
+
+Tests: `PosTillShiftCurrencyIT` — a close with three counts (refusals, over and short posted at carrying value, the Z
+snapshot, the frozen count), the threshold over all currencies, the next shift opening with what the drawers hold and
+with counts that differ, pay-in / pay-out / adjustment / banking (same currency, exchange, third currency, after the
+close) and the treasury guard, a handover, a drawer named after the shift opened, an offline close without counts.
+
+#### MC-3.5: the reconciliation gate. One read-only route, one integrity check
+
+Record with the figures: [`docs/audits/2026-12-22-pos-multi-currency-reconciliation.md`](../audits/2026-12-22-pos-multi-currency-reconciliation.md).
+The same checks as SQL: `docs/audits/2026-12-22-pos-multi-currency-checks.sql`.
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /pos/reports/currency-reconciliation[?cashRegisterId=&days=]` | `pos:reports` | Compares the cash of other currencies with the ledger. `days` is how far back shifts are looked at (default 35, at most 400). Writes nothing |
+
+Answer: `asOf`, `baseCurrency`, `days`, `ok`, `issues[]` (one sentence per failure) and five sections. Each section
+that lists rows gives `checked`, `failed`, `truncated` (more than 500 failing rows) and only the failing `rows`.
+
+| Section | Compares | Fails when |
+|---|---|---|
+| `drawers[]` | Per register, currency and drawer account: `ledger` (`amount`, `value`), `ledgerBySource` (`movements`, `opening`, `variance`, `banking`, `other`), `movementsRecorded`, `movementsTie`, `negative`, `ok` | the balance is below zero, or the shift movements do not add up to what their entries put on the account |
+| `shifts` | Per shift and drawer: `openingFloat`, `movements`, `expected`; an open shift adds `ledger`; a counted one adds `counted`, `difference`, `differenceValue`, `postedDifference`, `postedDifferenceValue` | an open shift's drawer should hold another amount than the ledger holds (when it is the only open shift on the account), or the posted over / short is not counted − expected. A drawer left uncounted carries a `note` and does not fail |
+| `payments` | Each cash tender in another currency has its `sale` movement; each cash-out leg has its `change` or `refund` movement | one is missing or of another amount |
+| `refunds` | `tenderRefundedAmount` of an original payment = the refund payments linked to it; each refund payment has `refundOfId` and a journal entry | they differ or a link is missing |
+| `exchangeDifferences` | `expected` (Σ value given − carrying value over cash-out legs), `recordedOnPayments` (Σ `fxAmount`), `postedToExchangeAccounts`, `ok` | the three differ by more than 0.01 |
+
+With `cashRegisterId` only that register's drawers and shifts are read; an unknown id gives empty sections. Another
+company's rows are never read (row security and the organization filter).
+
+Integrity check **I29 `currency_drawers`** (`LedgerIntegrityService`, in `GET /reports/accounting/integrity[/live]` and
+the nightly ledger monitor; see `docs/spec/accounting.md`): no drawer of another currency holds less than nothing; each
+drawer movement of a shift is what its journal entry put on the drawer account, in the currency and in value; a counted
+shift's own journals moved each drawer by its count less its opening float. Skipped when no till of the company holds
+another currency.
+
+Tests: `PosTillCurrencyReconciliationIT` — one shift with sales, change, a refund, pay-in, pay-out, banking and a count
+that is one note short (every section ties; 47 USD at a carrying value of 211,500; exchange difference 7,600 three
+ways; posted difference −1 / −4,500); a movement without its entry is found by the report, by I29 and by the shift
+reconciliation; eight sales at once on a drawer that holds change for three; a sale sent twice and an offline sale
+pushed twice after the rate moved; 401 without a token and another company sees nothing.
+
+#### MC-4: the web tills. No new route; six answers gain an optional key
+
+Nothing shows on a till whose company has no till currency, or on an installation with the release switch off: the
+screens below read `GET /pos/till-currencies` and draw their currency parts only when it answers `enabled` with at
+least one currency.
+
+Answers that gained a key (absent for a company without an account or drawer in another currency, so the answer of
+every other company is the one it was):
+
+| Route | Key | Meaning |
+|---|---|---|
+| `GET /pos/payment-methods`, `GET /accounts/pos-payment-methods`, sync pull `paymentMethods` | `accountCurrency` | The currency the mode's account is held in, when it is not the company's. The till takes that currency with this mode, at the till rate |
+| `GET /cash-registers/{id}/drawer-balance` | `currencies[]`: `currencyCode`, `decimals`, `accountId`, `ledger` | The register's drawers of other currencies a shift would open with (offered at the tills, or still holding cash) and what the ledger says each holds |
+| `GET /cash-sessions/{id}/drop-targets` | `currencies[]`: `currency`, `decimals`; `currencyId` on a safe | The currencies the shift keeps a drawer in; a safe held in another currency names it (a bank always did) |
+| `GET /pos/payment-accounts` | `currencyId` | On an account held in another currency. The open-shift screen offers only accounts in the company's currency as the source of its float |
+| `POST /cash-sessions/close`, `POST /cash-sessions/{id}/force-close` | `currencies[]`: `currency`, `expected`, `counted`, `difference`, `differenceBase` | What each drawer of another currency was counted at, in the shape a handover answers. The till states the result of the whole count on its closing screen and closing statement |
+| `GET /returns/invoices/{id}` | `tenderCurrencies[]` | The other currencies the sale was paid in. The returns screen asks how such money goes back only then |
+
+**A refusal that can be sent again.** A sale that names another currency is checked before anything of it is locked
+or written (`PosInvoiceService.preflightTill`, a read-only transaction at the start of checkout, tab settle and order
+settle): the rate the till showed, the drawers, the legs of the change, what the drawers can give. Such a refusal
+(400, or 409 `TILL_RATE_CHANGED`) therefore answers `safeToRetry: true`, and the till sends the sale again under a new
+key once the cashier has looked at the amounts. The payment runs the same checks again under its locks. The till also
+checks the change against what the drawers hold before it sends the sale ("The CCY drawer does not hold that much"),
+unless a blind count hides the amounts.
+
+**A blind count stays blind.** The server's refusal of change a drawer cannot give names the amount the drawer
+holds ("The CCY drawer holds only N; give the rest of the change in BASE") only to a caller who may see it. A
+cashier who closes blind (`blindClose` on, no `cash_session:approve_variance`) is told "The CCY drawer does not hold
+that much; give the rest of the change in BASE", so a refused sale cannot be used to read a drawer.
+
+Screens (`web/src`):
+
+| Screen | What it does with other currencies |
+|---|---|
+| Payment (`pages/pos/PaymentDialog.tsx`; maths in `features/pos/till-currency.ts`) | Currency chips for cash (the company's first), the rate in one line, amount received with its value, quick amounts from the currency's notes, what is still owed, change due, the change the till suggests (all in the company's currency first; then the over-paid currency in whole notes with the rest in the company's; then each other currency allowed as change) and "Other" to type the legs. Only one tender may be more than what is owed and it must be cash. A refused rate (409 `TILL_RATE_CHANGED`) reloads the rates and asks the cashier to check the amount. Mobile money and bank take the currency of the mode's account. Shown only on a till with an open shift: a payment on a customer tab or a receivable stays in the company's currency |
+| Terminals (`Terminal.tsx`, `RetailTerminal.tsx`, `SplitBillDialog.tsx`, `DisplayPage.tsx`) | Send the tender currency, amount and rate id and the change legs; the message after the sale and the customer display name the change per currency ("USD 76 + SSP 400") |
+| Return (`pages/returns/NewReturnPage.tsx`; the same choice in `CancelOrderDialog.tsx`) | "Cash paid in another currency goes back", on a sale that was paid in one: the pay-out policies the company allows, its default chosen; the message names what to hand back |
+| Open shift (`ShiftOpenDialog.tsx`) | One row per drawer of another currency with what it holds; a currency left empty opens with that. A count that differs is shown as a difference to accept (a shortage with reason and approver, as for the company's drawer) |
+| Close shift, handover, forced close, offline close (`ShiftCloseDialog.tsx`, `HandoverDialog.tsx`, `cash/ShiftCustodyPanels.tsx`, `OfflineShiftCloseDialog.tsx`; rows in `CurrencyDrawerCounts.tsx`, rules in `features/pos/currency-drawers.ts`) | A count per drawer, as a total or note by note, never added to the company's cash. A drawer that should hold money must be counted; with a blind count every drawer must be: the count does not go on to the review before that. The confirmation and the result name each currency; the closing statement prints a block per drawer |
+| Cash in and out, safe drop, banking (`cash/TillCashDialogs.tsx`, `cash/CashRegistersPage.tsx`) | A "Drawer" choice per currency. A safe is offered only for the currency it holds; a bank held in the currency takes the cash as it is, a bank in the company's currency asks what it credited. The register page lists each drawer's movements and totals; change given has its own label. Cash in and out of such a drawer offers as counterpart the cash and bank accounts held in that currency and the accounts that hold no money (an expense) |
+| X and Z report (`ReportsPage.tsx`) | A row per drawer of another currency, in that currency: float, cash collected, change given, refunds, cash in, cash out, expected (and counted and difference on the Z report) |
+| Register page (`cash/PaymentAccountsPanel.tsx`, `cash/CashRegistersPage.tsx`) | A drawer of another currency is stated in its own currency in the accounts table; its movements are listed with a running total |
+| POS settings (`TillCurrenciesCard.tsx`) | "Till currencies": add a currency, offered at the tills or not, one rate or two, change allowed, new rate (rate for taking payment, rate for giving change, reason, start time), rate history with approve and reject, notes and coins per currency (the company's too), whether a new rate needs a second person, the refund policies. Saves on its own, by the permissions of each route |
+| Registers (`pages/settings/RegistersSettingsPage.tsx`) | "Other currencies": the drawer account of the register per till currency, among the cash accounts held in that currency and not in use |
+| Payment modes (`components/money/PosPaymentMethodsPanel.tsx`) | A badge with the account's currency |
+
+Offline (`lib/offline/cache-policy.ts`): `pos-till-currencies`, `pos-till-currency-setup`, `pos-till-drawers` and
+`pos-denominations` are kept for offline use; `pos-till-rates` (the history) never is. A sale queued offline keeps the
+tender with the rate id the till showed (MC-2 decides what the server does with it).
+
+Languages: every new phrase has an Amharic and an Arabic text (`lib/i18n/phrases/am.json`, `ar.json`); amounts, rates
+and currency codes are drawn left to right inside a right-to-left page.
+
+Choices made in this phase (for the owner):
+
+- A wallet or bank account held in another currency is not counted at the close of a shift (nor at a handover):
+  what its provider shows is in that currency, while a shift keeps its expectation in the company's. The close asks
+  for the accounts in the company's currency as before (`SessionReconciliation.trackedTenderAccountIds`); the other
+  ones are reconciled in their own currency in Cash and Banks. Counting them in the shift, in their currency, is a
+  later step.
+- Other currencies are offered only on a till with an open shift. Payments taken elsewhere (customer tab, credit
+  payment, sales screens) stay in the company's currency, as the ADR's rule 4 says.
+- An amount in another currency is written as "USD 76" or "SSP 400", code first, without grouping by locale, so
+  that a cashier reads the same text in every language.
+- The notes of the company's own currency come from the server once till currencies are in use; a company that does
+  not use them keeps the lists built into the web client.
+
+Tests: `till-currency.test.ts` (value at a rate, amount covering a value, quick amounts, change suggestions for ADR
+examples A and B, change legs typed by hand), `currency-drawers.test.ts` (drawers of a shift, of a register and
+offline, counts, hidden amounts, opening floats, change text, closing statement), the offline cache-policy test;
+`PosTillShiftCurrencyIT.dialogsAreToldOfEachCurrency` for the answers, `PosTillCurrencySaleIT.refusedSaleMayBeSentAgain`
+for the early check.
+
+#### MC-5: the check in the browser
+
+The screens above were used as a cashier, a manager and an administrator on the production bundle, on a cafe and a
+retail till, in English, Amharic and Arabic: [record](../audits/2026-12-22-pos-multi-currency-browser-check.md)
+(19 flows, the taps counted, 14 faults found and fixed, the points left for the owner). What the check changed is
+written into the MC-4 section above: the early check of a sale, the keys on `GET /pos/payment-accounts`,
+`GET /returns/invoices/{id}` and on the close of a shift, the accounts a shift counts, the blind refusal. Tests
+added by the check: `PosTillCurrencySaleIT.refusedSaleMayBeSentAgain` and
+`.blindCashierIsNotToldWhatTheDrawerHolds`, the close answer in `PosTillShiftCurrencyIT`, and
+`shift-tracked-accounts.test.ts`.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

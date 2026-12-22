@@ -36,7 +36,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { tillUserCan, useCloseShift } from './api';
 import { TipsPayoutPanel } from './TipsPayoutPanel';
 import {
-  buildClosingStatementHtml, buildClosingStatementText, type ClosingStatementInput,
+  buildClosingStatementHtml, buildClosingStatementText, statementCurrencies, type ClosingStatementInput,
 } from './closing-statement';
 import { api, serverUnreachable } from '@/lib/api';
 import { OfflineShiftCloseDialog } from './OfflineShiftCloseDialog';
@@ -54,6 +54,12 @@ import { tx } from '@/lib/i18n/tx';
 import { dateAs } from '@/lib/format';
 
 import { orgCur, cashDenominations, denominationTotal } from '@/features/pos/currency';
+import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
+import {
+  closingCounts, countedOf, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
+} from '@/features/pos/currency-drawers';
+import { ccyAmount, faces } from '@/features/pos/till-currency';
+import { useTillCurrencies } from '@/features/pos/till-currency-api';
 const fmt = (n: number | string | null | undefined) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
 const plain = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
 
@@ -284,6 +290,9 @@ export function decodeError(body: unknown): Decoded {
       };
     case 'TENDER_NOT_COUNTED':
       return { tone: 'error', title: tx('Check every wallet and bank account'), detail: msg, goTo: 'confirm' };
+    case 'CURRENCY_NOT_COUNTED':
+      // ADR-S106: a drawer of another currency was left without a count.
+      return { tone: 'error', title: tx('Count every currency in the drawer'), detail: msg, goTo: 'count' };
   }
   if (/variance reason/i.test(msg)) {
     return {
@@ -375,8 +384,14 @@ export const ShiftCloseDialog: React.FC<Props> = (props) => {
   return offline ? <OfflineShiftCloseDialog {...props} /> : <OnlineShiftCloseDialog {...props} />;
 };
 
-const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClosed }) => {
+const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, onClose, onClosed }) => {
   const [step, setStep] = useState<Step>('check');
+  // The till has no open shift the moment the close is recorded. The result of the close (what was counted in each
+  // currency, the closing statement) stays on screen until the cashier closes it.
+  const closedSession = useRef<Props['session']>(null);
+  if (openSession) closedSession.current = openSession;
+  // `||`, not `??`: a till with no open shift is given an empty answer, which is not null.
+  const session = openSession || (step === 'done' ? closedSession.current : null);
   const [counted, setCounted] = useState('');
   const [notes, setNotes] = useState('');
   const [varianceReason, setVarianceReason] = useState('');
@@ -391,6 +406,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
   const [managerPin, setManagerPin] = useState('');
   /** When accepted, a counted-short / counted-over drawer difference is booked as a withdrawal / cash-in movement. */
   const [autoAdjustCash, setAutoAdjustCash] = useState(false);
+  /** ADR-S106: the count of each drawer of another currency. */
+  const [ccyCounts, setCcyCounts] = useState<DrawerCountState>(EMPTY_DRAWER_COUNTS);
   const [problem, setProblem] = useState<Decoded | null>(null);
   const [result, setResult] = useState<CashSession | null>(null);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
@@ -480,6 +497,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
       setByDenom(false); setDenom({});
       setShowManager(false); setApproverEmail(''); setManagerPin('');
       setAutoAdjustCash(false);
+      setCcyCounts(EMPTY_DRAWER_COUNTS);
       setProblem(null); setResult(null);
       setDeviceOps([]); setDeviceOpsLoaded(false); setBusyOp(null); setConfirmDiscard(null);
       setSyncOverrideReason('');
@@ -490,8 +508,18 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
     if (problem?.focusReason) reasonRef.current?.focus();
   }, [problem]);
 
-  // The notes and coins of the organisation's own currency (it was a fixed UGX list).
-  const DENOMS = useMemo(() => cashDenominations(orgCur()), []);
+  // ADR-S106: the drawers this shift keeps in other currencies (none for a till that takes only the company's own),
+  // and the notes of every currency as the company lists them.
+  const { data: tillData } = useTillCurrencies(session?.cashRegisterId, session?.id, open && !!session);
+  const currencyDrawers = useMemo(() => drawersOfShift((recon as any)?.currencies, tillData), [recon, tillData]);
+  // The notes and coins of the organisation's own currency: the company's list when its tills take other currencies
+  // (ADR-S106 rule 9), else the list this screen always used.
+  const serverFaces = tillData?.enabled ? faces(tillData.baseCurrency) : [];
+  const DENOMS = useMemo(
+    () => (serverFaces.length > 0 ? serverFaces : cashDenominations(orgCur())),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [serverFaces.join(',')],
+  );
   const denomTotal = useMemo(() => denominationTotal(DENOMS, denom), [DENOMS, denom]);
   const denomPieces = useMemo(
     () => DENOMS.reduce((s, face) => s + (parseInt(denom[face] || '0', 10) || 0), 0),
@@ -631,6 +659,22 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
 
   if (!session) return null;
 
+  /* ADR-S106: every currency the drawer keeps is counted before the review, the same as the cash in the company's
+   * currency. Says what is missing and answers true when the cashier has to go back to the count. */
+  const currencyCountProblem = (): boolean => {
+    const c = closingCounts(currencyDrawers, ccyCounts);
+    if (c.missing.length === 0 && c.invalid.length === 0) return false;
+    setProblem({
+      tone: 'error',
+      title: tx('Count every currency in the drawer'),
+      detail: c.missing.length > 0
+        ? tx('Enter what the drawer holds in {{list}}. Enter 0 when it is empty.', { list: c.missing.join(', ') })
+        : tx('Check the amount entered for {{list}}.', { list: c.invalid.join(', ') }),
+      goTo: 'count',
+    });
+    return true;
+  };
+
   const submit = async () => {
     setProblem(null);
     if (!countedValid) {
@@ -674,6 +718,11 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
       setStep('confirm');
       return;
     }
+    const drawerCounts = closingCounts(currencyDrawers, ccyCounts);
+    if (currencyCountProblem()) {
+      setStep('count');
+      return;
+    }
     const closingDenomination = byDenom
       ? Object.fromEntries(
           DENOMS.map((f) => [String(f), parseInt(denom[f] || '0', 10) || 0]).filter(([, c]) => (c as number) > 0),
@@ -688,6 +737,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
         approverEmail: needsManager ? approverEmail.trim() || undefined : undefined,
         managerPin: needsManager ? managerPin.trim() || undefined : undefined,
         closingDenomination,
+        closingCurrencies: drawerCounts.counts.length > 0 ? drawerCounts.counts : undefined,
         // Only accounts the cashier actually confirmed; the server treats an
         // absent account as unchecked rather than as a zero balance.
         closingAccounts: Object.keys(effectiveCounts).length ? effectiveCounts : undefined,
@@ -739,11 +789,15 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
       counted: (result as any)?.closingCounted,
       expected: (result as any)?.closingExpected,
       difference: (result as any)?.closingDifference,
+      currencies: statementCurrencies(report.currencies, (result as any)?.currencies),
     });
   };
   showSummaryRef.current = showSummary;
 
   const variance = Number(result?.closingDifference ?? 0);
+  // ADR-S106: a drawer of another currency that was not exact (the close answers each one).
+  const currencyOff = (((result as any)?.currencies ?? []) as Array<Record<string, any>>)
+    .some((c) => Math.abs(Number(c.difference ?? 0)) > 1e-9);
   const stepIndex = STEPS.findIndex((s) => s.key === step);
   /* Live drawer difference on the confirm step (display only — the server
    * recomputes authoritatively at close time). */
@@ -763,10 +817,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
             {step === 'done' ? tx('Shift closed') : tx('Close shift')}
           </DialogTitle>
           <DialogDescription>
-            {step === 'check' && 'First, a quick look for anything still open on this shift.'}
-            {step === 'count' && 'Count the cash in the drawer and enter what you find.'}
-            {step === 'confirm' && 'Last look before the drawer is sealed for the day.'}
-            {step === 'done' && 'The drawer is sealed and the Z-report is stored.'}
+            {step === 'check' && tx('First, a quick look for anything still open on this shift.')}
+            {step === 'count' && tx('Count the cash in the drawer and enter what you find.')}
+            {step === 'confirm' && tx('Last look before the drawer is sealed for the day.')}
+            {step === 'done' && tx('The drawer is sealed and the Z-report is stored.')}
           </DialogDescription>
 
           {/* Step rail */}
@@ -1046,6 +1100,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                   </p>
                 </div>
               )}
+              <CurrencyDrawerCounts drawers={currencyDrawers} value={ccyCounts} onChange={setCcyCounts} stage="closing"
+                hideExpected={!showClosingAmounts} />
             </>
           ) : null}
 
@@ -1061,6 +1117,27 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                 </div>
                 <span className="font-mono text-2xl font-extrabold tabular-nums">{fmt(countedNum)}</span>
               </div>
+              {currencyDrawers.length > 0 ? (
+                <div className="space-y-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm" data-testid="currency-counts-summary">
+                  {currencyDrawers.map((d) => {
+                    const counted = countedOf(d, ccyCounts);
+                    const difference = showClosingAmounts ? drawerDifference(d, ccyCounts) : null;
+                    return (
+                      <div key={d.currency} className="flex items-center justify-between" dir="ltr">
+                        <span className="font-bold text-slate-600">{d.currency}</span>
+                        <span className="font-mono font-bold tabular-nums">
+                          {counted === null ? '—' : ccyAmount(counted, d.currency, d.decimals)}
+                          {difference !== null && Math.abs(difference) > 1e-9 ? (
+                            <span className={`ms-2 text-xs ${difference < 0 ? 'text-rose-600' : 'text-amber-600'}`}>
+                              {difference > 0 ? '+' : ''}{ccyAmount(difference, '', d.decimals)}
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
 
               {/* Wallet and bank accounts: what the POS took in, and — optionally —
                   what the provider says it holds. Unlike the drawer these are not
@@ -1178,7 +1255,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                     </tbody>
                   </table>
                   <p className="px-3 py-1 text-[11px] text-slate-500">
-                    {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Money & Accounts → Settlements.')}{' '}
+                    {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Cash and Banks → Settlements.')}{' '}
                     <a href="/accounts/cash-accounts/settlements" target="_blank" rel="noopener" className="font-semibold underline">{tx('Open Settlements')}</a>
                   </p>
                 </div>
@@ -1280,19 +1357,22 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                 className={
                   'rounded-xl border-2 p-4 text-center ' +
                   (variance === 0
-                    ? 'border-emerald-300 bg-emerald-50'
+                    ? (currencyOff ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50')
                     : variance > 0
                       ? 'border-blue-300 bg-blue-50'
                       : 'border-rose-300 bg-rose-50')
                 }
               >
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  {variance === 0 ? tx('The drawer balanced') : variance > 0 ? tx('Drawer was over') : tx('Drawer was short')}
+                  {/* ADR-S106: with another currency over or short, say which cash it is that balanced. */}
+                  {variance === 0
+                    ? (currencyOff ? tx('{{ccy}} cash balanced', { ccy: orgCur() }) : tx('The drawer balanced'))
+                    : variance > 0 ? tx('Drawer was over') : tx('Drawer was short')}
                 </p>
                 <p
                   className={
                     'mt-1 font-mono text-3xl font-extrabold ' +
-                    (variance === 0 ? 'text-emerald-700' : variance > 0 ? 'text-blue-700' : 'text-rose-700')
+                    (variance === 0 ? (currencyOff ? 'text-amber-700' : 'text-emerald-700') : variance > 0 ? 'text-blue-700' : 'text-rose-700')
                   }
                 >
                   {variance > 0 ? '+' : ''}
@@ -1310,13 +1390,37 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                   <span className="font-mono font-bold">{fmt(result.closingExpected)}</span>
                 </div>
               </div>
+              {/* ADR-S106: each other currency as it was counted, with what it should have held. */}
+              {Array.isArray((result as any).currencies) && (result as any).currencies.length > 0 ? (
+                <div className="space-y-1 rounded-lg border border-slate-200 p-3 text-sm" data-testid="currency-close-result">
+                  {((result as any).currencies as Array<Record<string, any>>).map((c) => {
+                    const diff = Number(c.difference ?? 0);
+                    const places = currencyDrawers.find((d) => d.currency === c.currency)?.decimals ?? 2;
+                    return (
+                      <div key={c.currency} className="flex justify-between" dir="ltr">
+                        <span className="text-slate-500">
+                          {c.currency} · {tx('expected')} {ccyAmount(c.expected ?? 0, '', places)}
+                        </span>
+                        <span className="font-mono font-bold">
+                          {ccyAmount(c.counted ?? 0, c.currency, places)}
+                          {Math.abs(diff) > 1e-9 ? (
+                            <span className={`ms-2 text-xs ${diff < 0 ? 'text-rose-600' : 'text-amber-600'}`}>
+                              {diff > 0 ? '+' : ''}{ccyAmount(diff, '', places)}
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
 
               {result.varianceStatus === 'pending_review' ? (
                 <Notice tone="warn" title={tx('A manager will review this difference')}>
                   <p>{tx('Nothing more for you to do — the shift is closed and flagged for review.')}</p>
                 </Notice>
               ) : null}
-              {variance === 0 ? (
+              {variance === 0 && !currencyOff ? (
                 <Notice tone="ok" title={tx('Nice count')}>
                   <p>{tx('Cash on hand matched the books exactly.')}</p>
                 </Notice>
@@ -1376,7 +1480,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
               <Button variant="ghost" onClick={() => setStep('check')}>
                 <ArrowLeft className="mr-1 h-4 w-4" /> {tx('Back')}
               </Button>
-              <Button onClick={() => { setProblem(null); setStep('confirm'); }} disabled={!countedValid}>
+              <Button onClick={() => { setProblem(null); if (!currencyCountProblem()) setStep('confirm'); }} disabled={!countedValid}>
                 {tx('Review')} <ArrowRight className="ml-1 h-4 w-4" />
               </Button>
             </>

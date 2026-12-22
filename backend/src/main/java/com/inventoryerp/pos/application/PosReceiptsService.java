@@ -3,7 +3,6 @@ package com.inventoryerp.pos.application;
 import static com.inventoryerp.pos.application.JsFormat.padEnd;
 import static com.inventoryerp.pos.application.JsFormat.padStart;
 import static com.inventoryerp.pos.application.JsFormat.slice;
-import static com.inventoryerp.pos.application.JsFormat.ugx;
 import static com.inventoryerp.pos.application.PosSql.num;
 import static com.inventoryerp.pos.application.PosSql.org;
 import static com.inventoryerp.pos.application.PosSql.user;
@@ -30,6 +29,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -163,6 +163,84 @@ public class PosReceiptsService {
     // ─────────────────────────── resolution ───────────────────────────
 
     /** Invoice (with items, modifiers, order type, partner, cashier, table) or the open-tab Order fallback. */
+    /**
+     * ADR-S106: an amount in the company's own currency. The Nest receipt printed {@code UGX} for every company; a
+     * receipt that also shows other currencies must name the right one. Unchanged for a company that keeps UGX books.
+     */
+    private String ugx(Object n) {
+        return JsFormat.money(com.inventoryerp.accounting.application.ForeignCash.functional(jdbc, org()), n);
+    }
+
+    /**
+     * ADR-S106: what a receipt adds for a sale with money in another currency. {@code tenderLines}: one line per tender
+     * taken in a till currency (currency, amount, rate, value); {@code changeLines}: the change per currency, when any
+     * of it was given in another currency. Both absent for every other sale, whose receipt is unchanged.
+     */
+    private void attachCurrencyLines(Map<String, Object> inv, String invoiceId, String orgId) {
+        List<Map<String, Object>> tenders = new ArrayList<>();
+        jdbc.sql("SELECT p.\"paymentMethod\"::text AS method, p.\"tenderCurrencyId\", p.\"tenderAmount\","
+                        + " p.\"tenderRate\" FROM \"Payment\" p WHERE p.\"organizationId\" = ? AND p.direction ="
+                        + " 'inbound' AND p.\"tenderCurrencyId\" IS NOT NULL AND p.status <> 'cancelled' AND EXISTS"
+                        + " (SELECT 1 FROM \"PaymentAllocation\" a WHERE a.\"paymentId\" = p.id AND a.\"invoiceId\" = ?)"
+                        + " ORDER BY p.\"createdAt\", p.id")
+                .params(orgId, invoiceId)
+                .query((rs, n) -> tenders.add(Obj.of("method", rs.getString("method"), "currency",
+                        rs.getString("tenderCurrencyId"), "amount", PosSql.js(rs.getBigDecimal("tenderAmount")), "rate",
+                        PosSql.js(rs.getBigDecimal("tenderRate")), "value", PosSql.js(rs.getBigDecimal("tenderAmount")
+                                .multiply(rs.getBigDecimal("tenderRate")).setScale(posScale(), RoundingMode.HALF_UP)))))
+                .list();
+        List<Map<String, Object>> change = new ArrayList<>();
+        boolean[] foreign = {false};
+        jdbc.sql("SELECT \"currencyCode\", sum(amount) AS amount, max(rate) AS rate, sum(\"baseAmount\") AS value,"
+                        + " bool_or(\"rateId\" IS NOT NULL) AS foreign FROM \"PosCashOutLine\" WHERE"
+                        + " \"organizationId\" = ? AND \"invoiceId\" = ? AND kind = 'change' GROUP BY \"currencyCode\""
+                        + " ORDER BY bool_or(\"rateId\" IS NOT NULL) DESC, \"currencyCode\"")
+                .params(orgId, invoiceId)
+                .query((rs, n) -> {
+                    Map<String, Object> line = Obj.of("currency", rs.getString("currencyCode"), "amount",
+                            PosSql.js(rs.getBigDecimal("amount")), "value", PosSql.js(rs.getBigDecimal("value")));
+                    if (rs.getBoolean("foreign")) {
+                        line.put("rate", PosSql.js(rs.getBigDecimal("rate")));
+                        foreign[0] = true;
+                    }
+                    return change.add(line);
+                }).list();
+        if (!tenders.isEmpty()) {
+            inv.put("tenderLines", tenders);
+        }
+        if (foreign[0]) {
+            inv.put("changeLines", change);
+        }
+    }
+
+    private int posScale() {
+        return jdbc.sql("SELECT coalesce((SELECT c.\"decimalPlaces\" FROM \"Currency\" c WHERE upper(c.code) ="
+                + " upper(?)), 2)").param(com.inventoryerp.accounting.application.ForeignCash.functional(jdbc, org()))
+                .query(Integer.class).single();
+    }
+
+    /** ADR-S106: the receipt lines of the tenders taken in another currency: label and value in the company's money. */
+    private List<String[]> tenderLines(Map<String, Object> inv) {
+        List<String[]> out = new ArrayList<>();
+        for (Object o : PosSql.list(inv.get("tenderLines"))) {
+            Map<String, Object> t = PosSql.map(o);
+            out.add(new String[] {t.get("currency") + " " + JsFormat.locale(num(t.get("amount"))) + " @ "
+                    + JsFormat.locale(num(t.get("rate"))) + ":", ugx(t.get("value"))});
+        }
+        return out;
+    }
+
+    /** ADR-S106: the receipt lines of the change per currency (empty unless some change left in another currency). */
+    private static List<String> changeLines(Map<String, Object> inv) {
+        List<String> out = new ArrayList<>();
+        for (Object o : PosSql.list(inv.get("changeLines"))) {
+            Map<String, Object> c = PosSql.map(o);
+            out.add("  " + c.get("currency") + " " + JsFormat.locale(num(c.get("amount")))
+                    + (c.get("rate") == null ? "" : " @ " + JsFormat.locale(num(c.get("rate")))));
+        }
+        return out;
+    }
+
     public Map<String, Object> resolveInvoice(String invoiceId) {
         String orgId = org();
         Map<String, Object> inv = db.first(Invoice.class, "id = ? AND \"organizationId\" = ?", invoiceId, orgId);
@@ -196,6 +274,7 @@ public class PosReceiptsService {
             inv.put("lines", lines);
             inv.put("orderType", orderType);
             inv.put("tableName", table == null ? null : table.get("name"));
+            attachCurrencyLines(inv, invoiceId, orgId);
             return inv;
         }
         Map<String, Object> order = db.first(Order.class, "id = ? AND \"organizationId\" = ?", invoiceId, orgId);
@@ -535,6 +614,9 @@ public class PosReceiptsService {
         }
         lines.add(padEnd("TOTAL:", r - 10) + padStart(ugx(inv.get("totalAmount")), 10));
         lines.add(padEnd("Paid:", r - 10) + padStart(ugx(inv.get("amountPaid")), 10));
+        for (String[] t : tenderLines(inv)) {
+            lines.add(padEnd(t[0], r - 10) + padStart(t[1], 10));
+        }
         double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
         double change = Math.max(0, tendered - num(inv.get("totalAmount")));
         if (tendered > num(inv.get("amountPaid")) + 0.001) {
@@ -542,6 +624,7 @@ public class PosReceiptsService {
         }
         if (change > 0) {
             lines.add(padEnd("Change:", r - 10) + padStart(ugx(change), 10));
+            lines.addAll(changeLines(inv));
         }
         if (PosSql.truthy(inv.get("discountReason"))) {
             lines.add("Why: " + inv.get("discountReason"));
@@ -657,6 +740,9 @@ public class PosReceiptsService {
         }
         lines.add(two("TOTAL:", ugx(inv.get("totalAmount")), w));
         lines.add(two("Paid:", ugx(inv.get("amountPaid")), w));
+        for (String[] t : tenderLines(inv)) {
+            lines.add(two(t[0], t[1], w));
+        }
         double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
         double change = Math.max(0, tendered - num(inv.get("totalAmount")));
         if (tendered > num(inv.get("amountPaid")) + 0.001) {
@@ -664,6 +750,7 @@ public class PosReceiptsService {
         }
         if (change > 0) {
             lines.add(two("Change:", ugx(change), w));
+            lines.addAll(changeLines(inv));
         }
         lines.add("-".repeat(w));
         for (String f : fiscalLines(inv)) {
@@ -789,9 +876,15 @@ public class PosReceiptsService {
             }
             doc.add(new Paragraph(padEnd("Total:", 33) + padStart(ugx(inv.get("totalAmount")), 9), courier8));
             doc.add(new Paragraph(padEnd("Paid:", 33) + padStart(ugx(inv.get("amountPaid")), 9), courier8));
+            for (String[] t : tenderLines(inv)) {
+                doc.add(new Paragraph(padEnd(t[0], 28) + padStart(t[1], 14), courier8));
+            }
             double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
             double change = Math.max(0, tendered - num(inv.get("totalAmount")));
             doc.add(new Paragraph(padEnd("Change:", 33) + padStart(ugx(change), 9), courier8));
+            for (String c : changeLines(inv)) {
+                doc.add(new Paragraph(c, courier8));
+            }
             doc.add(new Paragraph(padEnd("Mode:", 33) + padStart(mode(inv), 9), courier8));
             doc.add(new Paragraph("-".repeat(42), courier8));
             for (String f : fiscalLines(inv)) {

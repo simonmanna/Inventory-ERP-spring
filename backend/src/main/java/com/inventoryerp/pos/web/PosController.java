@@ -49,7 +49,14 @@ public class PosController {
             // ADR-S099: restaurant service charge (partial patches merge into the stored setting).
             @Valid ServiceChargeSettings serviceCharge,
             // R-series: retail till settings (partial patches merge into the stored setting).
-            @Valid RetailSettingsRequest retail) {}
+            @Valid RetailSettingsRequest retail,
+            // ADR-S106: tills that take other currencies (partial patches merge into the stored setting).
+            @Valid MultiCurrencySettingsRequest multiCurrency) {}
+
+    /** ADR-S106 {@code multiCurrency} setting: how a refund of a sale paid in another currency may be paid out. */
+    public record MultiCurrencySettingsRequest(
+            List<@OneOf({"base_original", "tender_original", "tender_current"}) String> refundPolicies,
+            @OneOf({"base_original", "tender_original", "tender_current"}) String defaultRefundPolicy) {}
 
     /** R-series {@code retail} setting (docs/spec/pos-retail.md); every field optional. */
     public record RetailSettingsRequest(

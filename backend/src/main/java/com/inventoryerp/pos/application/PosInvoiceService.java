@@ -206,6 +206,98 @@ public class PosInvoiceService {
         this.sod = sod;
     }
 
+    private com.inventoryerp.accounting.application.TillTenderService till;
+
+    /** ADR-S106 (setter, as above): the currency side of a till payment. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTill(com.inventoryerp.accounting.application.TillTenderService till) {
+        this.till = till;
+    }
+
+    /**
+     * ADR-S106: whether a payment request names another currency, a handed amount per tender or change legs. A request
+     * that names none of them comes from a till that knows nothing of till currencies and runs the unchanged path.
+     */
+    static boolean namesTillCurrency(List<Map<String, Object>> tenders, Map<String, Object> dto) {
+        if (!PosSql.list(dto.get("change")).isEmpty()) {
+            return true;
+        }
+        for (Map<String, Object> t : tenders) {
+            if (t.get("tenderCurrency") != null || t.get("tenderAmount") != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * ADR-S106: check what a sale says of other currencies before anything of it is locked or written: the rate the
+     * till showed, the drawers, the legs of the change and what the drawers can give. A refusal here leaves no trace
+     * of the attempt (a read-only transaction), so the answer says the request may be sent again and the till does
+     * so once the cashier has looked at the amounts. The payment checks all of it again under its locks. A request
+     * that names no other currency, a credit sale and an offline replay are not looked at.
+     */
+    @SuppressWarnings("unchecked")
+    public void preflightTill(Map<String, Object> input) {
+        if ("credit".equals(input.get("settleMode")) || com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            return;
+        }
+        List<Map<String, Object>> tenders = new ArrayList<>();
+        for (Object o : PosSql.list(input.get("tenders"))) {
+            if (!(o instanceof Map<?, ?> t) || t.get("method") == null || t.get("amount") == null) {
+                return; // the checks of the payment say what is wrong with it
+            }
+            tenders.add((Map<String, Object>) t);
+        }
+        if (tenders.isEmpty() || !namesTillCurrency(tenders, input)) {
+            return;
+        }
+        PosTipsService.Tip tip = PosTipsService.parse(input.get("tip"));
+        TransactionTemplate read = new TransactionTemplate(tx.getTransactionManager());
+        read.setReadOnly(true);
+        read.executeWithoutResult(st -> till.plan(tenderInputs(tenders), changeInputs(input.get("change")),
+                (String) input.get("cashSessionId"),
+                tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO, Instant.now(), false));
+    }
+
+    private static List<com.inventoryerp.accounting.application.TillTenderService.TenderIn> tenderInputs(
+            List<Map<String, Object>> tenders) {
+        List<com.inventoryerp.accounting.application.TillTenderService.TenderIn> out = new ArrayList<>();
+        for (Map<String, Object> t : tenders) {
+            out.add(new com.inventoryerp.accounting.application.TillTenderService.TenderIn((String) t.get("method"),
+                    PosSql.dec(t.get("amount")), (String) t.get("accountId"), (String) t.get("tenderCurrency"),
+                    t.get("tenderAmount") == null ? null : PosSql.dec(t.get("tenderAmount")), (String) t.get("rateId")));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<com.inventoryerp.accounting.application.TillTenderService.LegIn> changeInputs(Object raw) {
+        List<com.inventoryerp.accounting.application.TillTenderService.LegIn> out = new ArrayList<>();
+        for (Object o : PosSql.list(raw)) {
+            Map<String, Object> l = (Map<String, Object>) o;
+            out.add(new com.inventoryerp.accounting.application.TillTenderService.LegIn((String) l.get("currency"),
+                    l.get("amount") == null ? null : PosSql.dec(l.get("amount")), (String) l.get("rateId")));
+        }
+        return out;
+    }
+
+    /** The legs of a change or refund pay-out as a till shows them: currency, amount, functional value, rate. */
+    private static List<Map<String, Object>> legViews(
+            List<com.inventoryerp.accounting.application.TillTenderService.Leg> legs) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (com.inventoryerp.accounting.application.TillTenderService.Leg l : legs) {
+            Map<String, Object> m = Obj.of("currency", l.currency(), "amount", PosSql.js(l.amount()),
+                    "value", PosSql.js(l.value()));
+            if (l.foreign()) {
+                m.put("rate", PosSql.js(l.rate()));
+                m.put("rateId", l.rateId());
+            }
+            out.add(m);
+        }
+        return out;
+    }
+
     private PosTipsService tips;
 
     /** ADR-S100 (setter, as above). */
@@ -227,7 +319,10 @@ public class PosInvoiceService {
         boolean offlineShortfall = com.inventoryerp.kernel.common.OfflineReplay.active()
                 && Boolean.TRUE.equals(input.get("allowPartial"));
         List<Map<String, Object>> tenders = normalizeTenders(input, total, offlineShortfall);
-        Object handedRaw = input.get("amountTendered");
+        // ADR-S106: a request that names a till currency states what was handed over on each tender; the plan below
+        // checks it, and the single "cash handed over" figure is not read.
+        boolean named = namesTillCurrency(tenders, input);
+        Object handedRaw = named ? null : input.get("amountTendered");
         boolean anyCash = tenders.stream().anyMatch(t -> "cash".equals(t.get("method")));
         if (handedRaw != null) {
             double handed = num(handedRaw);
@@ -238,7 +333,19 @@ public class PosInvoiceService {
             }
         }
         tx.executeWithoutResult(st -> {
-            for (Map<String, Object> t : tenders) {
+            com.inventoryerp.accounting.application.TillTenderService.Plan plan = null;
+            if (named) {
+                PosTipsService.Tip tip = PosTipsService.parse(input.get("tip"));
+                plan = till.plan(tenderInputs(tenders), changeInputs(input.get("change")),
+                        (String) input.get("cashSessionId"),
+                        tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO, Instant.now(), false);
+            }
+            for (int i = 0; i < tenders.size(); i++) {
+                Map<String, Object> t = tenders.get(i);
+                if (plan != null && plan.foreign() && plan.sides().get(i) != null
+                        && plan.sides().get(i).tender() != null) {
+                    continue; // its drawer or account was resolved with the plan
+                }
                 TenderAccount.resolve(jdbc, determination, org(), (String) t.get("method"), (String) t.get("accountId"),
                         (String) input.get("cashSessionId"));
             }
@@ -1160,7 +1267,13 @@ public class PosInvoiceService {
             if (anyCash && !PosSql.truthy(cashSessionId)) {
                 throw ApiException.badRequest("Select an open register for a cash payment");
             }
-            Object amountTendered = dto.get("amountTendered");
+            Instant occurredAt = OccurredAt.resolveRecorded((String) dto.get("occurredAt"), "pos.payment");
+            // ADR-S106: tenders and change in till currencies, resolved under the shift's lock. The value handed over
+            // is then the sum of what each tender is worth, and the single "cash handed over" figure is not read.
+            com.inventoryerp.accounting.application.TillTenderService.Plan plan = !namesTillCurrency(tenders, dto) ? null
+                    : till.plan(tenderInputs(tenders), changeInputs(dto.get("change")), (String) cashSessionId, cashTip,
+                            occurredAt != null ? occurredAt : Instant.now(), true);
+            Object amountTendered = plan != null ? PosSql.js(plan.handed()) : dto.get("amountTendered");
             if (amountTendered != null) {
                 double h = num(amountTendered);
                 if (!Double.isFinite(h) || PosSql.dec(amountTendered).compareTo(tendersSum.add(cashTip)) < 0
@@ -1168,7 +1281,6 @@ public class PosInvoiceService {
                     throw ApiException.badRequest("Cash handed over is invalid for these tenders");
                 }
             }
-            Instant occurredAt = OccurredAt.resolveRecorded((String) dto.get("occurredAt"), "pos.payment");
             Instant paidAt = openSaleDate(occurredAt);
             if (occurredAt != null && !paidAt.equals(occurredAt)) {
                 flagClosedPeriod("pos.payment", invoice, occurredAt, paidAt);
@@ -1177,13 +1289,35 @@ public class PosInvoiceService {
             boolean shared = sharedDrawer();
             String lastPaymentId = null;
             List<String> paymentIds = new ArrayList<>();
-            for (Map<String, Object> t : tenders) {
+            boolean tillSides = plan != null && plan.foreign();
+            List<Integer> order = new ArrayList<>();
+            if (tillSides) {
+                order.addAll(plan.order()); // the over-tendered one last: its change leaves after the sale's money is in
+            } else {
+                for (int i = 0; i < tenders.size(); i++) {
+                    order.add(i);
+                }
+            }
+            for (int index : order) {
+                Map<String, Object> t = tenders.get(index);
                 BigDecimal amount = dec(t.get("amount"));
-                Map<String, Object> payment = payments.createReceipt(new PaymentService.PaymentInput(
+                com.inventoryerp.accounting.application.TillTenderService.Side side = tillSides
+                        ? plan.sides().get(index) : null;
+                boolean foreignCash = side != null && side.tender() != null && "cash".equals(t.get("method"));
+                PaymentService.PaymentInput receipt = new PaymentService.PaymentInput(
                         (String) invoice.get("partnerId"), paymentDate, amount, (String) t.get("method"),
-                        (String) t.get("accountId"), (String) t.get("reference"), null,
+                        foreignCash ? null : (String) t.get("accountId"), (String) t.get("reference"), null,
                         List.of(new PaymentService.AllocationInput(null, invoiceId, amount)), (String) cashSessionId,
-                        null, null, null), true, shared);
+                        null, null, null);
+                Map<String, Object> payment = side == null ? payments.createReceipt(receipt, true, shared)
+                        : payments.createTillReceipt(receipt, side, shared);
+                if (side != null && side.tender() != null && side.tender().review()) {
+                    // rule 12: an offline sale keeps the rate its till used; this one was not the rate in force then
+                    audit.recordInTx(AuditInput.of("Invoice", invoiceId, "update", null, Obj.of("kind",
+                            "offline_till_rate_variance", "currency", side.tender().currency(), "rate",
+                            PosSql.js(side.tender().rate()), "rateId", side.tender().rateId(), "paymentId",
+                            payment.get("id"))));
+                }
                 if (payment != null && payment.get("id") != null) {
                     lastPaymentId = (String) payment.get("id");
                     paymentIds.add(lastPaymentId);
@@ -1234,10 +1368,16 @@ public class PosInvoiceService {
             Map<String, Object> tipView = tip == null ? null
                     : PosTipsService.view(tips.record(invoice, tip, (String) cashSessionId));
             Number change = changeOf(amountTendered, tendersSum.add(cashTip));
+            // ADR-S106 (additive): how the change was given, when any tender or leg was in another currency
+            List<Map<String, Object>> changeLines = tillSides && !plan.change().isEmpty() ? legViews(plan.change())
+                    : null;
             Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "invoiceNumber", invoice.get("invoiceNumber"),
                     "total", PosSql.js(invoice.get("totalAmount")), "settlementStatus", settlementStatus,
                     "paymentMode", paymentMode, "receiptId", receipt.get("id"), "paymentIds", paymentIds,
                     "change", change, "amountDue", PosSql.js(fresh.get("amountResidual")), "settleMode", "tender");
+            if (changeLines != null) {
+                outcome.put("changeLines", changeLines);
+            }
             if (tipView != null) {
                 outcome.put("tip", tipView);
             }
@@ -1245,6 +1385,12 @@ public class PosInvoiceService {
             Map<String, Object> res = Obj.of("paymentIds", paymentIds, "tendersSum", tendersSum.add(cashTip), "settled",
                     settled, "paymentMode", paymentMode, "settlementStatus", settlementStatus, "receiptId",
                     receipt.get("id"), "closed", closed, "invoiceNumber", invoice.get("invoiceNumber"));
+            if (plan != null) {
+                res.put("handed", amountTendered);
+            }
+            if (changeLines != null) {
+                res.put("changeLines", changeLines);
+            }
             if (tipView != null) {
                 res.put("tip", tipView);
             }
@@ -1265,7 +1411,11 @@ public class PosInvoiceService {
         BigDecimal tendersSum = (BigDecimal) result.get("tendersSum");
         Map<String, Object> paid = Obj.of("paymentIds", result.get("paymentIds"), "invoiceId", invoiceId,
                 "settlementStatus", result.get("settlementStatus"), "paymentMode", result.get("paymentMode"),
-                "receiptId", result.get("receiptId"), "change", changeOf(dto.get("amountTendered"), tendersSum));
+                "receiptId", result.get("receiptId"), "change", changeOf(result.get("handed") != null
+                        ? result.get("handed") : dto.get("amountTendered"), tendersSum));
+        if (result.get("changeLines") != null) {
+            paid.put("changeLines", result.get("changeLines"));
+        }
         if (result.get("tip") != null) {
             paid.put("tip", result.get("tip"));
         }
@@ -1418,6 +1568,18 @@ public class PosInvoiceService {
      */
     public Map<String, Object> refund(String invoiceId, String reason, String overrideById, String overridePin,
             String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn, String refundTo) {
+        return refund(invoiceId, reason, overrideById, overridePin, stockDisposition, cashSessionId, linesIn, refundTo,
+                null);
+    }
+
+    /**
+     * {@link #refund} with ADR-S106 {@code refundPolicy}: how cash that came in another currency goes back
+     * ({@code base_original}, {@code tender_original} or {@code tender_current}); {@code null} uses the company's
+     * default. The value refunded is the same whatever the policy.
+     */
+    public Map<String, Object> refund(String invoiceId, String reason, String overrideById, String overridePin,
+            String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn, String refundTo,
+            String refundPolicy) {
         if (!List.of("restock", "waste", "no_return").contains(stockDisposition == null ? "" : stockDisposition)) {
             if (reason == null || reason.trim().isEmpty()) {
                 throw ApiException.badRequest("A refund reason is required");
@@ -1454,7 +1616,7 @@ public class PosInvoiceService {
             });
         }
         return refundAs(invoiceId, reason, overrideById, overridePin, stockDisposition, cashSessionId, linesIn,
-                refundTo);
+                refundTo, refundPolicy);
     }
 
     /**
@@ -1465,7 +1627,7 @@ public class PosInvoiceService {
      */
     public Map<String, Object> refundWithHeldStock(String invoiceId, String reason, String overrideById,
             String overridePin, String cashSessionId, List<Map<String, Object>> linesIn) {
-        return refundAs(invoiceId, reason, overrideById, overridePin, "hold", cashSessionId, linesIn, null);
+        return refundAs(invoiceId, reason, overrideById, overridePin, "hold", cashSessionId, linesIn, null, null);
     }
 
     /**
@@ -1483,10 +1645,21 @@ public class PosInvoiceService {
     }
 
     private Map<String, Object> refundAs(String invoiceId, String reason, String overrideById, String overridePin,
-            String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn, String refundTo) {
+            String stockDisposition, String cashSessionId, List<Map<String, Object>> linesIn, String refundTo,
+            String refundPolicy) {
         if (reason == null || reason.trim().isEmpty()) {
             throw ApiException.badRequest("A refund reason is required");
         }
+        // ADR-S106 rule 8: the pay-out policy for cash that came in another currency. A refund replayed from an offline
+        // till that names none was paid out in the company's currency (a till that knows nothing of this).
+        MultiCurrencySettings currencySettings = posSettings == null ? MultiCurrencySettings.of(null)
+                : posSettings.multiCurrency();
+        if (refundPolicy != null && !currencySettings.refundPolicies().contains(refundPolicy)) {
+            throw ApiException.badRequest("Refund policy " + refundPolicy + " is not allowed for this company");
+        }
+        String payoutPolicy = refundPolicy != null ? refundPolicy
+                : com.inventoryerp.kernel.common.OfflineReplay.active() ? "base_original"
+                : currencySettings.defaultRefundPolicy();
         boolean toStoreCredit = "store_credit".equals(refundTo);
         if (refundTo != null && !toStoreCredit && !"original".equals(refundTo)) {
             throw ApiException.badRequest("refundTo must be original or store_credit");
@@ -1697,6 +1870,8 @@ public class PosInvoiceService {
                 throw ApiException.badRequest("Collected payment allocations do not cover this refund");
             }
             List<Map<String, Object>> paymentLinks = new ArrayList<>();
+            List<com.inventoryerp.accounting.application.TillTenderService.Leg> payoutLegs = new ArrayList<>();
+            BigDecimal[] payoutBase = {BigDecimal.ZERO};
             BigDecimal payoutTotal = payout;
             if (toStoreCredit && payout.signum() > 0) {
                 // R-series (exchange flow): the money stays with the business as the customer's store credit.
@@ -1724,11 +1899,21 @@ public class PosInvoiceService {
                 if ("cash".equals(method) && cashSessionId == null) {
                     throw ApiException.badRequest("Select the current open register for the cash refund");
                 }
-                Map<String, Object> returned = payments.createCustomerRefund(new PaymentService.PaymentInput(partnerId,
+                PaymentService.PaymentInput back = new PaymentService.PaymentInput(partnerId,
                         JsonConfig.toJsIso(Instant.now()), share, method,
                         "cash".equals(method) ? null : (String) a.get("accountId"),
                         "Refund " + refundId + " of " + a.get("paymentNumber"), null, null, cashSessionId, null, null,
-                        (String) a.get("paymentId")), true, otherDrawerOk);
+                        (String) a.get("paymentId"));
+                // ADR-S106 rule 8: a share of a payment taken in another currency follows that payment
+                com.inventoryerp.accounting.application.TillTenderService.Side side = till == null ? null
+                        : till.refund((String) a.get("paymentId"), share, payoutPolicy, cashSessionId, true);
+                Map<String, Object> returned = side == null ? payments.createCustomerRefund(back, true, otherDrawerOk)
+                        : payments.createTillRefund(back, side, otherDrawerOk);
+                if (side != null) {
+                    payoutLegs.addAll(side.legs());
+                } else {
+                    payoutBase[0] = payoutBase[0].add(share);
+                }
                 if (PosGiftCardService.METHOD.equals(method)) {
                     giftCards.refund((String) a.get("paymentId"), share, (String) returned.get("id"));
                 }
@@ -1788,6 +1973,11 @@ public class PosInvoiceService {
             Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "refundId", refundId,
                     "status", fully ? "refunded" : "partially_refunded", "amount", JsNumbers.dec(total),
                     "amountReturned", JsNumbers.dec(payoutTotal), "payments", paymentLinks, "closed", closed);
+            if (!payoutLegs.isEmpty()) {
+                // ADR-S106 (additive): what to hand back per currency, when any of it is not the company's currency
+                outcome.put("refundPolicy", payoutPolicy);
+                outcome.put("payoutLines", payoutLines(payoutLegs, payoutBase[0]));
+            }
             // Wave D (D5, owner decision S3): a bill refunded in full gives its tip back too (additive `tips`, only
             // when the bill had one); a partial refund leaves the tip to the manual reversal
             Map<String, Object> tipsBack = fully && tips != null ? tips.reverseForRefund(invoiceId, reason) : null;
@@ -1797,6 +1987,31 @@ public class PosInvoiceService {
             BusinessOutcome.record(jdbc, outcome, true);
             return outcome;
         });
+    }
+
+    /** ADR-S106: a refund's pay-out added up per currency (the company's own currency last). */
+    private List<Map<String, Object>> payoutLines(
+            List<com.inventoryerp.accounting.application.TillTenderService.Leg> legs, BigDecimal otherShares) {
+        Map<String, BigDecimal[]> foreign = new LinkedHashMap<>();
+        BigDecimal own = otherShares;
+        String ownCurrency = posting.baseCurrency();
+        for (com.inventoryerp.accounting.application.TillTenderService.Leg l : legs) {
+            if (l.foreign()) {
+                BigDecimal[] sum = foreign.computeIfAbsent(l.currency(), k -> new BigDecimal[] {BigDecimal.ZERO,
+                        BigDecimal.ZERO});
+                sum[0] = sum[0].add(l.amount());
+                sum[1] = sum[1].add(l.value());
+            } else {
+                own = own.add(l.amount());
+            }
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        foreign.forEach((currency, sum) -> out.add(Obj.of("currency", currency, "amount", PosSql.js(sum[0]), "value",
+                PosSql.js(sum[1]))));
+        if (own.signum() > 0) {
+            out.add(Obj.of("currency", ownCurrency, "amount", PosSql.js(own), "value", PosSql.js(own)));
+        }
+        return out;
     }
 
     /**

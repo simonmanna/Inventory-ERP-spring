@@ -112,6 +112,21 @@ export interface CashMovementItem {
   runningTotal: string;
 }
 
+/** ADR-S106: a movement of a drawer of another currency. `amount` is in `currency`; an adjustment is signed. */
+export interface CurrencyMovementItem {
+  id: string;
+  currency: string;
+  movementType: string;
+  amount: string;
+  baseAmount: string;
+  reason: string | null;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  performedBy: string | null;
+  createdAt: string;
+  runningTotal: string;
+}
+
 export interface SessionDetail {
   id: string;
   cashRegister: { id: string; code: string; name: string };
@@ -127,11 +142,15 @@ export interface SessionDetail {
   bankName: string | null;
   varianceReason: string | null;
   varianceStatus: string | null;
+  /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
+  currencies?: import('@/features/pos/session-reconciliation').ReconCurrency[];
 }
 
 export interface MovementsResponse {
   session: SessionDetail;
   movements: CashMovementItem[];
+  /** ADR-S106: the movements of the drawers of other currencies, with a running total per currency. */
+  currencyMovements?: CurrencyMovementItem[];
 }
 
 export interface SessionHistoryItem {
@@ -434,8 +453,21 @@ export type PaymentMethod = 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_c
 export interface PaymentTender {
   accountId?: string;
   method: PaymentMethod;
+  /** What the tender pays of the bill, in the company's currency. */
   amount: number;
   reference?: string;
+  /** ADR-S106: a tender in a till currency: the currency, how much of it was handed over, the buy rate row shown. */
+  tenderCurrency?: string;
+  /** With `tenderCurrency`: the amount in it. Alone: cash in the company's currency that is more than `amount`. */
+  tenderAmount?: number;
+  rateId?: string;
+}
+
+/** ADR-S106: one part of the change, as the settle routes take it (`rateId`: the sell rate row of another currency). */
+export interface ChangeLegInput {
+  currency: string;
+  amount: number;
+  rateId?: string;
 }
 
 /**
