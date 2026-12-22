@@ -16,7 +16,7 @@ import { useAuthStore } from '@/stores/auth.store';
  *   - Session history
  *   - Daily reconciliation report
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
   ArrowLeftRight, ArrowRight, Banknote, Calculator, CheckCheck,
@@ -37,6 +37,7 @@ import {
 } from '../api';
 import { HandoverDialog } from '../HandoverDialog';
 import { DrawerCurrencyChips } from './DrawerCurrencyChips';
+import { counterpartsOf } from '@/features/pos/currency-drawers';
 import { ccyAmount } from '@/features/pos/till-currency';
 import { BankClosedShiftCard, ForceCloseCard } from './ShiftCustodyPanels';
 import { PaymentAccountsPanel } from './PaymentAccountsPanel';
@@ -409,6 +410,9 @@ export const CashInOutButton: React.FC<{
   const { data: dropTargets } = useDropTargets(sessionId, open);
   const [ccy, setCcy] = useState('');
   const [counterpartAccountId, setCounterpartAccountId] = useState('');
+  // A drawer of another currency moves against a cash or bank account held in that currency, or against an account
+  // that holds no money (an expense). Anything else is an exchange, which the server refuses here.
+  const offered = useMemo(() => counterpartsOf(counterparts, ccy, orgCur()), [counterparts, ccy]);
   const [approverEmail, setApproverEmail] = useState('');
   const [managerPin, setManagerPin] = useState('');
   const record = useRecordMovement();
@@ -463,7 +467,7 @@ export const CashInOutButton: React.FC<{
               <button onClick={close}><X className="h-5 w-5 text-slate-400" /></button>
             </div>
 
-            <DrawerCurrencyChips currencies={dropTargets?.currencies} value={ccy} onChange={setCcy} />
+            <DrawerCurrencyChips currencies={dropTargets?.currencies} value={ccy} onChange={(c) => { setCcy(c); setCounterpartAccountId(''); }} />
             <div>
               <Label>{tx('Amount (')}{ccy || orgCur()})</Label>
               <Input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" autoFocus />
@@ -479,7 +483,7 @@ export const CashInOutButton: React.FC<{
               <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={isIn ? tx('e.g. Added change money') : tx('e.g. Purchased milk')} />
             </div>
 
-            <label className="block text-sm">{tx('Expense / safe / counterpart account')}<select className="block border rounded p-2 w-full" value={counterpartAccountId} onChange={(e) => setCounterpartAccountId(e.target.value)}><option value="">{tx('Choose account')}</option>{counterparts.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
+            <label className="block text-sm">{tx('Expense / safe / counterpart account')}<select className="block border rounded p-2 w-full" value={counterpartAccountId} onChange={(e) => setCounterpartAccountId(e.target.value)}><option value="">{tx('Choose account')}</option>{offered.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
             {!isIn && <><Input aria-label={tx('Approving manager email')} placeholder={tx('Manager email')} value={approverEmail} onChange={(e) => setApproverEmail(e.target.value)} /><Input aria-label={tx('Approving manager PIN')} type="password" placeholder={tx('Manager PIN')} value={managerPin} onChange={(e) => setManagerPin(e.target.value)} /></>}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={close}>{tx('Cancel')}</Button>

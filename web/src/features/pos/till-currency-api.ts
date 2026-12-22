@@ -21,7 +21,9 @@ export function useTillCurrencies(cashRegisterId?: string | null, cashSessionId?
     queryFn: () => offlineRead(`pos-till-currencies:${cashRegisterId ?? ''}${cashSessionId ? ':shift' : ''}`, async () => (await api.get<TillCurrencies>(
       '/pos/till-currencies', { params: { cashRegisterId: cashRegisterId || undefined, cashSessionId: cashSessionId || undefined } },
     )).data),
-    staleTime: 30_000,
+    // With a shift the answer says what each drawer holds, and every sale changes that: it is read again each time a
+    // screen asks. Without a shift it is rates and notes, which change a few times a day.
+    staleTime: cashSessionId ? 0 : 30_000,
   });
 }
 

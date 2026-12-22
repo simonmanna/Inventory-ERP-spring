@@ -6,7 +6,8 @@ import {
 } from '@/features/pos/payment-accounts';
 import { orgCur } from '@/features/pos/currency';
 import {
-  amountCovering, amountWithin, canGiveChangeIn, ccyAmount, changeFromAmounts, changePayload, faces, quickTenderAmounts,
+  amountCovering, amountWithin, canGiveChangeIn, ccyAmount, changeFromAmounts, changePayload, changeShortIn, faces,
+  quickTenderAmounts,
   rateText, suggestChange, tillCurrenciesOn, valueAt, type ChangeLeg,
 } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
@@ -380,6 +381,14 @@ export const PaymentDialog: React.FC<Props> = ({
     }
     return out;
   }, [tenders]);
+  /** The same with the company's own cash of this sale, for what each drawer can give back. */
+  const cashInAll = useMemo(() => {
+    const out: Record<string, number> = { ...cashIn };
+    tenders.forEach((t, i) => {
+      if (t.method === 'cash' && !t.tenderCurrency) out[baseCode] = (out[baseCode] ?? 0) + (tenderRaw[i] ?? t.amount);
+    });
+    return out;
+  }, [cashIn, tenders, tenderRaw, baseCode]);
   /** The tenders worth more than they pay. The server takes one, and it must be cash. */
   const overIndexes = tenders.map((t, i) => ((tenderRaw[i] ?? t.amount) > t.amount + EPS ? i : -1)).filter((i) => i >= 0);
   const overTender = overIndexes.length > 0 ? tenders[overIndexes[overIndexes.length - 1]] : undefined;
@@ -393,7 +402,11 @@ export const PaymentDialog: React.FC<Props> = ({
     ? changeFromAmounts({ changeDue: change, till, amounts: changeAmounts, cashIn }) : null;
   const pickedChange = changeOptions.find((o) => o.key === changeKey) ?? changeOptions[0];
   const changeLegs: ChangeLeg[] = typedChange ? typedChange.legs : pickedChange?.legs ?? [];
-  const changeError = !typedChange?.error ? null
+  /** The till knows a drawer cannot give this change: said before the server has to refuse the sale. */
+  const changeShort = tenders.some((t) => !!t.tenderCurrency) || changeLegs.some((l) => l.currency !== baseCode)
+    ? changeShortIn(changeLegs, till, cashInAll) : null;
+  const changeError = !typedChange?.error
+    ? (changeShort ? tx('The {{ccy}} drawer does not hold that much.', { ccy: changeShort }) : null)
     : typedChange.error.code === 'over' ? tx('This is worth more than the change due.')
       : typedChange.error.code === 'short' ? tx('The {{ccy}} drawer does not hold that much.', { ccy: typedChange.error.currency })
         : tx('{{ccy}} amounts take at most {{n}} decimals.', {

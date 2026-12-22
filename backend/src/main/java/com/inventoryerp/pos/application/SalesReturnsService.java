@@ -183,6 +183,17 @@ public class SalesReturnsService {
                 + " JOIN \"Payment\" p ON p.id = a.\"paymentId\" WHERE a.\"invoiceId\" = ? AND a.\"organizationId\" = ?"
                 + " AND p.direction::text = 'inbound' AND p.status::text <> 'cancelled' GROUP BY p.\"paymentMethod\""
                 + " ORDER BY p.\"paymentMethod\"").params(invoiceId, orgId)));
+        // ADR-S106: the other currencies the sale was paid in, so that the screen asks how such money goes back only
+        // when there is any. A sale paid in the company's currency answers what it answered before.
+        List<String> paidIn = jdbc.sql("SELECT DISTINCT upper(p.\"tenderCurrencyId\") FROM \"PaymentAllocation\" a"
+                + " JOIN \"Payment\" p ON p.id = a.\"paymentId\" JOIN \"Organization\" o ON o.id = a.\"organizationId\""
+                + " WHERE a.\"invoiceId\" = ? AND a.\"organizationId\" = ? AND p.direction::text = 'inbound'"
+                + " AND p.status::text <> 'cancelled' AND p.\"tenderCurrencyId\" IS NOT NULL"
+                + " AND upper(p.\"tenderCurrencyId\") <> upper(coalesce(o.\"currencyCode\", '')) ORDER BY 1")
+                .params(invoiceId, orgId).query(String.class).list();
+        if (!paidIn.isEmpty()) {
+            inv.put("tenderCurrencies", paidIn);
+        }
         inv.put("returns", SqlRows.list(jdbc.sql("SELECT r.id, " + RETURN_NUMBER_SQL + " AS \"returnNumber\", r.amount,"
                 + " r.reason, r.\"stockDisposition\", r.\"createdAt\" FROM \"PosRefund\" r JOIN \"Invoice\" i"
                 + " ON i.id = r.\"invoiceId\" WHERE r.\"invoiceId\" = ? AND r.\"organizationId\" = ?"

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  closingCounts, countedOf, drawerDifference, drawersOffline, drawersOfRegister, drawersOfShift, openingFloats,
+  closingCounts, counterpartsOf, countedOf, drawerDifference, drawersOffline, drawersOfRegister, drawersOfShift,
+  openingFloats,
   piecesTotal, type CurrencyDrawer, type DrawerCountState,
 } from '../currency-drawers';
-import { changeText, type TillCurrencies } from '../till-currency';
+import { changeShortIn, changeText, type TillCurrencies } from '../till-currency';
 import { buildClosingStatementText, statementCurrencies } from '@/pages/pos/closing-statement';
 
 const till: TillCurrencies = {
@@ -132,6 +133,55 @@ describe('change in the cashier\'s words', () => {
   it('names each currency when part of it is in another one', () => {
     const text = changeText({ change: 350000, changeLines: [{ currency: 'USD', amount: 76 }, { currency: 'SSP', amount: 400 }] }, fmt);
     expect(text).toBe('USD 76 + SSP 400');
+  });
+});
+
+describe('change a drawer cannot give', () => {
+  const shift = (base: string | null, usd: string | null, blind = false): TillCurrencies => ({
+    ...till, blind,
+    baseCurrency: { ...till.baseCurrency, drawerHolds: base },
+    currencies: till.currencies.map((c) => (c.currencyCode === 'USD' ? { ...c, drawerHolds: usd } : c)),
+  } as TillCurrencies);
+  const legs = [{ currency: 'USD', amount: 76, value: 349600 }, { currency: 'SSP', amount: 400, value: 400 }];
+
+  it('names the drawer that is short', () => {
+    expect(changeShortIn(legs, shift('0', '0'), { USD: 100 })).toBe('SSP');
+    expect(changeShortIn(legs, shift('400', '0'), {})).toBe('USD');
+  });
+
+  it('counts the cash this sale puts in, the company\'s own too', () => {
+    expect(changeShortIn(legs, shift('0', '0'), { USD: 100, SSP: 400 })).toBeNull();
+    expect(changeShortIn(legs, shift('500000', '0'), { USD: 100 })).toBeNull();
+  });
+
+  it('says nothing when the drawers are hidden or unknown', () => {
+    expect(changeShortIn(legs, shift('0', '0', true), {})).toBeNull();
+    expect(changeShortIn(legs, till, {})).toBeNull();
+    expect(changeShortIn(legs, null, {})).toBeNull();
+  });
+});
+
+describe('the counterpart of a cash movement', () => {
+  const accounts = [
+    { id: 'usd-safe', currencyId: 'USD', cash: true },
+    { id: 'ssp-safe', currencyId: 'SSP', cash: true },
+    { id: 'petty', currencyId: null, cash: true },
+    { id: 'bank', currencyId: 'UGX', cash: true },
+    { id: 'expense', currencyId: null, cash: false },
+  ];
+  const ids = (ccy: string) => counterpartsOf(accounts, ccy, 'UGX').map((a) => a.id);
+
+  it('the company\'s own drawer keeps the list it always had', () => {
+    expect(ids('')).toEqual(['usd-safe', 'ssp-safe', 'petty', 'bank', 'expense']);
+  });
+
+  it('a drawer of another currency moves against money in that currency, or against an account that holds none', () => {
+    expect(ids('USD')).toEqual(['usd-safe', 'expense']);
+    expect(ids('SSP')).toEqual(['ssp-safe', 'expense']);
+  });
+
+  it('an account whose kind is unknown is not offered for another currency', () => {
+    expect(counterpartsOf([{ id: 'x', currencyId: null }], 'USD', 'UGX')).toEqual([]);
   });
 });
 

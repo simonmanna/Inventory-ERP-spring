@@ -70,7 +70,9 @@ public class CashSessionCurrencies {
         List<Map<String, Object>> out = new ArrayList<>();
         jdbc.sql("SELECT m.*, p.\"paymentMethod\"::text AS p_method, p.reference AS p_ref FROM"
                         + " \"CashCurrencyMovement\" m LEFT JOIN \"Payment\" p ON p.id = m.\"paymentId\" WHERE"
-                        + " m.\"organizationId\" = ? AND m.\"cashSessionId\" = ? ORDER BY m.\"createdAt\", m.id")
+                        // a sale and its change carry one time: what came in is listed before what went out
+                        + " m.\"organizationId\" = ? AND m.\"cashSessionId\" = ? ORDER BY m.\"createdAt\","
+                        + " (m.\"movementType\"::text IN ('sale', 'pay_in')) DESC, m.id")
                 .params(organizationId, sessionId)
                 .query((rs, n) -> {
                     String currency = rs.getString("currencyCode");

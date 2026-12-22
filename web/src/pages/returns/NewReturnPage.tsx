@@ -15,6 +15,8 @@ import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { tx } from '@/lib/i18n/tx';
 import { usePosSettings } from '@/features/pos/api';
+import { ccyAmount } from '@/features/pos/till-currency';
+import type { RefundPolicy } from '@/features/pos/till-currency-api';
 import {
   CHANNEL_LABEL, useCreateReturn, useOpenRegisters, useReturnableInvoice, useReturnableInvoices,
   type ReturnableInvoice, type StockDisposition,
@@ -103,6 +105,17 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
   const { data: posSettings } = usePosSettings();
   const storeCreditOffered = posSettings?.retail?.refundToStoreCredit === true && !!invoice.partner;
   const [refundTo, setRefundTo] = useState<'original' | 'store_credit'>('original');
+  // ADR-S106: asked only when the sale was paid in another currency and the company allows more than one way.
+  const multi = ((posSettings as any)?.multiCurrency ?? {}) as { refundPolicies?: RefundPolicy[]; defaultRefundPolicy?: RefundPolicy };
+  const policies = multi.refundPolicies ?? [];
+  const paidIn = invoice.tenderCurrencies ?? [];
+  const policyOffered = paidIn.length > 0 && policies.length > 1 && refundTo !== 'store_credit';
+  const [refundPolicy, setRefundPolicy] = useState<RefundPolicy | ''>('');
+  const chosenPolicy = (refundPolicy || multi.defaultRefundPolicy || policies[0] || 'base_original') as RefundPolicy;
+  const policyLabel = (p: RefundPolicy): string =>
+    p === 'base_original' ? tx('In {{ccy}}', { ccy: currency })
+      : p === 'tender_original' ? tx('In the currency paid, at the rate of the sale')
+        : tx('In the currency paid, at today\'s rate');
 
   const paidCash = refundTo !== 'store_credit'
     && invoice.tenders.some((t) => t.paymentMethod === 'cash' && num(t.amount) - num(t.refundedAmount) > 0);
@@ -142,8 +155,12 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
         lines: selections.map((s) => ({ lineId: s.line.id, quantity: s.q })),
         // Sent only when the server offers the choice (an older server rejects unknown fields).
         ...(posSettings?.retail ? { refundTo } : {}),
+        ...(policyOffered ? { refundPolicy: chosenPolicy } : {}),
       });
       toast.success(`${tx('Return recorded')} · ${money(res.amount, currency)}`);
+      if ((res.payoutLines ?? []).length > 0) {
+        toast.info(tx('Hand back {{amounts}}', { amounts: res.payoutLines!.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ') }), { duration: 15000 });
+      }
       notifyRefundTips(res.tips, (v) => money(v, currency));
       navigate(`/returns/${res.refundId}`, { replace: true });
     } catch (e: any) {
@@ -280,6 +297,28 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
                   >
                     <div className="text-sm font-medium">{label}</div>
                     <div className="text-xs text-muted-foreground">{hint}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {policyOffered && (
+            <div className="space-y-2" data-testid="refund-policy">
+              <Label>{tx('Cash paid in another currency goes back')} <span className="font-normal text-muted-foreground" dir="ltr">({paidIn.join(', ')})</span></Label>
+              <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
+                {policies.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    role="radio"
+                    aria-checked={chosenPolicy === p}
+                    onClick={() => setRefundPolicy(p)}
+                    className={`rounded-lg border p-3 text-left text-sm font-medium transition-colors ${
+                      chosenPolicy === p ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50'
+                    }`}
+                  >
+                    {policyLabel(p)}
                   </button>
                 ))}
               </div>

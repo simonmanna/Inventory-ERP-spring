@@ -653,6 +653,22 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
 
   if (!session) return null;
 
+  /* ADR-S106: every currency the drawer keeps is counted before the review, the same as the cash in the company's
+   * currency. Says what is missing and answers true when the cashier has to go back to the count. */
+  const currencyCountProblem = (): boolean => {
+    const c = closingCounts(currencyDrawers, ccyCounts);
+    if (c.missing.length === 0 && c.invalid.length === 0) return false;
+    setProblem({
+      tone: 'error',
+      title: tx('Count every currency in the drawer'),
+      detail: c.missing.length > 0
+        ? tx('Enter what the drawer holds in {{list}}. Enter 0 when it is empty.', { list: c.missing.join(', ') })
+        : tx('Check the amount entered for {{list}}.', { list: c.invalid.join(', ') }),
+      goTo: 'count',
+    });
+    return true;
+  };
+
   const submit = async () => {
     setProblem(null);
     if (!countedValid) {
@@ -697,15 +713,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
       return;
     }
     const drawerCounts = closingCounts(currencyDrawers, ccyCounts);
-    if (drawerCounts.missing.length > 0 || drawerCounts.invalid.length > 0) {
-      setProblem({
-        tone: 'error',
-        title: tx('Count every currency in the drawer'),
-        detail: drawerCounts.missing.length > 0
-          ? tx('Enter what the drawer holds in {{list}}. Enter 0 when it is empty.', { list: drawerCounts.missing.join(', ') })
-          : tx('Check the amount entered for {{list}}.', { list: drawerCounts.invalid.join(', ') }),
-        goTo: 'count',
-      });
+    if (currencyCountProblem()) {
       setStep('count');
       return;
     }
@@ -1460,7 +1468,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
               <Button variant="ghost" onClick={() => setStep('check')}>
                 <ArrowLeft className="mr-1 h-4 w-4" /> {tx('Back')}
               </Button>
-              <Button onClick={() => { setProblem(null); setStep('confirm'); }} disabled={!countedValid}>
+              <Button onClick={() => { setProblem(null); if (!currencyCountProblem()) setStep('confirm'); }} disabled={!countedValid}>
                 {tx('Review')} <ArrowRight className="ml-1 h-4 w-4" />
               </Button>
             </>

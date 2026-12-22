@@ -4,7 +4,8 @@ import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
 
-export interface PaymentAccount { id: string; name: string; code: string; accountType: string }
+/** `currencyId` (ADR-S106): the currency the account is held in when it is not the company's; absent otherwise. */
+export interface PaymentAccount { id: string; name: string; code: string; accountType: string; currencyId?: string | null }
 export function accountsForMethod(accounts: PaymentAccount[], method: string) {
   return accounts.filter(a => method === 'mobile_money' ? a.accountType === 'mobile_money' : method === 'card' ? ['bank', 'current_asset'].includes(a.accountType) : method === 'bank' ? a.accountType === 'bank' : false);
 }

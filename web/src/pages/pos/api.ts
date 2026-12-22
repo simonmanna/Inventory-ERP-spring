@@ -418,7 +418,11 @@ export function useRecordBankDeposit() {
 }
 
 /** W3: the safe and bank accounts the cashier of a shift may send drawer cash to (no balances). */
-export interface DropTarget { id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null }
+export interface DropTarget {
+  id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null;
+  /** ADR-S106: false on an account that holds no money (an expense); set only in the list of counterparts. */
+  cash?: boolean;
+}
 export interface DropTargets {
   sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[];
   /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
@@ -464,7 +468,9 @@ export function useCounterpartAccounts(sessionId: string | undefined, enabled = 
             params: { page, pageSize: 1000 }, silentForbidden: true,
           } as any)).data;
           for (const a of res.data ?? []) {
-            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) all.push({ id: a.id, code: a.code, name: a.name });
+            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) {
+              all.push({ id: a.id, code: a.code, name: a.name, currencyId: a.currencyId ?? null, cash: a.category?.isCashEquivalent === true });
+            }
           }
           if (page >= (res.meta?.totalPages ?? 1) || (res.data ?? []).length === 0) break;
         }
@@ -473,7 +479,7 @@ export function useCounterpartAccounts(sessionId: string | undefined, enabled = 
         if (e?.response?.status !== 403) throw e;
       }
       const targets = (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data;
-      return [...targets.safes, ...targets.banks];
+      return [...targets.safes, ...targets.banks].map((a) => ({ ...a, cash: true }));
     },
   });
 }

@@ -169,3 +169,21 @@ export function openingFloats(drawers: CurrencyDrawer[], state: DrawerCountState
   }
   return { floats, differs, invalid };
 }
+
+/**
+ * ADR-S106: the accounts a cash movement of a drawer may go to or come from. A drawer of another currency moves
+ * against a cash or bank account held in that currency, or against an account that holds no money (an expense);
+ * anything else would be an exchange, which the server refuses for a drawer movement. The company's own drawer
+ * ('') keeps the list it always had.
+ */
+export function counterpartsOf<T extends { currencyId?: string | null; cash?: boolean }>(
+  accounts: T[], drawerCurrency: string, baseCurrency: string,
+): T[] {
+  if (!drawerCurrency) return accounts;
+  const base = baseCurrency.toUpperCase();
+  return accounts.filter((a) => {
+    const code = (a.currencyId ?? '').toString().toUpperCase();
+    const held = code && code !== base ? code : '';
+    return held === drawerCurrency.toUpperCase() || (held === '' && a.cash === false);
+  });
+}

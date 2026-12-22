@@ -471,6 +471,14 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         targets.get("safes").forEach(a -> safes.put(a.get("id").asString(), a));
         assertThat(safes.get(usdSafe).get("currencyId").asString()).isEqualTo(t.usd());
         assertThat(safes.get(baseSafe).has("currencyId")).as("a safe in the company's currency answers as before").isFalse();
+
+        // the open-shift screen: an account held in another currency says so, so that it is not offered as the
+        // source of a float in the company's currency
+        Map<String, JsonNode> sources = new LinkedHashMap<>();
+        okAs(t.b(), 200, "GET", "/pos/payment-accounts", null).forEach(a -> sources.put(a.get("id").asString(), a));
+        assertThat(sources.get(usdSafe).get("currencyId").asString()).isEqualTo(t.usd());
+        assertThat(sources.get(t.usdDrawer()).get("currencyId").asString()).isEqualTo(t.usd());
+        assertThat(sources.get(baseSafe).has("currencyId")).isFalse();
         assertThat(safes).as("a drawer of another currency is not a safe").doesNotContainKeys(t.usdDrawer(), t.ugxDrawer());
 
         // the payment modes: only the one whose account is held in another currency names it

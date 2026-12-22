@@ -45,7 +45,9 @@ public class PosSettingsService {
         String clearing = jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key ="
                         + " 'card_clearing' AND \"deletedAt\" IS NULL LIMIT 1")
                 .param(orgId).query(String.class).optional().orElse(null);
-        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"categoryKey\""
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"categoryKey\","
+                + " CASE WHEN upper(a.\"currencyId\") <> (SELECT upper(o.\"currencyCode\") FROM \"Organization\" o WHERE"
+                + " o.id = a.\"organizationId\") THEN upper(a.\"currencyId\") END AS \"otherCurrency\""
                 + " FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
                 + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL AND c.key IN ('cash', 'petty_cash', 'bank',"
                 + " 'mobile_money', 'current_asset') ORDER BY a.code ASC").param(orgId));
@@ -54,8 +56,13 @@ public class PosSettingsService {
             if ("current_asset".equals(a.get("categoryKey")) && !a.get("id").equals(clearing)) {
                 continue;
             }
-            out.add(Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"),
-                    "accountType", a.get("categoryKey")));
+            Map<String, Object> row = Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"),
+                    "accountType", a.get("categoryKey"));
+            if (a.get("otherCurrency") != null) {
+                // ADR-S106: an account held in another currency says so; every other row is the one it was.
+                row.put("currencyId", a.get("otherCurrency"));
+            }
+            out.add(row);
         }
         return out;
     }

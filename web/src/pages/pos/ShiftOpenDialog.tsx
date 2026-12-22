@@ -270,7 +270,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
         <label className="text-sm">{tx('Source of additional float (when adding money)')}
           <select className="w-full border rounded p-2" value={openingSourceAccountId} onChange={(e) => setOpeningSourceAccountId(e.target.value)}>
             <option value="">{tx('Use cash already recorded in this drawer')}</option>
-            {fundingAccounts.filter((a) => ['cash', 'petty_cash', 'bank'].includes(a.accountType)).map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+            {fundingAccounts.filter((a) => ['cash', 'petty_cash', 'bank'].includes(a.accountType) && !a.currencyId).map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
           </select>
           <span className="text-xs text-slate-500">{tx('Adding float transfers funds from this account. Enter its reason in Notes.')}</span>
         </label>

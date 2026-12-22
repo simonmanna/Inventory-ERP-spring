@@ -229,6 +229,28 @@ export function suggestChange(input: {
 }
 
 /**
+ * The currency a way of giving change needs more of than its drawer can give, or null. A drawer can give what the
+ * shift holds plus the cash of that currency this sale puts in (`cashIn`, the company's own under its code). A blind
+ * count hides what the drawers hold, and so does a till without a shift: nothing is known then, and the server decides.
+ */
+export function changeShortIn(
+  legs: ChangeLeg[],
+  till: TillCurrencies | null | undefined,
+  cashIn: Record<string, number> = {},
+): string | null {
+  if (!till || till.blind) return null;
+  const all = [till.baseCurrency, ...till.currencies];
+  const need: Record<string, number> = {};
+  for (const leg of legs) need[leg.currency] = (need[leg.currency] ?? 0) + leg.amount;
+  for (const [code, amount] of Object.entries(need)) {
+    const c = all.find((x) => x.currencyCode === code);
+    if (!c || c.drawerHolds === undefined || c.drawerHolds === null) continue;
+    if (amount > Math.max(0, num(c.drawerHolds)) + num(cashIn[code]) + 1e-9) return code;
+  }
+  return null;
+}
+
+/**
  * The change as the cashier typed it: an amount per other currency, the rest in the company's currency. `error` says
  * why it cannot be given (worth more than the change, more than the drawer holds, too many decimals).
  */

@@ -230,6 +230,36 @@ public class PosInvoiceService {
         return false;
     }
 
+    /**
+     * ADR-S106: check what a sale says of other currencies before anything of it is locked or written: the rate the
+     * till showed, the drawers, the legs of the change and what the drawers can give. A refusal here leaves no trace
+     * of the attempt (a read-only transaction), so the answer says the request may be sent again and the till does
+     * so once the cashier has looked at the amounts. The payment checks all of it again under its locks. A request
+     * that names no other currency, a credit sale and an offline replay are not looked at.
+     */
+    @SuppressWarnings("unchecked")
+    public void preflightTill(Map<String, Object> input) {
+        if ("credit".equals(input.get("settleMode")) || com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            return;
+        }
+        List<Map<String, Object>> tenders = new ArrayList<>();
+        for (Object o : PosSql.list(input.get("tenders"))) {
+            if (!(o instanceof Map<?, ?> t) || t.get("method") == null || t.get("amount") == null) {
+                return; // the checks of the payment say what is wrong with it
+            }
+            tenders.add((Map<String, Object>) t);
+        }
+        if (tenders.isEmpty() || !namesTillCurrency(tenders, input)) {
+            return;
+        }
+        PosTipsService.Tip tip = PosTipsService.parse(input.get("tip"));
+        TransactionTemplate read = new TransactionTemplate(tx.getTransactionManager());
+        read.setReadOnly(true);
+        read.executeWithoutResult(st -> till.plan(tenderInputs(tenders), changeInputs(input.get("change")),
+                (String) input.get("cashSessionId"),
+                tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO, Instant.now(), false));
+    }
+
     private static List<com.inventoryerp.accounting.application.TillTenderService.TenderIn> tenderInputs(
             List<Map<String, Object>> tenders) {
         List<com.inventoryerp.accounting.application.TillTenderService.TenderIn> out = new ArrayList<>();
