@@ -1426,6 +1426,23 @@ export const PERMISSIONS = {
     /// KPI library, rating bands, reasons and settings.
     configure: 'performance:configure',
   },
+  // ---- Decision Center (business intelligence, simulation, predictive planning, ADR-S107) ----
+  decision: {
+    /// Open the Decision Center: overview, data quality, forecasts and insights without financial detail.
+    view: 'decision:view',
+    /// Financial figures: profit and loss, cash, baselines, financial scenarios and cost classes.
+    finance: 'decision:finance',
+    /// Customer intelligence: payment behaviour, risk scores, churn and segments.
+    customers: 'decision:customers',
+    /// Create, edit and run scenarios and baselines.
+    simulate: 'decision:simulate',
+    /// Finalize scenarios, approve decisions, adopt a scenario as a draft budget, prepare draft requisitions.
+    approve: 'decision:approve',
+    /// Ask the business advisor.
+    advisor: 'decision:advisor',
+    /// Settings, cost classes, health weights, thresholds and activation of an external AI provider.
+    configure: 'decision:configure',
+  },
 } as const;
 
 type PermissionLeaf<T> = T extends string ? T : T extends object ? PermissionLeaf<T[keyof T]> : never;

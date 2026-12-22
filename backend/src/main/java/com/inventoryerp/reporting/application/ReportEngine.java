@@ -134,6 +134,22 @@ public class ReportEngine {
                 periods);
     }
 
+    /**
+     * A ledger context for another module's read-only figures (Decision Center, ADR-S107): the period {@code from} to
+     * {@code to} (from null = everything up to {@code to}), the caller's branch data scope applied exactly as in
+     * {@link #run}, posted and reversed entries, no run recorded. Shaped like a profit-and-loss run, so
+     * {@link LedgerAggregator} and {@link OpenItems} read the same figures as the statements.
+     */
+    public ReportContext readContext(LocalDate from, LocalDate to, List<String> branchIds) {
+        ReportDefinition def = registry.find(LedgerReports.PROFIT_AND_LOSS).orElseThrow();
+        ReportRequest scoped = ReportRequest.empty().withBranches(scopedBranches(branchIds == null ? List.of()
+                : branchIds));
+        ZoneId zone = OrgDates.orgTimezone(jdbc, org());
+        LocalDate today = LocalDate.now(zone);
+        return new ReportContext(org(), def, scoped, zone, new ReportPeriod("C", "", from, to), List.of(), false, false,
+                false, today, fiscalStart(today));
+    }
+
     /** The run context of a request: period and comparatives resolved in the organisation's time zone. */
     private ReportContext context(ReportDefinition def, ReportRequest scoped) {
         ZoneId zone = OrgDates.orgTimezone(jdbc, org());

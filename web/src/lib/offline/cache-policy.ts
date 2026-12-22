@@ -76,7 +76,9 @@ export const RULES: readonly Rule[] = [
     'standard-variances', 'mfg-variances', 'cost-explanation', 'lineage-exceptions', 'loyalty-earned',
     'inventory-stats', 'partners-stats', 'hr-me-payslips', 'hr-workforce-sales', 'hr-pos-activity',
     'settlement-history', 'supplier-performance', 'pos-modifier-sales', 'close-checklist', 'year-close-checklist',
-    'loss-prevention', 'commitments', 'stage-wip', 'where-used', 'bom-compare', 'bom-cost', 'cost-close',
+    'loss-prevention', 'commitments', 'stage-wip',
+    // ADR-S107 Decision Center: management figures (its advisor, when added, goes under never above)
+    /^decision-/, 'where-used', 'bom-compare', 'bom-cost', 'cost-close',
     'advanced-costing', 'mfg-costing',
   ]],
   ['cache', [

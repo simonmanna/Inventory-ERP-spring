@@ -1077,5 +1077,14 @@
     "manageAll": "performance:manage_all",
     "approve": "performance:approve",
     "configure": "performance:configure"
+  },
+  "decision": {
+    "view": "decision:view",
+    "finance": "decision:finance",
+    "customers": "decision:customers",
+    "simulate": "decision:simulate",
+    "approve": "decision:approve",
+    "advisor": "decision:advisor",
+    "configure": "decision:configure"
   }
 }

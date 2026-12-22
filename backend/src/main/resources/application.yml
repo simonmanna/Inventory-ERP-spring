@@ -175,6 +175,8 @@ app:
     portal: ${ENABLE_PORTAL:false}
     alerts: ${ENABLE_ALERTS:false}
     lossprevention: ${ENABLE_LOSS_PREVENTION:false}
+    # Decision Center (ADR-S107): business intelligence, simulation and predictive planning. Off until switched on.
+    decision: ${ENABLE_DECISION_CENTER:false}
   # Notification routing (ADR-S065): tell the responsible people when a catalogued event happens. false keeps the
   # settings editable and sends nothing.
   notification-routing:

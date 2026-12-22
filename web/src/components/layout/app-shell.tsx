@@ -5,6 +5,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import {
   LayoutDashboard,
+  Compass,
   Workflow,
   FolderOpen,
   LifeBuoy,
@@ -975,6 +976,16 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   // ── Insights ──
+  {
+    // Decision Center (ADR-S107): business intelligence, simulation and predictive planning. Later phases add pages here.
+    zone: 'Insights',
+    title: 'Decision Center',
+    icon: Compass,
+    items: [
+      { to: '/decision', label: tx('Overview'), icon: LayoutDashboard, permission: PERMISSIONS.decision.view },
+      { to: '/decision/setup', label: tx('Decision Center Setup'), icon: SettingsIcon, permission: [PERMISSIONS.decision.configure, PERMISSIONS.decision.finance], group: 'Configuration' },
+    ],
+  },
   {
     // Management dashboards (ADR-S020, Track C Phase 5): each dashboard has its own permission.
     zone: 'Insights',
