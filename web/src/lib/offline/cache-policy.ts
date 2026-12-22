@@ -45,6 +45,8 @@ export const RULES: readonly Rule[] = [
     'pos-fiscal', 'pos-fiscal-queue',
     // W3 till stock badges: on-hand shown as current must not be an old figure
     'pos-stock-levels',
+    // ADR-S106 till rates: the history holds rates that wait for a second person's approval
+    'pos-till-rates',
     // previews and pickers (transient, query-specific)
     /-preview$/, 'search-picker', 'product-picker', 'report-filter', 'mrp-run', 'process-period',
     // files are fetched through signed URLs that expire
@@ -82,6 +84,8 @@ export const RULES: readonly Rule[] = [
     'products', 'products-lite', 'all-products', 'product-categories', /^menu-/, 'pos-categories', 'pos-products',
     // W4: the till's own catalogue reads (pos:read / cash_session:open)
     'pos-till-products', 'pos-till-categories', 'pos-till-variants', 'pos-till-registers', 'pos-till-staff',
+    // ADR-S106: the currencies a till takes, their rates in force, notes and coins, and each register's drawers
+    'pos-till-currencies', 'pos-till-currency-setup', 'pos-till-drawers', 'pos-denominations',
     'pos-variants', 'pos-combos', 'pos-modifier-groups', 'pos-accompaniment-groups', /^pos-menu-item/,
     'pos-group-menu-items', 'pos-product-bundle', 'pos-tables', 'pos-lookup', 'pos-kitchen-stations', 'pos-printers',
     'pos-payment-methods', 'pos-payment-method-config', 'pos-payment-accounts', 'pos-settings', 'receipt-settings',

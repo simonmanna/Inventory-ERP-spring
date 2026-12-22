@@ -2358,6 +2358,37 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   `retail-extras.test.ts`; Android JVM unit tests (PackUnits, HidScanBuffer, EscPos, SalePayload, SnapshotPull,
   RoomMigration16).
 
+## POS multi-currency tender (ADR-S106, V870–V879 reserved; deviation from Nest)
+
+[ADR](adr/ADR-S106-pos-multi-currency-tender.md). A till takes several currencies in one sale, gives change in any
+currency its drawer holds, and counts each currency at shift close. One phase per pull request; a phase starts when
+the one before it has been reviewed.
+- [x] MC-0: design accepted by the owner (2026-12-21), numbers reserved
+- [x] MC-1: till rates (buy and sell, reason, history, approval), till currencies, drawer accounts, denominations,
+  refund-policy setting, release switch (V870–V871; 11 routes under `/pos`, listed in `docs/spec/pos.md`). Set-up
+  only: no sale, shift or receipt reads it yet, and it is off on an installation until `POS_MULTI_CURRENCY_ENABLED`
+- [x] MC-2: tender in a till currency (cash, mobile money, bank), change legs at the sell rate with the exchange
+  difference posted, three refund pay-out policies, receipts, offline replay (V872–V873; no new route: optional fields
+  on checkout, tab settle, invoice payment, split-bill settle and refund). `PosTillCurrencySaleIT` proves ADR examples
+  A, B and C to the unit
+- [x] MC-3: shift per currency (V874; no new route: optional fields on shift open, close, force-close, handover,
+  movement and banking). Float, movements, count and over/short per drawer, posted at carrying value; banking within
+  the currency or as an exchange; reconciliation, X and Z reports carry a block per currency. `PosTillShiftCurrencyIT`
+- [x] MC-3.5: reconciliation gate (no migration; route `GET /pos/reports/currency-reconciliation`, integrity check
+  I29 `currency_drawers`, the checks as SQL). All seven proofs pass:
+  [record](audits/2026-12-22-pos-multi-currency-reconciliation.md). `PosTillCurrencyReconciliationIT`. The owner's
+  sign-off of the record is open
+- [x] MC-4: web tills (payment screen with change suggestions, refund policy, shift open / close / handover /
+  offline close per currency, cash in and out, safe drop and banking per drawer, X and Z report rows, "Till
+  currencies" set-up, drawer accounts per register, am and ar, offline keys). No new route: `accountCurrency` on the
+  payment modes, `currencies[]` on `drawer-balance` and on `drop-targets`. Screens are listed in `docs/spec/pos.md`
+- [x] MC-5: check in the browser as a cashier, a manager and an administrator on the production bundle (cafe and
+  retail tills, English, Amharic, Arabic). 19 flows pass; 14 faults found and fixed, each with a test or a screen
+  check: [record](audits/2026-12-22-pos-multi-currency-browser-check.md). The close of a shift answers
+  `currencies[]`; `GET /pos/payment-accounts` and `GET /returns/invoices/{id}` gained an optional key. The owner's
+  approval of the deviations and of the points in the record is open
+- [ ] Android till (planned separately)
+
 ## Company time zone (ADR-S105, V864; deviation from Nest)
 
 [ADR](adr/ADR-S105-company-time-zone.md). Each company's own time zone cuts its days, weeks, months, quarters and years

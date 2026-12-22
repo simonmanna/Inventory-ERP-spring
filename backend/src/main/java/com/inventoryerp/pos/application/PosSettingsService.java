@@ -45,7 +45,9 @@ public class PosSettingsService {
         String clearing = jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key ="
                         + " 'card_clearing' AND \"deletedAt\" IS NULL LIMIT 1")
                 .param(orgId).query(String.class).optional().orElse(null);
-        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"categoryKey\""
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"categoryKey\","
+                + " CASE WHEN upper(a.\"currencyId\") <> (SELECT upper(o.\"currencyCode\") FROM \"Organization\" o WHERE"
+                + " o.id = a.\"organizationId\") THEN upper(a.\"currencyId\") END AS \"otherCurrency\""
                 + " FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
                 + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL AND c.key IN ('cash', 'petty_cash', 'bank',"
                 + " 'mobile_money', 'current_asset') ORDER BY a.code ASC").param(orgId));
@@ -54,8 +56,13 @@ public class PosSettingsService {
             if ("current_asset".equals(a.get("categoryKey")) && !a.get("id").equals(clearing)) {
                 continue;
             }
-            out.add(Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"),
-                    "accountType", a.get("categoryKey")));
+            Map<String, Object> row = Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"),
+                    "accountType", a.get("categoryKey"));
+            if (a.get("otherCurrency") != null) {
+                // ADR-S106: an account held in another currency says so; every other row is the one it was.
+                row.put("currencyId", a.get("otherCurrency"));
+            }
+            out.add(row);
         }
         return out;
     }
@@ -279,6 +286,8 @@ public class PosSettingsService {
         out.put("serviceCharge", serviceChargeOf(config).toMap());
         // R-series: the retail till settings with their defaults (docs/spec/pos-retail.md).
         out.put("retail", RetailSettings.of(config.get("retail")).toMap());
+        // ADR-S106: tills that take other currencies (refund pay-out policies), with their defaults.
+        out.put("multiCurrency", MultiCurrencySettings.of(config.get("multiCurrency")).toMap());
         JsonNode approval = pricing.discountApproval();
         out.put("discountApproval", Obj.of("tier1",
                 PosSql.js(PricingPolicy.resolveDiscountThreshold(approval == null ? null : approval.get("tier1")))));
@@ -302,6 +311,12 @@ public class PosSettingsService {
     public RetailSettings retail() {
         Map<String, Object> config = moduleConfig(org());
         return RetailSettings.of(config == null ? null : config.get("retail"));
+    }
+
+    /** ADR-S106: this organisation's settings for tills that take other currencies (defaults when never saved). */
+    public MultiCurrencySettings multiCurrency() {
+        Map<String, Object> config = moduleConfig(org());
+        return MultiCurrencySettings.of(config == null ? null : config.get("multiCurrency"));
     }
 
     private static ServiceChargePolicy serviceChargeOf(Map<String, Object> config) {
@@ -358,6 +373,16 @@ public class PosSettingsService {
                 }
             }
             patch.put("retail", merged);
+        }
+        if (patch.get("multiCurrency") instanceof Map<?, ?> mc) {
+            // ADR-S106: a partial multiCurrency patch keeps the stored keys it does not name.
+            Map<String, Object> merged = new LinkedHashMap<>();
+            if (config.get("multiCurrency") instanceof Map<?, ?> old) {
+                merged.putAll(PosSql.map(old));
+            }
+            merged.putAll(PosSql.map(mc));
+            MultiCurrencySettings.validate(merged);
+            patch.put("multiCurrency", MultiCurrencySettings.of(merged).toMap());
         }
         config.putAll(patch);
         String json = EntityJson.toJson(config);

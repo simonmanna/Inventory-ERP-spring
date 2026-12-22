@@ -63,6 +63,7 @@ public class LedgerInvariantsCheck implements BeforeAllCallback, AfterAllCallbac
         Map<String, String> m = new java.util.LinkedHashMap<>();
         m.put("\"Asset\"", LedgerIntegrityService.FIXED_ASSETS);
         m.put("\"CashSession\"", LedgerIntegrityService.CASH_DRAWERS);
+        m.put("\"CashSessionCurrency\"", LedgerIntegrityService.CURRENCY_DRAWERS);
         m.put("\"CustomerDeposit\"", LedgerIntegrityService.CUSTOMER_DEPOSITS);
         m.put("\"GoodsReceiptNote\"", LedgerIntegrityService.GRNI);
         m.put("\"Expense\"", LedgerIntegrityService.EMPLOYEE_REIMBURSEMENTS);

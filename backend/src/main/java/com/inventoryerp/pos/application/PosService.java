@@ -123,6 +123,7 @@ public class PosService {
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         String cashSessionId = requireCashSession(input);
         input.put("cashSessionId", cashSessionId);
+        billing.preflightTill(input); // ADR-S106: before anything is written, so that a refusal can simply be sent again
         boolean isCredit = "credit".equals(input.get("settleMode"));
         preflightTip(input, isCredit);
         if (isCredit) {
@@ -212,6 +213,9 @@ public class PosService {
             ordered.put(k, out.get(k));
         }
         ordered.put("discountPercent", PosSql.js(effectiveDiscount));
+        if (out.get("changeLines") != null) {
+            ordered.put("changeLines", out.get("changeLines")); // ADR-S106: the change per currency
+        }
         if (pay != null && pay.get("tip") != null) {
             ordered.put("tip", pay.get("tip"));
         }
@@ -356,7 +360,7 @@ public class PosService {
     private static Map<String, Object> paymentDto(Map<String, Object> input) {
         Map<String, Object> d = new LinkedHashMap<>();
         for (String k : List.of("tenders", "paymentMethod", "amountTendered", "cashSessionId", "occurredAt",
-                "allowPartial", "tip")) {
+                "allowPartial", "tip", "change")) {
             if (input.get(k) != null) {
                 d.put(k, input.get(k));
             }
@@ -401,6 +405,9 @@ public class PosService {
         out.put("paymentIds", pay != null && pay.get("paymentIds") != null ? pay.get("paymentIds") : List.of());
         out.put("total", PosSql.js(total));
         out.put("change", change);
+        if (pay != null && pay.get("changeLines") != null) {
+            out.put("changeLines", pay.get("changeLines")); // ADR-S106: the change per currency
+        }
         out.put("settleMode", isCredit ? "credit" : "tender");
         out.put("amountDue", isCredit ? PosSql.js(total) : 0);
         out.put("receiptId", pay == null ? null : pay.get("receiptId"));
@@ -702,6 +709,7 @@ public class PosService {
         String orgId = org();
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
+        billing.preflightTill(input); // ADR-S106: before the first lock, so that a refusal can simply be sent again
         tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                 .params(tableId, orgId).query().listOfRows());
         String recovery = recoveryOrderId();
@@ -725,6 +733,7 @@ public class PosService {
         String orgId = org();
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
+        billing.preflightTill(input); // ADR-S106: before the first lock, so that a refusal can simply be sent again
         tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                 .params(orderId, orgId).query().listOfRows());
         Map<String, Object> order = orders.getOrder(orderId);
@@ -839,6 +848,9 @@ public class PosService {
         out.put("orderNumber", order.get("orderNumber"));
         for (String k : List.of("paymentIds", "total", "change", "settleMode", "amountDue")) {
             out.put(k, res.get(k));
+        }
+        if (res.get("changeLines") != null) {
+            out.put("changeLines", res.get("changeLines")); // ADR-S106: the change per currency
         }
         if (tableStatus != null) {
             out.put("tableStatus", tableStatus);

@@ -61,6 +61,13 @@ and the time filter of the dashboards counts "today" by it (compose passes it on
 name, never an offset. The JVM and the database session stay UTC; stored times do not change. Changing a company's zone
 is refused while it would move a posted entry into or out of a closed period.
 
+**Tills that take other currencies** ([ADR-S106](adr/ADR-S106-pos-multi-currency-tender.md)).
+`POS_MULTI_CURRENCY_ENABLED` is `false` by default: till currencies, their rates and drawer accounts cannot be set up
+(409 "Taking payment in other currencies is not switched on for this installation") and tills are told of no currency.
+The feature is built in phases; leave the variable off until the ADR's reconciliation gate (MC-3.5) has passed and the
+owner has signed it off. Switching it off again later stops new set-up and hides the currencies from the tills; rows
+already stored stay.
+
 Optional modules load only when their flag is on (`ENABLE_BEVERAGE`, `ENABLE_HR`, ...; mirror with
 `VITE_ENABLE_*` for the web build) and are then gated per tenant by its `OrganizationModule` rows.
 Performance & Goals (ADR-S104) is an add-on of HR: it is on wherever `ENABLE_HR` is on and needs no variable of its own.

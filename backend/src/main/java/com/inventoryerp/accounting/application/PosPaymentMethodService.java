@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -29,10 +30,14 @@ public class PosPaymentMethodService {
     private static final Map<String, String> KIND_LABEL = Map.of("cash", "Cash", "mobile_money", "Mobile Money",
             "card", "Card", "bank", "Bank", "store_credit", "Store Credit");
 
-    /** {@code PosPaymentMethodView}. */
+    /**
+     * {@code PosPaymentMethodView}. {@code accountCurrency} (ADR-S106) is the currency the account is held in when that
+     * is not the company's own, else null: the key is then left out, so the answer for a company without such an
+     * account is the one it was.
+     */
     public record View(String id, String code, String label, String kind, String provider, String accountId,
             String accountName, String accountCode, String icon, int sortOrder, boolean requiresReference,
-            boolean trackInShift, boolean isActive, Boolean synthetic) {
+            boolean trackInShift, boolean isActive, Boolean synthetic, String accountCurrency) {
 
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -51,6 +56,9 @@ public class PosPaymentMethodService {
             m.put("isActive", isActive);
             if (synthetic != null) {
                 m.put("synthetic", synthetic);
+            }
+            if (accountCurrency != null) {
+                m.put("accountCurrency", accountCurrency);
             }
             return m;
         }
@@ -250,7 +258,7 @@ public class PosPaymentMethodService {
     }
 
     private List<View> synthesize(String orgId) {
-        List<Map<String, Object>> accounts = jdbc.sql("SELECT a.id, a.code, a.name, c.key FROM \"Account\" a"
+        List<Map<String, Object>> accounts = jdbc.sql("SELECT a.id, a.code, a.name, c.key, a.\"currencyId\" FROM \"Account\" a"
                         + " JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
                         + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL"
                         + " AND c.key IN ('bank', 'mobile_money', 'current_asset') ORDER BY a.code ASC")
@@ -258,7 +266,7 @@ public class PosPaymentMethodService {
         String clearing = mapping(orgId, "card_clearing");
         List<View> out = new ArrayList<>();
         out.add(new View("synthetic:cash", "cash", "Cash", "cash", null, null, null, null, KIND_ICON.get("cash"), 0,
-                false, false, true, true));
+                false, false, true, true, null));
         for (Map<String, Object> a : accounts) {
             String key = (String) a.get("key");
             String kind = "current_asset".equals(key) ? "card" : key;
@@ -271,13 +279,13 @@ public class PosPaymentMethodService {
             out.add(new View("synthetic:" + id, kind + "_" + code, "current_asset".equals(key) ? "Card" : name, kind,
                     "mobile_money".equals(key) || "bank".equals(key) ? name : null, id, name, code,
                     KIND_ICON.getOrDefault(kind, "Wallet"), 0, "mobile_money".equals(kind) || "bank".equals(kind), true,
-                    true, true));
+                    true, true, otherCurrency(orgId, (String) a.get("currencyId"))));
         }
         if (clearing == null) {
             accounts.stream().filter(a -> "bank".equals(a.get("key"))).findFirst().ifPresent(bank -> out.add(new View(
                     "synthetic:card:" + bank.get("id"), "card_" + bank.get("code"), "Card", "card", null,
                     (String) bank.get("id"), (String) bank.get("name"), (String) bank.get("code"), KIND_ICON.get("card"), 0,
-                    false, true, true, true)));
+                    false, true, true, true, otherCurrency(orgId, (String) bank.get("currencyId")))));
         }
         return sort(out);
     }
@@ -298,7 +306,18 @@ public class PosPaymentMethodService {
         return new View(row.getId(), row.getCode(), row.getLabel(), row.getKind(), row.getProvider(), row.getAccountId(),
                 account == null ? null : account.getName(), account == null ? null : account.getCode(), icon,
                 row.getSortOrder() == null ? 0 : row.getSortOrder(), Boolean.TRUE.equals(row.getRequiresReference()),
-                Boolean.TRUE.equals(row.getTrackInShift()), Boolean.TRUE.equals(row.getIsActive()), null);
+                Boolean.TRUE.equals(row.getTrackInShift()), Boolean.TRUE.equals(row.getIsActive()), null,
+                account == null ? null : otherCurrency(row.getOrganizationId(), account.getCurrencyId()));
+    }
+
+    /** The account's currency when it is another one than the company's; the company's currency is read only then. */
+    private String otherCurrency(String orgId, String accountCurrency) {
+        if (accountCurrency == null || accountCurrency.isBlank()) {
+            return null;
+        }
+        String own = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(orgId)
+                .query(String.class).optional().orElse(null);
+        return own == null || accountCurrency.equalsIgnoreCase(own) ? null : accountCurrency.toUpperCase(Locale.ROOT);
     }
 
     private static String blankToNull(String s) {

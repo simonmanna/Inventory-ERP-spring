@@ -846,6 +846,21 @@ public class SyncPushService {
         return v instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
     }
 
+    /** ADR-S106: the per-currency rows of a shift op (floats at open, counts at close); {@code null} when absent. */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> rows(Object v) {
+        if (!(v instanceof List<?> list)) {
+            return null;
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object o : list) {
+            if (o instanceof Map<?, ?> m) {
+                out.add((Map<String, Object>) m);
+            }
+        }
+        return out;
+    }
+
     /**
      * IPR SW-7 / ADR-S088 (owner decision P15-1): the op's device time is accepted and flagged, never refused — a time
      * too far ahead is replaced by the server receive time ({@code clockSkew}), an old one is kept ({@code lateSync}).
@@ -879,7 +894,8 @@ public class SyncPushService {
                 Map<String, Object> session = cashSessions.open(new CashSessionService.OpenInput(
                         str(payload.get("openingSourceAccountId")), obj(payload.get("openingAccounts")),
                         str(payload.get("cashRegisterId")), decimal(payload.get("openingFloat")), str(payload.get("notes")),
-                        obj(payload.get("openingDenomination")), null, occurredAt, null, null, null, null));
+                        obj(payload.get("openingDenomination")), null, occurredAt, null, null, null, null,
+                        rows(payload.get("openingCurrencies"))));
                 String sessionId = (String) session.get("id");
                 if (PosSql.truthy(payload.get("clientId"))) {
                     clientIdMap.put(String.valueOf(payload.get("clientId")), sessionId);
@@ -903,7 +919,7 @@ public class SyncPushService {
                         str(payload.get("varianceStatus")), null, str(payload.get("approvedById")),
                         str(payload.get("approverEmail")), str(payload.get("managerPin")),
                         obj(payload.get("closingDenomination")), occurredAt, str(payload.get("sessionId")),
-                        str(payload.get("syncOverrideReason"))), false);
+                        str(payload.get("syncOverrideReason")), rows(payload.get("closingCurrencies"))), false);
                 m.put("id", closed == null ? null : closed.get("id"));
             }
             case "cash_session.movement" -> {
@@ -911,7 +927,7 @@ public class SyncPushService {
                         new CashSessionService.MovementInput(str(payload.get("counterpartAccountId")), null,
                                 str(payload.get("movementType")), decimal(payload.get("amount")), str(payload.get("reason")),
                                 occurredAt, str(payload.get("approvedById")), str(payload.get("approverEmail")),
-                                str(payload.get("managerPin"))));
+                                str(payload.get("managerPin")), str(payload.get("currency"))));
                 m.put("id", movement.get("id"));
             }
             case "cash_drawer.open" -> {
@@ -985,7 +1001,8 @@ public class SyncPushService {
                         ? billing.refundWithHeldStock(invoiceId, reason, str(payload.get("overrideById")),
                                 str(payload.get("overridePin")), str(payload.get("cashSessionId")), lines)
                         : billing.refund(invoiceId, reason, str(payload.get("overrideById")),
-                                str(payload.get("overridePin")), disposition, str(payload.get("cashSessionId")), lines);
+                                str(payload.get("overridePin")), disposition, str(payload.get("cashSessionId")), lines,
+                                null, str(payload.get("refundPolicy")));
                 if (holdStock) {
                     stockOps.holdRefundRestock(stockCtx(device, op), invoiceId, res == null ? null
                             : (String) res.get("refundId"), lines);
