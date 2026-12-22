@@ -218,6 +218,7 @@ const SerialLookupPage = lazy(() => import('@/pages/inventory/SerialLookupPage')
 const ProductImportPage = lazy(() => import('@/pages/products/ProductImportPage'));
 const CountSheetPrintPage = lazy(() => import('@/pages/inventory/CountSheetPrintPage'));
 const StockAdjustmentsPage = lazy(() => import('@/pages/inventory/StockAdjustmentsPage').then((m) => ({ default: m.StockAdjustmentsPage })));
+const StockOutsPage = lazy(() => import('@/pages/inventory/StockOutsPage').then((m) => ({ default: m.StockOutsPage })));
 const WastePage = lazy(() => import('@/pages/inventory/WastePage').then((m) => ({ default: m.WastePage })));
 const StockTransfersPage = lazy(() => import('@/pages/inventory/StockTransfersPage').then((m) => ({ default: m.StockTransfersPage })));
 const InventoryCountPage = lazy(() => import('@/pages/inventory/InventoryCountPage').then((m) => ({ default: m.InventoryCountPage })));
@@ -593,6 +594,7 @@ const appRoutes = (
             <Route path="/inventory/items/:productId" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryDetailPage /></RequirePermission>} />
             <Route path="/inventory/serial-lookup" element={<RequirePermission permission={PERMISSIONS.inventory.read}><SerialLookupPage /></RequirePermission>} />
             <Route path="/inventory/adjustments" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockAdjustmentsPage /></RequirePermission>} />
+            <Route path="/inventory/stock-outs" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockOutsPage /></RequirePermission>} />
             <Route path="/inventory/waste" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><WastePage /></RequirePermission>} />
             <Route path="/inventory/transfers" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockTransfersPage /></RequirePermission>} />
             <Route path="/inventory/reports" element={<RequireReport reportId="inventory.reports"><InventoryReportsPage /></RequireReport>} />

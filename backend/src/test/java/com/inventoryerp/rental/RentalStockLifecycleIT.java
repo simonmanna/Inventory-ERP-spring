@@ -238,7 +238,8 @@ class RentalStockLifecycleIT extends InventoryAuditSupport {
                 "agreementLineId", ag.get(2), "quantity", 1))));
         assertThat(again.status()).as(again.raw().body()).isEqualTo(400);
         assertThat(again.body().get("message").asString())
-                .isEqualTo("Cannot return 1 on agreement line " + ag.get(2) + ": only 0 still out");
+                .as("nothing is out any more, so the agreement is closed (INV-prod A8)")
+                .isEqualTo("Agreement status 'returned' cannot be returned");
         assertBooksGreen();
     }
 
@@ -272,5 +273,88 @@ class RentalStockLifecycleIT extends InventoryAuditSupport {
         assertThat(again.status()).as(again.raw().body()).isEqualTo(200);
         assertThat(onHand(p, outLoc)).isEqualByComparingTo("1");
         assertBooksGreen();
+    }
+
+    // ------------------------------------------------------------------ INV-prod A8
+
+    private String status(String agreementId) {
+        return okA(200, "GET", "/rental/agreements/" + agreementId, null).get("status").asString();
+    }
+
+    @Test
+    @DisplayName("INV-prod A8: returning 3 of 5 leaves the agreement partially returned; the last 2 close it")
+    void partialQuantityKeepsTheAgreementOpen() {
+        String p = rentable("A8-POOL", false, 8);
+        units(p, 8);
+        List<String> ag = checkedOut(List.of(Map.of("productId", p, "quantity", 5, "unitRate", 20)));
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("5");
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 3)));
+        assertThat(status(ag.get(0))).as("2 units are still out").isEqualTo("partially_returned");
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 2)));
+        assertThat(status(ag.get(0))).isEqualTo("returned");
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("0");
+        assertBooksGreen();
+    }
+
+    @Test
+    @DisplayName("INV-prod A8: units reported missing count as accounted for, as before")
+    void missingUnitsCloseTheAgreement() {
+        String p = rentable("A8-MISS", false, 8);
+        units(p, 8);
+        List<String> ag = checkedOut(List.of(Map.of("productId", p, "quantity", 5, "unitRate", 20)));
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 5, "quantityMissing", 2)));
+        assertThat(status(ag.get(0))).isEqualTo("returned");
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("2");
+    }
+
+    @Test
+    @DisplayName("INV-prod A8 (review): units reported missing after the other line came back keep the agreement open,"
+            + " so they can still come back")
+    void missingAfterTheOtherLineStaysReturnable() {
+        String p = rentable("A8-LATE", false, 8);
+        units(p, 8);
+        String q = rentable("A8-LATE2", false, 3);
+        units(q, 3);
+        List<String> ag = checkedOut(List.of(Map.of("productId", p, "quantity", 5, "unitRate", 20),
+                Map.of("productId", q, "quantity", 1, "unitRate", 20)));
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(2), "quantity", 1)));
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 5, "quantityMissing", 2)));
+        assertThat(status(ag.get(0))).as("2 units reported missing are still out").isEqualTo("partially_returned");
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("2");
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 2)));
+        assertThat(status(ag.get(0))).isEqualTo("returned");
+        assertThat(onHand(p, outLoc)).isEqualByComparingTo("0");
+        assertBooksGreen();
+    }
+
+    @Test
+    @DisplayName("INV-prod A8: two lines returned on different days close the agreement once nothing is out")
+    void linesReturnedSeparatelyClose() {
+        String p = rentable("A8-TWO", false, 3);
+        List<String> u = units(p, 2);
+        List<String> ag = checkedOut(List.of(Map.of("productId", p, "unitId", u.get(0), "unitRate", 20),
+                Map.of("productId", p, "unitId", u.get(1), "unitRate", 20)));
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 1)));
+        assertThat(status(ag.get(0))).isEqualTo("partially_returned");
+        returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(2), "quantity", 1)));
+        assertThat(status(ag.get(0))).isEqualTo("returned");
+    }
+
+    @Test
+    @DisplayName("INV-prod A8: one inspection naming a return line twice is refused and moves nothing")
+    void duplicateInspectionLineIsRefused() {
+        String p = rentable("A8-DUP", false, 8);
+        units(p, 8);
+        List<String> ag = checkedOut(List.of(Map.of("productId", p, "quantity", 5, "unitRate", 20)));
+        List<String> ret = returned(ag.get(0), List.of(Map.of("agreementLineId", ag.get(1), "quantity", 5)));
+        // stock of another return waiting in RENT-CLEAN, which a second move would take
+        List<String> other = checkedOut(List.of(Map.of("productId", p, "quantity", 3, "unitRate", 20)));
+        returned(other.get(0), List.of(Map.of("agreementLineId", other.get(1), "quantity", 3)));
+        assertThat(onHand(p, cleanLoc)).isEqualByComparingTo("8");
+        Res twice = api("POST", "/rental/returns/" + ret.get(0) + "/inspect", Map.of("items", List.of(
+                Map.of("returnLineId", ret.get(1)), Map.of("returnLineId", ret.get(1)))));
+        assertThat(twice.status()).as(twice.raw().body()).isEqualTo(400);
+        assertThat(onHand(p, cleanLoc)).isEqualByComparingTo("8");
+        assertThat(onHand(p, stockLoc)).isEqualByComparingTo("0");
     }
 }
