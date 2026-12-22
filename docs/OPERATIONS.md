@@ -161,6 +161,11 @@ curl -fsS http://localhost:3001/api/v1/health/ready
 The `seed` profile is for demos: it creates the company `DEMO` with sample staff whose passwords and PINs are in this
 repository. For real customers leave it out and follow `docs/runbooks/inventory-production-server.md`.
 
+Creating a company (`POST /api/v1/organizations/bootstrap`) is a step for the server itself: nginx answers it with 404
+(the web image's `infra/docker/nginx.conf`, and the site snippet on the live test server since 2026-12-22). Call it on the
+server against `http://127.0.0.1:3001`, as the runbook's step 5 shows. The demo seeders in `tools/demo-data` already
+use that address.
+
 ## 4. Upgrade and rollback
 
 Scripted (Linux/macOS: `scripts/upgrade.sh`, Windows: `scripts/upgrade.ps1`):

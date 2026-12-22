@@ -67,9 +67,11 @@ table) and the backup login.
 `POST /api/v1/organizations/bootstrap` creates the first company. It is a setup step for the server itself: close it to
 the internet **before** the domain goes live.
 
+The web image's nginx (`infra/docker/nginx.conf`) already does this. On a server with its own nginx, add the same
+rule to the site, above `location /api/`:
+
 ```nginx
-# in the https server block, above "location /api/"
-location = /api/v1/organizations/bootstrap { return 404; }
+location ~* ^/api/v1/organizations/bootstrap { return 404; }
 ```
 
 From the server:
