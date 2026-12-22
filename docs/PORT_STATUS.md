@@ -2370,8 +2370,10 @@ the one before it has been reviewed.
 - [x] MC-2: tender in a till currency (cash, mobile money, bank), change legs at the sell rate with the exchange
   difference posted, three refund pay-out policies, receipts, offline replay (V872–V873; no new route: optional fields
   on checkout, tab settle, invoice payment, split-bill settle and refund). `PosTillCurrencySaleIT` proves ADR examples
-  A, B and C to the unit. Shifts still count the functional drawer only until MC-3
-- [ ] MC-3: shift per currency (open, movements, close, over/short, banking, X/Z reports)
+  A, B and C to the unit
+- [x] MC-3: shift per currency (V874; no new route: optional fields on shift open, close, force-close, handover,
+  movement and banking). Float, movements, count and over/short per drawer, posted at carrying value; banking within
+  the currency or as an exchange; reconciliation, X and Z reports carry a block per currency. `PosTillShiftCurrencyIT`
 - [ ] MC-3.5: reconciliation gate, then sign-off
 - [ ] MC-4: web tills (payment screen, set-up, shift screens, am and ar, offline)
 - [ ] MC-5: check in the browser as a cashier; owner approval of the deviations

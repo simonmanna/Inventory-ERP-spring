@@ -46,6 +46,14 @@ public class SessionReconciliation {
     private final PostingService posting;
     private final AuditService audit;
 
+    private CashSessionCurrencies sessionCurrencies;
+
+    /** ADR-S106 (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSessionCurrencies(CashSessionCurrencies sessionCurrencies) {
+        this.sessionCurrencies = sessionCurrencies;
+    }
+
     public SessionReconciliation(JdbcClient jdbc, PosPaymentMethodService paymentMethods, PostingService posting,
             AuditService audit) {
         this.jdbc = jdbc;
@@ -644,8 +652,26 @@ public class SessionReconciliation {
         report.put("byCategory", new ArrayList<>(categories.values()));
         report.put("refunds", refundEvents);
 
+        // ADR-S106 rule 11: each drawer of another currency. While the shift is open, what it should hold (float and
+        // movements) is what its ledger holds; a difference means a movement that never reached the ledger, or the
+        // reverse, and blocks the close like the same check on the functional drawer.
+        List<Map<String, Object>> otherDrawers = sessionCurrencies == null ? List.of()
+                : sessionCurrencies.block(organizationId, sessionId);
+        for (Map<String, Object> d : otherDrawers) {
+            if (open && new BigDecimal((String) d.get("expectedCash"))
+                    .compareTo(new BigDecimal((String) d.get("ledgerBalance"))) != 0) {
+                issues.add("The " + d.get("currency") + " drawer movements differ from its ledger balance");
+            }
+        }
+        if (!otherDrawers.isEmpty()) {
+            report.put("currencies", otherDrawers);
+        }
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ledgerCash", plain(ledgerCash));
+        if (!otherDrawers.isEmpty()) {
+            out.put("currencies", otherDrawers);
+        }
         out.put("unsettledOrders", unsettledOrders);
         out.put("openOrderCount", unsettledOrders);
         out.put("openOrders", openOrders);
@@ -738,6 +764,17 @@ public class SessionReconciliation {
     public static Map<String, Object> blind(Map<String, Object> evidence, Object drawerAccountId) {
         evidence.put("ledgerCash", null);
         evidence.put("blind", true);
+        // ADR-S106: the same for each drawer of another currency (the currency and its drawer account stay)
+        for (Object block : new Object[] {evidence.get("currencies"),
+                evidence.get("report") instanceof Map<?, ?> r ? r.get("currencies") : null}) {
+            if (block instanceof List<?> rows) {
+                for (Object o : rows) {
+                    if (o instanceof Map<?, ?> row) {
+                        CashSessionCurrencies.blind((Map<String, Object>) row);
+                    }
+                }
+            }
+        }
         blindCashRows(evidence.get("byMethod"));
         if (evidence.get("accounts") instanceof List<?> accounts) {
             for (Object o : accounts) {

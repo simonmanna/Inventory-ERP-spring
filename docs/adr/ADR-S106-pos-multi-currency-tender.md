@@ -288,7 +288,7 @@ been reviewed.
 | MC-0 | This ADR, number reservations | none |
 | MC-1 (built) | Till rates (two types, reason, history, guard, policy context), till currencies, drawer accounts, denominations, refund-policy setting, release switch, their routes | V870 rate types and guard; V871 till set-up tables |
 | MC-2 (built) | Tender in a till currency, change legs, refunds, receipts, offline replay | V872 drawer movement type `change`; V873 tender columns on `Payment`, `PosCashOutLine`, `CashCurrencyMovement` |
-| MC-3 | Shift per currency: open, movements, close, over/short, banking, X/Z reports | shift currency tables |
+| MC-3 (built) | Shift per currency: open, movements, close, over/short, banking, X/Z reports | V874 `CashSessionCurrency` |
 | MC-3.5 | The reconciliation gate. Stop for sign-off | none expected |
 | MC-4 | Web tills: payment screen, set-up, shift screens, languages, offline | none |
 | MC-5 | Check in the browser as a cashier, documents | none |
@@ -319,6 +319,25 @@ How MC-2 was built, where the rules above left a choice:
   `offline_till_rate_variance`. Change the till did not state is completed in the functional currency.
 - **Receipts** print the company's own currency code where the Nest receipt printed `UGX` for every company, one line
   per tender in another currency (`USD 100 @ 4,500:`), and the change per currency when any of it left in another one.
+
+How MC-3 was built, where the rules above left a choice:
+
+- **One row per drawer and shift** (`CashSessionCurrency`): float, and at the close expected, counted, difference and
+  its functional value. A database guard freezes a row once it is counted. The functional drawer keeps its columns.
+- **A till that knows nothing of other currencies keeps working.** A drawer the opening does not name opens with its
+  ledger balance and nothing is posted. A drawer named after the shift opened gets its row with its first movement.
+- **Counts that differ at opening** follow the rule of the functional drawer: more cash than the ledger needs its
+  source (an account held in the same currency) or `autoAdjust`; less needs `autoAdjust`, a reason and an approver.
+- **A drawer that should hold money must be counted**; an empty one that stayed empty counts as zero. The exception is
+  a close made offline by a till that sends no counts: it is accepted, the drawer stays uncounted and the next shift
+  opens with its ledger balance.
+- **The threshold adds up absolute differences**, each at its carrying value, so an over in one currency cannot hide a
+  short in another.
+- **An exchange is not a drawer movement.** A pay-in or pay-out of another currency goes to or comes from an account
+  held in that currency, or one that is not cash or bank. Banking into a functional bank is the one exchange a shift
+  makes, and it states what the bank credited.
+- **One register, one drawer account per currency.** Treasury moves, expense payments and petty cash refuse a
+  till-currency drawer account, as they refuse a register's functional drawer.
 
 The payment screen of MC-4 shows only: currency, amount received, its functional value, what is still owed, change due,
 suggested change, and the rate in one line. No setting can be reached from it. It is accepted when a foreign cash sale
@@ -360,6 +379,9 @@ All are additions. A client that sends none of the new fields is served as befor
 | 10 | Responses carry `change` as one number | `change` stays the value in the company's currency; `changeLines[]` is added when a tender or a leg was in another currency, and a refund adds `refundPolicy` and `payoutLines[]` (built in MC-2) |
 | 11 | Drawer movement types: sale, refund, supplier_payment, pay_in, pay_out, adjustment | One more, `change`, written only for a tender in another currency whose change left the functional drawer (built in MC-2) |
 | 12 | Every receipt prints `UGX` before its amounts | The company's own currency code. A company with UGX books prints what it printed (built in MC-2) |
+| 13 | Shift open, close, force-close, handover, movement and banking take functional amounts only | Optional `openingCurrencies[]`, `closingCurrencies[]`, `currency`, `receivedAmount`; shift reads gain `currencies[]` and `currencyMovements[]` when the shift has a drawer of another currency (built in MC-3) |
+| 14 | The variance approval threshold compares the functional difference | It compares the functional difference plus the absolute difference of each other currency at its carrying value (built in MC-3) |
+| 15 | A cash or bank account can be the drawer of any number of registers for another currency (MC-1) | One register per drawer account and currency; treasury, expenses and petty cash refuse such an account (built in MC-3) |
 
 ## Points still open for the owner
 
@@ -375,3 +397,10 @@ All are additions. A client that sends none of the new fields is served as befor
    chooses the policy, not the amounts.
 9. An offline sale whose price the server corrected keeps its tenders; the difference is booked as change in the
    functional currency and shows as cash over at the count, as it does today for functional cash.
+10. The approval threshold at close adds up the absolute differences of all currencies (MC-3). The alternative, the
+    net of overs and shorts, would let an over in one currency hide a short in another.
+11. A close made offline by a till that sends no count for a drawer of another currency is accepted and leaves that
+    drawer uncounted (MC-3); the web till always sends the counts. The alternative is to refuse it, which leaves a
+    shift open on the server until someone closes it by hand.
+12. Changing money at the drawer (a pay-in of one currency against cash of another) is not offered (MC-3); a shop buys
+    or sells currency through treasury, and a shift only banks.

@@ -1307,7 +1307,7 @@ Tests: `PosTillCatalogIT` (7, open tills: what a waiter sees, refusal without `p
 organisation, a closed shift is not offered), `PosReceiptHeaderTest` (2), web `w5-join-till.test.ts` (7).
 Evidence: `docs/audits/2026-12-08-pos-terminals-readiness.md` ("Wave 5").
 
-### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 and MC-2 built)
+### Multi-currency tender (ADR-S106; design accepted 2026-12-21, MC-1 to MC-3 built)
 
 A till will take payment in several currencies in one sale and give change in any currency its drawer holds
 ([ADR](../adr/ADR-S106-pos-multi-currency-tender.md): rules, three numeric proofs, phases MC-0 to MC-5). Nest has no
@@ -1316,9 +1316,8 @@ owner's approval. All are additions: a client that sends none of the new fields 
 with no till currency sees nothing of the feature.
 
 A request that names no till currency keeps the present rule: a tender into an account held in another currency is
-refused with "POS tenders must use the organization currency; convert foreign currency through treasury first". Until
-MC-3 is merged a shift counts the functional drawer only. Each phase adds its own entry here with its routes, messages
-and tests.
+refused with "POS tenders must use the organization currency; convert foreign currency through treasury first". Each
+phase adds its own entry here with its routes, messages and tests.
 
 #### MC-1: set-up (V870–V871). No sale, shift or receipt reads it yet
 
@@ -1376,8 +1375,9 @@ covered by `AuthorizationMatrixIT` and `GetRouteSweepIT`, and the three new tabl
 
 #### MC-2: taking payment, change and refunds (V872–V873). No new route
 
-Optional fields on `POST /pos/checkout`, `POST /pos/tabs/{tableId}/settle`, `POST /pos/invoices/{id}/payments` and
-`POST /pos/split-bills/{billId}/settle`; a request without them runs the code it ran before.
+Optional fields on `POST /pos/checkout`, `POST /pos/tabs/{tableId}/settle`, `POST /pos/orders/{id}/settle`,
+`POST /pos/invoices/{id}/payments` and `POST /pos/split-bills/{billId}/settle`; a request without them runs the code it
+ran before.
 
 | Field | Meaning |
 |---|---|
@@ -1436,6 +1436,79 @@ rate), change in another currency from functional cash, the refusals above, a ch
 another currency and its refund, example C (the three refund policies after the rate moved), the cap at what was
 received, the unchanged journal of a functional sale, the release switch, an offline sale that keeps its rate. Each
 ends with the shift's reconciliation free of issues.
+
+#### MC-3: the shift per currency (V874). No new route
+
+A shift has one row (`CashSessionCurrency`) per drawer it counts: every drawer of its register whose currency is
+offered to tills, or that holds money. The functional drawer keeps its columns on `CashSession`. A drawer named after
+the shift opened gets its row with its first movement (its float is what the ledger held before the shift's entries).
+A drawer account belongs to one register: "Account A is already the drawer of register R; each register needs its own
+drawer account". Treasury moves, expense payments and petty cash refuse a till-currency drawer account as they refuse
+a register's functional drawer.
+
+Optional fields (a request without them is served as before):
+
+| Route | Field | Meaning |
+|---|---|---|
+| `POST /cash-sessions/open` | `openingCurrencies[]`: `currency`, `amount`, `sourceAccountId?`, `denomination?` | What a drawer holds. Left out, the drawer opens with its ledger balance and nothing is posted |
+| `POST /cash-sessions/close`, `POST /cash-sessions/{id}/force-close`, `POST /pos/shift/handover` | `closingCurrencies[]`: `currency`, `counted`, `denomination?` | The count of a drawer |
+| `POST /cash-sessions/movement` | `currency` | The drawer the pay-in, pay-out or adjustment is of |
+| `POST /cash-sessions/{id}/banking` | `currency`, `receivedAmount` | Bank a drawer of another currency; `receivedAmount` is what a bank in the functional currency credited |
+| `GET /pos/till-currencies` | query `cashSessionId` | Adds `drawerHolds` to each currency (the functional one too) and `blind` |
+| sync ops `cash_session.open`, `cash_session.close`, `cash_session.movement` | the same fields in the payload | |
+
+Rules:
+
+- **Open.** A count above the ledger needs `sourceAccountId` (a cash or bank account held in the same currency; the
+  money moves at that account's carrying value) or `autoAdjust` (in against the cash clearing account at the buy rate
+  in force). A count below the ledger needs `autoAdjust`, a reason and an approver, as for the functional drawer (out
+  to the clearing account at the drawer's carrying value); the refusals `OPENING_SHORTAGE_REASON_REQUIRED` and
+  `MANAGER_APPROVAL_REQUIRED` then list the short drawers under `currencies`.
+- **What a drawer should hold** = its float + cash in − change − refunds + pay-ins − pay-outs ± adjustments, from
+  `CashCurrencyMovement`. While the shift is open this must equal the drawer's ledger balance in the currency;
+  otherwise the reconciliation carries the issue "The CCY drawer movements differ from its ledger balance", which
+  blocks the close like the same check on the functional drawer.
+- **Close, force-close, handover.** A drawer that should hold money must be counted: 400 `code: CURRENCY_NOT_COUNTED`
+  with `currencies`. A drawer that should be empty counts as zero when left out. Any difference needs the variance
+  reason. The approval threshold compares the functional difference plus each other difference at its carrying value,
+  all as absolute amounts, so an over in one currency does not hide a short in another. Each difference is posted to
+  `cash_short_over` (source `cash_session_variance`, key `cash_session_variance:<session>:<CCY>`): a short leaves at
+  the drawer's carrying value, an over comes in at its carrying rate (the buy rate in force when the drawer is empty).
+  A count is frozen by a database guard. A handover gives each drawer to the incoming shift with what was counted.
+- **A close made offline** that names no count for a drawer is not refused when it is replayed: that drawer stays
+  uncounted, its money stays on the ledger, and the next shift opens with it.
+- **Pay-in, pay-out, adjustment.** The counterpart is a cash or bank account held in the same currency (the money moves
+  at carrying value) or an account that is not cash or bank (equity, liability, expense; a pay-in then comes in at the
+  buy rate, a pay-out leaves at carrying value). A cash or bank account of another currency is refused: that is an
+  exchange. Approval, reason and ownership rules are those of the functional drawer. Rows go to
+  `CashCurrencyMovement` (journal source `cash_currency_movement`).
+- **Banking.** Into a bank held in the same currency: a plain move at carrying value. Into a bank in the functional
+  currency: an exchange, `receivedAmount` required, the difference to the carrying value on `fx_gain` / `fx_loss`. A
+  bank of a third currency is refused. From an open shift it is a `pay_out` movement; after the close it is a journal
+  entry with source `cash_session_banking`, as for the functional drawer.
+- **Reports.** `GET /cash-sessions/{id}/reconciliation`, the X report and the Z snapshot gain `currencies[]` (per
+  drawer: `openingFloat`, `cashCollected`, `changeGiven`, `cashRefunds`, `payInsTotal`, `payOutsTotal`, `adjustments`,
+  `expectedCash`, `ledgerBalance`, `carryingValue`, and after the close `closingCounted`, `closingExpected`,
+  `closingDifference`, `closingDifferenceBase`). `GET /cash-sessions/{id}` gains the same list,
+  `GET /cash-sessions/{id}/movements` gains `currencyMovements[]` with a running total per currency, and
+  `GET /cash-sessions/{id}/expected` gains `currencies` (code → amount). All are absent for a shift without such a
+  drawer. A cashier who closes blind gets the amounts as `null`.
+
+Messages: "Count the CCY drawer before closing" (`CURRENCY_NOT_COUNTED`) · "This shift has no CCY drawer" · "The
+closing count names CCY twice" · "The opening float names CCY twice" · "Register R has no CCY drawer. Name its CCY
+drawer account under till currencies" · "The CCY count is above the drawer ledger (N). Choose the account the added
+CCY came from" · "The CCY count is below the drawer ledger (N). Reconcile the prior count or record the removal before
+opening" · "Choose a cash safe or bank account held in CCY as the source of the CCY float" · "The CCY drawer does not
+contain enough cash for this movement" · "Account A is not held in CCY; a CCY drawer movement goes to or comes from a
+cash or bank account held in CCY" · "A correction to a closed shift is recorded in the company's currency" · "Deposit
+CCY N exceeds the CCY on hand M" · "Bank CCY into an account held in CCY or in the company's currency; account A is
+held in OTHER" · "State what the bank credited in BASE for the CCY N (receivedAmount)" · "CCY has no approved till
+rate to value this cash at" · "The CCY drawer of this shift is already counted".
+
+Tests: `PosTillShiftCurrencyIT` — a close with three counts (refusals, over and short posted at carrying value, the Z
+snapshot, the frozen count), the threshold over all currencies, the next shift opening with what the drawers hold and
+with counts that differ, pay-in / pay-out / adjustment / banking (same currency, exchange, third currency, after the
+close) and the treasury guard, a handover, a drawer named after the shift opened, an offline close without counts.
 
 ## Status
 

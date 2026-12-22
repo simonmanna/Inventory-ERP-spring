@@ -56,13 +56,36 @@ public class CashSessionService {
     /** Open body. */
     public record OpenInput(String openingSourceAccountId, Map<String, Object> openingAccounts, String cashRegisterId,
             BigDecimal openingFloat, String notes, Map<String, Object> openingDenomination, Boolean autoAdjust,
-            String occurredAt, String adjustmentReason, String approvedById, String approverEmail, String managerPin) {}
+            String occurredAt, String adjustmentReason, String approvedById, String approverEmail, String managerPin,
+            List<Map<String, Object>> openingCurrencies) {
+
+        /** Without counts of other currencies: each such drawer opens with its ledger balance (ADR-S106). */
+        public OpenInput(String openingSourceAccountId, Map<String, Object> openingAccounts, String cashRegisterId,
+                BigDecimal openingFloat, String notes, Map<String, Object> openingDenomination, Boolean autoAdjust,
+                String occurredAt, String adjustmentReason, String approvedById, String approverEmail,
+                String managerPin) {
+            this(openingSourceAccountId, openingAccounts, cashRegisterId, openingFloat, notes, openingDenomination,
+                    autoAdjust, occurredAt, adjustmentReason, approvedById, approverEmail, managerPin, null);
+        }
+    }
 
     /** Close / force-close body. */
     public record CloseInput(Map<String, Object> closingAccounts, Map<String, Object> uncountedAccounts,
             BigDecimal pendingSyncCount, BigDecimal closingCounted, String notes, String varianceReason,
             String varianceStatus, Boolean autoAdjustCash, String approvedById, String approverEmail, String managerPin,
-            Map<String, Object> closingDenomination, String occurredAt, String sessionId, String syncOverrideReason) {
+            Map<String, Object> closingDenomination, String occurredAt, String sessionId, String syncOverrideReason,
+            List<Map<String, Object>> closingCurrencies) {
+        /** Without counts of other currencies (ADR-S106): refused when such a drawer should hold money. */
+        public CloseInput(Map<String, Object> closingAccounts, Map<String, Object> uncountedAccounts,
+                BigDecimal pendingSyncCount, BigDecimal closingCounted, String notes, String varianceReason,
+                String varianceStatus, Boolean autoAdjustCash, String approvedById, String approverEmail,
+                String managerPin, Map<String, Object> closingDenomination, String occurredAt, String sessionId,
+                String syncOverrideReason) {
+            this(closingAccounts, uncountedAccounts, pendingSyncCount, closingCounted, notes, varianceReason,
+                    varianceStatus, autoAdjustCash, approvedById, approverEmail, managerPin, closingDenomination,
+                    occurredAt, sessionId, syncOverrideReason, null);
+        }
+
         /** Without a sync dead-letter override (ADR-S083 S5). */
         public CloseInput(Map<String, Object> closingAccounts, Map<String, Object> uncountedAccounts,
                 BigDecimal pendingSyncCount, BigDecimal closingCounted, String notes, String varianceReason,
@@ -84,11 +107,27 @@ public class CashSessionService {
     /** Manual drawer movement. */
     public record MovementInput(String counterpartAccountId, String correctionOfSessionId, String movementType,
             BigDecimal amount, String reason, String occurredAt, String approvedById, String approverEmail,
-            String managerPin) {}
+            String managerPin, String currency) {
+
+        /** A movement of the functional drawer. */
+        public MovementInput(String counterpartAccountId, String correctionOfSessionId, String movementType,
+                BigDecimal amount, String reason, String occurredAt, String approvedById, String approverEmail,
+                String managerPin) {
+            this(counterpartAccountId, correctionOfSessionId, movementType, amount, reason, occurredAt, approvedById,
+                    approverEmail, managerPin, null);
+        }
+    }
 
     /** Banking body. */
     public record BankDepositInput(String destinationAccountId, BigDecimal amount, String bankName, String reference,
-            BigDecimal remainingFloat, String notes, BigDecimal exchangeRate) {
+            BigDecimal remainingFloat, String notes, BigDecimal exchangeRate, String currency,
+            BigDecimal receivedAmount) {
+
+        /** Out of the functional drawer. */
+        public BankDepositInput(String destinationAccountId, BigDecimal amount, String bankName, String reference,
+                BigDecimal remainingFloat, String notes, BigDecimal exchangeRate) {
+            this(destinationAccountId, amount, bankName, reference, remainingFloat, notes, exchangeRate, null, null);
+        }
 
         /** Into a functional-currency bank. */
         public BankDepositInput(String destinationAccountId, BigDecimal amount, String bankName, String reference,
@@ -128,16 +167,35 @@ public class CashSessionService {
     public record HandoverInput(String cashRegisterId, BigDecimal closingCounted, String incomingUserId,
             String varianceReason, BigDecimal openingFloat, String notes, String approvedById,
             Map<String, Object> closingDenomination, Map<String, Object> closingAccounts,
-            Map<String, Object> uncountedAccounts) {}
+            Map<String, Object> uncountedAccounts, List<Map<String, Object>> closingCurrencies) {
+
+        /** Without counts of other currencies (ADR-S106). */
+        public HandoverInput(String cashRegisterId, BigDecimal closingCounted, String incomingUserId,
+                String varianceReason, BigDecimal openingFloat, String notes, String approvedById,
+                Map<String, Object> closingDenomination, Map<String, Object> closingAccounts,
+                Map<String, Object> uncountedAccounts) {
+            this(cashRegisterId, closingCounted, incomingUserId, varianceReason, openingFloat, notes, approvedById,
+                    closingDenomination, closingAccounts, uncountedAccounts, null);
+        }
+    }
+
+    private CashSessionCurrencies sessionCurrencies;
+
+    /** ADR-S106 (setter: keeps the constructor of this widely used service unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSessionCurrencies(CashSessionCurrencies sessionCurrencies) {
+        this.sessionCurrencies = sessionCurrencies;
+    }
 
     private record Approval(String verifiedManagerId, String approverId, String approverEmail, String managerPin) {}
 
     private record Closing(Map<String, Object> reconciliation, Map<String, Map<String, Object>> closingAccounts,
             BigDecimal expected, BigDecimal difference, String reason, String varianceStatus, String approvedById,
-            String autoDirection, BigDecimal autoAmount) {
+            String autoDirection, BigDecimal autoAmount, List<CashSessionCurrencies.Close> currencies) {
 
         Closing withRecomputed(Map<String, Object> rec, BigDecimal exp, BigDecimal diff) {
-            return new Closing(rec, closingAccounts, exp, diff, reason, varianceStatus, approvedById, autoDirection, autoAmount);
+            return new Closing(rec, closingAccounts, exp, diff, reason, varianceStatus, approvedById, autoDirection,
+                    autoAmount, currencies);
         }
     }
 
@@ -368,6 +426,13 @@ public class CashSessionService {
             BigDecimal funding = openingFloat.subtract(ledger);
             boolean autoAdjust = Boolean.TRUE.equals(dto.autoAdjust());
             String clearingId = autoAdjust ? drawerAdjustmentClearing(drawerId) : null;
+            // ADR-S106 rule 11: the drawers of other currencies open with the shift. One the request does not name
+            // opens with its ledger balance; a count below the ledger follows the rule of the functional drawer.
+            List<CashSessionCurrencies.Opening> otherDrawers = sessionCurrencies.planOpening(
+                    (String) register.get("id"), (String) register.get("code"), dto.openingCurrencies(), autoAdjust);
+            List<Map<String, Object>> otherShortages = otherDrawers.stream().filter(o -> o.funding().signum() < 0)
+                    .map(o -> body("currency", o.currency(), "drawerLedger", plain(o.ledger()), "shortage",
+                            plain(o.funding().abs()))).toList();
             if (funding.signum() < 0 && !autoAdjust) {
                 throw ApiException.badRequest("Opening count is below the drawer ledger. Reconcile the prior count or"
                         + " record the removal before opening");
@@ -378,19 +443,28 @@ public class CashSessionService {
             // a reason and a cash_session:approve_variance holder: the opener when they hold it, else a manager PIN.
             String adjustmentReason = null;
             String adjustmentApprover = null;
-            if (funding.signum() < 0) {
+            if (funding.signum() < 0 || !otherShortages.isEmpty()) {
+                BigDecimal shortage = funding.signum() < 0 ? funding.abs() : BigDecimal.ZERO;
                 adjustmentReason = firstText(dto.adjustmentReason(), dto.notes());
                 if (adjustmentReason == null) {
-                    throw bad(body("code", "OPENING_SHORTAGE_REASON_REQUIRED", "message",
+                    Map<String, Object> refusal = body("code", "OPENING_SHORTAGE_REASON_REQUIRED", "message",
                             "Explain why the drawer holds less than its ledger before opening",
-                            "drawerLedger", plain(ledger), "shortage", plain(funding.abs())));
+                            "drawerLedger", plain(ledger), "shortage", plain(shortage));
+                    if (!otherShortages.isEmpty()) {
+                        refusal.put("currencies", otherShortages);
+                    }
+                    throw bad(refusal);
                 }
                 if (permissionsOf(userId).contains(Permissions.CASH_SESSION__APPROVE_VARIANCE)) {
                     adjustmentApprover = userId;
                 } else if (dto.approvedById() == null && dto.approverEmail() == null) {
-                    throw bad(body("code", "MANAGER_APPROVAL_REQUIRED", "message",
+                    Map<String, Object> refusal = body("code", "MANAGER_APPROVAL_REQUIRED", "message",
                             "Removing cash from the drawer at opening requires manager approval",
-                            "drawerLedger", plain(ledger), "shortage", plain(funding.abs())));
+                            "drawerLedger", plain(ledger), "shortage", plain(shortage));
+                    if (!otherShortages.isEmpty()) {
+                        refusal.put("currencies", otherShortages);
+                    }
+                    throw bad(refusal);
                 } else {
                     adjustmentApprover = (String) assertManagerApproval(dto.approvedById(), dto.approverEmail(), dto.managerPin(), userId,
                             Permissions.CASH_SESSION__APPROVE_VARIANCE, "removing cash from the drawer at opening").get("id");
@@ -442,7 +516,17 @@ public class CashSessionService {
                         List.of(PostingRequest.Line.debit(clearingId, plain(funding.abs()), null),
                                 PostingRequest.Line.credit(drawerId, plain(funding.abs()), null))));
             }
+            sessionCurrencies.open(id, (String) register.get("branchId"), otherDrawers, clearingId, at,
+                    adjustmentReason);
             Map<String, Object> values = body("cashRegisterId", dto.cashRegisterId(), "openingFloat", plain(openingFloat));
+            if (!otherDrawers.isEmpty()) {
+                values.put("currencies", otherDrawers.stream().map(o -> body("currency", o.currency(), "openingFloat",
+                        plain(o.amount()), "drawerLedger", plain(o.ledger()))).toList());
+                if (!otherShortages.isEmpty() && funding.signum() >= 0) {
+                    values.put("adjustmentReason", adjustmentReason);
+                    values.put("adjustmentApprovedById", adjustmentApprover);
+                }
+            }
             if (funding.signum() != 0) {
                 values.put("autoAdjusted", autoAdjust);
                 values.put("drawerLedger", plain(ledger));
@@ -508,7 +592,8 @@ public class CashSessionService {
             Closing closing = validateClosing(s, counted, dto.closingAccounts(), dto.uncountedAccounts(),
                     dto.varianceReason(), Boolean.TRUE.equals(dto.autoAdjustCash()),
                     force ? new Approval(actorId, null, null, null)
-                            : new Approval(null, dto.approvedById(), dto.approverEmail(), dto.managerPin()), false);
+                            : new Approval(null, dto.approvedById(), dto.approverEmail(), dto.managerPin()), false,
+                    dto.closingCurrencies());
             if (closing.autoDirection() != null) {
                 applyClosingCashAdjustment(s, closing.autoDirection(), closing.autoAmount());
                 BigDecimal expected = computeExpected(s);
@@ -582,7 +667,8 @@ public class CashSessionService {
                 throw ApiException.badRequest("Incoming cashier not found");
             }
             Closing closing = validateClosing(outgoing, counted, dto.closingAccounts(), dto.uncountedAccounts(),
-                    dto.varianceReason(), false, new Approval(dto.approvedById(), null, null, null), true);
+                    dto.varianceReason(), false, new Approval(dto.approvedById(), null, null, null), true,
+                    dto.closingCurrencies());
             finishClosing(outgoing, closing, counted, Instant.now(), (String) outgoing.get("notes"), dto.closingDenomination(),
                     body("kind", "handover_out", "actorId", TenantContext.userId(), "incomingUserId", dto.incomingUserId()));
             Map<String, Object> openingAccounts = new LinkedHashMap<>();
@@ -608,6 +694,8 @@ public class CashSessionService {
                             sanitizeDenomination(dto.closingDenomination()),
                             dto.notes() != null ? dto.notes() : "Opened by handover from session " + outgoing.get("id"))
                     .update();
+            // ADR-S106: the drawers of other currencies go to the incoming cashier with what was counted in them
+            sessionCurrencies.carry(incomingId, closing.currencies());
             // Post-parity (owner-approved 2026-11-10): open tabs of the outgoing shift move to the incoming one, so a
             // handover works in the middle of service (Nest refused it while any table was open in the organization).
             int carried = jdbc.sql("UPDATE \"Order\" SET \"cashSessionId\" = ?, \"updatedAt\" = now()"
@@ -622,6 +710,9 @@ public class CashSessionService {
                     "approvedById", dto.approvedById(), "carriedOpenOrders", carried)));
             Map<String, Object> result = body("outgoingSessionId", outgoing.get("id"), "incomingSessionId", incomingId,
                     "expected", plain(closing.expected()), "counted", plain(counted), "variance", plain(closing.difference()));
+            if (!closing.currencies().isEmpty()) {
+                result.put("currencies", CashSessionCurrencies.views(closing.currencies()));
+            }
             AfterCommit.run(() -> events.publish("cash.session.handover", body("organizationId", organizationId,
                     "outgoingSessionId", outgoing.get("id"), "incomingSessionId", incomingId,
                     "cashRegisterId", outgoing.get("cashRegisterId"), "incomingUserId", dto.incomingUserId(),
@@ -653,7 +744,7 @@ public class CashSessionService {
     @SuppressWarnings("unchecked")
     private Closing validateClosing(Map<String, Object> session, BigDecimal counted, Map<String, Object> observedInput,
             Map<String, Object> uncountedInput, String varianceReason, boolean autoAdjustCash, Approval approval,
-            boolean carryOpenOrders) {
+            boolean carryOpenOrders, List<Map<String, Object>> closingCurrencies) {
         String organizationId = org();
         // One floor per branch (see SessionReconciliation#SAME_BRANCH): closes of different branches no longer queue.
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?))::text")
@@ -768,25 +859,33 @@ public class CashSessionService {
         // Post-parity hardening (owner-approved 2026-11-10): an auto-adjusted close (offline/legacy callers only — the
         // HTTP route never forwards autoAdjustCash) still needs the reason and the threshold approval; the shortage is
         // booked as a pay-out AND the variance status is kept, so it cannot vanish from review.
-        if (difference.signum() != 0) {
+        // ADR-S106 rule 11: each drawer of another currency is counted too. A difference in any currency needs the
+        // reason, and the approval threshold looks at all the differences together, each at its carrying value
+        // (an over in one currency does not hide a short in another).
+        List<CashSessionCurrencies.Close> currencies = sessionCurrencies.planClosing(session, closingCurrencies);
+        BigDecimal otherDifferences = currencies.stream().map(c -> c.differenceBase().abs())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean otherDifference = currencies.stream().anyMatch(c -> c.difference().signum() != 0);
+        if (difference.signum() != 0 || otherDifference) {
             if (reason == null) {
                 throw bad(body("code", "CASH_VARIANCE_REASON_REQUIRED", "message",
                         "A variance reason is required when counted cash differs from expected"));
             }
             boolean managerPresent = approval.verifiedManagerId() != null;
-            if (managerPresent || difference.abs().compareTo(varianceApprovalThreshold(organizationId)) >= 0) {
+            if (managerPresent || difference.abs().add(otherDifferences)
+                    .compareTo(varianceApprovalThreshold(organizationId)) >= 0) {
                 approvedById = (String) approve.apply(managerPresent ? "the shift variance" : "a large cash variance").get("id");
                 varianceStatus = "approved";
             } else {
                 varianceStatus = "pending_review";
             }
-            if (autoAdjustCash) {
+            if (autoAdjustCash && difference.signum() != 0) {
                 autoDirection = difference.signum() > 0 ? "pay_in" : "pay_out";
                 autoAmount = difference.abs();
             }
         }
         return new Closing(reconciliation, closingAccounts, expected, difference, reason, varianceStatus, approvedById,
-                autoDirection, autoAmount);
+                autoDirection, autoAmount, currencies);
     }
 
     /** Freeze the count, the Z snapshot and the over/short journal. */
@@ -821,6 +920,12 @@ public class CashSessionService {
         report.put("varianceStatus", closing.varianceStatus());
         report.put("approvedById", closing.approvedById());
         report.put("closeKind", auditKind.get("kind"));
+        // ADR-S106: the over or short of each other currency is posted and its count frozen before the Z snapshot, so
+        // the snapshot shows each drawer as the ledger holds it after the close
+        sessionCurrencies.finish(session, closing.currencies(), shiftPostingDate(session));
+        if (!closing.currencies().isEmpty()) {
+            report.put("currencies", sessionCurrencies.block(organizationId, sid));
+        }
         jdbc.sql("INSERT INTO \"PosReportSnapshot\" (id, \"organizationId\", \"cashSessionId\", \"reportData\", kind)"
                         + " VALUES (?, ?, ?, ?::jsonb, 'z')")
                 .params(UUID.randomUUID().toString(), organizationId, sid, EntityJson.toJson(report))
@@ -837,6 +942,9 @@ public class CashSessionService {
         values.put("varianceReason", closing.reason());
         values.put("varianceStatus", closing.varianceStatus());
         values.put("approvedById", closing.approvedById());
+        if (!closing.currencies().isEmpty()) {
+            values.put("currencies", CashSessionCurrencies.views(closing.currencies()));
+        }
         audit.recordInTx(AuditInput.of("CashSession", sid, "update", Map.of("status", "open"), values));
     }
 
@@ -876,7 +984,12 @@ public class CashSessionService {
             if (!Objects.equals(s.get("userId"), TenantContext.userId())) {
                 throw ApiException.forbidden("This cash session belongs to a different cashier");
             }
-            if (("pay_out".equals(dto.movementType()) || amount.signum() < 0)
+            boolean otherCurrency = dto.currency() != null && !dto.currency().isBlank()
+                    && !dto.currency().trim().equalsIgnoreCase(posting.baseCurrency());
+            if (otherCurrency && dto.correctionOfSessionId() != null) {
+                throw ApiException.badRequest("A correction to a closed shift is recorded in the company's currency");
+            }
+            if (!otherCurrency && ("pay_out".equals(dto.movementType()) || amount.signum() < 0)
                     && amount.abs().compareTo(computeExpected(s)) > 0) {
                 throw ApiException.badRequest("The drawer does not contain enough cash for this movement");
             }
@@ -898,6 +1011,19 @@ public class CashSessionService {
                         "cash_session:cash_out", "adjustment".equals(dto.movementType()) ? "a cash adjustment" : "a cash pay-out");
             }
             Instant occurredAt = OccurredAt.resolveRecorded(dto.occurredAt(), "cash_session.movement");
+            if (otherCurrency) {
+                // ADR-S106 rule 11: a pay-in, pay-out or adjustment of a drawer of another currency
+                Map<String, Object> moved = sessionCurrencies.movement(s, dto.movementType(), dto.currency(), amount,
+                        dto.reason(), dto.counterpartAccountId(), shiftPostingDate(s));
+                audit.recordInTx(AuditInput.of("CashCurrencyMovement", (String) moved.get("id"), "create", null,
+                        body("cashSessionId", s.get("id"), "movementType", dto.movementType(), "currency",
+                                moved.get("currencyCode"), "amount", plain(amount), "approvedById", dto.approvedById())));
+                AfterCommit.run(() -> events.publish("cash.movement.recorded", body("organizationId", organizationId,
+                        "sessionId", s.get("id"), "movementId", moved.get("id"), "movementType", dto.movementType(),
+                        "amount", plain(amount), "currency", moved.get("currencyCode"))));
+                BusinessOutcome.record(jdbc, moved, true);
+                return moved;
+            }
             String movementId = UUID.randomUUID().toString();
             jdbc.sql("INSERT INTO \"CashMovement\" (id, \"organizationId\", \"cashSessionId\", \"movementType\", amount, reason,"
                             + " \"counterpartAccountId\", \"correctionOfSessionId\", \"performedBy\", \"createdAt\")"
@@ -1095,7 +1221,13 @@ public class CashSessionService {
                     "bankedAmount", decOrNull(s, "bankedAmount"), "bankName", s.get("bankName"),
                     "varianceReason", s.get("varianceReason"), "varianceStatus", s.get("varianceStatus"),
                     "approvedById", s.get("approvedById"));
-            return body("session", view, "movements", rows);
+            Map<String, Object> out = body("session", view, "movements", rows);
+            // ADR-S106: the movements of the drawers of other currencies (absent for a shift without such a drawer)
+            List<Map<String, Object>> other = sessionCurrencies.movements(org(), sessionId);
+            if (!other.isEmpty()) {
+                out.put("currencyMovements", other);
+            }
+            return out;
         });
     }
 
@@ -1149,6 +1281,14 @@ public class CashSessionService {
             s.put("closingCounted", decOrNull(s, "closingCounted"));
             s.put("closingExpected", decOrNull(s, "closingExpected"));
             s.put("closingDifference", decOrNull(s, "closingDifference"));
+            // ADR-S106: the shift's drawers of other currencies (absent for a shift without one)
+            List<Map<String, Object>> other = sessionCurrencies.block(org(), id);
+            if (!other.isEmpty()) {
+                if (blindFor(s)) {
+                    other.forEach(CashSessionCurrencies::blind);
+                }
+                s.put("currencies", other);
+            }
             return s;
         });
     }
@@ -1177,6 +1317,8 @@ public class CashSessionService {
                 + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.id <> ?"
                 + " AND NOT EXISTS (SELECT 1 FROM \"CashRegister\" r WHERE r.\"organizationId\" = a.\"organizationId\""
                 + " AND r.\"defaultAccountId\" = a.id AND r.\"deletedAt\" IS NULL)"
+                + " AND NOT EXISTS (SELECT 1 FROM \"CashRegisterCurrencyAccount\" m WHERE m.\"organizationId\" ="
+                + " a.\"organizationId\" AND m.\"accountId\" = a.id)"
                 + " AND NOT EXISTS (SELECT 1 FROM \"CashSession\" o WHERE o.\"organizationId\" = a.\"organizationId\""
                 + " AND o.status = 'open' AND o.\"drawerAccountId\" = a.id)"
                 + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").params(organizationId, drawer == null ? "" : drawer))) {
@@ -1233,6 +1375,27 @@ public class CashSessionService {
             // FX-4: a bank held in a foreign currency is allowed: the cash buys its currency at the bank rate
             String reason = "Bank deposit: " + dto.bankName() + (dto.reference() != null && !dto.reference().isEmpty()
                     ? " ref:" + dto.reference() : "") + (dto.notes() != null && !dto.notes().isEmpty() ? " - " + dto.notes() : "");
+            if (dto.currency() != null && !dto.currency().isBlank()
+                    && !dto.currency().trim().equalsIgnoreCase(posting.baseCurrency())) {
+                // ADR-S106 rule 11: banking a drawer of another currency (a move within the currency, or an exchange)
+                boolean open = "open".equals(status);
+                if (!open && jdbc.sql("SELECT count(*) FROM \"CashSession\" WHERE \"organizationId\" = ? AND"
+                                + " \"cashRegisterId\" = ? AND status = 'open'")
+                        .params(organizationId, s.get("cashRegisterId")).query(Long.class).single() > 0) {
+                    throw ApiException.badRequest("A shift is open on this register; bank the cash from that shift");
+                }
+                Map<String, Object> outcome = sessionCurrencies.bank(s, open, dto.currency(), amt, destination.id(),
+                        dto.receivedAmount(), reason, shiftPostingDate(s));
+                audit.recordInTx(AuditInput.of("CashSession", (String) s.get("id"), "update", null, body("kind",
+                        open ? "banking" : "banking_after_close", "currency", outcome.get("currency"), "amount",
+                        plain(amt), "journalEntryId", outcome.get("journalEntryId"), "destinationAccountId",
+                        destination.id())));
+                AfterCommit.run(() -> events.publish("cash.banking.recorded", body("organizationId", organizationId,
+                        "sessionId", s.get("id"), "amount", plain(amt), "bankName", dto.bankName(), "currency",
+                        outcome.get("currency"))));
+                BusinessOutcome.record(jdbc, outcome, true);
+                return outcome;
+            }
             if ("open".equals(status)) {
                 BigDecimal onHand = computeExpected(s);
                 if (amt.compareTo(onHand) > 0) {
@@ -1567,6 +1730,41 @@ public class CashSessionService {
                 throw ApiException.notFound("Cash session not found");
             }
             return blindFor(s) ? null : computeExpected(s);
+        });
+    }
+
+    /**
+     * ADR-S106: what each drawer of a shift should hold now, by currency code (the company's currency included), for
+     * the till's change suggestions. {@code null} when the caller closes blind ({@link #blindFor}): the till then
+     * suggests without knowing, and the server names the currency that is short.
+     */
+    public Map<String, String> visibleDrawerHoldings(String sessionId) {
+        return inTx(() -> {
+            Map<String, Object> s = SqlRows.one(jdbc.sql("SELECT * FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ?")
+                    .params(sessionId, org()));
+            if (s == null) {
+                throw ApiException.notFound("Cash session not found");
+            }
+            if (blindFor(s)) {
+                return null;
+            }
+            Map<String, String> out = new LinkedHashMap<>();
+            out.put(posting.baseCurrency(), plain(computeExpected(s)));
+            for (Map<String, Object> d : sessionCurrencies.block(org(), sessionId)) {
+                out.put((String) d.get("currency"), (String) d.get("expectedCash"));
+            }
+            return out;
+        });
+    }
+
+    /** ADR-S106: {@link #visibleDrawerHoldings} without the company's own currency. */
+    public Map<String, String> visibleCurrencyExpected(String sessionId) {
+        return inTx(() -> {
+            Map<String, String> all = visibleDrawerHoldings(sessionId);
+            if (all != null) {
+                all.remove(posting.baseCurrency());
+            }
+            return all;
         });
     }
 

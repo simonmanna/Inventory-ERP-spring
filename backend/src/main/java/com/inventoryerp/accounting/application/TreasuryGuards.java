@@ -63,6 +63,15 @@ public final class TreasuryGuards {
                     throw ApiException.badRequest(action + " cannot use the drawer account of register " + code
                             + ". Record it from that register's shift (pay-in, pay-out or banking).");
                 });
+        // ADR-S106: the drawer a register keeps for another currency is a drawer too
+        jdbc.sql("SELECT r.code FROM \"CashRegisterCurrencyAccount\" m JOIN \"CashRegister\" r ON r.id ="
+                        + " m.\"cashRegisterId\" WHERE m.\"organizationId\" = ? AND m.\"accountId\" = ? AND"
+                        + " r.\"deletedAt\" IS NULL LIMIT 1")
+                .params(organizationId, accountId).query(String.class).optional()
+                .ifPresent(code -> {
+                    throw ApiException.badRequest(action + " cannot use the drawer account of register " + code
+                            + ". Record it from that register's shift (pay-in, pay-out or banking).");
+                });
     }
 
     /** Active, postable account in this organization, with its category. */
