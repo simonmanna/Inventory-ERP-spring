@@ -983,6 +983,7 @@ const NAV_SECTIONS: NavSection[] = [
     icon: Compass,
     items: [
       { to: '/decision', label: tx('Overview'), icon: LayoutDashboard, permission: PERMISSIONS.decision.view },
+      { to: '/decision/scenarios', label: tx('Simulations'), icon: FlaskConical, permission: PERMISSIONS.decision.finance },
       { to: '/decision/setup', label: tx('Decision Center Setup'), icon: SettingsIcon, permission: [PERMISSIONS.decision.configure, PERMISSIONS.decision.finance], group: 'Configuration' },
     ],
   },

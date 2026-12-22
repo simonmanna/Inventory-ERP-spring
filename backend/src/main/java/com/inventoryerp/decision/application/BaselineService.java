@@ -139,7 +139,7 @@ public class BaselineService {
             }
             CostClass cc = CostClasses.effective(a.id(), a.section(), overrides);
             lines.add(new AccountLine(a.id(), a.code(), a.name(), a.section(), cc.behaviour(), cc.directness(),
-                    cc.overridden(), monthly));
+                    cc.overridden(), cc.stepCapacity(), monthly));
         }
         lines.sort(Comparator.comparing(AccountLine::code).thenComparing(AccountLine::id));
 
@@ -204,12 +204,50 @@ public class BaselineService {
     @Transactional(readOnly = true)
     public List<Summary> list(int limit) {
         int n = Math.max(1, Math.min(limit <= 0 ? 50 : limit, 200));
+        List<String> scope = callerScope();
         return db.rows(SUMMARY + " WHERE \"organizationId\" = ? ORDER BY \"createdAt\" DESC, id LIMIT ?", DcDb.org(), n)
-                .stream().map(BaselineService::toSummary).toList();
+                .stream().map(BaselineService::toSummary).filter(b -> covers(scope, b.branchIds())).toList();
+    }
+
+    /**
+     * DC-SEC-3: a user limited to some branches sees only baselines built inside those branches; an unrestricted
+     * user sees every baseline of the company.
+     */
+    @Transactional(readOnly = true)
+    public boolean visible(String id) {
+        Map<String, Object> r = db.row("SELECT \"branchIds\" FROM \"DcBaselineSnapshot\" WHERE id = ? AND"
+                + " \"organizationId\" = ?", id, DcDb.org());
+        return r != null && covers(callerScope(), branches(r.get("branchIds")));
+    }
+
+    /** The caller's branch scope: empty when unrestricted. */
+    List<String> callerScope() {
+        LocalDate any = LocalDate.of(2000, 1, 1);
+        return facts.context(any, any, List.of()).request().branchIds();
+    }
+
+    static boolean covers(List<String> scope, List<String> baselineBranches) {
+        return scope.isEmpty() || (!baselineBranches.isEmpty() && scope.containsAll(baselineBranches));
+    }
+
+    /** DC-BASE-7, first half only: does the stored state still hash to its stored hash? */
+    @Transactional(readOnly = true)
+    public Verification verifyStored(String id) {
+        Map<String, Object> r = db.row("SELECT state::text AS state, \"stateHash\" FROM \"DcBaselineSnapshot\""
+                + " WHERE id = ? AND \"organizationId\" = ?", id, DcDb.org());
+        if (r == null || !visible(id)) {
+            throw ApiException.notFound("Baseline not found");
+        }
+        String stored = (String) r.get("stateHash");
+        String recomputed = DcHash.sha256(DcHash.canonical(DcHash.read((String) r.get("state"), BusinessState.class)));
+        return new Verification(id, stored.equals(recomputed), stored, recomputed, false, null, List.of());
     }
 
     @Transactional(readOnly = true)
     public Detail get(String id) {
+        if (!visible(id)) {
+            throw ApiException.notFound("Baseline not found");
+        }
         Map<String, Object> r = db.row("SELECT state::text AS state, quality::text AS quality FROM"
                 + " \"DcBaselineSnapshot\" WHERE id = ? AND \"organizationId\" = ?", id, DcDb.org());
         if (r == null) {
@@ -222,6 +260,9 @@ public class BaselineService {
     /** DC-BASE-7: is the stored state intact, and would the books today give the same state? */
     @Transactional(readOnly = true)
     public Verification verify(String id) {
+        if (!visible(id)) {
+            throw ApiException.notFound("Baseline not found");
+        }
         Map<String, Object> r = db.row("SELECT state::text AS state, \"stateHash\", \"schemaVersion\", \"fromMonth\","
                 + " \"toMonth\" FROM \"DcBaselineSnapshot\" WHERE id = ? AND \"organizationId\" = ?", id, DcDb.org());
         if (r == null) {
@@ -260,10 +301,13 @@ public class BaselineService {
         return toSummary(r);
     }
 
+    private static List<String> branches(Object b) {
+        return b instanceof String[] arr ? List.of(arr) : b instanceof java.sql.Array a ? arrayOf(a)
+                : b instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of();
+    }
+
     private static Summary toSummary(Map<String, Object> r) {
-        Object b = r.get("branchIds");
-        List<String> branches = b instanceof String[] arr ? List.of(arr) : b instanceof java.sql.Array a
-                ? arrayOf(a) : b instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of();
+        List<String> branches = branches(r.get("branchIds"));
         return new Summary((String) r.get("id"), toLocalDate(r.get("asOf")), ym(r.get("fromMonth")), ym(r.get(
                 "toMonth")), ((Number) r.get("schemaVersion")).intValue(), (String) r.get("engineVersion"), branches,
                 (String) r.get("stateHash"), ((Number) r.get("sizeBytes")).intValue(), (String) r.get("qualityGrade"),

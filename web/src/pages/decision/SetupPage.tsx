@@ -86,8 +86,8 @@ function CostClassRowView({ r, canEdit }: { r: CostClassRow; canEdit: boolean })
             </select>
             {shown === 'step_fixed' && (
               <>
-                <Input className="h-8 w-28" inputMode="decimal" value={capacity} placeholder={tx('Capacity')}
-                  aria-label={`${tx('Capacity')} ${r.code}`} onChange={(e) => setCapacity(e.target.value)} />
+                <Input className="h-8 w-28" inputMode="decimal" value={capacity} placeholder={tx('% of today\'s volume')}
+                  aria-label={`${tx('One step covers this % of today\'s volume')} ${r.code}`} onChange={(e) => setCapacity(e.target.value)} />
                 <Button size="sm" variant="outline" disabled={set.isPending || !(Number(capacity) > 0)}
                   onClick={() => save('step_fixed', Number(capacity))}>{tx('Save')}</Button>
               </>

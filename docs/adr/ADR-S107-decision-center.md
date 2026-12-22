@@ -100,7 +100,8 @@ Without `decision:finance` the overview returns data quality only.
 
 Forecasts, Monte Carlo, optimization and nightly scoring run as `DcJob` rows with a lease token and expiry; a ShedLock
 job requeues expired leases and a stale worker cannot write after a takeover (fencing on the token). Cheap what-if
-runs stay synchronous with a tested time budget. `DcJob` comes with the first phase that needs it (DC-1).
+runs stay synchronous with a tested time budget. `DcJob` comes with the first phase that needs it: DC-3 (V883). DC-1's
+scenario and pricing runs are synchronous (budget < 1 s, `ScenarioEngineTest.timeBudget`).
 
 ### 8. AI advisor (DC-7): the AI is never a source of financial truth
 
@@ -126,8 +127,8 @@ every outbound call logged (`DcOutboundDataLog`: categories, payload hash, size)
 ### 10. Migrations
 
 V880–V889. Each table arrives with the phase that first uses it, so no table sits empty and untested for months:
-V880 baselines and audit, V881 settings and cost classes (DC-0); scenarios, runs and jobs V882 (DC-1); forecasts
-V883; demand and customer scores V884; insights and health V885; decisions and recommendations V886; advisor V887;
+V880 baselines and audit, V881 settings and cost classes (DC-0); scenarios, versions and runs V882 (DC-1); jobs
+and forecasts V883 (DC-3, deviation DEV-3); demand and customer scores V884; insights and health V885; decisions and recommendations V886; advisor V887;
 V888–V889 spare. This differs from the first plan (which put scenarios and jobs in V880); recorded as deviation DEV-1
 in the spec.
 
