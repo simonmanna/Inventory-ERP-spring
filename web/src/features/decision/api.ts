@@ -562,3 +562,109 @@ export const useAdoptBudget = (id: string) => {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['budgets'] }); },
   });
 };
+
+// ------------------------------------------------------------------------------------------- DC-3 forecasts
+
+export type Reliability = 'ok' | 'low' | 'withheld';
+
+export interface DcJob {
+  id: string;
+  kind: 'forecast';
+  status: 'queued' | 'running' | 'done' | 'failed';
+  params: Record<string, unknown>;
+  attempts: number;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface ForecastPoint { month: string; ahead: number; point: Decimal; lo80: Decimal; hi80: Decimal; lo95: Decimal; hi95: Decimal }
+
+export interface ForecastAccuracy {
+  method: string;
+  horizon: number;
+  n: number;
+  mae: Decimal | null;
+  wape: Decimal | null;
+  mase: Decimal | null;
+  coverage80: Decimal | null;
+  coverage95: Decimal | null;
+  chosen: boolean;
+}
+
+export interface ForecastSummary {
+  runId: string;
+  seriesKey: string;
+  label: string;
+  reliability: Reliability;
+  reasons: string[];
+  method: string | null;
+  benchmark: string | null;
+  asOf: string;
+  firstMonth: string;
+  horizonMonths: number;
+  historyMonths: string[];
+  history: Decimal[];
+  points: ForecastPoint[];
+  accuracy: ForecastAccuracy[];
+  createdAt: string;
+}
+
+export interface ForecastOverview { lastJob: DcJob | null; series: ForecastSummary[] }
+
+export interface ForecastDetail {
+  summary: ForecastSummary;
+  result: {
+    tried: Array<{ method: string; score: Decimal | null; parameters: Record<string, Decimal> }>;
+    accuracy: ForecastAccuracy[];
+    backtestOrigins: number;
+    parameters: Record<string, Decimal>;
+  };
+  actuals: Array<{ month: string; ahead: number; point: Decimal; lo80: Decimal; hi80: Decimal; actual: Decimal; actualRecordedAt: string }>;
+  engineVersion: string;
+  inputsHash: string;
+  resultHash: string;
+}
+
+export interface ForecastVerification { id: string; intact: boolean; inputsIntact: boolean; storedHash: string; recomputedHash: string; engineVersion: string; currentEngineVersion: string }
+
+export interface TrackedMonth { month: string; runId: string; ahead: number; point: Decimal; lo80: Decimal; hi80: Decimal; lo95: Decimal; hi95: Decimal; actual: Decimal; inside80: boolean; inside95: boolean }
+
+export interface ForecastMonitor { seriesKey: string; label: string; months: TrackedMonth[]; mae: Decimal | null; wape: Decimal | null; coverage80: Decimal | null; drift: boolean }
+
+const jobBusy = (j: DcJob | null | undefined) => j?.status === 'queued' || j?.status === 'running';
+
+export const useForecasts = () =>
+  useQuery({
+    queryKey: ['decision-forecasts'],
+    queryFn: async () => (await api.get<ForecastOverview>('/decision/forecasts')).data,
+    refetchInterval: (q) => (jobBusy(q.state.data?.lastJob) ? 5000 : false),
+  });
+
+export const useRunForecasts = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (horizonMonths: number) => (await api.post<DcJob>('/decision/forecasts/runs', { horizonMonths })).data,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['decision-forecasts'] }),
+  });
+};
+
+export const useForecastRun = (id: string | undefined) =>
+  useQuery({
+    queryKey: ['decision-forecast-run', id],
+    queryFn: async () => (await api.get<ForecastDetail>(`/decision/forecasts/runs/${id}`)).data,
+    enabled: !!id,
+  });
+
+export const useVerifyForecast = () =>
+  useMutation({
+    mutationFn: async (id: string) => (await api.post<ForecastVerification>(`/decision/forecasts/runs/${id}/verify`)).data,
+  });
+
+export const useForecastMonitoring = () =>
+  useQuery({
+    queryKey: ['decision-forecast-monitoring'],
+    queryFn: async () => (await api.get<ForecastMonitor[]>('/decision/forecasts/monitoring')).data,
+  });

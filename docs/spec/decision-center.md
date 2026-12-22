@@ -309,6 +309,77 @@ All scenario routes of DC-1 take the three new kinds.
 - Draft budget: volume +10 % → revenue line 1,732.50, cost of sales 825 for the first month, 9 lines, depreciation
   account (not budgetable) listed, the new "Guard" cost listed as not budgeted; budget status draft.
 
+## DC-3 Forecasts and monitoring
+
+Forecasts run as background jobs (V883). Every night at 04:10 each company that uses the module gets a forecast of
+every series; a user with `decision:simulate` can start one at any time. Forecasts live in their own tables and are
+never mixed with actual figures (rule 2): the screen draws them dashed with their 80 % and 95 % ranges.
+
+### Routes
+
+| Verb | Path | Permission | Status | Answer |
+|---|---|---|---|---|
+| GET | `/decision/forecasts` | finance | 200 | the last forecast job and the latest forecast of every series |
+| POST | `/decision/forecasts/runs` `{horizonMonths?}` | finance + simulate | 202 | the queued job |
+| GET | `/decision/forecasts/runs/{id}` | finance | 200 | one forecast: methods tried, backtest per horizon, actuals so far |
+| POST | `/decision/forecasts/runs/{id}/verify` | finance | 200 | recomputed from the frozen inputs; `intact` |
+| GET | `/decision/forecasts/monitoring` | finance | 200 | per series: ended months against the forecast, live error, drift |
+| GET | `/decision/jobs/{id}` | finance | 200 | a job's status and result |
+
+Errors: `horizonMonths must be between 1 and 24` (400) · `A forecast run is already queued or running` (409) ·
+`Forecast not found` (404) · `Job not found` (404).
+
+### Jobs (DC-JOB)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-JOB-1 | A job is a `DcJob` row: queued → running → done / failed. One forecast job queued or running per company. | `DecisionForecastIT.forecastJob` |
+| DC-JOB-2 | A worker takes the oldest queued job (`FOR UPDATE SKIP LOCKED`, so several instances can poll) with a new lease token and an expiry of 10 minutes, and runs it in the job's company; a company without the module fails its job. | `DecisionForecastIT.forecastJob` |
+| DC-JOB-3 | Every minute (ShedLock) jobs whose lease expired go back to the queue; after 3 attempts the job fails with `The job did not finish in time`. | `DecisionForecastIT.leaseTakeover`, `.failsAfterThreeAttempts` |
+| DC-JOB-4 | Fencing: the forecast is computed first, then written in one transaction that first locks the job row **by its token**; a worker whose lease was taken over writes nothing. | `DecisionForecastIT.leaseTakeover` |
+
+### Forecasts (DC-FC)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-FC-1 | Monthly series of **complete months only** (the current month waits until it ends), up to 48 months; leading months without activity are dropped per series. A run freezes the history it read, the data-quality grade and the horizon (`inputs` + SHA-256); verify runs the engine again on them. | `ForecastEngineTest.deterministic`, `DecisionForecastIT.forecastJob` |
+| DC-FC-2 | Series: net revenue; gross and net profit; cash and bank at month end; costs by behaviour (variable per unit, variable with revenue, fixed, step fixed — the DC-0 cost classes); net revenue per branch (when more than one); sales (net of returns) of the top 8 product categories and units (net of returns) of the top 10 products of the last 12 months. | `DecisionForecastIT.forecastJob` |
+| DC-FC-3 | Methods: naive, seasonal naive (12), Holt (level + trend; start level = first value, trend 0 — the recursion of manufacturing's `DemandForecastCalculator`, which is unchanged), Holt-Winters additive and multiplicative (season 12; multiplicative only for a series above zero in every month). Smoothing parameters from a fixed grid by the lowest one-step squared error, first grid point on ties. | `ForecastEngineTest.holtMatchesManufacturing`, `.multiplicativeNeedsPositive` |
+| DC-FC-4 | A method is tried only when it can be backtested from at least 6 origins (naive 7 months, Holt 10, seasonal naive 18, Holt-Winters 30). All tried methods are backtested on the same origins (from the longest training need to the last month), refitted at every origin. | `ForecastEngineTest.handWorkedAccuracy`, `.seasonalSeries` |
+| DC-FC-5 | Choice: the lowest mean absolute error over 1–3 months ahead. The benchmark is seasonal naive when it can run, else naive; a method must beat it strictly, else the benchmark is shown with the reason `BENCHMARK_NOT_BEATEN`. | `ForecastEngineTest.benchmarkNotBeaten` |
+| DC-FC-6 | Stored per method and horizon: number of tests, MAE, WAPE (Σ\|error\| ÷ Σ\|actual\|), MASE (MAE ÷ mean seasonal difference of the history, one-step difference under 13 months), 80 % and 95 % coverage. Coverage is out of sample: each origin's range uses only errors whose month was known at that origin (at least 5). | `ForecastEngineTest.handWorkedAccuracy` |
+| DC-FC-7 | Ranges: point + the 2.5/10/90/97.5 % quantiles (type 7) of the chosen method's backtest errors at that horizon; past the last horizon with 5 errors, that horizon's quantiles × √(h ÷ h'). Series that cannot go below zero (revenue, costs, sales, units) are cut at zero. | `ForecastEngineTest.intervalWidening` |
+| DC-FC-8 | Withheld (no figures): data grade D, fewer than 7 months, or no activity. Low reliability (shown with a label): less than 24 months, grade C, WAPE one month ahead above 50 %, or 80 % coverage one month ahead below 60 %. | `ForecastEngineTest.withheld`, `.systematicErrorsLabelled`, `DecisionForecastIT.withheldAndIsolated` |
+| DC-FC-9 | Each night's run records the actual of every forecast month that has ended, and refreshes it for late postings while the month is one of the last 3 ended ones. Forecast against actual pairs each ended month with the forecast made most recently before it. | `DecisionForecastIT.actualsAndDrift` |
+| DC-FC-10 | Drift: the actual outside the 80 % range in each of the last 3 tracked months. Alert type `forecast_drift` ("Forecasts off track", daily scan, bell + e-mail, monthly repeat, to `decision:finance`). | `ForecastEngineTest.drift`, `DecisionForecastIT.actualsAndDrift` |
+| DC-RET-2 | A forecast run superseded by a newer run of the same series and first month is removed after 7 days (one run per series and month stays for DC-FC-9); finished jobs after the retention period. | (retention job; rule in `DcRetentionService`) |
+
+### Screens
+
+- `/decision/forecasts` — Forecasts: one card per series (company, costs, branches, categories, products) with actuals
+  solid, the forecast dashed with 80 %/95 % bands, the reliability label and its reasons, backtest error a month
+  ahead; details show the methods tried, accuracy per horizon and a reproducibility check; "Forecast against actual"
+  lists live error, coverage and drift. Run now (months ahead 6/12/18/24) for `decision:simulate`; the page polls
+  while a job runs.
+
+### Gate evidence (DC-3)
+
+- Hand-worked backtest (`ForecastEngineTest.handWorkedAccuracy`, series 10, 20, …, 100): naive one month ahead
+  6 tests, MAE 10.00, WAPE 0.1333 (60 ÷ 450), MASE 1.0000, 80 % coverage 1.0000 (one out-of-sample check); two months
+  ahead MAE 20.00, WAPE 0.2500, MASE 2.0000; three months MAE 30.00, WAPE 0.3529; Holt beats naive.
+- Holt equals manufacturing's weekly Holt (α 0.3, β 0.1) to 1e-4 on the same data.
+- Seasonal series (36 months, trend + season + noise): Holt-Winters chosen, beats seasonal naive, reliability ok. The
+  same series without noise: Holt-Winters chosen but its errors repeat, 80 % coverage 57 % → `INTERVALS_TOO_NARROW`,
+  low reliability (unreliable forecasts are labelled, not hidden as plain numbers).
+- API (`DecisionForecastIT`, 30 months of postings): five methods tried, 6 backtest origins; month-end cash series
+  equals capital + Σ(revenue − cost − overhead); verify intact; a stale worker writes nothing after a lease takeover;
+  three ended months recorded with the ledger's revenue and drift raised as an alert; a company with two months of
+  books gets every series withheld; nothing posted.
+- **Not done — needs the owner:** the backtest on **real DEMO history**. Live companies have postings for Nov–Dec 2026
+  only (see the DEMO assessment below): every DEMO series would be withheld (fewer than 7 months, grade D). Options:
+  (a) accept the synthetic gate for now and re-run the backtest report on DEMO once it has 13+ months; (b) load a
+  realistic multi-year history into a separate demo company and report on it. No demo data was loaded.
+
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 
 Checked with read-only queries on the live database, company DEMO:
@@ -328,6 +399,8 @@ Checked with read-only queries on the live database, company DEMO:
 | DEV-1 | Migrations: V880 holds baselines and audit only, V881 settings and cost classes; scenarios, runs, jobs and data-quality checks come with the phases that use them (scenarios V882, forecasts V883, demand/customer V884, insights/health V885, decisions V886, advisor V887). | No table sits empty and untested; data-quality findings are computed on request in DC-0, nothing to store yet. | open |
 | DEV-3 | The async job table `DcJob` comes with DC-3 (V883), not with DC-1 as the ADR first said. | DC-1 runs are synchronous and fast (tested budget < 1 s); a job table without a job would sit untested. | open |
 | DEV-4 | `BusinessState.AccountLine` gained `stepCapacity` (schema version stays 1: DC-0 was never deployed). | Without it a step cost cannot be replayed from the frozen baseline, so verify could not reproduce a run. | open |
+| DEV-6 | Forecast runs freeze the series they read in their own `inputs` instead of naming a baseline snapshot. | A forecast needs complete months, 48 of them, month-end cash and sales units that a baseline does not hold; the run stays reproducible (verify recomputes from the frozen inputs). | open |
+| DEV-7 | The Decision Center has its own Holt (same recursion and start, optimised parameters, doubles) instead of calling manufacturing's `DemandForecastCalculator`. | Module boundary: manufacturing is not a dependency of decision; a test pins both to the same result, and manufacturing is unchanged. | open |
 | DEV-5 | Working capital is a stored scenario kind and the baseline also freezes the ledger's receivable and payable balances (`BusinessState.ledger`). | So working-capital runs are versioned and verifiable like the others, and the ratios equal `mgmt.ratios` (open documents can differ from the ledger). | open |
 | DEV-2 | `ReportEngine.readContext` builds a report context without the report permission check. | The Decision Center has its own permissions; a user with `decision:finance` but no report-centre permission must still see the overview. Read-only. | open |
 
@@ -343,6 +416,9 @@ Developers propose; the owner decides.
 | Cash-flow defaults (DC-CF-1) | collect / pay in today's DSO / DPO; overdue 1–90 days collected 100 %, over 90 days 0 %; 30-day month | open |
 | Working-capital ramp (DC-WC-2) | 3 months | open |
 | Expansion defaults (DC-EXP-1) | 60 months, 6-month ramp from 0 %, before tax | open |
+| Who sees forecasts (DC-3) | `decision:finance` only | open |
+| Forecast reliability thresholds (DC-FC-8) | withheld under 7 months or grade D; low under 24 months, grade C, WAPE > 50 %, 80 % coverage < 60 % | open |
+| Forecast monitoring (DC-FC-9/10) | actuals refreshed for 3 months; drift = 3 months in a row outside the 80 % range; nightly run 04:10 | open |
 | Who may adopt a scenario as budget (DC-BUD-1) | `decision:approve` + `decision:finance` + `budget:create` | open |
 | History used | 24 months | open |
 | Stale after | 14 days | open |
