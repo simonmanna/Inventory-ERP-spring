@@ -22,7 +22,7 @@ repositories {
 }
 
 // Security patch levels over the Spring Boot BOM (Trivy findings, P8). Drop each line once Boot ships the fix.
-extra["tomcat.version"] = "11.0.25" // CVE fixes in tomcat-embed-core 11.0.24 (CRITICAL)
+extra["tomcat.version"] = "11.0.29" // CVE-2026-118028 in tomcat-embed-core (CRITICAL), fixed in 11.0.29
 extra["jackson-bom.version"] = "3.1.7" // tools.jackson DoS fixes (CVE-2026-89407, -89425, -68497, -91776, -91777)
 extra["jackson-2-bom.version"] = "2.21.7" // com.fasterxml.jackson 2.x (transitive) — same fixes
 
