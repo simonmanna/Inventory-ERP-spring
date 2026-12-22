@@ -76,6 +76,10 @@ After the last shift the read-only report `GET /pos/reports/currency-reconciliat
 
 Four step lines of the close-shift dialog were in English in every language; they now have Amharic and Arabic texts.
 
+One more fault was found by the web test suite in CI, not by this check, which ran on a device in the company's
+own time zone: the start time of a rate typed on the set-up card was sent as the device's time. It is now sent as
+the instant that time means on the company's clock (ADR-S105; `company-day-guard.test.ts`).
+
 ## Console
 
 A shift from opening to closing with a sale in another currency in between logs no error. The errors seen during
@@ -112,4 +116,5 @@ counts): `PosTillCurrencySaleIT` (14), `PosTillShiftCurrencyIT` (8), `PosTillCur
 `PosMoneyIT` (8), `PosTillW3IT` (4), `PosBlindCloseAndLedgerReportIT` (3), `PosSaleIT` (14), `PosResilienceW6IT` (8):
 64 tests, none failing. The first round also ran `PosFlows2IT`, `PosMenuIT` and `SalesReturnsIT`. Web: `tsc`,
 `eslint` on the changed files, `currency-drawers.test.ts`, `shift-tracked-accounts.test.ts`, `till-currency.test.ts`
-(43 tests), the phrase check. The full build was not run locally; CI runs it on push.
+(43 tests), the phrase check, and after the last fix the whole web suite (79 files, 656 tests). The architecture and
+module-boundary suites (8 tests) pass. The full backend build was not run locally; CI runs it on push.
