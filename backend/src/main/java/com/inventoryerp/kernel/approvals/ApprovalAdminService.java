@@ -280,7 +280,8 @@ public class ApprovalAdminService {
     @Transactional
     public void removeWorkflow(String id) {
         ApprovalWorkflow w = workflow(id);
-        em.createQuery("delete from ApprovalStep s where s.workflowId = :id").setParameter("id", id).executeUpdate();
+        steps(id).forEach(em::remove); // one by one: steps already read in this transaction must not outlive their rule
+        em.flush();
         em.remove(w);
         em.flush();
         audit.record(AuditInput.of("ApprovalWorkflow", id, "delete"));
@@ -339,6 +340,9 @@ public class ApprovalAdminService {
         }
         for (Step s : steps) {
             String at = "Step " + s.stepOrder();
+            if (ApprovalsService.ONE_PERSON_SCOPES.contains(String.valueOf(s.approverScope())) && s.requiredCount() > 1) {
+                throw ApiException.badRequest(at + " is decided by one person, so it cannot require more approvals");
+            }
             if (ApprovalsService.USER.equals(s.approverScope())) {
                 if (s.approverUserIds() == null || s.approverUserIds().isEmpty()) {
                     throw ApiException.badRequest(at + " is assigned to users but names none");

@@ -5,6 +5,7 @@ import { PERMISSIONS } from '@erp/shared';
 import { date, money, useOrgCurrency } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
+import { localDay, localDayOf } from '@/lib/dates';
 import { compactMoney } from '@/pages/sales/dashboard/utils';
 import { compactNumber } from '@/pages/sales/reports/report-format';
 import { useOps } from '@/components/ops-dashboard/api';
@@ -12,7 +13,7 @@ import { CalendarHeatmap, Donut, Empty, FlagPill, Gauge, RankedBars, SegmentBar,
 import { Brief, num, numOrNull, Panel, PeriodSelect, pctText, ProgressCell, qtyText, Reveal, type BriefItem } from '@/components/ops-dashboard/kit';
 import { Button } from '@/components/ui/button';
 import { StatusPill, type Tone } from '@/components/list';
-import { clampDays, isoDate, rollUp, usePeriod } from '@/components/ops-dashboard/period';
+import { clampDays, rollUp, usePeriod } from '@/components/ops-dashboard/period';
 import type { Board, FloorStatus, OeeReport } from '@/features/manufacturing/api-shopfloor';
 import type { ProductionOrder } from '@/features/manufacturing/types';
 import type { StageWipReport } from '@/features/manufacturing/api-stages';
@@ -47,7 +48,7 @@ export function ProductionDashboardPage() {
   const { period, setPeriod } = usePeriod();
   const range = { from: period.from, to: period.to };
   // These reports compare completedAt with the bound as an instant: a bare date would cut off the last day.
-  const stamped = { from: `${period.from}T00:00:00.000Z`, to: `${period.to}T23:59:59.999Z` };
+  const stamped = { from: period.from, to: period.to };
   const cmoney = (v: unknown) => compactMoney(v, currency);
 
   const orders = useOps<ProductionOrder[]>('/manufacturing/production-orders', undefined, PERMISSIONS.productionOrder.read);
@@ -65,18 +66,18 @@ export function ProductionDashboardPage() {
   const canReport = kpis.allowed;
   const k = kpis.data;
   const list = orders.data ?? [];
-  const today = isoDate(new Date());
+  const today = localDay();
 
   const stat = useMemo(() => {
     const by = (s: string) => list.filter((o) => o.status === s);
-    const inPeriod = (d: string | null) => !!d && d.slice(0, 10) >= period.from && d.slice(0, 10) <= period.to;
+    const inPeriod = (d: string | null) => !!d && localDayOf(d) >= period.from && localDayOf(d) <= period.to;
     return {
       draft: by('draft').length,
       confirmed: by('confirmed').length,
       inProgress: by('in_progress').length,
       qcHold: by('qc_hold').length,
       completed: by('completed').filter((o) => inPeriod(o.completedAt)).length,
-      completedToday: by('completed').filter((o) => o.completedAt?.slice(0, 10) === today).length,
+      completedToday: by('completed').filter((o) => localDayOf(o.completedAt) === today).length,
       active: [...by('in_progress'), ...by('qc_hold'), ...by('confirmed')],
       late: [...by('in_progress'), ...by('confirmed')].filter((o) => o.scheduledFor && o.scheduledFor.slice(0, 10) < today).length,
     };

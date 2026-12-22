@@ -10,6 +10,7 @@ import {
   type HrEmploymentStatus,
 } from '@/features/hr/access-api';
 import { useHrDepartments, useHrPositions } from '@/features/hr/api';
+import { useBranchOptions } from '@/features/hr/teams-api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -463,7 +464,9 @@ function TransferDialog({
   const { reason, setReason, valid } = useReason();
   const [toDepartmentId, setToDepartmentId] = useState('');
   const [toPositionId, setToPositionId] = useState('');
+  const [toBranchId, setToBranchId] = useState('');
   const [effectiveDate, setEffectiveDate] = useState('');
+  const { data: branches } = useBranchOptions();
   const { data: departments } = useHrDepartments();
   const { data: positions } = useHrPositions();
   const transfer = useTransferEmployee();
@@ -509,6 +512,24 @@ function TransferDialog({
               ))}
             </select>
           </div>
+          {(branches ?? []).length > 0 && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="transfer-branch">{tx('Branch')}</Label>
+              <select
+                id="transfer-branch"
+                className="h-9 rounded-md border bg-background px-3 text-sm"
+                value={toBranchId}
+                onChange={(e) => setToBranchId(e.target.value)}
+              >
+                <option value="">{tx('Keep current')}</option>
+                {(branches ?? []).map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="grid gap-1.5">
             <Label>{tx('Effective date')}</Label>
             <Input
@@ -528,13 +549,14 @@ function TransferDialog({
             {tx('Cancel')}
           </Button>
           <Button
-            disabled={!valid || transfer.isPending || (!toDepartmentId && !toPositionId)}
+            disabled={!valid || transfer.isPending || (!toDepartmentId && !toPositionId && !toBranchId)}
             onClick={async () => {
               try {
                 await transfer.mutateAsync({
                   employeeId: employee.id,
                   toDepartmentId: toDepartmentId || undefined,
                   toPositionId: toPositionId || undefined,
+                  toBranchId: toBranchId || undefined,
                   effectiveDate: effectiveDate || undefined,
                   reason,
                 });

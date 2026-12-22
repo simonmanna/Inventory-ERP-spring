@@ -284,7 +284,7 @@ public class GatePassService {
                 throw ApiException.badRequest("lines should not be empty");
             }
         }
-        int year = LocalDate.now(BusinessZone.get()).getYear();
+        int year = BusinessZone.today().getYear();
         String number = sequence.next("gate_pass:" + year, "GP-" + year + "-", 5);
         String id = UUID.randomUUID().toString();
         Instant now = Instant.now();
@@ -367,7 +367,7 @@ public class GatePassService {
             if (v != null) {
                 LocalDate d;
                 try {
-                    d = LocalDate.parse(v.substring(0, Math.min(10, v.length())));
+                    d = BusinessZone.date(v);
                 } catch (RuntimeException e) {
                     throw ApiException.badRequest(k + " must be a valid ISO 8601 date string");
                 }

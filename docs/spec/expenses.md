@@ -56,6 +56,8 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Expense periods,
+  schedules and the pipeline's ages use the company's day.
 - **ADR-S051 (EX-0, owner-approved 2026-11-02): accrual recognition + partial payments.** An approved CREDIT
   expense posts Dr expense / Cr accounts payable (supplier as partner, source `expense_accrual`); its payments post
   Dr payable / Cr cash-bank. `POST /expenses/:id/pay` takes an optional positive `amount` (default = whole residual;

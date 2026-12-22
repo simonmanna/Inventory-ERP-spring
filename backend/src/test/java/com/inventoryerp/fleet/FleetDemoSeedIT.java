@@ -6,11 +6,11 @@ import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.core.application.ConstructionDemoSeedContributor;
 import com.inventoryerp.fleet.application.FleetDemoSeedContributor;
 import com.inventoryerp.hr.application.HrDemoSeedContributor;
-import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.seed.SeedContributor;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -95,7 +95,8 @@ class FleetDemoSeedIT extends ApiTestSupport {
 
         // The reports show the demo week.
         String token = login(code, email, "Quarry@12345");
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        // Its own day: the company was inserted with the column's default zone, UTC.
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
         JsonNode d = call("GET", "/fleet/reports/deliveries?groupBy=day&from=" + today.minusDays(6) + "&to=" + today,
                 null, token).body();
         assertThat(d.get("totals").get("trips").asInt()).isEqualTo(24);

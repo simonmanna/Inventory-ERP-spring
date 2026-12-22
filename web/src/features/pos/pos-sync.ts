@@ -11,6 +11,7 @@ import type { SyncOp } from '@/lib/offline/types';
 import { syncEngineFor } from '@/lib/offline/web';
 import { useAuthStore } from '@/stores/auth.store';
 import { OfflineSessions } from '@/lib/offline/session';
+import { dateAs } from '@/lib/format';
 import { usePosAuthStore, type PosAuthUser } from './pos-auth.store';
 import {
   NeedsConnectionError, openOfflineShifts, opFor, RecordedOfflineError, recordOffline, resolveForRest,
@@ -76,7 +77,7 @@ export async function offlinePinLogin(userId: string, pin: string):
   if (!engine) return { ok: false, message: null };
   const r = await sessionsFor(engine).login(userId, pin);
   if (!r.ok) {
-    const until = r.reason === 'locked' && r.lockedUntil ? ` (until ${new Date(r.lockedUntil).toLocaleTimeString()})` : '';
+    const until = r.reason === 'locked' && r.lockedUntil ? ` (until ${dateAs(r.lockedUntil, { timeStyle: 'medium' })})` : '';
     return { ok: false, message: (LOGIN_MESSAGES[r.reason] ?? 'Invalid PIN') + until };
   }
   const staff = await engine.store.getRow<{ firstName?: string; lastName?: string | null; email?: string }>('staff', userId);

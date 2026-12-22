@@ -27,6 +27,7 @@ import {
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 const UNIT_FIELDS: Array<[string, string]> = [
   ['openingUnits', tx('Opening WIP units')],
@@ -107,8 +108,8 @@ export function ProcessCostingPage() {
 function ProcessDetail({ processId, periodId, setPeriodId, canManage }: { processId: string; periodId?: string; setPeriodId: (id?: string) => void; canManage: boolean }) {
   const { data: proc } = useCostProcess(processId);
   const open = useOpenProcessPeriod();
-  const [from, setFrom] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   if (!proc) return null;
   const openPeriod = proc.periods?.find((p: any) => p.status === 'open');
   return (

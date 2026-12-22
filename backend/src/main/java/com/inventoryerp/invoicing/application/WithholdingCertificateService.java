@@ -3,6 +3,7 @@ package com.inventoryerp.invoicing.application;
 import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -11,10 +12,8 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -189,7 +188,8 @@ public class WithholdingCertificateService {
                             + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND"
                             + " l.\"accountId\" = ? AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" >= ?"
                             + " AND e.\"postingDate\" < ? AND coalesce(e.\"sourceType\", '') <> 'withholding_remittance'")
-                    .params(org(), accountId, start(from), endExclusive(to)).query(BigDecimal.class).single();
+                    .params(org(), accountId, SqlRows.ts(BusinessZone.start(parse(from))),
+                            SqlRows.ts(BusinessZone.end(parse(to)))).query(BigDecimal.class).single();
             gl = "issued".equals(dir) ? net : net.negate();
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -227,27 +227,19 @@ public class WithholdingCertificateService {
             params.add(status);
         }
         if (from != null && !from.isBlank()) {
-            w.append(" AND c.\"certificateDate\" >= ?");
-            params.add(start(from));
+            w.append(" AND company_day(c.\"certificateDate\") >= ?");
+            params.add(parse(from));
         }
         if (to != null && !to.isBlank()) {
-            w.append(" AND c.\"certificateDate\" < ?");
-            params.add(endExclusive(to));
+            w.append(" AND company_day(c.\"certificateDate\") <= ?");
+            params.add(parse(to));
         }
         return w.toString();
     }
 
-    private static Timestamp start(String day) {
-        return SqlRows.ts(parse(day).atStartOfDay(ZoneOffset.UTC).toInstant());
-    }
-
-    private static Timestamp endExclusive(String day) {
-        return SqlRows.ts(parse(day).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
-    }
-
     private static LocalDate parse(String day) {
         try {
-            return LocalDate.parse(day.substring(0, Math.min(10, day.length())));
+            return BusinessZone.date(day);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("Dates must be ISO dates (YYYY-MM-DD)");
         }

@@ -15,6 +15,7 @@ import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { Field } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
+import { companyClock } from '@/lib/dates';
 
 interface AccrualLine {
   orderId: string; number: string; partnerName: string | null; orderLineId: string;
@@ -36,7 +37,7 @@ const th = 'px-3 py-2';
 
 /** The last day of the previous month (the usual period end), as YYYY-MM-DD. */
 function lastMonthEnd(): string {
-  const now = new Date();
+  const now = companyClock();
   const d = new Date(now.getFullYear(), now.getMonth(), 0);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

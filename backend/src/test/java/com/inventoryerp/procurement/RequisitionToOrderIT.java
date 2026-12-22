@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.procurement.web.RequisitionToOrderController;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -95,7 +94,7 @@ class RequisitionToOrderIT extends ApiTestSupport {
     void requestLinesBecomeOrders() {
         String bearing = product("Bearing");
         String belt = product("Conveyor belt");
-        String need = LocalDate.now().plusDays(7).toString();
+        String need = demoToday().plusDays(7).toString();
         JsonNode pr = approvedRequest(List.of(
                 Map.of("productId", bearing, "description", "Bearing 6205", "quantity", 4, "estimatedUnitPrice", 50000,
                         "requiredDate", need, "preferredSupplierId", supplierA),
@@ -179,7 +178,7 @@ class RequisitionToOrderIT extends ApiTestSupport {
         String po = order(supplierA, List.of(Map.of("requestLineId", lineId(pr, 0)))).body().get("id").asString();
         JsonNode sent = ok(200, "POST", "/procurement/purchase-orders/" + po + "/send", null);
         assertThat(sent.get("stage").asString()).isEqualTo("sent");
-        String past = LocalDate.now().minusDays(3).toString();
+        String past = demoToday().minusDays(3).toString();
         JsonNode ack = ok(200, "POST", "/procurement/purchase-orders/" + po + "/acknowledge", Map.of("supplierReference",
                 "SO-77", "promisedDate", past));
         assertThat(ack.get("stage").asString()).isEqualTo("confirmed");

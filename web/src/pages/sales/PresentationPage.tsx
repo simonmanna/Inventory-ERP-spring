@@ -20,6 +20,7 @@ import { exportReport } from './presentation/report-pptx';
 import { SlideEditor } from './presentation/SlideEditor';
 import { LookProvider, ScaledSlide } from './presentation/SlideView';
 import type { PresentationData } from './presentation/types';
+import { companyClock } from '@/lib/dates';
 
 // ---- date presets (local calendar dates) ----
 
@@ -29,11 +30,11 @@ const mondayOf = (d: Date) => addDays(d, -((d.getDay() + 6) % 7));
 
 type Preset = { key: string; label: string; range: () => [string, string] };
 const PRESETS: Preset[] = [
-  { key: 'last7', label: tx('Last 7 days'), range: () => { const t = new Date(); return [iso(addDays(t, -6)), iso(t)]; } },
-  { key: 'thisWeek', label: tx('This week'), range: () => { const t = new Date(); return [iso(mondayOf(t)), iso(t)]; } },
-  { key: 'lastWeek', label: tx('Last week'), range: () => { const m = addDays(mondayOf(new Date()), -7); return [iso(m), iso(addDays(m, 6))]; } },
-  { key: 'thisMonth', label: tx('This month'), range: () => { const t = new Date(); return [iso(new Date(t.getFullYear(), t.getMonth(), 1)), iso(t)]; } },
-  { key: 'lastMonth', label: tx('Last month'), range: () => { const t = new Date(); return [iso(new Date(t.getFullYear(), t.getMonth() - 1, 1)), iso(new Date(t.getFullYear(), t.getMonth(), 0))]; } },
+  { key: 'last7', label: tx('Last 7 days'), range: () => { const t = companyClock(); return [iso(addDays(t, -6)), iso(t)]; } },
+  { key: 'thisWeek', label: tx('This week'), range: () => { const t = companyClock(); return [iso(mondayOf(t)), iso(t)]; } },
+  { key: 'lastWeek', label: tx('Last week'), range: () => { const m = addDays(mondayOf(companyClock()), -7); return [iso(m), iso(addDays(m, 6))]; } },
+  { key: 'thisMonth', label: tx('This month'), range: () => { const t = companyClock(); return [iso(new Date(t.getFullYear(), t.getMonth(), 1)), iso(t)]; } },
+  { key: 'lastMonth', label: tx('Last month'), range: () => { const t = companyClock(); return [iso(new Date(t.getFullYear(), t.getMonth() - 1, 1)), iso(new Date(t.getFullYear(), t.getMonth(), 0))]; } },
 ];
 
 const STORE_KEY = 'sales.presentation.report.v1';

@@ -164,6 +164,7 @@ import { apiMessage, notify } from '@/lib/notify';
 import { GlobalSearch } from '@/components/global-search';
 import { PushBootstrap } from '@/components/push-bootstrap';
 import { ThemePicker } from '@/components/theme-picker';
+import { MONEY_SECTIONS, moneySectionOf } from '@/lib/money-sections';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { DiscussHeaderButton } from '@/features/communication/discuss-header-button';
 import { GuideHeaderButton, GuidePanel } from '@/features/guide/GuidePanel';
@@ -300,6 +301,11 @@ interface NavItem {
   feature?: string;
 }
 
+/** Names of bands and groups that only a variable carries further down, as phrases for the translation check. */
+export const MENU_TEXTS = () => [
+  tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Operations'), tx('Categories'), tx('Cash and Banks'),
+];
+
 interface NavSection {
   /** Business-flow band (Sell, Buy & Stock, Finance, ...); a divider label opens each band. */
   zone?: string;
@@ -383,7 +389,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales/quarantine', label: tx('Rejected goods'), icon: ShieldAlert, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
       { to: '/sales/complaints', label: tx('Complaints'), icon: MessageSquareWarning, permission: PERMISSIONS.sales.complaintRead, group: SALES_GROUPS.delivery },
       { to: '/invoices', label: tx('Invoices'), icon: Receipt, permission: PERMISSIONS.invoice.read, group: SALES_GROUPS.billing },
-      // Also under Cash & Bank: the same page, where salespeople and AR staff look for it.
+      // Also under Cash and Banks: the same page, where salespeople and AR staff look for it.
       { to: '/payments', label: tx('Customer Receipts'), icon: HandCoins, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.billing },
       { to: '/sales/deposits', label: tx('Customer Deposits'), icon: Wallet, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.billing },
       { to: '/sales/credit-notes', label: tx('Credit Notes'), icon: Receipt, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.billing },
@@ -530,7 +536,7 @@ const NAV_SECTIONS: NavSection[] = [
   // ── Finance ──
   {
     zone: 'Finance and Accounting',
-    title: 'Cash & Bank',
+    title: 'Cash and Banks',
     icon: Wallet,
     items: [
       { to: '/accounts/cash-accounts', label: tx('Overview'), icon: LayoutDashboard, permission: PERMISSIONS.account.read },
@@ -609,6 +615,7 @@ const NAV_SECTIONS: NavSection[] = [
         icon: c.icon,
         permission: PERMISSIONS.reportLibrary.read,
         group: 'Categories',
+        feature: c.feature,
       })),
     ],
   },
@@ -874,6 +881,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/hr/separations', label: tx('Separations'), icon: ClipboardCheck, permission: PERMISSIONS.hr.separation, group: 'Employees' },
       { to: '/hr/shifts', label: tx('Shifts'), icon: Clock, permission: PERMISSIONS.hr.attendance, group: 'Time' },
       { to: '/hr/attendance', label: tx('Attendance'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance, group: 'Time' },
+      { to: '/hr/attendance/check', label: tx('Attendance Check'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance, group: 'Time' },
       { to: '/hr/timesheets', label: tx('Timesheets'), icon: FileClock, permission: PERMISSIONS.hr.timesheet, group: 'Time' },
       { to: '/hr/leave', label: tx('Leave'), icon: CalendarDays, permission: PERMISSIONS.hr.leave, group: 'Time' },
       { to: '/hr/holidays', label: tx('Holidays'), icon: CalendarHeart, permission: PERMISSIONS.hr.holiday, group: 'Time' },
@@ -892,8 +900,24 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/hr/reports', label: tx('HR Reports'), icon: BarChart3, permission: PERMISSIONS.hr.report, reportId: 'hr.reports', group: 'Reporting' },
       { to: '/hr/analytics', label: tx('Workforce Analytics'), icon: BarChart3, permission: PERMISSIONS.hr.report, group: 'Reporting' },
       { to: '/hr/departments', label: tx('Departments'), icon: Building2, permission: PERMISSIONS.hr.employee, group: 'Configuration' },
+      { to: '/hr/teams', label: tx('Teams'), icon: Users2, permission: PERMISSIONS.hr.read, group: 'Configuration' },
       { to: '/hr/positions', label: tx('Positions'), icon: Briefcase, permission: PERMISSIONS.hr.employee, group: 'Configuration' },
       { to: '/hr/payroll/settings', label: tx('Payroll Settings'), icon: SettingsIcon, permission: PERMISSIONS.hr.payroll, group: 'Configuration' },
+    ],
+  },
+  {
+    // Performance and goals (ADR-S104): an add-on of HR with its own switch on the Modules screen.
+    zone: 'People',
+    title: 'Performance & Goals',
+    icon: Target,
+    items: [
+      { to: '/performance', label: tx('Company Performance'), icon: LayoutDashboard, permission: [PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/me', label: tx('My Goals'), icon: UserCircle, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
+      { to: '/performance/scorecards', label: tx('Scorecards'), icon: ClipboardList, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/actions', label: tx('Corrective Actions'), icon: ListChecks, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll] },
+      { to: '/performance/trends', label: tx('Performance Trends'), icon: LineChart, permission: [PERMISSIONS.performance.self, PERMISSIONS.performance.read, PERMISSIONS.performance.manage, PERMISSIONS.performance.manageAll, PERMISSIONS.performance.approve] },
+      { to: reportCategoryPath('performance-goals'), label: tx('Performance Reports'), icon: BarChart3, permission: PERMISSIONS.reportLibrary.read },
+      { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
     ],
   },
   {
@@ -1137,7 +1161,7 @@ export function AppShell() {
     const matched = VISIBLE_SECTIONS.filter((s) => s.title && matchLength(s) >= 0).sort(
       (a, b) => matchLength(b) - matchLength(a),
     );
-    // A page listed in two sections (Customer Receipts: Sales and Cash & Bank) opens the first, unless one is open.
+    // A page listed in two sections (Customer Receipts: Sales and Cash and Banks) opens the first, unless one is open.
     const tied = matched.filter((s) => matchLength(s) === matchLength(matched[0]));
     const activeSection = matched[0];
     if (activeSection?.title && !tied.some((s) => s.title && expanded[s.title])) {
@@ -1190,7 +1214,8 @@ export function AppShell() {
 
   const allItems = sections.flatMap((s) => s.items);
   // Pages with no menu entry of their own, titled by the menu item they belong to.
-  const titlePath = location.pathname.replace(/^\/crm\/opportunities(?=\/|$)/, '/crm/pipeline');
+  const moneySection = moneySectionOf(location.pathname);
+  const titlePath = moneySection ?? location.pathname.replace(/^\/crm\/opportunities(?=\/|$)/, '/crm/pipeline');
   // Longest matching link wins, so a nested item (a report category) titles the page over its parent.
   const currentItem =
     allItems
@@ -1345,7 +1370,8 @@ export function AppShell() {
                       cn(
                         'sb-link press group relative flex items-center gap-3 rounded-lg px-3 py-2 text-[15px]',
                         section.title && !collapsed && 'enter-up pl-6',
-                        isActive && 'is-active',
+                        // One account's page has no menu entry of its own; it lights up Accounts.
+                        (isActive || (item.to === MONEY_SECTIONS.accounts && moneySection === item.to)) && 'is-active',
                         collapsed && 'justify-center px-2',
                       )
                     }
@@ -1487,6 +1513,7 @@ export function AppShell() {
                 <Menu className="h-5 w-5" />
               </Button>
               <div className="truncate text-sm text-muted-foreground">
+                {moneySection ? <span className="hidden sm:inline">{tx('Cash and Banks')} / </span> : null}
                 <span key={current} className="enter-up inline-block font-semibold tracking-tight text-foreground">{current}</span>
               </div>
             </div>

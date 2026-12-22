@@ -7,6 +7,7 @@ import com.inventoryerp.accounting.application.AccountingSeedContributor;
 import com.inventoryerp.core.application.CoreSeedContributor;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.inventory.application.StockService.GlReceiptContext;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.seed.SeedContributor;
@@ -19,6 +20,7 @@ import java.sql.DriverManager;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Year;
 import java.util.ArrayList;
@@ -222,6 +224,11 @@ public abstract class InventoryAuditSupport extends ApiTestSupport {
     protected <T> T asOrg(Supplier<T> body) {
         return TenantContext.run(TenantStore.user(org, auditUserId),
                 () -> new TransactionTemplate(txm).execute(st -> body.get()));
+    }
+
+    /** The audit company's own calendar day: it has its own zone, which is not the installation's. */
+    protected LocalDate companyToday() {
+        return asOrg(BusinessZone::today);
     }
 
     protected void asOrgRun(Runnable body) {

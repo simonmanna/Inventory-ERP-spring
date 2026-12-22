@@ -13,6 +13,7 @@ import { errMsg, rfqApi, useOpenRequestLines, useOrderFromRequests, useSupplierO
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 interface Pick { qty: string; price: string }
 
@@ -169,7 +170,7 @@ export function SourcingWorkbenchPage() {
               {lines.map((l) => {
                 const p = picked[l.id];
                 const due = l.requiredDate ?? l.neededBy;
-                const late = due && due.slice(0, 10) < new Date().toISOString().slice(0, 10);
+                const late = due && due.slice(0, 10) < localDay();
                 return (
                   <TableRow key={l.id} className={p ? 'bg-primary/5' : ''}>
                     <TableCell><input type="checkbox" aria-label={tx('Select line')} checked={!!p} onChange={() => toggle(l)} /></TableCell>

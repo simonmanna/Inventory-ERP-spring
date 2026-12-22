@@ -11,6 +11,7 @@ import com.inventoryerp.costing.application.LineageCapitalisation.Layer;
 import com.inventoryerp.costing.application.LineageCapitalisation.Part;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -19,7 +20,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Date;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
@@ -923,7 +923,7 @@ public class QuarryCostingService {
     }
 
     private static LocalDate today() {
-        return LocalDate.now(ZoneOffset.UTC);
+        return BusinessZone.today();
     }
 
     private static LocalDate period(LocalDate from, String toText) {
@@ -942,7 +942,7 @@ public class QuarryCostingService {
             throw ApiException.badRequest(field + " should not be empty");
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string");
         }

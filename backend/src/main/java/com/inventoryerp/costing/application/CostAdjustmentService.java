@@ -8,6 +8,7 @@ import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.costing.application.LineageCapitalisation.Part;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -119,7 +120,7 @@ public class CostAdjustmentService {
         if (rows.isEmpty()) {
             throw ApiException.badRequest("Nothing to adjust: no late cost is waiting in WIP of a completed order");
         }
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         Instant date = (to.isAfter(today) ? today : to).atStartOfDay(ZoneOffset.UTC).toInstant();
         String id = UUID.randomUUID().toString();
         String number = seq.next("cost_adjustment_run", "CAR/", 5);
@@ -254,7 +255,7 @@ public class CostAdjustmentService {
             throw ApiException.badRequest(field + " should not be empty");
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string");
         }

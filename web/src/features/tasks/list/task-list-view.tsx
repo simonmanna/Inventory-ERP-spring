@@ -17,6 +17,7 @@ import { PRIORITY_COLORS, PRIORITY_LABELS, CATEGORY_LABELS } from '../kanban/col
 import type { Task, TaskFilters } from '../types';
 import { TaskStatus } from '../types';
 import { tx } from '@/lib/i18n/tx';
+import { date, dateAs } from '@/lib/format';
 
 const STATUS_COLORS: Record<string, string> = {
   DRAFT: 'bg-slate-100 text-slate-700',
@@ -151,7 +152,7 @@ export function TaskListView() {
       header: tx('Due Date'),
       render: (row) =>
         row.dueDate
-          ? new Date(row.dueDate).toLocaleDateString(undefined, {
+          ? dateAs(row.dueDate, {
               month: 'short',
               day: 'numeric',
               year: 'numeric',
@@ -167,7 +168,7 @@ export function TaskListView() {
     {
       key: 'updatedAt',
       header: tx('Last Updated'),
-      render: (row) => new Date(row.updatedAt).toLocaleDateString(),
+      render: (row) => date(row.updatedAt),
     },
     {
       key: 'actions',

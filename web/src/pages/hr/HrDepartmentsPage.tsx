@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Plus, Building2 } from 'lucide-react';
-import { useHrDepartments, useCreateHrDepartment, useUpdateHrDepartment, useDeleteHrDepartment, useHrEmployees } from '@/features/hr/api';
+import { useHrDepartments, useCreateHrDepartment, useUpdateHrDepartment, useDeleteHrDepartment } from '@/features/hr/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { EmployeePicker, employeeName } from '@/features/hr/EmployeePicker';
+import { apiMessage, notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 
 export function HrDepartmentsPage() {
@@ -15,21 +17,24 @@ export function HrDepartmentsPage() {
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState<any>({});
   const { data } = useHrDepartments({ search: search || undefined });
-  const { data: empData } = useHrEmployees({ pageSize: 200 });
   const create = useCreateHrDepartment();
   const update = useUpdateHrDepartment();
   const remove = useDeleteHrDepartment();
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
-  const employees = useMemo(() => empData?.rows ?? [], [empData]);
 
   const openCreate = () => { setEditing(null); setForm({ isActive: true }); setOpen(true); };
-  const openEdit = (d: any) => { setEditing(d); setForm({ code: d.code, name: d.name, description: d.description ?? '', managerId: d.managerId ?? '', isActive: d.isActive }); setOpen(true); };
+  const openEdit = (d: any) => { setEditing(d); setForm({ code: d.code, name: d.name, description: d.description ?? '', managerId: d.managerId ?? '', managerName: employeeName(d.manager), isActive: d.isActive }); setOpen(true); };
   const submit = async () => {
-    const payload = { ...form, managerId: form.managerId || null, description: form.description || null };
-    if (editing) await update.mutateAsync({ id: editing.id, dto: payload });
-    else await create.mutateAsync(payload);
-    setOpen(false);
+    const { managerName: _shown, ...fields } = form;
+    const payload = { ...fields, managerId: form.managerId || null, description: form.description || null };
+    try {
+      if (editing) await update.mutateAsync({ id: editing.id, dto: payload });
+      else await create.mutateAsync(payload);
+      setOpen(false);
+    } catch (err) {
+      notify.error(apiMessage(err, tx('The department could not be saved')));
+    }
   };
 
   return (
@@ -97,14 +102,15 @@ export function HrDepartmentsPage() {
               <Input value={form.description ?? ''} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </div>
             <div>
-              <Label>{tx('Manager')}</Label>
-              <select value={form.managerId ?? ''} onChange={(e) => setForm({ ...form, managerId: e.target.value })}
-                className="w-full rounded-md border bg-card px-3 py-2 text-sm">
-                <option value="">{tx('None')}</option>
-                {employees.map((e: any) => (
-                  <option key={e.id} value={e.id}>{e.employeeCode} · {e.firstName}{e.lastName ? ' ' + e.lastName : ''}</option>
-                ))}
-              </select>
+              <Label htmlFor="department-manager">{tx('Manager')}</Label>
+              <EmployeePicker
+                id="department-manager"
+                value={form.managerId ?? ''}
+                label={form.managerName}
+                clearLabel={tx('None')}
+                placeholder={tx('None')}
+                onPick={(id, name) => setForm({ ...form, managerId: id, managerName: name })}
+              />
             </div>
             <Button onClick={submit} disabled={!form.code || !form.name || create.isPending || update.isPending}>
               {editing ? tx('Save changes') : tx('Create department')}

@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { defaultLocation, useStockLocations } from '@/features/inventory/locations';
 import { notify, apiMessage } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { date } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { useProductSearch } from '@/features/products/product-search';
 import { fmtQty } from '@/features/inventory/stock-levels';
@@ -1001,7 +1002,7 @@ function AbcTab({ loc }: { loc: string }) {
                 <TableCell>{r.productName}</TableCell>
                 <TableCell><Badge>{r.abcClass}</Badge></TableCell>
                 <TableCell className="text-right">{q(r.consumptionValue)}</TableCell>
-                <TableCell>{r.lastCountedAt ? new Date(r.lastCountedAt).toLocaleDateString() : '—'}</TableCell>
+                <TableCell>{r.lastCountedAt ? date(r.lastCountedAt) : '—'}</TableCell>
                 <TableCell>
                   {r.scheduled ? tx('Scheduled') : r.due ? <Badge variant="destructive">{tx('Due')}</Badge> : tx('Up to date')}
                 </TableCell>

@@ -19,6 +19,7 @@ import {
   useRequestAction,
 } from '@/features/manufacturing/api';
 import { tx } from '@/lib/i18n/tx';
+import { date } from '@/lib/format';
 
 export function ManufacturingPlanningPage() {
   const hasPermission = useAuthStore((s) => s.hasPermission);
@@ -44,7 +45,7 @@ export function ManufacturingPlanningPage() {
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => run(() => mrp.mutateAsync({ path: 'scan-min-stock' }), tx('Scanned min-stock.'))}><PackagePlus className="mr-2 h-4 w-4" /> {tx('Scan min-stock')}</Button>
             <Button variant="outline" onClick={() => run(() => mrp.mutateAsync({ path: 'run' }), 'MRP run — purchase request drafted for shortfalls.')}><Wand2 className="mr-2 h-4 w-4" /> {tx('Run MRP')}</Button>
-            <Button onClick={() => run(() => createPlan.mutateAsync({ fromOpenRequests: true, name: `Plan ${new Date().toLocaleDateString()}` }), tx('Plan created from open requests.'))}><Sparkles className="mr-2 h-4 w-4" /> {tx('Plan from requests')}</Button>
+            <Button onClick={() => run(() => createPlan.mutateAsync({ fromOpenRequests: true, name: `Plan ${date(new Date())}` }), tx('Plan created from open requests.'))}><Sparkles className="mr-2 h-4 w-4" /> {tx('Plan from requests')}</Button>
           </div>
         )} />
 

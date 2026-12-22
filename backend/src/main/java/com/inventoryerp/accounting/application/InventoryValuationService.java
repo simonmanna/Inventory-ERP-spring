@@ -85,8 +85,8 @@ public class InventoryValuationService {
             + " LEFT JOIN je_dates jr ON jr.sid = l.\"referenceId\"";
 
     private static final String LEDGER_DATE = "COALESCE("
-            + "CASE WHEN date_trunc('day', jc.pd) = date_trunc('day', jc.pd_max) THEN jc.pd END,"
-            + " CASE WHEN date_trunc('day', jr.pd) = date_trunc('day', jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
+            + "CASE WHEN company_day(jc.pd) = company_day(jc.pd_max) THEN jc.pd END,"
+            + " CASE WHEN company_day(jr.pd) = company_day(jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
 
     private static final String SIGNED_VALUE = "CASE WHEN l.\"quantityChange\" >= 0 THEN l.\"totalValue\" ELSE -l.\"totalValue\" END";
 
@@ -409,6 +409,47 @@ public class InventoryValuationService {
                         "exactTotalValue", plain(total),
                         "totalQty", SessionReconciliation.jsNumber(totalQty.setScale(6, RoundingMode.HALF_UP))),
                 "groupedBy", "product");
+    }
+
+    /**
+     * Stock value at both ends of a period and what went out in between.
+     *
+     * @param issued cost of the goods issued for sale and production, less what came back
+     */
+    public record Turnover(BigDecimal opening, BigDecimal closing, BigDecimal issued) {}
+
+    /**
+     * For the stock turnover of the performance module (docs/spec/performance.md section 8): the same movements, dates and
+     * values as {@link #valuation} for a past day, at the end of the day before {@code from} and of {@code to}. A reversed
+     * movement counts as what it reverses. Called as the system, so it checks neither permissions nor branches.
+     */
+    @Transactional(readOnly = true)
+    public Turnover turnover(LocalDate from, LocalDate to, String branchId, String categoryId) {
+        List<String> accounts = inventoryAccountIds();
+        String date = accounts.isEmpty() ? "l.\"createdAt\"" : LEDGER_DATE;
+        String value = "SUM(" + SIGNED_VALUE + ")";
+        String where = (branchId == null ? "" : " AND l.\"locationId\" IN (SELECT id FROM \"InventoryLocation\" WHERE"
+                + " \"organizationId\" = :org AND \"branchId\" = :branch)")
+                + (categoryId == null ? "" : " AND l.\"productId\" IN (SELECT id FROM \"Product\" WHERE \"organizationId\" = :org"
+                        + " AND \"categoryId\" = :category)");
+        JdbcClient.StatementSpec sql = datedLedger("SELECT " + value + " FILTER (WHERE " + date + " <= :opening), " + value
+                + ", " + value + " FILTER (WHERE " + date + " > :opening AND COALESCE((SELECT r.type FROM \"InventoryLedger\" r"
+                + " WHERE r.id = l.\"reversesLedgerId\"), l.type)::text IN ('issue', 'production_consume', 'return_in'))"
+                + " FROM \"InventoryLedger\" l", where, "", TenantContext.organizationId(), accounts, endOf(to))
+                .param("opening", endOf(from.minusDays(1)));
+        sql = branchId == null ? sql : sql.param("branch", branchId);
+        sql = categoryId == null ? sql : sql.param("category", categoryId);
+        return sql.query((rs, n) -> new Turnover(amount(rs.getBigDecimal(1)), amount(rs.getBigDecimal(2)),
+                amount(rs.getBigDecimal(3)).negate())).single();
+    }
+
+    private static BigDecimal amount(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
+    /** The last moment of a day in company time, as {@link #valuation} reads a bare date. */
+    private static Timestamp endOf(LocalDate day) {
+        return FiscalPeriodControl.ts(day.atTime(23, 59, 59, 999_000_000).atZone(BusinessZone.get()).toInstant());
     }
 
     /**

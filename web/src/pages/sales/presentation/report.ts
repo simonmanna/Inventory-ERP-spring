@@ -1,5 +1,6 @@
 import { buildAnalysis } from './analysis';
 import type { PresentationCategory, PresentationData } from './types';
+import { companyClock } from '@/lib/dates';
 
 /**
  * Weekly sales & marketing report deck — a faithful replica of the owner's hand-made
@@ -135,7 +136,7 @@ export function coverRange(from: string, to: string): string {
   return a.y === b.y ? `${f(a)}–${f(b)} ${b.y}` : `${f(a)} ${a.y}–${f(b)} ${b.y}`;
 }
 /** Report date "02-NOV-2026". */
-export const reportDate = (d = new Date()) => `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`;
+export const reportDate = (d = companyClock()) => `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`;
 const weekLabel = (from: string, to: string) => `${dayMon(from)} - ${dayMon(to)}`;
 
 const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

@@ -47,13 +47,13 @@ class SalesBillingReports implements SalesReportSet {
     private static final String SP = "COALESCE(d.\"salespersonId\", so.\"ownerId\", p.\"salespersonId\")";
 
     private static final String INVOICES = """
-            SELECT d.id, d."documentNumber" AS number, d."documentType"::text AS type, d."issueDate"::date AS date,
-                   d."dueDate"::date AS "dueDate", d.status::text AS status, d."paymentStatus"::text AS "paymentStatus",
+            SELECT d.id, d."documentNumber" AS number, d."documentType"::text AS type, company_day(d."issueDate") AS date,
+                   company_day(d."dueDate") AS "dueDate", d.status::text AS status, d."paymentStatus"::text AS "paymentStatus",
                    d."paymentMode"::text AS "paymentMode", d."partnerId", p.name AS customer,
                    trim(u."firstName" || ' ' || COALESCE(u."lastName", '')) AS salesperson, b.name AS branch,
                    ROUND(d.subtotal * fx.rate, 6) AS subtotal, ROUND(d."taxAmount" * fx.rate, 6) AS "taxAmount", ROUND(d."totalAmount" * fx.rate, 6) AS "totalAmount",
                    ROUND(d."amountPaid" * fx.rate, 6) AS "amountPaid", ROUND(d."amountResidual" * fx.rate, 6) AS "amountResidual",
-                   d."cancelledAt"::date AS "cancelledOn", d.notes, d."sourceType", d.reference,
+                   company_day(d."cancelledAt") AS "cancelledOn", d.notes, d."sourceType", d.reference,
                    %s AS channel
               FROM "Document" d
               LEFT JOIN "Document" rd ON rd.id = d."reversedDocumentId"
@@ -65,24 +65,42 @@ class SalesBillingReports implements SalesReportSet {
              WHERE d."organizationId" = ? AND d."documentType" = ?""".formatted(SalesReportFacts.channelSql("d", "rd"),
                     SalesReportFacts.docRate("d"));
 
-    private static final Scope INVOICE_SCOPE = new Scope("d.\"issueDate\"::date", "d.\"branchId\"", SP,
+    private static final Scope INVOICE_SCOPE = new Scope("company_day(d.\"issueDate\")", "d.\"branchId\"", SP,
             "d.\"partnerId\"",
             "EXISTS (SELECT 1 FROM \"DocumentLine\" x WHERE x.\"documentId\" = d.id AND x.\"productId\" = ?)",
             "EXISTS (SELECT 1 FROM \"DocumentLine\" x JOIN \"Product\" xp ON xp.id = x.\"productId\" WHERE"
                     + " x.\"documentId\" = d.id AND xp.\"categoryId\" = ?)", "p.\"categoryId\"");
 
+    /** The branch of payment {@code pm}: the one it names, else that of the till that took it. */
+    static final String PAYMENT_BRANCH = "COALESCE(pm.\"branchId\", (SELECT cr.\"branchId\" FROM \"CashSession\" cs JOIN"
+            + " \"CashRegister\" cr ON cr.id = cs.\"cashRegisterId\" WHERE cs.id = pm.\"cashSessionId\"))";
+
     private static final String PAYMENTS = """
-            SELECT pm.id, pm."paymentNumber" AS number, pm."paymentDate"::date AS date, pm."paymentMethod" AS method,
+            SELECT pm.id, pm."paymentNumber" AS number, company_day(pm."paymentDate") AS date, pm."paymentMethod" AS method,
                    ROUND(pm.amount * pm."exchangeRate", 6) AS amount, ROUND(pm."allocatedAmount" * pm."exchangeRate", 6) AS "allocatedAmount",
                    ROUND(pm."unallocatedAmount" * pm."exchangeRate", 6) AS "unallocatedAmount", ROUND(pm."refundedAmount" * pm."exchangeRate", 6) AS "refundedAmount", pm.status::text AS status,
                    pm."partnerId", p.name AS customer, b.name AS branch, pm.reference, pm."refundOfId",
                    pm."withholdingAmount"
               FROM "Payment" pm
               LEFT JOIN "Partner" p ON p.id = pm."partnerId"
-              LEFT JOIN "Branch" b ON b.id = pm."branchId"
-             WHERE pm."organizationId" = ? AND pm."voidedAt" IS NULL AND pm.status NOT IN ('draft', 'cancelled')""";
+              LEFT JOIN "Branch" b ON b.id = %s
+             WHERE pm."organizationId" = ? AND pm."voidedAt" IS NULL AND pm.status NOT IN ('draft', 'cancelled')"""
+            .formatted(PAYMENT_BRANCH);
 
-    private static final Scope PAYMENT_SCOPE = new Scope("pm.\"paymentDate\"::date", "pm.\"branchId\"",
+    /**
+     * Money paid back to a customer, of payment {@code pm} to partner {@code p}: the return of a receipt, or a payment to
+     * a customer that is not on a payable account. Somebody can be customer and supplier at once, and paying their bill
+     * is no refund. Also the cash collected of the performance module.
+     */
+    static final String CUSTOMER_REFUND = """
+            pm.direction = 'outbound' AND (pm."refundOfId" IS NOT NULL OR p."isCustomer" AND NOT EXISTS (
+                SELECT 1 FROM "JournalLine" jl
+                  JOIN "Account" ja ON ja.id = jl."accountId"
+                  JOIN "AccountCategory" jc ON jc.id = ja."categoryId"
+                 WHERE jl."journalEntryId" = pm."journalEntryId" AND jc.key = 'payable'
+                   AND jl."partnerId" = pm."partnerId"))""";
+
+    private static final Scope PAYMENT_SCOPE = new Scope("company_day(pm.\"paymentDate\")", PAYMENT_BRANCH,
             "p.\"salespersonId\"", "pm.\"partnerId\"", null, null, "p.\"categoryId\"");
 
     private final SalesDb db;
@@ -112,7 +130,7 @@ class SalesBillingReports implements SalesReportSet {
                         + " 'partial'", true, "open")));
         d.add(def("overdue-invoices", INV, "Overdue Invoices", "Open invoices past their due date.",
                 with(SNAPSHOT, "asOf", "channel"), f -> invoices(f, " AND d.status = 'posted' AND d.\"amountResidual\" > 0"
-                        + " AND d.\"dueDate\"::date < '" + f.asOf() + "'", false, "overdue")));
+                        + " AND company_day(d.\"dueDate\") < '" + f.asOf() + "'", false, "overdue")));
         d.add(def("credit-sales", INV, "Credit Sales", "Invoices sold on credit terms (not paid at sale).", inv,
                 f -> invoices(f, " AND d.status NOT IN ('draft', 'cancelled') AND (d.\"paymentMode\" IS NULL OR"
                         + " d.\"paymentMode\" = 'credit')",
@@ -128,7 +146,7 @@ class SalesBillingReports implements SalesReportSet {
                 DOC, this::salesTax));
         d.add(def("invoice-due-dates", INV, "Invoice Due Date Report", "Open invoices falling due within N days"
                 + " (default 14).", with(SNAPSHOT, "days", "asOf"), f -> invoices(f, " AND d.status = 'posted' AND"
-                        + " d.\"amountResidual\" > 0 AND d.\"dueDate\"::date >= '" + f.asOf() + "' AND d.\"dueDate\"::date"
+                        + " d.\"amountResidual\" > 0 AND company_day(d.\"dueDate\") >= '" + f.asOf() + "' AND company_day(d.\"dueDate\")"
                         + " <= '" + f.asOf().plusDays(f.days(14)) + "'", false, "due")));
         d.add(def("billing-summary", INV, "Sales Billing Summary", "Invoiced, credited, paid and outstanding by period.",
                 with(DOC, "groupBy"), this::billingSummary));
@@ -158,8 +176,7 @@ class SalesBillingReports implements SalesReportSet {
                 + " invoices.", PAYMENT_FILTERS, f -> payments(f, " AND pm.direction = 'inbound' AND"
                         + " pm.\"unallocatedAmount\" > 0", "unallocated")));
         d.add(def("refunds", COL, "Refund Report", "Refunds paid to customers.", PAYMENT_FILTERS,
-                f -> payments(f, " AND pm.direction = 'outbound' AND (pm.\"refundOfId\" IS NOT NULL OR p.\"isCustomer\")",
-                        "refund")));
+                f -> payments(f, " AND " + CUSTOMER_REFUND, "refund")));
         d.add(def("payment-allocations", COL, "Payment Allocation Report", "Receipts allocated against invoices and"
                 + " the days the customer took to pay.", PAYMENT_FILTERS, this::allocations));
         d.add(def("salesperson-collections", TEAM, "Salesperson Collection Performance",
@@ -534,7 +551,7 @@ class SalesBillingReports implements SalesReportSet {
                            AS invoices,
                        COALESCE((SELECT sum(d."amountResidual" * d."exchangeRate") FROM "Document" d WHERE d."organizationId" = p."organizationId"
                            AND d."partnerId" = p.id AND d."documentType" = 'sales_invoice' AND d.status = 'posted'
-                           AND d."dueDate"::date < ?), 0) AS overdue,
+                           AND company_day(d."dueDate") < ?), 0) AS overdue,
                        COALESCE((SELECT sum(d."amountResidual" * d."exchangeRate") FROM "Document" d WHERE d."organizationId" = p."organizationId"
                            AND d."partnerId" = p.id AND d."documentType" = 'credit_note' AND d.status = 'posted'), 0)
                            AS credits,
@@ -647,11 +664,11 @@ class SalesBillingReports implements SalesReportSet {
         for (String k : b.keys(f.from(), f.to())) {
             m.put(k, Obj.of("label", b.label(k), "due", 0, "collectedOnDue", 0, "collected", 0));
         }
-        Sql due = new Sql("SELECT d.\"dueDate\"::date AS date, d.\"totalAmount\" * d.\"exchangeRate\" AS amount,"
+        Sql due = new Sql("SELECT company_day(d.\"dueDate\") AS date, d.\"totalAmount\" * d.\"exchangeRate\" AS amount,"
                 + " d.\"amountResidual\" * d.\"exchangeRate\" AS open"
                 + " FROM \"Document\" d LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = ?"
-                + " AND d.\"documentType\" = 'sales_invoice' AND d.status IN ('posted', 'paid') AND d.\"dueDate\"::date"
-                + " >= ? AND d.\"dueDate\"::date <= ?", org(), f.from(), f.to());
+                + " AND d.\"documentType\" = 'sales_invoice' AND d.status IN ('posted', 'paid') AND company_day(d.\"dueDate\")"
+                + " >= ? AND company_day(d.\"dueDate\") <= ?", org(), f.from(), f.to());
         due.in("d.\"branchId\"", f.branchIds()).eq("d.\"partnerId\"", f.partnerId());
         for (Map<String, Object> r : db.rows(due.toString(), due.params)) {
             Map<String, Object> x = m.get(b.key(SalesReportKit.asDate(r.get("date"))));
@@ -661,11 +678,11 @@ class SalesBillingReports implements SalesReportSet {
                         .subtract(dec(r.get("open"))))));
             }
         }
-        Sql paid = new Sql("SELECT a.\"createdAt\"::date AS date, (a.amount - COALESCE(a.\"refundedAmount\", 0)) * d.\"exchangeRate\""
+        Sql paid = new Sql("SELECT company_day(a.\"createdAt\") AS date, (a.amount - COALESCE(a.\"refundedAmount\", 0)) * d.\"exchangeRate\""
                 + " AS amount"
                 + " FROM \"PaymentAllocation\" a JOIN \"Document\" d ON d.id = COALESCE(a.\"documentId\", a.\"invoiceId\")"
-                + " WHERE a.\"organizationId\" = ? AND d.\"documentType\" = 'sales_invoice' AND a.\"createdAt\" >= ? AND"
-                + " a.\"createdAt\" < ?", org(), f.from(), f.to().plusDays(1));
+                + " WHERE a.\"organizationId\" = ? AND d.\"documentType\" = 'sales_invoice' AND"
+                + " company_between(a.\"createdAt\", ?, ?)", org(), f.from(), f.to().plusDays(1));
         paid.in("d.\"branchId\"", f.branchIds()).eq("d.\"partnerId\"", f.partnerId());
         for (Map<String, Object> r : db.rows(paid.toString(), paid.params)) {
             Map<String, Object> x = m.get(b.key(SalesReportKit.asDate(r.get("date"))));
@@ -725,14 +742,14 @@ class SalesBillingReports implements SalesReportSet {
 
     Report allocations(Filter f) {
         Sql s = new Sql(SalesReportFacts.atCarryingRate("""
-                SELECT a.id, pm.id AS "paymentId", pm."paymentNumber" AS payment, a."createdAt"::date AS date,
-                       p.name AS customer, d."documentNumber" AS invoice, d."issueDate"::date AS "invoiceDate",
-                       d."dueDate"::date AS "dueDate", a.amount * d."exchangeRate" AS amount, COALESCE(a."refundedAmount", 0) * d."exchangeRate" AS refunded
+                SELECT a.id, pm.id AS "paymentId", pm."paymentNumber" AS payment, company_day(a."createdAt") AS date,
+                       p.name AS customer, d."documentNumber" AS invoice, company_day(d."issueDate") AS "invoiceDate",
+                       company_day(d."dueDate") AS "dueDate", a.amount * d."exchangeRate" AS amount, COALESCE(a."refundedAmount", 0) * d."exchangeRate" AS refunded
                   FROM "PaymentAllocation" a JOIN "Payment" pm ON pm.id = a."paymentId"
                   JOIN "Document" d ON d.id = COALESCE(a."documentId", a."invoiceId")
                   LEFT JOIN "Partner" p ON p.id = pm."partnerId"
                  WHERE a."organizationId" = ? AND pm.direction = 'inbound' AND d."documentType" = 'sales_invoice'
-                   AND a."createdAt" >= ? AND a."createdAt" < ?"""), org(), f.from(), f.to().plusDays(1));
+                   AND company_between(a."createdAt", ?, ?)"""), org(), f.from(), f.to().plusDays(1));
         s.in("d.\"branchId\"", f.branchIds()).eq("pm.\"partnerId\"", f.partnerId())
                 .eq("p.\"salespersonId\"", f.salespersonId()).eq("p.\"categoryId\"", f.customerCategoryId());
         s.add(" ORDER BY a.\"createdAt\" DESC LIMIT 3000");
@@ -760,7 +777,7 @@ class SalesBillingReports implements SalesReportSet {
                 + " \"PaymentAllocation\" a JOIN \"Document\" d ON d.id = COALESCE(a.\"documentId\", a.\"invoiceId\") LEFT"
                 + " JOIN \"Partner\" p ON p.id = d.\"partnerId\" LEFT JOIN \"SalesOrder\" so ON d.\"sourceType\" ="
                 + " 'sales_order' AND so.id = d.\"sourceId\" WHERE a.\"organizationId\" = ? AND d.\"documentType\" ="
-                + " 'sales_invoice' AND a.\"createdAt\" >= ? AND a.\"createdAt\" < ?", org(), f.from(),
+                + " 'sales_invoice' AND company_between(a.\"createdAt\", ?, ?)", org(), f.from(),
                 f.to().plusDays(1));
         s.in("d.\"branchId\"", f.branchIds()).eq(SP, f.salespersonId());
         s.add(" GROUP BY 1");
@@ -770,7 +787,7 @@ class SalesBillingReports implements SalesReportSet {
                     "invoices", r.get("invoices"), "customers", r.get("customers"), "outstanding", 0, "overdue", 0));
         }
         Sql o = new Sql("SELECT " + SP + " AS sp, sum(d.\"amountResidual\" * d.\"exchangeRate\") AS outstanding, sum(d.\"amountResidual\" * d.\"exchangeRate\")"
-                + " FILTER (WHERE d.\"dueDate\" < CURRENT_DATE) AS overdue FROM \"Document\" d LEFT JOIN \"Partner\" p ON"
+                + " FILTER (WHERE company_day(d.\"dueDate\") < company_today()) AS overdue FROM \"Document\" d LEFT JOIN \"Partner\" p ON"
                 + " p.id = d.\"partnerId\" LEFT JOIN \"SalesOrder\" so ON d.\"sourceType\" = 'sales_order' AND so.id ="
                 + " d.\"sourceId\" WHERE d.\"organizationId\" = ? AND d.\"documentType\" = 'sales_invoice' AND d.status ="
                 + " 'posted' AND d.\"amountResidual\" > 0", org());
@@ -857,7 +874,7 @@ class SalesBillingReports implements SalesReportSet {
     Report approvals(Filter f) {
         Sql s = new Sql("""
                 SELECT * FROM (
-                  SELECT o.id, 'Sales order' AS kind, o.number, COALESCE(o."confirmedAt", o."createdAt")::date AS date,
+                  SELECT o.id, 'Sales order' AS kind, o.number, company_day(COALESCE(o."confirmedAt", o."createdAt")) AS date,
                          p.name AS customer, trim(u."firstName" || ' ' || COALESCE(u."lastName", '')) AS salesperson,
                          CASE WHEN o.status = 'draft' AND o."approvalStatus" = 'rejected' THEN 'rejected'
                               WHEN o.status = 'draft' AND o."approvalStatus" = 'pending' THEN 'pending_approval'
@@ -902,7 +919,7 @@ class SalesBillingReports implements SalesReportSet {
 
     List<Map<String, Object>> returnRows(Filter f) {
         Sql s = new Sql("""
-                SELECT r.id, r.number, r."createdAt"::date AS date, p.name AS customer, o.number AS "order", r.reason,
+                SELECT r.id, r.number, company_day(r."createdAt") AS date, p.name AS customer, o.number AS "order", r.reason,
                        r.status, r.outcome, r."physicalReturn", cn."documentNumber" AS "creditNote",
                        COALESCE(cn."totalAmount", 0) AS value, rl.qty, rl.received, rl.credited,
                        rl.product, rl.lines
@@ -915,7 +932,7 @@ class SalesBillingReports implements SalesReportSet {
                                             min(COALESCE(pr.name, l.description)) AS product
                          FROM "SalesReturnLine" l LEFT JOIN "Product" pr ON pr.id = l."productId"
                         WHERE l."returnId" = r.id) rl ON true
-                 WHERE r."organizationId" = ? AND r."createdAt" >= ? AND r."createdAt" < ?""", org(), f.from(),
+                 WHERE r."organizationId" = ? AND company_between(r."createdAt", ?, ?)""", org(), f.from(),
                 f.to().plusDays(1));
         s.in("o.\"branchId\"", f.branchIds()).eq("o.\"ownerId\"", f.salespersonId()).eq("r.\"partnerId\"",
                 f.partnerId()).eq("p.\"categoryId\"", f.customerCategoryId()).eq("r.status", f.status());
@@ -957,7 +974,7 @@ class SalesBillingReports implements SalesReportSet {
                       FROM "SalesReturnLine" l JOIN "SalesReturn" r ON r.id = l."returnId"
                       LEFT JOIN "Product" pr ON pr.id = l."productId"
                       LEFT JOIN "SalesOrder" o ON o.id = r."orderId"
-                     WHERE r."organizationId" = ? AND r."createdAt" >= ? AND r."createdAt" < ?""", org(), f.from(),
+                     WHERE r."organizationId" = ? AND company_between(r."createdAt", ?, ?)""", org(), f.from(),
                     f.to().plusDays(1));
             s.in("o.\"branchId\"", f.branchIds()).eq("r.\"partnerId\"", f.partnerId()).eq("l.\"productId\"",
                     f.productId());

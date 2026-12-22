@@ -5,7 +5,6 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.sql.Date;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -65,7 +64,7 @@ public class OpenItems {
 
     private List<Map<String, Object>> aged(String items, List<Object> itemParams, AnalyticsView v, String partnerId) {
         List<Object> params = new ArrayList<>();
-        params.add(Date.valueOf(LocalDate.now(BusinessZone.get())));
+        params.add(Date.valueOf(BusinessZone.today()));
         params.addAll(itemParams);
         StringBuilder where = new StringBuilder(" WHERE true");
         v.branch(where, params, "x.\"branchId\"");

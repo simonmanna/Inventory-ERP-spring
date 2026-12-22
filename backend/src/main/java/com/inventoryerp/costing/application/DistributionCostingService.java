@@ -17,6 +17,7 @@ import com.inventoryerp.inventory.application.StockPostingService;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -26,7 +27,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Date;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -259,8 +259,8 @@ public class DistributionCostingService {
                 + " 'own' AND f.\"vehicleId\" IS NOT NULL AND f.status IN ('delivered', 'closed') AND f.\"deliveredAt\""
                 + " >= ? AND f.\"deliveredAt\" < ? AND (?::text IS NULL OR o.\"branchId\" = ?) ORDER BY"
                 + " f.\"deliveredAt\", f.code").params(org(),
-                Timestamp.from(p.from().atStartOfDay(ZoneOffset.UTC).toInstant()),
-                Timestamp.from(p.to().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()), branch, branch));
+                SqlRows.ts(BusinessZone.start(p.from())),
+                SqlRows.ts(BusinessZone.end(p.to())), branch, branch));
     }
 
     private List<Charged> charge(List<Map<String, Object>> loads, Period p, Map<String, BigDecimal> manual,
@@ -470,7 +470,7 @@ public class DistributionCostingService {
         if (to.isBefore(from)) {
             throw ApiException.badRequest("to must not be before from");
         }
-        if (to.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+        if (to.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("A run cannot end in the future");
         }
         return new Period(from, to);
@@ -481,7 +481,7 @@ public class DistributionCostingService {
             throw ApiException.badRequest(field + " should not be empty");
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string");
         }

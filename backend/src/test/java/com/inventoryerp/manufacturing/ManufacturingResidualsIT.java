@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.inventory.audit.InventoryAuditSupport;
-import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.manufacturing.application.ProductionService;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
@@ -64,7 +63,7 @@ class ManufacturingResidualsIT extends InventoryAuditSupport {
         alt = o.alt();
         categoryId = o.categoryId();
         uomId = o.uomId();
-        today = LocalDate.now(BusinessZone.get()).toString();
+        today = companyToday().toString();
         okA(201, "POST", "/inventory/posting-rules/restore-defaults", null);
         bakery = location("production");
         warehouse = location("warehouse");

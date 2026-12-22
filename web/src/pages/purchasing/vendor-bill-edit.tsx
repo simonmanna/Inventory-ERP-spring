@@ -23,6 +23,7 @@ import {
 import { tx } from '@/lib/i18n/tx';
 import { UnitSelect } from '@/components/unit-select';
 import { defaultUnitId, unitPrice as priceForUnit } from '@/features/products/units';
+import { localDay } from '@/lib/dates';
 
 const selectClass =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -68,7 +69,7 @@ export function VendorBillEditPage() {
   const postBill = usePostExpense();
   const [formError, setFormError] = useState<string | null>(null);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const { register, control, handleSubmit, watch, setValue, getValues, reset, formState: { errors } } =
     useForm<FormValues>({
       defaultValues: { partnerId: '', issueDate: today, dueDate: '', reference: '', notes: '', lines: [{ quantity: 1 }] },

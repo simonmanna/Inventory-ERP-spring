@@ -6,6 +6,7 @@ import { useHrEmployees, useHrLeaveTypes } from '@/features/hr/api';
 import { day, fullName, useHrGet, useHrSend, type Page, type Row } from '@/features/hr/hr-pro-api';
 import { tx } from '@/lib/i18n/tx';
 import { DataTable, Field, PageHeader, Section, done, selectClass } from './hr-ui';
+import { companyClock, localDay } from '@/lib/dates';
 
 /** Leave policies (HP-4): accrual, tenure tiers, carry-forward and expiry, encashment, ledger. */
 export function HrLeavePoliciesPage() {
@@ -15,8 +16,8 @@ export function HrLeavePoliciesPage() {
   const del = useHrSend('delete');
   const empty = { leaveTypeId: '', accrualMethod: 'MONTHLY', daysPerYear: '21', carryForwardMax: '5', carryForwardExpiryMonths: '3', encashable: false, maxEncashDays: '', minServiceMonths: '0', tierYears: '', tierDays: '' };
   const [f, setF] = useState(empty);
-  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
-  const [year, setYear] = useState(String(new Date().getFullYear() - 1));
+  const [asOf, setAsOf] = useState(localDay());
+  const [year, setYear] = useState(String(companyClock().getFullYear() - 1));
   const typeRows: Row[] = (types as Row)?.rows ?? (Array.isArray(types) ? types : []);
   const submit = () => post.mutate({ path: '/hr/leave/policies', body: {
     leaveTypeId: f.leaveTypeId, accrualMethod: f.accrualMethod, daysPerYear: Number(f.daysPerYear),

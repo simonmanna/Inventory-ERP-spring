@@ -15,7 +15,6 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.Year;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -141,7 +140,7 @@ class InventoryIntegrityP0IT extends InventoryAuditSupport {
     }
 
     String today() {
-        return LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).toString();
+        return companyToday().toString();
     }
 
     /** A draft invoice of {@code qty} of a tracked product, handed to a delivery order from {@code main}. */

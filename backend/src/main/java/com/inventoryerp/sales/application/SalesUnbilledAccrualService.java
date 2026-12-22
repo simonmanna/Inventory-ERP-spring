@@ -13,6 +13,7 @@ import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
@@ -450,7 +451,7 @@ public class SalesUnbilledAccrualService {
 
     private static LocalDate date(String value, String field) {
         try {
-            return LocalDate.parse(value.trim().length() > 10 ? value.trim().substring(0, 10) : value.trim());
+            return BusinessZone.date(value.trim());
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a date (YYYY-MM-DD)");
         }

@@ -4,8 +4,9 @@ import { Badge } from '@/components/ui/badge';
 import { Link } from 'react-router';
 import { Users, Clock, CalendarCheck, CalendarX2, Wallet, Building2 } from 'lucide-react';
 import { tx } from '@/lib/i18n/tx';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 const RUN_STATUS: Record<string, string> = {
   DRAFT: 'bg-muted text-muted-foreground',

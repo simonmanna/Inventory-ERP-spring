@@ -5,6 +5,7 @@ import static com.inventoryerp.inventory.application.StockService.NOW;
 import com.inventoryerp.core.application.BranchScopeService.DataScope;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.BaseCrudService;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -17,7 +18,6 @@ import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -706,7 +706,7 @@ public class ReplenishmentService {
         if (rows.isEmpty()) {
             return 0;
         }
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         List<Map<String, Object>> lines = new ArrayList<>();
         Map<String, List<Map<String, Object>>> transfers = new LinkedHashMap<>();
         for (Map<String, Object> a : rows) {

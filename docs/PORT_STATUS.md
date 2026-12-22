@@ -242,7 +242,8 @@ reversals of one entry yield exactly one — `Acc8PostingIntegrityIT`.
 | S094-C7b | ADR-S094 C7b, period-end accrual of revenue delivered but not invoiced ([sales deviation](spec/sales.md#deviations), V740; AD-3 = period-end accrual): per sale line A = max(D − R − W − N, 0) as of the end of the period-end day (org time zone), valued at the net unit price and the sale's rate; `SalesUnbilledAccrual` / `SalesUnbilledAccrualLine` (RLS; one posted accrual per organization and day); accrual Dr `unbilled_receivable` / Cr the invoice's revenue account, no VAT, dated the period end (source `sales_unbilled_accrual`) and its mirror dated `reverseOn` (source `sales_unbilled_accrual_reversal`), posted together; cancel reverses both. Routes `GET /sales/unbilled-accruals`, `GET /sales/unbilled-accruals/preview`, `GET /sales/unbilled-accruals/:id` (`report:accounting`), `POST /sales/unbilled-accruals` (`journal_entry:post`), `POST /sales/unbilled-accruals/:id/cancel` (`journal_entry:reverse`), both commands with a required Idempotency-Key. Sources registered in `SubledgerSources`; classified by the R5f bridge. Refused under revenue policy `at_ownership_transfer`. Web: Sales → Reporting → Unbilled Revenue Accruals (preview, problems, post, list, cancel) | done — `SalesUnbilledAccrualIT` (5: entries and dates, 409 on a second accrual, R5f difference 0; figures as of the period end incl. backdated dispatch and a return; foreign sale at its rate; cancel reverses both and frees the day; authorization and validation), `GenericReversalAllowlistIT`, `TenantRowSecurityIT`, `SalesCentralReportingIT`, `SalesReportCenterIT`, `SalesRevenueDeferralIT`, the architecture and modularity tests; web tsc / eslint / i18n / vitest (full build not run) |
 | S095 | ADR-S095, cash sales retired ([sales deviation](spec/sales.md#deviations), V741, owner request 2026-11-29): branch cash sales (`/sales/cash-sales`, `/sales/branch-profiles`, `SalesSubmission*`) and the cash Sale (`saleType = cash`, payments / events / reverse routes, `SalesOrderPayment`, `SalesOrderEvent`, cash-only columns) removed with their permissions, events, reports and web screens; users sell through sales orders. Fiscal outbox kept for order invoices and credit notes, provider now `SalesSettings.fiscalProvider` (AD-5 deviation). V741 refuses to run while cash-sale transactions remain | done — `CashSaleRetiredIT`, `SalesInvoiceFiscalIT`, `SalesFiscalRecoveryIT`, `SalesCentralReportingIT`, `SalesAccountingPolicyIT`, `GatePassIT`, `ApplicationIT` plus the sales / delivery / credit / fleet regression set; V741 applied to a copy of live (full build not run) |
 | Wave C | Accounting readiness audit 2026-12-03, C0–C8 ([spec](spec/accounting.md#accounting-readiness-wave-c-audit-2026-12-03-owner-approved); V820–V828): posting correctness in the posting modules, bank statement files into reconciliation, sub-ledger tie-outs with alerting and the close gate, close and periods, controls and audit trail, operations and performance, rental deposits on the GL, hygiene | done, on main and live (PRs #142, #143) |
-| Wave D | Accounting readiness review 2026-12-14, D0–D11 ([spec](spec/accounting.md#accounting-readiness-wave-d-review-2026-12-14-owner-approved); V860–V862; decisions S1–S7): D1 unpaid supplier expenses are supplier debts, D2 tie-outs I21–I28 for the remaining sub-ledgers, D3 a ledger finding reminds daily and reaches someone, D4 money requests sent twice post once, D5 posting correctness (manual post audit, delivery-loss date, no-receipt return tax, tips, 366-day limit), D6 controls (sign-off permission, POS write-off pairs, closed-books and same-company guards), D7 evidence (stored integrity report, restore test compares the ledger, VAT reports count POS returns, volume result), D8 web and documents, D9 till shifts can be reconciled on screen (found by the gate rehearsal of 2026-12-15, [record](audits/2026-12-15-acct-wave-d-gate-rehearsal.md)), D10 recovery drill record and runbook fixes ([record](audits/2026-12-15-acct-wave-d-pitr-drill.md)), D11 rental amounts are exact decimals | built, tests green per step; PRs #195–#204 and the D11 PR open, not merged, not deployed. Release gates rehearsed on a restored copy; to repeat on `main` after the merge. The production-server checklist is in the spec |
+| Wave D | Accounting readiness review 2026-12-14, D0–D11 ([spec](spec/accounting.md#accounting-readiness-wave-d-review-2026-12-14-owner-approved); V860–V862; decisions S1–S7): D1 unpaid supplier expenses are supplier debts, D2 tie-outs I21–I28 for the remaining sub-ledgers, D3 a ledger finding reminds daily and reaches someone, D4 money requests sent twice post once, D5 posting correctness (manual post audit, delivery-loss date, no-receipt return tax, tips, 366-day limit), D6 controls (sign-off permission, POS write-off pairs, closed-books and same-company guards), D7 evidence (stored integrity report, restore test compares the ledger, VAT reports count POS returns, volume result), D8 web and documents, D9 till shifts can be reconciled on screen (found by the gate rehearsal of 2026-12-15, [record](audits/2026-12-15-acct-wave-d-gate-rehearsal.md)), D10 recovery drill record and runbook fixes ([record](audits/2026-12-15-acct-wave-d-pitr-drill.md)), D11 rental amounts are exact decimals | built, tests green per step; PRs #195–#205 merged 2026-12-17 (`main` d56f3211, CI green) and deployed to the demo server the same day. Release gates rehearsed on a restored copy 2026-12-15 and repeated on `main` and on the deployed server 2026-12-17 ([record](audits/2026-12-15-acct-wave-d-gate-rehearsal.md)). The production-server checklist is in the spec |
+| Wave D go-live | Follow-ups of the Wave D review, decided 2026-12-18 ([spec](spec/accounting.md#d12--a-paid-payroll-run-is-not-reversed-decision-s8-finding-n1); no migration; decisions S8–S9): D12 a payroll run whose pay was sent or paid, or whose deductions were remitted, is not reversed; D13 the "Till shift reconciliation" separation-of-duties pair (on until a company switches it off) lets a company with one user reconcile its own shift, audited; D14 the landed-cost reconciliation report measures clearing as the nightly check I26 does | built on branch `phase/D-acct-golive`; `HrPayrollV2IT`, `TreasuryIT`, `AcctD2IT` and the separation-of-duties ITs run (full build not run); not merged |
 | later | Accounting-policy engine, posting-rule versioning | open. Built since this row was written: the ledger-integrity screen (A0, D7), recurring and deferred entries and impairment (ADR-S073, `GlAutomationIT`), assets under construction (ADR-S074), tax groups (`core/TaxesIT`), bank matching rules (`BankLedgerMatchIT`) |
 
 ## kernel
@@ -260,7 +261,7 @@ reversals of one entry yield exactly one — `Acc8PostingIntegrityIT`.
 - [x] GET /api/v1/approvals — ApprovalsController.list
 - [x] GET /api/v1/approvals/:id — ApprovalsController.findOne
 - [x] POST /api/v1/approvals/:id/decide — ApprovalsController.decide
-- [x] POST /api/v1/approvals/request — ApprovalsController.request
+- [x] POST /api/v1/approvals/request — not offered: a document files its own request (approved deviation 2026-12-20, ADR-S061)
 - [x] GET /api/v1/audit-logs — AuditLogController.list
 - [x] POST /api/v1/auth/change-password — AuthController.change
 - [x] POST /api/v1/auth/forgot-password — AuthController.forgot
@@ -2256,6 +2257,52 @@ Not verified yet: the tours driven by hand in a browser.
 
 - [x] Order-level timings deprecated (stored values keep working, with a warning); one POS job per sale (`sale:<orderId>`); order cancel abandons / waits / returns at original cost and lot; voided fired line issued once; pick orders net source reversals and block reversing a live source (`OrderCancelStockIT`, `WarehouseIT.pickOrderAndDocumentReversal`, `SyncInventoryReplayIT` 7)
 
+## Performance and goals (ADR-S104, extension: no Nest counterpart)
+
+[Spec](spec/performance.md). The specification and the ADR are the contract for five pull requests, each with an
+acceptance gate. Migrations: V865, V866 and V868 (V867 is not used).
+- [x] Contract approved by the owner (2026-12-19); three client questions are open (spec 19.5)
+- [x] Existing reports count days in company time (spec SRC-3): ADR-S105, own pull request
+- [x] PR 1 foundation (V865): organisation teams, attendance check list, line managers as approvers, strict document
+  types, delegation of approvals; corrected sales target reports and salespeople. Tests: `HrTeamsIT`,
+  `HrAttendanceFiguresTest`, `HrAttendanceCheckIT`, `StrictApprovalsIT`, `SalesCommissionTargetIT`
+- [x] GET /api/v1/hr/teams, GET/PUT/DELETE /api/v1/hr/teams/:id, POST /api/v1/hr/teams — HrTeamController
+- [x] POST /api/v1/hr/teams/:id/members, PUT/DELETE /api/v1/hr/teams/:id/members/:memberId — HrTeamController
+- [x] GET /api/v1/hr/attendance/performance-summary[/:employeeId], GET/PUT /api/v1/hr/attendance/performance-rules —
+  HrTeamController
+- [x] GET/POST /api/v1/approvals/delegations, GET /api/v1/approvals/delegations/options,
+  POST /api/v1/approvals/delegations/:id/end — ApprovalsController
+- [x] PR 2 engine (V866): module `performance` (add-on of HR), KPI library, scorecards with approval and target changes,
+  typed-in figures, nightly and on-demand calculation, 13 automatic KPIs for sales and finance (`KpiSource` in `sales`,
+  `accounting`, `expenses`, `reporting`). Tests: `PerfScorecardIT`, `PerfSetupIT`, `PerfNightlyIT`, `PerfFiguresIT`,
+  `SalesKpiSourceIT`, `FinanceKpiSourceIT`, `KpiMathTest`, `PerfPeriodTest`, `PerformanceModuleAccessTest`
+- [x] GET/POST /api/v1/performance/kpis, GET/PATCH /api/v1/performance/kpis/:id — PerfKpiController
+- [x] GET/POST /api/v1/performance/scorecards, PATCH/DELETE /api/v1/performance/scorecards/:id, POST
+  /api/v1/performance/scorecards/:id/submit, …/withdraw, …/cancel, …/refresh, …/target-changes — PerfScorecardController
+- [x] GET /api/v1/performance/scorecards/:id, …/:id/progress — PerfScorecardViewController
+- [x] GET/POST /api/v1/performance/goals/:goalId/entries, PATCH/DELETE …/entries/:entryId — PerfEntryController
+- [x] GET /api/v1/performance/me, …/company, …/period, …/owners, …/filter-options — PerfController
+- [x] GET/PUT /api/v1/performance/settings, …/rating-bands, …/approval-setup — PerfSetupController
+- [x] PR 3 screens: `/performance` (company), `/performance/scorecards`, `/performance/me`, `/performance/setup`; the
+  previous period, the same period last year and the average of three beside each goal; a chart of every day. Tests:
+  `PerfComparisonIT`, `goal-editor.test.ts`
+- [x] PR 4 evaluation (V868): reasons and explanations, corrective actions, fixed results with "now X" beside them,
+  reopening, next period, leavers, handing down, targets copied from sales targets and budgets, seven notifications,
+  goal score of HR appraisals from closed scorecards (`ClosedResults`). Tests: `PerfEvaluationIT`, `PerfPlanningIT`,
+  `PerfActionIT`, `PerfAppraisalIT`, `PerfReminderIT`, `SalesLateCreditNoteIT`, `evaluation.test.ts`
+- [x] PUT /api/v1/performance/scorecards/:id/evaluation, PUT …/evaluation/comment, POST …/evaluation/submit, …/reopen,
+  …/end-early, …/next-period — PerfEvaluationController
+- [x] GET/POST /api/v1/performance/goals/:goalId/hand-down, GET /api/v1/performance/existing-targets —
+  PerfPlanningController
+- [x] GET/POST /api/v1/performance/actions, PATCH /api/v1/performance/actions/:id — PerfActionController
+- [x] GET /api/v1/performance/employees — PerfController; GET/PUT /api/v1/performance/reasons — PerfSetupController
+- [x] PR 5 rest (no migration): eight KPIs for stock, purchasing, staff and projects (`KpiSource` in `inventory`,
+  `procurement`, `hr`, `projects`), trends from closed scorecards, five reports in the report centre (`PerformanceFacts`),
+  one scorecard as PDF, demo data (`tools/demo-data/performance`). Tests: `OperationsKpiSourceIT`, `PerfTrendIT`,
+  `PerfTrendTest`, `PerfReportsIT`, `PerfWordsTest`, `report-words.test.ts`
+- [x] GET /api/v1/performance/trends, …/trends/owner — PerfController; GET /api/v1/performance/scorecards/:id/pdf —
+  PerfScorecardViewController
+
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 
 [Spec](spec/quality-control.md). Odoo-style operator checks beside ADR-S013 (which is not modified). Migration V660
@@ -2310,6 +2357,16 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   regression POS/sync/fiscal ITs, `ModularityTests`, `ArchitectureTests`; web POS vitest (86) incl.
   `retail-extras.test.ts`; Android JVM unit tests (PackUnits, HidScanBuffer, EscPos, SalePayload, SnapshotPull,
   RoomMigration16).
+
+## Company time zone (ADR-S105, V864; deviation from Nest)
+
+[ADR](adr/ADR-S105-company-time-zone.md). Each company's own time zone cuts its days, weeks, months, quarters and years
+in every report, filter, due date and receipt, in Java, SQL and the web.
+- [x] One rule in Java and SQL, all period bounds and "today", views, due-date repair, every date and time on the web
+  screens, zone-change lock, guard tests (`CompanyDayFunctionsIT`, `CompanyDayBoundariesIT`, `TimeZoneLockIT`,
+  `CompanyDayGuardTest`, `company-day-guard.test.ts`)
+- [ ] Owner approval of the deviations, then the zone of each company on live
+- [ ] The Android app's own lists, which use the phone's zone
 
 ## Fixed-asset ledger (ADR-S103, 2026-12-08: readiness review findings F1–F11, owner decisions D1–D4)
 
@@ -2429,3 +2486,15 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   waiter's own device); customer form only with `partner:create`; receipt header without empty lines.
   `PosTillCatalogIT` (7), `PosReceiptHeaderTest`, web `w5-join-till.test.ts`
 - Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix
+
+## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
+
+No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.
+
+- [x] The requester never decides; a stage without a permission list takes holders of `approvals:decide`
+- [x] A rule that is incomplete, broken or removed blocks the request: nobody approves, a second rule administrator can
+  send it back, and it continues once the rule is repaired
+- [x] Documents above the last amount band, and rules without stages, open a blocked request
+- [x] Hub, notifications and the rule Test dialog follow the engine; department heads are now notified
+- [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
+- Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`

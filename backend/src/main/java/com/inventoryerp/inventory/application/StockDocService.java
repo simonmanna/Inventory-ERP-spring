@@ -21,6 +21,7 @@ import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -580,11 +581,11 @@ public class StockDocService {
         }
         if (q.from() != null) {
             sb.append(" AND ").append(a).append("\"").append(dateField).append("\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(q.from())));
+            params.add(SqlRows.ts(BusinessZone.from(EntityPatch.toInstant(q.from()))));
         }
         if (q.to() != null) {
-            Instant to = q.to().length() <= 10 ? EntityPatch.toInstant(q.to()).plusMillis(86_400_000L)
-                    : EntityPatch.toInstant(q.to());
+            Instant at = EntityPatch.toInstant(q.to());
+            Instant to = q.to().length() <= 10 ? BusinessZone.end(BusinessZone.day(at)) : at;
             sb.append(" AND ").append(a).append("\"").append(dateField).append("\" < ?");
             params.add(SqlRows.ts(to));
         }

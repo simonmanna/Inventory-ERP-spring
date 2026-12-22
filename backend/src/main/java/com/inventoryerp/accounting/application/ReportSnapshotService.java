@@ -1,13 +1,13 @@
 package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.application.AccountResolverService.AccountMeta;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.health.JobMetrics;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.EntityJson;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -187,7 +187,7 @@ public class ReportSnapshotService {
         Map<Object, Map<String, Object>> buckets = new LinkedHashMap<>();
         for (Map<String, Object> bill : bills) {
             Instant due = (Instant) (bill.get("dueDate") != null ? bill.get("dueDate") : bill.get("issueDate"));
-            long days = Math.max(0, Math.floorDiv(Duration.between(due, asOf).toMillis(), 86_400_000L));
+            long days = Math.max(0, BusinessZone.daysBetween(due, asOf));
             BigDecimal residual = SqlRows.dec(bill, "amountResidual");
             String bucket = days <= 0 ? "current" : days <= 30 ? "b1_30" : days <= 60 ? "b31_60" : days <= 90 ? "b61_90" : "b90p";
             Map<String, Object> b = buckets.computeIfAbsent(bill.get("partnerId"), k -> {

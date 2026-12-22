@@ -9,14 +9,20 @@ import java.time.ZoneId;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** Receipt dates follow {@code APP_TIMEZONE} (Nest: the host TZ); the default stays UTC. */
+/**
+ * Work without a company follows {@code APP_TIMEZONE} (Nest: the host TZ), UTC when it is not set. The zone of a company
+ * is covered by {@code CompanyDayFunctionsIT} and {@code CompanyDayBoundariesIT}.
+ */
 class BusinessZoneTest {
 
     private static final Instant LATE_UTC = Instant.parse("2026-10-23T23:54:00Z");
 
+    /** The setting is one per JVM: give back what the running application context had set. */
+    private final String before = BusinessZone.server().getId();
+
     @AfterEach
     void reset() {
-        new BusinessZone("UTC");
+        new BusinessZone(before);
     }
 
     @Test

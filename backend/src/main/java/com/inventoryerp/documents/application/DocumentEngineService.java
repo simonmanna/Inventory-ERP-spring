@@ -14,7 +14,6 @@ import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -179,7 +178,7 @@ public class DocumentEngineService {
         }
 
         // --- Numbering (placeholder / empty numbers only)
-        int year = LocalDate.now(BusinessZone.get()).getYear();
+        int year = BusinessZone.today().getYear();
         String documentNumber = (String) doc.get("documentNumber");
         boolean numberingApplied = false;
         String numberingKey = (String) def.get("numberingKey");
@@ -392,7 +391,7 @@ public class DocumentEngineService {
      * engine never loads, so the counterpart carries no lines.
      */
     private String createCounterpart(Map<String, Object> doc, String counterpartCode, String userId, String relation) {
-        int year = LocalDate.now(BusinessZone.get()).getYear();
+        int year = BusinessZone.today().getYear();
         Map<String, Object> cpDef = store.rawDefByCode(counterpartCode);
         if (cpDef == null) {
             throw ApiException.badRequest("Counterpart type '" + counterpartCode + "' not registered");

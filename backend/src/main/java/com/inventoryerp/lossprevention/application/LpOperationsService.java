@@ -1,5 +1,6 @@
 package com.inventoryerp.lossprevention.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -397,7 +398,7 @@ public class LpOperationsService {
     @Transactional(readOnly = true)
     public Map<String, Object> briefing(String date, String branchId) {
         LocalDate day = LpScope.has(date) ? (date.length() == 10 ? LpEventValidator.date(date) : null)
-                : LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).minusDays(1);
+                : BusinessZone.today().minusDays(1);
         if (day == null) {
             throw com.inventoryerp.shared.web.ApiException.badRequest("date must be an ISO date (YYYY-MM-DD)");
         }

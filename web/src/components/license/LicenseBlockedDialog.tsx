@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 import { useLicenseStore } from '@/features/license/license.store';
 
 /**
@@ -87,5 +88,5 @@ export function LicenseBlockedDialog() {
 }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  return dateAs(iso, { day: 'numeric', month: 'long', year: 'numeric' });
 }

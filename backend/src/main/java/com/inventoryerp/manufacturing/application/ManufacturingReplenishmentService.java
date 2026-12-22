@@ -1,6 +1,7 @@
 package com.inventoryerp.manufacturing.application;
 
 import com.inventoryerp.inventory.application.ReplenishmentService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
@@ -9,7 +10,6 @@ import com.inventoryerp.shared.events.DomainEvents;
 import jakarta.annotation.PostConstruct;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -133,6 +133,6 @@ public class ManufacturingReplenishmentService {
         if (v == null || v.isBlank()) {
             return null;
         }
-        return LocalDate.parse(v.substring(0, 10)).atStartOfDay(ZoneOffset.UTC).toInstant();
+        return BusinessZone.date(v).atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 }

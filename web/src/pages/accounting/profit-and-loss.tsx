@@ -9,6 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { usePnL, useAccountingMoney } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 import { firstOfMonth, localDay } from '@/lib/dates';
+import { date } from '@/lib/format';
 
 export function ProfitAndLossPage() {
   const money = useAccountingMoney();
@@ -163,7 +164,7 @@ export function ProfitAndLossPage() {
                   <span className={`text-xl font-bold ${profitColor}`}>{net !== undefined ? money(net) : '—'}</span>
                 </div>
                 <div className="text-[10px] text-muted-foreground italic pt-1">
-                  {data ? (data.source === 'snapshot' ? tx('Snapshotted {{v1}}', { v1: data.asOf ? new Date(data.asOf).toLocaleDateString() : '' }) : tx('Live computation')) : ''}
+                  {data ? (data.source === 'snapshot' ? tx('Snapshotted {{v1}}', { v1: data.asOf ? date(data.asOf) : '' }) : tx('Live computation')) : ''}
                 </div>
               </div>
             )}

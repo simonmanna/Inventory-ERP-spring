@@ -79,8 +79,8 @@ public class DmsJobs {
         List<Map<String, Object>> expiring = SqlRows.list(jdbc.sql("""
                 SELECT id, "organizationId", name, "expiresOn", coalesce("ownerUserId", "createdById") AS owner
                 FROM "DmsDocument" WHERE "expiresOn" IS NOT NULL AND "deletedAt" IS NULL AND status <> 'archived'
-                  AND "expiryNotifiedAt" IS NULL AND "expiresOn" >= current_date
-                  AND "expiresOn" - "reminderLeadDays" <= current_date
+                  AND "expiryNotifiedAt" IS NULL AND "expiresOn" >= company_today()
+                  AND "expiresOn" - "reminderLeadDays" <= company_today()
                 ORDER BY "expiresOn" LIMIT 1000"""));
         for (Map<String, Object> d : expiring) {
             count += notifyExpiry(d, false) ? 1 : 0;
@@ -88,7 +88,7 @@ public class DmsJobs {
         List<Map<String, Object>> expired = SqlRows.list(jdbc.sql("""
                 SELECT id, "organizationId", name, "expiresOn", coalesce("ownerUserId", "createdById") AS owner
                 FROM "DmsDocument" WHERE "expiresOn" IS NOT NULL AND "deletedAt" IS NULL AND status <> 'archived'
-                  AND "expiredNotifiedAt" IS NULL AND "expiresOn" < current_date
+                  AND "expiredNotifiedAt" IS NULL AND "expiresOn" < company_today()
                 ORDER BY "expiresOn" LIMIT 1000"""));
         for (Map<String, Object> d : expired) {
             count += notifyExpiry(d, true) ? 1 : 0;
@@ -132,7 +132,7 @@ public class DmsJobs {
         int count = 0;
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("""
                 SELECT id, "organizationId", title, "dueOn", "requestedFromUserId" FROM "DmsRequest"
-                WHERE status = 'open' AND "dueOn" < current_date AND "overdueNotifiedAt" IS NULL LIMIT 1000"""))) {
+                WHERE status = 'open' AND "dueOn" < company_today() AND "overdueNotifiedAt" IS NULL LIMIT 1000"""))) {
             String org = (String) r.get("organizationId");
             try {
                 TenantContext.run(TenantStore.organization(org), () -> tx.executeWithoutResult(s -> {

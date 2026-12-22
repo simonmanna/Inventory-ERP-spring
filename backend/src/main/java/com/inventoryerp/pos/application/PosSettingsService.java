@@ -156,9 +156,9 @@ public class PosSettingsService {
 
     /** On-hand lots of a batch-tracked product: nearest unexpired expiry, expired and sellable quantities. */
     private Map<String, Object> expiry(String productId) {
-        Map<String, Object> row = SqlRows.one(jdbc.sql("SELECT min(\"expiryDate\") FILTER (WHERE \"expiryDate\" >= CURRENT_DATE)"
-                + " AS nearest, coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" < CURRENT_DATE), 0) AS expired,"
-                + " coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" IS NULL OR \"expiryDate\" >= CURRENT_DATE), 0)"
+        Map<String, Object> row = SqlRows.one(jdbc.sql("SELECT min(\"expiryDate\") FILTER (WHERE \"expiryDate\" >= company_today())"
+                + " AS nearest, coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" < company_today()), 0) AS expired,"
+                + " coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" IS NULL OR \"expiryDate\" >= company_today()), 0)"
                 + " AS sellable FROM \"InventoryBatch\" WHERE \"organizationId\" = ? AND \"productId\" = ?"
                 + " AND \"isActive\" = true AND quantity > 0").params(org(), productId));
         return Obj.of("nearest", row == null ? null : row.get("nearest"), "expiredOnHand",

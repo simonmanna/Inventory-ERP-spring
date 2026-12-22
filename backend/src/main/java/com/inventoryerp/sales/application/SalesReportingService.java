@@ -299,12 +299,12 @@ public class SalesReportingService {
         BigDecimal rev = dec(cur.get("revenue"));
         BigDecimal prevRev = dec(prev.get("revenue"));
         Map<String, Object> ar = db.row("SELECT COALESCE(sum(\"amountResidual\" * \"exchangeRate\"), 0) AS outstanding,"
-                + " COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE \"dueDate\" < CURRENT_DATE), 0) AS overdue,"
-                + " count(*) FILTER (WHERE \"dueDate\" < CURRENT_DATE) AS \"overdueCount\" FROM \"Document\" WHERE"
+                + " COALESCE(sum(\"amountResidual\" * \"exchangeRate\") FILTER (WHERE company_day(\"dueDate\") < company_today()), 0) AS overdue,"
+                + " count(*) FILTER (WHERE company_day(\"dueDate\") < company_today()) AS \"overdueCount\" FROM \"Document\" WHERE"
                 + " \"organizationId\" = ? AND \"documentType\" = 'sales_invoice' AND status = 'posted' AND"
                 + " \"amountResidual\" > 0" + arScope, arParams.toArray());
-        Map<String, Object> orders = db.row("SELECT count(*) FILTER (WHERE COALESCE(\"confirmedAt\", \"createdAt\") >= ?"
-                + " AND COALESCE(\"confirmedAt\", \"createdAt\") < ? AND status <> 'cancelled') AS period,"
+        Map<String, Object> orders = db.row("SELECT count(*) FILTER (WHERE company_between(COALESCE(\"confirmedAt\","
+                + " \"createdAt\"), ?, ?) AND status <> 'cancelled') AS period,"
                 + " count(*) FILTER (WHERE status = 'draft') AS pending,"
                 + " count(*) FILTER (WHERE status IN ('confirmed') AND \"deliveryStatus\" <> 'full')"
                 + " AS \"toDeliver\", COALESCE(sum(total) FILTER (WHERE status IN ('confirmed') AND"
@@ -313,8 +313,10 @@ public class SalesReportingService {
         Map<String, Object> quotes = db.row("SELECT count(*) AS count, COALESCE(sum(subtotal), 0) AS value FROM"
                 + " \"SalesQuotation\" WHERE \"organizationId\" = ? AND status IN ('pending_approval', 'approved', 'sent')"
                 + " AND \"deletedAt\" IS NULL" + quoteScope, quoteParams.toArray());
+        // net sales are compared with the monthly revenue targets, not with a number of customers or a year's target
         Map<String, Object> target = db.row("SELECT COALESCE(sum(amount), 0) AS amount FROM \"SalesTarget\" WHERE"
-                + " \"organizationId\" = ? AND month >= ? AND month <= ? AND \"salespersonId\" IS NULL AND \"teamId\" IS"
+                + " \"organizationId\" = ? AND metric = 'revenue' AND \"periodType\" = 'month' AND \"periodEnd\" IS NULL"
+                + " AND month >= ? AND month <= ? AND \"salespersonId\" IS NULL AND \"teamId\" IS"
                 + " NULL AND \"branchId\" IS NULL AND \"productCategoryId\" IS NULL", org(), f.from().withDayOfMonth(1),
                 f.to());
         BigDecimal tg = dec(target.get("amount"));

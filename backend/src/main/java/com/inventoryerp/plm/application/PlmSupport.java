@@ -1,6 +1,7 @@
 package com.inventoryerp.plm.application;
 
 import com.inventoryerp.core.domain.Product;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
@@ -189,18 +190,12 @@ public class PlmSupport {
 
     /** The organization's time zone (UTC when unset or invalid): effective dates are org calendar days. */
     java.time.ZoneId orgZone() {
-        String tz = db.jdbc().sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(PlmDb.org())
-                .query(String.class).optional().orElse(null);
-        try {
-            return tz == null || tz.isBlank() ? java.time.ZoneOffset.UTC : java.time.ZoneId.of(tz.trim());
-        } catch (java.time.DateTimeException e) {
-            return java.time.ZoneOffset.UTC;
-        }
+        return BusinessZone.get();
     }
 
     /** Today on the organization's calendar. */
     LocalDate orgToday() {
-        return LocalDate.now(orgZone());
+        return BusinessZone.today();
     }
 
     /**

@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant } from '@/lib/dates';
 
 function SettleDialog({
   source, open, onClose, destinations, feeAccounts, currency,
@@ -61,7 +62,7 @@ function SettleDialog({
         feeAccountId: feeN ? feeAccountId : undefined,
         reference: reference.trim(),
         // Today's settlement is stamped now; an earlier statement date at midday so it stays on that day.
-        settledAt: (date === today ? new Date() : new Date(`${date}T12:00:00`)).toISOString(),
+        settledAt: date === today ? new Date().toISOString() : companyInstant(`${date}T12:00:00`),
       });
       toast.success(tx('Settlement recorded'));
       onClose();
@@ -171,7 +172,6 @@ export function MoneySettlementsPage() {
 
   return (
     <MoneyPage
-      title={tx('Settlements')}
       description={tx('Card and mobile-money payments wait on the provider account until the provider pays them into your bank.')}
     >
       {isLoading ? (

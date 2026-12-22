@@ -5,8 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.costing.web.DistributionCostingController;
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +25,7 @@ import com.inventoryerp.BooksGuard;
 class DistributionBranchScenarioIT extends ApiTestSupport {
 
     String sfx = UUID.randomUUID().toString().substring(0, 6);
-    String today = LocalDate.now(ZoneOffset.UTC).toString();
+    String today = demoToday().toString();
     String adminId;
     String branchA;
     String branchB;

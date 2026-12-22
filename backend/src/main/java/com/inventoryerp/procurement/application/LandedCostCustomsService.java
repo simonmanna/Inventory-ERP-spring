@@ -5,6 +5,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -507,7 +508,7 @@ public class LandedCostCustomsService {
             return null;
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string");
         }

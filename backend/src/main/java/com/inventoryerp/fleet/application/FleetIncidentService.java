@@ -418,7 +418,7 @@ public class FleetIncidentService {
         BigDecimal received = in.amountReceived() != null ? in.amountReceived() : SqlRows.dec(c, "amountReceived");
         IncidentPolicy.assertClaim(from, to, claimed, approved, "settled".equals(to) ? received : null,
                 in.reason());
-        LocalDate day = in.date() != null ? in.date() : LocalDate.now(BusinessZone.get());
+        LocalDate day = in.date() != null ? in.date() : BusinessZone.today();
         Map<String, Object> data = Obj.of("status", to, "statusReason", FleetVehicleService.trim(in.reason()),
                 "updatedBy", TenantContext.userId());
         switch (to) {

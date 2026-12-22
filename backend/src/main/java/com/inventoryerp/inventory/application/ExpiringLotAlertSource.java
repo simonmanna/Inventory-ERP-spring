@@ -4,6 +4,7 @@ import com.inventoryerp.alerts.spi.AlertItem;
 import com.inventoryerp.alerts.spi.AlertScan;
 import com.inventoryerp.alerts.spi.AlertSource;
 import com.inventoryerp.alerts.spi.AlertTypes;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.settings.SettingResolverService.SettingContext;
@@ -97,6 +98,6 @@ public class ExpiringLotAlertSource implements AlertSource {
         if (v instanceof java.time.OffsetDateTime o) {
             return o.atZoneSameInstant(com.inventoryerp.kernel.common.BusinessZone.get()).toLocalDate();
         }
-        return LocalDate.parse(String.valueOf(v).substring(0, 10));
+        return BusinessZone.date(String.valueOf(v));
     }
 }

@@ -12,6 +12,7 @@ import { useCostCenters, useAccountingMoney } from '@/features/accounting/api';
 import { useBranchOptions, useBudgets, useCreateBudget } from '@/features/finance/api';
 import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 export function BudgetsPage() {
   const money = useAccountingMoney();
@@ -97,7 +98,7 @@ function CreateBudgetDialog({
   onCreated: (id: string) => void;
 }) {
   const [name, setName] = useState('');
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(String(companyClock().getFullYear()));
   const [branchId, setBranchId] = useState('');
   const [costCenterId, setCostCenterId] = useState('');
   const create = useCreateBudget();

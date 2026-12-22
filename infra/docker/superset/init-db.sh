@@ -16,7 +16,7 @@ fi
 export PGPASSWORD="$POSTGRES_PASSWORD"
 run() { psql -h "${PGHOST:-db}" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q "$@"; }
 
-run -v meta="$SUPERSET_META_DB_PASSWORD" -v reader="$SUPERSET_READER_PASSWORD" <<'SQL'
+run -v meta="$SUPERSET_META_DB_PASSWORD" -v reader="$SUPERSET_READER_PASSWORD" -v zone="${APP_TIMEZONE:-UTC}" <<'SQL'
 SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'superset_meta') AS create_meta \gset
 \if :create_meta
   CREATE ROLE superset_meta LOGIN;
@@ -31,6 +31,8 @@ ALTER ROLE superset_reader LOGIN PASSWORD :'reader' NOSUPERUSER NOCREATEDB NOCRE
   CONNECTION LIMIT 20;
 ALTER ROLE superset_reader SET statement_timeout = '60s';
 ALTER ROLE superset_reader SET default_transaction_read_only = on;
+-- CURRENT_DATE in a dashboard is the installation's day, not the one of the database server's clock (ADR-S105).
+ALTER ROLE superset_reader SET timezone = :'zone';
 
 SELECT NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'superset') AS create_db \gset
 \if :create_db

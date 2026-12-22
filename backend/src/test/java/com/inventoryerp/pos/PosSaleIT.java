@@ -434,7 +434,7 @@ class PosSaleIT extends ApiTestSupport {
                 .asString()).isEqualTo("no_show");
         JsonNode report = ok(200, "GET", "/pos/reports/reservations?fromDate=2020-01-01&toDate=2100-01-01", null);
         assertThat(report.get("totals").get("total").asInt()).isGreaterThanOrEqualTo(2);
-        ok(200, "GET", "/pos/reports/tables/utilization?date=" + java.time.LocalDate.now(), null);
+        ok(200, "GET", "/pos/reports/tables/utilization?date=" + demoToday(), null);
         ok(200, "GET", "/pos/reports/tables/revenue?fromDate=2020-01-01&toDate=2100-01-01", null);
         assertThat(as("GET", "/pos/reports/tables/utilization", null).body().get("message").asString())
                 .isEqualTo("Invalid date");
@@ -479,7 +479,7 @@ class PosSaleIT extends ApiTestSupport {
         assertThat(byServer.get("groupBy").asString()).isEqualTo("shift");
         ok(200, "GET", "/pos/reports/filter-options" + range, null);
         // Shifts are picked by their opening instant, i.e. the calendar day.
-        String calendarDay = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        String calendarDay = demoToday().toString();
         JsonNode shifts = ok(200, "GET", "/pos/reports/cashier-shift-summary?fromDate=" + calendarDay + "&toDate="
                 + calendarDay + "&registerId=" + registerId, null);
         assertThat(shifts.get(0).get("sessionId").asString()).isEqualTo(sessionId);

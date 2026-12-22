@@ -44,6 +44,7 @@ import {
 import type { TaskComment } from '../types';
 import { TaskStatus } from '../types';
 import { tx } from '@/lib/i18n/tx';
+import { date, dateAs } from '@/lib/format';
 
 const STATUS_COLORS: Record<string, string> = {
   DRAFT: 'bg-slate-100 text-slate-700',
@@ -270,7 +271,7 @@ export function TaskDrawer({ taskId, open, onClose }: TaskDrawerProps) {
               <InfoRow icon={<Building2 className="h-4 w-4" />} label={tx('Branch')} value={task.branch?.name ?? '-'} />
               <InfoRow icon={<MapPin className="h-4 w-4" />} label={tx('Area')} value={task.area ?? '-'} />
               <InfoRow icon={<Layers className="h-4 w-4" />} label={tx('Category')} value={task.category ? CATEGORY_LABELS[task.category] ?? task.category : '-'} />
-              <InfoRow icon={<Calendar className="h-4 w-4" />} label={tx('Due Date')} value={task.dueDate ? `${new Date(task.dueDate).toLocaleDateString()}${task.dueTime ? ` ${task.dueTime}` : ''}` : '-'} />
+              <InfoRow icon={<Calendar className="h-4 w-4" />} label={tx('Due Date')} value={task.dueDate ? `${date(task.dueDate)}${task.dueTime ? ` ${task.dueTime}` : ''}` : '-'} />
               <InfoRow icon={<Clock className="h-4 w-4" />} label={tx('Est. Duration')} value={task.estimatedMinutes ? `${task.estimatedMinutes} min` : '-'} />
               {task.actualMinutes && <InfoRow icon={<Clock className="h-4 w-4" />} label={tx('Actual Duration')} value={`${task.actualMinutes} min`} />}
               {task.isRecurring && (
@@ -368,7 +369,7 @@ export function TaskDrawer({ taskId, open, onClose }: TaskDrawerProps) {
                   {task.activityLog.slice(0, 10).map((log) => (
                     <div key={log.id} className="flex gap-2">
                       <span className="text-nowrap">
-                        {new Date(log.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        {dateAs(log.createdAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                       </span>
                       <span>{log.description ?? log.action}</span>
                     </div>
@@ -387,7 +388,7 @@ export function TaskDrawer({ taskId, open, onClose }: TaskDrawerProps) {
                 {task.verifiedAt ? (
                   <div className="flex items-center gap-2 text-sm text-emerald-700">
                     <CircleCheck className="h-4 w-4" />
-                    {tx('Verified on')} {new Date(task.verifiedAt).toLocaleDateString()}
+                    {tx('Verified on')} {date(task.verifiedAt)}
                     {task.verifiedBy && ` by ${task.verifiedBy.firstName} ${task.verifiedBy.lastName ?? ''}`.trim()}
                   </div>
                 ) : showVerify ? (
@@ -429,7 +430,7 @@ function CommentBubble({ comment }: { comment: TaskComment }) {
   return (
     <div className="rounded-lg border bg-muted/30 p-3">
       <div className="text-xs text-muted-foreground mb-1">
-        {tx('User ·')} {new Date(comment.createdAt).toLocaleDateString()}
+        {tx('User ·')} {date(comment.createdAt)}
       </div>
       <div className="text-sm">{comment.content}</div>
       {comment.replies && comment.replies.length > 0 && (

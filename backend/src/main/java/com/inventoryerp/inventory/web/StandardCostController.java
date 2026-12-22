@@ -2,6 +2,7 @@ package com.inventoryerp.inventory.web;
 
 import com.inventoryerp.inventory.application.StandardCostService;
 import com.inventoryerp.inventory.application.StandardCostService.StandardInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
@@ -103,7 +104,7 @@ public class StandardCostController {
 
     static LocalDate day(String v, String field) {
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException | NullPointerException e) {
             throw ApiException.badRequest(field + " must be a date (YYYY-MM-DD)");
         }

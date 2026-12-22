@@ -1,5 +1,6 @@
 import { tx } from '@/lib/i18n/tx';
 import type { MfgTone } from './status';
+import { companyClock } from '@/lib/dates';
 
 /** Decimal strings from the API → number (0 when absent). */
 export const n = (v: unknown): number => {
@@ -12,7 +13,7 @@ export const fmtPct = (v: number | null | undefined, digits = 0) =>
   v == null || !Number.isFinite(v) ? '—' : `${v.toLocaleString(undefined, { maximumFractionDigits: digits })}%`;
 
 /** Local yyyy-mm-dd. */
-export const ymdLocal = (d: Date = new Date()) =>
+export const ymdLocal = (d: Date = companyClock()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const OPEN = new Set(['draft', 'confirmed', 'in_progress', 'qc_hold']);

@@ -11,15 +11,14 @@ import { tx } from '@/lib/i18n/tx';
 import { useWorkCenters } from '@/features/manufacturing/api';
 import { minutesLabel, pct, qty, useOee } from '@/features/manufacturing/api-shopfloor';
 import { OeeTiles, ShiftReportStatusPill } from './shopfloor-ui';
+import { dayFromToday, localDay } from '@/lib/dates';
 
-const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const asPct = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v) * 100);
 
 /** OEE report (ADR-S015): availability × performance × quality per work centre and shift for a period. */
 export function OeePage() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(new Date(today.getTime() - 6 * 86_400_000)));
-  const [to, setTo] = useState(ymd(today));
+  const [from, setFrom] = useState(dayFromToday(-6));
+  const [to, setTo] = useState(localDay());
   const [workCenterId, setWorkCenterId] = useState('');
   const centres = useWorkCenters();
   const { data, isLoading, isError } = useOee({ from: from || undefined, to: to || undefined, workCenterId: workCenterId || undefined });

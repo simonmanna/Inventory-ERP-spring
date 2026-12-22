@@ -145,8 +145,8 @@ public class SalesOrderDocumentService {
                 : v instanceof Instant i ? i : null;
         if (at == null) {
             String s = String.valueOf(v);
-            return s.length() >= 10 ? s.substring(0, 10) : s;
+            return s.length() >= 10 ? BusinessZone.date(s).toString() : s;
         }
-        return LocalDate.ofInstant(at, BusinessZone.get()).toString();
+        return BusinessZone.day(at).toString();
     }
 }

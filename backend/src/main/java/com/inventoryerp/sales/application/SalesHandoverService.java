@@ -9,6 +9,7 @@ import static com.inventoryerp.sales.application.SalesDb.user;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -114,7 +115,7 @@ public class SalesHandoverService {
         v.put("contactName", str(r.get("partnerName")));
         v.put("contactPhone", str(r.get("partnerPhone")));
         Object date = order ? r.get("requestedDate") : r.get("deliveryDate");
-        v.put("scheduledDate", date == null ? null : date.toString().substring(0, 10));
+        v.put("scheduledDate", date == null ? null : BusinessZone.date(date.toString()).toString());
         for (String k : List.of("driver", "vehicle", "receivedBy", "notes", "landmark", "loadingSite", "deliveryScope",
                 "offloadingEquipment", "gpsCoordinates", "offloadingSite", "destinationLocationId", "courierName")) {
             v.put(k, null);
@@ -238,12 +239,13 @@ public class SalesHandoverService {
         String contact = String.join(" · ", java.util.stream.Stream.of(str(v.get("contactName")),
                 str(v.get("contactPhone"))).filter(x -> !blank(x)).toList());
         Object shipped = done ? v.get("deliveredAt") : null;
+        String shippedOn = shipped == null ? null : BusinessZone.date(shipped.toString()).toString();
         return SalesDeliveryNotePdf.render(new SalesDeliveryNotePdf.Note(letterhead.current(), str(v.get("deliveryNoteNumber")),
                 "Invoice", str(s.row().get("number")), str(s.row().get("partnerName")),
                 "pickup".equals(method) ? null : str(v.get("address")), blank(contact) ? null : contact,
-                METHOD_LABELS.get(method), shipped == null ? null : shipped.toString().substring(0, 10),
+                METHOD_LABELS.get(method), shippedOn,
                 str(v.get("scheduledDate")), str(v.get("deadline")), str(v.get("driver")), str(v.get("vehicle")),
-                done ? str(v.get("receivedBy")) : null, shipped == null ? null : shipped.toString().substring(0, 10),
+                done ? str(v.get("receivedBy")) : null, shippedOn,
                 str(v.get("notes")), lines));
     }
 
@@ -378,7 +380,7 @@ public class SalesHandoverService {
     }
 
     private static LocalDate day(Object v) {
-        return v == null ? null : v instanceof LocalDate d ? d : LocalDate.parse(v.toString().substring(0, 10));
+        return v == null ? null : v instanceof LocalDate d ? d : BusinessZone.date(v.toString());
     }
 
     /** Parse the date field {@code k} of {@code next} (normalising it to {@code yyyy-MM-dd}); null when empty. */
@@ -388,7 +390,7 @@ public class SalesHandoverService {
         }
         String d = str(next.get(k));
         try {
-            LocalDate v = LocalDate.parse(d.substring(0, Math.min(10, d.length())));
+            LocalDate v = BusinessZone.date(d);
             next.put(k, v.toString());
             return v;
         } catch (RuntimeException e) {

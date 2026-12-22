@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { tx } from '@/lib/i18n/tx';
+import { companyInstant, localDay } from '@/lib/dates';
+import { timeOfDay, date } from '@/lib/format';
 
 const STATUS_STYLE: Record<string, string> = {
   PRESENT: 'bg-emerald-100 text-emerald-800',
@@ -20,7 +22,7 @@ const STATUS_STYLE: Record<string, string> = {
 
 const STATUS_FILTERS = ['', 'PRESENT', 'ABSENT', 'LATE', 'EARLY_LEAVE', 'ON_LEAVE', 'OFF_DAY'];
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 
 export function HrAttendancePage() {
   const [employeeId, setEmployeeId] = useState('');
@@ -50,8 +52,8 @@ export function HrAttendancePage() {
     await manual.mutateAsync({
       employeeId: manualForm.employeeId,
       date: manualForm.date,
-      checkInAt: manualForm.checkInAt,
-      checkOutAt: manualForm.checkOutAt || undefined,
+      checkInAt: companyInstant(manualForm.checkInAt),
+      checkOutAt: manualForm.checkOutAt ? companyInstant(manualForm.checkOutAt) : undefined,
       totalBreakMinutes: manualForm.totalBreakMinutes ? Number(manualForm.totalBreakMinutes) : 0,
       notes: manualForm.notes || undefined,
     });
@@ -101,8 +103,8 @@ export function HrAttendancePage() {
                       {a.employee?.employeeCode} · {a.employee?.firstName}{a.employee?.lastName ? ' ' + a.employee?.lastName : ''}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {a.date}{a.shift ? ` · ${a.shift.name}` : ''} · {a.checkInAt ? new Date(a.checkInAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '—'}
-                      {a.checkOutAt ? '–' + new Date(a.checkOutAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : ''}
+                      {date(a.date)}{a.shift ? ` · ${a.shift.name}` : ''} · {timeOfDay(a.checkInAt)}
+                      {a.checkOutAt ? `–${timeOfDay(a.checkOutAt)}` : ''}
                     </p>
                   </div>
                 </div>

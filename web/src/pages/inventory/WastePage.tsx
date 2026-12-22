@@ -27,7 +27,6 @@ import { costText } from '@/features/inventory/cost-visibility';
 
 /** IPR S-2: a value the server hides (null) without inventory_valuation:read shows as a dash, never as zero. */
 const costMoney = (v: string | number | null | undefined) => costText(v, true, (x) => formatMoney(Number(x)));
-import { useOrgTimezone, ymdInZone } from '@/components/money/money-ui';
 import { useAuthStore } from '@/stores/auth.store';
 import {
   type StockLevel, fetchAllStockLevels, fmtQty, apiErrorMessage as errMsg,
@@ -36,6 +35,7 @@ import { tx } from '@/lib/i18n/tx';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { VariantSelect } from '@/features/products/variant-select';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 /** The most records `GET /inventory/waste` returns (newest first). */
 const WASTE_LIST_LIMIT = 500;
@@ -122,10 +122,8 @@ export function WastePage() {
   const [status, setStatus] = useState('all');
   const [category, setCategory] = useState('all');
   const [filterLoc, setFilterLoc] = useState('all');
-  // The company's calendar, as the server reads these days: not the browser's.
-  const today = ymdInZone(useOrgTimezone());
-  const [from, setFrom] = useState(`${today.slice(0, 8)}01`);
-  const [to, setTo] = useState(today);
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
 
   const [showForm, setShowForm] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);

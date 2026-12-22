@@ -8,6 +8,7 @@ import { dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { apiMessage, notify } from '@/lib/notify';
 import { type ReplayDay, type ReplayRun, type ReplayVerdict, useLpReplayRuns, useRunLpReplay } from '@/features/loss-prevention/api';
+import { dayFromToday } from '@/lib/dates';
 
 const VERDICT_LABEL: Record<ReplayVerdict, string> = { pass: 'Pass', fail: 'Fail', no_data: 'No data' };
 const VERDICT_VARIANT: Record<ReplayVerdict, 'default' | 'destructive' | 'outline'> = {
@@ -17,18 +18,13 @@ const DAY_LABEL: Record<ReplayDay['status'], string> = {
   identical: 'Identical', differs: 'Differs', not_correlated: 'Not correlated',
 };
 
-function iso(d: Date) {
-  return d.toISOString().slice(0, 10);
-}
-
 /**
  * AI-4 replay regression (ADR-S102 §8): replays the camera rules against the correlations day by day. A pass is the
  * evidence a switch-over needs; it switches nothing. Running needs lp:configure, reading the runs lp:view.
  */
 export function ReplayCard({ canConfigure }: { canConfigure: boolean }) {
-  const yesterday = new Date(Date.now() - 86_400_000);
-  const [from, setFrom] = useState(iso(new Date(yesterday.getTime() - 29 * 86_400_000)));
-  const [to, setTo] = useState(iso(yesterday));
+  const [from, setFrom] = useState(dayFromToday(-30));
+  const [to, setTo] = useState(dayFromToday(-1));
   const [shown, setShown] = useState<ReplayRun | null>(null);
   const runs = useLpReplayRuns();
   const replay = useRunLpReplay();

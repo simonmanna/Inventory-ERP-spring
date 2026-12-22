@@ -3,7 +3,6 @@ package com.inventoryerp.sales;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +22,7 @@ class SalesStabilizationIT extends ApiTestSupport {
     }
 
     static String today() {
-        return LocalDate.now().toString();
+        return demoToday().toString();
     }
 
     @BeforeAll
@@ -132,7 +131,7 @@ class SalesStabilizationIT extends ApiTestSupport {
         assertThat(ok(200, "GET", "/reports/ar/customers/" + c + "/statement", null).get("closingBalance").asDouble())
                 .as("AR in base currency").isEqualTo(400);
 
-        String period = "from=" + LocalDate.now().minusDays(1) + "&to=" + LocalDate.now() + "&partnerId=" + c;
+        String period = "from=" + demoToday().minusDays(1) + "&to=" + demoToday() + "&partnerId=" + c;
         JsonNode register = ok(200, "GET", "/sales/report-center/run/invoice-register?" + period, null);
         assertThat(register.get("totals").get("totalAmount").asDouble()).as("invoice register").isEqualTo(400);
         assertThat(register.get("totals").get("amountResidual").asDouble()).isEqualTo(400);

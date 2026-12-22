@@ -52,6 +52,10 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   deposit_refund: tx('Customer Deposit Refund'),
   deposit_void: tx('Customer Deposit Void'),
   sales_credit_refund: tx('Customer Credit Refund'),
+  // Performance & Goals (ADR-S104): what a manager proposes and their approver decides.
+  performance_targets: tx('Performance Targets'),
+  performance_target_change: tx('Target Changes'),
+  performance_evaluation: tx('Performance Evaluations'),
 };
 
 export function entityTypeLabel(entityType: string): string {

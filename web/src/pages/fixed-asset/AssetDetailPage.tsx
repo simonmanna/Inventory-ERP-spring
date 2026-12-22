@@ -28,6 +28,8 @@ import { PlantUnitLink } from './PlantUnitLink';
 import { ImpairmentTab } from './ImpairmentTab';
 import { BookTab, CheckOutTab, Confirm, InspectionsTab, InsuranceTab, RepairsTab, RevaluationTab } from './AssetRecordTabs';
 import { errorText, lastEndedMonth, todayIso } from './fa-ui';
+import { localDay } from '@/lib/dates';
+import { date } from '@/lib/format';
 
 const statusColor: Record<string, string> = { active: 'bg-green-100 text-green-800', under_maintenance: 'bg-yellow-100 text-yellow-800', disposed: 'bg-red-100 text-red-800', lost_stolen: 'bg-red-100 text-red-800', in_repair: 'bg-orange-100 text-orange-800', reserved: 'bg-blue-100 text-blue-800' };
 
@@ -128,8 +130,8 @@ function OverviewTab({ asset, book, categories }: { asset: Asset; book?: AssetBo
               {asset.barcode && <><dt className="text-muted-foreground">{tx('Barcode')}</dt><dd>{asset.barcode}</dd></>}
               {asset.department && <><dt className="text-muted-foreground">{tx('Department')}</dt><dd>{asset.department}</dd></>}
               {asset.location && <><dt className="text-muted-foreground">{tx('Location')}</dt><dd>{asset.location}</dd></>}
-              {asset.purchaseDate && <><dt className="text-muted-foreground">{tx('Purchase Date')}</dt><dd>{new Date(asset.purchaseDate).toLocaleDateString()}</dd></>}
-              {(book?.inServiceDate ?? asset.inServiceDate) && <><dt className="text-muted-foreground">{tx('In service from')}</dt><dd>{new Date((book?.inServiceDate ?? asset.inServiceDate)!).toLocaleDateString()}</dd></>}
+              {asset.purchaseDate && <><dt className="text-muted-foreground">{tx('Purchase Date')}</dt><dd>{date(asset.purchaseDate)}</dd></>}
+              {(book?.inServiceDate ?? asset.inServiceDate) && <><dt className="text-muted-foreground">{tx('In service from')}</dt><dd>{date((book?.inServiceDate ?? asset.inServiceDate))}</dd></>}
               {asset.supplierId && <><dt className="text-muted-foreground">{tx('Supplier')}</dt><dd>{asset.supplierId}</dd></>}
               {asset.invoiceNumber && <><dt className="text-muted-foreground">{tx('Invoice #')}</dt><dd>{asset.invoiceNumber}</dd></>}
               <dt className="text-muted-foreground">{tx('Acquisition Method')}</dt><dd className="capitalize">{asset.acquisitionMethod?.replace(/_/g, ' ') ?? '-'}</dd>
@@ -170,7 +172,7 @@ function AcquisitionTab({ assetId, canEdit }: { assetId: string; canEdit: boolea
             <dt className="text-muted-foreground">{tx('Other Costs')}</dt><dd>{acq.otherCosts ? formatCurrency(acq.otherCosts) : '-'}</dd>
             <dt className="text-muted-foreground">{tx('Capitalized Cost')}</dt><dd className="font-bold">{acq.capitalizedCost ? formatCurrency(acq.capitalizedCost) : '-'}</dd>
             {acq.currencyId && <><dt className="text-muted-foreground">{tx('Currency')}</dt><dd>{currencyName(acq.currencyId)} @ {acq.exchangeRate}</dd></>}
-            <dt className="text-muted-foreground">{tx('Date')}</dt><dd>{acq.acquisitionDate ? new Date(acq.acquisitionDate).toLocaleDateString() : '-'}</dd>
+            <dt className="text-muted-foreground">{tx('Date')}</dt><dd>{acq.acquisitionDate ? date(acq.acquisitionDate) : '-'}</dd>
             <dt className="text-muted-foreground">{tx('General ledger')}</dt>
             <dd>{acq.costAlreadyPosted ? tx('Cost already posted elsewhere (no entry)') : acq.journalEntryId ? <Link className="text-primary hover:underline" to={`/journal-entries/${acq.journalEntryId}`}>{tx('Capitalisation entry')}</Link> : '-'}</dd>
             {acq.notes && <><dt className="text-muted-foreground">{tx('Notes')}</dt><dd>{acq.notes}</dd></>}
@@ -239,7 +241,7 @@ function AssignmentsTab({ assetId, canEdit }: { assetId: string; canEdit: boolea
       <div className="flex justify-between mb-4"><h3 className="text-lg font-semibold">{tx('Assignments')}</h3>{canEdit && <Button size="sm" onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" />{tx('Assign')}</Button>}</div>
       {data?.length ? data.map((a: any) => (
         <Card key={a.id} className="mb-2"><CardContent className="pt-4 flex justify-between items-center">
-          <div><p className="font-medium">{a.assignedToName ?? a.assignedToId ?? tx('Unknown')}</p><p className="text-sm text-muted-foreground">{a.assignedToType?.replace(/_/g, ' ') ?? ''} · {new Date(a.assignedDate).toLocaleDateString()}{a.returnedDate ? ` → ${new Date(a.returnedDate).toLocaleDateString()}` : tx(' (Active)')}</p></div>
+          <div><p className="font-medium">{a.assignedToName ?? a.assignedToId ?? tx('Unknown')}</p><p className="text-sm text-muted-foreground">{a.assignedToType?.replace(/_/g, ' ') ?? ''} · {date(a.assignedDate)}{a.returnedDate ? ` → ${date(a.returnedDate)}` : tx(' (Active)')}</p></div>
           <div className="flex items-center gap-2">
             {a.conditionBefore && <Badge variant="outline">{a.conditionBefore}</Badge>}
             {canEdit && !a.returnedDate && <Button size="sm" variant="outline" onClick={() => void giveBack(a.id)} disabled={update.isPending}>{tx('Return')}</Button>}
@@ -274,7 +276,7 @@ function TransfersTab({ assetId, canCreate }: { assetId: string; canCreate: bool
       <div className="flex justify-between mb-4"><h3 className="text-lg font-semibold">{tx('Transfers')}</h3>{canCreate && <Button size="sm" onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" />{tx('Transfer')}</Button>}</div>
       {data?.length ? data.map((t: any) => (
         <Card key={t.id} className="mb-2"><CardContent className="pt-4">
-          <div className="flex justify-between"><p className="font-medium">{t.fromLocation ?? '?'} → {t.toLocation ?? '?'}</p><span className="text-sm text-muted-foreground">{new Date(t.transferDate).toLocaleDateString()}</span></div>
+          <div className="flex justify-between"><p className="font-medium">{t.fromLocation ?? '?'} → {t.toLocation ?? '?'}</p><span className="text-sm text-muted-foreground">{date(t.transferDate)}</span></div>
           {t.reason && <p className="text-sm text-muted-foreground">{t.reason}</p>}
         </CardContent></Card>
       )) : <p className="text-muted-foreground">{tx('No transfers.')}</p>}
@@ -376,7 +378,7 @@ function UsagePanel({ assetId, totalUnits }: { assetId: string; totalUnits: stri
   const canRecord = hasPermission(PERMISSIONS.assetDepreciation.run);
   const { data } = useAssetUsage(assetId);
   const record = useRecordAssetUsage();
-  const form = useForm<{ period: string; units: string; notes: string }>({ defaultValues: { period: new Date().toISOString().slice(0, 7), units: '', notes: '' } });
+  const form = useForm<{ period: string; units: string; notes: string }>({ defaultValues: { period: localDay().slice(0, 7), units: '', notes: '' } });
   const onSubmit = async (values: { period: string; units: string; notes: string }) => {
     try {
       await record.mutateAsync({ assetId, data: { period: values.period, units: Number(values.units), notes: values.notes || undefined } });
@@ -428,7 +430,7 @@ function MaintenanceTab({ assetId, canCreate, canEdit }: { assetId: string; canC
       <p className="mb-3 text-sm text-muted-foreground">{tx('Depreciation continues while the asset is under maintenance (decision D1).')}</p>
       {data?.length ? data.map((m: any) => (
         <Card key={m.id} className="mb-2"><CardContent className="pt-4 flex justify-between items-center">
-          <div><p className="font-medium">{m.title}</p><p className="text-sm text-muted-foreground">{m.maintenanceType.replace(/_/g, ' ')} · {m.scheduledDate ? new Date(m.scheduledDate).toLocaleDateString() : ''}{m.cost ? ` · ${formatCurrency(m.cost)}` : ''}</p></div>
+          <div><p className="font-medium">{m.title}</p><p className="text-sm text-muted-foreground">{m.maintenanceType.replace(/_/g, ' ')} · {m.scheduledDate ? date(m.scheduledDate) : ''}{m.cost ? ` · ${formatCurrency(m.cost)}` : ''}</p></div>
           <div className="flex items-center gap-2">
             <Badge>{m.status?.replace(/_/g, ' ')}</Badge>
             {canEdit && m.status === 'scheduled' && <Button size="sm" variant="ghost" onClick={() => void setStatus(m.id, 'in_progress')} disabled={update.isPending}>{tx('Start')}</Button>}
@@ -469,7 +471,7 @@ function WarrantyTab({ assetId, canCreate }: { assetId: string; canCreate: boole
       <div className="flex justify-between mb-4"><h3 className="text-lg font-semibold">{tx('Warranties')}</h3>{canCreate && <Button size="sm" onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" />{tx('Add Warranty')}</Button>}</div>
       {data?.length ? data.map((w: any) => (
         <Card key={w.id} className="mb-2"><CardContent className="pt-4">
-          <div className="flex justify-between"><p className="font-medium">{w.vendor ?? tx('Warranty')}</p><span className="text-sm text-muted-foreground">{new Date(w.warrantyStart).toLocaleDateString()} - {new Date(w.warrantyEnd).toLocaleDateString()}</span></div>
+          <div className="flex justify-between"><p className="font-medium">{w.vendor ?? tx('Warranty')}</p><span className="text-sm text-muted-foreground">{date(w.warrantyStart)} - {date(w.warrantyEnd)}</span></div>
           {w.coverage && <p className="text-sm text-muted-foreground">{w.coverage}</p>}
         </CardContent></Card>
       )) : <p className="text-muted-foreground">{tx('No warranties.')}</p>}
@@ -515,7 +517,7 @@ function DisposalTab({ assetId, assetName, canDispose, book }: { assetId: string
   if (data) return (
     <Card><CardContent className="space-y-2 pt-6">
       <p className="text-lg font-semibold text-red-600">{tx('Disposed (')}{data.disposalMethod?.replace(/_/g, ' ')})</p>
-      <p className="text-sm text-muted-foreground">{new Date(data.disposalDate).toLocaleDateString()}{data.disposalValue ? tx(' · Value: {{v1}}', { v1: formatCurrency(data.disposalValue) }) : ''}{data.bookValueAtDisposal ? tx(' · Book value: {{v}}', { v: formatCurrency(data.bookValueAtDisposal) }) : ''}{data.gainLoss ? tx(' · Gain/Loss: {{v1}}', { v1: formatCurrency(data.gainLoss) }) : ''}</p>
+      <p className="text-sm text-muted-foreground">{date(data.disposalDate)}{data.disposalValue ? tx(' · Value: {{v1}}', { v1: formatCurrency(data.disposalValue) }) : ''}{data.bookValueAtDisposal ? tx(' · Book value: {{v}}', { v: formatCurrency(data.bookValueAtDisposal) }) : ''}{data.gainLoss ? tx(' · Gain/Loss: {{v1}}', { v1: formatCurrency(data.gainLoss) }) : ''}</p>
       {data.reason && <p className="text-sm">{data.reason}</p>}
       <div className="flex flex-wrap gap-3 text-sm">
         {data.journalEntryId && <Link className="text-primary hover:underline" to={`/journal-entries/${data.journalEntryId}`}>{tx('Disposal entry')}</Link>}

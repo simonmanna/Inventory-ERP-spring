@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.web;
 
 import com.inventoryerp.accounting.application.BankReconciliationService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.QueryParams;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
@@ -144,7 +145,7 @@ public class BankReconciliationController {
     public Map<String, Object> statement(@RequestParam(required = false) String bankAccountId,
             @RequestParam(required = false) String asOf, @RequestParam(required = false) BigDecimal closingBalance) {
         return svc.statement(bankAccountId, FxRevaluationController.endOfDay(asOf == null || asOf.isEmpty()
-                ? java.time.LocalDate.now().toString() : asOf), closingBalance);
+                ? BusinessZone.today().toString() : asOf), closingBalance);
     }
 
     /** ACC-6 extension: lock a reconciled statement; lines on or before {@code asOf} are frozen. */

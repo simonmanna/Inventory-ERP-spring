@@ -11,9 +11,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -190,9 +188,8 @@ public class SimulationService {
         for (Map<String, Object> q : SqlRows.list(jdbc.sql("SELECT " + ("product".equals(g) ? "l.\"productId\""
                 : "d.\"partnerId\"") + " AS segment, sum(l.quantity) AS qty FROM \"Document\" d JOIN \"DocumentLine\" l"
                 + " ON l.\"documentId\" = d.id WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text = 'sales_invoice'"
-                + " AND d.status::text NOT IN ('draft', 'cancelled') AND d.\"issueDate\" >= ? AND d.\"issueDate\" < ? AND"
-                + " l.\"productId\" IS NOT NULL GROUP BY 1").params(org(), Timestamp.from(from.atStartOfDay(
-                ZoneOffset.UTC).toInstant()), Timestamp.from(to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant())))) {
+                + " AND d.status::text NOT IN ('draft', 'cancelled') AND company_between(d.\"issueDate\", ?, ?) AND"
+                + " l.\"productId\" IS NOT NULL GROUP BY 1").params(org(), from, to.plusDays(1)))) {
             qty.put(q.get("segment") == null ? "" : q.get("segment").toString(), SqlRows.dec(q, "qty"));
         }
         List<Baseline> out = new ArrayList<>();

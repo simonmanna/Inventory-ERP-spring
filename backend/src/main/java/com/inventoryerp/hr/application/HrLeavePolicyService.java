@@ -6,6 +6,7 @@ import static com.inventoryerp.hr.application.HrRows.str;
 
 import com.inventoryerp.hr.domain.HrLeaveBalance;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.shared.web.ApiException;
@@ -15,7 +16,6 @@ import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -344,7 +344,7 @@ public class HrLeavePolicyService {
         if (max != null && days.compareTo(max) > 0) {
             throw ApiException.badRequest("At most " + max.stripTrailingZeros().toPlainString() + " days can be encashed");
         }
-        int year = dto.get("year") instanceof Number n ? n.intValue() : LocalDate.now(ZoneOffset.UTC).getYear();
+        int year = dto.get("year") instanceof Number n ? n.intValue() : BusinessZone.today().getYear();
         Map<String, Object> b = balance(empId, typeId, year);
         BigDecimal remaining = dec(b.get("accruedDays")).add(dec(b.get("adjustedDays"))).subtract(dec(b.get("usedDays")));
         if (days.compareTo(remaining) > 0) {
@@ -355,8 +355,8 @@ public class HrLeavePolicyService {
         String key = "ENC-" + UUID.randomUUID();
         return hr.inTx(() -> {
             Map<String, Object> input = inputs.addEarning(empId, "Leave encashment (" + days.stripTrailingZeros()
-                    .toPlainString() + " days)", amount, LocalDate.now(ZoneOffset.UTC), true, null, "leave_encashment", key);
-            post(Map.of("id", empId), p, year, "ENCASHMENT", days.negate(), key, LocalDate.now(ZoneOffset.UTC),
+                    .toPlainString() + " days)", amount, BusinessZone.today(), true, null, "leave_encashment", key);
+            post(Map.of("id", empId), p, year, "ENCASHMENT", days.negate(), key, BusinessZone.today(),
                     "Encashed through payroll");
             hr.auditInTx(AuditInput.of("HrLeaveBalance", (String) b.get("id"), "adjust", null,
                     Map.of("encashedDays", days, "amount", amount, "payrollInputId", input.get("id"))));
@@ -371,7 +371,7 @@ public class HrLeavePolicyService {
 
     /** Basic monthly salary ÷ 30 (current compensation, else the employee's base salary). */
     BigDecimal dailyRate(String empId) {
-        Map<String, Object> c = compensation.compensationOn(empId, LocalDate.now(ZoneOffset.UTC));
+        Map<String, Object> c = compensation.compensationOn(empId, BusinessZone.today());
         BigDecimal basic = c != null ? dec(c.get("basicSalary")) : HrRows.decOr(rows.queryOne("SELECT \"baseSalary\" FROM"
                 + " \"HrEmployee\" WHERE id = ?", empId).get("baseSalary"), BigDecimal.ZERO);
         return basic.divide(BigDecimal.valueOf(30), MC);

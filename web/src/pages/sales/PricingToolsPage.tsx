@@ -17,6 +17,7 @@ import { RuleVariantSelect } from '@/features/products/variant-select';
 import { Field } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { promotionFormError, promotionOfferBody, promotionOfferLabel } from '@/features/sales/promotion-offer';
+import { localDay } from '@/lib/dates';
 
 const th = 'px-3 py-2';
 const fail = (e: unknown) => toast.error(apiErrorMessage(e, tx('Action failed')));
@@ -30,7 +31,7 @@ function Promotions({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ['sales', 'promotions'], queryFn: async () => (await api.get<Array<{ id: string; name: string; kind: string; value: number; buyQuantity?: number | null; freeQuantity?: number | null; productName: string | null; variantName: string | null; categoryName: string | null; startDate: string; endDate: string; isActive: boolean }>>('/sales/promotions')).data });
   const productOpts = useProducts();
-  const blank = { name: '', kind: 'percent', value: 10, buyQuantity: 2, freeQuantity: 1, productId: '', variantId: null as string | null, startDate: new Date().toISOString().slice(0, 10), endDate: new Date().toISOString().slice(0, 10) };
+  const blank = { name: '', kind: 'percent', value: 10, buyQuantity: 2, freeQuantity: 1, productId: '', variantId: null as string | null, startDate: localDay(), endDate: localDay() };
   const [f, setF] = useState(blank);
   const refresh = () => qc.invalidateQueries({ queryKey: ['sales', 'promotions'] });
   return (

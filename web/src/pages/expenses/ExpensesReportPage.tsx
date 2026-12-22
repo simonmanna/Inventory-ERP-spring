@@ -29,6 +29,7 @@ import { expensesApi } from "@/lib/api/expenses";
 import type { Expense, ExpenseStats } from "@/types/expenses";
 import { money, date } from "@/lib/format";
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay, localDayOf } from '@/lib/dates';
 
 interface ExpenseCategory {
   id: string;
@@ -105,10 +106,8 @@ function StatCard({
 }
 
 export default function ExpensesReportPage() {
-  const today = new Date();
-  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-  const [dateFrom, setDateFrom] = useState(monthStart.toISOString().slice(0, 10));
-  const [dateTo, setDateTo] = useState(today.toISOString().slice(0, 10));
+  const [dateFrom, setDateFrom] = useState(firstOfMonth());
+  const [dateTo, setDateTo] = useState(localDay());
   const [categoryId, setCategoryId] = useState("");
   const [page, setPage] = useState(1);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
@@ -194,7 +193,7 @@ export default function ExpensesReportPage() {
           String(r.amount),
           r.status,
           r.createdBy?.staff ? r.createdBy.staff.firstName : "—",
-          r.paidAt ? r.paidAt.slice(0, 10) : "",
+          localDayOf(r.paidAt),
           r.notes ?? "",
         ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
       }

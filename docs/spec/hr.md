@@ -52,6 +52,13 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Attendance days,
+  leave, contracts and reminders use the company's day.
+- **Employees, departments and teams ([ADR-S104](../adr/ADR-S104-performance-goals.md) PR 1, approved 2026-12-19).** See
+  "Organisation teams and the attendance check list" below. `GET /hr/employees` also takes `page` and `pageSize` (the
+  web sent `pageSize` and got 50 people), `branchId`, `supervisorId` and `employmentStatus`, and finds a full name
+  ("first last"). `POST/PATCH /hr/employees` check the branch and the line manager.
+
 1. HP-0 (owner-approved plan, 2026-11-02): `POST /hr/payroll/runs` and `POST /hr/payroll/runs/:id/calculate` answer
    400 `Payroll period is locked` when the period status is `LOCKED`; Nest ignored the period status. Maker-checker
    and lock-on-approval apply only after an organisation saves payroll settings.
@@ -186,7 +193,20 @@ Jobs (`HrPayrollJobs`): base-salary sync 01:30 daily; leave accrual 02:00 on the
 gratuity provision 23:00 on the last day of the month. Permissions `hr:compensation_approve`, `hr:separation`,
 `hr:talent`. Screens: `/hr/compensation`, `/hr/payroll/operations`, `/hr/leave/policies`, `/hr/time/review`,
 `/hr/separations`, `/hr/requests`, `/hr/me/requests`, `/hr/talent`, `/hr/analytics`.
-Tests: `HrPayrollEngineTest`, `HrPayrollV2IT`, `HrPeopleOpsIT`.
+Tests: `HrPayrollEngineTest`, `HrPayrollV2IT`, `HrPeopleOpsIT`, `HrAppraisalOwnershipIT`.
+
+Appraisal scores belong to the appraisal (owner decision 2026-12-19). `POST /hr/talent/appraisals/{id}/submit` and
+`POST /hr/me/appraisals/{id}/submit` answer 400 "Scores can only be given for the goals of this appraisal" or "… for the
+competencies of this review cycle" for any other id, and write nothing. A goal of the same employee and cycle that was
+cancelled or deleted after a draft was saved is left out. `POST /hr/talent/goals` and `/cycles/{id}/peers` answer 404
+"Employee not found" for an employee outside the company.
+
+**Goal score from closed scorecards** (ADR-S104 PR 4, V868, [performance.md](performance.md) section 14). A review cycle has
+two new optional fields: `goalScoreSource` (`manager`, the default and the behaviour of every existing cycle, or
+`performance`) and `goalPeriodType` (`week`, `month`, `quarter` or `year`, required with `performance`). In a `performance`
+cycle the goal score of the self and manager appraisal comes from the employee's closed scorecards and cannot be typed.
+`GET /hr/talent/appraisals/{id}` answers one new field, `performance`, with the scorecards counted, their average, the rating
+and the score; it is null in a `manager` cycle and for a peer. The appraisal keeps the results it was scored with.
 
 ### Accounting Wave D4: payroll payments cannot post twice (2026-12-14, branch `phase/D-acct-d4`)
 
@@ -225,6 +245,51 @@ second request fails and rolls back); the journal key `payroll_run:<run>` was al
 Tests: `HrPayrollV2IT` (net pay and remittance: no key refused, two at once pay once, replay) and `HrPeopleOpsIT`
 (final settlement). Both were red before the fix: a request without a key was accepted, and two payments of one
 settlement at once were both answered 201.
+
+### Accounting Wave D12: a paid payroll run is not reversed (owner-approved 2026-12-18)
+
+**Deviation from Nest.** Nest's `reverseRun` accepts an APPROVED or PAID run and reverses its journal only. Since the
+Track C payouts (HP-7 settlement, statutory remittances) post their own journals, reversing a run whose money had gone
+out left those payments posted: net pay payable and the statutory payables kept a debit balance with nothing to clear
+them (finding N1 of the Wave D review; the nightly check `payroll_net_pay` reports the net-pay part). The owner chose
+on 2026-12-18 to refuse the reversal instead of reversing the payments with it.
+
+- `POST /hr/payroll/runs/{id}/reverse` answers 400 when the run's net pay went out: status PAID, a net-pay payment
+  (`HrPayrollPayment` NET_PAY), a payslip marked paid, or a bank payment file with status SENT or PAID. Message: "A paid
+  payroll run cannot be reversed: its net pay has been paid or sent to the bank. Correct it in the next payroll run
+  with a one-off earning or deduction."
+- It also answers 400 when a statutory code the run carries was remitted for its period: "This payroll run cannot be
+  reversed: NSSF for its period has already been remitted. Correct it in the next payroll run with a one-off earning
+  or deduction." (the codes are listed).
+- A bank file set back to GENERATED (the bank cancelled it) no longer counts. DRAFT and CALCULATED runs, and APPROVED
+  runs with nothing paid, reverse as before. The message for other statuses stays Nest's ("Only APPROVED/PAID runs can
+  be reversed").
+- The run row and its period's remittance keys (the advisory keys `payRemittance` holds) are locked before the check,
+  so a payment and a reversal sent at the same moment cannot both pass.
+- Web: `/hr/payroll` already offered Reverse on APPROVED runs only; a refusal now shows its message.
+
+Tests: `HrPayrollV2IT.paidRunIsNotReversed` (bank file sent, payslip paid, NSSF remitted: each refused, nothing undone)
+and `engineV2Uganda` (a settled and remitted run is refused; before D12 its test reversed it as clean-up).
+
+### Organisation teams and the attendance check list (ADR-S104 PR 1, 2026-12-20, V865)
+
+Rules: [`performance.md`](performance.md), sections 3 and 7. No NestJS counterpart.
+
+- **Teams** (`HrTeam`, `HrTeamMember`): any department can have teams with a leader, members and their first and last
+  day. `GET /hr/teams[/{id}]` (`hr:read`); `POST/PUT/DELETE /hr/teams`, `…/{id}/members[/{memberId}]` (`hr:employee`).
+  Sales teams are still edited on the Sales Teams screen; their organisation team follows in the same transaction
+  (`HrSalesTeamLink`) and is read-only here. Screen: HR → Teams.
+- **Attendance check list**: `GET /hr/attendance/performance-summary` lists every employee of a period with working
+  days, leave, off days, expected, present, absent and late days and what needs HR's attention;
+  `…/performance-summary/{employeeId}` shows the same day by day. `GET/PUT /hr/attendance/performance-rules` holds the
+  company's two answers (is a day without a record an absence; are shifts used) with who confirmed them. All
+  `hr:attendance`. Screen: HR → Attendance Check. `GET /hr/attendance/summary` is unchanged.
+- **Employee form**: line manager and branch can be chosen. Refused: yourself as line manager, somebody who already
+  reports to you, an unknown person or branch. A transfer can change the branch.
+- **Departments**: the list shows the manager, and the form chooses one from all employees.
+- **Lists**: screens that offer a list of employees show up to 200 people (the server's limit for one page) instead of
+  50. The new employee picker searches all of them.
+- Tests: `HrAttendanceFiguresTest` (the examples of ATT-6, ATT-7, ATT-9, ATT-14), `HrAttendanceCheckIT`, `HrTeamsIT`.
 
 ## Status
 

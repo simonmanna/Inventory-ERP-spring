@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuthStore } from '@/stores/auth.store';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 import { useWorkCenters } from '@/features/manufacturing/api';
 import { useProductOptions } from '@/features/manufacturing/options';
 import {
@@ -112,8 +113,8 @@ function ScheduleView() {
                     <TableCell><a className="font-mono text-xs underline" href={`/manufacturing/orders/${r.productionOrderId}`}>{r.orderCode}</a></TableCell>
                     <TableCell>{r.name}</TableCell>
                     <TableCell>{r.workCenterName ?? '—'}</TableCell>
-                    <TableCell className="text-xs">{new Date(r.plannedStartAt).toLocaleString()}</TableCell>
-                    <TableCell className="text-xs">{new Date(r.plannedEndAt).toLocaleString()}</TableCell>
+                    <TableCell className="text-xs">{dateTime(r.plannedStartAt)}</TableCell>
+                    <TableCell className="text-xs">{dateTime(r.plannedEndAt)}</TableCell>
                     <TableCell>
                       <div className="relative h-3 rounded bg-muted">
                         <div className="absolute h-3 rounded bg-primary" style={{ left: `${(s / span) * 100}%`, width: `${Math.max(0.5, ((e - s) / span) * 100)}%` }} />

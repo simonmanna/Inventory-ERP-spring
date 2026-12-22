@@ -1041,7 +1041,8 @@ public class FleetDispatchService {
      * What all trips of the delivery-order line then hold (its planned quantity, with this trip's loaded quantity in
      * place of its planned one) must stay within the line's ordered quantity plus the order line's tolerance.
      */
-    private void assertWithinSource(DeliverySourcePort port, String tripId, String code) {
+    private void assertWithinSource(java.util.function.Function<String, BigDecimal> tolerancePct, String tripId,
+            String code) {
         for (Map<String, Object> l : SqlRows.list(db.jdbc().sql("SELECT tl.\"plannedQty\", tl.\"loadedQty\","
                 + " ol.\"orderedQty\", ol.\"plannedQty\" AS \"linePlanned\", ol.\"sourceLineId\", ol.description FROM"
                 + " \"FleetLoadLine\" tl JOIN \"FleetDeliveryOrderLine\" ol ON ol.id = tl.\"deliveryOrderLineId\" WHERE"
@@ -1050,7 +1051,7 @@ public class FleetDispatchService {
             BigDecimal qty = l.get("loadedQty") != null ? SqlRows.dec(l, "loadedQty") : planned;
             BigDecimal after = SqlRows.dec(l, "linePlanned").subtract(planned).add(qty);
             BigDecimal tolerance = l.get("sourceLineId") == null ? BigDecimal.ZERO
-                    : port.overDeliveryTolerancePct((String) l.get("sourceLineId"));
+                    : tolerancePct.apply((String) l.get("sourceLineId"));
             BigDecimal allowed = SqlRows.dec(l, "orderedQty").multiply(BigDecimal.ONE.add(tolerance.movePointLeft(2)))
                     .setScale(3, RoundingMode.HALF_UP);
             if (after.compareTo(allowed) > 0) {
@@ -1058,6 +1059,24 @@ public class FleetDispatchService {
                         + "\" than the order allows (" + allowed.stripTrailingZeros().toPlainString() + " in total on its"
                         + " deliveries); reduce the loaded quantity");
             }
+        }
+    }
+
+    /**
+     * A delivery order in stock mode {@code invoiced} moves goods its invoice already issued. Once that invoice is
+     * cancelled its stock is back on hand, so a dispatch would let goods leave with no stock issue. The invoice row is
+     * locked (delivery order → invoice, as when a delivery order is cancelled), so a cancel running now is seen.
+     */
+    private void assertInvoiceLive(Map<String, Object> order, String code) {
+        if (!"invoiced".equals(order.get("stockMode"))) {
+            return;
+        }
+        Map<String, Object> inv = SqlRows.one(db.jdbc().sql("SELECT \"documentNumber\", status::text AS status FROM"
+                + " \"Document\" WHERE id = ? AND \"organizationId\" = ? FOR SHARE").params(order.get("sourceId"),
+                FleetDb.org()));
+        if (inv != null && List.of("cancelled", "rejected").contains(inv.get("status"))) {
+            throw ApiException.conflict("Invoice " + inv.get("documentNumber") + " of trip " + code
+                    + " was cancelled; cancel delivery order " + order.get("code"));
         }
     }
 
@@ -1113,8 +1132,12 @@ public class FleetDispatchService {
             if (port != null) {
                 port.assertDeliverable((String) order.get("sourceId"));
                 port.assertReleasable((String) order.get("sourceId")); // SF-20
-                assertWithinSource(port, id, code);
+                assertWithinSource(port::overDeliveryTolerancePct, id, code);
             }
+        } else if ("invoice".equals(order.get("sourceType"))) {
+            assertInvoiceLive(order, code);
+            // The invoice bills a fixed quantity: what leaves beyond it could never be billed.
+            assertWithinSource(line -> BigDecimal.ZERO, id, code);
         }
         creditGate(order, t);
         if (t.get("stockIssuedAt") != null) {

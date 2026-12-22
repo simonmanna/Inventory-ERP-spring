@@ -21,6 +21,7 @@ import { apiMessage } from '@/lib/notify';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { date } from '@/lib/format';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
@@ -200,7 +201,7 @@ function Designer({ kind, id, canManage, onSaved, onDeleted }: {
               <div className="mt-1 flex flex-wrap gap-1">
                 {versions.map((v) => (
                   <Button key={v.id} size="sm" variant="ghost" onClick={() => restore.mutate({ id, version: v.version })}>
-                    v{v.version} · {String(v.createdAt).slice(0, 10)}
+                    v{v.version} · {date(v.createdAt)}
                   </Button>
                 ))}
               </div>

@@ -113,9 +113,10 @@ export function useCustomerStatement(partnerId: string | undefined) {
  * level. Typing it as `{ total: number }` made `data.total` permanently
  * `undefined`, so the tile rendered blank without ever erroring.
  */
-export function usePartnerStats() {
+export function usePartnerStats(enabled = true) {
   return useQuery({
     queryKey: ['partners-stats'],
+    enabled,
     queryFn: async () =>
       (await api.get<PaginatedResult<Partner>>('/partners', { params: { page: 1, pageSize: 1 } })).data,
   });

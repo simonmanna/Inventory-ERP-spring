@@ -16,6 +16,7 @@ import com.inventoryerp.inventory.application.StockPostingService;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -27,7 +28,6 @@ import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -154,7 +154,7 @@ public class SupplierClaimService {
             throw ApiException.notFound("Supplier bill not found for this supplier");
         }
         String id = UUID.randomUUID().toString();
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         tx.executeWithoutResult(st -> {
             String number = seq.next("supplier_claim:" + year, "CLM-" + year + "-", 5);
             jdbc.sql("INSERT INTO \"SupplierClaim\" (id, \"organizationId\", \"claimNumber\", \"partnerId\","

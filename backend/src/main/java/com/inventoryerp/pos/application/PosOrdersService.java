@@ -15,6 +15,7 @@ import com.inventoryerp.core.application.ProductVariantService;
 import com.inventoryerp.core.application.TaxService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.common.ReadMemo;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -32,8 +33,6 @@ import com.inventoryerp.pos.domain.OrderItemModifier;
 import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -978,7 +977,7 @@ public class PosOrdersService {
     }
 
     String nextOrderNumber() {
-        String ymd = Instant.now().atOffset(ZoneOffset.UTC).toLocalDate().toString().replace("-", "");
+        String ymd = BusinessZone.today().toString().replace("-", "");
         return sequence.next("order:" + ymd, "ORD-" + ymd + "-", 6);
     }
 
@@ -1129,7 +1128,7 @@ public class PosOrdersService {
             try {
                 com.inventoryerp.core.application.PriceListService.ListPrice lp = priceLists.resolveWithPromotions(
                         new com.inventoryerp.core.application.PriceListService.PriceQuery(rc.partnerId(), r.productId(),
-                                BigDecimal.valueOf(r.quantity()), null, null, null, java.time.LocalDate.now(),
+                                BigDecimal.valueOf(r.quantity()), null, null, null, BusinessZone.today(),
                                 r.variantId()));
                 if (lp != null) {
                     // the tier's unit price (or the catalog price) less the tier's discount: a percent promotion

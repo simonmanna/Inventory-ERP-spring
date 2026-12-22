@@ -1411,6 +1411,21 @@ export const PERMISSIONS = {
     /// Gate / security: verify a pass and record the gate-out or a refusal.
     check: 'gate_pass:check',
   },
+  // ---- Performance and goals (targets, scorecards, evaluations, ADR-S104) ----
+  performance: {
+    /// Your own scorecards and your teams' scorecards; type your own figures, comment, update your own actions.
+    self: 'performance:self',
+    /// Open every scorecard of the company, read only.
+    read: 'performance:read',
+    /// Prepare and evaluate for your people, the teams you lead and the departments you manage.
+    manage: 'performance:manage',
+    /// The same for everyone.
+    manageAll: 'performance:manage_all',
+    /// Reopen a closed scorecard, cancel an active one. Deciding on targets needs no permission: the rules name who may.
+    approve: 'performance:approve',
+    /// KPI library, rating bands, reasons and settings.
+    configure: 'performance:configure',
+  },
 } as const;
 
 type PermissionLeaf<T> = T extends string ? T : T extends object ? PermissionLeaf<T[keyof T]> : never;

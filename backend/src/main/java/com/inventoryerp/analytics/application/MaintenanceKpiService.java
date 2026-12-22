@@ -166,7 +166,7 @@ public class MaintenanceKpiService {
         StringBuilder where = new StringBuilder(WORK_ORDERS);
         List<Object> params = new ArrayList<>(List.of(TenantContext.organizationId(), v.start(), v.end()));
         v.branch(where, params, "COALESCE(w.\"branchId\", u.\"branchId\")");
-        return SqlRows.list(jdbc.sql("SELECT to_char(w.\"completedAt\", 'YYYY-MM') AS period, count(*) AS orders,"
+        return SqlRows.list(jdbc.sql("SELECT to_char(company_day(w.\"completedAt\"), 'YYYY-MM') AS period, count(*) AS orders,"
                 + " SUM(w.\"partsCost\") AS \"partsCost\", SUM(w.\"labourCost\") AS \"labourCost\","
                 + " SUM(w.\"externalCost\") AS \"externalCost\", SUM(w.\"totalCost\") AS \"totalCost\"" + where
                 + " GROUP BY 1 ORDER BY 1").params(params));

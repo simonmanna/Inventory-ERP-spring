@@ -4,11 +4,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { day, fullName, money, useHrGet, type Page, type Row } from '@/features/hr/hr-pro-api';
 import { tx } from '@/lib/i18n/tx';
 import { DataTable, PageHeader, Section } from './hr-ui';
+import { firstOfYear, localDay } from '@/lib/dates';
 
 /** Workforce analytics (HP-10): payroll cost, department cost, headcount and turnover, salary changes, statutory, leave liability. */
 export function HrWorkforceAnalyticsPage() {
-  const now = new Date();
-  const [range, setRange] = useState({ from: `${now.getFullYear()}-01-01`, to: now.toISOString().slice(0, 10) });
+  const [range, setRange] = useState({ from: firstOfYear(), to: localDay() });
   const year = range.to.slice(0, 4);
   const { data: summary, isLoading: l1 } = useHrGet<Page>('/hr/analytics/payroll-summary', range);
   const { data: depts, isLoading: l2 } = useHrGet<Page>('/hr/analytics/cost-by-department', range);

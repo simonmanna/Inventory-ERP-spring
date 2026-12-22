@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { WifiOff } from 'lucide-react';
 import { isOfflineCapablePath, useOnline } from '@/lib/offline/reachability';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock, localDay } from '@/lib/dates';
 
 /** The oldest `dataUpdatedAt` among the queries mounted on screen, or null when none has data. */
 export function oldestOnScreen(queries: Array<{ state: { dataUpdatedAt: number }; isActive(): boolean }>): number | null {
@@ -34,8 +35,8 @@ export function OfflineDataBanner() {
 
   // The POS screens work offline (ADR-S083 O2) and show their own connection indicator.
   if (online || isOfflineCapablePath()) return null;
-  const time = asOf ? new Date(asOf) : null;
-  const sameDay = time && time.toDateString() === new Date().toDateString();
+  const time = asOf ? companyClock(new Date(asOf)) : null;
+  const sameDay = time && localDay(time) === localDay();
   const label = time
     ? (sameDay ? time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : time.toLocaleString([], {
       dateStyle: 'medium', timeStyle: 'short' }))

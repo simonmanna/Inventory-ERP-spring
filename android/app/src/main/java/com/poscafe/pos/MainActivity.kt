@@ -210,7 +210,20 @@ class MainActivity : ComponentActivity() {
                         composable("staff") { com.poscafe.pos.ui.screens.manage.StaffScreen(onBack = { nav.popBackStack() }) }
                         composable("reports") { com.poscafe.pos.ui.screens.ReportsScreen(onBack = { nav.popBackStack() }) }
                         composable("backup") { com.poscafe.pos.ui.screens.manage.BackupScreen(onBack = { nav.popBackStack() }) }
-                        composable("pos-report") { com.poscafe.pos.ui.screens.report.PosReportScreen(onBack = { nav.popBackStack() }) }
+                        composable("pos-report") {
+                            com.poscafe.pos.ui.screens.report.PosReportScreen(
+                                onBack = { nav.popBackStack() },
+                                // The report's bottom bar: Home is the app grid, Sales the till (back to it when the
+                                // report was opened from the till, else through the PIN screen), Settings the company.
+                                onHome = { if (!nav.popBackStack(DASHBOARD, false)) toDashboard() },
+                                onSales = {
+                                    if (!(auth.posUnlocked && nav.popBackStack("home/{tab}", false))) {
+                                        nav.navigate("pos-pin/${HomeTab.Sell.name}") { popUpTo(DASHBOARD) }
+                                    }
+                                },
+                                onSettings = { nav.navigate("business") },
+                            )
+                        }
                         composable("business") { com.poscafe.pos.ui.screens.manage.BusinessSettingsScreen(onBack = { nav.popBackStack() }) }
                     }
                 }

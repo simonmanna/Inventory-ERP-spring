@@ -430,6 +430,15 @@ class HrIT extends ApiTestSupport {
 
         Res del = as("DELETE", "/hr/payroll/runs/" + runId, null);
         assertThat(del.body().get("message").asString()).isEqualTo("Approved/paid runs cannot be deleted — reverse them");
+        // Accounting Wave D12 (deviation from Nest, owner-approved 2026-12-18): a run whose pay went out is not
+        // reversed. Here the transfer is cancelled (the bank file goes back to generated and the payslip is reopened;
+        // there is no route for that, so the test does it in SQL), and then the run reverses as in Nest.
+        Res paidReverse = as("POST", "/hr/payroll/runs/" + runId + "/reverse", Map.of("reason", "Wrong month"));
+        assertThat(paidReverse.status()).as(paidReverse.raw().body()).isEqualTo(400);
+        assertThat(paidReverse.body().get("message").asString()).startsWith("A paid payroll run cannot be reversed");
+        ok(200, "PATCH", "/hr/bank-payments/" + bank.get("id").asString() + "/status", Map.of("status", "GENERATED"));
+        jdbc.sql("UPDATE \"HrPayslip\" SET status = ?::\"HrPayslipStatus\", \"paidAt\" = NULL WHERE id = ?")
+                .params(slip.get("status").asString(), payslipId).update();
         JsonNode reversed = ok(201, "POST", "/hr/payroll/runs/" + runId + "/reverse", Map.of("reason", "Wrong month"));
         assertThat(reversed.get("status").asString()).isEqualTo("REVERSED");
         assertThat(reversed.get("glPosted").asBoolean()).isFalse();
@@ -478,6 +487,6 @@ class HrIT extends ApiTestSupport {
     @Test
     @DisplayName("authorization matrix: 401 anonymous on all routes, 403 without the hr permission")
     void authorization() {
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.hr")).isEqualTo(301);
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.hr")).isEqualTo(313);
     }
 }

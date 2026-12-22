@@ -1,5 +1,6 @@
 package com.inventoryerp.invoicing.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
@@ -284,14 +285,14 @@ final class StatementPdf {
 
     private static String day(Object v, ZoneId zone) {
         if (v instanceof Instant i) {
-            return DAY.format(i.atZone(zone));
+            return DAY.format(BusinessZone.day(i, zone));
         }
         if (v instanceof LocalDate d) {
             return DAY.format(d);
         }
         if (v instanceof String s && s.length() >= 10) {
             try {
-                return DAY.format(LocalDate.parse(s.substring(0, 10)));
+                return DAY.format(BusinessZone.date(s));
             } catch (RuntimeException e) {
                 return s;
             }

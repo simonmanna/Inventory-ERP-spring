@@ -6,9 +6,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.inventoryerp.accounting.application.AccountingDay;
-import com.inventoryerp.accounting.application.OrgDates;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.support.AccountingFixtures;
+import com.inventoryerp.kernel.common.BusinessZone;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -119,11 +119,11 @@ class AcctC4IT extends AccountingFixtures {
         Res ok = as(b, "PATCH", "/organizations/me/settings", Map.of("timezone", "Africa/Kampala"));
         assertThat(ok.status()).as(ok.raw().body()).isLessThan(300);
 
-        assertThat(OrgDates.region(ZoneId.of("+03:00"))).isEqualTo(ZoneId.of("Etc/GMT-3"));
-        assertThat(OrgDates.region(ZoneId.of("-05:00"))).isEqualTo(ZoneId.of("Etc/GMT+5"));
-        assertThat(OrgDates.region(ZoneId.of("Africa/Kampala"))).isEqualTo(ZoneId.of("Africa/Kampala"));
+        assertThat(BusinessZone.region(ZoneId.of("+03:00"))).isEqualTo(ZoneId.of("Etc/GMT-3"));
+        assertThat(BusinessZone.region(ZoneId.of("-05:00"))).isEqualTo(ZoneId.of("Etc/GMT+5"));
+        assertThat(BusinessZone.region(ZoneId.of("Africa/Kampala"))).isEqualTo(ZoneId.of("Africa/Kampala"));
         ZoneId india = ZoneId.of("+05:30");
-        assertThat(OrgDates.region(india)).isEqualTo(india);
+        assertThat(BusinessZone.region(india)).isEqualTo(india);
         String sql = AccountingDay.sqlFromWallClock("x", india);
         assertThat(sql).isEqualTo("(x - interval '19800 seconds')");
         Instant wall = Instant.parse("2026-03-31T23:59:59Z");

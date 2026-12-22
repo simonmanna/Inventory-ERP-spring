@@ -1,7 +1,8 @@
 """MENA Granite demo company, through the running API only (no SQL).
 
 Usage:  MENA_PASSWORD='<10+ chars>' python3 run.py --confirm MENA [org] [company] [staff] [catalogue] [opening] [documents]
-With no step names all run in that order. Back up the database first. Safe to re-run: masters are matched by code,
+        MENA_PASSWORD='<10+ chars>' python3 run.py --confirm MENA additions     (the steps added on 2026-12-22)
+With no step names the first seeding's steps run in that order. Back up the database first. Safe to re-run: masters are matched by code,
 name or email; opening entries and documents are recorded in state.<ORG>.json and not repeated.
 """
 import os
@@ -467,20 +468,34 @@ def step_sales():
             f"{len(payments)} payment(s)")
 
 
+def _extras():
+    import crm
+    import extras
+    import performance
+    return {"team": extras.step_team, "branches": extras.step_branches, "suppliers": extras.step_suppliers,
+            "branch_sales": extras.step_branch_sales, "crm": crm.step_crm, "performance": performance.step_performance}
+
+
 STEPS = {"org": step_org, "company": step_company, "staff": step_staff, "catalogue": step_catalogue,
          "opening": step_opening,
          "documents": step_documents, "sales": step_sales}
+# Added 2026-12-22 (Daniel and Alena, Kabalagala, Market, CRM, Goals & Performance). Run by name; a run without step
+# names does not include them, so that the first seeding stays as it was.
+EXTRA_STEPS = ["team", "branches", "suppliers", "branch_sales", "crm", "performance"]
 
 
 def main():
     api.guard(sys.argv)
     chosen = sys.argv[3:] or list(STEPS)
+    if chosen == ["additions"]:
+        chosen = EXTRA_STEPS
     for s in chosen:
-        if s not in STEPS:
-            raise SystemExit(f"Unknown step {s}; choose from {list(STEPS)}")
+        if s not in STEPS and s not in EXTRA_STEPS:
+            raise SystemExit(f"Unknown step {s}; choose from {list(STEPS) + EXTRA_STEPS} or 'additions'")
+    steps = dict(STEPS, **_extras()) if any(s in EXTRA_STEPS for s in chosen) else STEPS
     for s in chosen:
         log("==", s)
-        STEPS[s]()
+        steps[s]()
     log("done")
 
 

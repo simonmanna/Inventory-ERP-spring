@@ -21,6 +21,7 @@ import { useCashAccounts } from '@/features/accounting/api';
 import { useForceCloseShift, useRecordBankDeposit } from '../api';
 import type { CashSession, SessionHistoryItem } from '../types';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 const cur = () => useAuthStore.getState().organization?.currencyCode ?? 'UGX';
 const fmt = (n: number | string | null | undefined) => `${cur()} ${Number(n ?? 0).toLocaleString()}`;
@@ -58,7 +59,7 @@ export const ForceCloseCard: React.FC<{ session: CashSession; onDone: () => void
         <div className="text-sm text-amber-900">
           <p className="flex items-center gap-2 font-semibold"><ShieldAlert className="h-4 w-4" /> {tx('This register is open under another cashier')}</p>
           <p className="text-amber-800">
-            {tx('Open since')} {session.openedAt ? new Date(session.openedAt).toLocaleString() : '—'}{tx('. You can close it with the ordinary count above — the shift records who closed it. Force-close is the blind-count route: you count without seeing the expected figure and become the approver of any variance.')}
+            {tx('Open since')} {session.openedAt ? dateTime(session.openedAt) : '—'}{tx('. You can close it with the ordinary count above — the shift records who closed it. Force-close is the blind-count route: you count without seeing the expected figure and become the approver of any variance.')}
           </p>
         </div>
         {canForce && (

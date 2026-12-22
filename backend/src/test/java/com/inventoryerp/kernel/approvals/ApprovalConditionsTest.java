@@ -103,6 +103,24 @@ class ApprovalConditionsTest {
     }
 
     @Test
+    @DisplayName("fail closed: a tree that cannot be read counts as met, so its rule applies and blocks the document")
+    void unreadable() {
+        for (String broken : List.of("'amount > 5'", "{'logic':'xor','rules':[{'field':'a','operator':'is_empty'}]}",
+                "{'rules':[{'field':'amount','operator':'approx','value':5}]}",
+                "{'rules':[{'field':'amount','operator':'gt'}]}",
+                "{'logic':'or','rules':[{'field':'a','operator':'is_empty'},{'logic':'and','rules':'all'}]}")) {
+            JsonNode node = tree(broken);
+            assertThat(ApprovalConditions.readable(node)).as(broken).isFalse();
+            assertThat(ApprovalConditions.matches(node, f -> null)).as(broken).isTrue();
+        }
+        JsonNode intact = tree("{'logic':'or','rules':[{'field':'amount','operator':'gt','value':5}]}");
+        assertThat(ApprovalConditions.readable(intact)).isTrue();
+        assertThat(ApprovalConditions.matches(intact, f -> null)).isFalse();
+        assertThat(ApprovalConditions.readable(null)).isTrue();
+        assertThat(ApprovalConditions.readable(tree("{'logic':'and','rules':[]}"))).isTrue();
+    }
+
+    @Test
     @DisplayName("hub details: labelled scalars, ids and internal keys hidden")
     void details() {
         Map<String, Object> s = new LinkedHashMap<>();

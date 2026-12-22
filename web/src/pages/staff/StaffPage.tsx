@@ -42,6 +42,7 @@ import { UserDialog } from './UserDialog';
 import { SetPinDialog } from './SetPinDialog';
 import { DataAccessDialog } from './DataAccessDialog';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 type LinkFilter = 'all' | 'linked' | 'unlinked';
 
@@ -218,7 +219,7 @@ export function StaffPage() {
       header: tx('Last login'),
       render: (u) =>
         u.lastLoginAt ? (
-          <span className="text-xs">{new Date(u.lastLoginAt).toLocaleString()}</span>
+          <span className="text-xs">{dateTime(u.lastLoginAt)}</span>
         ) : (
           <span className="text-xs text-muted-foreground">{tx('Never')}</span>
         ),

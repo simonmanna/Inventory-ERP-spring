@@ -10,6 +10,7 @@ import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -20,7 +21,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -633,7 +633,7 @@ public class StandardCostService {
         for (Map<String, Object> d : jdbc.sql("SELECT s.id, s.\"organizationId\", s.\"effectiveFrom\", s.\"productId\","
                 + " s.version, p.name FROM \"ProductStandardCost\" s JOIN \"Product\" p ON p.id = s.\"productId\""
                 + " WHERE s.status = 'approved' AND s.\"effectiveFrom\" <= ? ORDER BY s.\"effectiveFrom\"")
-                .param(LocalDate.now(ZoneOffset.UTC).plusDays(1)).query().listOfRows()) {
+                .param(BusinessZone.today().plusDays(1)).query().listOfRows()) {
             String orgId = (String) d.get("organizationId");
             try {
                 TenantContext.run(TenantContext.TenantStore.organization(orgId), () -> {

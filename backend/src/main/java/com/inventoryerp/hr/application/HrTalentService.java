@@ -7,6 +7,8 @@ import static com.inventoryerp.hr.application.HrRows.user;
 
 import com.inventoryerp.hr.domain.HrPerformanceReview;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.performance.spi.ClosedResults;
 import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -18,24 +20,35 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 /**
  * Talent (HP-9, ADR-S048): competencies, review cycles, weighted goals and appraisals (self, manager, peer). The
  * manager appraisal's overall score = goal score × goal weight + competency score × (1 − goal weight); closing a cycle
  * records each employee's result as a Nest performance review (rating = rounded overall score).
+ *
+ * <p>An appraisal only takes scores for the goals of its own employee and cycle and for the competencies of that cycle
+ * (owner decision 2026-12-19).
+ *
+ * <p>A cycle can take the goal score from the closed scorecards of the Performance module instead
+ * (docs/spec/performance.md section 14). Without any the reviewer gives it, as in every other cycle.
  */
 @Service
 public class HrTalentService {
 
     static final MathContext MC = MathContext.DECIMAL64;
 
+    private static final String PERFORMANCE = "performance";
+
     private final HrRows rows;
     private final HrDb hr;
+    private final ObjectProvider<ClosedResults> closedResults;
 
-    public HrTalentService(HrRows rows, HrDb hr) {
+    public HrTalentService(HrRows rows, HrDb hr, ObjectProvider<ClosedResults> closedResults) {
         this.rows = rows;
         this.hr = hr;
+        this.closedResults = closedResults;
     }
 
     // ------------------------------------------------------------------ competencies
@@ -146,7 +159,34 @@ public class HrTalentService {
         if (dto.containsKey("departmentId")) {
             data.put("departmentId", str(dto.get("departmentId")));
         }
+        goalScoreSource(dto, before, data);
         return id == null ? rows.insert("HrReviewCycle", data) : rows.update("HrReviewCycle", id, data);
+    }
+
+    /** HRA-1 and HRA-2: who gives the goal score; for performance also which type of scorecards counts. */
+    private void goalScoreSource(Map<String, Object> dto, Map<String, Object> before, Map<String, Object> data) {
+        if (!dto.containsKey("goalScoreSource") && !dto.containsKey("goalPeriodType")) {
+            return;
+        }
+        Map<String, Object> now = before == null ? Map.of() : before;
+        Object source = dto.containsKey("goalScoreSource") ? dto.get("goalScoreSource") : now.get("goalScoreSource");
+        HrRows.oneOf("goalScoreSource", source, List.of("manager", PERFORMANCE));
+        Object period = null;
+        if (PERFORMANCE.equals(source)) {
+            if (closedResults() == null) {
+                throw ApiException.badRequest("Performance & Goals is switched off, so no scorecards can be used");
+            }
+            period = dto.containsKey("goalPeriodType") ? dto.get("goalPeriodType") : now.get("goalPeriodType");
+            HrRows.oneOf("goalPeriodType", period, List.of("week", "month", "quarter", "year"));
+        }
+        data.put("goalScoreSource", source);
+        data.put("goalPeriodType", period);
+    }
+
+    /** Null while the company does not use the Performance module. */
+    private ClosedResults closedResults() {
+        ClosedResults results = closedResults.getIfAvailable();
+        return results != null && results.available() ? results : null;
     }
 
     /** Open the cycle: appraisals for every active employee in scope (self if enabled, manager = supervisor). */
@@ -199,6 +239,8 @@ public class HrTalentService {
         if (emp == null || peer == null || emp.equals(peer)) {
             throw ApiException.badRequest("employeeId and a different reviewerId are required");
         }
+        rows.require("HrEmployee", emp, "Employee not found");
+        rows.require("HrEmployee", peer, "Employee not found");
         return rows.insert("HrAppraisal", appraisal(cycleId, emp, peer, "PEER"));
     }
 
@@ -260,6 +302,7 @@ public class HrTalentService {
         }
         Map<String, Object> data = new LinkedHashMap<>();
         if (before == null) {
+            rows.require("HrEmployee", empId, "Employee not found");
             data.put("cycleId", cycleId);
             data.put("employeeId", empId);
         }
@@ -316,7 +359,52 @@ public class HrTalentService {
             }
         }
         a.put("competencies", comps);
+        a.put(PERFORMANCE, performance(a, c));
         return a;
+    }
+
+    /**
+     * The closed scorecards behind the goal score (HRA-2 to HRA-5): as they are now, or as they were when the appraisal was
+     * submitted, with the ones that were opened again since. Null when the reviewers of the cycle give the score, and for a
+     * peer, who has no right to see somebody's results.
+     */
+    private Map<String, Object> performance(Map<String, Object> appraisal, Map<String, Object> cycle) {
+        if (!PERFORMANCE.equals(cycle.get("goalScoreSource")) || "PEER".equals(appraisal.get("reviewerType"))) {
+            return null;
+        }
+        Map<String, Object> now = closedNow(appraisal, cycle);
+        if ("PENDING".equals(appraisal.get("status")) || appraisal.get(PERFORMANCE) == null) {
+            return now;
+        }
+        Map<String, Object> fixed = new LinkedHashMap<>(PosSql.map(appraisal.get(PERFORMANCE)));
+        List<Object> closed = cards(now).stream().map(HrTalentService::version).toList();
+        fixed.put("reopened", Boolean.TRUE.equals(now.get("available")) ? cards(fixed).stream().filter(c -> !closed.contains(
+                version(c))).toList() : List.of());
+        return fixed;
+    }
+
+    private Map<String, Object> closedNow(Map<String, Object> appraisal, Map<String, Object> cycle) {
+        ClosedResults results = closedResults();
+        String type = (String) cycle.get("goalPeriodType");
+        if (results == null) {
+            return Obj.of("available", false, "periodType", type, "periods", 0, "scorecards", List.of(), "average", null,
+                    "rating", null, "score", null, "reopened", List.of());
+        }
+        ClosedResults.Summary s = results.of((String) appraisal.get("employeeId"), type, HrRows.date(cycle.get("periodStart")),
+                HrRows.date(cycle.get("periodEnd")));
+        return Obj.of("available", true, "periodType", type, "periods", s.periods(), "scorecards", s.cards().stream().map(
+                c -> Obj.of("id", c.scorecardId(), "revision", c.revision(), "startDate", c.startDate(), "endDate",
+                        c.endDate(), "overall", c.overall())).toList(), "average", s.average(), "rating", s.rating(), "score", s.score(), "reopened", List.of());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> cards(Map<String, Object> performance) {
+        return (List<Map<String, Object>>) performance.get("scorecards");
+    }
+
+    /** A scorecard that was opened again and closed once more has another revision. */
+    private static Object version(Map<String, Object> card) {
+        return card.get("id") + "/" + card.get("revision");
     }
 
     /** My appraisals: as employee (SELF) and as reviewer (MANAGER / PEER). */
@@ -339,10 +427,13 @@ public class HrTalentService {
         if (!"OPEN".equals(cycle.get("status")) || "FINALIZED".equals(a.get("status"))) {
             throw ApiException.badRequest("The appraisal is not open");
         }
-        Map<String, Object> goalScores = scores(dto.get("goalScores"));
-        Map<String, Object> compScores = scores(dto.get("competencyScores"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> goals = (List<Map<String, Object>>) a.get("goals");
+        Map<String, Object> goalScores = ownGoalScores(scores(dto.get("goalScores")), goals, a);
+        Map<String, Object> compScores = scores(dto.get("competencyScores"));
+        if (!PosSql.list(cycle.get("competencyIds")).containsAll(compScores.keySet())) {
+            throw ApiException.badRequest("Scores can only be given for the competencies of this review cycle");
+        }
         BigDecimal wSum = BigDecimal.ZERO;
         BigDecimal wScore = BigDecimal.ZERO;
         for (Map<String, Object> g : goals) {
@@ -354,6 +445,13 @@ public class HrTalentService {
             }
         }
         BigDecimal goalScore = wSum.signum() == 0 ? null : wScore.divide(wSum, 2, RoundingMode.HALF_UP);
+        Map<String, Object> performance = a.get(PERFORMANCE) == null ? null : closedNow(a, cycle);
+        if (performance != null && performance.get("score") != null) {
+            if (!goalScores.isEmpty()) {
+                throw ApiException.badRequest("The goal score comes from the closed scorecards. Reload the appraisal");
+            }
+            goalScore = new BigDecimal(performance.get("score").toString()).setScale(2);
+        }
         BigDecimal compScore = null;
         if (!compScores.isEmpty()) {
             BigDecimal t = BigDecimal.ZERO;
@@ -370,6 +468,7 @@ public class HrTalentService {
         data.put("goalScores", goalScores);
         data.put("competencyScores", compScores);
         data.put("goalScore", goalScore);
+        data.put(PERFORMANCE, performance);
         data.put("competencyScore", compScore);
         data.put("overallScore", overall);
         for (String f : List.of("strengths", "improvements", "trainingNeeds", "comments")) {
@@ -389,10 +488,29 @@ public class HrTalentService {
             Map<String, Object> row = rows.update("HrAppraisal", id, data);
             if (submit && "MANAGER".equals(a.get("reviewerType"))) {
                 goalScores.forEach((goalId, s) -> rows.jdbc().sql("UPDATE \"HrGoal\" SET score = ? WHERE id = ? AND"
-                        + " \"organizationId\" = ?").params(dec(s), goalId, org()).update());
+                        + " \"organizationId\" = ? AND \"cycleId\" = ? AND \"employeeId\" = ?")
+                        .params(dec(s), goalId, org(), a.get("cycleId"), a.get("employeeId")).update());
             }
             return row;
         });
+    }
+
+    /**
+     * The scores for goals of this appraisal. A goal of the same employee and cycle that was cancelled or deleted after
+     * a draft was saved is left out, because the screen sends the saved draft back; any other goal is refused.
+     */
+    private Map<String, Object> ownGoalScores(Map<String, Object> given, List<Map<String, Object>> goals,
+            Map<String, Object> appraisal) {
+        Map<String, Object> own = new LinkedHashMap<>(given);
+        own.keySet().retainAll(goals.stream().map(g -> g.get("id")).toList());
+        List<String> others = given.keySet().stream().filter(id -> !own.containsKey(id)).toList();
+        if (!others.isEmpty() && rows.jdbc().sql("SELECT count(*) FROM \"HrGoal\" WHERE id IN (:ids) AND"
+                        + " \"organizationId\" = :org AND \"cycleId\" = :cycle AND \"employeeId\" = :employee")
+                .param("ids", others).param("org", org()).param("cycle", appraisal.get("cycleId"))
+                .param("employee", appraisal.get("employeeId")).query(Long.class).single() < others.size()) {
+            throw ApiException.badRequest("Scores can only be given for the goals of this appraisal");
+        }
+        return own;
     }
 
     private static Map<String, Object> scores(Object raw) {

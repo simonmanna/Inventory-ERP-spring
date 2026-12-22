@@ -59,6 +59,8 @@ consumes `invoice.created`.
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Activity states,
+  the digest, the forecast (now with deals closing today) and the calendar use the company's day.
 - **Sales suite (ADR-S010, owner-approved 2026-11-27)** — additive: `Deal` gains suite columns (`kind`, `stageId`,
   `status`, …; `partnerId` nullable for leads) that the parity JSON does not expose; legacy stage writes keep
   `status` / `stageId` in sync. No parity route, verb, status code or response field changed.
@@ -161,7 +163,7 @@ Spring-native suite behaviour only; no parity route, JSON field or error message
   approve / reject withdraw the pending kernel request (`ApprovalsService.withdraw`). Engine approvals now publish
   `crm.quotation.approved` like the manual route.
 - **Expired quotes:** `convert` refuses a quote past `validUntil` ("Quotation has expired; revise it first", as `accept`).
-  Quote dates (issue date, revise validity, expiry checks) use the business time zone (`APP_TIMEZONE`), not UTC.
+  Quote dates (issue date, revise validity, expiry checks) use the company's time zone (ADR-S105), not UTC.
 - **Owner on create:** `POST /crm/opportunities` and `/crm/leads` validate `ownerId` like update / assign ("User not found").
 - **Price rules:** PATCH checks the resulting rule (stored values + changes) for the customer/category and
   product/category pairs, the 100 % discount cap after a `kind` flip, and `validTo` ≥ `validFrom` — 400 instead of a
@@ -427,6 +429,10 @@ must be HR employees with a login.
       they lead the team.
   - The HR employee "Sales teams" card gets "Add to sales team" (team + role) and a remove button per team.
   - Tests: CrmTeamsHrIT `membershipFromHr`. The CRM authorization matrix goes from 141 to 144 routes.
+- **Organisation teams (ADR-S104, 2026-12-20, V865):** every save of a sales team, and every member added or taken off,
+  also updates its organisation team in HR (`HrSalesTeamLink`), in the same transaction. Existing sales teams were copied
+  once by V865. A deleted sales team leaves an inactive organisation team behind for the past. The routes and answers of
+  this module are unchanged. Tests: `HrTeamsIT`.
 
 ```sql
 SELECT t.name AS team, u.email, CASE WHEN t."leaderId" = u.id THEN 'leader' ELSE 'member' END AS role,

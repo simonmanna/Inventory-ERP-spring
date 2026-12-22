@@ -91,7 +91,7 @@ public class FleetCostingService {
 
     /** Default period: the month to date. Refused when {@code from} is after {@code to} or longer than two years. */
     public static Period period(LocalDate from, LocalDate to) {
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         LocalDate t = to == null ? today : to;
         LocalDate f = from == null ? t.withDayOfMonth(1) : from;
         if (f.isAfter(t)) {
@@ -183,7 +183,7 @@ public class FleetCostingService {
     @Transactional(readOnly = true)
     public Map<String, Object> vehicleSummary(String vehicleId, LocalDate from, LocalDate to, String groupBy) {
         db.require(com.inventoryerp.fleet.domain.FleetVehicle.class, vehicleId, false, "Vehicle not found");
-        LocalDate t = to == null ? LocalDate.now(BusinessZone.get()) : to;
+        LocalDate t = to == null ? BusinessZone.today() : to;
         LocalDate f = from == null ? t.withDayOfMonth(1).minusMonths(11) : from;
         Map<String, Object> out = report(new CostQuery(f, t, groupBy == null ? "month" : groupBy, vehicleId, null,
                 null));

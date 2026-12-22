@@ -1,5 +1,6 @@
 package com.inventoryerp.customization.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
@@ -8,7 +9,6 @@ import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -117,7 +117,7 @@ public class PrintContextProviders {
         ctx.put("partner", partner(org, (String) doc.remove("partnerId")));
         ctx.put("lines", lines);
         ctx.put("custom", customFields.visibleValues(org, kind, id));
-        ctx.put("printedAt", LocalDate.now(ZoneOffset.UTC).toString());
+        ctx.put("printedAt", BusinessZone.today().toString());
         return ctx;
     }
 
@@ -126,8 +126,8 @@ public class PrintContextProviders {
         assertKind(kind);
         Map<String, Object> ctx = new LinkedHashMap<>();
         ctx.put("company", company(org));
-        ctx.put("document", document(kind, "SAMPLE-0001", "posted", LocalDate.now(ZoneOffset.UTC).toString(),
-                LocalDate.now(ZoneOffset.UTC).plusDays(30).toString(), "PO-778", ctx.get("company") instanceof Map<?, ?> c
+        ctx.put("document", document(kind, "SAMPLE-0001", "posted", BusinessZone.today().toString(),
+                BusinessZone.today().plusDays(30).toString(), "PO-778", ctx.get("company") instanceof Map<?, ?> c
                         ? c.get("currency") : "USD", "Thank you for your business.", "Payment within 30 days.",
                 new BigDecimal("1500.00"), new BigDecimal("50.00"), new BigDecimal("261.00"), new BigDecimal("1711.00"),
                 new BigDecimal("1711.00")));
@@ -140,7 +140,7 @@ public class PrintContextProviders {
                 new BigDecimal("450.00"), new BigDecimal("531.00")));
         ctx.put("lines", lines);
         ctx.put("custom", Obj.of());
-        ctx.put("printedAt", LocalDate.now(ZoneOffset.UTC).toString());
+        ctx.put("printedAt", BusinessZone.today().toString());
         return ctx;
     }
 
@@ -287,13 +287,13 @@ public class PrintContextProviders {
             return null;
         }
         if (v instanceof Instant i) {
-            return i.atOffset(ZoneOffset.UTC).toLocalDate().toString();
+            return BusinessZone.day(i).toString();
         }
         if (v instanceof LocalDateTime t) {
-            return t.toLocalDate().toString();
+            return BusinessZone.day(t.toInstant(ZoneOffset.UTC)).toString();
         }
         if (v instanceof java.sql.Timestamp t) {
-            return t.toLocalDateTime().toLocalDate().toString();
+            return BusinessZone.day(t.toLocalDateTime().toInstant(ZoneOffset.UTC)).toString();
         }
         String s = String.valueOf(v);
         return s.length() >= 10 ? s.substring(0, 10) : s;

@@ -303,7 +303,7 @@ public class BeverageCountService {
     }
 
     private static String autoName(String countType) {
-        LocalDate now = LocalDate.now(BusinessZone.get());
+        LocalDate now = BusinessZone.today();
         return ("opening".equals(countType) ? "Opening" : "Closing") + " Bottle Count – " + MONTHS[now.getMonthValue() - 1]
                 + " " + String.format("%02d", now.getDayOfMonth()) + ", " + now.getYear();
     }

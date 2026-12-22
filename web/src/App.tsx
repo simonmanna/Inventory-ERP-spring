@@ -14,6 +14,7 @@ import { shopFloorRoutes } from '@/pages/manufacturing/shop-floor/routes';
 import { planningBoardRoutes } from '@/pages/manufacturing/planning-board/routes';
 import { mfgCostingRoutes } from '@/pages/manufacturing/costing/routes';
 import { plmRoutes } from '@/pages/manufacturing/plm/routes';
+import { performanceRoutes } from '@/pages/performance/routes';
 import { RequirePermission } from '@/components/require-permission';
 import { RequireReport } from '@/components/require-report';
 import { PERMISSIONS } from '@erp/shared';
@@ -250,6 +251,8 @@ const HrDashboardPage = lazy(() => import('@/pages/hr/HrDashboardPage').then((m)
 const HrEmployeesPage = lazy(() => import('@/pages/hr/HrEmployeesPage').then((m) => ({ default: m.HrEmployeesPage })));
 const HrEmployeeDetailPage = lazy(() => import('@/pages/hr/HrEmployeeDetailPage').then((m) => ({ default: m.HrEmployeeDetailPage })));
 const HrDepartmentsPage = lazy(() => import('@/pages/hr/HrDepartmentsPage').then((m) => ({ default: m.HrDepartmentsPage })));
+const HrTeamsPage = lazy(() => import('@/pages/hr/HrTeamsPage').then((m) => ({ default: m.HrTeamsPage })));
+const HrAttendanceCheckPage = lazy(() => import('@/pages/hr/HrAttendanceCheckPage').then((m) => ({ default: m.HrAttendanceCheckPage })));
 const HrPositionsPage = lazy(() => import('@/pages/hr/HrPositionsPage').then((m) => ({ default: m.HrPositionsPage })));
 const HrShiftsPage = lazy(() => import('@/pages/hr/HrShiftsPage').then((m) => ({ default: m.HrShiftsPage })));
 const HrAttendancePage = lazy(() => import('@/pages/hr/HrAttendancePage').then((m) => ({ default: m.HrAttendancePage })));
@@ -445,7 +448,7 @@ const appRoutes = (
             {/* Static segments must stay ahead of /accounts/:id. */}
             <Route path="/accounts/categories" element={<RequirePermission permission={PERMISSIONS.accountCategory.read}><AccountCategoriesPage /></RequirePermission>} />
             <Route path="/accounts/:id" element={<RequirePermission permission={PERMISSIONS.account.read}><AccountDetailPage /></RequirePermission>} />
-            {/* Money & Accounts — overview keeps the old /accounts/cash-accounts URL. */}
+            {/* Cash and Banks — overview keeps the old /accounts/cash-accounts URL. */}
             <Route path="/accounts/cash-accounts" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyOverviewPage /></RequirePermission>} />
             <Route path="/accounts/cash-accounts/accounts" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyAccountsPage /></RequirePermission>} />
             <Route path="/accounts/cash-accounts/activity" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyActivityPage /></RequirePermission>} />
@@ -633,6 +636,8 @@ const appRoutes = (
             <Route path="/repair/contracts" element={<RepairContractsPage />} />
             <Route path="/repair/reports" element={<RequireReport reportId="repair.reports"><RepairReportsPage /></RequireReport>} />
 
+            {/* Performance and goals (ADR-S104) */}
+            {performanceRoutes}
             {/* Workforce Management (HR) — static segments before /hr/employees/:id */}
             <Route path="/hr" element={<HrDashboardPage />} />
             {/* Self-service and team live under /hr but must precede the
@@ -657,7 +662,9 @@ const appRoutes = (
             <Route path="/hr/employees" element={<HrEmployeesPage />} />
             <Route path="/hr/employees/:id" element={<HrEmployeeDetailPage />} />
             <Route path="/hr/departments" element={<HrDepartmentsPage />} />
+            <Route path="/hr/teams" element={<HrTeamsPage />} />
             <Route path="/hr/positions" element={<HrPositionsPage />} />
+            <Route path="/hr/attendance/check" element={<HrAttendanceCheckPage />} />
             <Route path="/hr/shifts" element={<HrShiftsPage />} />
             <Route path="/hr/attendance" element={<HrAttendancePage />} />
             <Route path="/hr/timesheets" element={<HrTimesheetsPage />} />

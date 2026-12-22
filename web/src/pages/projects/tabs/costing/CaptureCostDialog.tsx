@@ -11,6 +11,7 @@ import { tx } from '@/lib/i18n/tx';
 import { useProductPicker } from '@/features/menu/api';
 import { selectClass, todayIso } from '@/features/projects/ui';
 import { cn } from '@/lib/utils';
+import { localDayOf } from '@/lib/dates';
 import {
   decimalOrUndefined, useCostingMutation, useLocationOptions, useReclassable, type JobProject, type ReclassableLine,
   type TimesheetCapture,
@@ -55,7 +56,7 @@ function ReclassPicker({ projectId, value, onPick }: { projectId: string; value:
                 >
                   <td className="whitespace-nowrap px-2 py-1.5">
                     <span className="font-mono text-xs">{l.entryNumber}</span>
-                    <span className="block text-xs text-muted-foreground">{l.postingDate.slice(0, 10)}</span>
+                    <span className="block text-xs text-muted-foreground">{localDayOf(l.postingDate)}</span>
                   </td>
                   <td className="px-2 py-1.5"><span className="font-mono text-xs">{l.accountCode}</span> {l.accountName}</td>
                   <td className="px-2 py-1.5 text-muted-foreground">{l.description}{l.partnerName && ` · ${l.partnerName}`}</td>

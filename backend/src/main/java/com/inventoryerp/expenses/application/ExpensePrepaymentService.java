@@ -6,6 +6,7 @@ import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -76,7 +77,7 @@ public class ExpensePrepaymentService {
         }
         Object start = exp.get("prepaidStart");
         YearMonth month = start != null ? YearMonth.from(LocalDate.parse(String.valueOf(start)))
-                : YearMonth.from(ExpenseControlService.instant(exp.get("expenseDate")).atOffset(ZoneOffset.UTC));
+                : YearMonth.from(BusinessZone.day(ExpenseControlService.instant(exp.get("expenseDate"))));
         jdbc.sql("INSERT INTO \"ExpensePrepayment\" (id, \"organizationId\", \"expenseId\", \"prepaidAccountId\","
                         + " \"expenseAccountId\", \"branchId\", \"costCenterId\", \"startMonth\", months, \"totalAmount\")"
                         + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (\"expenseId\") DO UPDATE SET status = 'active',"

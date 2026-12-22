@@ -1,6 +1,7 @@
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
 import type { CrmLookups, Opportunity } from '@/features/crm/suite-api';
+import { localDay, localDayOf } from '@/lib/dates';
 
 /**
  * Download rows as a CSV file. A cell typed by a user that starts with = + - @ would run as a formula in a
@@ -36,8 +37,8 @@ export async function exportDeals(path: '/crm/leads' | '/crm/opportunities', fil
   const body = rows.slice(0, MAX_ROWS).map((d) => [d.name, d.partnerName, d.companyName, d.contactName, d.email, d.phone, d.city, d.country,
     d.stageName, d.status, d.amount, d.currencyCode, d.probability, d.expectedClose?.slice(0, 10), d.ownerName,
     name(lk?.teams, d.teamId), name(lk?.sources, d.sourceId), d.tagIds.map((t) => name(lk?.tags, t)).filter(Boolean).join('; '),
-    d.priority, d.createdAt?.slice(0, 10)]);
-  downloadCsv(`crm-${lead ? 'leads' : 'opportunities'}-${new Date().toISOString().slice(0, 10)}.csv`, [head, ...body]);
+    d.priority, localDayOf(d.createdAt)]);
+  downloadCsv(`crm-${lead ? 'leads' : 'opportunities'}-${localDay()}.csv`, [head, ...body]);
   return rows.length;
 }
 

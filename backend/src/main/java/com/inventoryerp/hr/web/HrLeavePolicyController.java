@@ -1,12 +1,12 @@
 package com.inventoryerp.hr.web;
 
 import com.inventoryerp.hr.application.HrLeavePolicyService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
@@ -64,7 +64,7 @@ public class HrLeavePolicyController {
     @RequirePermissions(Permissions.HR__LEAVE)
     public Map<String, Object> accrue(@RequestBody Map<String, Object> dto) {
         Object asOf = dto.get("asOf");
-        return leave.accrue(asOf == null ? LocalDate.now(ZoneOffset.UTC) : LocalDate.parse(String.valueOf(asOf)));
+        return leave.accrue(asOf == null ? BusinessZone.today() : LocalDate.parse(String.valueOf(asOf)));
     }
 
     @PostMapping("/year-end")

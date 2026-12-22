@@ -83,6 +83,10 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.tween
 
 // =====================================================================
 // Checkout
@@ -507,6 +511,9 @@ internal fun PayMethodCard(
 // Success overlay
 // =====================================================================
 
+private val SuccessGlow = Color(0xFF10B981)
+private val SuccessGradient = Brush.linearGradient(listOf(Color(0xFF34D399), Color(0xFF059669)))
+
 @Composable
 internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -> Unit) {
     var shown by remember { mutableStateOf(false) }
@@ -515,6 +522,12 @@ internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -
         targetValue = if (shown) 1f else 0.4f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "checkScale",
+    )
+    // One soft ring that grows out of the badge and fades: "done", without a loop competing for attention.
+    val halo by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = 900, delayMillis = 120),
+        label = "halo",
     )
     AnimatedVisibility(visible = shown, enter = fadeIn(), exit = fadeOut()) {
         Surface(color = MaterialTheme.colorScheme.scrim, modifier = Modifier.fillMaxSize()) {
@@ -528,26 +541,33 @@ internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -
                         Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(
-                            Modifier
-                                .size(88.dp)
-                                .scale(checkScale)
-                                .background(MaterialTheme.colorScheme.primary, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Filled.Check, null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(44.dp),
+                        Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier
+                                    .size(88.dp)
+                                    .scale(1f + 0.5f * halo)
+                                    .graphicsLayer { alpha = (1f - halo) * 0.45f }
+                                    .background(SuccessGlow, CircleShape),
                             )
+                            Box(
+                                Modifier
+                                    .size(88.dp)
+                                    .scale(checkScale)
+                                    .shadow(18.dp, CircleShape, ambientColor = SuccessGlow, spotColor = SuccessGlow)
+                                    .background(SuccessGradient, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(46.dp))
+                            }
                         }
-                        Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text("Payment successful", style = MaterialTheme.typography.headlineSmall)
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Receipt ${sale.provisionalNumber} · provisional until synced",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         Spacer(Modifier.height(16.dp))
                         Text("Total paid", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

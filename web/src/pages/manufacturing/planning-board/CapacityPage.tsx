@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { EmptyState, MfgPageHeader, PageSkeleton, ProgressBar, TONE_PILL } from '../mfg-ui';
 import { tx } from '@/lib/i18n/tx';
 import { pct, qty, useAggregates, useCapacity, type CapacityBucket, type CapacityRow } from '@/features/manufacturing/api-planning';
-import { addDays, ymd } from './planning-ui';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 const utilTone = (v: unknown) => {
   const x = Number(v ?? 0);
@@ -65,9 +65,8 @@ function HeatMap({ rows }: { rows: CapacityRow[] }) {
 
 /** Load vs capacity with the bottleneck, crushing circuits and the aggregate plan (ADR-S019). */
 export function CapacityPage() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(today));
-  const [to, setTo] = useState(ymd(addDays(today, 13)));
+  const [from, setFrom] = useState(localDay());
+  const [to, setTo] = useState(dayFromToday(13));
   const [bucket, setBucket] = useState('day');
   const { data, isLoading, isError } = useCapacity({ from, to, bucket });
   const aggregates = useAggregates({ from, to });

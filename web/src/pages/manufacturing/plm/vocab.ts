@@ -1,6 +1,7 @@
 import { FileText, ListTree, Package, Route as RouteIcon, type LucideIcon } from 'lucide-react';
 import type { Tone } from '@/components/list/list-page';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 import type { PolicyActivity } from '@/features/manufacturing/api-plm-app';
 import type {
   ChangeStatus, ChangeType, DocStatus, DocType, LifecycleState, Priority, ReasonCode, RequestStatus, StockDisposition,
@@ -112,17 +113,15 @@ export const selectClass =
 
 export const human = (s?: string | null) => (s ? s.replace(/_/g, ' ') : '');
 
-/** `YYYY-MM-DD` (or ISO) → localised day, parsed as a local date so it never shifts a day. */
+/** `YYYY-MM-DD` (or ISO) → localised day; a date without a time never shifts. */
 export function day(v?: string | null): string {
   if (!v) return '—';
-  const d = v.length === 10 ? new Date(`${v}T00:00:00`) : new Date(v);
-  return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return Number.isNaN(Date.parse(v)) ? v : dateAs(v, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export function dayTime(v?: string | null): string {
   if (!v) return '—';
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? v : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(Date.parse(v)) ? v : dateAs(v, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 export function ago(v?: string | null): string {

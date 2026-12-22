@@ -21,7 +21,7 @@ public class SalesRevenueQuery {
 
     private static final String COLUMNS = """
             SELECT d.id AS "documentId", d."documentNumber" AS number, d."documentType"::text AS type,
-                   d."issueDate"::date AS date, d."partnerId", p."categoryId" AS "partnerCategoryId", d."branchId",
+                   company_day(d."issueDate") AS date, d."partnerId", p."categoryId" AS "partnerCategoryId", d."branchId",
                    COALESCE(d."salespersonId", so."ownerId", rso."ownerId", p."salespersonId") AS "salespersonId",
                    COALESCE(so."teamId", rso."teamId") AS "teamId", l."productId",
                    pr."categoryId" AS "productCategoryId", l.description,
@@ -76,17 +76,17 @@ public class SalesRevenueQuery {
                 + " AS quantity, l.subtotal * d.\"exchangeRate\" * " + share + " AS revenue, l.quantity * COALESCE(pr.\"costPrice\", 0) * "
                 + share + " AS cost, 'paid' AS basis, a.\"paymentId\"" + JOINS + " JOIN \"PaymentAllocation\" a ON COALESCE(a.\"documentId\","
                 + " a.\"invoiceId\") = d.id WHERE" + SCOPE + " AND d.\"documentType\" = 'sales_invoice' AND"
-                + " a.\"createdAt\" >= ? AND a.\"createdAt\" < ? ORDER BY a.\"createdAt\"", org(), from, to.plusDays(1)));
+                + " company_between(a.\"createdAt\", ?, ?) ORDER BY a.\"createdAt\"", org(), from, to.plusDays(1)));
         out.addAll(db.rows(COLUMNS + "-l.quantity AS quantity, -l.subtotal * d.\"exchangeRate\" AS revenue, -l.quantity *"
                 + " COALESCE(pr.\"costPrice\", 0) AS cost, 'paid' AS basis" + JOINS + " WHERE" + SCOPE
-                + " AND d.\"documentType\" = 'credit_note' AND d.\"issueDate\" >= ? AND d.\"issueDate\" < ?", org(), from,
+                + " AND d.\"documentType\" = 'credit_note' AND company_between(d.\"issueDate\", ?, ?)", org(), from,
                 to.plusDays(1)));
         // ADR-S094 C1b: an invoice its taxed down payments cover in full totals zero and gets no allocation; it is paid
         // in full when posted.
         out.addAll(db.rows(COLUMNS + "l.quantity AS quantity, l.subtotal * d.\"exchangeRate\" AS revenue, l.quantity *"
                 + " COALESCE(pr.\"costPrice\", 0) AS cost, 'paid' AS basis" + JOINS + " WHERE" + SCOPE
-                + " AND d.\"documentType\" = 'sales_invoice' AND d.\"totalAmount\" = 0 AND d.\"postedAt\" >= ? AND"
-                + " d.\"postedAt\" < ?", org(), from, to.plusDays(1)));
+                + " AND d.\"documentType\" = 'sales_invoice' AND d.\"totalAmount\" = 0 AND"
+                + " company_between(d.\"postedAt\", ?, ?)", org(), from, to.plusDays(1)));
         return out;
     }
 }

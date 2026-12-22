@@ -12,6 +12,7 @@ import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { KpiCard } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
+import { companyClock, localDay } from '@/lib/dates';
 
 // ---- Types (ADR-S011 S10) ----
 
@@ -30,7 +31,7 @@ interface Advice { kind: string; severity: 'info' | 'warning' | 'critical'; titl
 
 type Tab = 'overview' | 'analysis' | 'profitability' | 'forecast';
 const th = 'px-3 py-2';
-const monthStart = (back: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back); return d.toISOString().slice(0, 10); };
+const monthStart = (back: number) => { const d = companyClock(); return localDay(new Date(d.getFullYear(), d.getMonth() - back, 1)); };
 
 /** Sales analytics: dashboard, analysis, profitability, forecast and the advisor. */
 export function AnalyticsPage() {
@@ -134,7 +135,7 @@ function AnalysisTab() {
   const seesCost = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.costRead));
   const [groupBy, setGroupBy] = useState('product');
   const [from, setFrom] = useState(monthStart(2));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [to, setTo] = useState(localDay());
   const { data } = useQuery({ queryKey: ['sales', 'analytics', 'analysis', groupBy, from, to], queryFn: async () => (await api.get<Analysis>('/sales/analytics/analysis', { params: { groupBy, from, to } })).data });
   const DIMS: Array<[string, string]> = [['product', tx('Product')], ['productCategory', tx('Product category')], ['customer', tx('Customer')], ['customerCategory', tx('Customer category')], ['branch', tx('Branch')], ['salesperson', tx('Salesperson')], ['month', tx('Month')]];
   return (
@@ -166,7 +167,7 @@ function AnalysisTab() {
 
 function Profitability() {
   const [from, setFrom] = useState(monthStart(2));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [to, setTo] = useState(localDay());
   const { data } = useQuery({ queryKey: ['sales', 'analytics', 'profit', from, to], queryFn: async () => (await api.get<{ rows: ProfitRow[] }>('/sales/analytics/profitability', { params: { from, to } })).data });
   return (
     <div className="space-y-2">

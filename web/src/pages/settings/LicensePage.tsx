@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import { notify } from '@/lib/notify';
 import { MODULE_FEATURES } from '@/lib/features';
+import { dateAs } from '@/lib/format';
 import {
   useActivateLicense,
   useApplyOfflineLicense,
@@ -368,11 +369,11 @@ function Meter({ label, used, limit }: { label: string; used: number; limit?: nu
 }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  return dateAs(iso, { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+  return dateAs(iso, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',

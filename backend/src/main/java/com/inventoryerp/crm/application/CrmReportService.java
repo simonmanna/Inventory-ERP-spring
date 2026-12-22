@@ -134,7 +134,7 @@ public class CrmReportService {
                 + " LEFT JOIN \"CrmLostReason\" lr ON lr.id = d.\"lostReasonId\"" + closedWhere + " AND d.status = 'lost'"
                 + " GROUP BY 1, 2 ORDER BY 3 DESC", clp.toArray()));
         out.put("trend", trend(from, to, p));
-        out.put("forecast", db.rows("SELECT to_char(d.\"expectedClose\", 'YYYY-MM') AS month, count(*) AS count,"
+        out.put("forecast", db.rows("SELECT to_char(company_day(d.\"expectedClose\"), 'YYYY-MM') AS month, count(*) AS count,"
                 + " COALESCE(sum(d.amount), 0) AS amount, COALESCE(sum(d.amount * " + PROB + " / 100), 0) AS weighted,"
                 + " COALESCE(sum(d.amount) FILTER (WHERE d.\"forecastCategory\" = 'commit'), 0) AS \"commit\","
                 + " COALESCE(sum(d.amount) FILTER (WHERE d.\"forecastCategory\" IN ('commit', 'best_case')), 0) AS"
@@ -198,8 +198,8 @@ public class CrmReportService {
         params.addAll(q.params);
         params.addAll(q.params);
         return db.rows("WITH m AS (SELECT to_char(g, 'YYYY-MM') AS month FROM generate_series(?::date, ?::date,"
-                + " interval '1 month') g), cr AS (SELECT to_char(d.\"createdAt\", 'YYYY-MM') AS month, count(*) AS"
-                + " created" + CrmDealQuery.FROM + q.where + " GROUP BY 1), wn AS (SELECT to_char(d.\"wonAt\", 'YYYY-MM')"
+                + " interval '1 month') g), cr AS (SELECT to_char(company_day(d.\"createdAt\"), 'YYYY-MM') AS month, count(*) AS"
+                + " created" + CrmDealQuery.FROM + q.where + " GROUP BY 1), wn AS (SELECT to_char(company_day(d.\"wonAt\"), 'YYYY-MM')"
                 + " AS month, count(*) AS won, sum(d.amount) AS \"wonValue\"" + CrmDealQuery.FROM + q.where
                 + " AND d.status = 'won' GROUP BY 1) SELECT m.month, COALESCE(cr.created, 0) AS created,"
                 + " COALESCE(wn.won, 0) AS won, COALESCE(wn.\"wonValue\", 0) AS \"wonValue\" FROM m LEFT JOIN cr ON"
@@ -399,7 +399,7 @@ public class CrmReportService {
                 + " status = 'won') AS won FROM \"Deal\" dl WHERE dl.\"partnerId\" = pa.id AND dl.\"deletedAt\" IS NULL" + dealVis
                 + ") dd ON true"
                 + " LEFT JOIN LATERAL (SELECT COALESCE(sum(\"amountResidual\"), 0) AS open, COALESCE(sum("
-                + "\"amountResidual\") FILTER (WHERE \"dueDate\" < now()), 0) AS overdue FROM \"Document\" WHERE"
+                + "\"amountResidual\") FILTER (WHERE company_day(\"dueDate\") < company_today()), 0) AS overdue FROM \"Document\" WHERE"
                 + " \"partnerId\" = pa.id AND \"organizationId\" = pa.\"organizationId\" AND \"documentType\"::text ="
                 + " 'sales_invoice' AND status::text NOT IN ('draft', 'cancelled', 'rejected')) ar ON true LEFT JOIN"
                 + " LATERAL (SELECT max(\"occurredAt\") AS at FROM \"Activity\" WHERE \"partnerId\" = pa.id AND"

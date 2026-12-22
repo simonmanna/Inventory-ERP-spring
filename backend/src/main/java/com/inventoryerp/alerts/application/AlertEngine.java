@@ -60,7 +60,7 @@ public class AlertEngine {
             throw ApiException.notFound("Alert type not found");
         }
         String org = TenantContext.organizationId();
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         Map<String, AlertRuleService.Rule> effective = rules.effectiveRules();
         Map<String, Object> raised = new LinkedHashMap<>();
         for (Definition def : AlertTypes.ALL) {

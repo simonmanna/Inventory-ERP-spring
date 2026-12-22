@@ -34,7 +34,7 @@ public class BranchKpiService {
     @SuppressWarnings("unchecked")
     public Dashboard dashboard(AnalyticsFilter f) {
         AnalyticsView v = views.view(f);
-        Map<String, Object> comparison = branches.comparison(v.fromText(), v.ledgerTo());
+        Map<String, Object> comparison = branches.comparison(v.fromText(), v.toText());
         List<Map<String, Object>> rows = (List<Map<String, Object>>) comparison.get("rows");
         Map<String, Object> head = (Map<String, Object>) comparison.get("total");
         if (f.branchId() != null) {

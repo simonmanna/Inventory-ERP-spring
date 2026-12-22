@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import {
   GROUP_BY_LABEL, crmApi, useCrmLookups, useCrmMutation, useSavedFilters,
 } from '@/features/crm/suite-api';
+import { companyClock, dayFromToday } from '@/lib/dates';
 
 /** Filter keys understood by the opportunity / lead endpoints. */
 export const FILTER_KEYS = [
@@ -63,7 +64,7 @@ export function useCrmFilters(defaults: FilterState = {}) {
 
 const iso = (d: Date) => localDateInput(d);
 function rangeOf(kind: 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear' | 'last30') {
-  const now = new Date();
+  const now = companyClock();
   const y = now.getFullYear();
   const m = now.getMonth();
   switch (kind) {
@@ -71,7 +72,7 @@ function rangeOf(kind: 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear' | 
     case 'lastMonth': return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0))];
     case 'thisQuarter': { const q = Math.floor(m / 3) * 3; return [iso(new Date(y, q, 1)), iso(new Date(y, q + 3, 0))]; }
     case 'thisYear': return [iso(new Date(y, 0, 1)), iso(new Date(y, 11, 31))];
-    default: return [iso(new Date(Date.now() - 29 * 86_400_000)), iso(now)];
+    default: return [dayFromToday(-29), iso(now)];
   }
 }
 

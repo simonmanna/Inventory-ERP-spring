@@ -7,6 +7,7 @@ import { expenseCategoriesApi, type ExpenseCategory } from '@/lib/api/expenseCat
 import { errMsg, fmt, schedulesApi } from '@/lib/api/expenseExtras';
 import { tx } from '@/lib/i18n/tx';
 import { act, DataTable, ErrorBox, fieldLabel, FormDialog, PageShell, Pill, selectCls, Spinner, Tabs, useLoad } from './expense-ui';
+import { addDays, firstOfMonth, localDay } from '@/lib/dates';
 
 const day = (v: unknown) => (v ? String(v).split('T')[0] : '—');
 
@@ -19,7 +20,7 @@ function useCategories() {
 function RecurrenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const categories = useCategories();
   const [f, setF] = useState({ name: '', title: '', amount: '', categoryId: '', frequency: 'monthly', intervalCount: '1',
-    nextRunDate: new Date().toISOString().split('T')[0], endDate: '', dueDays: '0', reminderDays: '' });
+    nextRunDate: localDay(), endDate: '', dueDays: '0', reminderDays: '' });
   const set = (p: Partial<typeof f>) => setF({ ...f, ...p });
   return (
     <FormDialog title={tx('New recurring expense')} onClose={onClose} onSubmit={async () => {
@@ -60,7 +61,7 @@ function RecurrenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: 
 
 function AccrualDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const categories = useCategories();
-  const lastMonthEnd = () => { const d = new Date(); d.setDate(0); return d.toISOString().split('T')[0]; };
+  const lastMonthEnd = () => addDays(firstOfMonth(), -1);
   const [f, setF] = useState({ title: '', amount: '', categoryId: '', accrualDate: lastMonthEnd(), reversalDate: '' });
   const set = (p: Partial<typeof f>) => setF({ ...f, ...p });
   return (

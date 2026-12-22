@@ -4,6 +4,7 @@ import {
   Boxes,
   Building2,
   Calculator,
+  Gauge,
   HandCoins,
   Landmark,
   Layers,
@@ -16,9 +17,10 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
+import { tx } from '@/lib/i18n/tx';
 
 /**
- * The 15 report library categories (backend ReportCategory, menu order). Static so the sidebar can list them
+ * The report library categories (backend ReportCategory, menu order). Static so the sidebar can list them
  * without waiting for the library call; `code` joins them to the API's LibraryCategory.
  */
 export interface ReportCategoryNav {
@@ -26,6 +28,8 @@ export interface ReportCategoryNav {
   slug: string;
   title: string;
   icon: LucideIcon;
+  /** Module feature the reports belong to: hidden where that is off. */
+  feature?: string;
 }
 
 export const REPORT_CATEGORIES: ReportCategoryNav[] = [
@@ -44,6 +48,15 @@ export const REPORT_CATEGORIES: ReportCategoryNav[] = [
   { code: '13', slug: 'audit-compliance', title: 'Audit & Compliance', icon: ShieldCheck },
   { code: '14', slug: 'advanced-accounting', title: 'Advanced Accounting', icon: Layers },
   { code: '15', slug: 'quarry-manufacturing', title: 'Quarry & Manufacturing', icon: Mountain },
+  { code: '16', slug: 'performance-goals', title: 'Performance & Goals', icon: Gauge, feature: 'performance' },
+];
+
+/** The titles and levels once more as phrases: the pages translate variables, which the phrase check cannot see. */
+export const REPORT_CENTRE_TEXTS = () => [
+  tx('Financial Statements'), tx('General Ledger'), tx('Accounts Receivable'), tx('Accounts Payable'), tx('Cash & Banking'),
+  tx('Tax & Statutory'), tx('Fixed Assets'), tx('Inventory Accounting'), tx('Cost Accounting'), tx('Budgeting & Forecasting'),
+  tx('Financial Analysis'), tx('Multi-Branch & Consolidation'), tx('Audit & Compliance'), tx('Advanced Accounting'),
+  tx('Quarry & Manufacturing'), tx('Performance & Goals'), tx('financial'), tx('operational'), tx('management'),
 ];
 
 export const reportCategoryPath = (slug: string) => `/reports/library/category/${slug}`;

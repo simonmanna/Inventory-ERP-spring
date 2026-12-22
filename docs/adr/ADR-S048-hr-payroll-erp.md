@@ -66,6 +66,8 @@ bank files, no remittance schedules. The owner wants ERP-grade HR & payroll, fir
 12. **Talent (HP-9).** Competencies, review cycles (scope by department), weighted goals (≤ 100 % per employee),
     appraisals (self, manager = supervisor, peers). Overall = goal score × goal weight + competency score × the rest.
     Closing a cycle writes each submitted manager appraisal as a Nest performance review (rating = rounded score).
+    An appraisal takes scores only for the goals of its own employee in its own cycle and for the competencies of that
+    cycle; any other id is refused and nothing is written (owner decision 2026-12-19).
 13. **Reports (HP-10).** Payroll register (+ CSV), variance against the previous run of the pay group (threshold from
     settings), payroll cost by period and by department (with employer contributions), headcount / hires / leavers /
     turnover by month, salary change audit, statutory totals by month, leave liability.

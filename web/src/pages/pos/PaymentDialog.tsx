@@ -23,6 +23,7 @@ import { settleWithTip, tipMethodsFor, tipPayload, type TipInput, type TipMethod
 import { giftCardCodeValid, giftCardTenderDefault, giftCardUsed, type GiftCard } from '@/features/pos/retail-extras';
 import { fetchGiftCard } from '@/features/pos/retail-extras-api';
 import { apiErrorMessage } from '@/lib/api-error';
+import { localDayOf } from '@/lib/dates';
 import { overrideOffered, paymentErrorMessage, referenceMissing } from '@/features/pos/payment-rules';
 
 /** The pay panel offers the tender kinds PLUS a non-tender "settle on account"
@@ -489,7 +490,7 @@ export const PaymentDialog: React.FC<Props> = ({
                   <AlertTriangle className="h-4 w-4" /> {tx('No')} {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('account is set up')}
                 </div>
                 <p className="text-xs text-amber-700">
-                  A {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('payment has to land in a named finance account. Ask finance to add one under Money & Accounts, then connect it in Settings → Payment methods — the mode will appear here automatically.')}
+                  A {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('payment has to land in a named finance account. Ask finance to add one under Cash and Banks, then connect it in Settings → Payment methods — the mode will appear here automatically.')}
                 </p>
                 <Link
                   to="/settings/payment-methods"
@@ -553,7 +554,7 @@ export const PaymentDialog: React.FC<Props> = ({
                 ) : giftCard ? (
                   <p className="text-xs font-semibold text-pink-700">
                     {tx('Card {{code}}: {{balance}} left', { code: giftCard.code, balance: fmt(giftLeft) })}
-                    {giftCard.expiresAt ? ' · ' + tx('expires {{d}}', { d: String(giftCard.expiresAt).slice(0, 10) }) : ''}
+                    {giftCard.expiresAt ? ' · ' + tx('expires {{d}}', { d: localDayOf(giftCard.expiresAt) }) : ''}
                   </p>
                 ) : null}
               </div>

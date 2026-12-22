@@ -18,7 +18,6 @@ import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -166,7 +165,7 @@ public class SalesProformaService {
             throw ApiException.badRequest("Add at least one line first");
         }
         Map<String, Object> cur = db.row("SELECT code AS id FROM \"Currency\" WHERE code = ?", o.get("currencyCode")); // SF-14
-        HeaderInput h = new HeaderInput(str(o.get("partnerId")), LocalDate.now(BusinessZone.get()).toString(), str(in.get("dueDate")),
+        HeaderInput h = new HeaderInput(str(o.get("partnerId")), BusinessZone.today().toString(), str(in.get("dueDate")),
                 str(o.get("paymentTermId")), null, null, null, null, null, null, str(o.get("ownerId")), null, null,
                 str(o.get("deliveryAddress")), null, null, str(o.get("number")), cur == null ? null : str(cur.get("id")),
                 dec(o.get("exchangeRate")).signum() > 0 ? dec(o.get("exchangeRate")) : BigDecimal.ONE,
@@ -264,6 +263,6 @@ public class SalesProformaService {
 
     private static String day(Object v) {
         String s = String.valueOf(v);
-        return s.length() >= 10 ? s.substring(0, 10) : s;
+        return s.length() >= 10 ? BusinessZone.date(s).toString() : s;
     }
 }

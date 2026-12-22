@@ -29,8 +29,10 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
+import { companyInstant } from '@/lib/dates';
+import { formatCurrency } from '@/lib/utils';
 
-const fmt = (n: number | string) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+const fmt = (n: number | string) => formatCurrency(n || 0);
 
 const STATUS_STYLES: Record<string, string> = {
   draft: 'bg-muted text-muted-foreground',
@@ -221,7 +223,7 @@ export function RentalAgreementDetailPage() {
                 <Button
                   size="sm"
                   onClick={() => run(
-                    () => extendLine.mutateAsync({ agreementId: agreement.id, lineId: extendLineId, newDueAt: new Date(extendFor + 'T23:59:59').toISOString() }),
+                    () => extendLine.mutateAsync({ agreementId: agreement.id, lineId: extendLineId, newDueAt: companyInstant(`${extendFor}T23:59:59`) }),
                     tx('Line extended'),
                   )}
                   disabled={!extendFor}

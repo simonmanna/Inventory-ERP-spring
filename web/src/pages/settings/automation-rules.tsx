@@ -17,6 +17,7 @@ import {
 } from '@/features/customization/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
@@ -238,7 +239,7 @@ function RunsCard({ id }: { id: string }) {
           <TableBody>
             {(data?.data ?? []).map((r) => (
               <TableRow key={r.id}>
-                <TableCell>{String(r.createdAt).replace('T', ' ').slice(0, 16)}</TableCell>
+                <TableCell>{dateTime(r.createdAt)}</TableCell>
                 <TableCell className="font-mono text-xs">{r.recordId}</TableCell>
                 <TableCell><Badge variant={r.status === 'failed' ? 'destructive' : 'secondary'}>{r.status}</Badge></TableCell>
                 <TableCell className="text-xs">

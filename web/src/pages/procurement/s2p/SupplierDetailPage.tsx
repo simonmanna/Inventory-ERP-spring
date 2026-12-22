@@ -17,6 +17,7 @@ import { notify } from '@/lib/notify';
 import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { SUPPLIER_STATUS_LABEL } from './SuppliersPage';
+import { localDay } from '@/lib/dates';
 
 type Action = 'approve' | 'provisional' | 'suspend' | 'blacklist' | 'reinstate';
 
@@ -218,7 +219,7 @@ export function SupplierDetailPage() {
                 </TableRow></TableHeader>
                 <TableBody>
                   {data.certificates.map((c) => {
-                    const expired = c.validTo && c.validTo < new Date().toISOString().slice(0, 10);
+                    const expired = c.validTo && c.validTo < localDay();
                     return (
                       <TableRow key={c.id}>
                         <TableCell className="font-medium">{c.type}</TableCell>

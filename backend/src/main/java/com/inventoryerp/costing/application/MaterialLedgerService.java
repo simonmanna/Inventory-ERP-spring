@@ -11,6 +11,7 @@ import com.inventoryerp.inventory.application.CostLineageService;
 import com.inventoryerp.inventory.application.StockPostingService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.sequence.SequenceService;
@@ -113,7 +114,7 @@ public class MaterialLedgerService {
         if (to.isBefore(from)) {
             throw ApiException.badRequest("to must not be before from");
         }
-        if (to.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+        if (to.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("A run cannot end in the future");
         }
         LocalDate lastPosted = jdbc.sql("SELECT max(\"periodTo\") FROM \"MaterialLedgerRun\" WHERE \"organizationId\" ="
@@ -161,8 +162,8 @@ public class MaterialLedgerService {
     private void compute(String runId, LocalDate from, LocalDate to) {
         jdbc.sql("DELETE FROM \"MaterialLedgerLine\" WHERE \"runId\" = ? AND \"organizationId\" = ?").params(runId, org())
                 .update();
-        Instant start = from.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant end = to.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant start = BusinessZone.start(from);
+        Instant end = BusinessZone.end(to);
         Set<String> products = new LinkedHashSet<>(jdbc.sql("SELECT \"productId\" FROM \"ProductStandardCost\" WHERE"
                 + " \"organizationId\" = ? AND status = 'active'").param(org()).query(String.class).list());
         products.addAll(jdbc.sql("SELECT DISTINCT \"productId\" FROM \"StandardCostVariance\" WHERE \"organizationId\" = ?"

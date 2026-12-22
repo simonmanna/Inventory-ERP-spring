@@ -108,7 +108,7 @@ class IprStockControlsIT extends InventoryAuditSupport {
         String code = "ipr-" + UUID.randomUUID().toString().substring(0, 8);
         Res boot = call("POST", "/organizations/bootstrap", Map.of("organizationCode", code, "organizationName",
                 "IPR Controls Co", "adminEmail", "owner@" + code + ".test", "adminFirstName", "Owner",
-                "adminPassword", "Owner@12345"), (String) null);
+                "adminPassword", "Owner@12345", "timezone", "UTC"), (String) null);
         assertThat(boot.status()).as(boot.raw().body()).isEqualTo(201);
         String token = login(code, "owner@" + code + ".test", "Owner@12345");
         Map<String, Boolean> rules = new HashMap<>();

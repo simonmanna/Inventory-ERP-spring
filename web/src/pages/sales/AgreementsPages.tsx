@@ -21,6 +21,7 @@ import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { ProductPicker } from '@/pages/fleet/dispatch/dispatch-ui';
 import { useCrmLookups } from '@/features/crm/suite-api';
 import { RuleVariantSelect } from '@/features/products/variant-select';
+import { localDay } from '@/lib/dates';
 
 // ---- Types (ADR-S011 S9) ----
 
@@ -78,7 +79,7 @@ function Agreements() {
   const [open, setOpen] = useState<string | null>(null);
   const [form, setForm] = useState<{ partnerId: string; partnerName?: string; name: string; kind: string; startDate: string; endDate: string; allowOverRelease: boolean; notes: string; lines: AgreementLine[] } | null>(null);
   const create = useSave(async () => (await api.post('/sales/agreements', form)).data, () => setForm(null));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
@@ -184,7 +185,7 @@ function Rebates() {
     <div className="space-y-4">
       {canManage && (
         <div className="flex gap-2">
-          <Button onClick={() => setForm({ name: '', partnerId: '', productId: '', periodType: 'quarter', basis: 'quantity', startDate: new Date().toISOString().slice(0, 10), tiers: [{ from: 0, rate: 0, rateType: 'per_unit' }] })}><AddIcon className="mr-1 h-4 w-4" />{tx('New programme')}</Button>
+          <Button onClick={() => setForm({ name: '', partnerId: '', productId: '', periodType: 'quarter', basis: 'quantity', startDate: localDay(), tiers: [{ from: 0, rate: 0, rateType: 'per_unit' }] })}><AddIcon className="mr-1 h-4 w-4" />{tx('New programme')}</Button>
           <Button variant="outline" onClick={() => accrue.mutate(undefined)} disabled={accrue.isPending}><BadgePercent className="mr-1 h-4 w-4" />{tx('Accrue now')}</Button>
         </div>
       )}
@@ -265,7 +266,7 @@ export function CommissionsPage() {
 }
 
 function Statements({ canManage }: { canManage: boolean }) {
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(localDay().slice(0, 7));
   const { data } = useQuery({ queryKey: ['sales', 'commission-statements'], queryFn: async () => (await api.get<Statement[]>('/sales/commissions/statements')).data });
   const generate = useSave(async () => (await api.post('/sales/commissions/statements', { month })).data, () => toast.success(tx('Statements generated')));
   const act = useSave(async ({ id, action }: { id: string; action: string }) => (await api.post(`/sales/commissions/statements/${id}/${action}`, {})).data);
@@ -380,7 +381,7 @@ function Rules() {
 
 function Targets() {
   const canManage = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.targetManage));
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(localDay().slice(0, 7));
   const { data } = useQuery({ queryKey: ['sales', 'targets', month], queryFn: async () => (await api.get<Target[]>('/sales/targets/achievement', { params: { month } })).data });
   const { data: lk } = useCrmLookups();
   const [form, setForm] = useState<{ id?: string; salespersonId: string; amount: number; metric: string; periodType: string } | null>(null);

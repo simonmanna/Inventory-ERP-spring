@@ -7,14 +7,14 @@ import {
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ListPageHeader } from '@/components/list';
-import { localDateInput, money } from '@/lib/format';
+import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { FORECAST_LABEL, QUOTE_STATUS_LABEL, useCrmLookups, useCrmReport, type Breakdown, type CrmReport } from '@/features/crm/suite-api';
 import { ErrorState, KpiCard, Meter, colorOf, compact, typeLabel } from './crm-ui';
 import { downloadCsv } from './csv';
+import { dayFromToday, localDay } from '@/lib/dates';
 
-const iso = (d: Date) => localDateInput(d);
 const PRESETS: Array<{ days: number; label: string }> = [
   { days: 30, label: tx('30 days') }, { days: 90, label: tx('90 days') }, { days: 180, label: tx('6 months') }, { days: 365, label: tx('1 year') },
 ];
@@ -26,7 +26,7 @@ export function CrmReportsPage() {
   const get = (k: string) => params.get(k) ?? '';
   const set = (patch: Record<string, string>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
   const filters = {
-    from: get('from') || iso(new Date(Date.now() - 89 * 86_400_000)), to: get('to') || iso(new Date()),
+    from: get('from') || dayFromToday(-89), to: get('to') || localDay(),
     ownerId: get('ownerId') || undefined, teamId: get('teamId') || undefined, sourceId: get('sourceId') || undefined,
     tagId: get('tagId') || undefined, kind: get('kind') || undefined, country: get('country') || undefined,
   };
@@ -41,7 +41,7 @@ export function CrmReportsPage() {
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 shadow-sm">
         <label className="flex items-center gap-1.5 text-sm">{tx('From')}<input type="date" className={sel} value={filters.from} onChange={(e) => set({ from: e.target.value })} /></label>
         <label className="flex items-center gap-1.5 text-sm">{tx('To')}<input type="date" className={sel} value={filters.to} onChange={(e) => set({ to: e.target.value })} /></label>
-        <div className="flex gap-1">{PRESETS.map((p) => <Button key={p.days} size="sm" variant="ghost" onClick={() => set({ from: iso(new Date(Date.now() - (p.days - 1) * 86_400_000)), to: '' })}>{p.label}</Button>)}</div>
+        <div className="flex gap-1">{PRESETS.map((p) => <Button key={p.days} size="sm" variant="ghost" onClick={() => set({ from: dayFromToday(1 - p.days), to: '' })}>{p.label}</Button>)}</div>
         <select className={sel} value={get('ownerId')} onChange={(e) => set({ ownerId: e.target.value })}><option value="">{tx('All salespeople')}</option>{(lk?.users ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
         <select className={sel} value={get('teamId')} onChange={(e) => set({ teamId: e.target.value })}><option value="">{tx('All teams')}</option>{(lk?.teams ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
         <select className={sel} value={get('sourceId')} onChange={(e) => set({ sourceId: e.target.value })}><option value="">{tx('All sources')}</option>{(lk?.sources ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>

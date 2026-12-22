@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuthStore } from '@/stores/auth.store';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { date, dateTime } from '@/lib/format';
 import { useLocationOptions, useProductOptions } from '@/features/manufacturing/options';
 import { usePartners } from '@/features/partners/api';
 import {
@@ -30,7 +31,7 @@ import {
   useSavePlanningParams,
 } from '@/features/manufacturing/api-advanced';
 
-const fmtDate = (s?: string) => (s ? new Date(s).toLocaleDateString() : '—');
+const fmtDate = (s?: string) => (s ? date(s) : '—');
 const n = (s: string | number | undefined) => Number(s ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
 /** Time-phased MRP: run, review the netting worksheet and planned orders, firm them; planning parameters. */
@@ -238,7 +239,7 @@ export function MrpPage() {
                   {(runs ?? []).map((r) => (
                     <TableRow key={r.id} className="cursor-pointer" onClick={() => setSelected(r.id)}>
                       <TableCell className="font-mono text-xs">{r.runNumber}</TableCell>
-                      <TableCell>{new Date(r.startedAt).toLocaleString()}</TableCell>
+                      <TableCell>{dateTime(r.startedAt)}</TableCell>
                       <TableCell>{r.horizonDays} {tx('days')}</TableCell>
                       <TableCell>
                         {r.summary?.plannedOrders ?? 0} ({r.summary?.make ?? 0} {tx('make')}
@@ -540,7 +541,7 @@ function SettingsTab({ canEdit, locations }: { canEdit: boolean; locations: any[
           {canEdit && <Button onClick={submit} disabled={save.isPending}><Save className="mr-2 h-4 w-4" /> {tx('Save')}</Button>}
         </div>
         {data?.lastAutoRunAt && (
-          <p className="text-sm text-muted-foreground">{tx('Last nightly run')}: {new Date(data.lastAutoRunAt).toLocaleString()}</p>
+          <p className="text-sm text-muted-foreground">{tx('Last nightly run')}: {dateTime(data.lastAutoRunAt)}</p>
         )}
       </CardContent>
     </Card>

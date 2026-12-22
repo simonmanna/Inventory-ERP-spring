@@ -4,6 +4,7 @@ import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.accounting.application.ApOpenItemsSql;
 import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.accounting.application.PostingService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.files.FilesService;
@@ -176,8 +177,7 @@ public class StatementService {
                 + " \"currencyCode\", \"exchangeRate\", round(amount * \"exchangeRate\", 6) AS \"baseAmount\" FROM \"CustomerDeposit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND status <> 'void'")
                 .params(org(), partnerId))) {
             Object day = d.get("receivedDate");
-            java.time.LocalDate date = day instanceof java.time.LocalDate l ? l : java.time.LocalDate.parse(
-                    String.valueOf(day).substring(0, 10));
+            java.time.LocalDate date = day instanceof java.time.LocalDate l ? l : BusinessZone.date(String.valueOf(day));
             String what = switch (String.valueOf(d.get("source"))) {
                 case "down_payment_invoice" -> "Down payment invoice " + (d.get("reference") == null ? "" : d.get(
                         "reference"));
@@ -306,7 +306,7 @@ public class StatementService {
         List<Map<String, Object>> docs = new ArrayList<>();
         for (Map<String, Object> d : open) {
             Instant due = (Instant) (d.get("dueDate") != null ? d.get("dueDate") : d.get("issueDate"));
-            long days = (long) Math.floor((asOf.toEpochMilli() - due.toEpochMilli()) / 86_400_000.0);
+            long days = BusinessZone.daysBetween(due, asOf);
             String bucket = days <= 0 ? "current" : days <= 30 ? "d1_30" : days <= 60 ? "d31_60" : days <= 90
                     ? "d61_90" : "d90_plus";
             BigDecimal residual = SqlRows.dec(d, "amountResidual");

@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * RBAC permission catalog, format {@code resource:action}. Mirrors packages/shared/src/permissions.ts
- * exactly (745 permissions). Constant name = GROUP__ACTION.
+ * exactly (751 permissions). Constant name = GROUP__ACTION.
  */
 public final class Permissions {
 
@@ -756,6 +756,12 @@ public final class Permissions {
     public static final String GATE_PASS__ISSUE = "gate_pass:issue";
     public static final String GATE_PASS__VOID = "gate_pass:void";
     public static final String GATE_PASS__CHECK = "gate_pass:check";
+    public static final String PERFORMANCE__SELF = "performance:self";
+    public static final String PERFORMANCE__READ = "performance:read";
+    public static final String PERFORMANCE__MANAGE = "performance:manage";
+    public static final String PERFORMANCE__MANAGE_ALL = "performance:manage_all";
+    public static final String PERFORMANCE__APPROVE = "performance:approve";
+    public static final String PERFORMANCE__CONFIGURE = "performance:configure";
 
     /** Every permission (Administrator role). */
     public static final List<String> ALL = List.of(
@@ -1503,7 +1509,13 @@ public final class Permissions {
             "gate_pass:read",
             "gate_pass:issue",
             "gate_pass:void",
-            "gate_pass:check");
+            "gate_pass:check",
+            "performance:self",
+            "performance:read",
+            "performance:manage",
+            "performance:manage_all",
+            "performance:approve",
+            "performance:configure");
 
     /** Operational manager role (cash management, no system administration). */
     public static final List<String> MANAGER = List.of(

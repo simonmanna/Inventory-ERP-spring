@@ -1,9 +1,9 @@
 package com.inventoryerp.hr.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.health.JobMetrics;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.function.Supplier;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -51,7 +51,7 @@ public class HrPayrollJobs {
     @Scheduled(cron = "0 0 2 1 * *")
     @SchedulerLock(name = "hr-leave-accrual", lockAtMostFor = "PT30M")
     public void leaveAccrual() {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         String sql = "SELECT DISTINCT \"organizationId\" FROM \"HrLeavePolicy\" WHERE \"deletedAt\" IS NULL";
         if (today.getDayOfYear() == 1) {
             forOrgs("hr-leave-year-end", sql, () -> leave.yearEnd(today.getYear() - 1));
@@ -63,7 +63,7 @@ public class HrPayrollJobs {
     @Scheduled(cron = "0 0 23 L * *")
     @SchedulerLock(name = "hr-gratuity-provision", lockAtMostFor = "PT30M")
     public void gratuityProvision() {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate today = BusinessZone.today();
         forOrgs("hr-gratuity-provision", "SELECT \"organizationId\" FROM \"HrPayrollSettings\" WHERE"
                 + " \"statutoryPack\" = 'AE' OR \"gratuityDaysPerYear\" > 0", () -> separations.accrueProvision(today));
     }

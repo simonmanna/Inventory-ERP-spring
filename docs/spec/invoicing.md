@@ -64,6 +64,10 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Ageing,
+  statements, due dates and document-number years use the company's day; a due date from a payment term is stored as a
+  plain date; overdue starts the day after the due date.
+
 ### Unpaid supplier expenses in the AP aging and the supplier statement (accounting Wave D1, 2026-12-14)
 
 Owner decision S1. `GET /reports/ap/aging` and the supplier statement's open items include the unpaid part of a

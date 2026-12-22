@@ -76,12 +76,12 @@ copy the device id, the one-time token and the prefix into the tablet.
 
 ## Build (no Android Studio needed)
 
-Requires a JDK 17+ and the Android SDK. If Android Studio is installed you
-already have both — you just never have to open it.
+Requires the Android SDK and a JDK 17+ to launch Gradle. The Gradle daemon itself runs
+on JDK 25 (`gradle/gradle-daemon-jvm.properties`); Gradle provisions it if missing.
 
 ```bash
 cd android
-export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # or any JDK 17+
+export JAVA_HOME="/c/Program Files/Java/jdk-25.0.5"   # or any JDK 17+
 ./gradlew :app:assembleDebug          # → app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:testDebugUnitTest      # pricing parity, cart maths, sync, PIN lockout (Robolectric)
 ./gradlew :app:lintDebug              # new lint issues fail; old ones live in app/lint-baseline.xml
@@ -360,11 +360,22 @@ synced staff by their server permissions, standalone staff by their `admin` / `c
 
 ## POS report
 
-Sidebar → POS → **POS Report**: overview, sales, items, item groups, shifts and cash flow over a
-period (today … 30 days, or a custom range), filterable by shift, cashier, payment method, order
-type and item group, with CSV export. It reads the till's own database, so it works offline and
-covers what this device sold. Line amounts are allocated from each sale total, so items, groups and
-payment methods reconcile with net sales (`PosReport`, tested in `PosReportTest`).
+Sidebar → POS → **POS Report** opens on **Sales records**: each receipt of the period with its
+customer, time, amount and status (Paid, Pending sync, Sync failed, Part refund, Refunded, Voided),
+searchable by receipt number, customer, cashier or item. A receipt opens to its lines, tax,
+payments, refunds, cost and gross profit, and whether the back office has it. Total Sales, Total
+Profit and Total Orders are compared with the period before (yesterday, last week, last month, or
+the same number of days before a custom range). The bell lists what needs a look: rejected or
+unsynced receipts, refunds and voids, drawers closed short or over, and shifts left open from an
+earlier day. The other tabs are the overview, items, item groups, shifts and cash flow.
+
+Periods are today, this week, this month or a custom range, with filters by shift, cashier, payment
+method, order type and item group, and CSV export. The bottom bar goes home, to the till (behind the
+POS PIN) and, for staff who may change the organization, to settings. It reads the till's own
+database, so it works offline and covers what this device sold. Line amounts are allocated from each
+sale total, so items, groups and payment methods reconcile with net sales (`PosReport`, tested in
+`PosReportTest`; the screen in `PosReportScreenTest`, which can save screenshots to
+`$POS_SNAPSHOT_DIR`).
 
 ## Not built yet
 

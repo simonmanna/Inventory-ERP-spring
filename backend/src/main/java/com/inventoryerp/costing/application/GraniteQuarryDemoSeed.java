@@ -205,7 +205,7 @@ public class GraniteQuarryDemoSeed implements DemoOrganization {
 
     @Override
     public void seed(String organizationId) {
-        LocalDate start = monthStart(LocalDate.now(BusinessZone.get()));
+        LocalDate start = monthStart(BusinessZone.today());
         Map<String, Object> out = tx.execute(s -> build(organizationId, start));
         log.info("granite quarry costing demo in org {}: {}", organizationId, out);
     }

@@ -10,7 +10,6 @@ import com.inventoryerp.procurement.application.LandedCostService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,7 +46,7 @@ class ProcurementIT extends ApiTestSupport {
     String adminId;
     String warehouse;
     String supplier;
-    String today = LocalDate.now().toString();
+    String today = demoToday().toString();
 
     @BeforeAll
     void fixtures() {
@@ -226,7 +225,7 @@ class ProcurementIT extends ApiTestSupport {
                 "neededBy", today, "lines", List.of(Map.of("description", "Beans", "quantity", 20,
                         "estimatedUnitPrice", 12.5))));
         String id = pr.get("id").asString();
-        assertThat(pr.get("requestNumber").asString()).startsWith("PR-" + LocalDate.now().getYear() + "-");
+        assertThat(pr.get("requestNumber").asString()).startsWith("PR-" + demoToday().getYear() + "-");
         assertThat(pr.get("status").asString()).isEqualTo("draft");
         assertThat(pr.get("requestedById").asString()).isEqualTo(adminId);
         assertThat(pr.get("lines").get(0).get("estimatedUnitPrice").asString()).isEqualTo("12.5");
@@ -296,7 +295,7 @@ class ProcurementIT extends ApiTestSupport {
 
         JsonNode po = createPo("credit", product, 10, 100, 18);
         assertThat(po.get("status").asString()).isEqualTo("active");
-        assertThat(po.get("orderNumber").asString()).startsWith("PO-" + LocalDate.now().getYear() + "-");
+        assertThat(po.get("orderNumber").asString()).startsWith("PO-" + demoToday().getYear() + "-");
         assertThat(po.get("subtotal").asString()).isEqualTo("1000");
         assertThat(po.get("taxAmount").asString()).isEqualTo("180");
         assertThat(po.get("totalAmount").asString()).isEqualTo("1180");
@@ -827,7 +826,7 @@ class ProcurementIT extends ApiTestSupport {
                 "reason", "price_adjustment", "lines", List.of(Map.of("description", "Under-billed", "quantity", 2,
                         "unitPrice", 25))));
         String id = note.get("id").asString();
-        assertThat(note.get("noteNumber").asString()).startsWith("DBN-OUT-" + LocalDate.now().getYear() + "-");
+        assertThat(note.get("noteNumber").asString()).startsWith("DBN-OUT-" + demoToday().getYear() + "-");
         assertThat(note.get("totalAmount").asString()).isEqualTo("50");
         assertThat(note.get("customFields").size()).isZero();
         BigDecimal ar0 = balance(mapped("accounts_receivable"));

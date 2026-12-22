@@ -311,6 +311,10 @@ branch scope.
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Report periods,
+  targets, commissions, agreements, quotation expiry and "overdue" use the company's day; an invoice is overdue from
+  the day after its due date.
+
 ### INV-prod — direct sales, warehouses and branch access (2026-12-19)
 
 Spring-only. No route, path or JSON field changes.
@@ -1423,3 +1427,46 @@ the same rule as `ProductVariantService.resolve`.
   2026-12-14; the 2026-12-08 label "Sales" is gone). Direct sales are "Direct Sales" (`sales-direct.md`).
 
 **Tests:** `SalesWalkInCustomerIT`.
+
+## Sales targets by measure, and the salesperson on invoices (2026-12-20, ADR-S104 PR 1, V865)
+
+Corrections of figures that were wrong. Approved with ADR-S104 (2026-12-19).
+
+| Where | Was | Is |
+|---|---|---|
+| Report centre: Sales Target vs Actual, Sales Target Achievement, Achievement by Salesperson, the target tile of the overview | Every target was compared with revenue, also "30 new customers". A target of a quarter or a year was compared with its first month | Each target is compared with its own measure over its own period, as on Commissions & Targets. New column "Measure" |
+| The same reports, totals | Money and numbers of customers were added up | Totals and chart cover one measure; with several, the revenue targets, and the report says so |
+| Sales Target Plan, Sales Budget vs Actual, forecast and monthly overviews | A target of any measure or period counted as the month's budget | Only monthly revenue targets are the month's budget; the plan shows every measure on its own line |
+| Gross-profit targets | Shown to everybody | Hidden from users who may not see cost |
+| Salesperson on an invoice and on a customer | The forms listed nobody (the list was read from the wrong field), and an employee sent through the API was stored with their employee id, which no sales report knows | The forms list logins, as on sales orders. An employee with a login is stored as that login; one without a login keeps the employee id and is shown by name |
+| Sales Analysis (AR), "by salesperson" | Found employees by their employee id only, so sales orders' salespeople were "No salesperson" | Finds the employee by login or id, else the user |
+
+V865 changes the salesperson of existing invoices and customers from an employee id to the employee's login. Commission
+and target figures of such a person go up by those sales. Check the number before deploying:
+
+```sql
+SELECT 'invoices' AS what, count(*) FROM "Document" d JOIN "HrEmployee" e ON e.id = d."salespersonId" AND e."userId" IS NOT NULL
+UNION ALL
+SELECT 'customers', count(*) FROM "Partner" p JOIN "HrEmployee" e ON e.id = p."salespersonId" AND e."userId" IS NOT NULL;
+```
+
+Tests: `SalesCommissionTargetIT` (`targetReportByMeasure`, `employeeAsSalesperson`), `SalesReportCenterIT`.
+
+## Delivery & Returns fixes (2026-12-20, no sales migration)
+
+- **Returns.** A replacement order keeps the returned variant. A return that holds one order line twice (two deliveries,
+  billed on two invoices) credits each invoice for its own part; `creditAmount` is the total of those credit notes
+  (`creditNoteId` stays the first one).
+- **Send again (SF-26).** `qtyRedeliver` counts as open quantity in availability, reservations, backorders and the open
+  order reports, and the order's reservations are re-planned at once.
+- **Data scope.** Complaints follow the branch of their order (one without an order: who recorded or handles it). Rejected
+  goods are released only into a location of the user's scope; the default quarantine belongs to no branch and stays
+  visible to all. Backorders show a branch user their own branch (it was 403). An unknown `assignedToId` is 404.
+- **Cost.** `unitCost` and `value` of rejected goods are sent only with `sales:cost:read`. `serialTracking` is added.
+- **Deliveries list.** `failed=true` ("Failed or short") includes deliveries where less arrived than was sent.
+- **Screens.** The delivery's own page uses the full confirmation dialog (reason, shortage, signature), can issue a
+  loading or weighed delivery, and a part rejection of serial-tracked goods asks which units came back. Closing a return
+  shows what is posted and how a refund is paid; approve, receive and inspect ask for confirmation. Complaints can be
+  recorded on their page. Pages that fail to load say so and offer a retry.
+- **Confirmation time.** The dialog's times are whole minutes. A default left unchanged is not sent and the server uses
+  its own clock; a delivery confirmed in the minute it was dispatched was refused ("before the dispatch time").

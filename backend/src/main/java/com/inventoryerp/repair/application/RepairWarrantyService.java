@@ -3,6 +3,7 @@ package com.inventoryerp.repair.application;
 import static com.inventoryerp.repair.application.RepairDb.dateOrNull;
 import static com.inventoryerp.repair.application.RepairDb.nz;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.repair.domain.RepairOrder;
@@ -12,6 +13,7 @@ import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -135,14 +137,16 @@ public class RepairWarrantyService {
     }
 
     /**
-     * JS {@code d.setMonth(d.getMonth() + months)} on a UTC clock: the day of month is kept and overflows into the
-     * following month when the target month is shorter (Jan 31 + 1 → Mar 3).
+     * JS {@code d.setMonth(d.getMonth() + months)} on the company's clock (ADR-S105; a date without a time keeps its
+     * date): the day of month is kept and overflows into the following month when the target month is shorter
+     * (Jan 31 + 1 → Mar 3).
      */
     static Instant addMonths(Instant start, long months) {
-        LocalDateTime t = LocalDateTime.ofInstant(start, ZoneOffset.UTC);
+        ZoneId zone = BusinessZone.dateOnly(start) ? ZoneOffset.UTC : BusinessZone.get();
+        LocalDateTime t = LocalDateTime.ofInstant(start, zone);
         YearMonth target = YearMonth.from(t).plusMonths(months);
         int day = t.getDayOfMonth();
         LocalDateTime base = t.withDayOfMonth(1).withYear(target.getYear()).withMonth(target.getMonthValue());
-        return base.plusDays(day - 1L).toInstant(ZoneOffset.UTC);
+        return base.plusDays(day - 1L).atZone(zone).toInstant();
     }
 }

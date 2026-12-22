@@ -59,6 +59,10 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Depreciation
+  months, the age analysis and the lists of what is coming use the company's day. Maintenance due today and a warranty
+  ending today stay listed today; Nest compared them with the current minute and dropped them.
+
 1. `GET /fixed-assets?sortBy=<x>` with a field that does not exist answers **400** `Invalid sortBy field: x`. Nest's
    answer comes from a Prisma validation error (500). Spring builds JPQL from the field name, so it has to reject
    unknown fields.

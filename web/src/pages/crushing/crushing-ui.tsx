@@ -6,6 +6,7 @@ import {
   PROFILE_STATUS_LABEL, RUN_STATUS_LABEL, SURVEY_STATUS_LABEL, useCrushingProductSearch,
   type ProfileStatus, type RunStatus, type SurveyStatus,
 } from '@/features/crushing/api';
+import { localDay } from '@/lib/dates';
 
 /** Shared bits of the crushing screens (ADR-S016); generic tiles / sections come from the quarry screens. */
 export { EmptyState, JournalTable, KeyValues, ReasonDialog, Section, StatTile, qty, toOptions, tonnes } from '@/pages/quarry/quarry-ui';
@@ -36,6 +37,6 @@ export function CrushingProductPicker({ value, label, onChange }: { value: strin
 }
 
 /** Local date (YYYY-MM-DD) of today. */
-export const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+export const today = () => localDay();
 /** '' → undefined, else a number. */
 export const num = (v: string) => (v.trim() === '' ? undefined : Number(v));

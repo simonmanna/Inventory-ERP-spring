@@ -26,6 +26,7 @@ import { CustomerWeightDialog, CustomerWeightPanel, customerWeightNoteLine } fro
 import { QuantityBucketsPanel } from './DeliveryQuantities';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
 import { QualityChecksPanel } from '@/pages/quality-control/QualityChecksPanel';
+import { localDay } from '@/lib/dates';
 
 type LineCol = 'product' | 'scheduled' | 'deadline' | 'planned' | 'picked' | 'dispatched' | 'delivered' | 'returned' | 'rejected'
   | 'damaged' | 'shortage' | 'batch';
@@ -191,7 +192,7 @@ export function DeliveryDetailDialog({ id, orderOpen, currency, initialTab = 'de
                     <tbody>
                       {(d.lines ?? []).map((l) => {
                         const deadline = summary.data?.deadline;
-                        const late = !!deadline && !d.deliveredAt && deadline < new Date().toISOString().slice(0, 10);
+                        const late = !!deadline && !d.deliveredAt && deadline < localDay();
                         return (
                           <tr key={l.id} className="border-t">
                             <td className="px-3 py-2 font-medium">{l.productName}<span className="ml-1 text-xs font-normal text-muted-foreground">{l.uomCode}</span></td>
@@ -224,7 +225,7 @@ export function DeliveryDetailDialog({ id, orderOpen, currency, initialTab = 'de
                   receivedBy={d.pod?.receiverName ?? null}
                   footnote={customerWeightNoteLine(d.customerWeight)}
                   lines={(d.lines ?? []).map((l) => ({ id: l.id, name: l.productName ?? '', uom: l.uomCode, ordered: n(l.plannedQty),
-                    delivered: n(l.deliveredQty ?? (d.pod ? 0 : l.dispatchedQty)), returned: n(l.returnedQty) + n(l.rejectedQty) }))}
+                    delivered: n(l.deliveredQty ?? (d.pod ? 0 : l.dispatchedQty)), returned: n(l.returnedQty) }))}
                   onPrint={d.deliveryNoteNumber ? () => void openDeliveryNote(d, 'print') : undefined}
                   onDownload={d.deliveryNoteNumber ? () => void openDeliveryNote(d, 'download') : undefined}
                   hint={d.deliveryNoteNumber ? undefined : tx('Preview — the delivery note gets its number and can be printed once the delivery is dispatched.')} />
@@ -232,7 +233,7 @@ export function DeliveryDetailDialog({ id, orderOpen, currency, initialTab = 'de
 
               <TabsContent value="returns" className="space-y-4">
                 {(() => {
-                  const back = (d.lines ?? []).filter((l) => n(l.returnedQty) + n(l.rejectedQty) + n(l.damagedQty) > 0);
+                  const back = (d.lines ?? []).filter((l) => n(l.returnedQty) + n(l.damagedQty) > 0);
                   const lineIds = new Set((d.lines ?? []).map((l) => l.orderLineId));
                   const rmas = (summary.data?.returns ?? []).filter((r) => r.lines.some((l) => lineIds.has(l.orderLineId))).map(orderReturnView);
                   return (
@@ -250,7 +251,7 @@ export function DeliveryDetailDialog({ id, orderOpen, currency, initialTab = 'de
                               {back.map((l) => (
                                 <tr key={l.id} className="border-t">
                                   <td className="px-4 py-2">{l.productName}<span className="ml-1 text-xs text-muted-foreground">{l.uomCode}</span></td>
-                                  <td className="px-3 py-2 text-right tabular-nums">{qty(l.returnedQty)}</td>
+                                  <td className="px-3 py-2 text-right tabular-nums">{qty(Math.max(0, n(l.returnedQty) - n(l.rejectedQty)))}</td>
                                   <td className="px-3 py-2 text-right tabular-nums">{qty(l.rejectedQty)}</td>
                                   <td className="px-3 py-2 text-right tabular-nums">{qty(l.damagedQty)}</td>
                                 </tr>

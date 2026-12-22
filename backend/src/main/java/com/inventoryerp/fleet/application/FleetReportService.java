@@ -158,8 +158,10 @@ public class FleetReportService {
         }
         Map<String, BigDecimal> charges = new HashMap<>();
         for (Map<String, Object> c : SqlRows.list(db.jdbc().sql("SELECT \"deliveryOrderId\" AS k, sum(amount) AS v"
-                + " FROM \"FleetDeliveryCharge\" WHERE \"organizationId\" = ? AND \"deliveryOrderId\" = ANY(?::text[])"
-                + " GROUP BY \"deliveryOrderId\"").params(org, orderIds))) {
+                + " FROM \"FleetDeliveryCharge\" c WHERE \"organizationId\" = ? AND \"deliveryOrderId\" = ANY(?::text[])"
+                // a charge on a cancelled invoice earned nothing (it may be billed again on a new one)
+                + " AND NOT EXISTS (SELECT 1 FROM \"Document\" d WHERE d.id = c.\"invoiceId\" AND d.status::text IN "
+                + DeliveryInvoicing.RELEASED + ") GROUP BY \"deliveryOrderId\"").params(org, orderIds))) {
             charges.put((String) c.get("k"), SqlRows.dec(c, "v"));
         }
         Map<String, Map<String, Object>> orderTrips = new HashMap<>();
@@ -783,7 +785,7 @@ public class FleetReportService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> renewals(RenewalQuery q) {
-        LocalDate asOf = q.asOf() == null ? LocalDate.now(BusinessZone.get()) : q.asOf();
+        LocalDate asOf = q.asOf() == null ? BusinessZone.today() : q.asOf();
         int days = q.days() == null ? 30 : q.days();
         if (days < 0 || days > 365) {
             throw ApiException.badRequest("days must be between 0 and 365");
@@ -838,7 +840,7 @@ public class FleetReportService {
                     FROM "FleetVehicleTare" t LEFT JOIN "FleetVehicle" v ON v.id = t."vehicleId"
                     WHERE t."organizationId" = ? AND t.status = 'active' AND t."expiresAt" < ?""")
                     .params(org, SqlRows.ts(until.plusDays(1).atStartOfDay(BusinessZone.get()).toInstant())))) {
-                LocalDate exp = LocalDate.ofInstant((Instant) r.get("expiresAt"), BusinessZone.get());
+                LocalDate exp = BusinessZone.day((Instant) r.get("expiresAt"));
                 rows.add(renewal("tare", (String) r.get("id"), "stored_tare", label(r.get("code"),
                         r.get("registrationPlate")), (String) r.get("vehicleId"), null,
                         SqlRows.dec(r, "tareKg").stripTrailingZeros().toPlainString() + " kg", exp, asOf,

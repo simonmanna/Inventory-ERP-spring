@@ -11,17 +11,17 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 interface Row {
   userId: string | null; userName: string | null; day: string; payments: number; voided: number; received: number;
   requestedAllocation: number; allocated: number; onAccount: number; refused: number; refusedOpen: number; refusedAmount: number;
 }
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 export function OfflinePaymentsPage() {
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 30 * 86_400_000)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(dayFromToday(-30));
+  const [to, setTo] = useState(localDay());
   const q = useQuery({
     queryKey: ['sync-payment-reconciliation', from, to],
     queryFn: async (): Promise<Row[]> => (await api.get('/sync/payment-reconciliation', { params: { from, to } })).data,

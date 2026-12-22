@@ -1,5 +1,6 @@
 package com.inventoryerp.sales.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -267,7 +268,7 @@ public class SalesDb {
             return null;
         }
         try {
-            return LocalDate.parse(iso.length() > 10 ? iso.substring(0, 10) : iso);
+            return BusinessZone.date(iso);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("Invalid date: " + iso);
         }

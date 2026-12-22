@@ -16,7 +16,6 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -54,16 +53,16 @@ public class ManufacturingCostingService {
 
     private record Range(LocalDate from, LocalDate to) {
         Object start() {
-            return MfgDb.param(from.atStartOfDay(ZoneOffset.UTC).toInstant());
+            return MfgDb.param(BusinessZone.start(from));
         }
 
         Object end() {
-            return MfgDb.param(to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
+            return MfgDb.param(BusinessZone.end(to));
         }
     }
 
     private static Range range(String from, String to) {
-        LocalDate t = CrushingSupport.date(to) != null ? CrushingSupport.date(to) : LocalDate.now(BusinessZone.get());
+        LocalDate t = CrushingSupport.date(to) != null ? CrushingSupport.date(to) : BusinessZone.today();
         LocalDate f = CrushingSupport.date(from) != null ? CrushingSupport.date(from) : t.withDayOfMonth(1);
         if (t.isBefore(f)) {
             throw ApiException.badRequest("to must not be before from");
@@ -484,7 +483,7 @@ public class ManufacturingCostingService {
                     label = key;
                 }
                 case "month" -> {
-                    key = YearMonth.from(((Instant) f.get("at")).atOffset(ZoneOffset.UTC)).toString();
+                    key = YearMonth.from(BusinessZone.day((Instant) f.get("at"))).toString();
                     label = key;
                 }
                 default -> {

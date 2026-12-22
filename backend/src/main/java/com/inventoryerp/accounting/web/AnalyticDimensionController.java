@@ -2,6 +2,7 @@ package com.inventoryerp.accounting.web;
 
 import com.inventoryerp.accounting.application.AnalyticDimensionService;
 import com.inventoryerp.accounting.application.AnalyticReportService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.shared.validation.OneOf;
@@ -79,7 +80,7 @@ public class AnalyticDimensionController {
             return null;
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(name + " " + DATE_MSG);
         }

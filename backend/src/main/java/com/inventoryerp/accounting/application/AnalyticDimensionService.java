@@ -3,6 +3,7 @@ package com.inventoryerp.accounting.application;
 import com.inventoryerp.accounting.application.PostingMath.NormalizedLine;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -10,7 +11,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -314,7 +314,7 @@ public class AnalyticDimensionService {
         if (v instanceof Date d) {
             return d.toLocalDate();
         }
-        return LocalDate.parse(String.valueOf(v).substring(0, 10));
+        return BusinessZone.date(String.valueOf(v));
     }
 
     // ------------------------------------------------------------------ account rules
@@ -429,7 +429,7 @@ public class AnalyticDimensionService {
             accountLabel.put((String) r.get("accountId"), r.get("code") + " " + r.get("name"));
         }
         boolean exempt = sourceType != null && EXEMPT_SOURCES.contains(sourceType);
-        LocalDate day = postingDate.atOffset(ZoneOffset.UTC).toLocalDate();
+        LocalDate day = BusinessZone.day(postingDate);
         Map<String, Val> cache = new HashMap<>();
         Map<String, String> entry = PostingService.normalizeDimensions(entryDimensions);
         for (NormalizedLine l : lines) {

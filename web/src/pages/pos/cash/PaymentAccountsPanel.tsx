@@ -21,6 +21,7 @@ import { usePaymentAccounts } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation, type ReconAccount } from '@/features/pos/session-reconciliation';
 import type { CashSession } from '../types';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 import { orgCur } from '@/features/pos/currency';
 const num = (v: unknown) => {
@@ -188,7 +189,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
           <Tile
             label={tx('Opening float')}
             value={`${orgCur()} ${money(session.openingFloat)}`}
-            sub={`Open since ${session.openedAt ? new Date(session.openedAt).toLocaleTimeString() : '—'}`}
+            sub={`Open since ${session.openedAt ? dateAs(session.openedAt, { timeStyle: 'medium' }) : '—'}`}
             icon={<span className="text-lg leading-none">💵</span>}
           />
           <Tile

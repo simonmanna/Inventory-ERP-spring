@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { SystemConfigSection, GroupCard } from './system-config';
 import TaxesPage from '@/pages/accounting/taxes';
 import { CurrencyPage } from '@/pages/accounting/currency';
+import { TimeZoneSelect } from '@/components/settings/TimeZoneSelect';
 import { tx } from '@/lib/i18n/tx';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -427,7 +428,7 @@ function BranchConfigSection() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="btz">{tx('Timezone')}</Label>
-              <Input id="btz" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })} placeholder={tx('e.g. Africa/Kampala')} />
+              <TimeZoneSelect id="btz" value={form.timezone} onValueChange={(timezone) => setForm({ ...form, timezone })} />
             </div>
           </div>
           <DialogFooter>
@@ -966,11 +967,19 @@ export function CompanySettingsPage() {
                   </div>
                   {org.isLoading ? <Skeleton className="h-16 w-full" /> : (
                     <>
-                      <div>
-                        <label className="text-sm font-medium">{tx('Timezone')}</label>
-                        <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="mt-1" />
+                      <div className="max-w-md space-y-1.5">
+                        <Label htmlFor="company-timezone">{tx('Timezone')}</Label>
+                        <TimeZoneSelect id="company-timezone" value={timezone} onValueChange={setTimezone} />
+                        <p className="text-xs text-muted-foreground">
+                          {tx('Decides when a day, week and month begin and end in every report, due date and receipt. Amounts do not change; times are shown in the new zone.')}
+                        </p>
+                        {timezone !== '' && org.data && timezone !== org.data.timezone && (
+                          <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                            {tx('From {{from}} to {{to}} when you save. Refused only when a posted entry would move into or out of a closed period.', { from: org.data.timezone, to: timezone })}
+                          </p>
+                        )}
                       </div>
-                      <Button onClick={() => updateOrg.mutate()} disabled={updateOrg.isPending}>
+                      <Button onClick={() => updateOrg.mutate()} disabled={updateOrg.isPending || !timezone || timezone === org.data?.timezone}>
                         {updateOrg.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
                         {tx('Save')}
                       </Button>

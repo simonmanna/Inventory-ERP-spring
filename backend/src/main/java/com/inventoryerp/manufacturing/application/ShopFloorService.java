@@ -3,6 +3,7 @@ package com.inventoryerp.manufacturing.application;
 import static com.inventoryerp.kernel.crud.SqlRows.dec;
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -83,7 +84,7 @@ public class ShopFloorService {
                     .params(MfgDb.org(), workCenterId).update();
             for (MfgCommands.ClosureInput c : dto.closures()) {
                 db.insert(WorkCenterClosure.class, Obj.of("workCenterId", workCenterId, "date",
-                        LocalDate.parse(c.date().substring(0, 10)), "reason", c.reason()));
+                        BusinessZone.date(c.date()), "reason", c.reason()));
             }
         }
         return calendar(workCenterId);
@@ -178,8 +179,9 @@ public class ShopFloorService {
     /** Scheduled work orders in a window (Gantt data), optionally for one centre. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> scheduleView(String from, String to, String workCenterId) {
-        Instant f = from != null && !from.isEmpty() ? EntityPatch.toInstant(from) : Instant.now().minus(1, ChronoUnit.DAYS);
-        Instant t = to != null && !to.isEmpty() ? EntityPatch.toInstant(to) : f.plus(14, ChronoUnit.DAYS);
+        Instant f = from != null && !from.isEmpty() ? BusinessZone.from(EntityPatch.toInstant(from))
+                : Instant.now().minus(1, ChronoUnit.DAYS);
+        Instant t = to != null && !to.isEmpty() ? BusinessZone.until(EntityPatch.toInstant(to)) : f.plus(14, ChronoUnit.DAYS);
         List<Object> params = new ArrayList<>(List.of(MfgDb.org(), MfgDb.param(t), MfgDb.param(f)));
         String wc = "";
         if (workCenterId != null) {

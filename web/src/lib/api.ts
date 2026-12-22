@@ -1,5 +1,5 @@
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios';
-import { useAuthStore } from '@/stores/auth.store';
+import { useAuthStore, type SessionOrganization } from '@/stores/auth.store';
 import { getPosToken, posSessionRevoked } from '@/features/pos/pos-session';
 import { toast } from 'sonner';
 import { notify } from '@/lib/notify';
@@ -148,11 +148,14 @@ async function refresh(): Promise<string | null> {
   const refreshToken = useAuthStore.getState().refreshToken;
   if (!refreshToken) return null;
   try {
-    const res = await axios.post<{ accessToken: string; refreshToken: string }>(
+    const res = await axios.post<{ accessToken: string; refreshToken: string; organization?: SessionOrganization }>(
       `${baseURL}/auth/refresh`,
       { refreshToken },
     );
-    useAuthStore.getState().setTokens(res.data.accessToken, res.data.refreshToken);
+    const { organization, setOrganization, setTokens } = useAuthStore.getState();
+    setTokens(res.data.accessToken, res.data.refreshToken);
+    // Its time zone or currency can have changed since sign-in.
+    if (res.data.organization) setOrganization({ ...organization, ...res.data.organization });
     return res.data.accessToken;
   } catch {
     useAuthStore.getState().clear();

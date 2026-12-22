@@ -66,6 +66,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { api } from '@/lib/api';
 import { TableDetailDialog } from './TableDetailDialog';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 type FormState = Omit<CreateTableInput, 'number'> & { number: string };
 
@@ -492,7 +493,7 @@ export const TablesPage: React.FC = () => {
                     <div className="mt-2 text-[11px] px-2 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
                       {tx('Next booking:')}{' '}
                       <span className="font-bold">
-                        {new Date(table.reservations[0].startAt).toLocaleString([], {
+                        {dateAs(table.reservations[0].startAt, {
                           month: 'short',
                           day: 'numeric',
                           hour: '2-digit',

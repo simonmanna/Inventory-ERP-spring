@@ -9,6 +9,7 @@ import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -17,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -79,7 +79,7 @@ public class HrPayrollOpsService {
         }
         LocalDate on = HrRows.date(dto.get("date"));
         if (on == null) {
-            on = LocalDate.now(ZoneOffset.UTC);
+            on = BusinessZone.today();
         }
         String kind = String.valueOf(dto.getOrDefault("kind", "earning"));
         HrRows.oneOf("kind", kind, List.of("earning", "deduction"));
@@ -202,7 +202,7 @@ public class HrPayrollOpsService {
         if (periodId == null || code == null || accountId == null) {
             throw ApiException.badRequest("periodId, statutoryCode and accountId are required");
         }
-        LocalDate paidOn = HrRows.date(dto.get("paidOn")) == null ? LocalDate.now(ZoneOffset.UTC)
+        LocalDate paidOn = HrRows.date(dto.get("paidOn")) == null ? BusinessZone.today()
                 : HrRows.date(dto.get("paidOn"));
         return hr.inTx(() -> {
             rows.jdbc().sql("SELECT pg_advisory_xact_lock(hashtext(?))").param("hr-remittance:" + org() + ":" + periodId
@@ -260,7 +260,7 @@ public class HrPayrollOpsService {
         if (accountId == null) {
             throw ApiException.badRequest("accountId is required");
         }
-        LocalDate paidOn = HrRows.date(dto.get("paidOn")) == null ? LocalDate.now(ZoneOffset.UTC)
+        LocalDate paidOn = HrRows.date(dto.get("paidOn")) == null ? BusinessZone.today()
                 : HrRows.date(dto.get("paidOn"));
         return hr.inTx(() -> {
             rows.jdbc().sql("SELECT id FROM \"HrPayrollRun\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
@@ -446,7 +446,7 @@ public class HrPayrollOpsService {
                     dec(i.get("absenceDays")).setScale(0, RoundingMode.HALF_UP).toPlainString()))
                     .append('\n');
         }
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(BusinessZone.get());
         out.append(String.join(",", "SCR", employer, bank, now.format(d), now.format(DateTimeFormatter.ofPattern("HHmm")),
                 end.format(DateTimeFormatter.ofPattern("MMyyyy")), String.valueOf(items.size()),
                 HrPayMoney.plain(total, 2), "AED", String.valueOf(run.get("runNumber"))))

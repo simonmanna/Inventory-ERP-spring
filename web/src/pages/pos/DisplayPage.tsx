@@ -15,6 +15,7 @@ import { Coffee, Check } from 'lucide-react';
 import type { CartLine } from '@/features/pos/types';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 interface CartSnapshot {
   lines: CartLine[];
@@ -78,7 +79,7 @@ const DisplayPage: React.FC = () => {
           <Coffee className="h-10 w-10 text-amber-400" /> {orgName}
         </div>
         <div className="text-2xl text-slate-300 font-mono">
-          {new Date().toLocaleString()}
+          {dateTime(new Date())}
         </div>
       </div>
 

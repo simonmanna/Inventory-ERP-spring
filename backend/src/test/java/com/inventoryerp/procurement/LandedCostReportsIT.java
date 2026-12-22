@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.inventory.application.StockMove;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 /** Landed cost LC-6 reports (ADR-S053): every figure hand-computed from the scenario in the display name. */
 class LandedCostReportsIT extends LandedCostFixtures {
 
-    String today = LocalDate.now().toString();
+    String today = demoToday().toString();
 
     JsonNode report(String kind) {
         return ok(200, "GET", "/procurement/landed-cost-reports/analysis/" + kind + "?from=" + today + "&to=" + today,
@@ -150,7 +149,7 @@ class LandedCostReportsIT extends LandedCostFixtures {
         // Output 10 × 200 = 2000 at receipt + 400 landed waiting in WIP → 2400 / 10 = 240 per output unit.
         assertThat(new BigDecimal(r.get("costPerOutputUnit").asString())).isEqualByComparingTo("240");
         // carry the 400 on to the output: nothing of this test waits in the shared WIP for another suite's run
-        String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        String today = demoToday().toString();
         Res carried = call("POST", "/costing/cost-adjustment-runs", Map.of("from", today, "to", today), key());
         assertThat(carried.status()).as(carried.raw().body()).isIn(200, 201);
     }

@@ -11,6 +11,7 @@ import com.inventoryerp.core.application.ProductCostingPolicy;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -309,7 +310,7 @@ public class InventoryCostPolicyService implements ProductCostingPolicy {
     public void activateDue() {
         List<Map<String, Object>> due = jdbc.sql("SELECT id, \"organizationId\", \"effectiveFrom\", code FROM"
                 + " \"InventoryCostPolicy\" WHERE status = 'approved' AND \"effectiveFrom\" <= ? ORDER BY \"effectiveFrom\"")
-                .param(LocalDate.now(ZoneOffset.UTC).plusDays(1)).query().listOfRows();
+                .param(BusinessZone.today().plusDays(1)).query().listOfRows();
         for (Map<String, Object> d : due) {
             String orgId = (String) d.get("organizationId");
             try {
@@ -503,7 +504,7 @@ public class InventoryCostPolicyService implements ProductCostingPolicy {
     private static Instant effectiveInstant(Map<String, Object> p) {
         Object from = p.get("effectiveFrom");
         LocalDate day = from instanceof LocalDate d ? d : from instanceof java.sql.Date sd ? sd.toLocalDate()
-                : from == null ? null : LocalDate.parse(from.toString().substring(0, 10));
+                : from == null ? null : BusinessZone.date(from.toString());
         return day == null ? Instant.now() : day.atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
     }
 
@@ -598,8 +599,7 @@ public class InventoryCostPolicyService implements ProductCostingPolicy {
         }
         LocalDate day;
         try {
-            day = LocalDate.parse(in.effectiveFrom().trim().length() > 10 ? in.effectiveFrom().trim().substring(0, 10)
-                    : in.effectiveFrom().trim());
+            day = BusinessZone.date(in.effectiveFrom().trim());
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest("effectiveFrom must be a date (YYYY-MM-DD)");
         }
@@ -623,7 +623,7 @@ public class InventoryCostPolicyService implements ProductCostingPolicy {
         if (v instanceof java.sql.Date d) {
             return d.toLocalDate();
         }
-        return LocalDate.parse(v.toString().substring(0, 10));
+        return BusinessZone.date(v.toString());
     }
 
     private static String blank(String v) {

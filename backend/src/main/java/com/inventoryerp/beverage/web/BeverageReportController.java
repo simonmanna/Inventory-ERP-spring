@@ -1,6 +1,7 @@
 package com.inventoryerp.beverage.web;
 
 import com.inventoryerp.beverage.application.BeverageReportService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.kernel.security.Permissions;
@@ -24,10 +25,10 @@ public class BeverageReportController {
 
     private record Range(Instant from, Instant to) {}
 
-    /** {@code to} defaults to now, {@code from} to 30 days before {@code to}. */
+    /** Whole days of the company; {@code to} defaults to now, {@code from} to 30 days before {@code to}. */
     private static Range parseRange(String from, String to) {
-        Instant toDate = to != null && !to.isEmpty() ? EntityPatch.toInstant(to) : Instant.now();
-        Instant fromDate = from != null && !from.isEmpty() ? EntityPatch.toInstant(from)
+        Instant toDate = to != null && !to.isEmpty() ? BusinessZone.until(EntityPatch.toInstant(to)) : Instant.now();
+        Instant fromDate = from != null && !from.isEmpty() ? BusinessZone.from(EntityPatch.toInstant(from))
                 : toDate.minus(Duration.ofDays(30));
         return new Range(fromDate, toDate);
     }

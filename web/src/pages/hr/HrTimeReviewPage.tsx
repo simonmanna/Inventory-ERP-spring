@@ -5,13 +5,14 @@ import { Input } from '@/components/ui/input';
 import { day, fullName, useHrGet, useHrSend, type Page, type Row } from '@/features/hr/hr-pro-api';
 import { tx } from '@/lib/i18n/tx';
 import { DataTable, PageHeader, Section, done, selectClass } from './hr-ui';
+import { localDay } from '@/lib/dates';
 
 /** Time to pay (HP-5): overtime approval and the pre-payroll review of a period. */
 export function HrTimeReviewPage() {
   const { data: periods } = useHrGet<Page>('/hr/payroll/periods', { take: 60 });
   const [periodId, setPeriodId] = useState('');
   const { data: summary, isLoading } = useHrGet<Row>(periodId ? `/hr/time/periods/${periodId}/summary` : null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [range, setRange] = useState({ from: today.slice(0, 8) + '01', to: today, status: 'pending' });
   const { data: ot, isLoading: otLoading } = useHrGet<Page>('/hr/time/overtime', range);
   const [picked, setPicked] = useState<string[]>([]);

@@ -76,9 +76,9 @@ public class SalesAnalyticsService {
     @Transactional(readOnly = true)
     public Map<String, Object> dashboard() {
         access.assertAllBranches();
-        LocalDate first = LocalDate.now(BusinessZone.get()).withDayOfMonth(1);
+        LocalDate first = BusinessZone.today().withDayOfMonth(1);
         LocalDate from12 = first.minusMonths(11);
-        List<Map<String, Object>> lines = revenue.invoiced(from12, LocalDate.now(BusinessZone.get()));
+        List<Map<String, Object>> lines = revenue.invoiced(from12, BusinessZone.today());
         Map<String, BigDecimal[]> byMonth = new LinkedHashMap<>();
         for (int i = 0; i < 12; i++) {
             byMonth.put(from12.plusMonths(i).toString().substring(0, 7), new BigDecimal[] {BigDecimal.ZERO,
@@ -107,7 +107,7 @@ public class SalesAnalyticsService {
         Map<String, Object> overdue = db.row("SELECT count(DISTINCT \"partnerId\") AS customers,"
                 + " COALESCE(sum(\"amountResidual\"), 0) AS total FROM \"Document\" WHERE \"organizationId\" = ? AND"
                 + " \"documentType\" = 'sales_invoice' AND status = 'posted' AND \"amountResidual\" > 0 AND \"dueDate\" <"
-                + " CURRENT_DATE", org());
+                + " company_today()", org());
         List<Map<String, Object>> topCustomers = topCustomers(lines, first);
         List<Map<String, Object>> topCustomers12Months = topCustomers(lines, from12);
         return Obj.of("revenueThisMonth", money(thisMonth), "revenueLastMonth", money(lastMonth), "growthPercent",
@@ -158,7 +158,7 @@ public class SalesAnalyticsService {
             throw ApiException.badRequest("groupBy must be one of: " + String.join(", ", new java.util.TreeSet<>(
                     DIMENSIONS)));
         }
-        LocalDate to = date(toRaw, LocalDate.now(BusinessZone.get()));
+        LocalDate to = date(toRaw, BusinessZone.today());
         LocalDate from = date(fromRaw, to.withDayOfMonth(1).minusMonths(2));
         List<Map<String, Object>> lines = revenue.invoiced(from, to);
         Function<Map<String, Object>, String> key = switch (dim) {
@@ -223,7 +223,7 @@ public class SalesAnalyticsService {
     public Map<String, Object> profitability(String fromRaw, String toRaw) {
         access.assertAllBranches();
         access.assertCost();
-        LocalDate to = date(toRaw, LocalDate.now(BusinessZone.get()));
+        LocalDate to = date(toRaw, BusinessZone.today());
         LocalDate from = date(fromRaw, to.withDayOfMonth(1).minusMonths(2));
         Map<String, BigDecimal[]> acc = new LinkedHashMap<>();
         for (Map<String, Object> l : revenue.invoiced(from, to)) {
@@ -238,8 +238,9 @@ public class SalesAnalyticsService {
         }
         for (Map<String, Object> r : db.rows("SELECT o.\"partnerId\", sum(t.\"freightAmount\") AS freight FROM \"FleetLoad\" t"
                 + " JOIN \"FleetDeliveryOrder\" d ON d.id = t.\"deliveryOrderId\" JOIN \"SalesOrder\" o ON d.\"sourceType\" ="
-                + " 'sales_order' AND o.id = d.\"sourceId\" WHERE t.\"organizationId\" = ? AND t.\"dispatchedAt\" >= ? AND"
-                + " t.\"dispatchedAt\" < ? AND t.\"cancelledAt\" IS NULL AND t.\"freightAmount\" IS NOT NULL GROUP BY"
+                + " 'sales_order' AND o.id = d.\"sourceId\" WHERE t.\"organizationId\" = ? AND"
+                + " company_between(t.\"dispatchedAt\", ?, ?) AND t.\"cancelledAt\" IS NULL AND t.\"freightAmount\""
+                + " IS NOT NULL GROUP BY"
                 + " o.\"partnerId\"", org(), from, to.plusDays(1))) {
             acc.computeIfAbsent(str(r.get("partnerId")), k -> zeros())[4] = dec(r.get("freight"));
         }
@@ -281,7 +282,7 @@ public class SalesAnalyticsService {
     public Map<String, Object> forecast(int monthsRaw) {
         access.assertAllBranches();
         int months = Math.max(1, Math.min(12, monthsRaw));
-        LocalDate first = LocalDate.now(BusinessZone.get()).withDayOfMonth(1);
+        LocalDate first = BusinessZone.today().withDayOfMonth(1);
         BigDecimal history = sum(revenue.invoiced(first.minusMonths(3), first.minusDays(1)), "revenue");
         BigDecimal runRate = history.divide(BigDecimal.valueOf(3), 2, RoundingMode.HALF_UP);
         List<LocalDate> buckets = new ArrayList<>();
@@ -305,17 +306,17 @@ public class SalesAnalyticsService {
         }
         Map<String, Object> conv = db.row("SELECT count(*) FILTER (WHERE status NOT IN ('draft', 'cancelled')) AS quotes,"
                 + " count(*) FILTER (WHERE status = 'converted') AS converted FROM \"SalesQuotation\" WHERE"
-                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND \"issueDate\" >= CURRENT_DATE - 90", org());
+                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND \"issueDate\" >= company_today() - 90", org());
         long q = ((Number) conv.get("quotes")).longValue();
         BigDecimal rate = q == 0 ? BigDecimal.ZERO : BigDecimal.valueOf(((Number) conv.get("converted")).longValue())
                 .divide(BigDecimal.valueOf(q), 4, RoundingMode.HALF_UP);
         for (Map<String, Object> r : db.rows("SELECT \"validUntil\" AS due, subtotal FROM \"SalesQuotation\" WHERE"
                 + " \"organizationId\" = ? AND status IN ('approved', 'sent', 'accepted') AND \"deletedAt\" IS NULL AND"
-                + " (\"validUntil\" IS NULL OR \"validUntil\" >= CURRENT_DATE)", org())) {
+                + " (\"validUntil\" IS NULL OR \"validUntil\" >= company_today())", org())) {
             add(f, buckets, (LocalDate) r.get("due"), 1, dec(r.get("subtotal")).multiply(rate));
         }
         for (Map<String, Object> a : db.rows("SELECT a.id, a.\"endDate\" FROM \"SalesAgreement\" a WHERE"
-                + " a.\"organizationId\" = ? AND a.status = 'active' AND a.\"endDate\" >= CURRENT_DATE", org())) {
+                + " a.\"organizationId\" = ? AND a.status = 'active' AND a.\"endDate\" >= company_today()", org())) {
             BigDecimal balance = agreementBalance(str(a.get("id")));
             if (balance.signum() <= 0) {
                 continue;

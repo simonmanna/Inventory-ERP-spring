@@ -1,7 +1,9 @@
 package com.inventoryerp.kernel.tenancy;
 
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -16,7 +18,7 @@ public final class TenantContext {
 
     private TenantContext() {}
 
-    /** Mutable holder; only the permission set changes after creation (authoritative DB set). */
+    /** Mutable holder; only the permission set (authoritative DB set) and the looked-up zone change after creation. */
     public static final class TenantStore {
         private final String organizationId;
         private final String userId;
@@ -25,6 +27,7 @@ public final class TenantContext {
         private final String deviceId;
         private final String branchId;
         private volatile List<String> permissions;
+        private volatile ZoneId zone;
 
         public TenantStore(String organizationId, String userId, String email, String posUserId, String deviceId,
                 String branchId) {
@@ -74,6 +77,21 @@ public final class TenantContext {
 
         public void setPermissions(List<String> permissions) {
             this.permissions = permissions;
+        }
+
+        /** The company's time zone, looked up once per context; read it through {@code BusinessZone.get()}. */
+        public ZoneId zone(Function<String, ZoneId> lookup) {
+            ZoneId known = zone;
+            if (known == null) {
+                known = lookup.apply(organizationId);
+                zone = known;
+            }
+            return known;
+        }
+
+        /** After the company's time zone was changed in this context. */
+        public void forgetZone() {
+            zone = null;
         }
     }
 

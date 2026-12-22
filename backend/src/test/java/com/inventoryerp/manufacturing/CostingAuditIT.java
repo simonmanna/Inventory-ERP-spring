@@ -7,7 +7,6 @@ import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -321,7 +320,7 @@ class CostingAuditIT extends MfgTestSupport {
         stockIn(warehouse, p, 40, 10);
         Snap s = snap();
         String std = ok(201, "POST", "/inventory/standard-costs", Map.of("productId", p, "effectiveFrom",
-                LocalDate.now().toString(), "materialCost", 12, "convertMethod", true)).get("id").asString();
+                demoToday().toString(), "materialCost", 12, "convertMethod", true)).get("id").asString();
         ok(200, "POST", "/inventory/standard-costs/" + std + "/approve", null);
         keyed("/inventory/standard-costs/" + std + "/activate");
         assertBooks(s, moves("stock_valuation", "80", "other", "-80"));
@@ -334,7 +333,7 @@ class CostingAuditIT extends MfgTestSupport {
         stockIn(warehouse, p, 50, 10);
         Snap s = snap();
         String id = ok(201, "POST", "/inventory/revaluations", Map.of("kind", "revaluation", "date",
-                LocalDate.now().toString(), "reason", "Audit", "lines", List.of(Map.of("productId", p, "locationId",
+                demoToday().toString(), "reason", "Audit", "lines", List.of(Map.of("productId", p, "locationId",
                         warehouse, "unitCostAfter", 12)))).get("id").asString();
         keyed("/inventory/revaluations/" + id + "/post");
         assertBooks(s, moves("stock_valuation", "100", "inventory_revaluation", "-100"));

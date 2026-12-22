@@ -10,6 +10,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -220,7 +221,7 @@ public class PurchaseReplenishmentService {
             }
             String branchId = (String) picked.getFirst().get("branchId");
             Map<String, Object> pr = requests.create(new PurchaseRequestsService.CreateInput(null, branchId,
-                    "Replenishment " + java.time.LocalDate.now(), null, lines, null));
+                    "Replenishment " + BusinessZone.today(), null, lines, null));
             jdbc.sql("UPDATE \"ReorderRule\" SET \"lastRaisedAt\" = " + NOW + " WHERE \"organizationId\" = ? AND id ="
                     + " ANY(?::text[])").params(org(), picked.stream().map(s -> (String) s.get("ruleId"))
                     .toArray(String[]::new)).update();

@@ -85,6 +85,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
+import androidx.compose.material.icons.outlined.Lock
 
 // =====================================================================
 // Screen
@@ -573,17 +574,27 @@ internal fun TerminalHeader(
         }
         if (sessionOpen && foreignShiftOwner != null) {
             Spacer(Modifier.height(8.dp))
+            val accents = com.poscafe.pos.ui.theme.LocalPosAccents.current
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(16.dp),
+                color = accents.warningContainer,
+                border = androidx.compose.foundation.BorderStroke(1.dp, accents.warning.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    "Shift opened by $foreignShiftOwner. Close it (More → Close session) and open your own to sell.",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                )
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = accents.warning,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Shift opened by $foreignShiftOwner. Close it (More → Close session) and open your own to sell.",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accents.onWarningContainer,
+                    )
+                }
             }
         }
         if (isRetailMode) {

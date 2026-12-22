@@ -2,6 +2,7 @@ package com.inventoryerp.core.application;
 
 import com.inventoryerp.core.domain.PaymentTerm;
 import com.inventoryerp.core.domain.PaymentTermMethod;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.BaseCrudService;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -13,7 +14,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -218,17 +220,20 @@ public class PaymentTermService {
         }
     }
 
-    /** Pure due-date computation (Odoo "Due" methods); local midnight in {@code zone}. */
+    /**
+     * Pure due-date computation (Odoo "Due" methods) from the calendar day of {@code base} in {@code zone}. A due date is
+     * a date without a time, so it is midnight UTC like a typed one (ADR-S105); Nest stored local midnight, which read as
+     * the day before in every other zone.
+     */
     public static Instant computeDueDate(PaymentTermMethod method, int netDays, Instant base, ZoneId zone) {
-        LocalDate day = ZonedDateTime.ofInstant(base, zone).toLocalDate();
-        if (method == PaymentTermMethod.IMMEDIATE) {
-            return day.atStartOfDay(zone).toInstant();
-        }
-        if (method == PaymentTermMethod.END_OF_FOLLOWING_MONTH) {
-            LocalDate eom = day.plusMonths(1).withDayOfMonth(day.plusMonths(1).lengthOfMonth());
-            return eom.plusDays(netDays).atStartOfDay(zone).toInstant();
-        }
-        return day.plusDays(netDays).atStartOfDay(zone).toInstant();
+        LocalDate day = BusinessZone.dateOnly(base) ? base.atOffset(ZoneOffset.UTC).toLocalDate()
+                : base.atZone(zone).toLocalDate();
+        LocalDate due = switch (method) {
+            case IMMEDIATE -> day;
+            case END_OF_FOLLOWING_MONTH -> day.plusMonths(1).with(TemporalAdjusters.lastDayOfMonth()).plusDays(netDays);
+            default -> day.plusDays(netDays);
+        };
+        return due.atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
     private PaymentTerm find(String id) {

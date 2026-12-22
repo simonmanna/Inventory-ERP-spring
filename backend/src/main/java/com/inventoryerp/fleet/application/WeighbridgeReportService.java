@@ -28,8 +28,8 @@ public class WeighbridgeReportService {
             "station", new String[] {"t.\"stationId\"", "s.code || ' — ' || s.name"},
             "vehicle", new String[] {"t.\"registrationPlate\"", "t.\"registrationPlate\""},
             "subject", new String[] {"t.\"subjectType\"", "t.\"subjectType\""},
-            "day", new String[] {"to_char(t.\"completedAt\", 'YYYY-MM-DD')", "to_char(t.\"completedAt\", 'YYYY-MM-DD')"},
-            "month", new String[] {"to_char(t.\"completedAt\", 'YYYY-MM')", "to_char(t.\"completedAt\", 'YYYY-MM')"});
+            "day", new String[] {"to_char(company_day(t.\"completedAt\"), 'YYYY-MM-DD')", "to_char(company_day(t.\"completedAt\"), 'YYYY-MM-DD')"},
+            "month", new String[] {"to_char(company_day(t.\"completedAt\"), 'YYYY-MM')", "to_char(company_day(t.\"completedAt\"), 'YYYY-MM')"});
 
     private final FleetDb db;
 

@@ -65,7 +65,7 @@ public class ProcurementKpiService {
         List<Object> sumParams = new ArrayList<>();
         StringBuilder sumWhere = orderWhere(v, sumParams);
         AnalyticsView.equal(sumWhere, sumParams, "l.\"productId\"", f.productId());
-        List<Map<String, Object>> spend = SqlRows.list(jdbc.sql("SELECT to_char(po.\"orderDate\", 'YYYY-MM') AS period,"
+        List<Map<String, Object>> spend = SqlRows.list(jdbc.sql("SELECT to_char(company_day(po.\"orderDate\"), 'YYYY-MM') AS period,"
                 + " count(DISTINCT po.id) AS orders, COALESCE(SUM(" + NET_VALUE + "), 0) AS spend" + LINES + sumWhere
                 + " GROUP BY 1 ORDER BY 1").params(sumParams));
         Map<String, Object> scorecard = suppliers.report(v.fromText(), v.toText(), f.partnerId(), v.branchIds());
@@ -130,7 +130,7 @@ public class ProcurementKpiService {
         StringBuilder where = orderWhere(v, params);
         where.append(" AND l.\"productId\" = ANY(?::text[])");
         params.add(top);
-        return SqlRows.list(jdbc.sql("SELECT l.\"productId\", p.name AS \"productName\", to_char(po.\"orderDate\","
+        return SqlRows.list(jdbc.sql("SELECT l.\"productId\", p.name AS \"productName\", to_char(company_day(po.\"orderDate\"),"
                 + " 'YYYY-MM') AS period, SUM(l.quantity) AS quantity, SUM(l.\"unitPrice\" * l.quantity *"
                 + " po.\"exchangeRate\") AS value" + LINES + where + " GROUP BY 1, 2, 3 ORDER BY 3").params(params));
     }

@@ -2,6 +2,7 @@ package com.inventoryerp.plm.application;
 
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.sequence.SequenceService;
@@ -210,7 +211,7 @@ public class PlmRequestService {
         rows.forEach(r -> {
             Object due = r.get("dueDate");
             r.put("overdue", due != null && Set.of("new", "accepted").contains(str(r, "status"))
-                    && java.time.LocalDate.parse(due.toString().substring(0, 10)).isBefore(today));
+                    && BusinessZone.date(due.toString()).isBefore(today));
             r.put("product", p.get(str(r, "productId")));
             r.put("requestedByName", names.get(str(r, "requestedById")));
             r.put("reviewedByName", names.get(str(r, "reviewedById")));

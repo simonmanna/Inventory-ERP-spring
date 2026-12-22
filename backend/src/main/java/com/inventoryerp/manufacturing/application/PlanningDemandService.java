@@ -76,7 +76,7 @@ public class PlanningDemandService {
     }
 
     private Horizon horizon(String from, String to) {
-        LocalDate f = parse(from) != null ? parse(from) : LocalDate.now(BusinessZone.get());
+        LocalDate f = parse(from) != null ? parse(from) : BusinessZone.today();
         LocalDate t = parse(to) != null ? parse(to) : f.plusDays(DEFAULT_DAYS);
         if (t.isBefore(f)) {
             throw ApiException.badRequest("to must not be before from");
@@ -89,7 +89,7 @@ public class PlanningDemandService {
             return null;
         }
         try {
-            return LocalDate.parse(d.length() > 10 ? d.substring(0, 10) : d);
+            return BusinessZone.date(d);
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest("from / to must be ISO dates (YYYY-MM-DD)");
         }

@@ -141,6 +141,33 @@ class NotificationRoutingIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("a trip without a linked driver still tells the users added to the route")
+    void tripWithoutLinkedDriver() {
+        String yardBoss = user("yard-boss");
+        String order = UUID.randomUUID().toString();
+        String trip = UUID.randomUUID().toString();
+        String customer = UUID.randomUUID().toString();
+        // the seeded warehouse: another one would take away the default other tests rely on
+        String yard = jdbc.sql("SELECT id FROM \"InventoryLocation\" WHERE \"organizationId\" = ? AND code = 'MAIN'")
+                .param(demoOrg).query(String.class).single();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\", \"updatedAt\")"
+                + " VALUES (?, ?, ?, 'Trip customer', true, now())").params(customer, demoOrg, "NR-" + suffix()).update();
+        jdbc.sql("INSERT INTO \"FleetDeliveryOrder\" (id, \"organizationId\", code, \"partnerId\", \"sourceType\","
+                + " \"locationId\", \"requestedDate\", \"updatedAt\") VALUES (?, ?, ?, ?, 'manual', ?, current_date, now())")
+                .params(order, demoOrg, "NRD-" + suffix(), customer, yard).update();
+        jdbc.sql("INSERT INTO \"FleetLoad\" (id, \"organizationId\", code, \"deliveryOrderId\", sequence,"
+                + " \"locationId\", \"plannedDate\", \"updatedAt\") VALUES (?, ?, ?, ?, 1, ?, current_date, now())")
+                .params(trip, demoOrg, "NRT-" + suffix(), order, yard).update();
+        ok(200, "PUT", "/notification-routing/events/fleet.trip.dispatched", route(true, List.of("driver"), List.of(),
+                List.of(yardBoss), List.of("in_app")));
+        Map<String, Object> event = new HashMap<>(Map.of("organizationId", demoOrg, "loadId", trip));
+        event.put("driverId", null);
+        assertThat(router.route(new OutboxDelivery(UUID.randomUUID().toString(), "fleet.trip.dispatched", null,
+                mapper.valueToTree(event)))).isEqualTo(1);
+        assertThat(inbox(yardBoss, "fleet.trip.dispatched")).hasSize(1);
+    }
+
+    @Test
     @DisplayName("an organization picks parties, adds roles and users, picks channels, switches events off")
     void settingsChangeTheRoute() {
         String assignee = user("assignee");

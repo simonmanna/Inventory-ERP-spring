@@ -1580,13 +1580,11 @@ public class PosReceiptsService {
         Instant to = validDate(dateTo);
         if (from != null) {
             where.append(" AND i.\"issueDate\" >= ?");
-            params.add(SqlRows.ts(from));
+            params.add(SqlRows.ts(BusinessZone.from(from)));
         }
         if (to != null) {
-            Instant end = java.time.LocalDateTime.of(to.atZone(BusinessZone.get()).toLocalDate(),
-                    java.time.LocalTime.of(23, 59, 59, 999_000_000)).atZone(BusinessZone.get()).toInstant();
-            where.append(" AND i.\"issueDate\" <= ?");
-            params.add(SqlRows.ts(end));
+            where.append(" AND i.\"issueDate\" < ?");
+            params.add(SqlRows.ts(BusinessZone.end(BusinessZone.day(BusinessZone.until(to)))));
         }
         List<Object> pp = new ArrayList<>(params);
         pp.add(pageSize);

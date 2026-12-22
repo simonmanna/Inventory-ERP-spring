@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.inventory.audit.InventoryAuditSupport;
 import com.inventoryerp.invoicing.web.InvoiceController;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +74,7 @@ class DeliveryLifecycleIT extends InventoryAuditSupport {
     }
 
     String today() {
-        return LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).toString();
+        return companyToday().toString();
     }
 
     record Delivered(String invoice, String deliveryOrder, String product, String customer) {}
@@ -388,5 +387,123 @@ class DeliveryLifecycleIT extends InventoryAuditSupport {
         money("/sales/returns/" + r + "/receive", Map.of("locationId", main));
         assertThat(onHand(p, main)).isEqualByComparingTo("50");
         assertClean();
+    }
+
+    // ------------------------------------------------------------------ readiness 2026-12-20
+
+    @Test
+    @DisplayName("cancelling an invoice whose delivery order is still open never lets goods leave without a stock issue")
+    void invoiceCancelledWhileDeliveryOpen() {
+        fresh();
+        String customer = partner("Customer", false);
+        String p = product("DLV");
+        receive(p, 50, 100);
+        String invoice = okA(200, "POST", "/invoices", Map.of("partnerId", customer, "issueDate", today(), "lines",
+                List.of(Map.of("productId", p, "quantity", 10, "unitPrice", 200)))).get("id").asString();
+        okA(200, "POST", "/invoices/" + invoice + "/post", null);
+        assertThat(onHand(p, main)).as("the posted invoice issued 10").isEqualByComparingTo("40");
+        JsonNode order = okA(201, "POST", "/fleet/delivery-orders/from-invoice", Map.of("sourceId", invoice,
+                "locationId", main));
+        assertThat(order.get("stockMode").asString()).isEqualTo("invoiced");
+        String t = trip(order.get("id").asString(), null);
+        Res cancelled = moneyRes("/invoices/" + invoice + "/cancel", Map.of("reason", "Wrong price"));
+        BigDecimal afterCancel = onHand(p, main);
+        Res left = moneyRes("/fleet/trips/" + t + "/dispatch", null);
+        BigDecimal afterDispatch = onHand(p, main);
+        assertThat(cancelled.status()).as(cancelled.raw().body()).isEqualTo(409);
+        assertThat(msg(cancelled)).contains("still carries the goods of this invoice");
+        assertThat(afterCancel).isEqualByComparingTo("40");
+        assertThat(left.status()).as(left.raw().body()).isLessThan(300);
+        assertThat(afterDispatch).as("issued once, by the invoice").isEqualByComparingTo("40");
+        assertClean();
+    }
+
+    @Test
+    @DisplayName("once its delivery order is cancelled the invoice can be cancelled, and the stock is back")
+    void invoiceCancelledAfterDeliveryOrder() {
+        fresh();
+        String customer = partner("Customer", false);
+        String p = product("DLV");
+        receive(p, 50, 100);
+        String invoice = okA(200, "POST", "/invoices", Map.of("partnerId", customer, "issueDate", today(), "lines",
+                List.of(Map.of("productId", p, "quantity", 10, "unitPrice", 200)))).get("id").asString();
+        okA(200, "POST", "/invoices/" + invoice + "/post", null);
+        String order = okA(201, "POST", "/fleet/delivery-orders/from-invoice", Map.of("sourceId", invoice, "locationId",
+                main)).get("id").asString();
+        okA(201, "POST", "/fleet/delivery-orders/" + order + "/cancel", Map.of("reason", "Wrong price"));
+        money("/invoices/" + invoice + "/cancel", Map.of("reason", "Wrong price"));
+        assertThat(onHand(p, main)).isEqualByComparingTo("50");
+        assertClean();
+    }
+
+    @Test
+    @DisplayName("an invoice whose delivery order was closed short can get a new delivery order for the rest")
+    void redeliverAfterShortClose() {
+        fresh();
+        Delivered d = invoiceWithDeliveryOrder(10);
+        String t = trip(d.deliveryOrder(), 6);
+        JsonNode dispatched = dispatch(t);
+        money("/fleet/trips/" + t + "/proof-of-delivery", pod(dispatched, 6, 0));
+        okA(200, "POST", "/invoices/" + d.invoice() + "/post", null);
+        okA(201, "POST", "/fleet/delivery-orders/" + d.deliveryOrder() + "/close", Map.of("reason", "Second truck"));
+        assertThat(data(d.invoice(), "stockAwaitingDelivery")).isNotNull();
+        Res again = api("POST", "/fleet/delivery-orders/from-invoice", Map.of("sourceId", d.invoice(), "locationId",
+                main));
+        assertThat(again.status()).as(again.raw().body()).isEqualTo(201);
+        assertThat(dec(again.body().get("lines").get(0).get("orderedQty").asString())).isEqualByComparingTo("4");
+        String t2 = trip(again.body().get("id").asString(), null);
+        money("/fleet/trips/" + t2 + "/proof-of-delivery", pod(dispatch(t2), 4, 0));
+        assertThat(onHand(d.product(), main)).isEqualByComparingTo("40");
+        assertClean();
+    }
+
+    @Test
+    @DisplayName("a transport charge whose invoice was cancelled is billed again, once, with the goods")
+    void transportChargeBilledAgain() {
+        fresh();
+        String customer = partner("Customer", false);
+        String p = product("DLV");
+        receive(p, 50, 100);
+        // per tonne with a minimum, on a product without weight data: the minimum is a lump sum
+        okA(201, "POST", "/fleet/delivery-charge-rules", Map.of("name", "Haul", "basis", "per_tonne", "rate", 10,
+                "minAmount", 500));
+        String order = okA(201, "POST", "/fleet/delivery-orders", Map.of("partnerId", customer, "locationId", main,
+                "requestedDate", today(), "lines", List.of(Map.of("productId", p, "quantity", 5, "unitPrice", 200))))
+                .get("id").asString();
+        String t = trip(order, null);
+        money("/fleet/trips/" + t + "/proof-of-delivery", pod(dispatch(t), 5, 0));
+        JsonNode first = money("/fleet/delivery-orders/" + order + "/invoice", Map.of()).get("invoice");
+        assertThat(dec(first.get("totalAmount").asString())).isEqualByComparingTo("1500");
+        Res twice = moneyRes("/fleet/delivery-orders/" + order + "/invoice", Map.of());
+        assertThat(twice.status()).as("nothing left to bill").isEqualTo(400);
+        money("/invoices/" + first.get("id").asString() + "/cancel", Map.of("reason", "Wrong date"));
+        JsonNode open = okA(200, "GET", "/fleet/delivery-orders/" + order, null);
+        assertThat(open.get("chargesInvoiceCancelled").asBoolean()).isTrue();
+        assertThat(open.get("goodsInvoiceCancelled").asBoolean()).isTrue();
+        JsonNode again = money("/fleet/delivery-orders/" + order + "/invoice", Map.of());
+        assertThat(dec(again.get("invoice").get("totalAmount").asString())).isEqualByComparingTo("1500");
+        assertThat(again.get("chargesInvoiceId").asString()).isEqualTo(again.get("invoice").get("id").asString());
+        assertThat(again.get("goodsInvoiceId").asString()).isEqualTo(again.get("invoice").get("id").asString());
+        assertThat(again.get("charges").size()).as("the cancelled charge no longer counts").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a trip of an invoice's delivery order cannot load and dispatch more than the invoice sold")
+    void overloadOnInvoiceDelivery() {
+        fresh();
+        Delivered d = invoiceWithDeliveryOrder(10);
+        String t = trip(d.deliveryOrder(), null);
+        String line = okA(200, "GET", "/fleet/trips/" + t, null).get("lines").get(0).get("id").asString();
+        Res loaded = api("POST", "/fleet/trips/" + t + "/loaded-quantity", Map.of("lines", List.of(Map.of("loadLineId",
+                line, "quantity", 40))));
+        Res left = moneyRes("/fleet/trips/" + t + "/dispatch", null);
+        assertThat(loaded.status()).as(loaded.raw().body()).isEqualTo(201);
+        assertThat(left.status()).as(left.raw().body()).isEqualTo(400);
+        assertThat(msg(left)).contains("more of");
+        assertThat(onHand(d.product(), main)).isEqualByComparingTo("50");
+        okA(201, "POST", "/fleet/trips/" + t + "/loaded-quantity", Map.of("lines", List.of(Map.of("loadLineId", line,
+                "quantity", 10))));
+        dispatch(t);
+        assertThat(onHand(d.product(), main)).isEqualByComparingTo("40");
     }
 }

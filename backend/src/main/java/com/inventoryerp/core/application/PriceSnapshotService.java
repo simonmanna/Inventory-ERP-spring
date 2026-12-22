@@ -1,6 +1,7 @@
 package com.inventoryerp.core.application;
 
 import com.inventoryerp.core.application.PriceListService.PriceQuery;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -43,7 +44,7 @@ public class PriceSnapshotService {
                     "SELECT id, \"productId\", \"variantId\", quantity, \"uomId\", \"unitPrice\", \"discountPercent\", \"taxId\" FROM"
                             + " \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"organizationId\" = ? ORDER BY \"sortOrder\", id"),
             "invoice", new Source(
-                    "SELECT \"partnerId\", \"branchId\", NULL AS \"siteId\", \"issueDate\"::date AS \"on\" FROM \"Document\""
+                    "SELECT \"partnerId\", \"branchId\", NULL AS \"siteId\", company_day(\"issueDate\") AS \"on\" FROM \"Document\""
                             + " WHERE id = ? AND \"organizationId\" = ?",
                     "SELECT id, \"productId\", \"variantId\", quantity, \"uomId\", \"unitPrice\", \"discountPercent\", \"taxId\" FROM"
                             + " \"DocumentLine\" WHERE \"documentId\" = ? AND \"organizationId\" = ? ORDER BY \"lineNumber\", id"),
@@ -86,7 +87,7 @@ public class PriceSnapshotService {
             return 0;
         }
         String partnerId = (String) h.get("partnerId");
-        LocalDate on = h.get("on") instanceof java.sql.Date d ? d.toLocalDate() : LocalDate.now();
+        LocalDate on = h.get("on") instanceof java.sql.Date d ? d.toLocalDate() : BusinessZone.today();
         PricingEngine e = engine.getIfAvailable();
         int written = 0;
         for (Map<String, Object> l : SqlRows.list(jdbc.sql(s.lines()).params(documentId, org()))) {

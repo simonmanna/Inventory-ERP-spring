@@ -15,6 +15,7 @@ import {
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 const selectClass = 'h-9 rounded-md border bg-background px-3 text-sm';
 const EMPTY = { code: '', name: '', payFrequency: 'MONTHLY', anchorDate: '', paymentDay: '0', isDefault: false };
@@ -256,7 +257,7 @@ function AddMembersDialog({ group, onClose }: { group: PayGroup; onClose: () => 
 }
 
 function CalendarCard({ group }: { group: PayGroup }) {
-  const [year, setYear] = useState(new Date().getFullYear());
+  const [year, setYear] = useState(companyClock().getFullYear());
   const { data, isLoading } = usePayCalendar(group.id, year);
   const generate = useGeneratePeriods();
   const lock = usePeriodLock();

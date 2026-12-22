@@ -60,7 +60,7 @@ public class QuarryReportService {
     }
 
     static Window window(LocalDate from, LocalDate to) {
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         LocalDate f = from == null ? today.withDayOfMonth(1) : from;
         LocalDate t = to == null ? today : to;
         if (t.isBefore(f)) {

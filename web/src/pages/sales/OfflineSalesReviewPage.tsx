@@ -16,6 +16,7 @@ import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 
 interface ReviewItem {
@@ -94,7 +95,7 @@ export function OfflineSalesReviewPage() {
                 const link = documentLink(r);
                 return (
                   <tr key={r.id} className="border-t align-top">
-                    <td className="p-2 whitespace-nowrap">{new Date(r.occurredAt ?? r.createdAt).toLocaleString()}</td>
+                    <td className="p-2 whitespace-nowrap">{dateTime(r.occurredAt ?? r.createdAt)}</td>
                     <td className="p-2">{tx(KINDS[r.kind] ?? r.kind)}</td>
                     <td className="p-2">{link ? <Link className="underline" to={link}>{r.documentNumber ?? r.documentId}</Link> : r.documentNumber ?? '—'}</td>
                     <td className="p-2">{r.partnerName ?? '—'}</td>

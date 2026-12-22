@@ -54,12 +54,22 @@ All configuration is environment variables (`.env.example` documents every key).
 Same variable names as POS-CAFE, plus `JDBC_DATABASE_URL`, `DB_USER`, `DB_PASSWORD`,
 `APP_ENCRYPTION_KEY`, S3/SMTP/Twilio/VAPID keys.
 
-Set `APP_TIMEZONE` to the shop's zone (e.g. `Africa/Kampala`). It plays the role of the Nest host's `TZ`:
-receipt/bill/KOT date and time, report "local" days and date-only filters. The JVM and the database session
-stay UTC (stored timestamps do not change). Default `UTC` = a Nest host without `TZ`.
+**Time zones** ([ADR-S105](adr/ADR-S105-company-time-zone.md)). Each company has its own time zone (Settings, stored in
+`Organization.timezone`). It decides "today", report days, weeks and months, due dates and receipts. Set `APP_TIMEZONE`
+to the zone of the installation (e.g. `Africa/Kampala`): a new company starts with it, work without a company uses it,
+and the time filter of the dashboards counts "today" by it (compose passes it on; native: `docs/integrations.md`). Use a
+name, never an offset. The JVM and the database session stay UTC; stored times do not change. Changing a company's zone
+is refused while it would move a posted entry into or out of a closed period.
 
 Optional modules load only when their flag is on (`ENABLE_BEVERAGE`, `ENABLE_HR`, ...; mirror with
 `VITE_ENABLE_*` for the web build) and are then gated per tenant by its `OrganizationModule` rows.
+Performance & Goals (ADR-S104) is an add-on of HR: it is on wherever `ENABLE_HR` is on and needs no variable of its own.
+`ENABLE_PERFORMANCE=false` leaves it out of an installation, and Settings → Modules switches it off for one company. Its
+job `performance-figures` runs at 20 minutes past every hour (`app.performance.figures-cron`) and calculates a company
+once, after that company's midnight. A run that fails is counted in the job metrics and tried again an hour later.
+Figures it could not read keep their last value and are marked on the scorecard.
+Deploying the release and setting a company up: [runbook](runbooks/performance-goals.md).
+
 Beverage control (bar bottle weighing) organization settings, all optional:
 
 | Setting key | Default | Effect |

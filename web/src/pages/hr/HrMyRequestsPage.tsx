@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { Download } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,7 +9,9 @@ import { day, downloadHrFile, fullName, money, useHrGet, useHrSend, type Page, t
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { percent, periodLabel } from '@/pages/performance/perf-format';
 import { DataTable, Field, PageHeader, Section, done, selectClass } from './hr-ui';
+import { companyClock, localDay } from '@/lib/dates';
 
 const CLAIM_TYPES = ['TRANSPORT', 'MEALS', 'MEDICAL', 'PHONE', 'TRAINING', 'TRAVEL', 'OTHER'];
 const PROFILE_FIELDS: [string, string][] = [
@@ -45,7 +48,7 @@ const fail = (err: unknown) => notify.error(apiErrorMessage(err, tx('Could not d
 function Payslips() {
   const { data, isLoading } = useHrGet<Page>('/hr/me/payslips');
   const rows: Row[] = data?.rows ?? [];
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(String(companyClock().getFullYear()));
   return (
     <Section title={tx('Payslips')} actions={<>
       <Input type="number" className="h-8 w-24" aria-label={tx('Year')} value={year} onChange={(e) => setYear(e.target.value)} />
@@ -70,7 +73,7 @@ function Payslips() {
 function Claims() {
   const { data, isLoading } = useHrGet<Page>('/hr/me/claims');
   const post = useHrSend('post');
-  const [f, setF] = useState({ claimType: 'TRANSPORT', amount: '', claimDate: new Date().toISOString().slice(0, 10), description: '' });
+  const [f, setF] = useState({ claimType: 'TRANSPORT', amount: '', claimDate: localDay(), description: '' });
   return (
     <Section title={tx('Claims')}>
       <div className="grid gap-2 md:grid-cols-5">
@@ -192,6 +195,8 @@ export function AppraisalForm({ id, path, submitPath }: { id: string; path: stri
   const [comp, setComp] = useState<Record<string, number>>({});
   const [comments, setComments] = useState('');
   if (!a) return null;
+  // closed scorecards give the goal score; without any the reviewer does, as in every other cycle (HRA-3, HRA-4)
+  const measured = a.performance?.score != null;
   const score = (v: number | undefined, set: (n: number) => void) => (
     <select className={selectClass} value={v ?? ''} onChange={(e) => set(Number(e.target.value))} aria-label={tx('Score')}>
       <option value="">—</option>
@@ -201,7 +206,8 @@ export function AppraisalForm({ id, path, submitPath }: { id: string; path: stri
   return (
     <Section title={`${tx('Appraisal')} · ${a.cycle?.name ?? ''}`}>
       <p className="text-xs text-muted-foreground">{tx('1 = well below expectations, 3 = meets, 5 = far exceeds.')}</p>
-      {(a.goals ?? []).map((g: Row) => (
+      {a.performance && <AppraisalScorecards performance={a.performance} />}
+      {!measured && (a.goals ?? []).map((g: Row) => (
         <div key={g.id} className="flex items-center justify-between gap-2 text-sm">
           <span>{g.title} <span className="text-muted-foreground">({g.weight}%)</span></span>
           {score(goal[g.id] ?? a.goalScores?.[g.id], (n) => setGoal({ ...goal, [g.id]: n }))}
@@ -215,9 +221,35 @@ export function AppraisalForm({ id, path, submitPath }: { id: string; path: stri
       ))}
       <Field label={tx('Comments')}><Input value={comments} onChange={(e) => setComments(e.target.value)} /></Field>
       <Button disabled={a.status === 'FINALIZED' || post.isPending} onClick={() => post.mutate({ path: submitPath, body: {
-        goalScores: { ...(a.goalScores ?? {}), ...goal }, competencyScores: { ...(a.competencyScores ?? {}), ...comp }, comments: comments || undefined,
+        goalScores: measured ? {} : { ...(a.goalScores ?? {}), ...goal }, competencyScores: { ...(a.competencyScores ?? {}), ...comp }, comments: comments || undefined,
       } }, done(tx('Appraisal submitted')))}>{tx('Submit')}</Button>
       <input type="hidden" value={id} />
     </Section>
+  );
+}
+
+/** The closed scorecards behind the goal score, or why the reviewer still gives it. */
+function AppraisalScorecards({ performance: p }: { performance: Row }) {
+  const name = (c: Row) => periodLabel(p.periodType, c.startDate, c.endDate);
+  const cards: Row[] = p.scorecards ?? [];
+  const reopened: Row[] = p.reopened ?? [];
+  if (!p.available && !cards.length) return <p className="text-sm text-muted-foreground">{tx('Performance & Goals is switched off, so the goals are scored by hand.')}</p>;
+  return (
+    <div className="space-y-2 rounded-lg border p-3 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-medium">{tx('Scorecards: {{n}} of {{m}} closed', { n: cards.length, m: p.periods })}</span>
+        {p.score != null && <span className="tabular-nums">{tx('Average {{average}}: {{rating}}, score {{score}}', { average: percent(Number(p.average)), rating: p.rating ?? '—', score: p.score })}</span>}
+      </div>
+      {cards.length === 0 ? <p className="text-muted-foreground">{tx('None is closed yet, so the goals are scored by hand.')}</p> : (
+        <ul className="flex flex-wrap gap-x-4 gap-y-1">
+          {cards.map((c) => (
+            <li key={c.id}><Link className="text-primary hover:underline" to={`/performance/scorecards/${c.id}`}>{name(c)}</Link> <span className="tabular-nums">{percent(Number(c.overall))}</span></li>
+          ))}
+        </ul>
+      )}
+      {reopened.length > 0 && (
+        <p className="text-amber-700 dark:text-amber-400">{tx('Opened again since this appraisal was submitted: {{periods}}. The score stays as it was.', { periods: reopened.map(name).join(', ') })}</p>
+      )}
+    </div>
   );
 }

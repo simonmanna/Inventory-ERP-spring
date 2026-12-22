@@ -349,7 +349,7 @@ public class QuarryExplosiveService {
                     + "; explosives cannot be requested for it");
         }
         Map<String, Object> magazine = requireMagazine(in.magazineId(), false);
-        assertUsable(magazine, LocalDate.now(BusinessZone.get()));
+        assertUsable(magazine, BusinessZone.today());
         String shotfirer = QuarryDb.text(in.shotfirerEmployeeId());
         if (shotfirer == null) {
             shotfirer = (String) blast.get("shotfirerEmployeeId");
@@ -470,7 +470,7 @@ public class QuarryExplosiveService {
         QuarryBlastService.assertOpen(blast, "issued explosives");
         Map<String, Object> magazine = requireMagazine((String) i.get("magazineId"), false);
         Instant now = Instant.now();
-        assertUsable(magazine, LocalDate.ofInstant(now, BusinessZone.get()));
+        assertUsable(magazine, BusinessZone.day(now));
         Map<String, Object> site = sites.requireSite((String) blast.get("siteId"), false);
         Map<String, BigDecimal> byProduct = new LinkedHashMap<>();
         BigDecimal total = BigDecimal.ZERO;

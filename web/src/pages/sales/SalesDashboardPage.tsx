@@ -7,6 +7,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 import { cn } from '@/lib/utils';
 import { useSalesSummary } from '@/features/sales/api';
 import { useReportCatalog, useReportDashboard, useReportLookups, type DashboardTop, type ReportParams } from '@/features/sales/report-center-api';
@@ -22,7 +23,7 @@ const PERIOD_PILLS = ['this_month', 'this_quarter', 'this_year', 'last_12_months
 const hairline = 'color-mix(in srgb, var(--sb-text) 16%, transparent)';
 
 function greeting(): string {
-  const h = new Date().getHours();
+  const h = companyClock().getHours();
   return h < 12 ? tx('Good morning') : h < 18 ? tx('Good afternoon') : tx('Good evening');
 }
 
