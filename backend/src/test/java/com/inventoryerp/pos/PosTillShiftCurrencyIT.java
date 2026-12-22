@@ -219,6 +219,14 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         assertThat(done.body().get("status").asString()).isEqualTo("closed");
         assertThat(done.body().get("varianceStatus").asString()).as("4,620 in all: below the approval threshold")
                 .isEqualTo("pending_review");
+        // the answer states each drawer of another currency, so the till shows the result of the whole count
+        Map<String, JsonNode> answered = new LinkedHashMap<>();
+        done.body().get("currencies").forEach(c -> answered.put(c.get("currency").asString(), c));
+        assertThat(answered.keySet()).containsExactlyInAnyOrder(t.usd(), t.ugx());
+        assertThat(new BigDecimal(answered.get(t.usd()).get("expected").asString())).isEqualByComparingTo("10");
+        assertThat(new BigDecimal(answered.get(t.usd()).get("counted").asString())).isEqualByComparingTo("9");
+        assertThat(new BigDecimal(answered.get(t.usd()).get("difference").asString())).isEqualByComparingTo("-1");
+        assertThat(new BigDecimal(answered.get(t.ugx()).get("difference").asString())).isEqualByComparingTo("100");
 
         Map<String, Object> usdRow = row(t, t.sessionId(), t.usd());
         assertThat(dec(usdRow.get("closingExpected"))).isEqualByComparingTo("10");
@@ -434,6 +442,73 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         assertThat(late.status()).as(late.raw().body()).isEqualTo(200);
         holds(t, t.usdDrawer(), "40", "180000");
         assertThat(entries(t, "cash_session_banking", second)).hasSize(2);
+    }
+
+    // ------------------------------------------------------------------ what the till's dialogs read
+
+    @Test
+    @DisplayName("the till's dialogs are told of each drawer, safe and payment mode held in another currency")
+    void dialogsAreToldOfEachCurrency() {
+        Till t = till();
+        String usdSafe = cashAccount(t.b(), "cash", t.usd());
+        String baseSafe = cashAccount(t.b(), "cash", null);
+        String wallet = cashAccount(t.b(), "mobile_money", t.usd());
+        String baseWallet = cashAccount(t.b(), "mobile_money", null);
+        okAs(t.b(), 201, "POST", "/accounts/pos-payment-methods", Map.of("code", "USDMM" + sfx(), "label", "Dollar wallet",
+                "kind", "mobile_money", "accountId", wallet));
+        okAs(t.b(), 201, "POST", "/accounts/pos-payment-methods", Map.of("code", "MM" + sfx(), "label", "Wallet", "kind",
+                "mobile_money", "accountId", baseWallet));
+        exampleA(t);
+
+        // before a shift: what each drawer of the register holds, in its own currency
+        JsonNode balance = okAs(t.b(), 200, "GET", "/cash-registers/" + t.registerId() + "/drawer-balance", null);
+        Map<String, JsonNode> drawers = new LinkedHashMap<>();
+        balance.get("currencies").forEach(c -> drawers.put(c.get("currencyCode").asString(), c));
+        assertThat(drawers.keySet()).containsExactlyInAnyOrder(t.usd(), t.ugx());
+        assertThat(drawers.get(t.usd()).get("ledger").asString()).isEqualTo("10");
+        assertThat(drawers.get(t.usd()).get("accountId").asString()).isEqualTo(t.usdDrawer());
+        assertThat(drawers.get(t.usd()).get("decimals").asInt()).isEqualTo(2);
+        assertThat(drawers.get(t.ugx()).get("ledger").asString()).isEqualTo("20000");
+
+        // in a shift: the currencies it keeps a drawer in, and which safe is held in which
+        JsonNode targets = okAs(t.b(), 200, "GET", "/cash-sessions/" + t.sessionId() + "/drop-targets", null);
+        List<String> shiftCurrencies = new ArrayList<>();
+        targets.get("currencies").forEach(c -> shiftCurrencies.add(c.get("currency").asString()));
+        assertThat(shiftCurrencies).containsExactlyInAnyOrder(t.usd(), t.ugx());
+        Map<String, JsonNode> safes = new LinkedHashMap<>();
+        targets.get("safes").forEach(a -> safes.put(a.get("id").asString(), a));
+        assertThat(safes.get(usdSafe).get("currencyId").asString()).isEqualTo(t.usd());
+        assertThat(safes.get(baseSafe).has("currencyId")).as("a safe in the company's currency answers as before").isFalse();
+
+        // the open-shift screen: an account held in another currency says so, so that it is not offered as the
+        // source of a float in the company's currency
+        Map<String, JsonNode> sources = new LinkedHashMap<>();
+        okAs(t.b(), 200, "GET", "/pos/payment-accounts", null).forEach(a -> sources.put(a.get("id").asString(), a));
+        assertThat(sources.get(usdSafe).get("currencyId").asString()).isEqualTo(t.usd());
+        assertThat(sources.get(t.usdDrawer()).get("currencyId").asString()).isEqualTo(t.usd());
+        assertThat(sources.get(baseSafe).has("currencyId")).isFalse();
+        assertThat(safes).as("a drawer of another currency is not a safe").doesNotContainKeys(t.usdDrawer(), t.ugxDrawer());
+
+        // the payment modes: only the one whose account is held in another currency names it
+        Map<String, JsonNode> modes = new LinkedHashMap<>();
+        okAs(t.b(), 200, "GET", "/pos/payment-methods", null).forEach(m -> modes.put(m.get("label").asString(), m));
+        assertThat(modes.get("Dollar wallet").get("accountCurrency").asString()).isEqualTo(t.usd());
+        assertThat(modes.get("Wallet").has("accountCurrency")).isFalse();
+        JsonNode configured = okAs(t.b(), 200, "GET", "/accounts/pos-payment-methods", null);
+        configured.forEach(m -> assertThat(m.has("accountCurrency")).as(m.get("label").asString())
+                .isEqualTo("Dollar wallet".equals(m.get("label").asString())));
+
+        // the close of the shift asks what the wallet in the company's currency shows, not the one held in another
+        // currency: what its provider shows is in that currency (it is reconciled in Cash and Banks)
+        Res unchecked = close(t, t.sessionId(), 0, null, null, null);
+        assertThat(unchecked.status()).as(unchecked.raw().body()).isEqualTo(400);
+        assertThat(unchecked.body().get("message").asString()).contains("Enter closing balances for: Wallet (or");
+
+        // a register without a drawer of another currency answers as it always did
+        String plain = okAs(t.b(), 201, "POST", "/cash-registers", Map.of("code", "PL-" + sfx(), "name", "Plain till"))
+                .get("id").asString();
+        assertThat(okAs(t.b(), 200, "GET", "/cash-registers/" + plain + "/drawer-balance", null).has("currencies"))
+                .isFalse();
     }
 
     // ------------------------------------------------------------------ handover

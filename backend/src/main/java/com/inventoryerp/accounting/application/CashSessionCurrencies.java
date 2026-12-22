@@ -70,7 +70,9 @@ public class CashSessionCurrencies {
         List<Map<String, Object>> out = new ArrayList<>();
         jdbc.sql("SELECT m.*, p.\"paymentMethod\"::text AS p_method, p.reference AS p_ref FROM"
                         + " \"CashCurrencyMovement\" m LEFT JOIN \"Payment\" p ON p.id = m.\"paymentId\" WHERE"
-                        + " m.\"organizationId\" = ? AND m.\"cashSessionId\" = ? ORDER BY m.\"createdAt\", m.id")
+                        // a sale and its change carry one time: what came in is listed before what went out
+                        + " m.\"organizationId\" = ? AND m.\"cashSessionId\" = ? ORDER BY m.\"createdAt\","
+                        + " (m.\"movementType\"::text IN ('sale', 'pay_in')) DESC, m.id")
                 .params(organizationId, sessionId)
                 .query((rs, n) -> {
                     String currency = rs.getString("currencyCode");
@@ -109,6 +111,45 @@ public class CashSessionCurrencies {
         this.determination = determination;
         this.rates = rates;
         this.gate = gate;
+    }
+
+    // ------------------------------------------------------------------ before a shift
+
+    /**
+     * The drawers of other currencies a shift on {@code registerId} would open with, and what the ledger says each
+     * holds: the ones {@link #planOpening} would write a row for (offered at the tills, or still holding cash). Read
+     * only; empty for a register without such a drawer, so the answer of an ordinary register does not change.
+     */
+    public List<Map<String, Object>> registerDrawers(String registerId) {
+        String org = org();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Drawer drawer : drawers(org, registerId)) {
+            BigDecimal ledger = ForeignCash.balance(jdbc, org, drawer.accountId(), drawer.currency()).foreign();
+            if (!drawer.offered() && ledger.signum() == 0) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("currencyCode", drawer.currency());
+            row.put("decimals", drawer.decimals());
+            row.put("accountId", drawer.accountId());
+            row.put("ledger", plain(ledger));
+            out.add(row);
+        }
+        return out;
+    }
+
+    /** The currencies a shift keeps a drawer in, with their decimals: what a cash dialog offers. Empty without one. */
+    public List<Map<String, Object>> shiftCurrencies(String sessionId) {
+        return jdbc.sql("SELECT s.\"currencyCode\", c.\"decimalPlaces\" FROM \"CashSessionCurrency\" s JOIN \"Currency\" c"
+                        + " ON c.code = s.\"currencyCode\" LEFT JOIN \"PosTillCurrency\" t ON t.\"organizationId\" ="
+                        + " s.\"organizationId\" AND t.\"currencyCode\" = s.\"currencyCode\" WHERE s.\"organizationId\" = ?"
+                        + " AND s.\"cashSessionId\" = ? ORDER BY coalesce(t.\"sortOrder\", 0), s.\"currencyCode\"")
+                .params(org(), sessionId).query((rs, n) -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("currency", rs.getString(1));
+                    row.put("decimals", rs.getInt(2));
+                    return row;
+                }).list();
     }
 
     // ------------------------------------------------------------------ open

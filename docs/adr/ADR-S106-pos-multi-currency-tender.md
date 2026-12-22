@@ -290,7 +290,7 @@ been reviewed.
 | MC-2 (built) | Tender in a till currency, change legs, refunds, receipts, offline replay | V872 drawer movement type `change`; V873 tender columns on `Payment`, `PosCashOutLine`, `CashCurrencyMovement` |
 | MC-3 (built) | Shift per currency: open, movements, close, over/short, banking, X/Z reports | V874 `CashSessionCurrency` |
 | MC-3.5 (built) | The reconciliation gate: read-only report, integrity check I29, the checks as SQL, the record in `docs/audits/2026-12-22-pos-multi-currency-reconciliation.md` | none |
-| MC-4 | Web tills: payment screen, set-up, shift screens, languages, offline | none |
+| MC-4 (built) | Web tills: payment screen, set-up, shift screens, languages, offline | none |
 | MC-5 | Check in the browser as a cashier, documents | none |
 | later | Android till | planned separately |
 

@@ -624,6 +624,11 @@ public class CashSessionService {
                     "sessionId", sid, "expected", plain(done.expected()), "counted", plain(counted),
                     "variance", plain(done.difference()))));
             Map<String, Object> result = session(sid);
+            // ADR-S106: what each drawer of another currency was counted at, as a handover answers it (absent for a
+            // shift without one), so the till states the result of the whole drawer.
+            if (!done.currencies().isEmpty()) {
+                result.put("currencies", CashSessionCurrencies.views(done.currencies()));
+            }
             BusinessOutcome.record(jdbc, result, true);
             return result;
         });
@@ -810,6 +815,9 @@ public class CashSessionService {
         }
         List<String> missing = new ArrayList<>();
         for (Map<String, Object> m : tracked) {
+            if (!trackedIds.contains(m.get("accountId"))) {
+                continue; // ADR-S106: an account held in another currency is not counted at the close of a shift
+            }
             if (!observed.containsKey(m.get("accountId")) && !uncounted.containsKey(m.get("accountId"))) {
                 missing.add((String) m.get("label"));
             }
@@ -1309,6 +1317,8 @@ public class CashSessionService {
             throw ApiException.forbidden("This cash session belongs to a different cashier");
         }
         String drawer = registerCashAccount(s);
+        String functional = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(organizationId)
+                .query(String.class).optional().orElse(null);
         List<Map<String, Object>> safes = new ArrayList<>();
         List<Map<String, Object>> banks = new ArrayList<>();
         for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, a.\"bankName\", a.\"currencyId\","
@@ -1329,10 +1339,20 @@ public class CashSessionService {
                 row.put("currencyId", a.get("currencyId"));
                 banks.add(row);
             } else {
+                // ADR-S106: a safe held in another currency says so; a safe in the company's own answers as before.
+                Object held = a.get("currencyId");
+                if (held != null && !String.valueOf(held).equalsIgnoreCase(functional)) {
+                    row.put("currencyId", held);
+                }
                 safes.add(row);
             }
         }
-        return body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks);
+        Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks);
+        List<Map<String, Object>> currencies = sessionCurrencies.shiftCurrencies(sessionId);
+        if (!currencies.isEmpty()) {
+            out.put("currencies", currencies);
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ banking / variance / reconcile

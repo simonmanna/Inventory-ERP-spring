@@ -95,6 +95,12 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
         assertThat(usdLeg.get("value").asInt()).isEqualTo(349600);
         assertThat(usdLeg.get("rate").asInt()).isEqualTo(4600);
         assertThat(r.get("changeLines").get(1).get("amount").asInt()).isEqualTo(400);
+        // the drawer's trail lists the notes that came in before the change of the same sale: never below zero
+        JsonNode trail = okAs(t.b(), 200, "GET", "/cash-sessions/" + t.sessionId() + "/movements", null)
+                .get("currencyMovements");
+        assertThat(trail.get(0).get("movementType").asString()).isEqualTo("sale");
+        assertThat(trail.get(0).get("runningTotal").asString()).isEqualTo("100");
+        assertThat(trail.get(1).get("runningTotal").asString()).isEqualTo("24");
 
         String pay = r.get("paymentIds").get(0).asString();
         List<Line> lines = journal(t, pay);
@@ -181,6 +187,32 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
         reconciles(t);
     }
 
+    @Test
+    @DisplayName("a cashier who closes blind is not told what a drawer holds by a refused change; a supervisor is")
+    void blindCashierIsNotToldWhatTheDrawerHolds() {
+        Till t = till();
+        okAs(t.b(), 200, "PATCH", "/pos/settings",
+                Map.of("sharedDrawer", true, "capabilities", Map.of("blindClose", true)));
+        String role = UUID.randomUUID().toString();
+        String[] permissions = {"pos:checkout", "pos:read"};
+        jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
+                        + " VALUES (?, ?, ?, false, ?, now())")
+                .params(role, t.b().org(), "Cashier-" + role, permissions).update();
+        String email = "cashier-" + UUID.randomUUID() + "@blind.test";
+        createUser(t.b().org(), email, "Some@12345", role);
+        Books cashier = new Books(t.b().org(), t.b().code(), login(t.b().code(), email, "Some@12345"), null);
+
+        // 100,000 bill, 330,000 handed over, change asked as 50 USD from an empty USD drawer
+        Res blind = moneyAs(cashier, "POST", "/pos/checkout",
+                sale(t, List.of(tender(t, null, 100000, 330000)), List.of(leg(t, t.usd(), 50))));
+        assertThat(blind.status()).as(blind.raw().body()).isEqualTo(400);
+        assertThat(blind.body().get("message").asString()).isEqualTo(
+                "The " + t.usd() + " drawer does not hold that much; give the rest of the change in " + t.base());
+        assertThat(refused(t, 400, List.of(tender(t, null, 100000, 330000)), List.of(leg(t, t.usd(), 50))))
+                .as("the owner may approve a difference, so the drawer is not hidden from them")
+                .contains("The " + t.usd() + " drawer holds only 0");
+    }
+
     // ------------------------------------------------------------------ refusals
 
     @Test
@@ -246,6 +278,43 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
     }
 
     @Test
+    @DisplayName("a refused sale leaves the request free: the answer says it may be sent again, on a counter sale and"
+            + " on a saved order alike")
+    void refusedSaleMayBeSentAgain() {
+        Till t = till();
+        // a saved order (the cafe till's way): the change asks for more of the company's currency than the drawer holds
+        String orderId = okAs(t.b(), 201, "POST", "/pos/orders", Map.of("orderType", "takeaway", "guestCount", 1,
+                "cashSessionId", t.sessionId(), "lines", List.of(Map.of("productId", t.productId(), "description",
+                        "Meal", "quantity", 1, "unitPrice", 100000)))).get("id").asString();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cashSessionId", t.sessionId());
+        body.put("tenders", List.of(tender(t, t.usd(), 100000, 100)));
+        body.put("change", List.of(leg(t, t.usd(), 76), leg(t, t.base(), 400)));
+        Res shortDrawer = moneyAs(t.b(), "POST", "/pos/orders/" + orderId + "/settle", body);
+        assertThat(shortDrawer.status()).as(shortDrawer.raw().body()).isEqualTo(400);
+        assertThat(shortDrawer.body().get("message").asString()).contains("does not hold enough " + t.base());
+        assertThat(shortDrawer.body().get("safeToRetry").asBoolean()).as("nothing of the attempt was kept").isTrue();
+        // a rate that is no longer the one in force
+        tillRate(t.b(), t.usd(), "4550", "4650");
+        Res oldRate = moneyAs(t.b(), "POST", "/pos/orders/" + orderId + "/settle", body);
+        assertThat(oldRate.status()).as(oldRate.raw().body()).isEqualTo(409);
+        assertThat(oldRate.body().get("code").asString()).isEqualTo("TILL_RATE_CHANGED");
+        assertThat(oldRate.body().get("safeToRetry").asBoolean()).isTrue();
+        // the cashier looks again and pays with what the drawer can give: 100 USD at 4,550, all change in USD and
+        // the rest (455,000 - 100,000 - 76 x 4,650 = 1,600) from the cash of the sale before it
+        baseSale(t);
+        body.put("tenders", List.of(tender(t, t.usd(), 100000, 100)));
+        body.put("change", List.of(leg(t, t.usd(), 76), leg(t, t.base(), 1600)));
+        Res paid = moneyAs(t.b(), "POST", "/pos/orders/" + orderId + "/settle", body);
+        assertThat(paid.status()).as(paid.raw().body()).isEqualTo(200);
+        // a counter sale (the retail till's way) answers a refusal the same way
+        Res counter = moneyAs(t.b(), "POST", "/pos/checkout", sale(t, List.of(tender(t, t.usd(), 100000, 100)),
+                List.of(leg(t, t.base(), 355000 + 999999))));
+        assertThat(counter.status()).as(counter.raw().body()).isEqualTo(400);
+        assertThat(counter.body().get("safeToRetry").asBoolean()).isTrue();
+    }
+
+    @Test
     @DisplayName("a bank or mobile-money tender in another currency goes to an account held in it, and back to it")
     void mobileMoneyInAnotherCurrency() {
         Till t = till();
@@ -299,6 +368,9 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
             sales.add(s);
         }
         assertThat(held(t, t.usdDrawer())[0]).isEqualByComparingTo("75");
+        // the returns screen is told which other currency the sale was paid in: it asks how the money goes back only then
+        assertThat(okAs(t.b(), 200, "GET", "/returns/invoices/" + sales.get(0).get("invoiceId").asString(), null)
+                .get("tenderCurrencies").get(0).asString()).isEqualTo(t.usd());
         tillRate(t.b(), t.usd(), "4700", "4800");
 
         Map<String, Object> notAllowed = new LinkedHashMap<>();
@@ -413,6 +485,8 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
         JsonNode shaped = checkout(t, List.of(tender(t, null, 100000, 120000)), null);
         assertThat(shaped.get("change").asInt()).isEqualTo(20000);
         assertThat(shaped.has("changeLines")).isFalse();
+        assertThat(okAs(t.b(), 200, "GET", "/returns/invoices/" + shaped.get("invoiceId").asString(), null)
+                .has("tenderCurrencies")).isFalse();
         for (JsonNode r : List.of(first.body(), shaped)) {
             String pay = r.get("paymentIds").get(0).asString();
             List<Line> lines = journal(t, pay);

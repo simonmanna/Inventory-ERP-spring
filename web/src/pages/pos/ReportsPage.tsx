@@ -37,6 +37,8 @@ import ReportTable from './ReportTable';
 import type { ReportColumn } from './ReportTable';
 import { sumMoney, fmtDate, fmtTime, humanise } from './report-utils';
 import './pos-pro.css';
+import { ccyAmount } from '@/features/pos/till-currency';
+import type { ReconCurrency } from '@/features/pos/session-reconciliation';
 import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
 
@@ -364,6 +366,55 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
           )}
         </div>
       </div>
+
+      {/* ADR-S106: the shift's drawers of other currencies, each in its own currency. Absent on a shift without one. */}
+      {Array.isArray((report as any).currencies) && (report as any).currencies.length > 0 ? (
+        <div className="pos-report-card" data-testid="report-currencies">
+          <h3>{tx('Other currencies in the drawer')}</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b border-slate-200 text-left text-slate-500">
+                <tr>
+                  <th className="py-1.5 pr-2">{tx('Currency')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Float')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Cash collected')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Change given')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Refunds')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Cash In')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Cash Out')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Expected cash')}</th>
+                  {kind === 'Z' ? <th className="py-1.5 pr-2 text-right">{tx('Counted')}</th> : null}
+                  {kind === 'Z' ? <th className="py-1.5 pr-2 text-right">{tx('Difference')}</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {((report as any).currencies as ReconCurrency[]).map((c) => {
+                  const show = (v: string | number | null | undefined) => (v == null ? '—' : ccyAmount(v, '', c.decimals));
+                  // Safe drops, banking and pay-outs are cash out; a signed adjustment goes to the side it moved,
+                  // so that the row adds up: float + collected - change - refunds + in - out = expected.
+                  const adjust = Number(c.adjustments ?? 0) || 0;
+                  const cashIn = c.payInsTotal == null ? null : Number(c.payInsTotal) + Math.max(adjust, 0);
+                  const cashOut = c.payOutsTotal == null ? null : Number(c.payOutsTotal) + Math.max(-adjust, 0);
+                  return (
+                    <tr key={c.currency} className="border-b border-slate-100" dir="ltr">
+                      <td className="py-1.5 pr-2 font-bold">{c.currency}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(c.openingFloat)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(c.cashCollected)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(c.changeGiven)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(c.cashRefunds)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(cashIn)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(cashOut)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono font-bold">{show(c.closingExpected ?? c.expectedCash)}</td>
+                      {kind === 'Z' ? <td className="py-1.5 pr-2 text-right font-mono">{show(c.closingCounted)}</td> : null}
+                      {kind === 'Z' ? <td className="py-1.5 pr-2 text-right font-mono">{show(c.closingDifference)}</td> : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
 
       <p className="text-sm text-slate-500">{tx('As of')} {dateTime(report.asOf)}</p>
     </div>

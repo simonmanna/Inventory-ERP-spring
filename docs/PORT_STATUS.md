@@ -2378,7 +2378,10 @@ the one before it has been reviewed.
   I29 `currency_drawers`, the checks as SQL). All seven proofs pass:
   [record](audits/2026-12-22-pos-multi-currency-reconciliation.md). `PosTillCurrencyReconciliationIT`. The owner's
   sign-off of the record is open
-- [ ] MC-4: web tills (payment screen, set-up, shift screens, am and ar, offline)
+- [x] MC-4: web tills (payment screen with change suggestions, refund policy, shift open / close / handover /
+  offline close per currency, cash in and out, safe drop and banking per drawer, X and Z report rows, "Till
+  currencies" set-up, drawer accounts per register, am and ar, offline keys). No new route: `accountCurrency` on the
+  payment modes, `currencies[]` on `drawer-balance` and on `drop-targets`. Screens are listed in `docs/spec/pos.md`
 - [ ] MC-5: check in the browser as a cashier; owner approval of the deviations
 - [ ] Android till (planned separately)
 

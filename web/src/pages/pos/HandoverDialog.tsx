@@ -18,6 +18,11 @@ import { apiErrorMessage } from '@/lib/api-error';
 import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
+import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
+import {
+  closingCounts, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
+} from '@/features/pos/currency-drawers';
+import { useTillCurrencies } from '@/features/pos/till-currency-api';
 
 interface Props {
   open: boolean;
@@ -40,6 +45,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const [accountCounts, setAccountCounts] = useState<Record<string, string>>({});
   const [uncounted, setUncounted] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
+  /** ADR-S106: the count of each drawer of another currency. */
+  const [ccyCounts, setCcyCounts] = useState<DrawerCountState>(EMPTY_DRAWER_COUNTS);
 
   const handover = useShiftHandover();
   const { data: expected } = useExpectedCash(open && session ? session.id : undefined);
@@ -53,6 +60,9 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
     () => new Map((recon?.accounts ?? []).map((a) => [a.accountId, Number(a.expected ?? 0)])),
     [recon],
   );
+  // ADR-S106: the drawers this shift keeps in other currencies; the incoming shift opens with what is counted here.
+  const { data: tillData } = useTillCurrencies(session?.cashRegisterId, session?.id, open && !!session);
+  const currencyDrawers = useMemo(() => drawersOfShift(recon?.currencies, tillData), [recon, tillData]);
 
   useEffect(() => {
     if (open) {
@@ -64,6 +74,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       setVarianceReason('');
       setAccountCounts({});
       setUncounted({});
+      setCcyCounts(EMPTY_DRAWER_COUNTS);
       setErr(null);
     }
   }, [open]);
@@ -82,7 +93,9 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const countedNum = Number(counted);
   const hasCount = Number.isFinite(countedNum) && countedNum >= 0;
   const variance = hasCount && !blind ? countedNum - expectedCash : 0;
-  const needsReason = hasCount && !blind && variance !== 0;
+  // ADR-S106: a difference in any other currency needs the reason too.
+  const ccyDiffers = !blind && currencyDrawers.some((d) => Math.abs(drawerDifference(d, ccyCounts) ?? 0) > 1e-9);
+  const needsReason = hasCount && !blind && (variance !== 0 || ccyDiffers);
 
   const submit = async () => {
     setErr(null);
@@ -94,6 +107,12 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
     if (!managerPin) { setErr(tx('Enter the manager\'s PIN')); return; }
     if (approvedById === session.userId || approvedById === incomingUserId) { setErr(tx('The approving manager must be neither the outgoing nor the incoming cashier')); return; }
     if (needsReason && !varianceReason.trim()) { setErr('A variance reason is required when the drawer is off'); return; }
+    const drawerCounts = closingCounts(currencyDrawers, ccyCounts);
+    if (drawerCounts.missing.length > 0) {
+      setErr(tx('Enter what the drawer holds in {{list}}. Enter 0 when it is empty.', { list: drawerCounts.missing.join(', ') }));
+      return;
+    }
+    if (drawerCounts.invalid.length > 0) { setErr(tx('Check the amount entered for {{list}}.', { list: drawerCounts.invalid.join(', ') })); return; }
     const closingAccounts: Record<string, number> = {};
     const uncountedAccounts: Record<string, string> = {};
     for (const a of trackedAccounts) {
@@ -121,6 +140,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
         varianceReason: varianceReason.trim() || undefined,
         closingAccounts: Object.keys(closingAccounts).length ? closingAccounts : undefined,
         uncountedAccounts: Object.keys(uncountedAccounts).length ? uncountedAccounts : undefined,
+        closingCurrencies: drawerCounts.counts.length > 0 ? drawerCounts.counts : undefined,
       });
       toast.success(tx('Register handed over to the incoming cashier'));
       onDone();
@@ -185,6 +205,9 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
             </span>
           </div>
         ) : null}
+
+        <CurrencyDrawerCounts drawers={currencyDrawers} value={ccyCounts} onChange={setCcyCounts} stage="closing"
+          hideExpected={!showClosingAmounts} />
 
         {needsReason ? (
           <div>
