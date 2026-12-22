@@ -567,6 +567,6 @@ class PosSaleIT extends ApiTestSupport {
         // + POS readiness W4: GET /pos/catalog/products, /categories, /resolve-barcode, /variants
         // + ADR-S106 MC-1: 11 till-currency set-up routes (5 /pos/till-currencies, 4 /pos/till-rates,
         //   2 /pos/denominations)
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(271);
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(272);
     }
 }
