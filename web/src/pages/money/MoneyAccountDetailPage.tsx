@@ -7,7 +7,7 @@ import { useCashAccounts, useCashAccountTransactions, type CashAccount } from '@
 import { useMoneyActivity } from '@/features/money/api';
 import { MoneyActivityList } from '@/components/money/MoneyActivityList';
 import { MoneyOperationDialog, type MoneyOperationMode } from '@/components/money/MoneyOperationDialog';
-import { AccountTypeIcon, CategoryBadge, LoadError, MoneyAmount, Pager, StatCard, accountTypeLabel, useOrgTimezone } from '@/components/money/money-ui';
+import { AccountTypeIcon, CategoryBadge, LoadError, MoneyAmount, MoneySectionNav, Pager, StatCard, accountTypeLabel, useOrgTimezone } from '@/components/money/money-ui';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
@@ -52,6 +52,7 @@ export function MoneyAccountDetailPage() {
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-5 p-4 md:p-6">
+      <MoneySectionNav />
       <Link to="/accounts/cash-accounts/accounts" className="inline-flex min-h-[44px] items-center gap-1 text-sm text-primary hover:underline">
         <ArrowLeft className="h-4 w-4" aria-hidden /> {tx('All accounts')}
       </Link>

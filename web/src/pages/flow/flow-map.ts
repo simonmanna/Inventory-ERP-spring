@@ -83,7 +83,7 @@ export const TILES: FlowTile[] = [
   { id: 'reports', section: 'company', label: tx('Reports'), to: '/reports/library', permission: PERMISSIONS.reportLibrary.read, icon: 'BarChart3', tone: 'rose', col: 1, row: 4 },
   { id: 'insights', section: 'company', label: tx('Insights'), to: '/sales/analytics', permission: PERMISSIONS.sales.reportRead, icon: 'LineChart', tone: 'emerald', col: 2, row: 4 },
   // Banking
-  { id: 'bank-cash', section: 'banking', label: tx('Bank & Cash'), to: '/accounts/cash-accounts', permission: PERMISSIONS.account.read, icon: 'Landmark', tone: 'sky', col: 1, row: 1 },
+  { id: 'bank-cash', section: 'banking', label: tx('Cash and Banks'), to: '/accounts/cash-accounts', permission: PERMISSIONS.account.read, icon: 'Landmark', tone: 'sky', col: 1, row: 1 },
   { id: 'reconcile', section: 'banking', label: tx('Bank Reconciliation'), to: '/bank-reconciliation', permission: PERMISSIONS.bankAccount.read, icon: 'GitCompareArrows', tone: 'orange', col: 2, row: 1, count: 'bankLines', countHint: tx('Bank statement lines not matched yet') },
 ];
 

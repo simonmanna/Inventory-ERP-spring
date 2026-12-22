@@ -91,7 +91,6 @@ export function MoneyActivityPage() {
 
   return (
     <MoneyPage
-      title={tx('Money Activity')}
       description={tx('Every movement of money in your cash, bank and mobile-money accounts — what it was, where it went and why.')}
     >
       <section aria-label={tx('Filters')} className="space-y-3 rounded-xl border bg-card p-3 sm:p-4">
