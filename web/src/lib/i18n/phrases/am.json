@@ -238,6 +238,7 @@
   "{{c}} saved": "",
   "{{ccy}} {{face}} pieces": "{{ccy}} {{face}} ብዛት",
   "{{ccy}} amounts take at most {{n}} decimals.": "የ{{ccy}} መጠኖች ቢበዛ {{n}} የአስርዮሽ አሃዞች ይይዛሉ።",
+  "{{ccy}} cash balanced": "የ{{ccy}} ጥሬ ገንዘብ ተመጣጥኗል",
   "{{ccy}} cash moves to or from a cash or bank account held in {{ccy}}, or an account that is not cash or bank.": "የ{{ccy}} ጥሬ ገንዘብ የሚዘዋወረው በ{{ccy}} ወደተያዘ ወይም ከተያዘ የጥሬ ገንዘብ ወይም የባንክ ሂሳብ፣ ወይም ጥሬ ገንዘብም ባንክም ካልሆነ ሂሳብ ጋር ነው።",
   "{{ccy}} counted": "የተቆጠረ {{ccy}}",
   "{{ccy}} drawer account saved": "የ{{ccy}} የመሳቢያ ሂሳብ ተቀምጧል",

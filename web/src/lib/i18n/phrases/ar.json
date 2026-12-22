@@ -238,6 +238,7 @@
   "{{c}} saved": "",
   "{{ccy}} {{face}} pieces": "عدد قطع {{ccy}} {{face}}",
   "{{ccy}} amounts take at most {{n}} decimals.": "مبالغ {{ccy}} تقبل {{n}} خانات عشرية على الأكثر.",
+  "{{ccy}} cash balanced": "نقد {{ccy}} متوازن",
   "{{ccy}} cash moves to or from a cash or bank account held in {{ccy}}, or an account that is not cash or bank.": "نقد {{ccy}} ينتقل إلى أو من حساب نقدي أو بنكي مُمسَك بعملة {{ccy}}، أو حساب ليس نقدياً ولا بنكياً.",
   "{{ccy}} counted": "{{ccy}} المعدود",
   "{{ccy}} drawer account saved": "تم حفظ حساب درج {{ccy}}",

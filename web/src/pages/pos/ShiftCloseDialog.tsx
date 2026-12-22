@@ -1357,19 +1357,22 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 className={
                   'rounded-xl border-2 p-4 text-center ' +
                   (variance === 0
-                    ? 'border-emerald-300 bg-emerald-50'
+                    ? (currencyOff ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50')
                     : variance > 0
                       ? 'border-blue-300 bg-blue-50'
                       : 'border-rose-300 bg-rose-50')
                 }
               >
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  {variance === 0 ? tx('The drawer balanced') : variance > 0 ? tx('Drawer was over') : tx('Drawer was short')}
+                  {/* ADR-S106: with another currency over or short, say which cash it is that balanced. */}
+                  {variance === 0
+                    ? (currencyOff ? tx('{{ccy}} cash balanced', { ccy: orgCur() }) : tx('The drawer balanced'))
+                    : variance > 0 ? tx('Drawer was over') : tx('Drawer was short')}
                 </p>
                 <p
                   className={
                     'mt-1 font-mono text-3xl font-extrabold ' +
-                    (variance === 0 ? 'text-emerald-700' : variance > 0 ? 'text-blue-700' : 'text-rose-700')
+                    (variance === 0 ? (currencyOff ? 'text-amber-700' : 'text-emerald-700') : variance > 0 ? 'text-blue-700' : 'text-rose-700')
                   }
                 >
                   {variance > 0 ? '+' : ''}
