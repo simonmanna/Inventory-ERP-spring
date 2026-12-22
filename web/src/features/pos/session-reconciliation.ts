@@ -37,6 +37,32 @@ export interface OpenOrderSummary {
   totalAmount: string;
 }
 
+/**
+ * ADR-S106: one drawer of another currency on a shift. The cash figures are null for a caller who closes blind; the
+ * count is there once the shift is closed.
+ */
+export interface ReconCurrency {
+  currency: string;
+  decimals: number;
+  accountId?: string;
+  accountCode?: string;
+  accountName?: string;
+  openingFloat: string | null;
+  cashCollected?: string | null;
+  changeGiven?: string | null;
+  cashRefunds?: string | null;
+  payInsTotal?: string | null;
+  payOutsTotal?: string | null;
+  adjustments?: string | null;
+  expectedCash: string | null;
+  ledgerBalance?: string | null;
+  carryingValue?: string | null;
+  closingCounted?: string | null;
+  closingExpected?: string | null;
+  closingDifference?: string | null;
+  closingDifferenceBase?: string | null;
+}
+
 export interface SessionReconciliationData {
   /** null when the server hides the cash figures from this caller (blind close). */
   ledgerCash: string | null;
@@ -51,6 +77,8 @@ export interface SessionReconciliationData {
   issues: string[];
   accounts: ReconAccount[];
   byMethod: { method: string; count: number; total: string }[];
+  /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
+  currencies?: ReconCurrency[];
   report: any;
 }
 

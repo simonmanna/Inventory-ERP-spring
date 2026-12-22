@@ -23,6 +23,8 @@ interface CartSnapshot {
   total: number;
   tendered: number;
   change: number;
+  /** ADR-S106: the change as it is handed over when part of it is in another currency ("USD 76 + SSP 400"). */
+  changeText?: string;
   status: 'idle' | 'building' | 'tendering' | 'paid';
   lastInvoiceNumber?: string;
   lastTotal?: number;
@@ -90,7 +92,7 @@ const DisplayPage: React.FC = () => {
           <div className="text-5xl font-extrabold">{tx('Thank you!')}</div>
           <div className="text-2xl mt-2">{tx('Receipt #')}{snap.lastInvoiceNumber} — {fmt(snap.lastTotal ?? 0)}</div>
           {snap.change > 0 ? (
-            <div className="text-3xl mt-3">{tx('Change:')} <strong>{fmt(snap.change)}</strong></div>
+            <div className="text-3xl mt-3">{tx('Change:')} <strong dir="ltr">{snap.changeText ?? fmt(snap.change)}</strong></div>
           ) : null}
         </div>
       ) : snap.status === 'tendering' && snap.tendered > 0 ? (
@@ -98,7 +100,7 @@ const DisplayPage: React.FC = () => {
           <div className="text-2xl">{tx('Tendered')}</div>
           <div className="text-5xl font-extrabold">{fmt(snap.tendered)}</div>
           {snap.change > 0 ? (
-            <div className="text-3xl mt-3">{tx('Change:')} <strong>{fmt(snap.change)}</strong></div>
+            <div className="text-3xl mt-3">{tx('Change:')} <strong dir="ltr">{snap.changeText ?? fmt(snap.change)}</strong></div>
           ) : null}
         </div>
       ) : snap.lines.length === 0 ? (

@@ -5,6 +5,11 @@ import {
   type PosPaymentMethod as PosMethod,
 } from '@/features/pos/payment-accounts';
 import { orgCur } from '@/features/pos/currency';
+import {
+  amountCovering, amountWithin, canGiveChangeIn, ccyAmount, changeFromAmounts, changePayload, faces, quickTenderAmounts,
+  rateText, suggestChange, tillCurrenciesOn, valueAt, type ChangeLeg,
+} from '@/features/pos/till-currency';
+import { useTillCurrencies } from '@/features/pos/till-currency-api';
 // Multi-tender payment dialog. Maps directly to POST /pos/checkout with `tenders`.
 // Quick-amount buttons, change calculation, manager override for high discounts.
 import React, { useEffect, useMemo, useState } from 'react';
@@ -17,7 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import type { PaymentMethod, PaymentTender } from './types';
+import type { ChangeLegInput, PaymentMethod, PaymentTender } from './types';
 import { tx } from '@/lib/i18n/tx';
 import { settleWithTip, tipMethodsFor, tipPayload, type TipInput, type TipMethod } from '@/features/pos/tips';
 import { giftCardCodeValid, giftCardTenderDefault, giftCardUsed, type GiftCard } from '@/features/pos/retail-extras';
@@ -65,6 +70,13 @@ interface Props {
     transactionDiscountPercent: number;
     /** Cash physically handed over (may exceed total) so the backend can record the change. */
     amountTendered?: number;
+    /**
+     * ADR-S106: how the change is given when part of it is in another currency. With it, or with a tender in another
+     * currency, the cash handed over is on its tender (`tenderAmount`) and `amountTendered` is not sent.
+     */
+    change?: ChangeLegInput[];
+    /** The change in the company's currency, for the caller's own screens (never sent). */
+    changeValue?: number;
     overrideById?: string;
     overridePin?: string;
     /** ADR-S100: a tip taken with this payment (not revenue, never on the invoice). */
@@ -93,15 +105,32 @@ interface Props {
   offline?: boolean;
   /** The organisation's discount approval tier (`discountApproval.tier1`); above it the override button shows. */
   overrideThresholdPercent?: number;
+  /** ADR-S106: the till's register and shift. With them the dialog offers the other currencies the till takes. */
+  cashRegisterId?: string | null;
+  cashSessionId?: string | null;
 }
+
+const EPS = 0.000001;
 
 export const PaymentDialog: React.FC<Props> = ({
   open, total, effectiveDiscountPercent = 0, storeCreditBalance = 0, onRequestOverride, onClose, onSettle,
   creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer, tipsEnabled = false, cashTotal,
-  giftCardsEnabled = false, offline = false, overrideThresholdPercent,
+  giftCardsEnabled = false, offline = false, overrideThresholdPercent, cashRegisterId, cashSessionId,
 }) => {
   const cashDue = cashTotal ?? total;
   const { data: paymentMethods = [] } = usePosPaymentMethods();
+  // ADR-S106: the other currencies this till takes. Without any (the switch is off, no currency has a rate, an older
+  // server) `till` is null and the dialog is the one it always was.
+  // Other currencies are taken by a till with an open shift; a payment recorded elsewhere stays in the company's.
+  const { data: tillData, refetch: refetchTill } = useTillCurrencies(cashRegisterId, cashSessionId, open && !!cashSessionId);
+  const till = tillCurrenciesOn(tillData) ? tillData : null;
+  const baseCode = till?.baseCurrency.currencyCode ?? orgCur();
+  const baseDecimals = till?.baseCurrency.decimals ?? 2;
+  /** The currency of the cash being entered; '' is the company's own. */
+  const [cashCcy, setCashCcy] = useState('');
+  /** How the change is given: '' all in the company's currency, a currency code its suggestion, 'other' typed. */
+  const [changeKey, setChangeKey] = useState('');
+  const [changeAmounts, setChangeAmounts] = useState<Record<string, string>>({});
   /** Configured method chosen within the active kind (the "provider" step). */
   const [methodId, setMethodId] = useState('');
   const [tenders, setTenders] = useState<PaymentTender[]>([]);
@@ -140,6 +169,9 @@ export const PaymentDialog: React.FC<Props> = ({
     setTipMethod('cash');
     setGiftCode('');
     setGiftCard(null);
+    setCashCcy('');
+    setChangeKey('');
+    setChangeAmounts({});
     // Reset only when the dialog opens: a total that moves while it is open (a fresh quote) re-validates the tenders
     // already entered instead of wiping them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -184,6 +216,15 @@ export const PaymentDialog: React.FC<Props> = ({
     ?? (kindMethods.length === 1 ? kindMethods[0] : undefined);
   const unconfigured = needsMethod && kindMethods.length === 0;
   const isCredit = activeKind === 'credit_settlement';
+  /** The currencies cash may be taken in: each one this register has a drawer for. */
+  const cashCurrencies = useMemo(() => (till ? till.currencies.filter((c) => c.hasDrawer !== false && !!c.buy?.rateId) : []), [till]);
+  /** A mobile-money or bank account is held in one currency: the tender is in it, the cashier does not choose. */
+  const accountCcy = (activeKind === 'mobile_money' || activeKind === 'bank') ? selectedMethod?.accountCurrency || '' : '';
+  /** The other currency this tender is in (undefined: the company's own). */
+  const tenderCcy = activeKind === 'cash' ? cashCurrencies.find((c) => c.currencyCode === cashCcy)
+    : accountCcy ? till?.currencies.find((c) => c.currencyCode === accountCcy && !!c.buy?.rateId) : undefined;
+  /** The account is held in a currency this till does not take: the server would refuse the payment. */
+  const accountCcyRefused = !!accountCcy && accountCcy !== baseCode && !tenderCcy;
 
   const paid = useMemo(() => tenders.reduce((s, t) => s + (t.amount || 0), 0), [tenders]);
   /** What the bill is due at with the tenders so far (its cash total once cash is among them). */
@@ -218,6 +259,11 @@ export const PaymentDialog: React.FC<Props> = ({
   const giftLeft = giftCard ? Math.max(0, Number(giftCard.balance) - giftCardUsed(tenders, giftCard.code)) : 0;
   const tenderNum = Number(tendered);
   const tenderValid = Number.isFinite(tenderNum) && tenderNum > 0;
+  /** What the amount typed is worth in the company's currency (the amount itself for the company's own). */
+  const tenderValue = tenderCcy && tenderValid ? valueAt(tenderNum, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals) : tenderNum;
+  /** The most of another currency a payment that cannot give change may take. */
+  const tenderCcyMax = tenderCcy && activeKind !== 'cash'
+    ? amountWithin(kindRemaining, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals) : 0;
   const creditBlocked = activeKind === 'store_credit' && availableCredit <= 0;
   // POS readiness W2b: a method set up with "reference required" needs its transaction id before the tender is
   // added (it was only a hint, so card and wallet payments could not be matched to the provider's statement).
@@ -239,7 +285,18 @@ export const PaymentDialog: React.FC<Props> = ({
     if (isGift && offline) return tx('Gift cards need a connection to the server.');
     if (isGift && !giftCard) return tx('Enter the gift card code and check its balance.');
     if (isGift && giftLeft <= 0) return tx('This gift card has nothing left.');
+    if (accountCcyRefused) return tx('This account is held in {{ccy}}, which this till does not take.', { ccy: accountCcy });
     if (!tenderValid) return tx('Enter the amount to charge.');
+    if (tenderCcy && Number(tenderNum.toFixed(tenderCcy.decimals)) !== tenderNum) {
+      return tx('{{ccy}} amounts take at most {{n}} decimals.', { ccy: tenderCcy.currencyCode, n: tenderCcy.decimals });
+    }
+    if (tenderCcy && !(tenderValue > 0)) return tx('Enter the amount to charge.');
+    if (tenderCcy && activeKind !== 'cash' && tenderValue > kindRemaining + EPS) {
+      return tx('{{v1}} is worth more than what is still owed. Enter at most {{v2}}.', {
+        v1: ccyAmount(tenderNum, tenderCcy.currencyCode, tenderCcy.decimals),
+        v2: ccyAmount(tenderCcyMax, tenderCcy.currencyCode, tenderCcy.decimals),
+      });
+    }
     if (referenceWanted) return tx('Enter the {{method}} transaction id.', { method: selectedMethod?.label ?? '' });
     return null;
   })();
@@ -264,6 +321,23 @@ export const PaymentDialog: React.FC<Props> = ({
     // and none is picked yet; a kind with nothing configured is disabled upstream.
     if (needsMethod && !selectedMethod) {
       setError(`Choose which ${TENDER_KIND_LABEL[activeKind] ?? activeKind} account this payment went to`);
+      return;
+    }
+    if (tenderCcy) {
+      // ADR-S106: the leg is what the money pays of the bill in the company's currency; cash worth more than is owed
+      // gives change, any other method may not be worth more (blockedReason says so before Add is offered).
+      if (blockedReason) return;
+      const amount = Math.min(tenderValue, kindRemaining);
+      if (!(amount > 0)) return;
+      const kind: PaymentMethod = activeKind;
+      setTenders((prev) => [...prev, {
+        method: kind, amount, accountId: kind === 'cash' ? undefined : selectedMethod?.accountId ?? undefined,
+        reference: reference.trim() || undefined,
+        tenderCurrency: tenderCcy.currencyCode, tenderAmount: tenderNum, rateId: tenderCcy.buy!.rateId,
+      }]);
+      setTenderRaw((prev) => [...prev, tenderValue]);
+      setTenderLabels((prev) => [...prev, `${selectedMethod?.label ?? TENDER_KIND_LABEL[kind] ?? kind} · ${ccyAmount(tenderNum, tenderCcy.currencyCode, tenderCcy.decimals)}`]);
+      setTendered(''); setReference(''); setError(null); setCashCcy('');
       return;
     }
     // Cash may exceed the bill (customer overpays → change). The tender LEG stays
@@ -297,13 +371,69 @@ export const PaymentDialog: React.FC<Props> = ({
     setTenderLabels((prev) => prev.filter((_, idx) => idx !== i));
   };
 
+  // ---- ADR-S106: the change, in the currencies the drawer can give
+  /** Cash of each other currency this sale puts in the drawer: it can be given back as change. */
+  const cashIn = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const t of tenders) {
+      if (t.method === 'cash' && t.tenderCurrency) out[t.tenderCurrency] = (out[t.tenderCurrency] ?? 0) + (t.tenderAmount ?? 0);
+    }
+    return out;
+  }, [tenders]);
+  /** The tenders worth more than they pay. The server takes one, and it must be cash. */
+  const overIndexes = tenders.map((t, i) => ((tenderRaw[i] ?? t.amount) > t.amount + EPS ? i : -1)).filter((i) => i >= 0);
+  const overTender = overIndexes.length > 0 ? tenders[overIndexes[overIndexes.length - 1]] : undefined;
+  const changeCurrencies = useMemo(() => (till ? till.currencies.filter(canGiveChangeIn) : []), [till]);
+  const changeOptions = useMemo(
+    () => (till && change > 0 && changeCurrencies.length > 0
+      ? suggestChange({ changeDue: change, till, overCurrency: overTender?.tenderCurrency, cashIn }) : []),
+    [till, change, changeCurrencies, overTender?.tenderCurrency, cashIn],
+  );
+  const typedChange = till && change > 0 && changeKey === 'other'
+    ? changeFromAmounts({ changeDue: change, till, amounts: changeAmounts, cashIn }) : null;
+  const pickedChange = changeOptions.find((o) => o.key === changeKey) ?? changeOptions[0];
+  const changeLegs: ChangeLeg[] = typedChange ? typedChange.legs : pickedChange?.legs ?? [];
+  const changeError = !typedChange?.error ? null
+    : typedChange.error.code === 'over' ? tx('This is worth more than the change due.')
+      : typedChange.error.code === 'short' ? tx('The {{ccy}} drawer does not hold that much.', { ccy: typedChange.error.currency })
+        : tx('{{ccy}} amounts take at most {{n}} decimals.', {
+          ccy: typedChange.error.currency, n: till?.currencies.find((c) => c.currencyCode === typedChange.error!.currency)?.decimals ?? 0,
+        });
+  /** The change as the settle routes take it; undefined when all of it is in the company's currency. */
+  const changeOut = change > 0 ? changePayload(changeLegs, baseCode) : undefined;
+  /** A tender or part of the change is in another currency: the request names what was handed over on each tender. */
+  const named = tenders.some((t) => !!t.tenderCurrency) || !!changeOut;
+  const cashTip = tip?.method === 'cash' ? tip.amount : 0;
+  /** The cash in the company's currency a cash tip (and the change) comes out of. */
+  const baseCashIndex = (() => {
+    const over = overIndexes.find((i) => tenders[i].method === 'cash' && !tenders[i].tenderCurrency);
+    if (over !== undefined) return over;
+    for (let i = tenders.length - 1; i >= 0; i--) if (tenders[i].method === 'cash' && !tenders[i].tenderCurrency) return i;
+    return -1;
+  })();
+  // A cash tip is kept from cash in the company's currency (the server refuses it from other cash).
+  const tipRefused = named && cashTip > 0 && (!!overTender?.tenderCurrency || baseCashIndex < 0);
+  const tooManyOver = named && overIndexes.length > 1;
+
   // A-019: match the backend's ε (1e-6) — the old 0.01 slack let a 1-cent-short
   // tender through to the server, which then 400'd mid-payment.
-  const canSettle = tenders.length > 0 && paid >= due - 0.000001 && !overTendered;
+  const canSettle = tenders.length > 0 && paid >= due - 0.000001 && !overTendered && !changeError && !tipRefused && !tooManyOver;
 
   /** Quick cash: add a cash tender of exactly this handed-over amount. */
   const addQuickCash = (amount: number) => {
     if (activeKind !== 'cash' || cashRemaining <= 0) return;
+    if (tenderCcy) {
+      const value = valueAt(amount, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals);
+      const applied = Math.min(value, cashRemaining);
+      if (!(applied > 0)) return;
+      setTenders((prev) => [...prev, {
+        method: 'cash', amount: applied, tenderCurrency: tenderCcy.currencyCode, tenderAmount: amount, rateId: tenderCcy.buy!.rateId,
+      }]);
+      setTenderRaw((prev) => [...prev, value]);
+      setTenderLabels((prev) => [...prev, `${TENDER_KIND_LABEL.cash ?? 'Cash'} · ${ccyAmount(amount, tenderCcy.currencyCode, tenderCcy.decimals)}`]);
+      setTendered(''); setError(null); setCashCcy('');
+      return;
+    }
     const leg = tenderLeg({ entered: amount, remaining: cashRemaining, method: 'cash' });
     if (!leg) return;
     setTenders((prev) => [...prev, { method: 'cash', amount: leg.amount }]);
@@ -311,22 +441,62 @@ export const PaymentDialog: React.FC<Props> = ({
     setTenderLabels((prev) => [...prev, TENDER_KIND_LABEL.cash ?? 'Cash']);
     setTendered(''); setError(null);
   };
-  const quickCash = activeKind === 'cash' && cashRemaining > 0 ? quickCashAmounts(cashRemaining, orgCur()) : [];
+  /** Quick amounts in the currency being entered. With till currencies the notes come from the server's list. */
+  const quickCash = activeKind !== 'cash' || cashRemaining <= 0 ? []
+    : tenderCcy
+      ? quickTenderAmounts(amountCovering(cashRemaining, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals), faces(tenderCcy), tenderCcy.decimals, 7)
+      : till && faces(till.baseCurrency).length > 0
+        ? quickTenderAmounts(cashRemaining, faces(till.baseCurrency), baseDecimals)
+        : quickCashAmounts(cashRemaining, orgCur());
+
+  /** Pick the currency of the cash; the amount box moves to what is owed in it. */
+  const pickCashCcy = (code: string) => {
+    setCashCcy(code);
+    setError(null);
+    const c = cashCurrencies.find((x) => x.currencyCode === code);
+    setTendered(cashRemaining <= 0 ? '' : String(c ? amountCovering(cashRemaining, c.buy!.rate, c.decimals, baseDecimals) : cashRemaining));
+  };
+  // A mobile-money or bank account held in another currency: the amount box moves to what it may take.
+  useEffect(() => {
+    if (!open || activeKind === 'cash') return;
+    if (tenderCcy) setTendered(tenderCcyMax > 0 ? String(tenderCcyMax) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenderCcy?.currencyCode, activeKind, selectedMethod?.id]);
 
   const settle = async () => {
     if (!canSettle) return;
     try {
       setBusy(true); setError(null);
+      // ADR-S106: with another currency in the sale the cash handed over goes on its own tender: the one that was too
+      // much, or (for a cash tip without change) the last cash in the company's currency.
+      const tendersOut = !named ? tenders : tenders.map((t, i) => {
+        if (i !== baseCashIndex) return t;
+        const extra = Math.max((tenderRaw[i] ?? t.amount) - t.amount, cashTip);
+        return extra > EPS ? { ...t, tenderAmount: t.amount + extra } : t;
+      });
       await onSettle({
-        tenders,
+        tenders: tendersOut,
         transactionDiscountPercent: 0,
         // Only sent when the customer overpaid in cash (or left a cash tip); exact payments omit it.
-        amountTendered,
+        amountTendered: named ? undefined : amountTendered,
+        change: named ? changeOut : undefined,
+        changeValue: change > 0 ? change : undefined,
         overrideById: overrideId,
         overridePin: overridePin,
         tip,
       });
     } catch (e: any) {
+      const refusal = e?.response?.data;
+      if (refusal?.code === 'TILL_RATE_CHANGED') {
+        // The rate moved while the dialog was open: amounts in that currency were worked out at the old one.
+        const code = String(refusal.currency ?? '');
+        const keep = tenders.map((t) => t.tenderCurrency !== code);
+        setTenders((prev) => prev.filter((_, i) => keep[i]));
+        setTenderRaw((prev) => prev.filter((_, i) => keep[i]));
+        setTenderLabels((prev) => prev.filter((_, i) => keep[i]));
+        setChangeKey(''); setChangeAmounts({});
+        void refetchTill();
+      }
       setError(paymentErrorMessage(e, tx('Payment failed')));
     } finally {
       setBusy(false);
@@ -411,7 +581,7 @@ export const PaymentDialog: React.FC<Props> = ({
                       background: active ? `${m.color}15` : '#fff',
                       color: active ? m.color : '#64748b',
                     }}
-                    onClick={() => { setActiveKind(m.key); setMethodId(''); setError(null); }}
+                    onClick={() => { setActiveKind(m.key); setMethodId(''); setError(null); setCashCcy(''); }}
                   >
                     {m.icon}
                     <span className="text-[11px] font-bold">{m.label}</span>
@@ -559,8 +729,31 @@ export const PaymentDialog: React.FC<Props> = ({
                 ) : null}
               </div>
             ) : null}
+            {/* ADR-S106: the currency of the cash, the company's own first. One tap; no rate to type. */}
+            {activeKind === 'cash' && cashCurrencies.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5" data-testid="tender-currencies" role="group" aria-label={tx('Currency of the cash')}>
+                {[{ code: '', label: baseCode }, ...cashCurrencies.map((c) => ({ code: c.currencyCode, label: c.currencyCode }))].map((c) => {
+                  const picked = cashCcy === c.code;
+                  return (
+                    <button
+                      key={c.label}
+                      type="button"
+                      aria-pressed={picked}
+                      onClick={() => pickCashCcy(c.code)}
+                      className={`min-w-[64px] rounded-lg border-2 px-3 py-2 text-sm font-extrabold transition-all ${picked
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
+                    >
+                      {c.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
             <div>
-              <Label>{activeKind === 'cash' ? tx('Cash tendered') : tx('Amount to charge')}</Label>
+              <Label>
+                {activeKind === 'cash' ? tx('Cash tendered') : tx('Amount to charge')}
+                {tenderCcy ? ` (${tenderCcy.currencyCode})` : ''}
+              </Label>
               <Input
                 type="number"
                 value={tendered}
@@ -568,7 +761,7 @@ export const PaymentDialog: React.FC<Props> = ({
                 placeholder="0"
                 className="text-right text-xl h-12 font-mono font-bold"
                 autoFocus={!isGift}
-                disabled={unconfigured || (isGift && (!giftCard || offline))}
+                disabled={unconfigured || accountCcyRefused || (isGift && (!giftCard || offline))}
                 onKeyDown={(e) => {
                   if (e.key !== 'Enter') return;
                   e.preventDefault();
@@ -576,6 +769,12 @@ export const PaymentDialog: React.FC<Props> = ({
                   else addTender();
                 }}
               />
+              {tenderCcy ? (
+                <p className="mt-1 text-xs font-semibold text-slate-600" data-testid="tender-rate-line" dir="ltr">
+                  {ccyAmount(tenderValid ? tenderNum : 0, tenderCcy.currencyCode, tenderCcy.decimals)} = {fmt(tenderValid ? tenderValue : 0)}
+                  <span className="font-normal text-slate-500"> · 1 {tenderCcy.currencyCode} = {baseCode} {rateText(tenderCcy.buy!.rate)}</span>
+                </p>
+              ) : null}
               {quickCash.length > 0 && !unconfigured ? (
                 <div className="flex flex-wrap gap-1.5 mt-2" data-testid="quick-cash">
                   {quickCash.map((a, i) => (
@@ -585,7 +784,7 @@ export const PaymentDialog: React.FC<Props> = ({
                       className="px-2.5 py-1.5 rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100"
                       onClick={() => addQuickCash(a)}
                     >
-                      {i === 0 ? tx('Exact') + ' ' : ''}{Number(a).toLocaleString()}
+                      {i === 0 ? tx('Exact') + ' ' : ''}{tenderCcy ? ccyAmount(a, tenderCcy.currencyCode, tenderCcy.decimals) : Number(a).toLocaleString()}
                     </button>
                   ))}
                 </div>
@@ -625,7 +824,7 @@ export const PaymentDialog: React.FC<Props> = ({
               className="w-full"
               style={{ background: activeTile?.color }}
             >
-              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {selectedMethod?.label ?? activeTile?.label} — {fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : kindRemaining) : Math.min(tenderValid ? tenderNum : kindRemaining, activeKind === 'store_credit' ? Math.min(kindRemaining, availableCredit) : isGift ? Math.min(kindRemaining, giftLeft) : kindRemaining))}
+              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {selectedMethod?.label ?? activeTile?.label} — {tenderCcy ? ccyAmount(tenderValid ? tenderNum : 0, tenderCcy.currencyCode, tenderCcy.decimals) : fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : kindRemaining) : Math.min(tenderValid ? tenderNum : kindRemaining, activeKind === 'store_credit' ? Math.min(kindRemaining, availableCredit) : isGift ? Math.min(kindRemaining, giftLeft) : kindRemaining))}
             </Button>
 
             {/* Never leave a dead button unexplained. */}
@@ -660,6 +859,65 @@ export const PaymentDialog: React.FC<Props> = ({
                 <div className="flex justify-between font-bold text-amber-600"><span>{tx('Change')}</span><span className="font-mono">{fmt(change)}</span></div>
               ) : null}
             </div>
+            {/* ADR-S106: how the change is given. The first choice (all in the company's currency) is already picked. */}
+            {change > 0 && changeCurrencies.length > 0 ? (
+              <div className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 space-y-1.5" data-testid="change-options">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-amber-800">{tx('Give the change as')}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {changeOptions.map((o) => {
+                    const picked = changeKey !== 'other' && pickedChange?.key === o.key;
+                    return (
+                      <button
+                        key={o.key}
+                        type="button"
+                        dir="ltr"
+                        aria-pressed={picked}
+                        onClick={() => setChangeKey(o.key === baseCode ? '' : o.key)}
+                        className={`rounded-md border-2 px-2 py-1.5 text-xs font-bold ${picked
+                          ? 'border-amber-600 bg-white text-amber-800' : 'border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-400'}`}
+                      >
+                        {o.legs.map((l) => ccyAmount(l.amount, l.currency, l.currency === baseCode ? baseDecimals
+                          : till?.currencies.find((c) => c.currencyCode === l.currency)?.decimals ?? 2)).join(' + ')}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    aria-pressed={changeKey === 'other'}
+                    onClick={() => setChangeKey('other')}
+                    className={`rounded-md border-2 px-2 py-1.5 text-xs font-bold ${changeKey === 'other'
+                      ? 'border-amber-600 bg-white text-amber-800' : 'border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-400'}`}
+                  >
+                    {tx('Other')}
+                  </button>
+                </div>
+                {changeKey === 'other' ? (
+                  <div className="space-y-1">
+                    {changeCurrencies.map((c) => (
+                      <div key={c.currencyCode} className="flex items-center gap-1.5">
+                        <span className="w-10 text-xs font-bold text-amber-800">{c.currencyCode}</span>
+                        <Input
+                          type="number" min={0} inputMode="decimal" className="h-8 text-sm text-right font-mono" placeholder="0"
+                          aria-label={tx('Change in {{ccy}}', { ccy: c.currencyCode })}
+                          value={changeAmounts[c.currencyCode] ?? ''}
+                          onChange={(e) => setChangeAmounts((prev) => ({ ...prev, [c.currencyCode]: e.target.value }))}
+                        />
+                      </div>
+                    ))}
+                    {!changeError ? (
+                      <div className="flex justify-between text-xs font-semibold text-amber-800" dir="ltr">
+                        <span>{tx('Rest in {{ccy}}', { ccy: baseCode })}</span>
+                        <span className="font-mono">{fmt(changeLegs.find((l) => l.currency === baseCode)?.amount ?? 0)}</span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+                {changeError ? <p className="text-xs font-semibold text-rose-600">{changeError}</p> : null}
+              </div>
+            ) : null}
+            {tooManyOver ? (
+              <p className="mt-2 text-xs font-semibold text-rose-600">{tx('Only one payment may be more than what is owed. Remove a payment and enter it again.')}</p>
+            ) : null}
             {tipsEnabled && !isCredit ? (
               <div className="mt-2 rounded border border-slate-200 bg-white p-2 space-y-1.5" data-testid="tip-input">
                 <Label className="text-xs text-slate-600">{tx('Tip (not part of the bill)')}</Label>
@@ -679,6 +937,11 @@ export const PaymentDialog: React.FC<Props> = ({
                 </div>
                 {tip ? (
                   <div className="flex justify-between text-xs text-indigo-700"><span>{tx('Tip')}</span><span className="font-mono">{fmt(tip.amount)}</span></div>
+                ) : null}
+                {tipRefused ? (
+                  <p className="text-xs font-semibold text-rose-600">
+                    {tx('A cash tip is taken from {{ccy}} cash. Take it by another method or record the tip on its own.', { ccy: baseCode })}
+                  </p>
                 ) : null}
               </div>
             ) : null}

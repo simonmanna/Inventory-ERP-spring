@@ -28,6 +28,8 @@ export interface PosPaymentMethod {
   accountId: string | null;
   accountName: string | null;
   accountCode: string | null;
+  /** ADR-S106: the currency the account is held in when it is not the company's own (absent otherwise). */
+  accountCurrency?: string | null;
   icon: string;
   sortOrder: number;
   requiresReference: boolean;

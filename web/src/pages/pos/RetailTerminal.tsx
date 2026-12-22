@@ -68,7 +68,8 @@ import { removePending } from '@/features/pos/offline-queue';
 import { posEngine } from '@/features/pos/pos-sync';
 import type { CartLine, DiscountType, PaymentTender } from '@/features/pos/types';
 import { cartReadyToCommit } from '@/features/pos/cart-guard';
-import type { Customer, SettleMode } from './types';
+import type { ChangeLegInput, Customer, SettleMode } from './types';
+import { changeText } from '@/features/pos/till-currency';
 
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import PosLoginScreen from './PosLoginScreen';
@@ -963,7 +964,7 @@ const RetailTerminal: React.FC = () => {
   };
 
   /* Customer display: show "paid / change" after a settle until the next sale starts. */
-  const [displayPaid, setDisplayPaid] = useState<{ total: number; tendered: number; change: number } | null>(null);
+  const [displayPaid, setDisplayPaid] = useState<{ total: number; tendered: number; change: number; changeText?: string } | null>(null);
 
   /** A business refusal (4xx, not "still in progress") committed nothing: release the cart and its key. */
   const releaseAfterRefusal = async (e: any) => {
@@ -1001,7 +1002,7 @@ const RetailTerminal: React.FC = () => {
     }
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error(tx('A current server price quote is required before payment'));
     const isCredit = input.settleMode === 'credit';
     /** The amount this bill is invoiced at: its cash total once cash is among the tenders. */
@@ -1012,19 +1013,26 @@ const RetailTerminal: React.FC = () => {
       ? (() => { const sub = selectSubtotal(useCartStore.getState()); return sub > 0 ? Math.min(100, (transactionDiscountAmount / sub) * 100) : 0; })()
       : transactionDiscountPercent;
     const saleLines = cartToReceiptLines(lines);
-    const handedOver = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0);
+    // ADR-S106: with another currency in the sale the cash handed over is on its tenders; its value is what was
+    // paid plus the change.
+    const handedOver = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0) + (input.changeValue ?? 0);
 
     const finishSale = (res: any) => {
       toast.success(isCredit
         ? settledToast()
-        : tx('Sale {{invoiceNumber}} settled — change {{v2}}', { invoiceNumber: res.invoiceNumber, v2: fmt(res.change ?? 0) }));
+        : tx('Sale {{invoiceNumber}} settled — change {{v2}}', { invoiceNumber: res.invoiceNumber, v2: changeText(res, fmt) }));
       setLastCompleted({
         lines: saleLines, total: billed, invoiceNumber: res.invoiceNumber, invoiceId: res.invoiceId,
         receiptHtml: res.receiptHtml, discountPercent: effectiveTxPct, discountAmount: 0,
         customerName: customer?.name, customerId: customer?.id,
         fiscal: res.fiscal ?? (res.fdn || res.qrCode ? { fdn: res.fdn, verificationCode: res.verificationCode, qrCode: res.qrCode } : null),
       });
-      if (!isCredit) setDisplayPaid({ total: billed, tendered: handedOver, change: Number(res.change ?? 0) });
+      if (!isCredit) {
+        setDisplayPaid({
+          total: billed, tendered: handedOver, change: Number(res.change ?? 0),
+          changeText: res.changeLines?.length ? changeText(res, fmt) : undefined,
+        });
+      }
       // Auto-print (retail.autoPrintReceipt) through the same print route the receipt dialog uses.
       if (retail?.autoPrintReceipt && res.invoiceId) {
         api.post<{ ok: boolean; message?: string }>(`/pos/receipts/${res.invoiceId}/print`)
@@ -1076,6 +1084,7 @@ const RetailTerminal: React.FC = () => {
           orderId: activeOrderId,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
+          change: input.change,
           transactionDiscountPercent: effectiveTxPct,
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
           transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -1114,6 +1123,7 @@ const RetailTerminal: React.FC = () => {
       expectedTotal: billed,
       tenders: input.tenders,
       amountTendered: input.amountTendered,
+      change: input.change,
       transactionDiscountPercent: effectiveTxPct,
       transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
       transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
@@ -1156,7 +1166,7 @@ const RetailTerminal: React.FC = () => {
   }, [displayPaid, lines.length]);
   useEffect(() => {
     const snap = displayPaid && lines.length === 0
-      ? { lines: [], transactionDiscountPercent: 0, total: displayPaid.total, tendered: displayPaid.tendered, change: displayPaid.change, status: 'paid' }
+      ? { lines: [], transactionDiscountPercent: 0, total: displayPaid.total, tendered: displayPaid.tendered, change: displayPaid.change, changeText: displayPaid.changeText, status: 'paid' }
       : { lines, transactionDiscountPercent, total, tendered: 0, change: 0, status: lines.length === 0 ? 'idle' : 'building' };
     try { localStorage.setItem('pos-display-cart', JSON.stringify(snap)); } catch { /* noop */ }
   }, [lines, transactionDiscountPercent, total, displayPaid]);
@@ -1434,7 +1444,8 @@ const RetailTerminal: React.FC = () => {
         customerName={customer?.name} creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
         cashTotal={cashTotal !== total ? cashTotal : undefined}
-        giftCardsEnabled offline={serverUnreachable()} overrideThresholdPercent={discountTier1} />
+        giftCardsEnabled offline={serverUnreachable()} overrideThresholdPercent={discountTier1}
+        cashRegisterId={session?.cashRegisterId} cashSessionId={session?.id} />
       <OverrideDialog open={!!overrideKind} kind={overrideKind ?? 'discount'} title={overrideTitle} onClose={() => onOverrideVerified(null)}
         onVerified={onOverrideVerified} />
       <SerialCaptureDialog request={serialRequest} onDone={(serials) => closeSerials(serials)} onCancel={() => closeSerials(null)} />

@@ -30,18 +30,20 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import {
   useCashRegisters, useDailyReconciliation,
-  useCounterpartAccounts, useOpenSession, useRecordDrawerOpening, useRecordMovement,
+  useCounterpartAccounts, useDropTargets, useOpenSession, useRecordDrawerOpening, useRecordMovement,
   useReconcileDay, useReconcileSession,
   useRegisterOpenSession, useSessionHistory, useSessionMovements, useUpdateVariance,
   type ReconcileDayResult,
 } from '../api';
 import { HandoverDialog } from '../HandoverDialog';
+import { DrawerCurrencyChips } from './DrawerCurrencyChips';
+import { ccyAmount } from '@/features/pos/till-currency';
 import { BankClosedShiftCard, ForceCloseCard } from './ShiftCustodyPanels';
 import { PaymentAccountsPanel } from './PaymentAccountsPanel';
 import { UnsettledTenderNotice } from '@/components/money/UnsettledTenderNotice';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import type {
-  CashMovementItem, CashRegister, CashSession,
+  CashMovementItem, CashRegister, CashSession, CurrencyMovementItem, MovementsResponse,
   SessionDetail, SessionHistoryItem,
 } from '../types';
 import '../pos-pro.css';
@@ -403,12 +405,15 @@ export const CashInOutButton: React.FC<{
   const [reason, setReason] = useState('');
   // W3: read only while the dialog is open; a cashier without account:read gets the safes and banks (no 403 message).
   const { data: counterparts = [] } = useCounterpartAccounts(sessionId, open);
+  // ADR-S106: the shift's drawers of other currencies; '' is the company's own drawer.
+  const { data: dropTargets } = useDropTargets(sessionId, open);
+  const [ccy, setCcy] = useState('');
   const [counterpartAccountId, setCounterpartAccountId] = useState('');
   const [approverEmail, setApproverEmail] = useState('');
   const [managerPin, setManagerPin] = useState('');
   const record = useRecordMovement();
 
-  const reset = () => { setAmount(''); setReason(''); };
+  const reset = () => { setAmount(''); setReason(''); setCcy(''); };
   const close = () => { reset(); setOpen(false); };
 
   const handleSubmit = async () => {
@@ -420,6 +425,7 @@ export const CashInOutButton: React.FC<{
         sessionId,
         movementType: direction,
         amount: amt,
+        currency: ccy || undefined,
         reason: reason.trim(),
         counterpartAccountId, approverEmail: approverEmail || undefined, managerPin: managerPin || undefined,
       });
@@ -457,10 +463,16 @@ export const CashInOutButton: React.FC<{
               <button onClick={close}><X className="h-5 w-5 text-slate-400" /></button>
             </div>
 
+            <DrawerCurrencyChips currencies={dropTargets?.currencies} value={ccy} onChange={setCcy} />
             <div>
-              <Label>{tx('Amount (')}{orgCur()})</Label>
+              <Label>{tx('Amount (')}{ccy || orgCur()})</Label>
               <Input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" autoFocus />
             </div>
+            {ccy ? (
+              <p className="text-xs text-slate-500">
+                {tx('{{ccy}} cash moves to or from a cash or bank account held in {{ccy}}, or an account that is not cash or bank.', { ccy })}
+              </p>
+            ) : null}
 
             <div>
               <Label>{tx('Reason')}</Label>
@@ -490,6 +502,7 @@ const movementIcon = (type: string) => {
   switch (type) {
     case 'sale': return <CircleDollarSign className="h-3.5 w-3.5 text-emerald-600" />;
     case 'refund': return <ArrowRight className="h-3.5 w-3.5 text-rose-500" />;
+    case 'change': return <ArrowRight className="h-3.5 w-3.5 text-amber-600" />;
     case 'supplier_payment': return <Minus className="h-3.5 w-3.5 text-rose-500" />;
     case 'pay_in': return <Plus className="h-3.5 w-3.5 text-emerald-600" />;
     case 'pay_out': return <Minus className="h-3.5 w-3.5 text-amber-600" />;
@@ -502,12 +515,84 @@ const typeLabel = (type: string) => {
   switch (type) {
     case 'sale': return 'Sale';
     case 'refund': return 'Refund';
+    case 'change': return tx('Change given');
     case 'supplier_payment': return tx('Supplier payment');
     case 'pay_in': return tx('Cash In');
     case 'pay_out': return tx('Cash Out');
     case 'adjustment': return 'Adjustment';
     default: return type;
   }
+};
+
+/** Movements that take cash out of a drawer (ADR-S106 adds the change given from it). */
+const takesCashOut = (type: string) => ['refund', 'pay_out', 'supplier_payment', 'change'].includes(type);
+
+/**
+ * ADR-S106: the drawers of other currencies of a shift — what each should hold and every movement of it, in its own
+ * currency. Nothing is shown for a shift without such a drawer.
+ */
+const CurrencyDrawerAudit: React.FC<{ session: MovementsResponse['session']; movements: CurrencyMovementItem[] }> = ({ session, movements }) => {
+  const drawers = session.currencies ?? [];
+  if (drawers.length === 0 && movements.length === 0) return null;
+  const places = (code: string) => drawers.find((d) => d.currency === code)?.decimals ?? 2;
+  return (
+    <div className="mt-4 border-t border-slate-200 pt-3" data-testid="currency-drawer-audit">
+      <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">{tx('Other currencies in the drawer')}</h4>
+      <div className="mb-2 grid grid-cols-1 gap-2 text-sm md:grid-cols-3">
+        {drawers.map((d) => (
+          <div key={d.currency} className="rounded-md border border-slate-200 px-3 py-2" dir="ltr">
+            <div className="font-extrabold text-slate-800">{d.currency}</div>
+            <div className="flex justify-between"><span className="text-slate-500">{tx('Float:')}</span><span className="font-mono">{d.openingFloat == null ? '—' : ccyAmount(d.openingFloat, '', d.decimals)}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">{tx('Expected:')}</span><span className="font-mono font-bold">{(d.closingExpected ?? d.expectedCash) == null ? '—' : ccyAmount((d.closingExpected ?? d.expectedCash) as string, '', d.decimals)}</span></div>
+            {d.closingCounted != null ? (
+              <>
+                <div className="flex justify-between"><span className="text-slate-500">{tx('Counted:')}</span><span className="font-mono font-bold">{ccyAmount(d.closingCounted, '', d.decimals)}</span></div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">{tx('Variance:')}</span>
+                  <span className={'font-mono font-bold ' + (Number(d.closingDifference ?? 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                    {ccyAmount(d.closingDifference ?? 0, '', d.decimals)}
+                  </span>
+                </div>
+              </>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {movements.length > 0 ? (
+        <div className="max-h-60 overflow-x-auto overflow-y-auto">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 border-b border-slate-200 bg-white text-left text-slate-500">
+              <tr>
+                <th className="py-1.5 pr-2">{tx('Time')}</th>
+                <th className="py-1.5 pr-2">{tx('Currency')}</th>
+                <th className="py-1.5 pr-2">{tx('Action')}</th>
+                <th className="py-1.5 pr-2 text-right">{tx('Amount')}</th>
+                <th className="py-1.5 pr-2 text-right">{tx('Balance')}</th>
+                <th className="py-1.5 pr-2">{tx('Reason')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {movements.map((m) => {
+                const out = m.movementType === 'adjustment' ? Number(m.amount) < 0 : takesCashOut(m.movementType);
+                return (
+                  <tr key={m.id} className="border-b border-slate-100">
+                    <td className="py-1.5 pr-2 font-mono text-slate-500">{dateAs(m.createdAt, { timeStyle: 'medium' })}</td>
+                    <td className="py-1.5 pr-2 font-bold">{m.currency}</td>
+                    <td className="flex items-center gap-1 py-1.5 pr-2">{movementIcon(m.movementType)}<span>{typeLabel(m.movementType)}</span></td>
+                    <td className={'py-1.5 pr-2 text-right font-mono font-bold ' + (out ? 'text-rose-600' : 'text-emerald-700')} dir="ltr">
+                      {out ? '-' : '+'}{ccyAmount(Math.abs(Number(m.amount)), '', places(m.currency))}
+                    </td>
+                    <td className="py-1.5 pr-2 text-right font-mono" dir="ltr">{ccyAmount(m.runningTotal, '', places(m.currency))}</td>
+                    <td className="max-w-[200px] truncate py-1.5 pr-2 text-slate-500" title={m.reason ?? ''}>{m.reason ?? '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
+  );
 };
 
 const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
@@ -571,7 +656,7 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
               <td className="py-1.5 pr-2 text-slate-400">—</td>
             </tr>
             {movements.map((m: CashMovementItem) => {
-              const isNegative = m.movementType === 'refund' || m.movementType === 'pay_out' || m.movementType === 'supplier_payment';
+              const isNegative = takesCashOut(m.movementType);
               return (
                 <tr key={m.id} className="border-b border-slate-100">
                   <td className="py-1.5 pr-2 font-mono text-slate-500">{dateAs(m.createdAt, { timeStyle: 'medium' })}</td>
@@ -593,6 +678,8 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
           </tbody>
         </table>
       </div>
+
+      <CurrencyDrawerAudit session={session} movements={data.currencyMovements ?? []} />
 
       <MovementsDialog
         open={showAllMovements}
@@ -1053,7 +1140,7 @@ const MovementsDialog: React.FC<{
       runningTotal: m.runningTotal,
       reason: m.reason ?? '',
       isOpening: false,
-      isNegative: m.movementType === 'refund' || m.movementType === 'pay_out' || m.movementType === 'supplier_payment',
+      isNegative: takesCashOut(m.movementType),
     })),
   ];
 

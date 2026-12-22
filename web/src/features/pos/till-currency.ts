@@ -1,0 +1,296 @@
+/**
+ * Till currencies (ADR-S106): what a till may take and give in currencies other than the company's, and the sums the
+ * payment screen shares with the server. Pure, unit-tested.
+ *
+ * A rate is company-currency units per 1 unit of the other currency. Cash taken is worth `round(amount × buy rate)`,
+ * cash given back `round(amount × sell rate)`, both rounded half up at the company currency's decimals: the sums the
+ * server makes (TillTenderService), so the till never shows a figure the server will not accept. The sums are made on
+ * whole numbers (minor units and a rate scaled by 10^8), never on fractions of a float.
+ *
+ * `suggestChange` is written to be ported as it is to the other tills (Android).
+ */
+
+export interface TillRate {
+  rateId: string;
+  rate: number | string;
+  inForceSince?: string;
+}
+
+export interface TillCurrency {
+  currencyCode: string;
+  name?: string;
+  symbol?: string;
+  decimals: number;
+  /** Active notes and coins, as the server lists them. */
+  denominations: Array<number | string>;
+  rateMode?: 'single' | 'buy_sell' | string;
+  allowChange?: boolean;
+  buy?: TillRate | null;
+  sell?: TillRate | null;
+  /** The register has a drawer account for this currency (absent when no register was named). */
+  hasDrawer?: boolean;
+  /** What the shift's drawer of this currency should hold (absent for a blind count or without a shift). */
+  drawerHolds?: number | string;
+}
+
+/** `GET /pos/till-currencies`. */
+export interface TillCurrencies {
+  enabled: boolean;
+  baseCurrency: TillCurrency;
+  currencies: TillCurrency[];
+  blind?: boolean;
+}
+
+/** One part of the change. `value` is in the company's currency. */
+export interface ChangeLeg {
+  currency: string;
+  amount: number;
+  rateId?: string;
+  value: number;
+}
+
+export interface ChangeSuggestion {
+  /** The other currency the suggestion gives, or the company's currency code for "all in our currency". */
+  key: string;
+  legs: ChangeLeg[];
+}
+
+const RATE_SCALE = 8;
+
+function pow10(n: number): bigint {
+  return BigInt(10) ** BigInt(n);
+}
+
+/** A decimal as a whole number of 10^-decimals units, rounded half up; read from its text, not from a float. */
+function scaled(value: number | string | null | undefined, decimals: number): bigint {
+  if (value === null || value === undefined || value === '') return BigInt(0);
+  let text = typeof value === 'number' ? (Number.isFinite(value) ? value.toFixed(Math.min(decimals + 3, 20)) : '0')
+    : value.trim();
+  const negative = text.startsWith('-');
+  if (negative) text = text.slice(1);
+  if (!/^\d*\.?\d*$/.test(text) || text === '' || text === '.') return BigInt(0);
+  const [whole, fraction = ''] = text.split('.');
+  const kept = fraction.slice(0, decimals).padEnd(decimals, '0');
+  let n = BigInt((whole || '0') + kept);
+  if (fraction.length > decimals && fraction.charCodeAt(decimals) >= 53) n += BigInt(1);
+  return negative ? -n : n;
+}
+
+function unscaled(n: bigint, decimals: number): number {
+  return Number(n) / 10 ** decimals;
+}
+
+/** Whether the till takes other currencies at all (the switch is on and at least one currency has a rate). */
+export function tillCurrenciesOn(till: TillCurrencies | null | undefined): till is TillCurrencies {
+  return !!till && till.enabled === true && till.currencies.length > 0;
+}
+
+export function findTillCurrency(till: TillCurrencies | null | undefined, code: string | null | undefined): TillCurrency | undefined {
+  if (!till || !code) return undefined;
+  const c = code.toUpperCase();
+  if (till.baseCurrency.currencyCode.toUpperCase() === c) return till.baseCurrency;
+  return till.currencies.find((x) => x.currencyCode.toUpperCase() === c);
+}
+
+/** The value, in the company's currency, of `amount` of another currency at `rate`: half up at `baseDecimals`. */
+export function valueAt(amount: number | string, rate: number | string, currencyDecimals: number, baseDecimals: number): number {
+  const product = scaled(amount, currencyDecimals) * scaled(rate, RATE_SCALE);
+  const drop = currencyDecimals + RATE_SCALE - baseDecimals;
+  if (drop <= 0) return unscaled(product * pow10(-drop), baseDecimals);
+  const unit = pow10(drop);
+  const rounded = (product + unit / BigInt(2)) / unit;
+  return unscaled(rounded, baseDecimals);
+}
+
+/** The smallest amount of a currency worth at least `value` at `rate` (what the customer owes in that currency). */
+export function amountCovering(value: number, rate: number | string, currencyDecimals: number, baseDecimals: number): number {
+  const r = Number(rate);
+  if (!(value > 0) || !(r > 0)) return 0;
+  const step = 1 / 10 ** currencyDecimals;
+  const grid = (n: number) => Number(n.toFixed(currencyDecimals));
+  let amount = grid(Math.ceil(value / r / step - 1e-9) * step);
+  // the division is a float: walk to the exact answer with the exact sum
+  while (amount - step > 0 && valueAt(grid(amount - step), rate, currencyDecimals, baseDecimals) >= value) amount = grid(amount - step);
+  while (valueAt(amount, rate, currencyDecimals, baseDecimals) < value) amount = grid(amount + step);
+  return amount;
+}
+
+/** The largest amount of a currency worth no more than `value` at `rate` (an exact payment that cannot give change). */
+export function amountWithin(value: number, rate: number | string, currencyDecimals: number, baseDecimals: number): number {
+  const r = Number(rate);
+  if (!(value > 0) || !(r > 0)) return 0;
+  const step = 1 / 10 ** currencyDecimals;
+  const grid = (n: number) => Number(n.toFixed(currencyDecimals));
+  let amount = grid(Math.floor(value / r / step + 1e-9) * step);
+  while (amount > 0 && valueAt(amount, rate, currencyDecimals, baseDecimals) > value) amount = grid(amount - step);
+  while (valueAt(grid(amount + step), rate, currencyDecimals, baseDecimals) <= value) amount = grid(amount + step);
+  return Math.max(0, amount);
+}
+
+/** Face values as numbers, largest first, without duplicates or nonsense. */
+export function faces(currency: Pick<TillCurrency, 'denominations'> | null | undefined): number[] {
+  const out = new Set<number>();
+  for (const f of currency?.denominations ?? []) {
+    const n = Number(f);
+    if (Number.isFinite(n) && n > 0) out.add(n);
+  }
+  return [...out].sort((a, b) => b - a);
+}
+
+/**
+ * The largest amount not above `limit` that can be handed over with these notes and coins (as many of each as needed,
+ * largest first). Without a list the amount is cut to the currency's decimals.
+ */
+export function largestPayable(limit: number, faceValues: number[], decimals: number): number {
+  if (!(limit > 0)) return 0;
+  let left = scaled(limit.toFixed(Math.min(decimals + 3, 20)), decimals + 3) / pow10(3);
+  if (faceValues.length === 0) return unscaled(left, decimals);
+  let total = BigInt(0);
+  for (const face of [...faceValues].sort((a, b) => b - a)) {
+    const unit = scaled(face, decimals);
+    if (unit <= BigInt(0)) continue;
+    const count = left / unit;
+    total += count * unit;
+    left -= count * unit;
+  }
+  return unscaled(total, decimals);
+}
+
+/**
+ * Quick amounts for cash in a currency: what is owed, then the next amounts one note size makes above it (USD 22.23 →
+ * 22.23 · 23 · 25 · 30 · 40). A face worth less than a hundredth of what is owed is left out (nobody rounds UGX
+ * 37,300 up with a 50 coin). At most `max`, ascending, no duplicates.
+ */
+export function quickTenderAmounts(due: number, faceValues: number[], decimals: number, max = 5): number[] {
+  if (!(due > 0)) return [];
+  const out = new Set<number>([Number(due.toFixed(decimals))]);
+  for (const face of [...faceValues].sort((a, b) => a - b)) {
+    if (face < due / 100) continue;
+    const up = Number((Math.ceil(due / face - 1e-9) * face).toFixed(decimals));
+    if (up > due + 1e-9) out.add(up);
+  }
+  return [...out].sort((a, b) => a - b).slice(0, max);
+}
+
+function num(v: number | string | null | undefined): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** May change be given in this currency from this till? */
+export function canGiveChangeIn(currency: TillCurrency): boolean {
+  return currency.allowChange !== false && currency.hasDrawer !== false && !!currency.sell?.rateId;
+}
+
+/**
+ * The ways to give `changeDue` (company currency) back, for the cashier to pick from or edit:
+ *
+ * 1. all of it in the company's currency (the first, preselected);
+ * 2. the currency of the cash that was too much: the largest amount its notes make that is worth no more than the
+ *    change and that the drawer holds, the rest in the company's currency;
+ * 3. the same for every other currency change may be given in.
+ *
+ * `cashIn` is the cash of each currency this sale puts in the drawer: it can be given back. A blind count hides what
+ * the drawers hold, so nothing is left out for a short drawer; the server names the currency that is short.
+ */
+export function suggestChange(input: {
+  changeDue: number;
+  till: TillCurrencies | null | undefined;
+  overCurrency?: string | null;
+  cashIn?: Record<string, number>;
+}): ChangeSuggestion[] {
+  const { changeDue, till } = input;
+  if (!till || !(changeDue > 0)) return [];
+  const base = till.baseCurrency;
+  const out: ChangeSuggestion[] = [
+    { key: base.currencyCode, legs: [{ currency: base.currencyCode, amount: changeDue, value: changeDue }] },
+  ];
+  if (!tillCurrenciesOn(till)) return out;
+  const over = (input.overCurrency ?? '').toUpperCase();
+  const ordered = [...till.currencies].sort((a, b) =>
+    Number(b.currencyCode.toUpperCase() === over) - Number(a.currencyCode.toUpperCase() === over));
+  for (const c of ordered) {
+    if (!canGiveChangeIn(c)) continue;
+    const rate = c.sell!.rate;
+    let limit = amountWithin(changeDue, rate, c.decimals, base.decimals);
+    if (!till.blind && c.drawerHolds !== undefined && c.drawerHolds !== null) {
+      limit = Math.min(limit, Math.max(0, num(c.drawerHolds)) + num(input.cashIn?.[c.currencyCode]));
+    }
+    const amount = largestPayable(limit, faces(c), c.decimals);
+    if (!(amount > 0)) continue;
+    const value = valueAt(amount, rate, c.decimals, base.decimals);
+    const rest = Number((changeDue - value).toFixed(base.decimals));
+    if (rest < 0) continue;
+    const legs: ChangeLeg[] = [{ currency: c.currencyCode, amount, rateId: c.sell!.rateId, value }];
+    if (rest > 0) legs.push({ currency: base.currencyCode, amount: rest, value: rest });
+    out.push({ key: c.currencyCode, legs });
+  }
+  return out;
+}
+
+/**
+ * The change as the cashier typed it: an amount per other currency, the rest in the company's currency. `error` says
+ * why it cannot be given (worth more than the change, more than the drawer holds, too many decimals).
+ */
+export function changeFromAmounts(input: {
+  changeDue: number;
+  till: TillCurrencies;
+  amounts: Record<string, string | number | undefined>;
+  cashIn?: Record<string, number>;
+}): { legs: ChangeLeg[]; error: null | { code: 'over' | 'short' | 'decimals'; currency: string } } {
+  const { changeDue, till } = input;
+  const base = till.baseCurrency;
+  const legs: ChangeLeg[] = [];
+  let given = 0;
+  for (const c of till.currencies) {
+    const text = input.amounts[c.currencyCode];
+    const amount = num(text);
+    if (!(amount > 0)) continue;
+    if (Number(amount.toFixed(c.decimals)) !== amount) return { legs: [], error: { code: 'decimals', currency: c.currencyCode } };
+    if (!till.blind && c.drawerHolds !== undefined && c.drawerHolds !== null
+        && amount > Math.max(0, num(c.drawerHolds)) + num(input.cashIn?.[c.currencyCode]) + 1e-9) {
+      return { legs: [], error: { code: 'short', currency: c.currencyCode } };
+    }
+    const value = valueAt(amount, c.sell?.rate ?? 0, c.decimals, base.decimals);
+    legs.push({ currency: c.currencyCode, amount, rateId: c.sell?.rateId, value });
+    given += value;
+  }
+  const rest = Number((changeDue - given).toFixed(base.decimals));
+  if (rest < 0) return { legs: [], error: { code: 'over', currency: base.currencyCode } };
+  if (rest > 0) legs.push({ currency: base.currencyCode, amount: rest, value: rest });
+  return { legs, error: null };
+}
+
+/** `change[]` of the settle request; undefined when all of it is in the company's currency and nothing needs saying. */
+export function changePayload(legs: ChangeLeg[], baseCode: string): Array<{ currency: string; amount: number; rateId?: string }> | undefined {
+  if (!legs.some((l) => l.currency.toUpperCase() !== baseCode.toUpperCase())) return undefined;
+  return legs.map((l) => (l.rateId ? { currency: l.currency, amount: l.amount, rateId: l.rateId } : { currency: l.currency, amount: l.amount }));
+}
+
+/** An amount with its currency code and no more decimals than the currency has ("USD 22.50", "UGX 20,000"). */
+export function ccyAmount(amount: number | string, code: string, decimals = 2): string {
+  const n = Number(amount);
+  const text = Number.isFinite(n)
+    ? n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: Math.max(0, Math.min(6, decimals)) })
+    : '0';
+  return code ? `${code} ${text}` : text;
+}
+
+/**
+ * The change of a settle answer in the cashier's words: each part when one was in another currency
+ * ("USD 76 + SSP 400"), else the one amount.
+ */
+export function changeText(
+  res: { change?: number | string | null; changeLines?: Array<{ currency: string; amount: number | string }> | null } | null | undefined,
+  fmtBase: (n: number) => string,
+): string {
+  const lines = res?.changeLines ?? [];
+  if (lines.length > 0) return lines.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ');
+  return fmtBase(Number(res?.change ?? 0));
+}
+
+/** A rate without trailing zeros ("4,500", "1.2"). */
+export function rateText(rate: number | string | null | undefined): string {
+  const n = Number(rate);
+  return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: RATE_SCALE }) : '';
+}

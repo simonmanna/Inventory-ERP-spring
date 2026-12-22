@@ -6,7 +6,7 @@
  * worked out by the server when it syncs. A close the server would need a manager for is refused at sync and lands
  * under Sync dead letters for a supervisor — the shift stays open on the server until then.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +17,9 @@ import { posEngine } from '@/features/pos/pos-sync';
 import type { CashSession } from './types';
 import { useCloseShift } from './api';
 import { tx } from '@/lib/i18n/tx';
+import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
+import { closingCounts, drawersOffline, EMPTY_DRAWER_COUNTS, type DrawerCountState } from '@/features/pos/currency-drawers';
+import { useTillCurrencies } from '@/features/pos/till-currency-api';
 
 interface Tracked { accountId: string; label: string }
 
@@ -35,9 +38,16 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
   const [accounts, setAccounts] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState('');
   const [varianceReason, setVarianceReason] = useState('');
+  // ADR-S106: the register's drawers of other currencies, from the list the till read while it was connected.
+  const { data: tillData } = useTillCurrencies(session?.cashRegisterId, session?.id, open && !!session);
+  const currencyDrawers = useMemo(() => drawersOffline(tillData), [tillData]);
+  const [ccyCounts, setCcyCounts] = useState<DrawerCountState>(EMPTY_DRAWER_COUNTS);
+  const drawerCounts = useMemo(() => closingCounts(currencyDrawers, ccyCounts), [currencyDrawers, ccyCounts]);
+  const currenciesValid = drawerCounts.missing.length === 0 && drawerCounts.invalid.length === 0;
 
   useEffect(() => {
     if (!open) return;
+    setCcyCounts(EMPTY_DRAWER_COUNTS);
     void (async () => {
       const engine = await posEngine();
       setRegistered(!!engine);
@@ -65,6 +75,7 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
         sessionId: session.id,
         closingCounted: Number(counted),
         closingAccounts: tracked.length ? closingAccounts : undefined,
+        closingCurrencies: drawerCounts.counts.length > 0 ? drawerCounts.counts : undefined,
         notes: notes.trim() || undefined,
         varianceReason: varianceReason.trim() || undefined,
       });
@@ -93,6 +104,7 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
               <Label htmlFor="offline-counted">{tx('Cash counted in the drawer')}</Label>
               <Input id="offline-counted" inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} />
             </div>
+            <CurrencyDrawerCounts drawers={currencyDrawers} value={ccyCounts} onChange={setCcyCounts} stage="closing" hideExpected />
             {tracked.map((t) => (
               <div key={t.accountId}>
                 <Label htmlFor={`acct-${t.accountId}`}>{tx('{{label}} balance', { label: t.label })}</Label>
@@ -110,7 +122,7 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
-              <Button onClick={submit} disabled={!session || !countedValid || !accountsValid || closeShift.isPending}>
+              <Button onClick={submit} disabled={!session || !countedValid || !accountsValid || !currenciesValid || closeShift.isPending}>
                 {tx('Record close')}
               </Button>
             </div>

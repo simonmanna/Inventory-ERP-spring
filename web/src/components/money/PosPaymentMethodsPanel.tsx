@@ -170,7 +170,17 @@ export function PosPaymentMethodsPanel() {
                       ? tx('Drawer of the register taking the sale')
                       : m.kind === 'store_credit'
                         ? tx('Customer store credit')
-                        : m.accountName ? <>{m.accountName} <span className="text-muted-foreground">· {m.accountCode}</span></> : tx('Not connected to an account')}
+                        : m.accountName ? (
+                          <>
+                            {m.accountName} <span className="text-muted-foreground">· {m.accountCode}</span>
+                            {/* ADR-S106: an account held in another currency takes that currency at the till. */}
+                            {(m as { accountCurrency?: string | null }).accountCurrency ? (
+                              <span className="ms-1.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold" title={tx('This account is held in {{ccy}}. The till takes {{ccy}} with this payment mode, at the till rate.', { ccy: (m as { accountCurrency?: string | null }).accountCurrency ?? '' })}>
+                                {(m as { accountCurrency?: string | null }).accountCurrency}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : tx('Not connected to an account')}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

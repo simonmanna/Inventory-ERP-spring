@@ -39,6 +39,48 @@ export interface ClosingStatementInput {
   counted?: number | string | null;
   expected?: number | string | null;
   difference?: number | string | null;
+  /** ADR-S106: the shift's drawers of other currencies, each in its own currency. */
+  currencies?: ClosingStatementCurrency[];
+}
+
+export interface ClosingStatementCurrency {
+  currency: string;
+  openingFloat?: number | string | null;
+  cashCollected?: number | string | null;
+  changeGiven?: number | string | null;
+  cashRefunds?: number | string | null;
+  expected?: number | string | null;
+  counted?: number | string | null;
+  difference?: number | string | null;
+}
+
+/**
+ * The drawers of other currencies for the statement: the frozen Z-report's block when there is one (it has the
+ * movements), else what the close answered (expected, counted, difference).
+ */
+export function statementCurrencies(
+  reportBlock: Array<Record<string, any>> | null | undefined,
+  closeResult: Array<Record<string, any>> | null | undefined,
+): ClosingStatementCurrency[] {
+  const counted = new Map((closeResult ?? []).map((c) => [String(c.currency), c]));
+  if (reportBlock && reportBlock.length > 0) {
+    return reportBlock.map((c) => {
+      const closed = counted.get(String(c.currency));
+      return {
+        currency: String(c.currency),
+        openingFloat: c.openingFloat,
+        cashCollected: c.cashCollected,
+        changeGiven: c.changeGiven,
+        cashRefunds: c.cashRefunds,
+        expected: c.closingExpected ?? closed?.expected ?? c.expectedCash,
+        counted: c.closingCounted ?? closed?.counted,
+        difference: c.closingDifference ?? closed?.difference,
+      };
+    });
+  }
+  return (closeResult ?? []).map((c) => ({
+    currency: String(c.currency), expected: c.expected, counted: c.counted, difference: c.difference,
+  }));
 }
 
 export function buildClosingStatementText(p: ClosingStatementInput): string {
@@ -78,6 +120,24 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
   out.push(two(tx('Cash Counted'), cur(p.counted)));
   const diff = Number(p.difference ?? 0);
   out.push(two('Difference', (diff > 0 ? '+' : '') + cur(diff)));
+  // ADR-S106: one block per drawer of another currency. Amounts are in that currency and never added to the cash above.
+  for (const c of p.currencies ?? []) {
+    const amt = (n: number | string | null | undefined) => `${c.currency} ${money(n)}`;
+    out.push('-'.repeat(W));
+    out.push(center(`${c.currency} DRAWER`));
+    if (c.openingFloat != null) out.push(two(tx('Opening Float'), amt(c.openingFloat)));
+    if (Number(c.cashCollected ?? 0) !== 0) out.push(two('Cash received', amt(c.cashCollected)));
+    if (Number(c.changeGiven ?? 0) !== 0) out.push(two('Change given', '-' + amt(c.changeGiven)));
+    if (Number(c.cashRefunds ?? 0) !== 0) out.push(two('Refunds', '-' + amt(c.cashRefunds)));
+    if (c.expected != null) out.push(two(tx('Cash Expected'), amt(c.expected)));
+    if (c.counted != null) {
+      out.push(two(tx('Cash Counted'), amt(c.counted)));
+      const d = Number(c.difference ?? 0);
+      out.push(two('Difference', (d > 0 ? '+' : '') + amt(d)));
+    } else {
+      out.push(two(tx('Cash Counted'), '—'));
+    }
+  }
   out.push('-'.repeat(W));
   out.push(two('Printed', when(new Date().toISOString())));
   out.push(center(tx('Thank you!')));
