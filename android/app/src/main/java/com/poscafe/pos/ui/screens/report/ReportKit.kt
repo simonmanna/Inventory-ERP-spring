@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -330,7 +331,10 @@ internal fun Section(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall)
-                    subtitle?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    // Direction from the words, so "7 expenses recorded…" keeps its number in front on a right-to-left phone.
+                    subtitle?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 action?.invoke()
             }
@@ -371,7 +375,8 @@ internal fun Delta(now: Double?, before: Double?, empty: String = "No sales yet"
         Spacer(Modifier.width(2.dp))
         Text(
             (if (up) "+" else "−") + "%.1f%%".format(java.util.Locale.US, kotlin.math.abs(pct)),
-            style = style, color = color, maxLines = 1,
+            // A figure reads left to right everywhere: "+13.5%", never "13.5%+".
+            style = style.copy(textDirection = TextDirection.Ltr), color = color, maxLines = 1,
         )
     }
 }

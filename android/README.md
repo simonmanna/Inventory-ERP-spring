@@ -403,8 +403,9 @@ category or name that starts like a spreadsheet formula (`=`, `+`, `-`, `@`) is 
 The Summary reads the same records through the same engine as the POS report. Refunds and voids
 count on the day they were given, as in the POS report's net sales. A refund takes back its share of
 the sale's value and tax; the cost of goods put back on the shelf comes off the cost of goods, while
-wasted or unreturned goods stay a cost. Under a payment-method filter a refund takes that method's
-share of its sale. The POS report's own profit figure does not net refunds yet, so on a day with
+wasted or unreturned goods stay a cost. Under a cashier or payment-method filter, a refund counts
+when its sale matches the filter, whatever day that sale was made, so the filtered figures add up to
+the whole till; a payment-method filter takes that method's share of the sale. The POS report's own profit figure does not net refunds yet, so on a day with
 refunds the Summary's gross profit is the lower, net figure.
 
 Only expenses recorded on this till are included: expenses entered in the web ERP are not synced

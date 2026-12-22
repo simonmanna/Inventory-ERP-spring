@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -148,25 +151,27 @@ internal fun SummaryContent(ui: SummaryUi, actions: SummaryActions) {
     ) {
         item(key = "header") { SummaryHeader(ui, actions) }
         item(key = "periods") {
-            PeriodChips(ui.window.period, ui.window.customLabel) { p ->
-                if (p == Period.Custom) sheet = SummarySheet.Period else actions.onPeriod(p)
+            Readable {
+                PeriodChips(ui.window.period, ui.window.customLabel) { p ->
+                    if (p == Period.Custom) sheet = SummarySheet.Period else actions.onPeriod(p)
+                }
             }
         }
-        item(key = "filters") { FilterBar(ui, actions) { sheet = SummarySheet.Filters } }
+        item(key = "filters") { Readable { FilterBar(ui, actions) { sheet = SummarySheet.Filters } } }
         if (now == null) {
             if (ui.failed && !ui.loading) {
-                item(key = "failed") { LoadFailed(actions.onRetry) }
+                item(key = "failed") { Readable { LoadFailed(actions.onRetry) } }
             } else {
                 item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
             }
         } else {
-            item(key = "sales") { SalesCard(now, ui.before, ui) }
-            item(key = "expenses") { ExpensesCard(now, ui.before, ui) }
-            item(key = "cost") { CostCard(now, ui.before) }
-            item(key = "bottom") { BottomLine(now, ui.before) }
-            item(key = "note") { Footnote() }
+            item(key = "sales") { Readable { SalesCard(now, ui.before, ui) } }
+            item(key = "expenses") { Readable { ExpensesCard(now, ui.before, ui) } }
+            item(key = "cost") { Readable { CostCard(now, ui.before) } }
+            item(key = "bottom") { Readable { BottomLine(now, ui.before) } }
+            item(key = "note") { Readable { Footnote() } }
         }
     }
     when (sheet) {
@@ -290,15 +295,17 @@ private fun ExpensesCard(f: PosSummary.Figures, b: PosSummary.Figures?, ui: Summ
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                             Text(c.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Dot and share apart, so a right-to-left row mirrors to "38% · Electricity".
+                            Text(" · ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             Text(
-                                " · %.0f%%".format(Locale.US, c.amount / e.total.coerceAtLeast(0.01) * 100),
-                                style = MaterialTheme.typography.labelMedium,
+                                "%.0f%%".format(Locale.US, c.amount / e.total.coerceAtLeast(0.01) * 100),
+                                style = MaterialTheme.typography.labelMedium.ltr(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(Money.format(c.amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(Money.format(c.amount), style = MaterialTheme.typography.bodyMedium.ltr(), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Spacer(Modifier.height(4.dp))
                     ShareBar((c.amount / e.total.coerceAtLeast(0.01)).toFloat(), ExpenseOrange)
@@ -368,11 +375,11 @@ private fun LegendRow(color: Color, label: String, value: String, hint: String?,
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.SemiBold else null)
-            hint?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            hint?.let { Text(it, style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Text(
             value,
-            style = if (bold) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+            style = (if (bold) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium).ltr(),
             fontWeight = FontWeight.SemiBold,
             color = if (bold) color else Color.Unspecified,
         )
@@ -401,7 +408,7 @@ private fun BottomLine(f: PosSummary.Figures, b: PosSummary.Figures?) {
                 Text("Gross profit − expenses", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(signedMoney(v), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tone)
+                Text(signedMoney(v), style = MaterialTheme.typography.titleMedium.ltr(), fontWeight = FontWeight.Bold, color = tone)
                 Delta(v, b?.afterExpenses, empty = "No change")
             }
         }
@@ -416,11 +423,22 @@ private fun Footnote() {
         Text(
             "From this till's own records, so it works offline. Refunds come off the sales, and goods put back on " +
                 "the shelf come off the cost. Expenses entered in the web ERP are not included.",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
+
+/** Cards keep a phone's reading width on a tablet, centred under the full-width header. */
+@Composable
+private fun Readable(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = 720.dp).fillMaxWidth()) { content() }
+    }
+}
+
+/** Figures read left to right on every phone, so "−UGX 12,500" never shows as "UGX 12,500−". */
+private fun TextStyle.ltr() = copy(textDirection = TextDirection.Ltr)
 
 /** "UGX 12,500", or "−UGX 12,500" below zero: the sign leads, as on the rest of the till. */
 internal fun signedMoney(v: Double): String = if (v < -0.005) "−" + Money.format(abs(v)) else Money.format(abs(v))
@@ -455,7 +473,11 @@ private fun LoadFailed(onRetry: () -> Unit) {
 private fun BigAmount(text: String) {
     BasicText(
         text,
-        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface),
+        style = MaterialTheme.typography.headlineMedium.copy(
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textDirection = TextDirection.Ltr,
+        ),
         maxLines = 1,
         autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 30.sp, stepSize = 1.sp),
     )
@@ -477,7 +499,7 @@ private fun BeforeLine(ui: SummaryUi, amount: String?) {
 private fun KvRow(label: String, value: String, color: Color = Color.Unspecified) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = color)
+        Text(value, style = MaterialTheme.typography.bodyMedium.ltr(), fontWeight = FontWeight.SemiBold, color = color)
     }
 }
 

@@ -193,6 +193,40 @@ class PosSummaryTest {
     }
 
     @Test
+    fun `under a filter a refund today of an earlier sale still comes off when that sale matches`() {
+        val earlier = sale("old", 10, 1, """[{"method":"cash","amount":135000}]""").copy(occurredAt = at(10, day.minusDays(1)))
+        val refundToday = refund("r", "old", "refund", 135_000.0)
+        fun f(filter: PosReport.Filter) = PosSummary.figures(
+            PosReport.build(listOf(a, b, earlier), listOf(refundToday), emptyList(), filter, zone, lookups),
+            PosSummary.expenses(emptyList(), start, end),
+        )
+        val everyone = f(PosReport.Filter(day, day))
+        assertEquals(405_000.0 - 135_000.0, everyone.netSales, 0.001)
+        // Every sale is u1's: their view nets the refund exactly like the whole till does.
+        val mine = f(PosReport.Filter(day, day, cashierId = "u1"))
+        assertEquals(everyone.netSales, mine.netSales, 0.001)
+        assertEquals(everyone.grossProfit, mine.grossProfit, 0.001)
+        assertEquals(1, mine.refundCount)
+        val theirs = f(PosReport.Filter(day, day, cashierId = "u2"))
+        assertEquals(0.0, theirs.netSales, 0.001)
+        assertEquals(0, theirs.refundCount)
+        // The refunded sale was paid in cash: the cash view nets it, the mobile-money view does not.
+        assertEquals(0.0, f(PosReport.Filter(day, day, method = "cash")).netSales, 0.001)
+        assertEquals(270_000.0, f(PosReport.Filter(day, day, method = "mobile_money")).netSales, 0.001)
+    }
+
+    @Test
+    fun `a refund of a discarded sale never counts`() {
+        val discarded = sale("d", 10, 1, """[{"method":"cash","amount":135000}]""").copy(syncStatus = "discarded")
+        val f = PosSummary.figures(
+            PosReport.build(listOf(a, discarded), listOf(refund("r", "d", "void", 135_000.0)), emptyList(), PosReport.Filter(day, day), zone, lookups),
+            PosSummary.expenses(emptyList(), start, end),
+        )
+        assertEquals(135_000.0, f.netSales, 0.001)
+        assertEquals(0, f.refundCount)
+    }
+
+    @Test
     fun `a refund of a sale no longer on the till takes its amount off the sales`() {
         val f = withRefunds(refund("r", "gone", "refund", 50_000.0))
         assertEquals(355_000.0, f.netSales, 0.001)

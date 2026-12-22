@@ -180,10 +180,13 @@ object PosReport {
         val cash: CashFlow,
         val unsynced: Int,
         /**
-         * What the refunds and voids in view take back, measured the way the sales are: under a payment-method filter
-         * a refund takes the method's share of its sale. Without a method filter it equals [refunds].
+         * What the refunds and voids given in the period take back, measured the way the sales are. Under a filter
+         * they are the refunds of the sales the filter keeps, whenever those were rung up, and a payment-method filter
+         * takes the method's share of each. Without a filter it equals [refunds].
          */
         val refundValue: Double = 0.0,
+        /** How many refunds and voids [refundValue] covers. */
+        val nettedRefunds: Int = 0,
         /** The tax those refunds give back: their share of each sale's tax. */
         val refundTax: Double = 0.0,
         /** The cost of the refunded goods put back on the shelf; wasted or unreturned goods stay a cost. */
@@ -317,13 +320,13 @@ object PosReport {
                 s.copy(refundRows = rs.sortedBy { it.occurredAt }.map { RefundInfo(it.type, it.amount, it.reason, Instant.ofEpochMilli(it.occurredAt)) })
             } ?: s
         }
-        val picked = all.filter { s ->
+        fun matches(s: Sale) =
             (filter.sessionId == null || s.sessionId == filter.sessionId) &&
                 (filter.cashierId == null || s.cashierId == filter.cashierId) &&
                 (filter.orderType == null || s.orderType == filter.orderType) &&
                 (filter.method == null || s.tenders.any { it.method == filter.method }) &&
                 (filter.group == null || s.lines.any { it.group == filter.group })
-        }
+        val picked = all.filter(::matches)
         // Item/group filters narrow the lines too, so "Drinks" shows only drink revenue.
         val lineOk = { l: Line -> filter.group == null || l.group == filter.group }
 
@@ -415,7 +418,6 @@ object PosReport {
 
         // What a refund takes back of its sale, in this view: its share of the sale's value and tax, and the cost of the
         // goods that went back on the shelf. A partial refund names its lines; a void or full refund takes every line.
-        // A sale no longer on the till leaves only the refund amount.
         fun refundedCost(r: LocalRefundEntity, s: Sale, share: Double): Double {
             val legs = r.linesJson?.let(::parse) ?: return costOf(s)
             if (legs.isEmpty()) return share * costOf(s)
@@ -428,15 +430,27 @@ object PosReport {
             if (filter.group != null || filter.method == null) return cost
             return cost * (valueOf(s) / s.total.coerceAtLeast(0.01)).coerceIn(0.0, 1.0)
         }
+        // Netted here: every refund given in the period whose sale the filter keeps, whenever that sale was rung up, so
+        // a cashier's or a method's figures add up to the whole (refundRows keeps the POS report's own rule). A refund
+        // of a sale no longer on the till counts, amount only, when nothing is filtered; one of a discarded sale never.
         var refundValue = 0.0
         var refundTax = 0.0
         var refundCost = 0.0
-        refundRows.forEach { r ->
-            val s = saleById[r.saleLocalId] ?: entityById[r.saleLocalId]?.let { toSale(it, lookups) }
+        var nettedRefunds = 0
+        liveRefunds.forEach { r ->
+            if (!inRange(r.occurredAt)) return@forEach
+            val entity = entityById[r.saleLocalId]
+            if (entity?.syncStatus == "discarded") return@forEach
+            val s = saleById[r.saleLocalId] ?: entity?.let { toSale(it, lookups) }
             if (s == null) {
-                refundValue += r.amount
+                if (filter.activeCount == 0) {
+                    refundValue += r.amount
+                    nettedRefunds++
+                }
                 return@forEach
             }
+            if (filter.activeCount > 0 && !matches(s)) return@forEach
+            nettedRefunds++
             val total = s.total.coerceAtLeast(0.01)
             val share = (r.amount / total).coerceIn(0.0, 1.0)
             val v = valueOf(s)
@@ -476,6 +490,7 @@ object PosReport {
             refundValue = refundValue,
             refundTax = refundTax,
             refundCost = refundCost,
+            nettedRefunds = nettedRefunds,
         )
     }
 

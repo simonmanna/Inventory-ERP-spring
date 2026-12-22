@@ -52,8 +52,12 @@ class SummaryViewModel @Inject constructor(
     var options by mutableStateOf(Options()); private set
     var loading by mutableStateOf(true); private set
 
+    /** True when the till's records could not be read: the screen offers to try again. */
+    var failed by mutableStateOf(false); private set
+
     private var job: Job? = null
 
+    // Last, after every property above: load() runs at once and touches them all.
     init { load() }
 
     fun choosePeriod(p: Period) {
@@ -76,9 +80,6 @@ class SummaryViewModel @Inject constructor(
         method = paidBy
         load()
     }
-
-    /** True when the till's records could not be read: the screen offers to try again. */
-    var failed by mutableStateOf(false); private set
 
     /** One load's figures, worked out off the main thread. */
     private class Loaded(

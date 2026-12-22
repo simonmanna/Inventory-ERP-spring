@@ -1,13 +1,16 @@
 package com.poscafe.pos.ui.screens.report
 
 import android.content.Context
+import android.database.sqlite.SQLiteDiskIOException
 import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.poscafe.pos.data.local.PosDatabase
+import com.poscafe.pos.data.local.dao.ExpenseDao
 import com.poscafe.pos.data.local.entity.ExpenseEntity
 import com.poscafe.pos.data.local.entity.LocalRefundEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,13 +48,24 @@ class SummaryViewModelTest {
     @After
     fun tearDown() = db.close()
 
-    private fun vm() = SummaryViewModel(
+    private fun vm(expenses: ExpenseDao = db.expenseDao()) = SummaryViewModel(
         PosReportSource(
             db.saleDao(), db.refundDao(), db.cashSessionDao(), db.menuDao(), db.productDao(), db.staffDao(),
             db.customerDao(), db.opQueueDao(),
         ),
-        db.expenseDao(),
+        expenses,
     )
+
+    /** An expense table that fails the way a damaged database file does. */
+    private class BrokenExpenses : ExpenseDao {
+        override fun recent(limit: Int): Flow<List<ExpenseEntity>> = error("not used")
+        override suspend fun since(since: Long): List<ExpenseEntity> = error("not used")
+        override suspend fun between(from: Long, until: Long): List<ExpenseEntity> =
+            throw SQLiteDiskIOException("disk I/O error (code 266)")
+        override suspend fun insert(row: ExpenseEntity) = error("not used")
+        override suspend fun delete(id: String) = error("not used")
+        override suspend fun markSync(id: String, status: String, error: String?) = error("not used")
+    }
 
     /** Lets the load finish: Room answers on its own thread, the sums run on another, the result lands on main. */
     private fun SummaryViewModel.settled(): SummaryViewModel {
@@ -115,10 +129,16 @@ class SummaryViewModelTest {
 
     @Test
     fun `records that cannot be read offer a retry instead of crashing`() {
-        db.close()
-        val vm = vm().settled()
+        runBlocking { db.saleDao().insert(sale("a", today, 1, 135_000.0, 20_593.0)) }
+        val vm = vm(BrokenExpenses()).settled()
         assertTrue(vm.failed)
         assertNull(vm.now)
         assertNull(vm.before)
+
+        // Try again starts a fresh read; it fails the same way here, and still does not crash.
+        vm.load()
+        assertTrue(vm.loading)
+        vm.settled()
+        assertTrue(vm.failed)
     }
 }

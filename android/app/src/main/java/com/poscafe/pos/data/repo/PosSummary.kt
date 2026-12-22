@@ -101,7 +101,7 @@ object PosSummary {
         receipts = r.count,
         tax = r.tax,
         refunds = r.refundValue,
-        refundCount = r.refundCount + r.voidCount,
+        refundCount = r.nettedRefunds,
         refundTax = r.refundTax,
         cogs = r.cogs,
         refundCost = r.refundCost,
