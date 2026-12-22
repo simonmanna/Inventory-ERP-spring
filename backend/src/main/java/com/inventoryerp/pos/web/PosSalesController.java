@@ -94,7 +94,9 @@ public class PosSalesController {
             @OneOf({"tender", "credit"}) String settleMode,
             @Valid PosOrderDtos.TipRequest tip,
             // R-series: the open, unbilled order an offline-sold retail cart replaces (cancelled with the sale).
-            String replacesOrderId) {}
+            String replacesOrderId,
+            // ADR-S106: how the change is given, when any of it is in a till currency.
+            @Valid List<PosOrderDtos.ChangeLegRequest> change) {}
 
     /** R-series {@code POST /pos/line-voids}: lines removed from a cart before they were billed. */
     public record LineVoidRequest(
@@ -168,7 +170,9 @@ public class PosSalesController {
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
             @OneOf({"tender", "credit"}) String settleMode,
             String partnerId,
-            @Valid PosOrderDtos.TipRequest tip) {}
+            @Valid PosOrderDtos.TipRequest tip,
+            // ADR-S106: how the change is given, when any of it is in a till currency.
+            @Valid List<PosOrderDtos.ChangeLegRequest> change) {}
 
     private final PosService svc;
     private final PosInvoiceService billing;

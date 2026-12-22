@@ -112,7 +112,8 @@ import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
 import type { CartLine, DiscountType, PaymentTender } from '@/features/pos/types';
 import { cartReadyToCommit, keepCartOnLogin } from '@/features/pos/cart-guard';
-import type { Customer, SettleMode } from './types';
+import type { ChangeLegInput, Customer, SettleMode } from './types';
+import { changeText } from '@/features/pos/till-currency';
 
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { usePosSettings } from '@/features/pos/api';
@@ -1693,7 +1694,7 @@ const TerminalPage: React.FC = () => {
     finish();
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
     // Offline the quote cannot be had; the cart total stands in and the queued
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
@@ -1738,6 +1739,7 @@ const TerminalPage: React.FC = () => {
           overrideById: input.overrideById, overridePin: input.overridePin,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
+          change: input.change,
           tip: input.tip,
           transactionDiscountPercent: effectiveTxPct,
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
@@ -1752,7 +1754,7 @@ const TerminalPage: React.FC = () => {
         });
         toast.success(isCredit
           ? settledToast()
-          : tx('Order settled — change {{v1}}', { v1: fmt((res as any).change ?? 0) }));
+          : tx('Order settled — change {{v1}}', { v1: changeText(res as any, fmt) }));
         // Pop the settlement receipt so the cashier can print it.
         setLastCompleted({
           lines: cartToReceiptLines(lines),
@@ -1790,6 +1792,7 @@ const TerminalPage: React.FC = () => {
           orderId: activeOrderId,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
+          change: input.change,
           tip: input.tip,
           transactionDiscountPercent: effectiveTxPct,
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
@@ -1806,7 +1809,7 @@ const TerminalPage: React.FC = () => {
         });
         toast.success(isCredit
           ? settledToast(res.invoiceNumber)
-          : tx('Order {{invoiceNumber}} settled — change {{v2}}', { invoiceNumber: res.invoiceNumber, v2: fmt(res.change ?? 0) }));
+          : tx('Order {{invoiceNumber}} settled — change {{v2}}', { invoiceNumber: res.invoiceNumber, v2: changeText(res, fmt) }));
         setLastCompleted({
           lines: cartToReceiptLines(lines),
           total, invoiceNumber: res.invoiceNumber, invoiceId: res.invoiceId,
@@ -1864,6 +1867,7 @@ const TerminalPage: React.FC = () => {
       expectedTotal: billed,
       tenders: input.tenders,
       amountTendered: input.amountTendered,
+      change: input.change,
       tip: input.tip,
       transactionDiscountPercent: effectiveTxPct,
       transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
@@ -1885,7 +1889,7 @@ const TerminalPage: React.FC = () => {
       const res = await checkout.mutateAsync({ ...payload, _idemKey: idemKey });
       toast.success(isCredit
         ? settledToast(res.invoiceNumber)
-        : tx('Sale {{invoiceNumber}} settled — change {{v2}}', { invoiceNumber: res.invoiceNumber, v2: fmt(res.change) }));
+        : tx('Sale {{invoiceNumber}} settled — change {{v2}}', { invoiceNumber: res.invoiceNumber, v2: changeText(res as any, fmt) }));
 
       setLastCompleted({
         lines: cartToReceiptLines(lines),
@@ -2588,6 +2592,8 @@ const TerminalPage: React.FC = () => {
         giftCardsEnabled
         offline={serverUnreachable()}
         overrideThresholdPercent={discountTier1}
+        cashRegisterId={session?.cashRegisterId}
+        cashSessionId={session?.id}
       />
       <OverrideDialog
         open={!!overrideKind}
@@ -2658,6 +2664,7 @@ const TerminalPage: React.FC = () => {
         tableId={tableId ?? null}
         tableLabel={activeTableLabel ?? undefined}
         cashSessionId={session?.id}
+        cashRegisterId={session?.cashRegisterId}
         tipsEnabled={caps.tips}
         onClose={() => setShowSplit(false)}
         onTableClosed={() => {

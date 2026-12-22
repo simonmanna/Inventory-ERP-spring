@@ -22,6 +22,8 @@ import {
   type SplitBill,
 } from './api';
 import type { PaymentTender } from '@/features/pos/types';
+import type { ChangeLegInput } from './types';
+import { changeText } from '@/features/pos/till-currency';
 import { tx } from '@/lib/i18n/tx';
 
 const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
@@ -31,6 +33,8 @@ interface Props {
   tableId: string | null;
   tableLabel?: string;
   cashSessionId?: string;
+  /** ADR-S106: the till's register, for the other currencies it takes. */
+  cashRegisterId?: string;
   onClose: () => void;
   /** Fired when the table fully closes (all bills paid) so the parent can reset. */
   onTableClosed?: () => void;
@@ -38,7 +42,7 @@ interface Props {
   tipsEnabled?: boolean;
 }
 
-export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, cashSessionId, onClose, onTableClosed, tipsEnabled = false }) => {
+export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, cashSessionId, cashRegisterId, onClose, onTableClosed, tipsEnabled = false }) => {
   const { data: state, isLoading, isFetching, refetch } = useSplitState(tableId ?? undefined, open);
   const addBills = useAddSplitBills();
   const assignItems = useAssignSplitItems();
@@ -133,13 +137,13 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
     } catch (e: any) { toast.error(e?.response?.data?.message || tx('Could not cancel the split')); }
   };
 
-  const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number; tip?: TipInput }) => {
+  const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number; change?: ChangeLegInput[]; tip?: TipInput }) => {
     if (!payingBill) return;
     const res = await settleBill.mutateAsync({
-      billId: payingBill.id, tableId, tenders: input.tenders, cashSessionId, amountTendered: input.amountTendered, expectedTotal: payingBill.totalAmount,
+      billId: payingBill.id, tableId, tenders: input.tenders, cashSessionId, amountTendered: input.amountTendered, change: input.change, expectedTotal: payingBill.totalAmount,
       tip: input.tip,
     });
-    toast.success(tx('{{label}} paid — change {{v2}}', { label: payingBill.label, v2: fmt(res.change ?? 0) }));
+    toast.success(tx('{{label}} paid — change {{v2}}', { label: payingBill.label, v2: changeText(res, fmt) }));
     setPayingBill(null);
     if (res.invoiceId) setTimeout(() => setReceipt({ invoiceId: res.invoiceId, invoiceNumber: res.invoiceNumber, receiptHtml: res.receiptHtml }), 100);
     if (res.tableClosed) {
@@ -334,6 +338,8 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
           onClose={() => setPayingBill(null)}
           onSettle={onPaySettle}
           tipsEnabled={tipsEnabled}
+          cashRegisterId={cashRegisterId}
+          cashSessionId={cashSessionId}
         />
       ) : null}
 

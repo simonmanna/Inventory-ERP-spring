@@ -377,6 +377,46 @@ sale total, so items, groups and payment methods reconcile with net sales (`PosR
 `PosReportTest`; the screen in `PosReportScreenTest`, which can save screenshots to
 `$POS_SNAPSHOT_DIR`).
 
+When a payment-method filter is on, a sale paid with two methods counts under each method with the
+same share of its cost as of its amount. Before this, the whole cost landed under each method, so a
+filtered profit could go wrong, even negative.
+
+## Summary
+
+The dashboard's **Summary** tile, and the first entry in the POS sidebar, open a one-page summary of
+the period. It has four cards:
+
+- **Sales**: what customers paid and kept: sales less refunds and voids, tax included. It shows the
+  change from the period before and a small trend line, then receipts, the average sale, the tax in
+  the amount and, when there were refunds, the sales before refunds and the refunds.
+- **Expenses**: the total, then the biggest categories as bars. A category typed in different cases
+  counts once, and the smallest ones fold into *Other*.
+- **Sales vs cost of goods**: one bar splits the sales without tax into the cost of goods and the
+  gross profit, with the cost share and the margin.
+- **Profit after expenses**: gross profit less expenses, in red when the expenses are bigger.
+
+The filters are kept short: Today, This Week, This Month or Custom (quick picks such as last month,
+or two dates), plus a cashier and a payment method. Both filters narrow sales and expenses alike.
+Each figure is compared with the period before. The share icon exports the summary as CSV; a typed
+category or name that starts like a spreadsheet formula (`=`, `+`, `-`, `@`) is written as text.
+
+The Summary reads the same records through the same engine as the POS report. Refunds and voids
+count on the day they were given, as in the POS report's net sales. A refund takes back its share of
+the sale's value and tax; the cost of goods put back on the shelf comes off the cost of goods, while
+wasted or unreturned goods stay a cost. Under a cashier or payment-method filter, a refund counts
+when its sale matches the filter, whatever day that sale was made, so the filtered figures add up to
+the whole till; a payment-method filter takes that method's share of the sale. The POS report's own profit figure does not net refunds yet, so on a day with
+refunds the Summary's gross profit is the lower, net figure.
+
+Only expenses recorded on this till are included: expenses entered in the web ERP are not synced
+down to the device, and the screen says so. Expenses the server refused and a manager discarded are
+left out. The sums run off the main thread; if the till's records cannot be read, the screen says so
+and offers *Try again*. The figures are in `PosSummary` (tested in `PosSummaryTest`), the periods in
+`ReportWindow` (`SummaryLogicTest`), the loading in `SummaryViewModel` (`SummaryViewModelTest`, on an
+in-memory database), and the screen is tested in `SummaryScreenTest` (phone, small phone, tablet,
+large text, right-to-left, dark, empty and failed). It replaces the old Reports screen. That screen
+also listed purchases, stock in and out, and waste; the web ERP still covers those.
+
 ## Not built yet
 
 - Bluetooth SPP printing (TCP 9100 works; the transport seam is in place)

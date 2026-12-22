@@ -1417,6 +1417,17 @@ are copies of `ApOpenItemsSql`; regenerate them when that class changes. Each la
   | `petty_cash` (I27) | each fund's account | No fund holds less than nothing, and every accepted count with a difference has its posted cash short / over journal. A fund has no register of its own (its balance **is** the ledger account), so there is no total to tie. |
   | `intercompany` (I28) | — | Every posted invoice to a group company was mirrored into that company: no `IntercompanyTransaction` left `failed` (older than 15 minutes; a mirror is settled in the request that starts it). |
 
+- **I29 `currency_drawers`** (ADR-S106, reconciliation gate MC-3.5; added after Wave D, listed after `cash_drawers`).
+  I12 ties the drawer a shift keeps in the company's currency. I29 does the same for each drawer of another currency,
+  in that currency: no such drawer holds less than nothing; each drawer movement of a shift (`CashCurrencyMovement`)
+  is what its journal entry put on the drawer account, in the currency and in value, and has an entry; a counted
+  shift's own journals (the entries of its movements and its over / short entry) moved the drawer by its count less
+  its opening float. The opening entry and banking after the close are outside the shift, as in I12. A drawer left
+  uncounted by an offline close has nothing to tie until it is counted. Rows: `problem`, `sessionId`, `accountCode`,
+  `currency`, `journalEntryId`, `expected`, `gl`. Skipped when no till of the company holds another currency. Tests:
+  `PosTillCurrencyReconciliationIT`. The POS route `GET /pos/reports/currency-reconciliation` shows the same and more
+  per drawer (`docs/spec/pos.md`, MC-3.5).
+
 - **Skipped** (reported `skipped`, never a finding): the account is not mapped; payroll has posted no run and no final
   settlement (some companies use Net Pay Payable outside payroll); the company has no petty cash fund; the company
   has no intercompany document.

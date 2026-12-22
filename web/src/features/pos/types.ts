@@ -71,6 +71,11 @@ export interface PaymentTender {
   method: PaymentMethod;
   amount: number;
   reference?: string;
+  /** ADR-S106: a tender in a till currency: the currency, how much of it was handed over, the buy rate row shown. */
+  tenderCurrency?: string;
+  /** With `tenderCurrency`: the amount in it. Alone: cash in the company's currency that is more than `amount`. */
+  tenderAmount?: number;
+  rateId?: string;
 }
 
 export interface PosProduct {

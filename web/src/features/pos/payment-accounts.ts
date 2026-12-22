@@ -4,7 +4,8 @@ import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
 
-export interface PaymentAccount { id: string; name: string; code: string; accountType: string }
+/** `currencyId` (ADR-S106): the currency the account is held in when it is not the company's; absent otherwise. */
+export interface PaymentAccount { id: string; name: string; code: string; accountType: string; currencyId?: string | null }
 export function accountsForMethod(accounts: PaymentAccount[], method: string) {
   return accounts.filter(a => method === 'mobile_money' ? a.accountType === 'mobile_money' : method === 'card' ? ['bank', 'current_asset'].includes(a.accountType) : method === 'bank' ? a.accountType === 'bank' : false);
 }
@@ -28,6 +29,8 @@ export interface PosPaymentMethod {
   accountId: string | null;
   accountName: string | null;
   accountCode: string | null;
+  /** ADR-S106: the currency the account is held in when it is not the company's own (absent otherwise). */
+  accountCurrency?: string | null;
   icon: string;
   sortOrder: number;
   requiresReference: boolean;
@@ -78,7 +81,8 @@ export function methodsByKind(methods: PosPaymentMethod[]) {
 export function shiftTrackedAccounts(methods: PosPaymentMethod[]) {
   const seen = new Map<string, { accountId: string; label: string; accountName: string; accountCode: string }>();
   for (const m of methods) {
-    if (!m.isActive || !m.trackInShift || !m.accountId) continue;
+    // ADR-S106: an account held in another currency is not counted in a shift (the server does not ask for it).
+    if (!m.isActive || !m.trackInShift || !m.accountId || m.accountCurrency) continue;
     const existing = seen.get(m.accountId);
     if (existing) {
       // Two tiles share this account — name both so the cashier knows what to count.

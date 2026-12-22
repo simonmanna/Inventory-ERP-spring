@@ -3,7 +3,7 @@ import { FinancialAccountCounts } from './FinancialAccountCounts';
 import { useAuthStore } from '@/stores/auth.store';
 import { orgCur } from '@/features/pos/currency';
 // Shift-open dialog. Cashier picks a register, enters opening float, opens session.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Power, Calculator, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,10 @@ import { Label } from '@/components/ui/label';
 import { useTillRegisters, useDrawerBalance, useOpenShift } from './api';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
+import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
+import { drawersOfRegister, EMPTY_DRAWER_COUNTS, openingFloats, type DrawerCountState } from '@/features/pos/currency-drawers';
+import { ccyAmount } from '@/features/pos/till-currency';
+import { useTillCurrencies } from '@/features/pos/till-currency-api';
 
 interface Props {
   preselectedRegisterId?: string;
@@ -47,8 +51,16 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
   const drawerLedger = drawer ? Number(drawer.ledger) : null;
   const floatNum = Number(openingFloat);
   const drawerDiff = drawerLedger != null && openingFloat !== '' && Number.isFinite(floatNum) ? floatNum - drawerLedger : null;
+  // ADR-S106: the register's drawers of other currencies. Counting one is optional; a drawer left alone opens with
+  // what its ledger holds.
+  const { data: tillData } = useTillCurrencies(registerId || undefined, undefined, open && !!registerId);
+  const [ccyCounts, setCcyCounts] = useState<DrawerCountState>(EMPTY_DRAWER_COUNTS);
+  const currencyDrawers = useMemo(() => drawersOfRegister(drawer?.currencies, tillData), [drawer, tillData]);
+  const ccyOpening = useMemo(() => openingFloats(currencyDrawers, ccyCounts), [currencyDrawers, ccyCounts]);
+  const baseDiffers = drawerDiff != null && Math.abs(drawerDiff) > 0.005 && Number.isFinite(floatNum);
   /** Taking cash out of the drawer at opening needs a reason and a variance approver (the server enforces it). */
-  const shortageAccepted = autoAdjust && drawerDiff != null && drawerDiff < -0.005;
+  const shortageAccepted = autoAdjust
+    && ((drawerDiff != null && drawerDiff < -0.005) || ccyOpening.differs.some((d) => d.difference < 0));
   const needsManager = shortageAccepted && !canApproveVariance;
 
 
@@ -64,6 +76,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
       setFloatTouched(false);
       setNotes('');
       setAccountCounts({});
+      setCcyCounts(EMPTY_DRAWER_COUNTS);
       setErr(null);
       setAutoAdjust(false);
       setAdjustmentReason('');
@@ -82,6 +95,11 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
     if (!registerId) { setErr(tx('Pick a cash register')); return; }
     const float = Number(openingFloat);
     if (openingFloat.trim() === '' || !Number.isFinite(float) || float < 0) { setErr(tx('Opening float must be a non-negative number')); return; }
+    if (ccyOpening.invalid.length > 0) { setErr(tx('Check the amount entered for {{list}}.', { list: ccyOpening.invalid.join(', ') })); return; }
+    if (ccyOpening.differs.length > 0 && !autoAdjust) {
+      setErr(tx('The {{list}} count differs from what the drawer holds. Accept the difference below, or clear the count.', { list: ccyOpening.differs.map((d) => d.currency).join(', ') }));
+      return;
+    }
     if (shortageAccepted && !adjustmentReason.trim()) { setErr(tx('Explain why the drawer holds less than its ledger')); return; }
     if (needsManager && (!approverEmail.trim() || !managerPin.trim())) { setErr(tx('A manager must approve removing cash from the drawer')); return; }
     try {
@@ -90,6 +108,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
         openingFloat: float,
         openingSourceAccountId: openingSourceAccountId || undefined,
         openingAccounts: accountCounts,
+        openingCurrencies: ccyOpening.floats.length > 0 ? ccyOpening.floats : undefined,
         notes: notes.trim() || undefined,
         autoAdjust,
         adjustmentReason: shortageAccepted ? adjustmentReason.trim() : undefined,
@@ -126,7 +145,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
             <select
               className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-md text-sm"
               value={registerId}
-              onChange={(e) => setRegisterId(e.target.value)}
+              onChange={(e) => { setRegisterId(e.target.value); setCcyCounts(EMPTY_DRAWER_COUNTS); }}
             >
               {registers.map((r: any) => (
                 <option key={r.id} value={r.id}>
@@ -167,25 +186,40 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
           ) : null}
         </div>
 
-        {drawerDiff != null && Math.abs(drawerDiff) > 0.005 && Number.isFinite(floatNum) ? (
+        <CurrencyDrawerCounts drawers={currencyDrawers} value={ccyCounts} onChange={setCcyCounts} stage="opening" />
+
+        {(baseDiffers && drawerDiff != null) || ccyOpening.differs.length > 0 ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
             <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-amber-700">
-              {drawerDiff < 0 ? <ArrowDownToLine className="h-3.5 w-3.5" /> : <ArrowUpFromLine className="h-3.5 w-3.5" />}
+              {(drawerDiff ?? 0) < 0 || ccyOpening.differs.some((d) => d.difference < 0)
+                ? <ArrowDownToLine className="h-3.5 w-3.5" /> : <ArrowUpFromLine className="h-3.5 w-3.5" />}
               {tx('Drawer difference')}
             </p>
-            <p className="mt-1 text-sm text-amber-900">
-              {tx('You are entering')} <span className="font-mono font-bold">{orgCur()} {floatNum.toLocaleString()}</span> —{' '}
-              {drawerDiff < 0
-                ? <>{orgCur()} {Math.abs(drawerDiff).toLocaleString()} <b>{tx('less')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('withdrawal')}</b>.</>
-                : <>{orgCur()} {drawerDiff.toLocaleString()} <b>{tx('more')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('cash-in')}</b> {tx('(owner adds money).')}</>}
-            </p>
+            {baseDiffers && drawerDiff != null ? (
+              <p className="mt-1 text-sm text-amber-900">
+                {tx('You are entering')} <span className="font-mono font-bold">{orgCur()} {floatNum.toLocaleString()}</span> —{' '}
+                {drawerDiff < 0
+                  ? <>{orgCur()} {Math.abs(drawerDiff).toLocaleString()} <b>{tx('less')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('withdrawal')}</b>.</>
+                  : <>{orgCur()} {drawerDiff.toLocaleString()} <b>{tx('more')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('cash-in')}</b> {tx('(owner adds money).')}</>}
+              </p>
+            ) : null}
+            {ccyOpening.differs.map((d) => {
+              const places = currencyDrawers.find((x) => x.currency === d.currency)?.decimals ?? 2;
+              return (
+                <p key={d.currency} className="mt-1 text-sm text-amber-900" data-testid={`opening-difference-${d.currency}`}>
+                  {d.difference < 0
+                    ? tx('{{amount}} less than the drawer holds. If accepted, it is recorded as missing cash.', { amount: ccyAmount(Math.abs(d.difference), d.currency, places) })
+                    : tx('{{amount}} more than the drawer holds. If accepted, it is recorded as cash added.', { amount: ccyAmount(d.difference, d.currency, places) })}
+                </p>
+              );
+            })}
             <label className="mt-2 flex items-start gap-2 text-sm font-semibold text-amber-900 cursor-pointer">
               <input type="checkbox" checked={autoAdjust} onChange={(e) => setAutoAdjust(e.target.checked)} className="mt-0.5" />
               {tx('Accept — record the difference automatically')}
             </label>
             {!autoAdjust ? (
               <p className="mt-1 text-xs text-amber-800">
-                {tx('Without accepting, the count must match the drawer')}{drawerDiff > 0 ? tx(' (and a funding source is required)') : ''}.
+                {tx('Without accepting, the count must match the drawer')}{(drawerDiff ?? 0) > 0 ? tx(' (and a funding source is required)') : ''}.
               </p>
             ) : null}
             {shortageAccepted ? (
@@ -236,7 +270,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
         <label className="text-sm">{tx('Source of additional float (when adding money)')}
           <select className="w-full border rounded p-2" value={openingSourceAccountId} onChange={(e) => setOpeningSourceAccountId(e.target.value)}>
             <option value="">{tx('Use cash already recorded in this drawer')}</option>
-            {fundingAccounts.filter((a) => ['cash', 'petty_cash', 'bank'].includes(a.accountType)).map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+            {fundingAccounts.filter((a) => ['cash', 'petty_cash', 'bank'].includes(a.accountType) && !a.currencyId).map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
           </select>
           <span className="text-xs text-slate-500">{tx('Adding float transfers funds from this account. Enter its reason in Notes.')}</span>
         </label>

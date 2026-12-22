@@ -211,7 +211,7 @@ export function useCheckout() {
 export function useRefundSale() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
+    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; /** ADR-S106: how cash that came in another currency goes back. */ refundPolicy?: 'base_original' | 'tender_original' | 'tender_current'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-reports'] });

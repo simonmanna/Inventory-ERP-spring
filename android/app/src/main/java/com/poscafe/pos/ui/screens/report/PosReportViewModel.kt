@@ -7,14 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.poscafe.pos.data.DeviceConfig
 import com.poscafe.pos.data.local.dao.CashSessionDao
-import com.poscafe.pos.data.local.dao.CustomerDao
-import com.poscafe.pos.data.local.dao.MenuDao
-import com.poscafe.pos.data.local.dao.OpQueueDao
-import com.poscafe.pos.data.local.dao.ProductDao
-import com.poscafe.pos.data.local.dao.RefundDao
 import com.poscafe.pos.data.local.dao.RegisterDao
 import com.poscafe.pos.data.local.dao.SaleDao
-import com.poscafe.pos.data.local.dao.StaffDao
 import com.poscafe.pos.data.local.entity.LocalCashSessionEntity
 import com.poscafe.pos.data.repo.AuthRepository
 import com.poscafe.pos.data.repo.CashSessionRepository
@@ -23,19 +17,11 @@ import com.poscafe.pos.ui.components.Money
 import com.poscafe.pos.ui.screens.allowed
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
-import java.time.temporal.TemporalAdjusters
-import java.time.temporal.WeekFields
-import java.util.Locale
 import javax.inject.Inject
 
 /**
@@ -44,15 +30,10 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class PosReportViewModel @Inject constructor(
+    private val source: PosReportSource,
     private val saleDao: SaleDao,
-    private val refundDao: RefundDao,
     private val cashDao: CashSessionDao,
-    private val menuDao: MenuDao,
-    private val productDao: ProductDao,
-    private val staffDao: StaffDao,
     private val registerDao: RegisterDao,
-    private val customerDao: CustomerDao,
-    private val opQueueDao: OpQueueDao,
     private val sessions: CashSessionRepository,
     private val config: DeviceConfig,
     private val auth: AuthRepository,
@@ -112,57 +93,30 @@ class PosReportViewModel @Inject constructor(
 
     init { load() }
 
+    /** The period picked, as the chips and the comparison read it ([ReportWindow], shared with the summary). */
+    private val window: ReportWindow get() = ReportWindow(period, preset, filter.from, filter.to, compare)
+
     /** Label of the fourth chip: the quick pick or dates in use, else "Custom". */
-    val customLabel: String
-        get() = when {
-            period != Period.Custom -> Period.Custom.label
-            preset != null -> preset!!.label
-            filter.from == filter.to -> filter.from.format(SHORT_DAY)
-            else -> "${filter.from.format(SHORT_DAY)} – ${filter.to.format(SHORT_DAY)}"
-        }
+    val customLabel: String get() = window.customLabel
 
     /** How the KPI changes read: "vs yesterday", "vs last week", ... */
-    val compareLabel: String
-        get() = when (compare) {
-            PosReport.Compare.Day -> if (period == Period.Today) "vs yesterday" else "vs the day before"
-            PosReport.Compare.Week -> "vs last week"
-            PosReport.Compare.Month -> if (period == Period.Month) "vs last month" else "vs the month before"
-            PosReport.Compare.Span -> "vs previous ${ChronoUnit.DAYS.between(filter.from, filter.to) + 1} days"
-        }
+    val compareLabel: String get() = window.compareLabel
 
     fun choosePeriod(p: Period) {
-        if (p == Period.Custom) return // the screen opens the quick picks
-        val today = LocalDate.now(zone)
-        val from = when (p) {
-            Period.Today -> today
-            // The week starts on the device's first day of the week (Monday in most of the world).
-            Period.Week -> today.with(TemporalAdjusters.previousOrSame(WeekFields.of(Locale.getDefault()).firstDayOfWeek))
-            else -> today.withDayOfMonth(1)
-        }
-        apply(p, null, from, today, if (p == Period.Today) PosReport.Compare.Day else if (p == Period.Week) PosReport.Compare.Week else PosReport.Compare.Month)
+        // Custom has no days of its own: the screen opens the quick picks.
+        ReportWindow.of(p, LocalDate.now(zone))?.let(::apply)
     }
 
-    fun choosePreset(p: Preset) {
-        val today = LocalDate.now(zone)
-        when (p) {
-            Preset.Yesterday -> apply(Period.Custom, p, today.minusDays(1), today.minusDays(1), PosReport.Compare.Day)
-            Preset.Last7 -> apply(Period.Custom, p, today.minusDays(6), today, PosReport.Compare.Span)
-            Preset.Last30 -> apply(Period.Custom, p, today.minusDays(29), today, PosReport.Compare.Span)
-            Preset.LastMonth -> today.minusMonths(1).let { m ->
-                apply(Period.Custom, p, m.withDayOfMonth(1), m.withDayOfMonth(m.lengthOfMonth()), PosReport.Compare.Month)
-            }
-        }
-    }
+    fun choosePreset(p: Preset) = apply(ReportWindow.of(p, LocalDate.now(zone)))
 
-    fun setRange(from: LocalDate, to: LocalDate) =
-        apply(Period.Custom, null, minOf(from, to), maxOf(from, to), PosReport.Compare.Span)
+    fun setRange(from: LocalDate, to: LocalDate) = apply(ReportWindow.range(from, to))
 
-    private fun apply(p: Period, quick: Preset?, from: LocalDate, to: LocalDate, cmp: PosReport.Compare) {
-        period = p
-        preset = quick
-        compare = cmp
+    private fun apply(w: ReportWindow) {
+        period = w.period
+        preset = w.preset
+        compare = w.compare
         // A shift picked for another period may not exist in this one.
-        filter = filter.copy(from = from, to = to, sessionId = null)
+        filter = filter.copy(from = w.from, to = w.to, sessionId = null)
         load()
     }
 
@@ -180,20 +134,14 @@ class PosReportViewModel @Inject constructor(
             val (prevFrom, prevTo) = PosReport.previousWindow(f.from, f.to, compare)
             val prev = f.copy(from = prevFrom, to = prevTo)
             val prevStart = prev.from.atStartOfDay(zone).toInstant().toEpochMilli()
-            // Sales back to 60 days before the window too: refunds in the window may hit them.
-            val salesFrom = minOf(prevStart, start - 60L * 86_400_000)
+            val data = source.load(start, end, prevStart)
+            val lookups = data.lookups
 
-            val lookups = lookups(salesFrom, end)
-            val sales = saleDao.between(salesFrom, end)
-            // Refunds up to now: a refund given after the period still marks its receipt as refunded.
-            val refunds = refundDao.between(prevStart, maxOf(end, System.currentTimeMillis() + 1))
-            val moves = cashDao.movementsSince(prevStart).filter { it.occurredAt < end }
-
-            val built = PosReport.build(sales, refunds, moves, f, zone, lookups)
+            val built = data.build(f, zone)
             result = built
-            previous = PosReport.build(sales, refunds, moves, prev, zone, lookups)
+            previous = data.build(prev, zone)
 
-            val unfiltered = PosReport.build(sales, refunds, moves, f.copy(sessionId = null, cashierId = null, method = null, orderType = null, group = null), zone, lookups)
+            val unfiltered = data.build(f.copy(sessionId = null, cashierId = null, method = null, orderType = null, group = null), zone)
             val registers = registerDao.all().associateBy { it.id }
             val sessionRows = cashDao.overlapping(start, end)
             options = Options(
@@ -220,39 +168,6 @@ class PosReportViewModel @Inject constructor(
             attention = attentionFor(built, shifts, f.from, standalone, zone)
             loading = false
         }
-    }
-
-    private suspend fun lookups(from: Long, until: Long): PosReport.Lookups {
-        val staff = staffDao.all().associate { it.id to listOfNotNull(it.firstName, it.lastName).joinToString(" ").ifBlank { it.email } }
-        val menuCategories = menuDao.allCategoriesIncludingInactive().first().associate { it.id to it.name }
-        val menuItems = menuDao.allItemsIncludingUnavailable().first().associateBy { it.id }
-        val menuCost = menuDao.allLocalMeta().first().associate { it.menuItemId to (it.costMajor ?: 0.0) }
-        val products = productDao.all().first().associateBy { it.id }
-        // The customer is not a column of the sale: its checkout op (kept for good) carries the partner id.
-        val customers = customerDao.all().first().associate { it.id to it.name }
-        val partnerBySale = opQueueDao.saleCheckouts(from, until).mapNotNull { op ->
-            runCatching { json.parseToJsonElement(op.payloadJson).jsonObject["partnerId"]?.jsonPrimitive?.content }
-                .getOrNull()?.takeIf { it.isNotBlank() && it != "null" }?.let { op.opId to it }
-        }.toMap()
-        // Menu and product categories often share a name in different case ("PASTRIES" / "Pastries"):
-        // one group, shown in its mixed-case spelling when there is one.
-        val spelling = (menuCategories.values + products.values.mapNotNull { it.categoryName })
-            .groupBy { it.trim().lowercase() }
-            .mapValues { (_, names) -> names.firstOrNull { n -> n != n.uppercase() } ?: names.first() }
-        fun group(name: String?) = name?.takeIf { it.isNotBlank() }?.let { spelling[it.trim().lowercase()] ?: it.trim() }
-        return PosReport.Lookups(
-            cashierName = { id -> staff[id] ?: "Unknown" },
-            groupOf = { menuId, productId ->
-                group(productId?.let { products[it]?.categoryName })
-                    ?: group(menuId?.let { id -> menuItems[id]?.categoryId?.let(menuCategories::get) })
-                    ?: "Other"
-            },
-            unitCostOf = { menuId, productId ->
-                productId?.let { products[it]?.costPrice } ?: menuId?.let(menuCost::get) ?: 0.0
-            },
-            // A customer not (yet) on this till still is a customer, not a walk-in.
-            customerOf = { saleId -> partnerBySale[saleId]?.let { customers[it]?.takeIf(String::isNotBlank) ?: "Account customer" } },
-        )
     }
 
     private fun shiftLabel(s: LocalCashSessionEntity, register: String?, cashier: String): String =
@@ -301,7 +216,6 @@ class PosReportViewModel @Inject constructor(
     private fun esc(s: String) = if (s.any { it == ',' || it == '"' || it == '\n' }) "\"${s.replace("\"", "\"\"")}\"" else s
 
     companion object {
-        private val json = Json { ignoreUnknownKeys = true }
         private val SHIFT_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM HH:mm")
         private val SHORT_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
         private val RECEIPT_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")

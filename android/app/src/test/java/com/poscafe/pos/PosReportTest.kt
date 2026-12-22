@@ -116,6 +116,19 @@ class PosReportTest {
     }
 
     @Test
+    fun `method filter gives a split sale its share of the cost`() {
+        // Sale b: 20,000 holding 1,000 of cost, paid 5,000 by card and 15,000 in cash.
+        val card = build(PosReport.Filter(day, day, method = "card"))
+        assertEquals(250.0, card.cogs, 0.001)
+        assertEquals(5000.0 - 500.0 - 250.0, card.profit, 0.001)
+        val cash = build(PosReport.Filter(day, day, method = "cash"))
+        assertEquals(2000.0 + 750.0, cash.cogs, 0.001)
+        assertEquals(cash.profit, cash.byHour.sumOf { it.profit }, 0.001)
+        // Unfiltered, every sale carries its whole cost.
+        assertEquals(3000.0, build().cogs, 0.001)
+    }
+
+    @Test
     fun `receipt status - refunds and voids win over sync state`() {
         val later = LocalRefundEntity("r2", "b", null, "refund", "cold", 5000.0, null, "s1", at(18), "queued", null)
         val void = LocalRefundEntity("r3", "e", null, "void", "wrong item", 4000.0, "mgr", "s1", at(16), "pushed", null)

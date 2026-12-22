@@ -151,13 +151,14 @@ public class CurrencyService {
 
     /**
      * FX-2 B: approve ({@code approve = true}) or reject a pending rate of the caller's company. Maker-checker: the
-     * person who entered a rate cannot decide on it.
+     * person who entered a rate cannot decide on it. A till rate (ADR-S106) takes the rate entered with it along.
      */
     @Transactional
     public Map<String, Object> decideRate(String id, boolean approve) {
         String org = tenant();
-        Map<String, Object> row = jdbc.sql("SELECT id, \"createdBy\", status FROM \"CurrencyRate\" WHERE id = ? AND"
-                + " \"organizationId\" = ? FOR UPDATE").params(id, org).query().listOfRows().stream().findFirst()
+        Map<String, Object> row = jdbc.sql("SELECT id, \"createdBy\", status, \"rateType\", \"fromCode\", \"toCode\","
+                + " \"asOf\" FROM \"CurrencyRate\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org)
+                .query().listOfRows().stream().findFirst()
                 .orElseThrow(() -> ApiException.notFound("Exchange rate not found"));
         if (!"pending".equals(row.get("status"))) {
             throw ApiException.badRequest("Only a pending exchange rate can be approved or rejected");
@@ -166,8 +167,18 @@ public class CurrencyService {
         if (me != null && me.equals(row.get("createdBy"))) {
             throw ApiException.forbidden("You cannot approve or reject an exchange rate you entered");
         }
-        jdbc.sql("UPDATE \"CurrencyRate\" SET status = ?, \"approvedBy\" = ?, \"approvedAt\" = now() WHERE id = ?")
-                .params(approve ? "approved" : "rejected", me, id).update();
+        if (TillRateService.isTillType(row.get("rateType"))) {
+            // ADR-S106: a till rate is decided together with the rate of the other direction entered with it
+            for (String other : TillRateService.decide(jdbc, org, row, approve, me)) {
+                if (!other.equals(id)) {
+                    audited("CurrencyRate", other, approve ? "approve" : "reject",
+                            Map.of("status", approve ? "approved" : "rejected", "decidedWith", id));
+                }
+            }
+        } else {
+            jdbc.sql("UPDATE \"CurrencyRate\" SET status = ?, \"approvedBy\" = ?, \"approvedAt\" = now() WHERE id = ?")
+                    .params(approve ? "approved" : "rejected", me, id).update();
+        }
         audited("CurrencyRate", id, approve ? "approve" : "reject", Map.of("status", approve ? "approved" : "rejected"));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);

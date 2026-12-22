@@ -37,7 +37,7 @@ import { useCartStore } from '@/features/pos/cart.store';
 import type { PaginatedResult } from '@erp/shared';
 import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
-  Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
+  ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
 } from './types';
 
@@ -157,7 +157,11 @@ export function useTillRegisters(enabled = true) {
 export function useDrawerBalance(registerId?: string, enabled = true) {
   return useQuery({
     queryKey: ['cash-register-drawer-balance', registerId],
-    queryFn: async () => (await api.get<{ ledger: number }>(`/cash-registers/${registerId}/drawer-balance`)).data,
+    queryFn: async () => (await api.get<{
+      ledger: number;
+      /** ADR-S106: the register's drawers of other currencies and what the ledger says each holds. */
+      currencies?: Array<{ currencyCode: string; decimals: number; accountId: string; ledger: number | string }>;
+    }>(`/cash-registers/${registerId}/drawer-balance`)).data,
     enabled: !!registerId && enabled,
     staleTime: 10_000,
     retry: false,
@@ -251,7 +255,7 @@ export function useRegisterOpenSession(registerId?: string) {
 export function useOpenShift() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { openingSourceAccountId?: string; cashRegisterId: string; openingFloat?: number; notes?: string; openingAccounts?: Record<string, number>; autoAdjust?: boolean; adjustmentReason?: string; approverEmail?: string; managerPin?: string }) =>
+    mutationFn: async (body: { openingCurrencies?: Array<{ currency: string; amount: number; denomination?: Record<string, number> }>; openingSourceAccountId?: string; cashRegisterId: string; openingFloat?: number; notes?: string; openingAccounts?: Record<string, number>; autoAdjust?: boolean; adjustmentReason?: string; approverEmail?: string; managerPin?: string }) =>
       submitCashOperation('/cash-sessions/open', body),
     onSuccess: (session: any) => { if (session?.cashRegisterId) localStorage.setItem(`pos-register:${useAuthStore.getState().organization?.id}`, session.cashRegisterId); qc.invalidateQueries({ queryKey: ['cash-session'] }); },
   });
@@ -273,6 +277,8 @@ export function useCloseShift() {
       approverEmail?: string;
       managerPin?: string;
       closingDenomination?: Record<string, number>;
+      /** ADR-S106: the count of each drawer of another currency. */
+      closingCurrencies?: Array<{ currency: string; counted: number; denomination?: Record<string, number> }>;
       sessionId?: string;
       /** Supervisor's reason for closing while this till still holds unconfirmed payments (pos:override). */
       syncOverrideReason?: string;
@@ -312,6 +318,8 @@ export function useForceCloseShift() {
       closingAccounts?: Record<string, number>;
       uncountedAccounts?: Record<string, string>;
       closingDenomination?: Record<string, number>;
+      /** ADR-S106: the count of each drawer of another currency. */
+      closingCurrencies?: Array<{ currency: string; counted: number; denomination?: Record<string, number> }>;
     }) => idempotentPost(`/cash-sessions/${sessionId}/force-close`, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -340,6 +348,8 @@ export function useShiftHandover() {
       openingFloat?: number;
       notes?: string;
       closingDenomination?: Record<string, number>;
+      /** ADR-S106: the count of each drawer of another currency; the incoming shift opens with it. */
+      closingCurrencies?: Array<{ currency: string; counted: number; denomination?: Record<string, number> }>;
       uncountedAccounts?: Record<string, string>;
     }) => submitCashOperation('/pos/shift/handover', body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['cash-session'] }),
@@ -358,7 +368,7 @@ export function useExpectedCash(sessionId?: string) {
 export function useRecordMovement() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { sessionId?: string; movementType: 'pay_in' | 'pay_out' | 'adjustment'; amount: number; reason?: string; counterpartAccountId?: string; correctionOfSessionId?: string; approverEmail?: string; managerPin?: string }) =>
+    mutationFn: async (body: { sessionId?: string; movementType: 'pay_in' | 'pay_out' | 'adjustment'; amount: number; /** ADR-S106: the drawer of another currency the movement is of. */ currency?: string; reason?: string; counterpartAccountId?: string; correctionOfSessionId?: string; approverEmail?: string; managerPin?: string }) =>
       submitCashOperation('/cash-sessions/movement', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -398,7 +408,7 @@ export function useSessionHistory(page = 1, perPage = 20, registerId?: string) {
 export function useRecordBankDeposit() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ sessionId, ...body }: { sessionId: string; amount: number; bankName: string; destinationAccountId?: string; reference?: string; notes?: string; exchangeRate?: number }) =>
+    mutationFn: async ({ sessionId, ...body }: { sessionId: string; amount: number; bankName: string; destinationAccountId?: string; reference?: string; notes?: string; exchangeRate?: number; /** ADR-S106: bank a drawer of another currency; `receivedAmount` is what a bank in the company's currency credited. */ currency?: string; receivedAmount?: number }) =>
       submitCashOperation(`/cash-sessions/${sessionId}/banking`, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -408,8 +418,16 @@ export function useRecordBankDeposit() {
 }
 
 /** W3: the safe and bank accounts the cashier of a shift may send drawer cash to (no balances). */
-export interface DropTarget { id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null }
-export interface DropTargets { sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[] }
+export interface DropTarget {
+  id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null;
+  /** ADR-S106: false on an account that holds no money (an expense); set only in the list of counterparts. */
+  cash?: boolean;
+}
+export interface DropTargets {
+  sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[];
+  /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
+  currencies?: Array<{ currency: string; decimals: number }>;
+}
 
 /** `GET /cash-sessions/{id}/drop-targets` (cash_session:open). Read when a till cash dialog opens. */
 export function useDropTargets(sessionId: string | undefined, enabled = true) {
@@ -450,7 +468,9 @@ export function useCounterpartAccounts(sessionId: string | undefined, enabled = 
             params: { page, pageSize: 1000 }, silentForbidden: true,
           } as any)).data;
           for (const a of res.data ?? []) {
-            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) all.push({ id: a.id, code: a.code, name: a.name });
+            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) {
+              all.push({ id: a.id, code: a.code, name: a.name, currencyId: a.currencyId ?? null, cash: a.category?.isCashEquivalent === true });
+            }
           }
           if (page >= (res.meta?.totalPages ?? 1) || (res.data ?? []).length === 0) break;
         }
@@ -459,7 +479,7 @@ export function useCounterpartAccounts(sessionId: string | undefined, enabled = 
         if (e?.response?.status !== 403) throw e;
       }
       const targets = (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data;
-      return [...targets.safes, ...targets.banks];
+      return [...targets.safes, ...targets.banks].map((a) => ({ ...a, cash: true }));
     },
   });
 }
@@ -620,9 +640,15 @@ export interface CheckoutBody {
     comboId?: string;
     taxInclusive?: boolean;
   }>;
-  tenders?: Array<{ method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit' | 'gift_card'; amount: number; reference?: string }>;
+  tenders?: Array<{
+    method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit' | 'gift_card'; amount: number; reference?: string;
+    /** ADR-S106: a tender in a till currency, or (tenderAmount alone) cash handed over in the company's currency. */
+    tenderCurrency?: string; tenderAmount?: number; rateId?: string;
+  }>;
   paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
   amountTendered?: number;
+  /** ADR-S106: how the change is given when part of it is in another currency. */
+  change?: ChangeLegInput[];
   tip?: TipInput;
   transactionDiscountPercent?: number;
   transactionDiscountType?: 'percentage' | 'fixed_amount';
@@ -725,6 +751,7 @@ export function useSettleTab() {
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      change?: ChangeLegInput[];
       tip?: TipInput;
       transactionDiscountPercent?: number;
       transactionDiscountType?: 'percentage' | 'fixed_amount';
@@ -813,6 +840,7 @@ export function useSettleOrder() {
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      change?: ChangeLegInput[];
       tip?: TipInput;
       transactionDiscountPercent?: number;
       transactionDiscountType?: 'percentage' | 'fixed_amount';
@@ -955,7 +983,7 @@ export function useReceipt(id: string | undefined) {
 export function useRefundSale() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
+    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; /** ADR-S106: how cash that came in another currency goes back. */ refundPolicy?: 'base_original' | 'tender_original' | 'tender_current'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-reports'] });
@@ -1656,6 +1684,7 @@ export function useSettleSplitBill() {
       tenders?: PaymentTender[];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      change?: ChangeLegInput[];
       cashSessionId?: string;
       expectedTotal?: number;
       tip?: TipInput;
@@ -1665,6 +1694,7 @@ export function useSettleSplitBill() {
         tenders: vars.tenders,
         paymentMethod: vars.paymentMethod,
         amountTendered: vars.amountTendered,
+        change: vars.change,
         tip: vars.tip,
         cashSessionId: vars.cashSessionId, expectedTotal: vars.expectedTotal,
       };
