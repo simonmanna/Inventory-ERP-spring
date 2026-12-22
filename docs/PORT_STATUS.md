@@ -2382,7 +2382,11 @@ the one before it has been reviewed.
   offline close per currency, cash in and out, safe drop and banking per drawer, X and Z report rows, "Till
   currencies" set-up, drawer accounts per register, am and ar, offline keys). No new route: `accountCurrency` on the
   payment modes, `currencies[]` on `drawer-balance` and on `drop-targets`. Screens are listed in `docs/spec/pos.md`
-- [ ] MC-5: check in the browser as a cashier; owner approval of the deviations
+- [x] MC-5: check in the browser as a cashier, a manager and an administrator on the production bundle (cafe and
+  retail tills, English, Amharic, Arabic). 19 flows pass; 14 faults found and fixed, each with a test or a screen
+  check: [record](audits/2026-12-22-pos-multi-currency-browser-check.md). The close of a shift answers
+  `currencies[]`; `GET /pos/payment-accounts` and `GET /returns/invoices/{id}` gained an optional key. The owner's
+  approval of the deviations and of the points in the record is open
 - [ ] Android till (planned separately)
 
 ## Company time zone (ADR-S105, V864; deviation from Nest)
