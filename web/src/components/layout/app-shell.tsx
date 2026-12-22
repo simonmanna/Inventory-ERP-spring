@@ -163,6 +163,7 @@ import { apiMessage, notify } from '@/lib/notify';
 import { GlobalSearch } from '@/components/global-search';
 import { PushBootstrap } from '@/components/push-bootstrap';
 import { ThemePicker } from '@/components/theme-picker';
+import { MONEY_SECTIONS, moneySectionOf } from '@/lib/money-sections';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { DiscussHeaderButton } from '@/features/communication/discuss-header-button';
 import { GuideHeaderButton, GuidePanel } from '@/features/guide/GuidePanel';
@@ -301,7 +302,7 @@ interface NavItem {
 
 /** Names of bands and groups that only a variable carries further down, as phrases for the translation check. */
 export const MENU_TEXTS = () => [
-  tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Operations'), tx('Categories'), tx('Cash & Bank'),
+  tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Operations'), tx('Categories'), tx('Cash and Banks'),
 ];
 
 interface NavSection {
@@ -387,7 +388,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales/quarantine', label: tx('Rejected goods'), icon: ShieldAlert, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
       { to: '/sales/complaints', label: tx('Complaints'), icon: MessageSquareWarning, permission: PERMISSIONS.sales.complaintRead, group: SALES_GROUPS.delivery },
       { to: '/invoices', label: tx('Invoices'), icon: Receipt, permission: PERMISSIONS.invoice.read, group: SALES_GROUPS.billing },
-      // Also under Cash & Bank: the same page, where salespeople and AR staff look for it.
+      // Also under Cash and Banks: the same page, where salespeople and AR staff look for it.
       { to: '/payments', label: tx('Customer Receipts'), icon: HandCoins, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.billing },
       { to: '/sales/deposits', label: tx('Customer Deposits'), icon: Wallet, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.billing },
       { to: '/sales/credit-notes', label: tx('Credit Notes'), icon: Receipt, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.billing },
@@ -533,7 +534,7 @@ const NAV_SECTIONS: NavSection[] = [
   // ── Finance ──
   {
     zone: 'Finance and Accounting',
-    title: 'Cash & Bank',
+    title: 'Cash and Banks',
     icon: Wallet,
     items: [
       { to: '/accounts/cash-accounts', label: tx('Overview'), icon: LayoutDashboard, permission: PERMISSIONS.account.read },
@@ -1158,7 +1159,7 @@ export function AppShell() {
     const matched = VISIBLE_SECTIONS.filter((s) => s.title && matchLength(s) >= 0).sort(
       (a, b) => matchLength(b) - matchLength(a),
     );
-    // A page listed in two sections (Customer Receipts: Sales and Cash & Bank) opens the first, unless one is open.
+    // A page listed in two sections (Customer Receipts: Sales and Cash and Banks) opens the first, unless one is open.
     const tied = matched.filter((s) => matchLength(s) === matchLength(matched[0]));
     const activeSection = matched[0];
     if (activeSection?.title && !tied.some((s) => s.title && expanded[s.title])) {
@@ -1211,7 +1212,8 @@ export function AppShell() {
 
   const allItems = sections.flatMap((s) => s.items);
   // Pages with no menu entry of their own, titled by the menu item they belong to.
-  const titlePath = location.pathname.replace(/^\/crm\/opportunities(?=\/|$)/, '/crm/pipeline');
+  const moneySection = moneySectionOf(location.pathname);
+  const titlePath = moneySection ?? location.pathname.replace(/^\/crm\/opportunities(?=\/|$)/, '/crm/pipeline');
   // Longest matching link wins, so a nested item (a report category) titles the page over its parent.
   const currentItem =
     allItems
@@ -1366,7 +1368,8 @@ export function AppShell() {
                       cn(
                         'sb-link press group relative flex items-center gap-3 rounded-lg px-3 py-2 text-[15px]',
                         section.title && !collapsed && 'enter-up pl-6',
-                        isActive && 'is-active',
+                        // One account's page has no menu entry of its own; it lights up Accounts.
+                        (isActive || (item.to === MONEY_SECTIONS.accounts && moneySection === item.to)) && 'is-active',
                         collapsed && 'justify-center px-2',
                       )
                     }
@@ -1508,6 +1511,7 @@ export function AppShell() {
                 <Menu className="h-5 w-5" />
               </Button>
               <div className="truncate text-sm text-muted-foreground">
+                {moneySection ? <span className="hidden sm:inline">{tx('Cash and Banks')} / </span> : null}
                 <span key={current} className="enter-up inline-block font-semibold tracking-tight text-foreground">{current}</span>
               </div>
             </div>

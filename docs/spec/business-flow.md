@@ -14,7 +14,7 @@ moves, and a snapshot:
 | Customers | Quotations → Sales Orders → Deliveries → Invoices → Receive Payments; Quotations ↓ Direct Sales → Receive Payments; Invoices ↓ Credit Notes; Statements |
 | Employees | Timesheets → Payroll → Pay Employees; Expense Claims; Employees (only when HR is on) |
 | Company | Chart of Accounts, Stock Levels, Products, Stock Count, Customers, Suppliers, Reports, Insights |
-| Banking | Bank & Cash → Bank Reconciliation; Receive Payments and Pay Bills both lead to Bank & Cash |
+| Banking | Cash and Banks → Bank Reconciliation; Receive Payments and Pay Bills both lead to Cash and Banks |
 | Snapshot | Customer receipts today (`payment:read`); Receivables and Payables, the totals of `/reports/ar/aging` and `/reports/ap/aging` (`report:ar`) |
 
 Each tile opens its list and needs that list's permission (the sidebar's). A tile without it is shown greyed in a box
