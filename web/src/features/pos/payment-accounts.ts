@@ -81,7 +81,8 @@ export function methodsByKind(methods: PosPaymentMethod[]) {
 export function shiftTrackedAccounts(methods: PosPaymentMethod[]) {
   const seen = new Map<string, { accountId: string; label: string; accountName: string; accountCode: string }>();
   for (const m of methods) {
-    if (!m.isActive || !m.trackInShift || !m.accountId) continue;
+    // ADR-S106: an account held in another currency is not counted in a shift (the server does not ask for it).
+    if (!m.isActive || !m.trackInShift || !m.accountId || m.accountCurrency) continue;
     const existing = seen.get(m.accountId);
     if (existing) {
       // Two tiles share this account — name both so the cashier knows what to count.

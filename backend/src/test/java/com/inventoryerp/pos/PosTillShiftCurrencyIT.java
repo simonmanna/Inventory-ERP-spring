@@ -490,6 +490,12 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         configured.forEach(m -> assertThat(m.has("accountCurrency")).as(m.get("label").asString())
                 .isEqualTo("Dollar wallet".equals(m.get("label").asString())));
 
+        // the close of the shift asks what the wallet in the company's currency shows, not the one held in another
+        // currency: what its provider shows is in that currency (it is reconciled in Cash and Bank)
+        Res unchecked = close(t, t.sessionId(), 0, null, null, null);
+        assertThat(unchecked.status()).as(unchecked.raw().body()).isEqualTo(400);
+        assertThat(unchecked.body().get("message").asString()).contains("Enter closing balances for: Wallet (or");
+
         // a register without a drawer of another currency answers as it always did
         String plain = okAs(t.b(), 201, "POST", "/cash-registers", Map.of("code", "PL-" + sfx(), "name", "Plain till"))
                 .get("id").asString();

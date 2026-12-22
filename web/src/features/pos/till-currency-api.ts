@@ -48,6 +48,8 @@ export function useTillCurrencySetup(enabled = true) {
   return useQuery({
     queryKey: ['pos-till-currency-setup'],
     enabled,
+    // Rates are entered and approved by other people: the set-up screen reads again each time it opens.
+    staleTime: 0,
     queryFn: async () => (await api.get<TillCurrencySetup>('/pos/till-currencies/setup')).data,
   });
 }
@@ -92,6 +94,7 @@ export function useTillRateHistory(currencyCode?: string, enabled = true) {
   return useQuery({
     queryKey: ['pos-till-rates', currencyCode ?? null],
     enabled,
+    staleTime: 0,
     queryFn: async () => (await api.get<TillRateHistoryRow[]>('/pos/till-rates/history', {
       params: { currencyCode: currencyCode || undefined, limit: 60 },
     })).data,

@@ -1581,7 +1581,8 @@ Screens (`web/src`):
 | Open shift (`ShiftOpenDialog.tsx`) | One row per drawer of another currency with what it holds; a currency left empty opens with that. A count that differs is shown as a difference to accept (a shortage with reason and approver, as for the company's drawer) |
 | Close shift, handover, forced close, offline close (`ShiftCloseDialog.tsx`, `HandoverDialog.tsx`, `cash/ShiftCustodyPanels.tsx`, `OfflineShiftCloseDialog.tsx`; rows in `CurrencyDrawerCounts.tsx`, rules in `features/pos/currency-drawers.ts`) | A count per drawer, as a total or note by note, never added to the company's cash. A drawer that should hold money must be counted; with a blind count every drawer must be: the count does not go on to the review before that. The confirmation and the result name each currency; the closing statement prints a block per drawer |
 | Cash in and out, safe drop, banking (`cash/TillCashDialogs.tsx`, `cash/CashRegistersPage.tsx`) | A "Drawer" choice per currency. A safe is offered only for the currency it holds; a bank held in the currency takes the cash as it is, a bank in the company's currency asks what it credited. The register page lists each drawer's movements and totals; change given has its own label. Cash in and out of such a drawer offers as counterpart the cash and bank accounts held in that currency and the accounts that hold no money (an expense) |
-| X and Z report (`ReportsPage.tsx`) | A row per drawer of another currency, in that currency |
+| X and Z report (`ReportsPage.tsx`) | A row per drawer of another currency, in that currency: float, cash collected, change given, refunds, cash in, cash out, expected (and counted and difference on the Z report) |
+| Register page (`cash/PaymentAccountsPanel.tsx`, `cash/CashRegistersPage.tsx`) | A drawer of another currency is stated in its own currency in the accounts table; its movements are listed with a running total |
 | POS settings (`TillCurrenciesCard.tsx`) | "Till currencies": add a currency, offered at the tills or not, one rate or two, change allowed, new rate (rate for taking payment, rate for giving change, reason, start time), rate history with approve and reject, notes and coins per currency (the company's too), whether a new rate needs a second person, the refund policies. Saves on its own, by the permissions of each route |
 | Registers (`pages/settings/RegistersSettingsPage.tsx`) | "Other currencies": the drawer account of the register per till currency, among the cash accounts held in that currency and not in use |
 | Payment modes (`components/money/PosPaymentMethodsPanel.tsx`) | A badge with the account's currency |
@@ -1595,6 +1596,11 @@ and currency codes are drawn left to right inside a right-to-left page.
 
 Choices made in this phase (for the owner):
 
+- A wallet or bank account held in another currency is not counted at the close of a shift (nor at a handover):
+  what its provider shows is in that currency, while a shift keeps its expectation in the company's. The close asks
+  for the accounts in the company's currency as before (`SessionReconciliation.trackedTenderAccountIds`); the other
+  ones are reconciled in their own currency in Cash and Bank. Counting them in the shift, in their currency, is a
+  later step.
 - Other currencies are offered only on a till with an open shift. Payments taken elsewhere (customer tab, credit
   payment, sales screens) stay in the company's currency, as the ADR's rule 4 says.
 - An amount in another currency is written as "USD 76" or "SSP 400", code first, without grouping by locale, so

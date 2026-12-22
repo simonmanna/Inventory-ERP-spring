@@ -53,10 +53,10 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
       setRegistered(!!engine);
       if (!engine) return;
       const methods = await engine.store.getRows<{ accountId?: string | null; label?: string; trackInShift?: boolean;
-        kind?: string; isActive?: boolean }>('paymentMethods');
+        kind?: string; isActive?: boolean; accountCurrency?: string | null }>('paymentMethods');
       const seen = new Map<string, Tracked>();
       for (const m of methods) {
-        if (m.trackInShift && m.accountId && m.isActive !== false && m.kind !== 'cash' && !seen.has(m.accountId)) {
+        if (m.trackInShift && m.accountId && !m.accountCurrency && m.isActive !== false && m.kind !== 'cash' && !seen.has(m.accountId)) {
           seen.set(m.accountId, { accountId: m.accountId, label: m.label ?? m.accountId });
         }
       }

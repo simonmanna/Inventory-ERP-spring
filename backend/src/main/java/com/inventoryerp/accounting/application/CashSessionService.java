@@ -810,6 +810,9 @@ public class CashSessionService {
         }
         List<String> missing = new ArrayList<>();
         for (Map<String, Object> m : tracked) {
+            if (!trackedIds.contains(m.get("accountId"))) {
+                continue; // ADR-S106: an account held in another currency is not counted at the close of a shift
+            }
             if (!observed.containsKey(m.get("accountId")) && !uncounted.containsKey(m.get("accountId"))) {
                 missing.add((String) m.get("label"));
             }

@@ -380,6 +380,8 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
                   <th className="py-1.5 pr-2 text-right">{tx('Cash collected')}</th>
                   <th className="py-1.5 pr-2 text-right">{tx('Change given')}</th>
                   <th className="py-1.5 pr-2 text-right">{tx('Refunds')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Cash In')}</th>
+                  <th className="py-1.5 pr-2 text-right">{tx('Cash Out')}</th>
                   <th className="py-1.5 pr-2 text-right">{tx('Expected cash')}</th>
                   {kind === 'Z' ? <th className="py-1.5 pr-2 text-right">{tx('Counted')}</th> : null}
                   {kind === 'Z' ? <th className="py-1.5 pr-2 text-right">{tx('Difference')}</th> : null}
@@ -387,7 +389,12 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
               </thead>
               <tbody>
                 {((report as any).currencies as ReconCurrency[]).map((c) => {
-                  const show = (v: string | null | undefined) => (v == null ? '—' : ccyAmount(v, '', c.decimals));
+                  const show = (v: string | number | null | undefined) => (v == null ? '—' : ccyAmount(v, '', c.decimals));
+                  // Safe drops, banking and pay-outs are cash out; a signed adjustment goes to the side it moved,
+                  // so that the row adds up: float + collected - change - refunds + in - out = expected.
+                  const adjust = Number(c.adjustments ?? 0) || 0;
+                  const cashIn = c.payInsTotal == null ? null : Number(c.payInsTotal) + Math.max(adjust, 0);
+                  const cashOut = c.payOutsTotal == null ? null : Number(c.payOutsTotal) + Math.max(-adjust, 0);
                   return (
                     <tr key={c.currency} className="border-b border-slate-100" dir="ltr">
                       <td className="py-1.5 pr-2 font-bold">{c.currency}</td>
@@ -395,6 +402,8 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
                       <td className="py-1.5 pr-2 text-right font-mono">{show(c.cashCollected)}</td>
                       <td className="py-1.5 pr-2 text-right font-mono">{show(c.changeGiven)}</td>
                       <td className="py-1.5 pr-2 text-right font-mono">{show(c.cashRefunds)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(cashIn)}</td>
+                      <td className="py-1.5 pr-2 text-right font-mono">{show(cashOut)}</td>
                       <td className="py-1.5 pr-2 text-right font-mono font-bold">{show(c.closingExpected ?? c.expectedCash)}</td>
                       {kind === 'Z' ? <td className="py-1.5 pr-2 text-right font-mono">{show(c.closingCounted)}</td> : null}
                       {kind === 'Z' ? <td className="py-1.5 pr-2 text-right font-mono">{show(c.closingDifference)}</td> : null}
