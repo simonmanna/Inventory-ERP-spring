@@ -370,7 +370,7 @@ internal fun Delta(now: Double?, before: Double?, empty: String = "No sales yet"
         Icon(if (up) Icons.Outlined.ArrowUpward else Icons.Outlined.ArrowDownward, null, Modifier.size(14.dp), tint = color)
         Spacer(Modifier.width(2.dp))
         Text(
-            (if (up) "+" else "−") + "%.1f%%".format(kotlin.math.abs(pct)),
+            (if (up) "+" else "−") + "%.1f%%".format(java.util.Locale.US, kotlin.math.abs(pct)),
             style = style, color = color, maxLines = 1,
         )
     }
@@ -387,7 +387,7 @@ internal fun <T> series(r: PosReport.Result, singleDay: Boolean, hour: (PosRepor
         r.byDay.map(day)
     }
 
-internal fun plural(n: Int, word: String) = "%,d %s%s".format(n, word, if (n == 1) "" else "s")
+internal fun plural(n: Int, word: String) = "%,d %s%s".format(java.util.Locale.US, n, word, if (n == 1) "" else "s")
 
 /**
  * The blue band a report opens with: gradient, two soft rings, a thin progress line while it reloads, and the

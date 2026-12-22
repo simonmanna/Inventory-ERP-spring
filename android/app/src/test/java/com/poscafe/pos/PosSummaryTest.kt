@@ -1,6 +1,7 @@
 package com.poscafe.pos
 
 import com.poscafe.pos.data.local.entity.ExpenseEntity
+import com.poscafe.pos.data.local.entity.LocalRefundEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import com.poscafe.pos.data.repo.PosReport
 import com.poscafe.pos.data.repo.PosSummary
@@ -10,7 +11,7 @@ import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** The Summary screen's figures: sales and cost as the POS report counts them, plus the till's expenses. */
+/** The Summary screen's figures: sales and cost as the POS report counts them, less refunds, plus the till's expenses. */
 class PosSummaryTest {
 
     private val zone = ZoneOffset.UTC
@@ -121,6 +122,90 @@ class PosSummaryTest {
     fun `one category past the top four keeps its own name`() {
         val rows = listOf("A" to 50.0, "B" to 40.0, "C" to 30.0, "D" to 20.0, "E" to 10.0).mapIndexed { i, (c, a) -> expense("$i", c, a) }
         assertEquals(listOf("A", "B", "C", "D", "E"), PosSummary.expenses(rows, start, end).categories.map { it.name })
+    }
+
+    private val a = sale("a", 9, 1, """[{"method":"cash","amount":135000}]""")
+    private val b = sale("b", 14, 2, """[{"method":"mobile_money","amount":270000}]""")
+
+    private fun refund(
+        id: String,
+        saleId: String,
+        type: String,
+        amount: Double,
+        lines: String? = null,
+        disposition: String? = null,
+        hour: Int = 16,
+    ) = LocalRefundEntity(id, saleId, null, type, "reason", amount, null, "s1", at(hour), "pushed", null, lines, disposition)
+
+    private fun withRefunds(vararg refunds: LocalRefundEntity, filter: PosReport.Filter = PosReport.Filter(day, day)) =
+        PosSummary.figures(
+            PosReport.build(listOf(a, b), refunds.toList(), emptyList(), filter, zone, lookups),
+            PosSummary.expenses(emptyList(), start, end),
+        )
+
+    @Test
+    fun `a void takes its whole sale back - sales, tax, cost and profit`() {
+        val f = withRefunds(refund("v", "a", "void", 135_000.0))
+        assertEquals(405_000.0, f.sales, 0.001)
+        assertEquals(135_000.0, f.refunds, 0.001)
+        assertEquals(1, f.refundCount)
+        assertEquals(270_000.0, f.netSales, 0.001)
+        assertEquals(40_000.0, f.netTax, 0.001)
+        assertEquals(230_000.0, f.salesExTax, 0.001)
+        assertEquals(190_000.0, f.netCogs, 0.001)
+        // Only the kept sale's profit is left: 270,000 - 40,000 tax - 190,000 cost.
+        assertEquals(40_000.0, f.grossProfit, 0.001)
+        assertEquals(40_000.0, f.afterExpenses, 0.001)
+    }
+
+    @Test
+    fun `a partial refund gives back its lines' cost only when the goods go back on the shelf`() {
+        val oneOfTwo = """[{"lineIndex":0,"quantity":1.0}]"""
+        val restocked = withRefunds(refund("r", "b", "refund", 135_000.0, oneOfTwo, "restock"))
+        assertEquals(270_000.0, restocked.netSales, 0.001)
+        assertEquals(40_000.0, restocked.netTax, 0.001)
+        assertEquals(190_000.0, restocked.netCogs, 0.001)
+        assertEquals(40_000.0, restocked.grossProfit, 0.001)
+
+        // Wasted goods are gone: their cost stays, so the refund is a loss.
+        val wasted = withRefunds(refund("r", "b", "refund", 135_000.0, oneOfTwo, "waste"))
+        assertEquals(285_000.0, wasted.netCogs, 0.001)
+        assertEquals(230_000.0 - 285_000.0, wasted.grossProfit, 0.001)
+
+        // Older refunds have no disposition: the goods went back, as the till did then.
+        assertEquals(190_000.0, withRefunds(refund("r", "b", "refund", 135_000.0, oneOfTwo)).netCogs, 0.001)
+    }
+
+    @Test
+    fun `under a payment-method filter a refund takes back only that method's share`() {
+        val split = sale("c", 11, 2, """[{"method":"cash","amount":70000},{"method":"card","amount":200000}]""")
+        val void = refund("v", "c", "void", 270_000.0)
+        val f = PosSummary.figures(
+            PosReport.build(listOf(split), listOf(void), emptyList(), PosReport.Filter(day, day, method = "card"), zone, lookups),
+            PosSummary.expenses(emptyList(), start, end),
+        )
+        assertEquals(200_000.0, f.sales, 0.001)
+        assertEquals(200_000.0, f.refunds, 0.001)
+        assertEquals(0.0, f.netSales, 0.001)
+        assertEquals(0.0, f.netTax, 0.001)
+        assertEquals(0.0, f.netCogs, 0.001)
+        assertEquals(0.0, f.grossProfit, 0.001)
+    }
+
+    @Test
+    fun `a refund of a sale no longer on the till takes its amount off the sales`() {
+        val f = withRefunds(refund("r", "gone", "refund", 50_000.0))
+        assertEquals(355_000.0, f.netSales, 0.001)
+        assertEquals(60_000.0, f.netTax, 0.001)
+        assertEquals(285_000.0, f.netCogs, 0.001)
+    }
+
+    @Test
+    fun `a discarded expense never counts`() {
+        val rows = listOf(expense("kept", "Transport", 45_000.0), expense("gone", "Transport", 99_000.0).copy(syncStatus = "discarded"))
+        val e = PosSummary.expenses(rows, start, end)
+        assertEquals(45_000.0, e.total, 0.001)
+        assertEquals(1, e.count)
     }
 
     @Test

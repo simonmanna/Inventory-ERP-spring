@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Balance
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.IosShare
@@ -71,6 +72,7 @@ import com.poscafe.pos.ui.screens.report.PosReportViewModel.Preset
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 
 /** Everything the summary draws, so it renders the same in a JVM test as on the till. */
@@ -84,6 +86,8 @@ internal data class SummaryUi(
     val options: SummaryViewModel.Options,
     val loading: Boolean,
     val zone: ZoneId,
+    /** The last read failed: no figures, a "Try again" instead. */
+    val failed: Boolean = false,
 ) {
     val filterCount: Int get() = listOfNotNull(cashierId, method).size
 }
@@ -95,6 +99,7 @@ internal class SummaryActions(
     val onRange: (LocalDate, LocalDate) -> Unit = { _, _ -> },
     val onFilter: (cashierId: String?, method: String?) -> Unit = { _, _ -> },
     val onExport: () -> Unit = {},
+    val onRetry: () -> Unit = {},
 )
 
 private enum class SummarySheet { Filters, Period, Range }
@@ -113,13 +118,14 @@ private val CostAmber = Color(0xFFF59E0B)
 fun SummaryScreen(onBack: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
     val context = LocalContext.current
     SummaryContent(
-        SummaryUi(vm.window, vm.cashierId, vm.method, vm.now, vm.before, vm.trend, vm.options, vm.loading, vm.zone),
+        SummaryUi(vm.window, vm.cashierId, vm.method, vm.now, vm.before, vm.trend, vm.options, vm.loading, vm.zone, vm.failed),
         SummaryActions(
             onBack = onBack,
             onPeriod = vm::choosePeriod,
             onPreset = vm::choosePreset,
             onRange = vm::setRange,
             onFilter = vm::filter,
+            onRetry = vm::load,
             onExport = {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/csv"
@@ -148,8 +154,12 @@ internal fun SummaryContent(ui: SummaryUi, actions: SummaryActions) {
         }
         item(key = "filters") { FilterBar(ui, actions) { sheet = SummarySheet.Filters } }
         if (now == null) {
-            item(key = "loading") {
-                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            if (ui.failed && !ui.loading) {
+                item(key = "failed") { LoadFailed(actions.onRetry) }
+            } else {
+                item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
             }
         } else {
             item(key = "sales") { SalesCard(now, ui.before, ui) }
@@ -233,23 +243,24 @@ private fun FilterBar(ui: SummaryUi, actions: SummaryActions, onOpen: () -> Unit
 private fun SalesCard(f: PosSummary.Figures, b: PosSummary.Figures?, ui: SummaryUi) {
     Section(
         "Sales",
-        subtitle = "What customers paid, with tax",
+        subtitle = "After refunds, tax included",
         icon = Icons.Outlined.Payments,
         accent = KpiBlue,
-        action = { Delta(f.sales, b?.sales, empty = "No sales") },
+        action = { Delta(f.netSales, b?.netSales, empty = "No sales") },
     ) {
-        BigAmount(Money.format(f.sales))
-        BeforeLine(ui, b?.let { Money.format(it.sales) })
+        BigAmount(signedMoney(f.netSales))
+        BeforeLine(ui, b?.let { signedMoney(it.netSales) })
         if (ui.trend.count { it > 0.005 } >= 2) {
             Spacer(Modifier.height(10.dp))
             Sparkline(ui.trend, KpiBlue)
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        KvRow("Receipts", "%,d".format(f.receipts))
+        KvRow("Receipts", "%,d".format(Locale.US, f.receipts))
         KvRow("Average sale", Money.format(f.avgSale))
-        KvRow("Tax included", Money.format(f.tax))
+        KvRow("Tax included", signedMoney(f.netTax))
         if (f.refundCount > 0) {
-            KvRow("Refunds", "${Money.format(f.refunds)} · ${f.refundCount}", MaterialTheme.colorScheme.error)
+            KvRow("Before refunds", Money.format(f.sales))
+            KvRow("Refunds · ${f.refundCount}", "−" + Money.format(f.refunds), MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -280,7 +291,7 @@ private fun ExpensesCard(f: PosSummary.Figures, b: PosSummary.Figures?, ui: Summ
                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                             Text(c.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                " · %.0f%%".format(c.amount / e.total.coerceAtLeast(0.01) * 100),
+                                " · %.0f%%".format(Locale.US, c.amount / e.total.coerceAtLeast(0.01) * 100),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -309,18 +320,22 @@ private fun CostCard(f: PosSummary.Figures, b: PosSummary.Figures?) {
         action = { Delta(profit, b?.grossProfit, empty = "No sales") },
     ) {
         if (f.salesExTax <= 0.005) {
-            Text("Nothing sold in this period.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (f.refunds > 0.005) "Refunds took back more than was sold in this period." else "Nothing sold in this period.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             return@Section
         }
-        CostBar(f.cogs, f.salesExTax)
+        CostBar(f.netCogs, f.salesExTax)
         Spacer(Modifier.height(10.dp))
         LegendRow(KpiBlue, "Sales without tax", Money.format(f.salesExTax), null)
-        LegendRow(CostAmber, "Cost of goods", Money.format(f.cogs), f.costShare?.let { "%.0f%% of sales".format(it) })
+        LegendRow(CostAmber, "Cost of goods", signedMoney(f.netCogs), f.costShare?.let { "%.0f%% of sales".format(Locale.US, it) })
         LegendRow(
             if (loss) MaterialTheme.colorScheme.error else KpiGreen,
             if (loss) "Gross loss" else "Gross profit",
-            (if (loss) "−" else "") + Money.format(abs(profit)),
-            f.margin?.let { "Margin %.1f%%".format(it) },
+            signedMoney(profit),
+            f.margin?.let { "Margin %.1f%%".format(Locale.US, it) },
             bold = true,
         )
         if (f.cogs <= 0.005) {
@@ -386,7 +401,7 @@ private fun BottomLine(f: PosSummary.Figures, b: PosSummary.Figures?) {
                 Text("Gross profit − expenses", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text((if (negative) "−" else "") + Money.format(abs(v)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tone)
+                Text(signedMoney(v), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tone)
                 Delta(v, b?.afterExpenses, empty = "No change")
             }
         }
@@ -399,11 +414,39 @@ private fun Footnote() {
         Icon(Icons.Outlined.Info, null, Modifier.padding(top = 1.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(6.dp))
         Text(
-            "From this till's own records, so it works offline and matches the POS report. " +
-                "Expenses entered in the web ERP are not included.",
+            "From this till's own records, so it works offline. Refunds come off the sales, and goods put back on " +
+                "the shelf come off the cost. Expenses entered in the web ERP are not included.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** "UGX 12,500", or "−UGX 12,500" below zero: the sign leads, as on the rest of the till. */
+internal fun signedMoney(v: Double): String = if (v < -0.005) "−" + Money.format(abs(v)) else Money.format(abs(v))
+
+/** The till's records could not be read: say so plainly and offer to read them again. */
+@Composable
+private fun LoadFailed(onRetry: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(32.dp))
+            Spacer(Modifier.height(8.dp))
+            Text("The summary could not be loaded", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "The till's records could not be read just now. Your sales are safe.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onRetry) { Text("Try again") }
+        }
     }
 }
 

@@ -7,13 +7,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import com.poscafe.pos.data.local.entity.ExpenseEntity
 import com.poscafe.pos.data.local.entity.LocalRefundEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
@@ -23,6 +28,7 @@ import com.poscafe.pos.ui.screens.report.PosReportViewModel.Option
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Period
 import com.poscafe.pos.ui.theme.PosTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -146,12 +152,24 @@ class SummaryScreenTest {
     }
 
     private var filtered: Pair<String?, String?>? = null
+    private var retried = 0
 
-    private fun show(ui: SummaryUi = ui(), dark: Boolean = false) {
+    private fun show(
+        ui: SummaryUi = ui(),
+        dark: Boolean = false,
+        fontScale: Float? = null,
+        direction: LayoutDirection = LayoutDirection.Ltr,
+    ) {
         compose.setContent {
-            PosTheme(darkTheme = dark) {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    SummaryContent(ui, SummaryActions(onFilter = { c, m -> filtered = c to m }))
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale ?: density.fontScale),
+                LocalLayoutDirection provides direction,
+            ) {
+                PosTheme(darkTheme = dark) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        SummaryContent(ui, SummaryActions(onFilter = { c, m -> filtered = c to m }, onRetry = { retried++ }))
+                    }
                 }
             }
         }
@@ -166,7 +184,7 @@ class SummaryScreenTest {
             compose.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed()
         }
         compose.onNodeWithText("This till · ${today.format(DateTimeFormatter.ofPattern("EEE d MMM"))}", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("UGX 1,435,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Export CSV").assertIsDisplayed()
         snapshot("summary")
     }
@@ -175,18 +193,20 @@ class SummaryScreenTest {
     @Config(qualifiers = "w411dp-h2000dp-xhdpi")
     fun `sales, expenses and sales against cost of goods, with the bottom line`() {
         show()
-        // Sales: 1,435,000 today against 1,145,000 yesterday; one refund.
+        // Sales: 1,435,000 rung up, a 135,000 receipt refunded: 1,300,000 kept against 1,145,000 yesterday.
         listOf(
-            "UGX 1,435,000", "+25.3%", "Yesterday: UGX 1,145,000", "Receipts", "Average sale", "UGX 287,000",
-            "Tax included", "UGX 218,899", "UGX 135,000 · 1",
+            "UGX 1,300,000", "After refunds, tax included", "+13.5%", "Yesterday: UGX 1,145,000", "Receipts", "Average sale",
+            "UGX 287,000", "Tax included", "UGX 198,306", "Before refunds", "UGX 1,435,000", "Refunds · 1", "−UGX 135,000",
         ).forEach { assertTrue(it, seen(it)) }
         // Expenses: 223,000 against 60,000; transport typed twice is one category, the two smallest fold into Other.
         listOf("Expenses", "7 expenses recorded on this till", "UGX 223,000", "+271.7%", "Yesterday: UGX 60,000",
             "Electricity", "Transport", "UGX 75,000", "Repairs", "Cleaning", "Other", "UGX 18,000").forEach { assertTrue(it, seen(it)) }
-        // Sales without tax 1,216,101 against 920,000 of cost: 296,101 gross profit, 24.3% margin.
-        listOf("Sales vs cost of goods", "Sales without tax", "UGX 1,216,101", "Cost of goods", "UGX 920,000", "76% of sales",
-            "Gross profit", "UGX 296,101", "Margin 24.3%").forEach { assertTrue(it, seen(it)) }
-        listOf("Profit after expenses", "Gross profit − expenses", "UGX 73,101").forEach { assertTrue(it, seen(it)) }
+        // Net of the refund (its 20,593 tax and the rice back on the shelf, cost 95,000): sales without tax 1,101,694
+        // against 825,000 of cost, 276,694 gross profit, 25.1% margin.
+        listOf("Sales vs cost of goods", "Sales without tax", "UGX 1,101,694", "Cost of goods", "UGX 825,000", "75% of sales",
+            "Gross profit", "UGX 276,694", "Margin 25.1%").forEach { assertTrue(it, seen(it)) }
+        listOf("Profit after expenses", "Gross profit − expenses", "UGX 53,694").forEach { assertTrue(it, seen(it)) }
+        assertTrue(seen("Refunds come off the sales"))
         assertTrue(seen("Expenses entered in the web ERP are not included"))
         snapshot("summary-full")
     }
@@ -208,7 +228,7 @@ class SummaryScreenTest {
     @Config(qualifiers = "w411dp-h2000dp-xhdpi")
     fun `a period short of its expenses shows the loss in red`() {
         show(ui(expenseRows = expenses + expense("rent", "Rent", 400_000.0, today, 17)))
-        listOf("Loss after expenses", "−UGX 326,899", "Rent").forEach { assertTrue(it, seen(it)) }
+        listOf("Loss after expenses", "−UGX 346,306", "Rent").forEach { assertTrue(it, seen(it)) }
         snapshot("summary-loss")
     }
 
@@ -216,14 +236,15 @@ class SummaryScreenTest {
     fun `an empty period says so`() {
         show(ui(saleRows = emptyList(), expenseRows = emptyList(), refundRows = emptyList()))
         listOf("UGX 0", "No sales", "None", "No change", "No expenses recorded in this period.").forEach { assertTrue(it, seen(it)) }
-        assertTrue(compose.onAllNodesWithText("Refunds", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertFalse(seen("Before refunds"))
+        assertFalse(seen("Refunds ·"))
         snapshot("summary-empty")
     }
 
     @Test
     fun `dark theme`() {
         show(dark = true)
-        compose.onNodeWithText("UGX 1,435,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
         snapshot("summary-dark")
     }
 
@@ -232,8 +253,58 @@ class SummaryScreenTest {
     fun `a small phone keeps every figure readable`() {
         show()
         compose.onNodeWithText("Summary", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("UGX 1,435,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
         snapshot("summary-small")
+    }
+
+    @Test
+    fun `a failed read says so and offers to try again`() {
+        show(ui().copy(now = null, before = null, trend = emptyList(), failed = true))
+        compose.onNodeWithText("The summary could not be loaded", useUnmergedTree = true).assertIsDisplayed()
+        assertFalse(seen("UGX"))
+        snapshot("summary-failed")
+        compose.onNodeWithText("Try again", useUnmergedTree = true).performClick()
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun `a day with only a refund shows sales below zero and says why`() {
+        val old = sale("old", today.minusDays(3), 10, listOf(rice to 1), listOf("cash" to 135_000.0))
+        val refund = LocalRefundEntity("rf-old", "old", "inv-old", "refund", "Damaged", 135_000.0, null, "s1", at(today, 11), "pushed", null)
+        show(ui(saleRows = listOf(old), expenseRows = emptyList(), refundRows = listOf(refund)))
+        listOf("−UGX 135,000", "Refunds took back more than was sold in this period.", "Loss after expenses").forEach { assertTrue(it, seen(it)) }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-mdpi")
+    fun `a tablet in portrait`() {
+        show()
+        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
+        snapshot("summary-tablet")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-mdpi")
+    fun `a tablet in landscape`() {
+        show()
+        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
+        snapshot("summary-tablet-land")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h2000dp-xhdpi")
+    fun `large text still fits`() {
+        show(fontScale = 1.6f)
+        listOf("UGX 1,300,000", "Before refunds", "UGX 276,694", "UGX 53,694").forEach { assertTrue(it, seen(it)) }
+        snapshot("summary-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h2000dp-xhdpi")
+    fun `a right-to-left phone mirrors the layout`() {
+        show(direction = LayoutDirection.Rtl)
+        listOf("UGX 1,300,000", "+13.5%", "UGX 53,694").forEach { assertTrue(it, seen(it)) }
+        snapshot("summary-rtl")
     }
 
     /** Writes the rendered window to $POS_SNAPSHOT_DIR (or build/report-snapshots) for a visual check. */

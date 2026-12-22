@@ -386,8 +386,9 @@ filtered profit could go wrong, even negative.
 The dashboard's **Summary** tile, and the first entry in the POS sidebar, open a one-page summary of
 the period. It has four cards:
 
-- **Sales**: what customers paid, tax included. It shows the change from the period before and a
-  small trend line, then receipts, the average sale, the tax in the amount and any refunds.
+- **Sales**: what customers paid and kept: sales less refunds and voids, tax included. It shows the
+  change from the period before and a small trend line, then receipts, the average sale, the tax in
+  the amount and, when there were refunds, the sales before refunds and the refunds.
 - **Expenses**: the total, then the biggest categories as bars. A category typed in different cases
   counts once, and the smallest ones fold into *Other*.
 - **Sales vs cost of goods**: one bar splits the sales without tax into the cost of goods and the
@@ -396,14 +397,24 @@ the period. It has four cards:
 
 The filters are kept short: Today, This Week, This Month or Custom (quick picks such as last month,
 or two dates), plus a cashier and a payment method. Both filters narrow sales and expenses alike.
-Each figure is compared with the period before. The share icon exports the summary as CSV.
+Each figure is compared with the period before. The share icon exports the summary as CSV; a typed
+category or name that starts like a spreadsheet formula (`=`, `+`, `-`, `@`) is written as text.
 
-The Summary uses the same engine and data as the POS report, so the two show the same sales, cost
-and profit. Only expenses recorded on this till are included: expenses entered in the web ERP are
-not synced down to the device, and the screen says so. The figures are in `PosSummary` (tested in
-`PosSummaryTest`), the periods in `ReportWindow` (`SummaryLogicTest`), and the screen is tested in
-`SummaryScreenTest`. It replaces the old Reports screen. That screen also listed purchases, stock
-in and out, and waste; the web ERP still covers those.
+The Summary reads the same records through the same engine as the POS report. Refunds and voids
+count on the day they were given, as in the POS report's net sales. A refund takes back its share of
+the sale's value and tax; the cost of goods put back on the shelf comes off the cost of goods, while
+wasted or unreturned goods stay a cost. Under a payment-method filter a refund takes that method's
+share of its sale. The POS report's own profit figure does not net refunds yet, so on a day with
+refunds the Summary's gross profit is the lower, net figure.
+
+Only expenses recorded on this till are included: expenses entered in the web ERP are not synced
+down to the device, and the screen says so. Expenses the server refused and a manager discarded are
+left out. The sums run off the main thread; if the till's records cannot be read, the screen says so
+and offers *Try again*. The figures are in `PosSummary` (tested in `PosSummaryTest`), the periods in
+`ReportWindow` (`SummaryLogicTest`), the loading in `SummaryViewModel` (`SummaryViewModelTest`, on an
+in-memory database), and the screen is tested in `SummaryScreenTest` (phone, small phone, tablet,
+large text, right-to-left, dark, empty and failed). It replaces the old Reports screen. That screen
+also listed purchases, stock in and out, and waste; the web ERP still covers those.
 
 ## Not built yet
 

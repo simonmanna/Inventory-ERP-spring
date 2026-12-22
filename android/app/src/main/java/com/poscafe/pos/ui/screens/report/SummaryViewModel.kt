@@ -1,5 +1,6 @@
 package com.poscafe.pos.ui.screens.report
 
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,8 +13,11 @@ import com.poscafe.pos.ui.screens.report.PosReportViewModel.Option
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Period
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Preset
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
@@ -22,7 +26,7 @@ import javax.inject.Inject
 /**
  * The Summary screen (dashboard tile and POS sidebar "Summary"): sales, expenses, and sales against the cost of the
  * goods sold over a period, filtered by cashier and payment method. It reads the till's own records through
- * [PosReportSource], so it works offline and agrees with the POS report.
+ * [PosReportSource], the POS report's reader, so it works offline.
  */
 @HiltViewModel
 class SummaryViewModel @Inject constructor(
@@ -73,41 +77,79 @@ class SummaryViewModel @Inject constructor(
         load()
     }
 
+    /** True when the till's records could not be read: the screen offers to try again. */
+    var failed by mutableStateOf(false); private set
+
+    /** One load's figures, worked out off the main thread. */
+    private class Loaded(
+        val now: PosSummary.Figures,
+        val before: PosSummary.Figures,
+        val trend: List<Double>,
+        val options: Options,
+    )
+
     fun load() {
         job?.cancel()
         job = viewModelScope.launch {
             loading = true
+            failed = false
             val w = window
-            val (prevFrom, prevTo) = w.previous
-            fun startOf(d: LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
-            val start = startOf(w.from)
-            val end = startOf(w.to.plusDays(1))
-            val prevStart = startOf(prevFrom)
-            val prevEnd = startOf(prevTo.plusDays(1))
+            val cashier = cashierId
+            val paidBy = method
+            try {
+                val (prevFrom, prevTo) = w.previous
+                fun startOf(d: LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
+                val start = startOf(w.from)
+                val end = startOf(w.to.plusDays(1))
+                val prevStart = startOf(prevFrom)
+                val prevEnd = startOf(prevTo.plusDays(1))
 
-            val data = source.load(start, end, prevStart)
-            val filter = PosReport.Filter(w.from, w.to, cashierId = cashierId, method = method)
-            val result = data.build(filter, zone)
-            val earlier = data.build(filter.copy(from = prevFrom, to = prevTo), zone)
-            val rows = expenseDao.between(minOf(prevStart, start), end)
-            now = PosSummary.figures(result, PosSummary.expenses(rows, start, end, cashierId, method))
-            before = PosSummary.figures(earlier, PosSummary.expenses(rows, prevStart, prevEnd, cashierId, method))
-            trend = series(result, w.from == w.to, { it.amount }, { it.amount })
-
-            // Filter choices come from the whole period, so picking one never hides the others.
-            val everyone = data.build(filter.copy(cashierId = null, method = null), zone)
-            val spent = rows.filter { it.occurredAt in start until end }
-            options = Options(
-                cashiers = (everyone.byCashier.map { Option(it.key, it.label) } +
-                    spent.mapNotNull { it.actorUserId }.map { Option(it, data.lookups.cashierName(it)) })
-                    .distinctBy { it.id }
-                    .sortedBy { it.label.lowercase() },
-                methods = (everyone.byMethod.map { it.key } + spent.map { it.paymentMethod })
-                    .distinct()
-                    .map { Option(it, PosReport.methodLabel(it)) },
-            )
+                val data = source.load(start, end, prevStart)
+                val rows = expenseDao.between(minOf(prevStart, start), end)
+                // Three passes over every receipt of the period: off the main thread, so a long period never stalls
+                // the till.
+                val done = withContext(Dispatchers.Default) {
+                    val filter = PosReport.Filter(w.from, w.to, cashierId = cashier, method = paidBy)
+                    val result = data.build(filter, zone)
+                    val earlier = data.build(filter.copy(from = prevFrom, to = prevTo), zone)
+                    // Filter choices come from the whole period, so picking one never hides the others.
+                    val everyone = data.build(filter.copy(cashierId = null, method = null), zone)
+                    val spent = rows.filter { it.occurredAt in start until end }
+                    Loaded(
+                        now = PosSummary.figures(result, PosSummary.expenses(rows, start, end, cashier, paidBy)),
+                        before = PosSummary.figures(earlier, PosSummary.expenses(rows, prevStart, prevEnd, cashier, paidBy)),
+                        trend = series(result, w.from == w.to, { it.amount }, { it.amount }),
+                        options = Options(
+                            cashiers = (everyone.byCashier.map { Option(it.key, it.label) } +
+                                spent.mapNotNull { it.actorUserId }.map { Option(it, data.lookups.cashierName(it)) })
+                                .distinctBy { it.id }
+                                .sortedBy { it.label.lowercase() },
+                            methods = (everyone.byMethod.map { it.key } + spent.map { it.paymentMethod })
+                                .distinct()
+                                .map { Option(it, PosReport.methodLabel(it)) },
+                        ),
+                    )
+                }
+                now = done.now
+                before = done.before
+                trend = done.trend
+                options = done.options
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Figures for other days or filters must not stay on screen as if they were these.
+                Log.w(TAG, "summary could not be read", e)
+                now = null
+                before = null
+                trend = emptyList()
+                failed = true
+            }
             loading = false
         }
+    }
+
+    private companion object {
+        const val TAG = "Summary"
     }
 
     /** The summary as CSV for the share sheet. */
@@ -121,7 +163,11 @@ class SummaryViewModel @Inject constructor(
 /** One row per figure: period, filters, sales, expenses by category, sales against cost, and the bottom line. */
 internal fun summaryCsv(w: ReportWindow, cashier: String?, method: String?, f: PosSummary.Figures): String {
     val sb = StringBuilder("Section,Label,Amount\n")
-    fun esc(s: String) = if (s.any { it == ',' || it == '"' || it == '\n' }) "\"${s.replace("\"", "\"\"")}\"" else s
+    fun esc(text: String): String {
+        // A spreadsheet runs a cell starting with = + - @ as a formula: a typed category or name stays text.
+        val s = if (text.isNotEmpty() && text[0] in "=+-@\t\r") "'$text" else text
+        return if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"${s.replace("\"", "\"\"")}\"" else s
+    }
     fun row(section: String, label: String, amount: String = "") {
         sb.append(esc(section)).append(',').append(esc(label)).append(',').append(amount).append('\n')
     }
@@ -129,15 +175,16 @@ internal fun summaryCsv(w: ReportWindow, cashier: String?, method: String?, f: P
     row("Period", "${w.from} to ${w.to}")
     cashier?.let { row("Filter", "Cashier: $it") }
     method?.let { row("Filter", "Paid by: $it") }
-    row("Sales", "Sales incl. tax", num(f.sales))
+    row("Sales", "Sales before refunds", num(f.sales))
+    row("Sales", "Refunds", num(f.refunds))
+    row("Sales", "Net sales incl. tax", num(f.netSales))
     row("Sales", "Receipts", f.receipts.toString())
     row("Sales", "Average sale", num(f.avgSale))
-    row("Sales", "Tax", num(f.tax))
-    row("Sales", "Refunds", num(f.refunds))
+    row("Sales", "Tax", num(f.netTax))
     row("Expenses", "Total", num(f.expenses.total))
     f.expenses.categories.forEach { row("Expenses", it.name, num(it.amount)) }
     row("Sales vs cost of goods", "Sales excl. tax", num(f.salesExTax))
-    row("Sales vs cost of goods", "Cost of goods", num(f.cogs))
+    row("Sales vs cost of goods", "Cost of goods", num(f.netCogs))
     row("Sales vs cost of goods", "Gross profit", num(f.grossProfit))
     row("Sales vs cost of goods", "Margin %", f.margin?.let { "%.1f".format(Locale.ROOT, it) } ?: "")
     row("Bottom line", "Profit after expenses", num(f.afterExpenses))

@@ -54,8 +54,13 @@ class PosReportSource @Inject constructor(
         val sales = saleDao.between(salesFrom, end)
         // Refunds up to now: a refund given after the period still marks its receipt as refunded.
         val refunds = refundDao.between(prevStart, maxOf(end, System.currentTimeMillis() + 1))
+        // A refund in the windows can be for a sale older than that: load it too, so the refund's tax, cost and cash
+        // share are known. It falls outside every window, so it never counts as a sale.
+        val loaded = sales.mapTo(HashSet()) { it.id }
+        val older = refunds.filter { it.occurredAt < end }.map { it.saleLocalId }.distinct().filter { it !in loaded }
+            .mapNotNull { saleDao.byId(it) }
         val moves = cashDao.movementsSince(prevStart).filter { it.occurredAt < end }
-        return Data(sales, refunds, moves, lookups)
+        return Data(sales + older, refunds, moves, lookups)
     }
 
     suspend fun lookups(from: Long, until: Long): PosReport.Lookups {

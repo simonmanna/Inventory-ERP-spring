@@ -5,7 +5,10 @@ import com.poscafe.pos.data.local.entity.LocalRefundEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -176,6 +179,15 @@ object PosReport {
         val groups: List<GroupRow>,
         val cash: CashFlow,
         val unsynced: Int,
+        /**
+         * What the refunds and voids in view take back, measured the way the sales are: under a payment-method filter
+         * a refund takes the method's share of its sale. Without a method filter it equals [refunds].
+         */
+        val refundValue: Double = 0.0,
+        /** The tax those refunds give back: their share of each sale's tax. */
+        val refundTax: Double = 0.0,
+        /** The cost of the refunded goods put back on the shelf; wasted or unreturned goods stay a cost. */
+        val refundCost: Double = 0.0,
     ) {
         val count: Int get() = sales.size
         val net: Double get() = gross - refunds
@@ -401,6 +413,38 @@ object PosReport {
             r.amount * cashShare.coerceIn(0.0, 1.0)
         }
 
+        // What a refund takes back of its sale, in this view: its share of the sale's value and tax, and the cost of the
+        // goods that went back on the shelf. A partial refund names its lines; a void or full refund takes every line.
+        // A sale no longer on the till leaves only the refund amount.
+        fun refundedCost(r: LocalRefundEntity, s: Sale, share: Double): Double {
+            val legs = r.linesJson?.let(::parse) ?: return costOf(s)
+            if (legs.isEmpty()) return share * costOf(s)
+            val cost = legs.sumOf { el ->
+                val o = el as? JsonObject ?: return@sumOf 0.0
+                val line = (o["lineIndex"] as? JsonPrimitive)?.intOrNull?.let { s.lines.getOrNull(it) } ?: return@sumOf 0.0
+                val qty = (o["quantity"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+                if (!lineOk(line) || line.qty <= 0.0) 0.0 else line.cost * (qty / line.qty).coerceIn(0.0, 1.0)
+            }
+            if (filter.group != null || filter.method == null) return cost
+            return cost * (valueOf(s) / s.total.coerceAtLeast(0.01)).coerceIn(0.0, 1.0)
+        }
+        var refundValue = 0.0
+        var refundTax = 0.0
+        var refundCost = 0.0
+        refundRows.forEach { r ->
+            val s = saleById[r.saleLocalId] ?: entityById[r.saleLocalId]?.let { toSale(it, lookups) }
+            if (s == null) {
+                refundValue += r.amount
+                return@forEach
+            }
+            val total = s.total.coerceAtLeast(0.01)
+            val share = (r.amount / total).coerceIn(0.0, 1.0)
+            val v = valueOf(s)
+            refundValue += share * v
+            refundTax += share * s.tax * (v / total)
+            if ((r.stockDisposition ?: "restock") == "restock") refundCost += refundedCost(r, s, share)
+        }
+
         val pickedLines = picked.flatMap { s -> s.lines.filter(lineOk) }
         return Result(
             sales = picked.sortedByDescending { it.at },
@@ -429,6 +473,9 @@ object PosReport {
                 movements = moves.sortedByDescending { it.occurredAt },
             ),
             unsynced = picked.count { !it.synced },
+            refundValue = refundValue,
+            refundTax = refundTax,
+            refundCost = refundCost,
         )
     }
 
