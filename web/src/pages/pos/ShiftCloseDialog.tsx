@@ -1178,7 +1178,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session, onClose, onClo
                     </tbody>
                   </table>
                   <p className="px-3 py-1 text-[11px] text-slate-500">
-                    {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Money & Accounts → Settlements.')}{' '}
+                    {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Cash and Banks → Settlements.')}{' '}
                     <a href="/accounts/cash-accounts/settlements" target="_blank" rel="noopener" className="font-semibold underline">{tx('Open Settlements')}</a>
                   </p>
                 </div>
