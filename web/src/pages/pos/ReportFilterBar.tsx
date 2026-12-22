@@ -133,7 +133,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="no-print flex flex-wrap items-end gap-2">
         <div>
           <Label>{tx('From')}</Label>
           <Input type="date" value={state.fromDate} max={state.toDate || undefined} onChange={(e) => set({ fromDate: e.target.value })} />
@@ -283,7 +283,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="no-print flex flex-wrap items-center gap-1.5">
         {presets.map((p) => {
           const { f, t } = p.get();
           const active = state.fromDate === f && state.toDate === t;
@@ -315,11 +315,11 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
               title={tx('Remove this filter')}
             >
               {c.label}
-              <X className="h-3.5 w-3.5" />
+              <X className="no-print h-3.5 w-3.5" />
             </button>
           ))}
           {chips.length > 0 ? (
-            <button className="text-slate-500 underline hover:text-slate-700" onClick={clearAll}>
+            <button className="no-print text-slate-500 underline hover:text-slate-700" onClick={clearAll}>
               {tx('Clear all filters')}
             </button>
           ) : null}

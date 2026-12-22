@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chargedPrices, pricedCart } from '../priced-cart';
+import { chargedPrices, pricedCart, pricesMoved } from '../priced-cart';
 import type { CartLine } from '../types';
 
 const line = (over: Partial<CartLine>): CartLine => ({
@@ -79,5 +79,15 @@ describe('priced cart', () => {
     expect(chargedPrices(lines, { total: 100 })).toEqual({});
     expect(chargedPrices(lines, { baseLines: [{ unitPrice: 1 }], total: 100 })).toEqual({});
     expect(pricedCart({ lines, quote: { total: 100_000 }, decimals: 0 }).lines.a.unitPrice).toBe(5000);
+  });
+});
+
+describe('a parked sale called back after its prices moved', () => {
+  const saved = { a: 5500, b: 8000 };
+  it('has to be saved again', () => expect(pricesMoved(saved, { a: 5800, b: 8000 })).toBe(true));
+  it('is left alone at the same prices, and until the server has answered', () => {
+    expect(pricesMoved(saved, { a: 5500.000001, b: 8000 })).toBe(false);
+    expect(pricesMoved(saved, {})).toBe(false);
+    expect(pricesMoved({}, { a: 1 })).toBe(false);
   });
 });

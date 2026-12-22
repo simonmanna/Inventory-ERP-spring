@@ -6,6 +6,7 @@
  *   Keys that arrive slower than `maxGapMs` are a person typing and start a new buffer.
  * - `createScanQueue`: scans are processed one at a time, in arrival order; a scan that arrives during a lookup waits
  *   its turn instead of being lost or concatenated with the next one.
+ * - `createScanLookup`: the server answers a scan; the till's own list does when the server cannot or is slow.
  * - `pickLookupRow` / `lookupRowToHit` / `resolveBarcodeToHit` / `matchOffline`: turn a code into one cart line.
  */
 import { companyClock, localDay, localDayOf } from '@/lib/dates';
@@ -152,6 +153,42 @@ export interface ScanHit {
   expiry?: { nearest?: string | null; expiredOnHand?: number; sellableOnHand?: number } | null;
   taxInclusive?: boolean;
   match?: string;
+}
+
+/** How long a scan waits for the server before a product the till knows itself goes on the sale. */
+const PATIENCE_MS = 2_000;
+/** The same while the server is known to be slow. */
+const SHORT_PATIENCE_MS = 400;
+
+/**
+ * Where a scanned code is looked up. The server answers first. When it cannot be reached or fails, the products on the
+ * device answer. When it is slow, a product the device knows goes on the sale after `PATIENCE_MS`, so that the queue at
+ * the counter moves on (the server still decides price and stock rules at payment); a code the device does not know
+ * keeps waiting for the server.
+ */
+export function createScanLookup(
+  server: (code: string) => Promise<ScanHit | null>,
+  device: (code: string) => Promise<ScanHit | null>,
+) {
+  let slow = false;
+  return async (code: string, noConnection: boolean): Promise<{ hit: ScanHit | null; offline: boolean }> => {
+    if (noConnection) return { hit: await device(code), offline: true };
+    const asked = server(code).then(
+      (hit) => ({ hit, offline: false }),
+      (e: any) => ({ hit: null, offline: !e?.response || e.response.status >= 500 }),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), slow ? SHORT_PATIENCE_MS : PATIENCE_MS); });
+    let answer = await Promise.race([asked, late]);
+    clearTimeout(timer);
+    slow = !answer;
+    if (!answer) {
+      const known = await device(code);
+      if (known) return { hit: known, offline: false };
+      answer = await asked;
+    }
+    return !answer.hit && answer.offline ? { hit: await device(code), offline: true } : answer;
+  };
 }
 
 const MATCH_ORDER = ['sku', 'barcode', 'variant', 'packaging', 'scale', 'code'];

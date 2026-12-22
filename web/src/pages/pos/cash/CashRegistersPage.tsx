@@ -30,7 +30,7 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import {
   useCashRegisters, useDailyReconciliation,
-  useCounterpartAccounts, useDropTargets, useOpenSession, useRecordDrawerOpening, useRecordMovement,
+  useDropTargets, useOpenSession, useRecordDrawerOpening, useRecordMovement,
   useReconcileDay, useReconcileSession,
   useRegisterOpenSession, useSessionHistory, useSessionMovements, useUpdateVariance,
   type ReconcileDayResult,
@@ -38,7 +38,7 @@ import {
 import { HandoverDialog } from '../HandoverDialog';
 import { OverrideDialog } from '../OverrideDialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { cashAmountProblem, counterpartGroups, type CounterpartKind } from '@/features/pos/till-cash';
+import { cashAmountProblem, cashCounterparts, counterpartGroups, type CounterpartKind } from '@/features/pos/till-cash';
 import { DrawerCurrencyChips } from './DrawerCurrencyChips';
 import { counterpartsOf } from '@/features/pos/currency-drawers';
 import { ccyAmount } from '@/features/pos/till-currency';
@@ -412,17 +412,17 @@ export const CashInOutButton: React.FC<{
   const isIn = direction === 'pay_in';
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
-  // W3: read only while the dialog is open; a cashier without account:read gets the safes, banks and expenses.
-  const { data: counterparts = [], isLoading: loadingAccounts } = useCounterpartAccounts(sessionId, open);
-  // ADR-S106: the shift's drawers of other currencies; '' is the company's own drawer.
-  const { data: dropTargets } = useDropTargets(sessionId, open);
+  // W3: read only while the dialog is open: the accounts the server takes for this shift, and (ADR-S106) its drawers of
+  // other currencies.
+  const { data: dropTargets, isLoading: loadingAccounts } = useDropTargets(sessionId, open);
+  /** '' is the company's own drawer. */
   const [ccy, setCcy] = useState('');
   const [counterpartAccountId, setCounterpartAccountId] = useState('');
   // A drawer of another currency moves against a cash or bank account held in that currency, or against an account
   // that holds no money (an expense). Anything else is an exchange, which the server refuses here.
   const groups = useMemo(
-    () => counterpartGroups(counterpartsOf(counterparts, ccy, orgCur()), direction),
-    [counterparts, ccy, direction],
+    () => counterpartGroups(counterpartsOf(cashCounterparts(dropTargets), ccy, orgCur()), direction),
+    [dropTargets, ccy, direction],
   );
   const record = useRecordMovement();
   const [asking, setAsking] = useState(false);

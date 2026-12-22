@@ -73,6 +73,11 @@ export function terminalShell(posMode: string | undefined): 'cafe' | 'retail' | 
   return posMode === 'retail' || posMode === 'rental' ? posMode : 'cafe';
 }
 
+/** The tills are a counter shop's: cashiers instead of waiters, no tables, no kitchen (the API's `counterShop`). */
+export function counterShop(posMode: string | undefined): boolean {
+  return terminalShell(posMode) === 'retail';
+}
+
 /** Courses that still have quantity not sent to the kitchen, ascending (null = lines without a course). */
 export function unsentCourses(lines: Pick<CartLine, 'course' | 'quantity' | 'kitchenPrintedQty'>[]): (number | null)[] {
   const set = new Set<number | null>();
@@ -98,5 +103,17 @@ export function isStaleOrderError(e: any): boolean {
   // Only the explicit "it moved" refusals: a bare 409 can also mean "the same payment is still in progress", and
   // reloading then would mint a new idempotency key — a second charge. Those keep the existing recovery path.
   return (status === 400 || status === 409)
-    && /saved order changed|price changed|refresh the quote|refresh the bill|changed on another terminal/i.test(msg);
+    && /saved order changed|price (has )?changed|refresh the quote|refresh the bill|changed on another terminal/i.test(msg);
+}
+
+/** The refusal is about the price: the saved order keeps the old one until it is saved again. */
+export function isPriceMovedError(e: any): boolean {
+  return isStaleOrderError(e) && /price (has )?changed|refresh the (quote|bill)/i.test(String(e?.response?.data?.message ?? ''));
+}
+
+/** Refused because the order was cancelled, or paid, on another terminal: nothing can be added to it or paid on it. */
+export function isClosedOrderError(e: any): boolean {
+  const status = Number(e?.response?.status);
+  return (status === 400 || status === 409)
+    && /^Order is (cancelled|closed)\b|already billed/i.test(String(e?.response?.data?.message ?? ''));
 }

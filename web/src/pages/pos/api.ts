@@ -3,9 +3,10 @@ import type { TipInput } from '@/features/pos/tips';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
+import { keepShift, keptShift } from '@/features/pos/kept-shift';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { submitCashOperation } from '@/features/pos/cash-operation';
-import { counterpartKind, type CounterpartKind } from '@/features/pos/till-cash';
+import type { CashCounterpart } from '@/features/pos/till-cash';
 import { useAuthStore } from '@/stores/auth.store';
 import { pointDeviceAtRegister, REGISTER_CHANGED } from '@/features/pos/till-register';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
@@ -226,15 +227,20 @@ export function useOpenSession() {
         // W4: the till remembers the register of a shift it finds (as it does when the shift is opened here), so staff
         // who sign in by PIN after the cashier find the same shift.
         if (!registerId && org && res.data?.cashRegisterId) localStorage.setItem(`pos-register:${org}`, res.data.cashRegisterId);
+        keepShift(org, operator, res.data);
         return res.data ?? local ?? null;
       } catch (e: any) {
-        if (!e?.response && local) return local;
+        // No answer at all: the till goes on with the shift it knows, also after its computer was restarted.
+        const known = e?.response ? undefined : local ?? (keptShift(org, operator, registerId) as CashSession | null);
+        if (known) return known;
         throw e;
       }
     },
+    // While the first answer is on its way the till goes on with the shift it knows, instead of asking for a new one.
+    placeholderData: () => (keptShift(org, operator, registerId) as CashSession | null) ?? undefined,
     // Open session is stable; rely on mutation invalidation, not polling.
-    // Long staleTime prevents flicker; no refetchInterval needed.
-    staleTime: 5 * 60_000,
+    // Long staleTime prevents flicker; no refetchInterval needed. One from the device is asked for again at once.
+    staleTime: (q) => ((q.state.data as { kept?: boolean } | null | undefined)?.kept ? 0 : 5 * 60_000),
     refetchOnMount: true,
     refetchOnReconnect: true,
     refetchOnWindowFocus: false,
@@ -419,17 +425,13 @@ export function useRecordBankDeposit() {
 }
 
 /** W3: the safe and bank accounts the cashier of a shift may send drawer cash to (no balances). */
-export interface DropTarget {
-  id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null;
-  /** ADR-S106: false on an account that holds no money (an expense); set only in the list of counterparts. */
-  cash?: boolean;
-  /** What the other side of a cash movement is (`counterpartKind`); set only in the list of counterparts. */
-  kind?: CounterpartKind;
-}
+export interface DropTarget extends CashCounterpart { bankName?: string | null }
 export interface DropTargets {
   sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[];
-  /** What a cash-out may be spent on; absent from an older server. */
-  expenses?: DropTarget[];
+  /** Mobile money, and what a cash-out may be spent on. */
+  wallets?: DropTarget[]; expenses?: DropTarget[];
+  /** Only for those who may read accounts. */
+  owner?: DropTarget[]; owed?: DropTarget[];
   /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
   currencies?: Array<{ currency: string; decimals: number }>;
 }
@@ -452,51 +454,6 @@ export function useDropTargets(sessionId: string | undefined, enabled = true) {
 export function tillUserCan(permission: string): boolean {
   const posUser = usePosAuthStore.getState().user;
   return posUser ? posUser.permissions.includes(permission) : useAuthStore.getState().hasPermission(permission);
-}
-
-/**
- * W3: the accounts a Cash In / Cash Out may name as its other side, read when the dialog opens: those the server takes
- * (it used to offer the whole chart, sales and stock accounts included). A cashier without `account:read` gets the
- * safes, banks and expenses of the shift's drop targets.
- */
-export function useCounterpartAccounts(sessionId: string | undefined, enabled = true) {
-  return useQuery({
-    queryKey: ['cash-session', 'counterparts', sessionId],
-    enabled: !!sessionId && enabled,
-    staleTime: 60_000,
-    retry: false,
-    queryFn: async (): Promise<DropTarget[]> => {
-      if (tillUserCan('account:read')) try {
-        const all: DropTarget[] = [];
-        // A register's own drawer is never the other side: the server refuses it.
-        const drawers = new Set(((await api.get<any>('/cash-registers', { silentForbidden: true } as any).catch(() => null))?.data?.data ?? [])
-          .map((r: any) => r.defaultAccountId).filter(Boolean));
-        for (let page = 1; page <= 50; page++) {
-          const res = (await api.get<PaginatedResult<any>>('/accounts', {
-            params: { page, pageSize: 1000 }, silentForbidden: true,
-          } as any)).data;
-          for (const a of res.data ?? []) {
-            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) {
-              const kind = counterpartKind(a);
-              if (kind && !drawers.has(a.id)) {
-                all.push({ id: a.id, code: a.code, name: a.name, currencyId: a.currencyId ?? null, cash: a.category?.isCashEquivalent === true, kind });
-              }
-            }
-          }
-          if (page >= (res.meta?.totalPages ?? 1) || (res.data ?? []).length === 0) break;
-        }
-        return all;
-      } catch (e: any) {
-        if (e?.response?.status !== 403) throw e;
-      }
-      const targets = (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data;
-      return [
-        ...targets.safes.map((a) => ({ ...a, cash: true, kind: 'safe' as const })),
-        ...targets.banks.map((a) => ({ ...a, cash: true, kind: 'bank' as const })),
-        ...(targets.expenses ?? []).map((a) => ({ ...a, cash: false, kind: 'expense' as const })),
-      ];
-    },
-  });
 }
 
 /** W3: what the till can still sell at its stock location (`GET /pos/stock-levels`, pos:read). */
@@ -903,7 +860,8 @@ export function useSaveTab() {
       const version = expectedVersion ?? useCartStore.getState().tabVersion;
       return (await api.post<TabDocument | null>(
         `/pos/tabs/${tableId}/save`,
-        { ...draftPricing(useCartStore.getState()), cashSessionId: useCartStore.getState().cashSessionId, ...body, ...(version != null ? { expectedVersion: version } : {}) },
+        // partnerId null, not left out: a customer taken off the cart must come off the saved order too
+        { ...draftPricing(useCartStore.getState()), cashSessionId: useCartStore.getState().cashSessionId, ...body, partnerId: body.partnerId ?? null, ...(version != null ? { expectedVersion: version } : {}) },
         // An order save on a till's own LAN answers in well under a second. The
         // 30s default meant a dead service froze the terminal for half a minute
         // per keystroke before it could fall back to the local cart.
@@ -1319,10 +1277,11 @@ export function useSaveOrderItems() {
   return useMutation({
     mutationFn: async ({ orderId, ...body }: {
       orderId: string; lines: OrderLineBody[]; expectedVersion?: number;
-      guestCount?: number; partnerId?: string; transactionDiscountPercent?: number;
+      guestCount?: number; transactionDiscountPercent?: number;
     }) => (await api.put<Order>(
       `/pos/orders/${orderId}/items`,
-      { ...draftPricing(useCartStore.getState()), partnerId: useCartStore.getState().customer?.id, ...body },
+      // null, not left out: a customer taken off the cart must come off the saved order too (name and prices)
+      { ...draftPricing(useCartStore.getState()), partnerId: useCartStore.getState().customer?.id ?? null, ...body },
       { timeout: 8000 },
     )).data,
     onSuccess: (_d, v) => {

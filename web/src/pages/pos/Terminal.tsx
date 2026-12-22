@@ -76,7 +76,7 @@ import {
   minutesBetween,
 } from '@/features/tables/utils';
 import { usePosSignals } from '@/features/pos/realtime';
-import { resolveCapabilities, terminalShell, isStaleOrderError } from '@/features/pos/capabilities';
+import { resolveCapabilities, terminalShell, isPriceMovedError, isStaleOrderError } from '@/features/pos/capabilities';
 import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
@@ -119,6 +119,7 @@ import { changeText } from '@/features/pos/till-currency';
 
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { usePosSettings } from '@/features/pos/api';
+import { finishPrint, printedByServer } from '@/features/pos/print-ticket';
 import { checkServerOnline, replayAll } from '@/features/pos/offline-queue';
 import { WedgeBuffer, createScanQueue, pickLookupRow, lookupRowToHit, scanTargetBlocked, errorBeep } from '@/features/pos/retail-scan';
 import { loadScannerSettings } from '@/features/pos/hw-scanner';
@@ -128,6 +129,7 @@ import RentalTerminal from './RentalTerminal';
 
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { PageLoading } from '@/components/page-loading';
 
 const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
@@ -1786,7 +1788,7 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-        if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
+        if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
         if (!e?.response) { finishUnreachableSale(finishSettle, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e); return; }
         if (Number(e.response.status) < 500) toast.error(msg);
@@ -1839,7 +1841,7 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-        if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
+        if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
         if (!e?.response) {
           finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, { total, discountPercent: effectiveTxPct, paid: paidOffline }, e);
@@ -1922,7 +1924,7 @@ const TerminalPage: React.FC = () => {
     } catch (e: any) {
       const msg = e?.response?.data?.message || e?.message || tx('Checkout failed');
       if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-      if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
+      if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
       notifySettleFailure(e);
       if (!e?.response) {
         finishUnreachableSale(() => {
@@ -1997,16 +1999,18 @@ const TerminalPage: React.FC = () => {
   };
 
   /* ADR-S098 — a settle refused because the order or its price moved: reload, close the payment, let the cashier
-   * check the new total and charge again (nothing was committed). */
-  const recoverStaleSettle = async () => {
+   * check the new total and charge again (nothing was committed). When the price moved, the saved order still has the
+   * old one: it is saved once more, which prices it as of now; else every further attempt is refused the same way. */
+  const recoverStaleSettle = async (e: unknown) => {
+    const saveAgain = (sig: { current: string }) => { if (isPriceMovedError(e)) { sig.current = ''; setSaveTick((n) => n + 1); } };
     toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
     setShowPayment(false);
     setIsTabSettle(false);
     queryClient.invalidateQueries({ queryKey: ['pos-sale-quote'] });
-    if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); return; }
+    if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); saveAgain(tabSyncSig); return; }
     const orderId = useCartStore.getState().orderId;
     if (orderId) {
-      try { await reloadWalkIn(orderId); } catch { toast.error(tx('Could not re-read this order. Your cart is preserved — try again.')); }
+      try { await reloadWalkIn(orderId); saveAgain(orderSaveSig); } catch { toast.error(tx('Could not re-read this order. Your cart is preserved — try again.')); }
     }
   };
 
@@ -2214,6 +2218,7 @@ const TerminalPage: React.FC = () => {
         staffRole={(user as any)?.roles?.[0]}
         user={user}
         session={session ?? null}
+        shiftPending={sessionLoading || sessionFetching}
         fullscreen={fullscreen}
         onToggleFullscreen={onToggleFullscreen}
         onLogout={logout}
@@ -2270,6 +2275,7 @@ const TerminalPage: React.FC = () => {
               activeOrderId={orderId ?? undefined}
               onOpenOrder={openOrder}
               onNewOrder={newOrderSelectTable}
+              onDeletedActive={() => { clearCart(); orderSaveSig.current = ''; tabSyncSig.current = orderSig([]); setCustomer(null); setSelectedTableId(null); }}
               onClose={() => setShowOrders(false)}
             />
           </div>
@@ -2557,6 +2563,7 @@ const TerminalPage: React.FC = () => {
       <CustomerDialog
         open={showCustomer}
         onClose={() => setShowCustomer(false)}
+        current={customer} onClear={() => setCustomer(null)}
         onPick={(c) => { setCustomer(c); toast.success(tx('Customer: {{name}}', { name: c.name })); }}
       />
       <DiscountDialog
@@ -2721,7 +2728,7 @@ const TerminalPage: React.FC = () => {
         onPrint={async () => {
           const docId = selectedTable?.orders?.find((o) => !o.closedAt)?.orderId;
           if (!docId) return false;
-          try { await printBill.mutateAsync({ invoiceId: docId }); return true; } catch { return false; }
+          try { return printedByServer(await printBill.mutateAsync({ invoiceId: docId })); } catch { return false; }
         }}
       />
 
@@ -2754,7 +2761,7 @@ const TerminalPage: React.FC = () => {
         onPrint={async () => {
           const docId = selectedTable?.orders?.find((o) => !o.closedAt)?.orderId;
           if (!docId) return false;
-          try { await printAdditionalBill.mutateAsync({ invoiceId: docId }); return true; } catch { return false; }
+          try { return printedByServer(await printAdditionalBill.mutateAsync({ invoiceId: docId })); } catch { return false; }
         }}
       />
 
@@ -2811,8 +2818,9 @@ const TerminalPage: React.FC = () => {
             onClose={() => setShowReprint(null)}
             onConfirm={(reason) => {
               if (!showReprint) return;
-              reprintReceipt.mutateAsync({ invoiceId: showReprint.invoiceId, reason });
-              toast.success(tx('Reprint queued: {{reason}}', { reason }));
+              reprintReceipt.mutateAsync({ invoiceId: showReprint.invoiceId, reason })
+                .then(async (r) => { if (await finishPrint(r)) toast.success(tx('Receipt reprinted')); })
+                .catch((e: any) => toast.error(e?.response?.data?.message || tx('Reprint failed')));
             }}
           />
         </>
@@ -2993,7 +3001,9 @@ const TableDetailView: React.FC<TableDetailViewProps> = ({ table, onBack, onStar
 
 /** POS mode router — renders CafeTerminal, RetailTerminal or RentalTerminal based on org config. */
 function TerminalPageRouter() {
-  const { data: settings } = usePosSettings();
+  const { data: settings, isLoading } = usePosSettings();
+  // The kind of till is not known yet: a shop's till started as the cafe one, and asked for tables, for that moment.
+  if (isLoading) return <PageLoading />;
   // ADR-S098: restaurant / takeaway / bar use the cafe shell; their differences are capabilities, not screens.
   const shell = terminalShell((settings as any)?.posMode);
   if (shell === 'retail') return <RetailTerminal />;

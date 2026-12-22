@@ -49,6 +49,8 @@ interface Props {
   activeOrderId?: string;
   onOpenOrder: (id: string) => void;
   onNewOrder: () => void;
+  /** The order on the screen was deleted: its items leave the cart. */
+  onDeletedActive: () => void;
   onClose: () => void;
   /** A shop's till: parked sales, without tables, guests and order types. */
   retail?: boolean;
@@ -107,7 +109,7 @@ const DeleteOrderDialog: React.FC<{ row: OpenOrderRow | null; retail?: boolean; 
   );
 };
 
-export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOrder, onNewOrder, onClose, retail = false }) => {
+export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOrder, onNewOrder, onDeletedActive, onClose, retail = false }) => {
   const [filter, setFilter] = useState<TypeFilter>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -144,7 +146,7 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
     <div className="flex flex-col h-full min-h-0 bg-white">
       {/* Header */}
       <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-200">
-        <div className="flex items-center gap-2 text-slate-800 font-bold text-lg">
+        <div className="flex items-center gap-2 whitespace-nowrap text-slate-800 font-bold text-base sm:text-lg">
           <ClipboardList className="h-5 w-5 text-teal-600" /> {retail ? tx('Parked sales') : tx('Orders')}
           <span className="inline-flex items-center justify-center min-w-[28px] h-7 px-2 rounded-full bg-teal-500 text-white text-sm font-bold">
             {rows.length}
@@ -154,7 +156,7 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
         <button
           type="button"
           onClick={onNewOrder}
-          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap h-9 px-3 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700"
         >
           <Plus className="h-4 w-4" /> {retail ? tx('New sale') : tx('New Order')}
         </button>
@@ -227,15 +229,15 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
                 type="button"
                 onClick={() => onOpenOrder(row.id)}
                 className={
-                  'w-full flex items-center gap-4 px-4 py-3 border-b border-slate-100 text-left hover:bg-teal-50/60 transition-colors ' +
+                  'w-full flex items-center gap-2 sm:gap-4 px-4 py-3 border-b border-slate-100 text-start hover:bg-teal-50/60 transition-colors ' +
                   (isActive ? 'bg-teal-50' : 'bg-white')
                 }
               >
-                <div className="w-24 shrink-0">
+                <div className="w-20 sm:w-24 shrink-0">
                   <div className="text-sm font-bold text-slate-800">{when.day}</div>
                   <div className="text-xs text-slate-500 tabular-nums">{when.time}</div>
                 </div>
-                <div className="w-40 shrink-0">
+                <div className="w-40 shrink-0 max-sm:hidden">
                   <div className="text-sm font-mono font-semibold text-slate-700">{row.orderNumber}</div>
                   {row.guestCount && !retail ? <div className="text-xs text-slate-400">{row.guestCount} {tx('guest')}{row.guestCount > 1 ? 's' : ''}</div> : null}
                 </div>
@@ -246,6 +248,7 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
                       <User className="h-3 w-3 shrink-0" /> {row.waiterName}
                     </div>
                   ) : null}
+                  <div className="font-mono text-[11px] text-slate-500 sm:hidden">{row.orderNumber}</div>
                   <div className="flex items-center gap-1.5 mt-0.5">
                     {row.orderType && !retail ? (
                       <span className={'text-[11px] font-bold px-2 py-0.5 rounded ' + (TYPE_STYLE[row.orderType] ?? 'bg-slate-100 text-slate-600')}>
@@ -257,7 +260,7 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
                     ) : null}
                   </div>
                 </div>
-                <div className="w-28 shrink-0 text-right font-mono font-bold text-slate-800">{fmt(row.totalAmount)}</div>
+                <div className="w-28 shrink-0 text-end font-mono font-bold text-slate-800">{fmt(row.totalAmount)}</div>
                 {retail ? null : <div className="w-24 shrink-0 flex justify-center">
                   <span className={'text-[11px] font-bold px-2.5 py-1 rounded ' + pill.cls}>{pill.label}</span>
                 </div>}
@@ -276,7 +279,11 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
         )}
       </div>
       <DeleteOrderDialog row={toDelete} retail={retail} onClose={() => setToDelete(null)}
-        onDeleted={(row) => { setToDelete(null); toast.success(tx('Order {{orderNumber}} deleted', { orderNumber: row.orderNumber })); }} />
+        onDeleted={(row) => {
+          setToDelete(null);
+          toast.success(tx('Order {{orderNumber}} deleted', { orderNumber: row.orderNumber }));
+          if (row.id === activeOrderId) onDeletedActive();
+        }} />
     </div>
   );
 };

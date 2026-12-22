@@ -38,6 +38,11 @@ class PosSaleIT extends ApiTestSupport {
         return call(method, path, body, h);
     }
 
+    int receiptPrints(String invoiceId) {
+        return jdbc.sql("SELECT \"receiptPrintCount\" FROM \"Invoice\" WHERE id = ?").param(invoiceId).query(Integer.class)
+                .single();
+    }
+
     java.net.http.HttpResponse<String> raw(String path) {
         try {
             return http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + "/api/v1"
@@ -116,21 +121,46 @@ class PosSaleIT extends ApiTestSupport {
         assertThat(detail.toString()).contains(result.get("invoiceNumber").asString());
         JsonNode list = ok(200, "GET", "/pos/receipts?pageSize=500&search=" + result.get("invoiceNumber").asString(), null);
         assertThat(list.toString()).contains(invoiceId);
-        // Checkout already printed the receipt (counter + RECEIPT print log); another plain print is refused.
-        assertThat(jdbc.sql("SELECT \"receiptPrintCount\" FROM \"Invoice\" WHERE id = ?").param(invoiceId)
-                .query(Integer.class).single()).isGreaterThanOrEqualTo(1);
+        // The server has no printer, so the checkout printed nothing: the till prints the original from the answer.
+        assertThat(receiptPrints(invoiceId)).isZero();
+        JsonNode original = ok(201, "POST", "/pos/receipts/" + invoiceId + "/print", null);
+        assertThat(original.get("backend").asString()).isEqualTo("console");
+        assertThat(original.get("html").asString()).contains(result.get("invoiceNumber").asString()).doesNotContain("REPRINT");
+        assertThat(receiptPrints(invoiceId)).isEqualTo(1);
         assertThat(jdbc.sql("SELECT count(*) FROM \"DocumentPrintLog\" WHERE \"invoiceId\" = ? AND type::text = 'RECEIPT'"
                 + " AND \"documentId\" IS NULL").param(invoiceId).query(Long.class).single()).isPositive();
         Res again = as("POST", "/pos/receipts/" + invoiceId + "/print", null);
         assertThat(again.status()).isEqualTo(403);
         assertThat(again.body().get("message").asString())
                 .isEqualTo("Receipt already printed. Use the reprint endpoint (Admin/Manager only, with a reason).");
-        ok(201, "POST", "/pos/receipts/" + invoiceId + "/reprint", Map.of("reason", "Customer lost it"));
+        assertThat(ok(201, "POST", "/pos/receipts/" + invoiceId + "/reprint", Map.of("reason", "Customer lost it"))
+                .get("html").asString()).contains("*** REPRINT COPY ***");
         assertThat(jdbc.sql("SELECT count(*) FROM \"DocumentPrintLog\" WHERE \"invoiceId\" = ? AND action::text = 'REPRINT'")
                 .param(invoiceId).query(Long.class).single()).isEqualTo(1);
         Res email = as("POST", "/pos/receipts/" + invoiceId + "/email", null);
         assertThat(email.status()).isEqualTo(400);
         assertThat(email.body().get("message").asString()).isEqualTo("Customer has no email on file. Add one in Partners.");
+    }
+
+    @Test
+    @Order(2)
+    @DisplayName("a network printer that does not answer: nothing counts as printed at the sale, the till gets the paper")
+    void printerDoesNotAnswer() {
+        try {
+            ok(200, "PUT", "/settings/pos.printerHost", Map.of("value", "127.0.0.1"));
+            ok(200, "PUT", "/settings/pos.printerPort", Map.of("value", 1));
+            JsonNode sale = money(200, "POST", "/pos/checkout", Map.of("cashSessionId", sessionId, "lines", List.of(line(1)),
+                    "tenders", List.of(Map.of("method", "cash", "amount", 100))));
+            String invoiceId = sale.get("invoiceId").asString();
+            assertThat(receiptPrints(invoiceId)).isZero();
+            JsonNode print = ok(201, "POST", "/pos/receipts/" + invoiceId + "/print", null);
+            assertThat(print.get("ok").asBoolean()).isFalse();
+            assertThat(print.get("html").asString()).contains(sale.get("invoiceNumber").asString());
+            assertThat(receiptPrints(invoiceId)).isEqualTo(1);
+        } finally {
+            jdbc.sql("DELETE FROM \"Setting\" WHERE \"organizationId\" = ? AND key IN ('pos.printerHost', 'pos.printerPort')")
+                    .param(demoOrg).update();
+        }
     }
 
     @Test

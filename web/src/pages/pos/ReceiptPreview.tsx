@@ -12,6 +12,7 @@ import { currencyDecimals } from '@/lib/format';
 import { printHtml } from '@/lib/print-html';
 import { tx } from '@/lib/i18n/tx';
 import { billText, type BillPaid, type ReceiptLine } from './bill-text';
+import { ReceiptPaper } from './ReceiptPaper';
 
 export type { ReceiptLine } from './bill-text';
 
@@ -118,7 +119,7 @@ export const ReceiptPreview: React.FC<Props> = ({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
-      <DialogContent className="sm:max-w-[420px] p-0 overflow-hidden" data-sale-receipt>
+      <DialogContent className="flex max-h-[calc(100dvh-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[420px]" data-sale-receipt>
         <DialogHeader className="bg-gradient-to-r from-slate-700 to-slate-900 text-white p-4">
           <DialogTitle className="text-white text-base font-bold flex items-center gap-2">
             <Printer className="h-4 w-4" /> {title}
@@ -134,9 +135,7 @@ export const ReceiptPreview: React.FC<Props> = ({
             <p className="text-base font-semibold text-slate-800">{tx('Sent to printer')}</p>
           </div>
         ) : (
-          <div className="bg-slate-200 p-4 flex justify-center">
-            <iframe srcDoc={html} title={tx('Preview')} className="bg-white shadow-md" style={{ width: 340, height: 440 }} />
-          </div>
+          <ReceiptPaper html={html} title={tx('Preview')} />
         )}
 
         <DialogFooter className="border-t border-slate-200 p-3 bg-slate-50 flex gap-2 justify-between">
@@ -149,7 +148,7 @@ export const ReceiptPreview: React.FC<Props> = ({
             </Button>
             {!printed && (
               <Button onClick={() => void doPrint()} style={{ background: '#16a34a' }}>
-                <Printer className="h-4 w-4 mr-1" /> {tx('Print')} {type === 'kot' ? 'KOT' : tx('Bill')}
+                <Printer className="h-4 w-4 mr-1" /> {tx('Print')} {type === 'kot' ? 'KOT' : paid ? '' : tx('Bill')}
               </Button>
             )}
           </div>

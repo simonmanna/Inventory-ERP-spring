@@ -167,6 +167,12 @@ class PosRetailIT extends ApiTestSupport {
         assertThat(noReason.raw().body()).contains("A reason is required to change the price");
 
         changed.put("priceOverrideReason", "Price match");
+        // the quote says what the price was, so the approval window can show both
+        JsonNode quoted = ok(201, "POST", "/pos/orders/quote", Map.of("lines", List.of(changed, line(productId, 10000))))
+                .get("baseLines");
+        assertThat(quoted.get(0).get("unitPrice").asInt()).isEqualTo(7000);
+        assertThat(quoted.get(0).get("originalUnitPrice").asInt()).isEqualTo(10000);
+        assertThat(quoted.get(1).has("originalUnitPrice")).isFalse();
         Res cashierNoApproval = keyed(cashier, "POST", "/pos/checkout", cashSale(cashierSessionId, List.of(changed),
                 7000));
         assertThat(cashierNoApproval.status()).as(cashierNoApproval.raw().body()).isEqualTo(403);

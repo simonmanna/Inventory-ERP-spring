@@ -18,6 +18,7 @@ export function printHtml(html: string): Promise<boolean> {
         doc.head.appendChild(style);
         frame.contentWindow.focus();
         frame.contentWindow.print();
+        window.focus(); // the page hears the keyboard again: at a till the next thing is a scan
         resolve(true);
       } catch {
         resolve(false);

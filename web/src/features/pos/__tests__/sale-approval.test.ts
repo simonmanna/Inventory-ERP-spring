@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { approvalFor, approvalNeeded, reasonMissing } from '../sale-approval';
+import { approvalFor, approvalsNeeded, reasonMissing } from '../sale-approval';
 
 describe('approval of a sale', () => {
   const plain = { overridePrice: undefined };
   const changed = { overridePrice: 4000 };
 
   it('is needed for a discount above the company limit, as the server judges it', () => {
-    expect(approvalNeeded({ lines: [plain], authority: { requiresApproval: true }, mayChangePrice: true })).toBe('discount');
-    expect(approvalNeeded({ lines: [plain], authority: { requiresApproval: false }, mayChangePrice: false })).toBeNull();
-    expect(approvalNeeded({ lines: [plain], authority: undefined, mayChangePrice: false })).toBeNull();
+    expect(approvalsNeeded({ lines: [plain], authority: { requiresApproval: true }, mayChangePrice: true })).toEqual(['discount']);
+    expect(approvalsNeeded({ lines: [plain], authority: { requiresApproval: false }, mayChangePrice: false })).toEqual([]);
+    expect(approvalsNeeded({ lines: [plain], authority: undefined, mayChangePrice: false })).toEqual([]);
   });
 
   it('is needed for a changed price unless the cashier may change prices', () => {
-    expect(approvalNeeded({ lines: [plain, changed], authority: {}, mayChangePrice: false })).toBe('price_change');
-    expect(approvalNeeded({ lines: [plain, changed], authority: {}, mayChangePrice: true })).toBeNull();
+    expect(approvalsNeeded({ lines: [plain, changed], authority: {}, mayChangePrice: false })).toEqual(['price_change']);
+    expect(approvalsNeeded({ lines: [plain, changed], authority: {}, mayChangePrice: true })).toEqual([]);
   });
 
-  it('is one approval for a sale with both', () => {
-    expect(approvalNeeded({ lines: [changed], authority: { requiresApproval: true }, mayChangePrice: false })).toBe('discount');
+  it('names both when a sale has a high discount and a changed price', () => {
+    expect(approvalsNeeded({ lines: [changed], authority: { requiresApproval: true }, mayChangePrice: false })).toEqual(['discount', 'price_change']);
   });
 
   it('holds for the cart it was given for only', () => {

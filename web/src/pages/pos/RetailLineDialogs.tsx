@@ -98,7 +98,7 @@ export const LineNoteDialog: React.FC<{
   );
 };
 
-const PRICE_REASONS = ['Damaged item', 'Price match', 'Shelf price differs', 'Clearance'];
+const priceReasons = () => [tx('Damaged item'), tx('Price match'), tx('Shelf price differs'), tx('Clearance')];
 
 interface PriceProps {
   line: { lineId: string; name: string; unitPrice: number } | null;
@@ -130,9 +130,9 @@ export const PriceOverrideDialog: React.FC<PriceProps> = ({ line, onClose, onApp
           <div>
             <Label htmlFor="override-reason">{tx('Reason')}</Label>
             <div className="flex flex-wrap gap-1.5 mb-1.5">
-              {PRICE_REASONS.map((r) => (
+              {priceReasons().map((r) => (
                 <button key={r} type="button" className="rounded-full border px-2.5 py-1 text-xs hover:bg-slate-50"
-                  onClick={() => setReason(tx(r))}>{tx(r)}</button>
+                  onClick={() => setReason(r)}>{r}</button>
               ))}
             </div>
             <Input id="override-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)}

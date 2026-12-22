@@ -55,7 +55,10 @@ const RetailCategoryStrip: React.FC<Props> = ({ categories, activeId, onSelect, 
   const measure = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+    const hidden = el.scrollWidth - el.clientWidth;
+    // Right to left the strip begins at the right and counts below zero: what is hidden is on the left.
+    const onTheLeft = getComputedStyle(el).direction === 'rtl' ? hidden + el.scrollLeft : el.scrollLeft;
+    setEdges({ left: onTheLeft > 4, right: onTheLeft < hidden - 4 });
   }, []);
 
   useEffect(() => {

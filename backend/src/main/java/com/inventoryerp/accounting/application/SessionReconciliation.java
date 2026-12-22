@@ -57,6 +57,14 @@ public class SessionReconciliation {
         this.sessionCurrencies = sessionCurrencies;
     }
 
+    private org.springframework.beans.factory.ObjectProvider<CashSessionHooks> hooks;
+
+    /** What the POS module knows about its tills (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setHooks(org.springframework.beans.factory.ObjectProvider<CashSessionHooks> hooks) {
+        this.hooks = hooks;
+    }
+
     public SessionReconciliation(JdbcClient jdbc, PosPaymentMethodService paymentMethods, PostingService posting,
             AuditService audit) {
         this.jdbc = jdbc;
@@ -310,18 +318,17 @@ public class SessionReconciliation {
             return new HeldOrders(" AND o.\"cashSessionId\" = :sid", params);
         }
         params.put("branch", branchId);
-        if (!retailTills(organizationId)) {
+        if (!counterShop(organizationId)) {
             return new HeldOrders(SAME_BRANCH, params);
         }
         params.put("sid", sessionId);
         return new HeldOrders(OWN_OR_UNATTENDED, params);
     }
 
-    /** The tills of the organisation run in retail mode (POS settings, {@code posMode}). */
-    private boolean retailTills(String organizationId) {
-        return jdbc.sql("SELECT config->>'posMode' FROM \"OrganizationModule\" WHERE \"organizationId\" = ? AND"
-                        + " \"moduleName\" = 'pos'").param(organizationId).query(String.class).optional()
-                .filter("retail"::equals).isPresent();
+    /** The tills of the organisation are a counter shop's (the POS module knows). */
+    private boolean counterShop(String organizationId) {
+        CashSessionHooks h = hooks == null ? null : hooks.getIfAvailable();
+        return h != null && h.counterShop(organizationId);
     }
 
     private List<Map<String, Object>> openOrderSummaries(HeldOrders held) {

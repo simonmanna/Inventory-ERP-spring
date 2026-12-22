@@ -1302,11 +1302,12 @@ public class CashSessionService {
     }
 
     /**
-     * POS readiness W3: where the cashier of an open shift may send drawer cash from the till. {@code safes} are the
-     * cash and petty-cash accounts that are no register's drawer (a safe drop is a pay-out to one of them);
-     * {@code banks} are the bank accounts (a deposit through {@link #recordBankDeposit}); {@code expenses} are what a
-     * cash-out may be spent on, cost of goods left out (goods are bought through purchasing). The cashier holds no
-     * {@code account:read}, so the till cannot list accounts itself. No balance is returned.
+     * POS readiness W3: the other side of the cash movements of an open shift. {@code safes} are the cash and petty-cash
+     * accounts that are no register's drawer (a safe drop is a pay-out to one of them); {@code banks} are the bank
+     * accounts (a deposit through {@link #recordBankDeposit}) and {@code wallets} the mobile-money ones;
+     * {@code expenses} are what a cash-out may be spent on, cost of goods left out (goods are bought through
+     * purchasing). Whoever may read accounts also gets the {@code owner}'s and the loans and other money {@code owed}.
+     * The cashier holds no {@code account:read}, so the till cannot list accounts itself. No balance is returned.
      */
     public Map<String, Object> dropTargets(String sessionId) {
         String organizationId = org();
@@ -1322,9 +1323,10 @@ public class CashSessionService {
                 .query(String.class).optional().orElse(null);
         List<Map<String, Object>> safes = new ArrayList<>();
         List<Map<String, Object>> banks = new ArrayList<>();
+        List<Map<String, Object>> wallets = new ArrayList<>();
         for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, a.\"bankName\", a.\"currencyId\","
                 + " c.key AS cat_key FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
-                + " WHERE a.\"organizationId\" = ? AND c.key IN ('cash', 'petty_cash', 'bank') AND a.\"isActive\" = true"
+                + " WHERE a.\"organizationId\" = ? AND c.\"isCashEquivalent\" = true AND a.\"isActive\" = true"
                 + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.id <> ?"
                 + " AND NOT EXISTS (SELECT 1 FROM \"CashRegister\" r WHERE r.\"organizationId\" = a.\"organizationId\""
                 + " AND r.\"defaultAccountId\" = a.id AND r.\"deletedAt\" IS NULL)"
@@ -1333,12 +1335,11 @@ public class CashSessionService {
                 + " AND NOT EXISTS (SELECT 1 FROM \"CashSession\" o WHERE o.\"organizationId\" = a.\"organizationId\""
                 + " AND o.status = 'open' AND o.\"drawerAccountId\" = a.id)"
                 + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").params(organizationId, drawer == null ? "" : drawer))) {
-            boolean bank = "bank".equals(a.get("cat_key"));
             Map<String, Object> row = body("id", a.get("id"), "code", a.get("code"), "name", a.get("name"));
-            if (bank) {
+            if (!List.of("cash", "petty_cash").contains(String.valueOf(a.get("cat_key")))) {
                 row.put("bankName", a.get("bankName"));
                 row.put("currencyId", a.get("currencyId"));
-                banks.add(row);
+                ("bank".equals(a.get("cat_key")) ? banks : wallets).add(row);
             } else {
                 // ADR-S106: a safe held in another currency says so; a safe in the company's own answers as before.
                 Object held = a.get("currencyId");
@@ -1348,18 +1349,35 @@ public class CashSessionService {
                 safes.add(row);
             }
         }
-        List<Map<String, Object>> expenses = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name FROM \"Account\" a"
-                + " JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
-                + " AND c.classification::text = 'expense' AND c.key <> 'cost_of_goods_sold' AND a.\"isActive\" = true"
-                + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.\"deprecatedAt\" IS NULL"
-                + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").param(organizationId));
         Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks,
-                "expenses", expenses);
+                "wallets", wallets, "expenses", movementAccounts(organizationId, "expense"));
+        if (TenantContext.has("account:read")) {
+            out.put("owner", movementAccounts(organizationId, "equity"));
+            out.put("owed", movementAccounts(organizationId, "liability"));
+        }
         List<Map<String, Object>> currencies = sessionCurrencies.shiftCurrencies(sessionId);
         if (!currencies.isEmpty()) {
             out.put("currencies", currencies);
         }
         return out;
+    }
+
+    /**
+     * The accounts of a kind that a person may name for drawer cash. Those the books post to by themselves (they are
+     * mapped: exchange loss, price variance, cash over and short, goods received not invoiced) are left out, except the
+     * general expense and the wages; so are the cost of goods and the customer and supplier control accounts.
+     */
+    private List<Map<String, Object>> movementAccounts(String organizationId, String classification) {
+        String mapped = " (SELECT 1 FROM \"AccountMapping\" m WHERE m.\"organizationId\" = a.\"organizationId\""
+                + " AND m.\"accountId\" = a.id AND m.\"deletedAt\" IS NULL";
+        return SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name FROM \"Account\" a"
+                + " JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
+                + " AND c.classification::text = ? AND c.key <> 'cost_of_goods_sold' AND a.\"isActive\" = true"
+                + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.\"deprecatedAt\" IS NULL"
+                + " AND COALESCE(a.\"controlAccountType\"::text, '') NOT IN ('ar', 'ap')"
+                + " AND (NOT EXISTS" + mapped + ")"
+                + " OR EXISTS" + mapped + " AND m.key IN ('default_expense', 'salary_expense')))"
+                + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").params(organizationId, classification));
     }
 
     // ------------------------------------------------------------------ banking / variance / reconcile

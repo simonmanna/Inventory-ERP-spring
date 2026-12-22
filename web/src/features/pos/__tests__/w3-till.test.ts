@@ -5,7 +5,7 @@ vi.mock('@/stores/auth.store', () => ({
 }));
 
 import { LOW_STOCK_AT, badgeQty, menuStockIndex, productStockIndex, shortLines, stockBadge } from '../stock-badge';
-import { cashAmountProblem, counterpartGroups, counterpartKind, dropReason } from '../till-cash';
+import { cashAmountProblem, cashCounterparts, counterpartGroups, dropReason } from '../till-cash';
 
 describe('W3 stock badge', () => {
   it('adds the variants of a product up and ignores unreadable figures', () => {
@@ -83,18 +83,11 @@ describe('W3 till cash dialogs', () => {
 });
 
 describe('the other side of a cash in / cash out', () => {
-  const account = (classification: string, over: Record<string, unknown> = {}) => ({ category: { key: 'x', classification, isCashEquivalent: false, ...over } });
-
-  it('is named in shop words, and nothing the server refuses is offered', () => {
-    expect(counterpartKind(account('expense'))).toBe('expense');
-    expect(counterpartKind(account('asset', { key: 'petty_cash', isCashEquivalent: true }))).toBe('safe');
-    expect(counterpartKind(account('asset', { key: 'bank', isCashEquivalent: true }))).toBe('bank');
-    expect(counterpartKind(account('equity'))).toBe('owner');
-    expect(counterpartKind(account('liability'))).toBe('owed');
-    expect(counterpartKind(account('revenue'))).toBeNull();
-    expect(counterpartKind(account('asset'))).toBeNull();
-    expect(counterpartKind({ ...account('liability'), controlAccountType: 'ap' })).toBeNull();
-    expect(counterpartKind({ category: null })).toBeNull();
+  it('is the server\'s lists in shop words: only cash, bank and mobile money hold money themselves', () => {
+    const one = (id: string) => [{ id, code: id, name: id }];
+    const all = cashCounterparts({ safes: one('s'), banks: one('b'), wallets: one('w'), expenses: one('e'), owner: one('o'), owed: one('l') });
+    expect(all.map((a) => `${a.id}:${a.kind}:${a.cash}`)).toEqual(['e:expense:false', 's:safe:true', 'b:bank:true', 'w:bank:true', 'o:owner:false', 'l:owed:false']);
+    expect(cashCounterparts(undefined)).toEqual([]);
   });
 
   it('lists expenses first for money out, and none for money in', () => {

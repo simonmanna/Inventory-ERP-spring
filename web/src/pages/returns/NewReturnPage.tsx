@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ListPageHeader } from '@/components/list';
 import { OverrideDialog } from '@/pages/pos/OverrideDialog';
-import { money, date, useOrgCurrency } from '@/lib/format';
+import { money, currencyDecimals, date, useOrgCurrency } from '@/lib/format';
 import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { tx } from '@/lib/i18n/tx';
@@ -87,9 +87,9 @@ export function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
                 </div>
               </div>
               <div className="text-right">
-                <div className="tabular-nums font-semibold">{money(r.totalAmount, currency)}</div>
+                <div className="tabular-nums font-semibold">{money(r.totalAmount, currency, currencyDecimals(currency))}</div>
                 {num(r.amountRefunded) > 0 && (
-                  <div className="text-xs tabular-nums text-rose-600">{money(r.amountRefunded, currency)} {tx('returned')}</div>
+                  <div className="text-xs tabular-nums text-rose-600">{money(r.amountRefunded, currency, currencyDecimals(currency))} {tx('returned')}</div>
                 )}
               </div>
             </button>
@@ -175,11 +175,11 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
         ...(posSettings?.retail ? { refundTo } : {}),
         ...(policyOffered ? { refundPolicy: chosenPolicy } : {}),
       });
-      toast.success(`${tx('Return recorded')} · ${money(res.amount, currency)}`);
+      toast.success(`${tx('Return recorded')} · ${money(res.amount, currency, currencyDecimals(currency))}`);
       if ((res.payoutLines ?? []).length > 0) {
         toast.info(tx('Hand back {{amounts}}', { amounts: res.payoutLines!.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ') }), { duration: 15000 });
       }
-      notifyRefundTips(res.tips, (v) => money(v, currency));
+      notifyRefundTips(res.tips, (v) => money(v, currency, currencyDecimals(currency)));
       if (onDone) onDone(res.refundId);
       else navigate(`/returns/${res.refundId}`, { replace: true });
     } catch (e: any) {
@@ -199,8 +199,8 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
             <CardTitle className="text-base">{invoice.invoiceNumber}</CardTitle>
             <p className="text-sm text-muted-foreground">
               {date(invoice.issueDate)} · {invoice.partner?.name ?? tx('Walk-in')} · {CHANNEL_LABEL[invoice.channel]} ·{' '}
-              {tx('Total')} {money(invoice.totalAmount, currency)}
-              {num(invoice.amountRefunded) > 0 && <> · <span className="text-rose-600">{money(invoice.amountRefunded, currency)} {tx('already returned')}</span></>}
+              {tx('Total')} {money(invoice.totalAmount, currency, currencyDecimals(currency))}
+              {num(invoice.amountRefunded) > 0 && <> · <span className="text-rose-600">{money(invoice.amountRefunded, currency, currencyDecimals(currency))} {tx('already returned')}</span></>}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={onChangeSale}>{tx('Change sale')}</Button>
@@ -232,7 +232,7 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{fmtQty(num(l.quantity))}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtQty(remaining)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{money(l.unitRefund, currency)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{money(l.unitRefund, currency, currencyDecimals(currency))}</TableCell>
                     <TableCell className="text-right">
                       <Input
                         type="number"
@@ -364,7 +364,7 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
             <div>
               <div className="text-xs uppercase tracking-wide text-muted-foreground">{tx('Return total')}</div>
-              <div className="text-2xl font-semibold tabular-nums text-rose-600">{money(total, currency)}</div>
+              <div className="text-2xl font-semibold tabular-nums text-rose-600">{money(total, currency, currencyDecimals(currency))}</div>
               <div className="text-xs text-muted-foreground">{refundTo === 'store_credit'
                 ? tx('Added to the customer\'s store credit.')
                 : tx('Refunded over the original payment methods; unpaid balance is reduced first.')}</div>

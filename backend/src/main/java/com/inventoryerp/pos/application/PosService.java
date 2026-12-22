@@ -578,6 +578,17 @@ public class PosService {
             l.put("accompanimentNames", PosSql.strings(it.get("accompanimentNames")));
             l.put("accompanimentPriceImpact", PosSql.js(impact));
             l.put("modifiers", mods);
+            // R-series (V766): what the till captured on the line comes back with it; a recalled sale lost it before
+            if (it.get("originalUnitPrice") != null) {
+                l.put("overridePrice", PosSql.jsString(orders.typedPrice(it)));
+                l.put("priceOverrideReason", it.get("priceOverrideReason"));
+            }
+            if (!PosSql.strings(it.get("serialNumbers")).isEmpty()) {
+                l.put("serialNumbers", PosSql.strings(it.get("serialNumbers")));
+            }
+            if (it.get("lotId") != null) {
+                l.put("lotId", it.get("lotId"));
+            }
             lines.add(l);
         }
         view.put("lines", lines);

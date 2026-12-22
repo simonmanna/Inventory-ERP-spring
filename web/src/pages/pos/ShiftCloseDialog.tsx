@@ -21,7 +21,7 @@
  * "not checked", exactly as at shift open — and only then is a variance claimed.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveCapabilities } from '@/features/pos/capabilities';
+import { counterShop, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   PowerOff, AlertTriangle, Check, ShieldCheck, Calculator, RefreshCw,
   CircleCheck, Info, ArrowLeft, ArrowRight, Loader2, Trash2, Printer, CloudUpload,
@@ -42,6 +42,7 @@ import { api, serverUnreachable } from '@/lib/api';
 import { OfflineShiftCloseDialog } from './OfflineShiftCloseDialog';
 import {
   useSessionReconciliation, closeBlockers, blockerCount, tenderAccountRows, visibleCash } from '@/features/pos/session-reconciliation';
+import { finishPrint, type PrintAnswer } from '@/features/pos/print-ticket';
 import {
   blockingOperationsForSession, replaySale, retryAndSyncFailed, discardFailed,
   type QueuedSale, type FailedSale,
@@ -416,10 +417,13 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const { data: paymentMethods = [] } = usePosPaymentMethods();
   // Poll faster than the register page: the cashier is standing here waiting
   // for open orders to clear.
-  const { data: recon, isFetching: checking, refetch: recheck } = useSessionReconciliation(
+  const { data: lastLook, dataUpdatedAt, isFetching: checking, refetch: recheck } = useSessionReconciliation(
     open && session ? session.id : undefined,
     10_000,
   );
+  // Until this opening's own answer is in, the last one is not shown: it would still list a sale paid a moment ago.
+  const openedAt = useMemo(() => (open ? Date.now() : 0), [open]);
+  const recon = checking && dataUpdatedAt < openedAt ? undefined : lastLook;
 
   /* Device-local payments bound to this shift: unsynced sales and rejected
    * sales not marked safeToRetry. The server cannot see these — its
@@ -530,7 +534,11 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const countedNum = byDenom ? denomTotal : Number(counted);
   const countedValid = Number.isFinite(countedNum) && countedNum >= 0 && (byDenom || counted.trim() !== '');
 
-  const blockers = closeBlockers(recon);
+  /* POS Settings → "Closing amounts visible to the cashier". On (default) the
+   * expected figures are shown before the count; off makes the close blind —
+   * the cashier counts first and only learns the difference afterwards. */
+  const { data: posSettings } = usePosSettings();
+  const blockers = closeBlockers(recon, counterShop(posSettings?.posMode));
   const problemCount = blockerCount(blockers);
   // Unsynced device payments surface for a sync / retry / discard below. On a
   // browser till what is still left needs a supervisor's reason to close over
@@ -610,16 +618,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     if (!paper || !sessionId) return;
     setPrinting(true);
     try {
-      const r = await api.post<{ ok: boolean; backend: string; message?: string }>(
-        '/pos/receipts/print-closing-statement',
-        { sessionId, text: paper.text },
-      );
-      if (r.data.ok) {
-        setPrinted(true);
-        toast.success(r.data.backend === 'console' ? r.data.message ?? tx('Logged (no printer)') : tx('Closing summary sent to printer'));
-      } else {
-        toast.warning(r.data.message ?? tx('Printer error'));
-      }
+      const { data } = await api.post<PrintAnswer>('/pos/receipts/print-closing-statement', { sessionId, text: paper.text });
+      const by = await finishPrint(data, paper.html, tx('This browser could not print.'));
+      if (by) setPrinted(true);
+      if (by === 'server') toast.success(tx('Closing summary sent to printer'));
     } catch (e: any) {
       toast.error(e?.response?.data?.message || tx('Print failed'));
     } finally {
@@ -650,12 +652,6 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     setPaperH(PAPER_MIN_H);
     builtOnce.current = false;
   }, [open]);
-
-  /* POS Settings → "Closing amounts visible to the cashier". On (default) the
-   * expected figures are shown before the count; off makes the close blind —
-   * the cashier counts first and only learns the difference afterwards. */
-  // Called before the early return below: hooks must run on every render.
-  const { data: posSettings } = usePosSettings();
 
   if (!session) return null;
 
@@ -766,17 +762,17 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
    * sales breakdown per payment mode — previewed on the done step as soon as
    * the shift closes; printed only when the cashier asks. */
   const showSummary = async () => {
-    // The frozen Z-report written by the close is the authoritative record; the polled reconciliation can be up to
-    // one poll behind (a sale settled in the last seconds would be missing from the printed statement). Cashiers
-    // without pos:reports fall back to the last polled figures.
+    // Read after the close: the polled figures can be a sale behind, and a blind close keeps the cash out of them until
+    // the shift is sealed (the statement had no cash line). The frozen Z-report is the record; it needs pos:reports
+    // (W3: not asked for when the server would refuse it), a cashier without it gets the shift's own reconciliation.
     let report: any = recon?.report ?? {};
-    if (tillUserCan('pos:reports')) {  // W3: not asked for when the server would refuse it
-      try {
-        const frozen = (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data;
-        if (frozen && typeof frozen === 'object') report = frozen;
-      } catch {
-        /* keep the polled figures */
-      }
+    try {
+      const sealed = tillUserCan('pos:reports')
+        ? (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data
+        : (await api.get(`/cash-sessions/${session.id}/reconciliation`)).data?.report;
+      if (sealed && typeof sealed === 'object') report = sealed;
+    } catch {
+      /* keep the polled figures */
     }
     setStatement({
       openingFloat: session.openingFloat,

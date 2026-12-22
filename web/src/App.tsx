@@ -345,6 +345,8 @@ const appRoutes = (
         <Route element={<ProtectedRoute />}>
           {/* KDS — full-screen kitchen monitor, chrome-less (no sidebar/header). */}
           <Route path="/pos/kds" element={<KdsPage />} />
+          {/* POS customer display — second monitor / pole display: the customer never sees the staff menu. */}
+          <Route path="/pos/display" element={<DisplayPage />} />
           {/* Driver web app (DRIVER-1) — phone shell, no sidebar. */}
           {driverRoutes}
           {/* Customer portal (PORTAL-1) — customers never see the staff shell. */}
@@ -362,8 +364,6 @@ const appRoutes = (
             {/* POS Dashboard — the sales/KPI dashboard, reachable from the Point of Sale menu. */}
             <Route path="/pos/dashboard" element={<DashboardPage />} />
             <Route path="/pos/settings" element={<RequirePermission permission={PERMISSIONS.setting.update}><PosSettingsPage /></RequirePermission>} />
-            {/* POS customer display — second monitor / pole display, no shell. */}
-            <Route path="/pos/display" element={<DisplayPage />} />
             {/* KDS station configuration (admin, inside the shell). */}
             <Route path="/pos/kitchen-stations" element={<KitchenStationsPage />} />
             <Route path="/pos/printers" element={<PrintersPage />} />

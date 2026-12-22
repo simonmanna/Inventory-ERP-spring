@@ -15,17 +15,18 @@ export interface SaleApproval {
   pin: string;
 }
 
-/** The approval the cart still needs, null when the cashier may settle it. */
-export function approvalNeeded(input: {
+/** Everything a manager has to approve about the cart, asked for at once; empty when the cashier may settle it. */
+export function approvalsNeeded(input: {
   lines: ReadonlyArray<{ overridePrice?: number }>;
   /** The server's reading of the discounts (`authority` of the quote). */
   authority?: QuoteAuthority | null;
   /** The cashier may change prices themselves (`pos:price_override`). */
   mayChangePrice: boolean;
-}): ApprovalKind | null {
-  if (input.authority?.requiresApproval) return 'discount';
-  if (!input.mayChangePrice && input.lines.some((l) => l.overridePrice != null)) return 'price_change';
-  return null;
+}): ApprovalKind[] {
+  const out: ApprovalKind[] = [];
+  if (input.authority?.requiresApproval) out.push('discount');
+  if (!input.mayChangePrice && input.lines.some((l) => l.overridePrice != null)) out.push('price_change');
+  return out;
 }
 
 /** The approval to send with the payment: only the one given for this very cart. */

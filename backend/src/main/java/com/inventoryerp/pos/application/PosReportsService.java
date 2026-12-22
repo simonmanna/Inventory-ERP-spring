@@ -1193,7 +1193,7 @@ public class PosReportsService {
                 m.put("orderType", orderField(orders, inv, "orderType", null));
                 m.put("tableName", tableId == null ? null : tables.get((String) tableId));
                 m.put("item", it.get("description"));
-                m.put("quantity", fx(dec(it.get("quantity"))));
+                m.put("quantity", fx(soldQuantity(it)));
                 m.put("unitPrice", fx(dec(it.get("unitPrice"))));
                 m.put("discountPercent", fx(dec(it.get("discountPercent"))));
                 m.put("discountType", it.get("discountType") == null ? "percentage" : it.get("discountType"));

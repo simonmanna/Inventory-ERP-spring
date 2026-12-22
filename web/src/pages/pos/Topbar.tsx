@@ -12,6 +12,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   AlertTriangle,
+  Loader2,
   Store,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -61,6 +62,8 @@ interface Props {
   staffName?: string;
   staffRole?: string;
   session: CashSession | null;
+  /** The server has not said yet whether a shift is open: neither "Open shift" nor "Close shift" is offered. */
+  shiftPending?: boolean;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onLogout: () => void;
@@ -101,6 +104,7 @@ export const Topbar: React.FC<Props> = ({
   staffName,
   staffRole,
   session,
+  shiftPending = false,
   fullscreen,
   onToggleFullscreen,
   onLogout,
@@ -238,7 +242,11 @@ export const Topbar: React.FC<Props> = ({
 
       {/* Shift open/close — right cluster, just before Log off. W4: only for staff who may do it (a waiter
           neither opens nor closes the shift). */}
-      {tillUserCan(shiftOpen ? 'cash_session:close' : 'cash_session:open') ? (
+      {shiftPending && !shiftOpen ? (
+        <span className="mr-2 inline-flex items-center gap-1.5 px-2 text-sm text-white/80" role="status">
+          <Loader2 className="h-4 w-4 animate-spin" /> <span>{tx('Checking the shift…')}</span>
+        </span>
+      ) : tillUserCan(shiftOpen ? 'cash_session:close' : 'cash_session:open') ? (
         <button
           type="button"
           className={`pos-nav-btn mr-2 ${shiftOpen ? 'pos-nav-btn--open' : 'pos-nav-btn--closed'}`}
@@ -323,7 +331,7 @@ export const Topbar: React.FC<Props> = ({
 
       <button
         type="button"
-        className="pos-icon-btn ml-2"
+        className="pos-icon-btn pos-fullscreen-btn ml-2"
         onClick={onToggleFullscreen}
         title={fullscreen ? tx('Exit fullscreen') : tx('Fullscreen')}
       >

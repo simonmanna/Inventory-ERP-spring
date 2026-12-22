@@ -238,6 +238,8 @@ export const PaymentDialog: React.FC<Props> = ({
   const selectedMethod = kindMethods.find((m) => m.id === methodId)
     ?? (kindMethods.length === 1 ? kindMethods[0] : undefined);
   const unconfigured = needsMethod && kindMethods.length === 0;
+  /** What this payment is called: its account when there are several of the kind, else the kind as on its button. */
+  const payName = (kindMethods.length > 1 ? selectedMethod?.label : undefined) ?? activeTile?.label ?? '';
   const isCredit = activeKind === 'credit_settlement';
   /** The currencies cash may be taken in: each one this register has a drawer for. */
   const cashCurrencies = useMemo(() => (till ? till.currencies.filter((c) => c.hasDrawer !== false && !!c.buy?.rateId) : []), [till]);
@@ -317,7 +319,7 @@ export const PaymentDialog: React.FC<Props> = ({
         v2: ccyAmount(tenderCcyMax, tenderCcy.currencyCode, tenderCcy.decimals),
       });
     }
-    if (referenceWanted) return tx('Enter the {{method}} transaction id.', { method: selectedMethod?.label ?? '' });
+    if (referenceWanted) return tx('Enter the {{method}} transaction id.', { method: payName });
     return null;
   })();
 
@@ -330,7 +332,6 @@ export const PaymentDialog: React.FC<Props> = ({
   const entry = ((): Entered | null => {
     // credit_settlement is not a tender — it's routed to onCreditSale instead.
     if (blockedReason || activeKind === 'credit_settlement') return null;
-    const name = (kind: string) => selectedMethod?.label ?? TENDER_KIND_LABEL[kind] ?? kind;
     if (tenderCcy) {
       // ADR-S106: the leg is what the money pays of the bill in the company's currency; cash worth more than is owed
       // gives change, any other method may not be worth more (blockedReason says so before Add is offered).
@@ -343,7 +344,7 @@ export const PaymentDialog: React.FC<Props> = ({
           tenderCurrency: tenderCcy.currencyCode, tenderAmount: tenderNum, rateId: tenderCcy.buy!.rateId,
         },
         raw: tenderValue,
-        label: `${name(activeKind)} · ${ccyAmount(tenderNum, tenderCcy.currencyCode, tenderCcy.decimals)}`,
+        label: `${payName} · ${ccyAmount(tenderNum, tenderCcy.currencyCode, tenderCcy.decimals)}`,
       };
     }
     // Cash may exceed the bill (customer overpays → change). The tender LEG stays
@@ -361,7 +362,7 @@ export const PaymentDialog: React.FC<Props> = ({
     return {
       tender: { method: activeKind, amount: leg.amount, accountId: activeKind === 'cash' ? undefined : selectedMethod?.accountId ?? undefined,
         reference: reference.trim() || undefined },
-      raw: leg.raw, label: name(activeKind),
+      raw: leg.raw, label: payName,
     };
   })();
 
@@ -911,7 +912,7 @@ export const PaymentDialog: React.FC<Props> = ({
               className="w-full"
               style={{ background: activeTile?.color }}
             >
-              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {selectedMethod?.label ?? activeTile?.label} — {tenderCcy ? ccyAmount(tenderValid ? tenderNum : 0, tenderCcy.currencyCode, tenderCcy.decimals) : fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : kindRemaining) : Math.min(tenderValid ? tenderNum : kindRemaining, activeKind === 'store_credit' ? Math.min(kindRemaining, availableCredit) : isGift ? Math.min(kindRemaining, giftLeft) : kindRemaining))}
+              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {payName} — {tenderCcy ? ccyAmount(tenderValid ? tenderNum : 0, tenderCcy.currencyCode, tenderCcy.decimals) : fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : kindRemaining) : Math.min(tenderValid ? tenderNum : kindRemaining, activeKind === 'store_credit' ? Math.min(kindRemaining, availableCredit) : isGift ? Math.min(kindRemaining, giftLeft) : kindRemaining))}
             </Button>
 
             {/* Never leave a dead button unexplained. */}

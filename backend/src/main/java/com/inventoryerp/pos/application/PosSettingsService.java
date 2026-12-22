@@ -343,6 +343,12 @@ public class PosSettingsService {
                 Boolean.FALSE.equals(config.get("showClosingAmounts")));
     }
 
+    /** The organisation's tills are a counter shop's ({@link PosCapabilities#counterShop}). */
+    public boolean counterShop(String organizationId) {
+        Map<String, Object> config = moduleConfig(organizationId);
+        return config != null && PosCapabilities.counterShop(config.get("posMode"));
+    }
+
     /** {@code getPosSettings().sharedDrawer === true}. */
     public boolean sharedDrawer() {
         return Boolean.TRUE.equals(getPosSettings().get("sharedDrawer"));

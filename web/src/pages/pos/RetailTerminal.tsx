@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthStore } from '@/stores/auth.store';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import { ShoppingBag, Lock as LockIcon, Undo2, Banknote, Ticket, Plus, Minus } from 'lucide-react';
+import { ShoppingBag, Lock as LockIcon, Undo2, Banknote, Ticket, Plus, Minus, MonitorSmartphone } from 'lucide-react';
 
 import { Topbar } from './Topbar';
 import { OfflineIndicator } from './OfflineIndicator';
@@ -56,16 +56,18 @@ import {
 } from './api';
 import { useCombos } from './pos-features-api';
 import { usePosSettings, useTillStaff } from '@/features/pos/api';
-import { useCartStore, selectTotal } from '@/features/pos/cart.store';
+import { useCartStore, selectItemCount, selectTotal } from '@/features/pos/cart.store';
 import { isRecordedOffline, type RecordedOfflineError } from '@/features/pos/pos-ops';
-import { isStaleOrderError, resolveCapabilities } from '@/features/pos/capabilities';
+import { isClosedOrderError, isPriceMovedError, isStaleOrderError, resolveCapabilities } from '@/features/pos/capabilities';
 import {
-  WedgeBuffer, codeInBox, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
+  WedgeBuffer, codeInBox, createScanLookup, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
   resolveBarcodeToHit, scanTargetBlocked, cameraScanAvailability, keyTime, type ScanHit,
 } from '@/features/pos/retail-scan';
 import { isProductCode, matchNames, rankByName } from '@/features/pos/name-search';
 import { usePricedCart } from '@/features/pos/use-priced-cart';
-import { approvalFor, approvalNeeded, reasonMissing, type ApprovalKind, type SaleApproval } from '@/features/pos/sale-approval';
+import { chargedPrices, pricesMoved } from '@/features/pos/priced-cart';
+import { asCopy, finishPrint, isAlreadyPrinted, type PrintAnswer } from '@/features/pos/print-ticket';
+import { approvalFor, approvalsNeeded, reasonMissing, type ApprovalKind, type SaleApproval } from '@/features/pos/sale-approval';
 import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { QtyDropTracker, checkoutLine, lineVoidLine, serialsNeeded, shouldFallbackToCheckout } from '@/features/pos/retail-sale';
 import { recordLineVoid } from '@/features/pos/line-voids';
@@ -151,6 +153,15 @@ const gridItem = (p: any) => ({
 /** Cheap change-detector for the order autosave (dedupes identical saves). */
 const orderSig = (lines: CartLine[]) => cartSignature(lines) + JSON.stringify(draftPricing(useCartStore.getState())) + (useCartStore.getState().customer?.id ?? "");
 function toOrderLines(ls: CartLine[]): OrderLineBody[] { return ls.map(cartLinePayload) as OrderLineBody[]; }
+
+/** Print the receipt as soon as the sale is paid (retail.autoPrintReceipt), the way the receipt window prints it. */
+async function autoPrint(invoiceId: string, html?: string) {
+  try {
+    await finishPrint((await api.post<PrintAnswer>(`/pos/receipts/${invoiceId}/print`)).data, html);
+  } catch (e: any) {
+    if (!isAlreadyPrinted(e)) toast.error(e?.response?.data?.message || tx('Print failed')); // printed with the sale already
+  }
+}
 
 /** Rehydrate a resumed server order line back into a cart line. */
 
@@ -275,6 +286,7 @@ const RetailTerminal: React.FC = () => {
   /* ============== Manager override ============== */
   const [overrideKind, setOverrideKind] = useState<OverrideKind | null>(null);
   const [overrideTitle, setOverrideTitle] = useState<string | undefined>(undefined);
+  const [overrideDetails, setOverrideDetails] = useState<string[] | undefined>(undefined);
   const [overrideResolver, setOverrideResolver] = useState<((result: {managerId: string; pin: string} | null) => void) | null>(null);
 
   /* ============== PIN confirm (item delete) ============== */
@@ -321,6 +333,8 @@ const RetailTerminal: React.FC = () => {
   const saveInFlight = useRef<Promise<unknown> | null>(null);
   /** Last-saved line signature so identical autosaves are skipped. */
   const orderSaveSig = useRef('');
+  /** The prices, by line, a sale was parked with, from calling it back until it is saved at today's. */
+  const parkedPrices = useRef<Record<string, number> | null>(null);
   const [showCustomerProfile, setShowCustomerProfile] = useState(false);
 
   /* ============== Order type — retail is always takeaway ============== */
@@ -345,6 +359,7 @@ const RetailTerminal: React.FC = () => {
 
   /* ============== Cart (zustand) ============== */
   const lines = useCartStore((s) => s.lines);
+  const itemsOnSale = useCartStore(selectItemCount);
   const transactionDiscountPercent = useCartStore((s) => s.transactionDiscountPercent);
   const transactionDiscountType = useCartStore((s) => s.transactionDiscountType);
   const transactionDiscountAmount = useCartStore((s) => s.transactionDiscountAmount);
@@ -407,6 +422,9 @@ const RetailTerminal: React.FC = () => {
   }, []);
 
   const locked = !sessionLoading && !session && !sessionFetching;
+  /** On a phone the products and the sale take turns on the screen; a wider screen shows both. */
+  const [phonePane, setPhonePane] = useState<'products' | 'sale'>('products');
+  useEffect(() => { if (search || showOrders || lines.length === 0) setPhonePane('products'); }, [search, showOrders, lines.length === 0]);
 
   /* The shift open on this till is another cashier's, and this shop does not share a drawer: the server takes no payment
    * from anybody else on it. Said at once, not after the customer has handed over the money. */
@@ -505,6 +523,12 @@ const RetailTerminal: React.FC = () => {
 
   useEffect(() => {
     if (!orderId || serverUnreachable()) return;
+    // Called back after its prices moved: saved again now, so the payment is not refused with the money in hand.
+    if (parkedPrices.current && pricesMoved(parkedPrices.current, chargedPrices(lines, saleQuote.data))) {
+      parkedPrices.current = null;
+      orderSaveSig.current = '';
+      toast.info(tx('Prices changed while this sale was parked. The total shown is the new one.'), { duration: 8000 });
+    }
     const sig = orderSig(lines);
     if (sig === orderSaveSig.current) return;
     if (refusedSave.current === `${orderId}|${sig}`) return;
@@ -552,7 +576,7 @@ const RetailTerminal: React.FC = () => {
       saveInFlight.current = running;
     }, 700);
     return () => clearTimeout(t);
-  }, [lines, orderId, saveOrderItems, cancelOrderMut, resumeOrderMut, recoverClosedOrder, setOrderId, setTabVersion, transactionDiscountPercent, transactionDiscountType, transactionDiscountAmount, transactionDiscountReason, customer?.id]);
+  }, [lines, orderId, saveOrderItems, cancelOrderMut, resumeOrderMut, recoverClosedOrder, setOrderId, setTabVersion, transactionDiscountPercent, transactionDiscountType, transactionDiscountAmount, transactionDiscountReason, customer?.id, saleQuote.data]);
 
   /** Flush the current order's latest lines to the server before switching away. */
   const flushCurrentOrder = useCallback(async () => {
@@ -600,7 +624,9 @@ const RetailTerminal: React.FC = () => {
       setOrderId(id);
       setTabVersion(view.version);
       orderSaveSig.current = orderSig(cartLines);
+      parkedPrices.current = Object.fromEntries(cartLines.map((l: CartLine) => [l.lineId, Number(l.unitPrice)]));
       setShowOrders(false);
+      setPhonePane('sale');
     } catch (e: any) {
       toast.error(e?.response?.data?.message || tx('Could not open order'));
     }
@@ -642,10 +668,11 @@ const RetailTerminal: React.FC = () => {
   useEffect(() => () => { clearTimeout(qtyFlushTimer.current); }, []);
 
   /* ============== Manager override helper ============== */
-  const requestOverride = useCallback((kind: OverrideKind, title?: string): Promise<{managerId: string; pin: string} | null> => {
+  const requestOverride = useCallback((kind: OverrideKind, title?: string, details?: string[]): Promise<{managerId: string; pin: string} | null> => {
     return new Promise<{managerId: string; pin: string} | null>((resolve) => {
       setOverrideKind(kind);
       setOverrideTitle(title);
+      setOverrideDetails(details);
       setOverrideResolver(() => resolve);
     });
   }, []);
@@ -654,6 +681,7 @@ const RetailTerminal: React.FC = () => {
     if (overrideResolver) overrideResolver(result);
     setOverrideKind(null);
     setOverrideTitle(undefined);
+    setOverrideDetails(undefined);
     setOverrideResolver(null);
   };
 
@@ -804,30 +832,29 @@ const RetailTerminal: React.FC = () => {
     return matchOffline(code, { products: [...(allProducts as any[]), ...scopeProducts], variants, packagings });
   }, [allProducts]);
 
+  const resolveOfflineRef = useRef(resolveOffline);
+  resolveOfflineRef.current = resolveOffline;
+  const lookUp = useMemo(() => createScanLookup(async (code) => {
+    const res = await api.get('/pos/lookup', { params: { sku: code } });
+    const row = pickLookupRow(Array.isArray(res.data) ? res.data : [res.data], code);
+    if (row) return lookupRowToHit(row);
+    // Pack / case and variant barcodes on a server whose lookup does not search them yet.
+    const r2 = await api.get('/pos/catalog/resolve-barcode', { params: { code } });
+    return resolveBarcodeToHit(r2.data);
+  }, (code) => resolveOfflineRef.current(code)), []);
+  /** The scan the till is still waiting for, shown once it takes longer than a moment. */
+  const [lookingUp, setLookingUp] = useState('');
+
   const processScan = useCallback(async (code: string) => {
     if (!code || locked) return;
-    let hit: ScanHit | null = null;
-    let offline = serverUnreachable();
-    if (!offline) {
-      try {
-        const res = await api.get('/pos/lookup', { params: { sku: code } });
-        const row = pickLookupRow(Array.isArray(res.data) ? res.data : [res.data], code);
-        if (row) hit = lookupRowToHit(row);
-        else {
-          // Pack / case and variant barcodes on a server whose lookup does not search them yet.
-          const r2 = await api.get('/pos/catalog/resolve-barcode', { params: { code } });
-          hit = resolveBarcodeToHit(r2.data);
-        }
-      } catch (e: any) {
-        if (!e?.response) offline = true;
-      }
-    }
-    if (!hit && offline) hit = await resolveOffline(code);
+    const waiting = setTimeout(() => setLookingUp(code), 300);
+    const { hit, offline } = await lookUp(code, serverUnreachable())
+      .finally(() => { clearTimeout(waiting); setLookingUp(''); });
     if (!hit) { notFound(code, offline); return; }
     // A code typed by hand stays in the box until it is found, so that a slip can be corrected.
     setSearch((prev) => (prev.trim() === code ? '' : prev));
     await addHit(hit);
-  }, [locked, resolveOffline, notFound, addHit]);
+  }, [locked, lookUp, notFound, addHit]);
 
   const processScanRef = useRef(processScan);
   processScanRef.current = processScan;
@@ -1106,14 +1133,24 @@ const RetailTerminal: React.FC = () => {
     }
   }, [scanQueue]);
 
-  const askApproval = async (kind: ApprovalKind): Promise<boolean> => {
+  /** One question for everything `kinds` names; a changed price is shown as it was and as it is now. */
+  const askApproval = async (kinds: ApprovalKind[]): Promise<boolean> => {
     const authority = quoteRef.current.data?.authority;
-    const title = kind === 'price_change' ? tx('Manager approval: changed price')
-      : tx('Manager approval: {{percent}}% discount, {{amount}} in all', {
-        percent: Math.round(Number(authority?.maxDiscountPercent ?? 0) * 100) / 100, amount: fmt(authority?.discountAmount ?? 0),
-      });
-    const key = orderSig(useCartStore.getState().lines);
-    const result = await requestOverride(kind, title);
+    const cart = useCartStore.getState().lines;
+    const given = {
+      percent: Math.round(Number(authority?.maxDiscountPercent ?? 0) * 100) / 100, amount: fmt(authority?.discountAmount ?? 0),
+    };
+    const title = !kinds.includes('discount') ? tx('Manager approval: changed price')
+      : kinds.includes('price_change') ? tx('Manager approval: changed price and {{percent}}% discount, {{amount}} in all', given)
+        : tx('Manager approval: {{percent}}% discount, {{amount}} in all', given);
+    const key = orderSig(cart);
+    // A changed line holds the new price only; the one before it comes with the quote.
+    const priced = quoteRef.current.data?.baseLines;
+    const result = await requestOverride(kinds[0], title, cart.flatMap((l, i) => {
+      if (l.overridePrice == null) return [];
+      const before = priced?.length === cart.length ? priced[i].originalUnitPrice : null;
+      return [`${l.name}: ${before == null ? '' : `${fmt(before)} → `}${fmt(l.overridePrice)}`];
+    }));
     if (!result) return false;
     approval.current = { key, managerId: result.managerId, pin: result.pin };
     return true;
@@ -1142,8 +1179,8 @@ const RetailTerminal: React.FC = () => {
         orderDiscount: st.transactionDiscountType === 'fixed_amount' ? st.transactionDiscountAmount : st.transactionDiscountPercent,
       })) { payAfterReason.current = true; setShowDiscountReason(true); return; }
       if (!serverUnreachable()) {
-        const kind = approvalNeeded({ lines: cart, authority: quoteRef.current.data?.authority, mayChangePrice });
-        if (kind && !approvalFor(approval.current, orderSig(cart)) && !(await askApproval(kind))) {
+        const kinds = approvalsNeeded({ lines: cart, authority: quoteRef.current.data?.authority, mayChangePrice });
+        if (kinds.length > 0 && !approvalFor(approval.current, orderSig(cart)) && !(await askApproval(kinds))) {
           toast.info(tx('This sale needs a manager\'s approval before payment.'));
           return;
         }
@@ -1164,7 +1201,7 @@ const RetailTerminal: React.FC = () => {
   };
 
   /* Customer display: show "paid / change" after a settle until the next sale starts. */
-  const [displayPaid, setDisplayPaid] = useState<{ total: number; tendered: number; change: number; changeText?: string } | null>(null);
+  const [displayPaid, setDisplayPaid] = useState<{ invoiceNumber?: string; total: number; tendered: number; change: number; changeText?: string } | null>(null);
 
   /** A business refusal (4xx, not "still in progress") committed nothing: release the cart and its key. */
   const releaseAfterRefusal = async (e: any) => {
@@ -1179,8 +1216,9 @@ const RetailTerminal: React.FC = () => {
    * POS readiness W2b — the settle was refused because the order or its price moved (another till edited it, a price
    * changed). Nothing was committed: free the payment, close the dialog, read the order again and let the cashier
    * check the new total and charge again. Before, the till showed the bare refusal and kept the old cart.
+   * `priceMoved`: the saved order still has the old price; it is saved once more, which prices it as of now.
    */
-  const recoverStaleSettle = async (id: string) => {
+  const recoverStaleSettle = async (id: string, priceMoved: boolean) => {
     const key = useCartStore.getState().idempotencyKey;
     await removePending(key).catch(() => undefined);
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
@@ -1194,7 +1232,7 @@ const RetailTerminal: React.FC = () => {
       useCartStore.getState().load(cartLines, draftRestore(view));
       setOrderId(id);
       setTabVersion(view.version);
-      orderSaveSig.current = orderSig(cartLines);
+      orderSaveSig.current = priceMoved ? '' : orderSig(cartLines);
       void saleQuote.refetch();
       toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
     } catch {
@@ -1239,16 +1277,11 @@ const RetailTerminal: React.FC = () => {
       });
       if (!isCredit) {
         setDisplayPaid({
-          total: billed, tendered: handedOver, change: Number(res.change ?? 0),
+          invoiceNumber: res.invoiceNumber, total: billed, tendered: handedOver, change: Number(res.change ?? 0),
           changeText: res.changeLines?.length ? changeText(res, fmt) : undefined,
         });
       }
-      // Auto-print (retail.autoPrintReceipt) through the same print route the receipt dialog uses.
-      if (retail?.autoPrintReceipt && res.invoiceId) {
-        api.post<{ ok: boolean; message?: string }>(`/pos/receipts/${res.invoiceId}/print`)
-          .then((r) => { if (r.data?.ok === false) toast.warning(r.data.message ?? tx('Printer error')); })
-          .catch((e: any) => toast.error(e?.response?.data?.message || tx('Print failed')));
-      }
+      if (retail?.autoPrintReceipt && res.invoiceId) void autoPrint(res.invoiceId, res.receiptHtml);
       forgetQtyEdits();
       clearCart();
       setCustomer(null);
@@ -1271,7 +1304,7 @@ const RetailTerminal: React.FC = () => {
           tendered: handedOver, change: Math.max(0, handedOver - billed),
         },
       });
-      if (!isCredit) setDisplayPaid({ total: billed, tendered: handedOver, change: Math.max(0, handedOver - billed) });
+      if (!isCredit) setDisplayPaid({ invoiceNumber: e?.op.provisionalNumber, total: billed, tendered: handedOver, change: Math.max(0, handedOver - billed) });
       forgetQtyEdits();
       clearCart();
       setCustomer(null);
@@ -1279,7 +1312,7 @@ const RetailTerminal: React.FC = () => {
     };
     const retryWithApproval = async (msg: string): Promise<boolean> => {
       if (input.overrideById || !needsApproval(msg)) return false;
-      if (!(await askApproval(/price/i.test(msg) ? 'price_change' : 'discount'))) return false;
+      if (!(await askApproval([/price/i.test(msg) ? 'price_change' : 'discount']))) return false;
       const given = approval.current!;
       await onSettle({ ...input, overrideById: given.managerId, overridePin: given.pin });
       return true;
@@ -1318,9 +1351,10 @@ const RetailTerminal: React.FC = () => {
         return;
       } catch (e: any) {
         if (isRecordedOffline(e)) { finishOfflineSale(e); return; }
-        if (saved && isStaleOrderError(e)) { await recoverStaleSettle(activeOrderId); return; }
+        if (saved && isStaleOrderError(e)) { await recoverStaleSettle(activeOrderId, isPriceMovedError(e)); return; }
         if (!shouldFallbackToCheckout(e)) {
           await releaseAfterRefusal(e);
+          if (isClosedOrderError(e) && await recoverClosedOrder(activeOrderId)) { setShowPayment(false); return; }
           const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
           if (await retryWithApproval(msg)) return;
           toast.error(msg);
@@ -1382,9 +1416,12 @@ const RetailTerminal: React.FC = () => {
   }, [displayPaid, lines.length]);
   useEffect(() => {
     const snap = displayPaid && lines.length === 0
-      ? { lines: [], transactionDiscountPercent: 0, total: displayPaid.total, tendered: displayPaid.tendered, change: displayPaid.change, changeText: displayPaid.changeText, status: 'paid' }
+      ? {
+          lines: [], transactionDiscountPercent: 0, total: displayPaid.total, tendered: displayPaid.tendered, change: displayPaid.change,
+          changeText: displayPaid.changeText, lastInvoiceNumber: displayPaid.invoiceNumber, lastTotal: displayPaid.total, status: 'paid',
+        }
       : { lines: lines.map(atChargedPrice), transactionDiscountPercent, total, tendered: 0, change: 0, status: lines.length === 0 ? 'idle' : 'building' };
-    try { localStorage.setItem('pos-display-cart', JSON.stringify(snap)); } catch { /* noop */ }
+    try { localStorage.setItem('pos-display-cart', JSON.stringify({ ...snap, shop: true })); } catch { /* noop */ }
   }, [lines, priced, atChargedPrice, transactionDiscountPercent, total, displayPaid]);
 
   /* Any dialog closing hands the keyboard back to the search box (scanner target). */
@@ -1453,20 +1490,19 @@ const RetailTerminal: React.FC = () => {
         if (canRefund) setShowReturns(true);
         else toast.info(tx('Returns are taken by a supervisor. Ask one to sign in on this till with their PIN.'), { duration: 8000 });
       } },
+    { key: 'customer-screen', icon: MonitorSmartphone, label: tx('Customer screen'),
+      title: tx('Opens in a window of its own: move it to the monitor that faces the customer.'),
+      onClick: () => { window.open('/pos/display', 'pos-customer-screen', 'popup,width=1024,height=600'); } },
   ] : [];
 
   return (
-    <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
+    <div className={'pos-shell-pro pos-shell-retail' + (fullscreen ? ' dark-mode' : '')}>
       <PendingSaleRecovery onRecovered={(sale) => {
         // W2b: a payment confirmed after a reload opens its receipt (and prints it when auto-print is on).
         setShowPayment(false);
         setCustomer(null);
         setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
-        if (retail?.autoPrintReceipt && sale.invoiceId) {
-          api.post<{ ok: boolean; message?: string }>(`/pos/receipts/${sale.invoiceId}/print`)
-            .then((r) => { if (r.data?.ok === false) toast.warning(r.data.message ?? tx('Printer error')); })
-            .catch((e: any) => toast.error(e?.response?.data?.message || tx('Print failed')));
-        }
+        if (retail?.autoPrintReceipt && sale.invoiceId) void autoPrint(sale.invoiceId, sale.receiptHtml);
         refetchSession();
       }} />
       {showCamera && <CameraScanPanel onCode={onCameraCode} onClose={closeCamera} />}
@@ -1509,6 +1545,7 @@ const RetailTerminal: React.FC = () => {
         staffRole={(user as any)?.roles?.[0]}
         user={user}
         session={session ?? null}
+        shiftPending={sessionLoading || sessionFetching}
         fullscreen={fullscreen}
         onToggleFullscreen={() => {
           const next = !fullscreen;
@@ -1547,7 +1584,16 @@ const RetailTerminal: React.FC = () => {
         </div>
       ) : null}
 
-      <div className="pos-body-pro">
+      {locked || showOrders ? null : (
+        <div className="pos-phone-tabs">
+          <button type="button" aria-pressed={phonePane === 'products'} onClick={() => setPhonePane('products')}>{tx('Products')}</button>
+          <button type="button" aria-pressed={phonePane === 'sale'} onClick={() => setPhonePane('sale')}>
+            {itemsOnSale === 1 ? tx('1 item') : tx('{{n}} items', { n: itemsOnSale })} · {fmt(total)}
+          </button>
+        </div>
+      )}
+
+      <div className={'pos-body-pro' + (locked || phonePane === 'products' ? ' phone-products' : ' phone-sale')}>
         {locked ? (
           <div className="pos-lock-overlay-pro">
             <div className="pos-lock-icon"><LockIcon className="h-10 w-10" /></div>
@@ -1582,6 +1628,7 @@ const RetailTerminal: React.FC = () => {
               activeOrderId={orderId}
               onOpenOrder={openOrder}
               onNewOrder={newOrder}
+              onDeletedActive={() => { forgetQtyEdits(); clearCart(); orderSaveSig.current = ''; setCustomer(null); }}
               onClose={() => setShowOrders(false)}
             />
           </div>
@@ -1625,6 +1672,7 @@ const RetailTerminal: React.FC = () => {
             onPrintBill={() => {}}
             quote={saleQuote.data}
             payPending={payPending}
+            lookingUp={lookingUp}
             shortOf={shortOf}
             canOverridePrice={caps.priceOverride}
             onPriceOverride={caps.priceOverride ? (line) => setPriceLine(atChargedPrice(line)) : undefined}
@@ -1677,7 +1725,7 @@ const RetailTerminal: React.FC = () => {
           if (tillUserCan('pos:reports')) setTimeout(() => navigate('/pos/reports'), 600);
           else logoffPosSession();
         }} />
-      <CustomerDialog open={showCustomer} onClose={() => setShowCustomer(false)}
+      <CustomerDialog open={showCustomer} onClose={() => setShowCustomer(false)} current={customer} onClear={() => setCustomer(null)}
         onPick={(c) => { setCustomer(c); toast.success(tx('Customer: {{name}}', { name: c.name })); }} />
       <DiscountDialog key={'discount-' + showDiscount} open={showDiscount} initialPercent={transactionDiscountPercent}
         thresholdPercent={discountTier1} thresholdAmount={discountTier1Amount} subtotal={priced.subtotal}
@@ -1698,7 +1746,7 @@ const RetailTerminal: React.FC = () => {
         cashTotal={cashTotal !== total ? cashTotal : undefined}
         giftCardsEnabled offline={serverUnreachable()} overrideThresholdPercent={discountTier1}
         cashRegisterId={session?.cashRegisterId} cashSessionId={session?.id} />
-      <OverrideDialog open={!!overrideKind} kind={overrideKind ?? 'discount'} title={overrideTitle} onClose={() => onOverrideVerified(null)}
+      <OverrideDialog open={!!overrideKind} kind={overrideKind ?? 'discount'} title={overrideTitle} details={overrideDetails} onClose={() => onOverrideVerified(null)}
         onVerified={onOverrideVerified} />
       <SerialCaptureDialog request={serialRequest} onDone={(serials) => closeSerials(serials)} onCancel={() => closeSerials(null)} />
       <PriceOverrideDialog line={priceLine} onClose={() => setPriceLine(null)} onApply={onPriceOverrideApply} />
@@ -1750,8 +1798,7 @@ const RetailTerminal: React.FC = () => {
               if (!showReprint) return;
               try {
                 const r: any = await reprintReceipt.mutateAsync({ invoiceId: showReprint.invoiceId, reason });
-                if (r?.ok === false) toast.warning(r.message ?? tx('Printer error'));
-                else toast.success(r?.message && r?.backend !== 'escpos' ? r.message : tx('Receipt reprinted'));
+                if (await finishPrint(r, lastCompleted?.receiptHtml && asCopy(lastCompleted.receiptHtml))) toast.success(tx('Receipt reprinted'));
               } catch (e: any) {
                 toast.error(e?.response?.data?.message || tx('Reprint failed'));
               }

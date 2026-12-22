@@ -2520,15 +2520,20 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 
 ### Retail till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; `docs/spec/pos-retail.md` "Till rehearsal"; no migration)
 - [x] No new route. Keys added: `GET /pos/settings` `receipt`; `GET /pos/customers/{id}/credit` `allowUnlimited`;
-  `GET /cash-sessions/{id}/drop-targets` `expenses`; `GET /pos/auth/staff` `canSell`, `canApproveShift`; receipts
-  `payments`, `serviceCharge`, `rounding`; reports `noReceiptReturns`; `POST /pos/override/verify` takes the kinds
-  `no_sale` and `cash_out`
+  `GET /cash-sessions/{id}/drop-targets` `expenses`, `wallets`, `owner`, `owed`; `GET /pos/auth/staff` `canSell`,
+  `canApproveShift`; `POST /pos/orders/quote` `baseLines[].originalUnitPrice`; the resume and tab views `overridePrice`,
+  `priceOverrideReason`, `serialNumbers`, `lotId`; receipts `payments`, `serviceCharge`, `rounding`; reports
+  `noReceiptReturns`; `POST /pos/override/verify` takes the kinds `no_sale` and `cash_out`; `POST /pos/receipts/{id}/print`
+  and `/reprint` `html`, only when the server did not print
+- [x] A receipt counts as printed once it is printed: a till prints the original on its own printer when the server has none
+- [x] A saved sale is priced for the customer it is saved with; an explicit `"partnerId": null` takes the customer off
 - [x] Shift close in retail mode answers for its own parked sales; signed picture addresses are stable and cacheable
 - [x] Web tills: server prices on screen, one approval per sale, returns on the till, scans after a search, offline sales
-  sent by themselves, notice when the shift belongs to a colleague, reports in shop words
-- Tests: `PosRetailShopDayIT` (7), `ReceiptLayoutTest`, `SignedAddressTest`, `SecurityChecklistIT.picturesMayBeKept`,
+  sent by themselves, notice when the shift belongs to a colleague, reports in shop words, Z-reports of finished shifts,
+  selling goes on after a restart without a connection
+- Tests: `PosRetailShopDayIT` (8), `PosSaleIT.printerDoesNotAnswer`, `PosRetailIT.priceOverride`, `ReceiptLayoutTest`, `ReceiptBarcodeTest`, `SignedAddressTest`, `SecurityChecklistIT.picturesMayBeKept`,
   `PosTillW3IT.dropTargets`; web `priced-cart`, `sale-approval`, `till-search`, `offline-sales`, `bill-text`,
-  `landing-page`, `w3-till`
+  `landing-page`, `w3-till`, `retail-till`, `capabilities`, `currency-drawers`, `print-ticket`, `kept-shift`, `offline-queue`
 
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 

@@ -54,6 +54,14 @@ export function chargedPrices(lines: readonly CartLine[], quote: QuotedCart | nu
 }
 
 /**
+ * A sale called back after its prices moved: the server's order still holds the prices it was parked with (`saved`, by
+ * line), while today's price is what the till shows. It has to be saved once more before it can be paid.
+ */
+export function pricesMoved(saved: Record<string, number>, charged: Record<string, number>): boolean {
+  return Object.entries(saved).some(([lineId, price]) => charged[lineId] != null && Math.abs(charged[lineId] - price) >= 0.005);
+}
+
+/**
  * The cart as the panel shows it. `known` holds the price last charged per line, so the figures do not jump back to the
  * shelf price while the next quote is on its way. A price the cashier has just changed wins over a remembered one.
  */

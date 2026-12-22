@@ -35,6 +35,7 @@ import {
   Ban,
   User,
   Layers,
+  Loader2,
 } from "lucide-react";
 import { nextCourse, unsentCourses } from "@/features/pos/capabilities";
 import { selectItemCount, useCartStore } from "@/features/pos/cart.store";
@@ -110,6 +111,8 @@ interface Props {
   onQuantityEdit?: (line: CartLine) => void;
   /** Retail: till actions (No sale, Gift card, Returns, ...) shown in the More dialog, cart empty or not. */
   moreActions?: MoreAction[];
+  /** Retail: a scanned code the server has not answered yet. */
+  lookingUp?: string;
   /** Retail: lines that ask for more than there is in stock, with what is left. A note, never a block. */
   shortOf?: Map<string, number>;
   /** Pay was pressed and the till waits for the server's price: the button says so and takes no second press. */
@@ -202,6 +205,7 @@ export const OrderPanel: React.FC<Props> = ({
   onSendCourse,
   payPending = false,
   shortOf,
+  lookingUp,
 }) => {
   const setCourse = useCartStore((s) => s.setCourse);
   const lines = useCartStore((s) => s.lines);
@@ -378,6 +382,12 @@ export const OrderPanel: React.FC<Props> = ({
           <div className="pos-ord-customer ml-2 cursor-pointer" onClick={onCustomerProfile} title={tx('View customer profile')}>
             <User className="h-3 w-3" />
             {customerName}
+          </div>
+        ) : null}
+        {lookingUp ? (
+          <div className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-white/90" role="status">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            <span className="truncate">{tx('Looking up {{code}}…', { code: lookingUp })}</span>
           </div>
         ) : null}
         {/* A shop sells over the counter: only a café or restaurant chooses the order type. */}

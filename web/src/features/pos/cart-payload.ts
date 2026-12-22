@@ -23,7 +23,8 @@ export const cartSignature = (lines: CartLine[]) => JSON.stringify(lines.map(car
 export function draftPricing(state: any) {
   return { transactionDiscountPercent: Number(state.transactionDiscountPercent ?? 0), transactionDiscountType: state.transactionDiscountType ?? 'percentage', transactionDiscountAmount: Number(state.transactionDiscountAmount ?? 0), discountReason: state.transactionDiscountReason ?? state.discountReason };
 }
-export function draftRestore(view: any) { return { ...draftPricing(view ?? {}), transactionDiscountReason: view?.discountReason, customer: view?.customer ?? null }; }
+/** The saved order's discount and customer. A sale to nobody in particular is stored on the walk-in customer: for the till that is no customer (no credit, no e-mail). */
+export function draftRestore(view: any) { return { ...draftPricing(view ?? {}), transactionDiscountReason: view?.discountReason, customer: view?.customer?.code === 'WALKIN' ? null : view?.customer ?? null }; }
 export function serverLineToCart(l: any): CartLine {
   return { lineId: l.id ?? crypto.randomUUID(), productId: l.productId ?? undefined, menuItemId: l.menuItemId ?? undefined,
     comboId: l.comboId ?? undefined,

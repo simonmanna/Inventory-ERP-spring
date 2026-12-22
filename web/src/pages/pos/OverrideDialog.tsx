@@ -23,6 +23,8 @@ interface Props {
   kind: OverrideKind;
   /** Optional title override. */
   title?: string;
+  /** What exactly is approved, one row each (a changed price: from, to). */
+  details?: string[];
   onClose: () => void;
   /** Resolves with the verified manager result (id + pin), or null if cancelled/failed. */
   onVerified: (result: OverrideResult | null) => void;
@@ -38,7 +40,7 @@ const kindText = (kind: OverrideKind): string => ({
   cash_out: tx('A manager must approve taking this cash out of the drawer.'),
 }[kind]);
 
-export const OverrideDialog: React.FC<Props> = ({ open, kind, title, onClose, onVerified }) => {
+export const OverrideDialog: React.FC<Props> = ({ open, kind, title, details, onClose, onVerified }) => {
   const [email, setEmail] = useState('');
   const [pin, setPin] = useState('');
   const [usePassword, setUsePassword] = useState(false);
@@ -86,6 +88,11 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, onClose, on
             {kindText(kind)}
           </DialogDescription>
         </DialogHeader>
+        {details?.length ? (
+          <ul className="max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
+            {details.map((d, i) => <li key={i}>{d}</li>)}
+          </ul>
+        ) : null}
 
         {usePassword && (
           <div>

@@ -9,12 +9,15 @@
  * - POS remediation W5: a new worker installs and WAITS (src/sw.ts). The page lets it take over only when it is safe —
  *   not on a POS screen, or on a POS screen with an empty cart and no payment in flight — checked every 15 s, so a till
  *   updates between sales within seconds instead of mid-payment. "Update now" in the toast forces it.
+ * - An open window holds it back too: after a payment the cart is empty but the receipt is still to be printed, and a
+ *   reload would throw away a cash count or a return that is being entered.
  * - #112 review: the decision covers every tab (lib/sw-coordination.ts) — any tab mid-sale vetoes, and a tab switched
  *   anyway reloads only once its sale is over. The page also stamps "update-aware" so a new worker knows to wait.
  * - When the new worker takes control, reload once so the cashier runs code that matches the server.
  */
 import { toast } from 'sonner';
 import { useCartStore } from '@/features/pos/cart.store';
+import { tx } from '@/lib/i18n/tx';
 import {
   CHANNEL_NAME,
   answerUpdateQueries,
@@ -24,8 +27,8 @@ import {
 } from '@/lib/sw-coordination';
 
 /** May the page reload onto a new build right now? */
-export function safeToApplyUpdate(state: { pathname: string; cartLines: number; operationPending: boolean }): boolean {
-  if (state.operationPending) return false;
+export function safeToApplyUpdate(state: { pathname: string; cartLines: number; operationPending: boolean; windowOpen?: boolean }): boolean {
+  if (state.operationPending || state.windowOpen) return false;
   if (!state.pathname.startsWith('/pos')) return true;
   return state.cartLines === 0;
 }
@@ -42,7 +45,7 @@ export function installServiceWorkerUpdater() {
   const localSafe = () => {
     const cart = useCartStore.getState();
     return safeToApplyUpdate({ pathname: window.location.pathname, cartLines: cart.lines.length,
-      operationPending: cart.operationPending });
+      operationPending: cart.operationPending, windowOpen: !!document.querySelector('[role="dialog"], [role="alertdialog"]') });
   };
   const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
   if (channel) answerUpdateQueries(channel, localSafe);
@@ -82,9 +85,10 @@ export function installServiceWorkerUpdater() {
         }
       } else if (!toasted) {
         toasted = true;
-        toast.info('An update is ready — it installs after this sale.', {
+        toast.info(window.location.pathname.startsWith('/pos') ? tx('An update is ready — it installs after this sale.')
+          : tx('An update is ready — it installs when you close this window.'), {
           duration: 15_000,
-          action: { label: 'Update now', onClick: () => activate(registration.waiting) },
+          action: { label: tx('Update now'), onClick: () => activate(registration.waiting) },
         });
       }
     }, 15_000);

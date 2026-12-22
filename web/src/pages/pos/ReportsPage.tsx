@@ -24,7 +24,7 @@ import { useCanViewReport } from '@/features/reports/access-api';
 import {
   useXReport, useZReport, useSalesByHour, useTopItems, useOpenSession, useSalesSummary,
   useSoldItems, useSalesReport, useOrderReport, useCashierReport, useCashierShiftSummary,
-  useWaiterReport, useItemsByGroup, useItemsByServer, useItemSales, useReportFilterOptions,
+  useWaiterReport, useItemsByGroup, useItemsByServer, useItemSales, useReportFilterOptions, useOpenTills,
 } from './api';
 import type {
   XReport as XReportType, SalesSummaryReport, SoldItem, SalesReportRow, OrderReportRow,
@@ -44,6 +44,7 @@ import { currencyDecimals, dateTime } from '@/lib/format';
 
 import { orgCur } from '@/features/pos/currency';
 import { usePosSettings } from '@/features/pos/api';
+import { counterShop } from '@/features/pos/capabilities';
 
 /** Money for display, with the decimals its currency has. Kept as a function so a currency switch re-reads the org. */
 const fmt = (n: number | string | null | undefined) => {
@@ -90,6 +91,31 @@ const TAB_FIELDS: Record<TabId, readonly ReportFilterField[]> = {
   z: [],
 };
 
+/** A shift an X- or a Z-report can be about. */
+interface ShiftChoice { id: string; label: string }
+
+/** "22/12/2026 18:13 – 19:07"; the day of the close only when it is another one. */
+const shiftTimes = (opened?: string | null, closed?: string | null) => {
+  if (!opened) return '';
+  const start = `${fmtDate(opened)} ${fmtTime(opened)}`;
+  if (!closed) return start;
+  return `${start} – ${fmtDate(closed) === fmtDate(opened) ? '' : `${fmtDate(closed)} `}${fmtTime(closed)}`;
+};
+
+const chosenShift = (shifts: ShiftChoice[], wanted?: string) => (shifts.some((s) => s.id === wanted) ? wanted : shifts[0]?.id);
+
+const ShiftSelect: React.FC<{ shifts: ShiftChoice[]; value?: string; onChange: (id: string) => void }> = ({ shifts, value, onChange }) => (
+  shifts.length === 0 ? null : (
+    <div className="mb-4 max-w-xl no-print">
+      <Label htmlFor="report-shift">{tx('Shift')}</Label>
+      <select id="report-shift" value={value} onChange={(e) => onChange(e.target.value)}
+        className="flex h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-200">
+        {shifts.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+      </select>
+    </div>
+  )
+);
+
 /** Built when drawn, in the language and the words of the business: a shop has cashiers, a café waiters. */
 const tabs = (shop: boolean): Array<{ id: TabId; label: string }> => [
   { id: 'sales', label: tx('Sales Report') },
@@ -112,13 +138,14 @@ const tabs = (shop: boolean): Array<{ id: TabId; label: string }> => [
 
 const ReportsPage: React.FC = () => {
   const permissions = useAuthStore((s) => s.permissions);
+  const business = useAuthStore((s) => s.organization?.name);
   // `?tab=x` opens a tab directly (the retail till's X report button); an unknown or hidden tab falls back below.
   const [tab, setTab] = useState<TabId>(() => {
     try { return (new URLSearchParams(window.location.search).get('tab') as TabId) || 'sales'; } catch { return 'sales'; }
   });
   // Report visibility is configurable per role (Settings → Report Permissions).
   const canViewReport = useCanViewReport();
-  const shop = usePosSettings().data?.posMode === 'retail';
+  const shop = counterShop(usePosSettings().data?.posMode);
   const visibleTabs = useMemo(() => tabs(shop).filter((t) => canViewReport(`pos.${t.id}`)), [canViewReport, shop]);
   const [filters, setFilters] = useState<ReportFilterState>(emptyFilters());
   const [hourFilter, setHourFilter] = useState<string | undefined>();
@@ -138,13 +165,31 @@ const ReportsPage: React.FC = () => {
   const { fromDate, toDate } = filters;
   const fields = useMemo(() => (shop ? TAB_FIELDS[tab].filter((f) => f !== 'orderType') : TAB_FIELDS[tab]), [shop, tab]);
   const scoped = useMemo(() => scopedFilters(filters, fields), [filters, fields]);
-  const isDateTab = tab !== 'x' && tab !== 'z';
+  /** About one shift, not about a period. */
+  const isShiftTab = tab === 'x' || tab === 'z';
+  const isDateTab = !isShiftTab;
 
   const { data: options } = useReportFilterOptions(fromDate, toDate, isDateTab);
 
   // Each query is gated on its tab so a page load fires ONE request, not fifteen.
-  const x = useXReport(openSession?.id, tab === 'x');
-  const z = useZReport(openSession?.id, tab === 'z');
+  // X: any open till, the own shift first. Z: a finished shift of the chosen days, the newest first. It was asked for
+  // the open shift, which has none: the tab could show nothing but a refusal.
+  const [shiftOf, setShiftOf] = useState<{ x?: string; z?: string }>({});
+  const openTills = useOpenTills(tab === 'x');
+  const shiftsOfDays = useCashierShiftSummary(fromDate, toDate, {}, tab === 'z');
+  const openShifts: ShiftChoice[] = (openTills.data ?? []).map((s) => ({
+    id: s.id, label: [s.cashRegister.name, s.cashierName, shiftTimes(s.openedAt)].filter(Boolean).join(' · '),
+  }));
+  const finishedShifts: ShiftChoice[] = ((shiftsOfDays.data ?? []) as CashierShiftSummaryRow[])
+    .filter((s) => s.sessionId && s.status !== 'open')
+    .map((s) => ({
+      id: s.sessionId!,
+      label: [s.registerName, s.cashierName, shiftTimes(s.openedAt, s.closedAt)].filter(Boolean).join(' · '),
+    }));
+  const xShift = chosenShift(openShifts, shiftOf.x ?? openSession?.id);
+  const zShift = chosenShift(finishedShifts, shiftOf.z);
+  const x = useXReport(xShift, tab === 'x' && !!xShift);
+  const z = useZReport(zShift, tab === 'z' && !!zShift);
   const hourly = useSalesByHour(fromDate, toDate, hourFilter, scoped, tab === 'hourly');
   const top = useTopItems(fromDate, toDate, 20, scoped, tab === 'top');
   const sales = useSalesReport(fromDate, toDate, scoped, tab === 'sales');
@@ -185,13 +230,14 @@ const ReportsPage: React.FC = () => {
     <div className="pos-reports-shell">
       <div className="pos-reports-header">
         <div>
-          <h1 className="text-2xl font-bold flex items-center">
+          <p className="hidden text-lg font-bold print:block">{business}</p>
+          <h1 className="text-2xl font-bold flex items-center gap-2">
             <BarChart3 className="h-6 w-6" /> {tx('POS Reports')}
           </h1>
         </div>
         <div className="flex gap-2 no-print">
-          {(tab === 'x' || tab === 'z') && (
-            <Button variant="outline" onClick={() => current.refetch()}>
+          {tab === 'x' && (
+            <Button variant="outline" onClick={() => { void openTills.refetch(); if (xShift) void x.refetch(); }}>
               <RefreshCw className="h-4 w-4 mr-1" /> {tx('Refresh')}
             </Button>
           )}
@@ -237,6 +283,17 @@ const ReportsPage: React.FC = () => {
             </div>
           )}
 
+          {tab === 'z' && (
+            <div className="mb-4 no-print">
+              <ReportFilterBar state={filters} onChange={setFilters} fields={fields} retail={shop}
+                onRefresh={() => { void shiftsOfDays.refetch(); if (zShift) void z.refetch(); }} isFetching={shiftsOfDays.isFetching || z.isFetching} />
+            </div>
+          )}
+          {isShiftTab ? (
+            <ShiftSelect shifts={tab === 'x' ? openShifts : finishedShifts} value={tab === 'x' ? xShift : zShift}
+              onChange={(id) => setShiftOf((s) => ({ ...s, [tab]: id }))} />
+          ) : null}
+
           {(current as any)?.error && isDateTab ? (
             <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-700 text-sm">
               {((current as any).error?.response?.data?.message as string) || tx('Could not load this report.')}
@@ -249,9 +306,9 @@ const ReportsPage: React.FC = () => {
               <div className="pos-report-card text-slate-500" role="status">{tx('Loading the report…')}</div>
             )
           ) : tab === 'x' ? (
-            <XReportView report={x.data as any} loading={x.isLoading} error={x.error} kind="X" />
+            <XReportView report={xShift ? x.data as any : null} loading={openTills.isLoading || x.isLoading} error={openTills.error ?? x.error} kind="X" />
           ) : tab === 'z' ? (
-            <XReportView report={z.data as any} loading={z.isLoading} error={z.error} kind="Z" />
+            <XReportView report={zShift ? z.data as any : null} loading={shiftsOfDays.isLoading || z.isLoading} error={shiftsOfDays.error ?? z.error} kind="Z" />
           ) : tab === 'daily' ? (
             <SalesSummaryView report={daily.data as SalesSummaryReport | undefined} loading={daily.isLoading} periodLabel="Day" range={filters} />
           ) : tab === 'weekly' ? (
@@ -327,20 +384,33 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-slate-500">
         <Clock className="h-10 w-10 mx-auto mb-2 opacity-50" />
-        <p className="font-semibold">{tx('No active cash session')}</p>
-        <p className="text-sm mt-1">{tx('Open a shift to see live')} {kind}{tx('-report data.')}</p>
+        <p className="font-semibold">{kind === 'Z' ? tx('No finished shift in these days') : tx('No active cash session')}</p>
+        <p className="text-sm mt-1">
+          {kind === 'Z'
+            ? tx('A Z-report is made when a shift is closed. Choose other days to see earlier ones.')
+            : <>{tx('Open a shift to see live')} {kind}{tx('-report data.')}</>}
+        </p>
       </div>
     );
   }
 
   const t = report.totals;
+  /** What the count at the close said; only a finished shift has it. */
+  const close = report as XReportType & { closingCounted?: string | null; closingDifference?: string | null; varianceReason?: string | null };
   const maxCategory = Math.max(1, ...report.byCategory.map((c) => Number(c.total)));
   const maxMethod = Math.max(1, ...report.byMethod.map((m) => Number(m.total)));
 
   return (
     <div className="space-y-4">
       <div className="pos-shift-banner">
-        <span>{tx('Shift opened')} {report.cashSession.openedAt ? dateTime(report.cashSession.openedAt) : '—'}</span>
+        <span className="font-semibold">
+          {[kind === 'Z' ? tx('Z-Report') : tx('X-Report'), (report.cashSession as { registerName?: string }).registerName,
+            (report.cashSession as { cashierName?: string }).cashierName].filter(Boolean).join(' · ')}
+        </span>
+        <span>
+          {kind === 'Z' ? `${tx('Shift')} ${shiftTimes(report.cashSession.openedAt, report.asOf)}`
+            : `${tx('Shift opened')} ${report.cashSession.openedAt ? dateTime(report.cashSession.openedAt) : '—'}`}
+        </span>
         <span className="font-mono">{tx('Opening float:')} {fmt(report.cashSession.openingFloat)}</span>
       </div>
 
@@ -355,6 +425,13 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
         {/* W2b: with blind close the server hides the drawer figures of an open shift from a cashier. */}
         <ReportCard title={tx('Cash collected')} value={t.cashCollected == null ? tx('Hidden until the count') : fmt(t.cashCollected)} sub={tx('cash taken into the drawer')} />
         <ReportCard title={tx('Expected cash')} value={t.expectedCash == null ? tx('Hidden until the count') : fmt(t.expectedCash)} sub={tx('float + cash − refunds + cash in − cash out')} accent />
+        {kind === 'Z' && close.closingCounted != null ? (
+          <>
+            <ReportCard title={tx('Counted cash')} value={fmt(close.closingCounted)} sub={tx('in the drawer at the close')} />
+            <ReportCard title={tx('Difference')} value={fmt(close.closingDifference)}
+              sub={close.varianceReason || (Number(close.closingDifference ?? 0) === 0 ? tx('the count agrees') : tx('counted − expected'))} />
+          </>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -724,7 +801,8 @@ const CashierShiftSummaryView: React.FC<{ rows: CashierShiftSummaryRow[]; loadin
         initialSortKey="opened"
         rowKey={(r, i) => r.sessionId ?? String(i)}
         columns={[
-          { key: 'shift', header: tx('Shift'), sort: (r) => r.openedAt ?? r.shift, cell: (r) => <span className="text-sm font-mono">{r.shift}</span>, text: (r) => r.shift, footer: () => totalRows(rows.length) },
+          // The till only: when it opened and closed has columns of its own (the server's label has the date the American way)
+          { key: 'shift', header: tx('Till'), sort: (r) => r.registerName ?? r.shift, cell: (r) => <span className="text-sm">{r.registerName ?? r.shift}</span>, text: (r) => r.registerName ?? r.shift, footer: () => totalRows(rows.length) },
           { key: 'opened', header: tx('Opened'), sort: (r) => r.openedAt ?? '', cell: (r) => <span className="text-sm">{r.openedAt ? `${fmtDate(r.openedAt)} ${fmtTime(r.openedAt)}` : '—'}</span>, text: (r) => (r.openedAt ? `${fmtDate(r.openedAt)} ${fmtTime(r.openedAt)}` : '—') },
           { key: 'closed', header: tx('Closed'), sort: (r) => r.closedAt ?? '', cell: (r) => <span className="text-sm">{r.closedAt ? `${fmtDate(r.closedAt)} ${fmtTime(r.closedAt)}` : <span className="text-amber-600">{tx('open')}</span>}</span>, text: (r) => (r.closedAt ? `${fmtDate(r.closedAt)} ${fmtTime(r.closedAt)}` : tx('open')) },
           { key: 'cashier', header: tx('Cashier'), sort: (r) => r.cashierName ?? '', cell: (r) => <span className="text-sm">{r.cashierName ?? '—'}</span>, text: (r) => r.cashierName ?? '—' },

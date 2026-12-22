@@ -10,6 +10,7 @@ import { Coffee, Loader2, AlertCircle, Store } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { usePosSettings } from '@/features/pos/api';
+import { counterShop } from '@/features/pos/capabilities';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { offlineStaff } from '@/features/pos/pos-sync';
 import { tx } from '@/lib/i18n/tx';
@@ -35,7 +36,7 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
   const loading = usePosAuthStore((s) => s.loading);
   const error = usePosAuthStore((s) => s.error);
   const shopName = useAuthStore((s) => s.organization?.name);
-  const retail = usePosSettings().data?.posMode === 'retail';
+  const retail = counterShop(usePosSettings().data?.posMode);
 
   const [step, setStep] = useState<'select' | 'pin'>('select');
   const [selectedUserId, setSelectedUserId] = useState<string>('');

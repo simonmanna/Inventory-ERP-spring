@@ -24,8 +24,11 @@ export interface SaleQuote {
   taxAmount: number;
   discountTotal: number;
   pricingVersion: number;
-  /** One row per line sent, in the same order: the price charged (price list, quantity price, size, add-ons). */
-  baseLines?: Array<{ unitPrice?: number | string | null }>;
+  /**
+   * One row per line sent, in the same order: the price charged (price list, quantity price, size, add-ons), and for a
+   * price the cashier changed the one before.
+   */
+  baseLines?: Array<{ unitPrice?: number | string | null; originalUnitPrice?: number | null }>;
   authority?: QuoteAuthority;
   serviceCharge?: ServiceChargeQuote;
   rounding?: QuoteRounding;

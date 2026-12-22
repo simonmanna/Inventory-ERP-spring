@@ -390,7 +390,7 @@ WAL archiving and PITR are infrastructure tasks for the hosting environment. The
 | Stock not deducted after sales | `/pos/posting-monitor` → jobs/exceptions; retry; check `stock-posting-drain` lock |
 | Cannot close cash session | 409 `SYNC_DEAD_LETTERS_OPEN`: a money op of this shift was rejected by sync — resolve it in `/sync/dead-letters` (retry, recover, or discard with a note), or a supervisor with `pos:override` closes with `syncOverrideReason` (audited). Pending stock postings: posting monitor |
 | Device revoked or token expired with unsynced sales | its pushes are held as `DEVICE_REVOKED` / `DEVICE_TOKEN_EXPIRED` dead letters, never applied automatically. Check each against paper receipts, then `POST /sync/dead-letters/{id}/recover` with a note, in device-sequence order. A sequence gap (ops that never arrived) needs `acknowledgeGap: true`. Every recovery is audited |
-| Printer not printing | `pos.printerHost/Port` setting; `nc -vz host 9100`; reprint from receipts screen |
+| Printer not printing | `pos.printerHost/Port` setting; `nc -vz host 9100`; reprint from receipts screen. Without that setting (server in the cloud) the till's own computer prints: set the receipt printer as its default printer, paper 80 mm. Chrome started with `--kiosk-printing` prints without the print window. The cash drawer opens through the printer driver ("open drawer before printing") |
 | Login lockout | `POST /users/:id/unlock` (admin) |
 | Disk full | prune old backups (`/admin/backups/cleanup`), check `var/uploads` |
 | `/health/ready` says `degraded` | read `advisory.backup.error` — usually no encryption password, no second destination, or a stale/failed backup |

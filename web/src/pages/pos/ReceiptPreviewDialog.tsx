@@ -1,5 +1,5 @@
 // Receipt preview + print / reprint / email actions.
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Printer, Download, RefreshCw, X, LogOut, Mail } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -7,10 +7,9 @@ import { api } from '@/lib/api';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 import { FiscalStatusPanel } from './FiscalStatusPanel';
-
-/** Screen-only height bounds for the preview paper (px). Long receipts scroll. */
-const PAPER_MIN_H = 320;
-const PAPER_MAX_H = 660;
+import { ReceiptPaper } from './ReceiptPaper';
+import { asCopy, finishPrint, isAlreadyPrinted, printedByServer, type PrintAnswer } from '@/features/pos/print-ticket';
+import { printHtml } from '@/lib/print-html';
 
 interface Props {
   open: boolean;
@@ -33,22 +32,9 @@ interface Props {
 export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoiceNumber, receiptHtml, onClose, onVoid: _onVoid, canReprint = false, onLogoff, canEmail = false, fiscal, canOverrideFiscal = false }) => {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<'print' | 'email' | null>(null);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [paperH, setPaperH] = useState<number>(PAPER_MIN_H);
-
-  // Shrink the preview paper to the receipt's real content height so short
-  // receipts don't float in a fixed 600px frame (the big blank gap). Only the
-  // same-origin HTML receipt is measurable — the PDF fallback runs in the
-  // browser's plugin viewer, whose contentDocument is empty.
-  const fitPaper = useCallback(() => {
-    if (!receiptHtml) return;
-    const doc = iframeRef.current?.contentDocument;
-    if (!doc?.body) return;
-    const h = Math.ceil(doc.body.scrollHeight) + 2;
-    if (h > 0) setPaperH(Math.min(PAPER_MAX_H, Math.max(PAPER_MIN_H, h)));
-  }, [receiptHtml]);
-
-  const onIframeLoad = useCallback(() => fitPaper(), [fitPaper]);
+  /** The original as this computer printed it: from here on "Print" gives a copy, marked as one. */
+  const [paper, setPaper] = useState<string | null>(null);
+  React.useEffect(() => setPaper(null), [invoiceId, open]);
 
   // (Re)load the PDF blob URL when the dialog opens or invoiceId changes (fallback
   // when receiptHtml isn't available).
@@ -79,14 +65,14 @@ export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoice
     if (!invoiceId) return;
     setBusy('print');
     try {
-      const r = await api.post<{ ok: boolean; backend: string; message?: string }>(`/pos/receipts/${invoiceId}/print`);
-      if (r.data.ok) {
-        toast.success(r.data.backend === 'escpos' ? tx('Receipt sent to printer') : r.data.message ?? tx('Receipt logged (no printer)'));
-      } else {
-        toast.warning(r.data.message ?? tx('Printer error'));
-      }
+      // The print window was closed, or the paper jammed: the same receipt once more, without asking the server again.
+      if (paper) { await printHtml(asCopy(paper)); return; }
+      const { data } = await api.post<PrintAnswer>(`/pos/receipts/${invoiceId}/print`);
+      if (printedByServer(data)) toast.success(tx('Receipt sent to printer'));
+      else if (await finishPrint(data, receiptHtml)) setPaper(data.html || receiptHtml || null);
     } catch (e: any) {
-      toast.error(e?.response?.data?.message || tx('Print failed'));
+      if (isAlreadyPrinted(e)) toast.info(tx('This receipt has been printed. A manager can print a copy.'));
+      else toast.error(e?.response?.data?.message || tx('Print failed'));
     } finally { setBusy(null); }
   };
 
@@ -112,9 +98,8 @@ export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoice
     if (!invoiceId) return;
     setBusy('print');
     try {
-      const r = await api.post<{ ok: boolean; backend: string; message?: string }>(`/pos/receipts/${invoiceId}/reprint`, { reason: 'Reprint from receipt preview' });
-      if (r.data?.ok === false) toast.warning(r.data.message ?? tx('Printer error'));
-      else toast.success(tx('Re-printed via {{backend}}', { backend: r.data?.backend ?? '' }));
+      const { data } = await api.post<PrintAnswer>(`/pos/receipts/${invoiceId}/reprint`, { reason: 'Reprint from receipt preview' });
+      if (await finishPrint(data, receiptHtml && asCopy(receiptHtml))) toast.success(tx('Receipt reprinted'));
     } catch (e: any) {
       toast.error(e?.response?.data?.message || tx('Reprint failed'));
     } finally { setBusy(null); }
@@ -135,7 +120,7 @@ export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoice
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-[640px] p-0 overflow-hidden" data-sale-receipt>
+      <DialogContent className="flex max-h-[calc(100dvh-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]" data-sale-receipt>
         <DialogHeader className="bg-gradient-to-r from-slate-700 to-slate-900 text-white p-4">
           <DialogTitle className="text-white text-base font-bold flex items-center gap-2">
             <Printer className="h-4 w-4" /> {tx('Receipt')} {invoiceNumber ?? ''}
@@ -145,30 +130,18 @@ export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoice
           </DialogDescription>
         </DialogHeader>
 
-        <div className="bg-slate-200 p-4 flex justify-center">
-          {receiptHtml ? (
-            <iframe
-              ref={iframeRef}
-              srcDoc={receiptHtml}
-              title={tx('Receipt preview')}
-              className="bg-white shadow-md"
-              style={{ width: 340, height: paperH }}
-              onLoad={onIframeLoad}
-            />
-          ) : pdfUrl ? (
-            <iframe
-              ref={iframeRef}
-              src={pdfUrl}
-              title={tx('Receipt preview')}
-              className="bg-white shadow-md"
-              style={{ width: 340, height: 600 }}
-            />
-          ) : (
-            <div className="flex items-center justify-center text-slate-500 text-sm min-h-[200px]">
-              <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> {tx('Loading receipt…')}
-            </div>
-          )}
-        </div>
+        {receiptHtml ? <ReceiptPaper html={receiptHtml} title={tx('Receipt preview')} /> : (
+          <div className="flex min-h-0 justify-center overflow-y-auto bg-slate-200 p-4">
+            {pdfUrl ? (
+              <iframe src={pdfUrl} title={tx('Receipt preview')} tabIndex={-1} className="shrink-0 bg-white shadow-md"
+                style={{ width: 340, height: 600 }} />
+            ) : (
+              <div className="flex items-center justify-center text-slate-500 text-sm min-h-[200px]">
+                <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> {tx('Loading receipt…')}
+              </div>
+            )}
+          </div>
+        )}
 
         {fiscal && (fiscal.fdn || fiscal.verificationCode || fiscal.qrCode) ? (
           <div className="border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-700 flex items-center gap-3" data-testid="receipt-fiscal">
@@ -206,8 +179,8 @@ export const ReceiptPreviewDialog: React.FC<Props> = ({ open, invoiceId, invoice
                 <RefreshCw className="h-4 w-4 mr-1" /> {tx('Reprint')}
               </Button>
             )}
-            <Button onClick={onPrint} disabled={busy !== null} title={tx('Send to thermal printer')} style={{ background: '#16a34a' }}>
-              <Printer className="h-4 w-4 mr-1" /> {busy === 'print' ? tx('Sending…') : tx('Print')}
+            <Button onClick={onPrint} disabled={busy !== null} title={paper ? tx('Prints the receipt again, marked as a copy') : tx('Print the receipt')} style={{ background: '#16a34a' }}>
+              <Printer className="h-4 w-4 mr-1" /> {busy === 'print' ? tx('Sending…') : paper ? tx('Print again') : tx('Print')}
             </Button>
           </div>
         </DialogFooter>

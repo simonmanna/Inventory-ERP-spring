@@ -4,20 +4,20 @@ import { tx } from '@/lib/i18n/tx';
 /** What the other side of a cash movement is, as a shopkeeper would say it. */
 export type CounterpartKind = 'expense' | 'safe' | 'bank' | 'owner' | 'owed';
 
-/**
- * The kind of an account of the chart, null when it is never the other side of a cash movement: sales, stock and other
- * assets, and the customer and supplier control accounts (that money goes through payments). As the server decides.
- */
-export function counterpartKind(a: {
-  controlAccountType?: string | null;
-  category?: { key?: string | null; classification?: string | null; isCashEquivalent?: boolean | null } | null;
-}): CounterpartKind | null {
-  const c = a.category;
-  if (!c || a.controlAccountType === 'ar' || a.controlAccountType === 'ap') return null;
-  if (c.isCashEquivalent) return c.key === 'cash' || c.key === 'petty_cash' ? 'safe' : 'bank';
-  if (c.classification === 'expense') return 'expense';
-  if (c.classification === 'equity') return 'owner';
-  return c.classification === 'liability' ? 'owed' : null;
+/** An account that can be the other side of a cash movement. */
+export interface CashCounterpart {
+  id: string; code: string; name: string; currencyId?: string | null;
+  /** ADR-S106: it holds money itself (a safe, a bank), so money of another currency must fit it. */
+  cash?: boolean;
+  kind?: CounterpartKind;
+}
+
+/** The accounts the server offers for the shift's cash movements (`GET /cash-sessions/{id}/drop-targets`) in one list. */
+export function cashCounterparts(t: { [k in 'expenses' | 'safes' | 'banks' | 'wallets' | 'owner' | 'owed']?: CashCounterpart[] } | undefined): CashCounterpart[] {
+  const of = (rows: CashCounterpart[] | undefined, kind: CounterpartKind) =>
+    (rows ?? []).map((a) => ({ ...a, kind, cash: kind === 'safe' || kind === 'bank' }));
+  return [...of(t?.expenses, 'expense'), ...of(t?.safes, 'safe'), ...of(t?.banks, 'bank'), ...of(t?.wallets, 'bank'),
+    ...of(t?.owner, 'owner'), ...of(t?.owed, 'owed')];
 }
 
 /** The accounts a cash movement may name, grouped in the order a shop uses them; empty groups are left out. */

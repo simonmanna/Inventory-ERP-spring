@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.ApiTestSupport;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -147,13 +148,19 @@ class PosRetailShopDayIT extends ApiTestSupport {
     @Order(2)
     @DisplayName("a receipt without a discount keeps the block it had: subtotal, tax, total")
     void plainReceipt() {
-        String invoiceId = money(200, "POST", "/pos/checkout", Map.of("cashSessionId", till1, "lines",
+        JsonNode sale = money(200, "POST", "/pos/checkout", Map.of("cashSessionId", till1, "lines",
                 List.of(line(colaId, "Cola 300 ml", 1, 4400)), "amountTendered", 5000, "tenders",
-                List.of(Map.of("method", "cash", "amount", 4400)))).get("invoiceId").asString();
+                List.of(Map.of("method", "cash", "amount", 4400))));
+        String invoiceId = sale.get("invoiceId").asString();
         String text = receipt(invoiceId);
         assertThat(oneLine(text)).contains("Subtotal: UGX").contains("TOTAL: UGX 4,400").contains("Cash tendered: UGX 5,000")
                 .contains("Change: UGX 600").doesNotContain("Before tax").doesNotContain("Discount");
         assertThat(ok(200, "GET", "/pos/receipts/" + invoiceId, null).has("payments")).isFalse();
+
+        // The number is a barcode on the receipt of the till: a return begins with one scan of it
+        String number = sale.get("invoiceNumber").asString();
+        assertThat(sale.get("receiptHtml").asString()).contains("aria-label=\"" + number + "\"");
+        assertThat(ok(200, "GET", "/returns/invoices?search=" + number, null).toString()).contains(invoiceId);
 
         // The till is given the same head and foot, for the receipts it prints itself while there is no server
         JsonNode head = ok(200, "GET", "/pos/settings", null).get("receipt");
@@ -204,6 +211,17 @@ class PosRetailShopDayIT extends ApiTestSupport {
         // The rounding of the discounted sale is no product
         JsonNode groups = ok(200, "GET", "/pos/reports/items-by-group?fromDate=" + day + "&toDate=" + day, null);
         assertThat(groups.toString()).contains("\"Rounding\"");
+        for (String report : List.of("sold-items", "waiter-report")) {
+            JsonNode sold = ok(200, "GET", "/pos/reports/" + report + "?fromDate=" + day + "&toDate=" + day, null);
+            List<BigDecimal> units = new ArrayList<>();
+            sold.forEach(row -> {
+                if ("Rounding".equals(row.get("item").asString())) {
+                    units.add(figure(row, "quantity"));
+                }
+            });
+            assertThat(units).as("rounding lines of " + report).isNotEmpty()
+                    .allSatisfy(q -> assertThat(q).isEqualByComparingTo("0"));
+        }
     }
 
     String park(String session) {
@@ -322,6 +340,77 @@ class PosRetailShopDayIT extends ApiTestSupport {
         String id = createUser(demoOrg, "till-manager-" + role + "@demo.test", "Some@12345", role);
         jdbc.sql("UPDATE \"User\" SET \"pinHash\" = ? WHERE id = ?").params(passwords.hash(pin), id).update();
         return id;
+    }
+
+    /** Save the order's lines again as the till does; {@code customer} null = no customer on the sale. */
+    JsonNode save(JsonNode order, String customer, Map<String, Object> line) {
+        Map<String, Object> body = new LinkedHashMap<>(Map.of("lines", List.of(line), "expectedVersion",
+                order.get("version").asInt()));
+        body.put("partnerId", customer);
+        return ok(200, "PUT", "/pos/orders/" + order.get("id").asString() + "/items", body);
+    }
+
+    @Test
+    @Order(8)
+    @DisplayName("a saved sale follows its customer and its prices: chosen after the goods, taken off again, a changed"
+            + " price that comes back with the sale, a price that moved while it was parked")
+    void savedSaleFollowsCustomerAndPrices() {
+        String till = openAdminShift("SHD4-" + suffix, registers);
+        String juiceId = product("JUI", "Juice 1 L", 4400);
+        ok(201, "POST", "/price-lists", Map.of("code", "SHOP-" + suffix, "name", "Trade " + suffix, "partnerIds",
+                List.of(customerId), "items", List.of(Map.of("productId", juiceId, "unitPrice", 4000))));
+        Map<String, Object> juice = line(juiceId, "Juice 1 L", 1, 4400);
+        JsonNode order = ok(201, "POST", "/pos/orders", Map.of("orderType", "takeaway", "cashSessionId", till,
+                "guestCount", 1, "lines", List.of(juice)));
+        String id = order.get("id").asString();
+        assertThat(figure(order, "totalAmount")).isEqualByComparingTo("4400");
+
+        // the customer is chosen when the goods are already on the sale: their price, in the same save
+        order = save(order, customerId, juice);
+        assertThat(figure(order, "totalAmount")).as("the customer's price").isEqualByComparingTo("4000");
+        assertThat(order.get("partnerId").asString()).isEqualTo(customerId);
+
+        // and taken off again: nobody's sale at the shelf price
+        order = save(order, null, juice);
+        assertThat(figure(order, "totalAmount")).as("the shelf price").isEqualByComparingTo("4400");
+        assertThat(ok(200, "GET", "/pos/orders/" + id + "/resume", null).get("customer").get("code").asString())
+                .isEqualTo("WALKIN");
+
+        // a price the cashier changed is still a changed price when the sale is called back
+        Map<String, Object> changed = new LinkedHashMap<>(juice);
+        changed.put("overridePrice", 4200);
+        changed.put("priceOverrideReason", "Price match");
+        order = save(order, null, changed);
+        JsonNode recalled = ok(200, "GET", "/pos/orders/" + id + "/resume", null).get("lines").get(0);
+        assertThat(figure(recalled, "overridePrice")).isEqualByComparingTo("4200");
+        assertThat(recalled.get("priceOverrideReason").asString()).isEqualTo("Price match");
+        order = save(order, null, juice);
+        assertThat(ok(200, "GET", "/pos/orders/" + id + "/resume", null).get("lines").get(0).has("overridePrice")).isFalse();
+
+        // a tax-exempt customer's changed price has the tax in it: it comes off once, not at every save
+        String exempt = ok(201, "POST", "/partners", Map.of("name", "Embassy " + suffix, "isCustomer", true, "taxExempt",
+                true)).get("id").asString();
+        changed.put("overridePrice", 5900);
+        order = save(order, exempt, changed);
+        assertThat(figure(order, "totalAmount")).as("5,900 less its 18 %").isEqualByComparingTo("5000");
+        recalled = ok(200, "GET", "/pos/orders/" + id + "/resume", null).get("lines").get(0);
+        assertThat(figure(recalled, "overridePrice")).isEqualByComparingTo("5900");
+        changed.put("overridePrice", figure(recalled, "overridePrice"));
+        order = save(order, exempt, changed);
+        assertThat(figure(order, "totalAmount")).as("saved again").isEqualByComparingTo("5000");
+        order = save(order, null, juice);
+
+        // the shelf price moves while the sale is parked: said as a price change, right after the next save
+        ok(200, "PATCH", "/products/" + juiceId, Map.of("salesPrice", 4600));
+        Map<String, Object> payment = Map.of("cashSessionId", till, "expectedTotal", 4600, "tenders",
+                List.of(Map.of("method", "cash", "amount", 4600)));
+        Res moved = keyed("POST", "/pos/orders/" + id + "/settle", payment);
+        assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
+        assertThat(moved.raw().body()).contains("The price has changed. Review the refreshed quote before taking payment.");
+        order = save(order, null, juice);
+        assertThat(figure(order, "totalAmount")).isEqualByComparingTo("4600");
+        assertThat(figure(money(200, "POST", "/pos/orders/" + id + "/settle", payment), "total"))
+                .isEqualByComparingTo("4600");
     }
 
     void allowUnlimited(boolean on) {

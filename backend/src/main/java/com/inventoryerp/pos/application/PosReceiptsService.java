@@ -127,15 +127,15 @@ public class PosReceiptsService {
     }
 
     /** Invoice.subtotal is after discount: reconstruct the pre-discount subtotal (without charge and rounding rows). */
-    private static double receiptSubtotal(Map<String, Object> inv) {
+    private static BigDecimal receiptSubtotal(Map<String, Object> inv) {
         return PosSql.dec(inv.get("subtotal")).add(PosSql.dec(inv.get("discountTotal")))
-                .subtract(PosSql.dec(inv.get("rounding"))).doubleValue() - serviceChargeAmount(inv);
+                .subtract(PosSql.dec(inv.get("rounding"))).subtract(serviceChargeAmount(inv));
     }
 
     /** ADR-S099: the bill's service charge (net of tax), shown as its own total row; 0 when none. */
-    private static double serviceChargeAmount(Map<String, Object> inv) {
+    private static BigDecimal serviceChargeAmount(Map<String, Object> inv) {
         Map<String, Object> sc = PosSql.map(inv.get("serviceCharge"));
-        return sc == null ? 0 : num(sc.get("amount"));
+        return sc == null ? BigDecimal.ZERO : PosSql.dec(sc.get("amount"));
     }
 
     private static String serviceChargeLabel(Map<String, Object> inv) {
@@ -403,6 +403,14 @@ public class PosReceiptsService {
         return out;
     }
 
+    private PosSettingsService posSettings;
+
+    /** What kind of tills print these receipts (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setPosSettings(PosSettingsService posSettings) {
+        this.posSettings = posSettings;
+    }
+
     private ReceiptHeader receiptHeader;
 
     /** Head and foot of a receipt (setter: keeps the constructor unchanged). */
@@ -603,7 +611,7 @@ public class PosReceiptsService {
         if (num(inv.get("discountTotal")) > 0) {
             out.addAll(discountRows(inv, PosSql.dec(inv.get("discountTotal")), w));
         }
-        if (serviceChargeAmount(inv) > 0) {
+        if (serviceChargeAmount(inv).signum() > 0) {
             out.add(two(serviceChargeLabel(inv), ugx(serviceChargeAmount(inv)), w));
         }
         if (num(inv.get("taxAmount")) > 0) {
@@ -628,7 +636,9 @@ public class PosReceiptsService {
                         ? " (" + JsFormat.locale(rate) + "%)" : "";
         List<String> out = new ArrayList<>(List.of(two("Discount" + tag + ":", "-" + ugx(amount), w)));
         if (PosSql.truthy(inv.get("discountReason"))) {
-            out.add("  Why: " + slice(inv.get("discountReason").toString(), w - 7));
+            // the till stores a listed reason as its code ("loyalty")
+            String why = inv.get("discountReason").toString().trim();
+            out.add("  Why: " + slice(why.isEmpty() ? why : Character.toUpperCase(why.charAt(0)) + why.substring(1), w - 7));
         }
         if (PosSql.truthy(inv.get("discountApprovedBy"))) {
             out.add("  Approved: " + userName(inv.get("discountApprovedBy")));
@@ -747,9 +757,9 @@ public class PosReceiptsService {
         int w = 46;
         String bizName = h(header, "businessName", "").toUpperCase();
         lines.add("=".repeat(w));
-        lines.add(center(bizName, w));
+        lines.addAll(centered(bizName, w));
         for (String contact : contactLines(header, "Tel: ")) {
-            lines.add(center(contact, w));
+            lines.addAll(centered(contact, w));
         }
         if (header != null && PosSql.truthy(header.get("taxId"))) {
             lines.add(center("TIN/VAT: " + header.get("taxId"), w));
@@ -781,10 +791,13 @@ public class PosReceiptsService {
             lines.add("");
             lines.add(center("Signature: ____________________", w));
         } else {
-            lines.add(center(h(footer, "message", ReceiptHeader.THANKS), w));
+            lines.addAll(centered(h(footer, "message", ReceiptHeader.THANKS), w));
         }
         String text = String.join("\n", lines);
         String escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+        // In a shop the customer's copy can be scanned when goods come back
+        String barcode = !isMerchant && posSettings.counterShop(org())
+                ? ReceiptBarcode.svg((String) inv.get("documentNumber")) : "";
         return "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Receipt</title>\n<style>\n"
                 + "  * { margin:0; padding:0; box-sizing:border-box; }\n"
                 + "  html,body { margin:0; padding:0; width:72mm; height:auto; }\n"
@@ -798,7 +811,7 @@ public class PosReceiptsService {
                 + "    body { padding:1mm 1mm 14mm; }\n"
                 + "  }\n"
                 + "</style></head>\n"
-                + "<body>" + escaped.replace("\n", "<br>") + "<script>\n"
+                + "<body>" + escaped.replace("\n", "<br>") + barcode + "<script>\n"
                 + "  // \"size:80mm auto\" is invalid CSS (dropped by browsers), which left the page\n"
                 + "  // size to the driver's custom thermal paper — that broke print preview and\n"
                 + "  // paginated long receipts so the cutter fired mid-receipt. Size the page to\n"
@@ -815,6 +828,11 @@ public class PosReceiptsService {
 
     public String buildHtmlReceipt(String invoiceId) {
         return buildHtmlReceipt(invoiceId, false, null);
+    }
+
+    /** In the middle of the paper, on as many rows as it needs: a long address went over the edge. */
+    private static List<String> centered(String s, int w) {
+        return ReceiptLayout.wrap(s, w).stream().map(row -> center(row, w)).toList();
     }
 
     private static String center(String s, int w) {
@@ -1534,7 +1552,8 @@ public class PosReceiptsService {
             log.warn("[POS] No printer configured; receipt (customer):\n{}", customerText);
             printLifecycle.recordPrintLog(orgId, invoiceId, "RECEIPT", userId, null, copies, null, null, null, null);
             return Obj.of("ok", true, "backend", "console", "message", "No printer configured; " + copies + " receipt cop"
-                    + (copies > 1 ? "ies" : "y") + " logged to server console.");
+                    + (copies > 1 ? "ies" : "y") + " logged to server console.",
+                    "html", buildHtmlReceipt(inv, isReprint, null)); // the till prints it on its own printer
         }
         try {
             boolean shouldKick = !"false".equals(settingValue("pos.kickDrawerOnPrint"));
@@ -1561,7 +1580,21 @@ public class PosReceiptsService {
         } catch (IOException | RuntimeException e) {
             log.warn("[POS] Printer unreachable; receipt fallback: {}", e.getMessage());
             return Obj.of("ok", false, "backend", "escpos", "message", e.getMessage() == null ? "printer error"
-                    : e.getMessage());
+                    : e.getMessage(), "html", buildHtmlReceipt(inv, isReprint, null));
+        }
+    }
+
+    /**
+     * The receipt as its sale is paid, on the shop's network printer. Nest counted it as printed even when the server
+     * had no printer, or could not reach it: the till was then refused the one original ("Receipt already printed"),
+     * and with a server in the cloud no cashier ever got a receipt on paper. Now it counts only once it is printed.
+     */
+    public void printWithSale(String invoiceId, String userId) {
+        if ("none".equals(resolvePrintTarget().kind())) {
+            return;
+        }
+        if (Boolean.FALSE.equals(printReceipt(invoiceId, userId, false).get("ok"))) {
+            printLifecycle.releaseOriginalReceipt(invoiceId);
         }
     }
 
