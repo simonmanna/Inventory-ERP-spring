@@ -123,13 +123,18 @@ final class LedgerRecording {
                 }
             }
             out.append('\n');
+            // The month-end close reads the accounts it closes in no fixed order (GROUP BY without ORDER BY), so the
+            // numbers of its lines say nothing: they are listed by account.
+            boolean anyOrder = "period_close".equals(e.get("sourceType"));
             for (Map<String, Object> l : jdbc.sql("SELECT l.*, a.code AS \"accountCode\", a.name AS \"accountName\" FROM"
                     + " \"JournalLine\" l JOIN \"Account\" a ON a.id = l.\"accountId\" WHERE l.\"journalEntryId\" = ? ORDER"
-                    + " BY l.\"lineNumber\", l.id").param(e.get("id")).query().listOfRows()) {
+                    + " BY " + (anyOrder ? "a.code" : "l.\"lineNumber\"") + ", l.id").param(e.get("id")).query()
+                    .listOfRows()) {
                 out.append("  ").append(l.get("accountCode")).append(' ').append(l.get("accountName")).append("  Dr ")
                         .append(plain(l.get("debit"))).append("  Cr ").append(plain(l.get("credit")));
                 for (Map.Entry<String, Object> c : l.entrySet()) {
-                    if (c.getValue() != null && !LINE_HIDDEN.contains(c.getKey())) {
+                    if (c.getValue() != null && !LINE_HIDDEN.contains(c.getKey())
+                            && !(anyOrder && "lineNumber".equals(c.getKey()))) {
                         out.append("  ").append(c.getKey()).append('=').append(value(c.getValue()));
                     }
                 }

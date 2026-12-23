@@ -52,9 +52,9 @@ CLOSING/{Y-1}/00001  journal CLOSING  {Y-1}-03-31 23:59:59.999  posted
     postingKey: period_close:<id 4>
     postedBy: <owner>
     controlAdjustment: false
-  5200 Operating Expenses  Dr 0  Cr 470000  description=Closing  exchangeRate=1  baseDebit=0  baseCredit=470000  lineNumber=1
-  4100 Sales Revenue  Dr 1000000  Cr 0  description=Closing  exchangeRate=1  baseDebit=1000000  baseCredit=0  lineNumber=2
-  3100 Retained Earnings  Dr 0  Cr 530000  description=Net income / (loss)  exchangeRate=1  baseDebit=0  baseCredit=530000  lineNumber=3
+  3100 Retained Earnings  Dr 0  Cr 530000  description=Net income / (loss)  exchangeRate=1  baseDebit=0  baseCredit=530000
+  4100 Sales Revenue  Dr 1000000  Cr 0  description=Closing  exchangeRate=1  baseDebit=1000000  baseCredit=0
+  5200 Operating Expenses  Dr 0  Cr 470000  description=Closing  exchangeRate=1  baseDebit=0  baseCredit=470000
 
 GEN/{Y-1}/00001  journal GEN  {Y-1}-03-30 13:00:00.000  reversed
     description: ACC-0 {Y-1}-03-30
