@@ -230,6 +230,278 @@ class SalesCommissionTargetIT extends ApiTestSupport {
         assertThat(plan.get("rows").size()).isEqualTo(3);
     }
 
+    @Test
+    @DisplayName("a target says what the days so far should have brought and whether it is on track, met or missed")
+    void targetStatus() {
+        String a = person();
+        invoice(customer(a), product(100, 0), 1000, 10);
+        LocalDate first = LocalDate.now().withDayOfMonth(1);
+        LocalDate last = first.plusMonths(1).minusDays(1);
+        String month = first.toString().substring(0, 7);
+        Map<String, Double> amounts = Map.of("achieved", 1000d, "behind", 100_000_000d);
+        amounts.values().forEach(x -> ok(201, "POST", "/sales/targets", Map.of("month", month, "salespersonId", a, "amount", x)));
+        ok(201, "POST", "/sales/targets", Map.of("month", first.minusMonths(1).toString().substring(0, 7), "salespersonId", a,
+                "amount", 500));
+        double passed = (double) LocalDate.now().getDayOfMonth() / last.getDayOfMonth();
+        int seen = 0;
+        for (JsonNode t : ok(200, "GET", "/sales/targets/achievement?month=" + month, null)) {
+            if (a.equals(t.path("salespersonId").asString())) {
+                double amount = t.get("amount").asDouble();
+                assertThat(t.get("dueAmount").asDouble()).as("due by today").isCloseTo(amount * passed, org.assertj.core.data
+                        .Offset.offset(amount * 0.0001 + 0.01));
+                assertThat(t.get("status").asString()).isEqualTo(amount == 1000 ? "achieved" : passed == 1 ? "missed" : "behind");
+                seen++;
+            }
+        }
+        assertThat(seen).isEqualTo(2);
+        JsonNode before = ok(200, "GET", "/sales/targets/achievement?month=" + first.minusMonths(1).toString().substring(0, 7),
+                null).valueStream().filter(t -> a.equals(t.path("salespersonId").asString())).findFirst().orElseThrow();
+        assertThat(before.get("status").asString()).as("a month that is over").isEqualTo("missed");
+        assertThat(before.get("dueAmount").asDouble()).isEqualTo(500);
+    }
+
+    @Test
+    @DisplayName("targets about the same sales are not added up: a year beside its months, a quarter where nothing else is set")
+    void overlappingTargets() {
+        String a = person();
+        String b = person();
+        invoice(customer(a), product(100, 0), 1000, 10);
+        invoice(customer(b), product(100, 0), 400, 4);
+        LocalDate year = LocalDate.now().withDayOfYear(1);
+        String month = LocalDate.now().toString().substring(0, 7);
+        LocalDate quarter = LocalDate.now().withDayOfMonth(1).withMonth((LocalDate.now().getMonthValue() - 1) / 3 * 3 + 1);
+        ok(201, "POST", "/sales/targets", Map.of("month", month, "salespersonId", a, "amount", 2000));
+        ok(201, "POST", "/sales/targets", Map.of("periodStart", year.toString(), "periodType", "year", "salespersonId", a, "amount",
+                9000));
+        ok(201, "POST", "/sales/targets", Map.of("periodStart", quarter.toString(), "periodType", "quarter", "salespersonId", b,
+                "amount", 800));
+        String query = "?salespersonId=" + a + "," + b + "&from=" + month + "-01&to=" + LocalDate.now();
+        JsonNode people = ok(200, "GET", "/sales/report-center/run/target-achievement" + query, null);
+        assertThat(people.get("rows").size()).as("somebody with a quarter's target only is there too").isEqualTo(2);
+        assertThat(people.at("/totals/target").asDouble()).as("the month of one, the quarter of the other").isEqualTo(2800);
+        assertThat(people.at("/totals/actual").asDouble()).isEqualTo(1400);
+        assertThat(people.get("notes").toString()).contains("Targets about the same sales are not added together");
+        // the list of targets shows all three and says which of them are in the total
+        JsonNode all = ok(200, "GET", "/sales/report-center/run/target-vs-actual" + query, null);
+        assertThat(all.get("rows").size()).isEqualTo(3);
+        List<String> counted = all.get("rows").valueStream().map(r -> r.get("inTotal").asString() + " " + (long) r.get("target")
+                .asDouble()).sorted().toList();
+        assertThat(counted.stream().filter(x -> x.startsWith("Yes")).mapToLong(x -> Long.parseLong(x.substring(4))).sum())
+                .as("the total is that of the rows marked").isEqualTo((long) all.at("/totals/target").asDouble());
+        assertThat(counted).anyMatch(x -> x.startsWith("No"));
+        // a month typed as its own dates is that month
+        String c = person();
+        LocalDate first = LocalDate.now().withDayOfMonth(1);
+        ok(201, "POST", "/sales/targets", Map.of("periodStart", first.toString(), "periodType", "month", "periodEnd", first
+                .plusMonths(1).minusDays(1).toString(), "salespersonId", c, "amount", 700));
+        JsonNode plan = ok(200, "GET", "/sales/report-center/run/target-planning?salespersonId=" + c + "&from=" + first + "&to="
+                + LocalDate.now(), null);
+        assertThat(plan.at("/totals/total").asDouble()).isEqualTo(700);
+        JsonNode budget = ok(200, "GET", "/sales/report-center/run/budget-vs-actual?salespersonId=" + c + "&from=" + first + "&to="
+                + LocalDate.now(), null);
+        assertThat(budget.at("/totals/budget").asDouble()).isEqualTo(700);
+    }
+
+    @Test
+    @DisplayName("a target that is moved keeps its kind of period and never ends before it starts")
+    void movedTarget() {
+        String a = person();
+        LocalDate first = LocalDate.now().withDayOfMonth(1);
+        String id = ok(201, "POST", "/sales/targets", Map.of("periodStart", first.toString(), "periodType", "month", "periodEnd",
+                first.plusMonths(1).minusDays(1).toString(), "salespersonId", a, "amount", 700)).get("id").asString();
+        ok(200, "PUT", "/sales/targets/" + id, Map.of("periodStart", first.plusMonths(2).toString()));
+        assertThat(ends(id)).as("a month ends by itself").isNull();
+        // dates of its own have to be given both
+        ok(200, "PUT", "/sales/targets/" + id, Map.of("periodStart", first.toString(), "periodType", "custom", "periodEnd", first
+                .plusDays(9).toString()));
+        assertThat(ends(id)).isEqualTo(first.plusDays(9));
+        Res bad = as("PUT", "/sales/targets/" + id, Map.of("periodStart", first.plusMonths(3).toString()));
+        assertThat(bad.status()).isEqualTo(400);
+        assertThat(bad.raw().body()).contains("The period end cannot be before its start");
+        ok(200, "PUT", "/sales/targets/" + id, Map.of("amount", 900));
+        assertThat(ends(id)).as("the amount alone leaves the period").isEqualTo(first.plusDays(9));
+    }
+
+    LocalDate ends(String target) {
+        return jdbc.sql("SELECT \"periodEnd\" FROM \"SalesTarget\" WHERE id = ?").param(target).query((rs, n) -> java.util.Optional
+                .ofNullable(rs.getObject(1, LocalDate.class))).single().orElse(null);
+    }
+
+    @Test
+    @DisplayName("a target for a category of the till menu names it")
+    void menuCategoryTarget() {
+        String name = "Drinks " + UUID.randomUUID().toString().substring(0, 6);
+        String category = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"MenuCategory\" (id, \"organizationId\", name, \"updatedAt\") VALUES (?, ?, ?, now())").params(
+                category, demoOrg, name).update();
+        String month = LocalDate.now().toString().substring(0, 7);
+        String id = ok(201, "POST", "/sales/targets", Map.of("month", month, "productCategoryId", category, "amount", 10)).get("id")
+                .asString();
+        assertThat(ok(200, "GET", "/sales/targets/achievement?month=" + month, null).valueStream().filter(t -> id.equals(t.get(
+                "id").asString())).findFirst().orElseThrow().get("productCategoryName").asString()).isEqualTo(name + " (menu)");
+    }
+
+    JsonNode money(String path, Object body) {
+        Res r = call("POST", path, body, Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", UUID.randomUUID()
+                .toString()));
+        assertThat(r.status()).as(path + " → " + r.raw().body()).isLessThan(300);
+        return r.body();
+    }
+
+    String credited(String partner, String product, int qty, int price, String invoice) {
+        Map<String, Object> b = new LinkedHashMap<>(Map.of("partnerId", partner, "type", "billing_error", "reason", "Return",
+                "lines", List.of(Map.of("productId", product, "quantity", qty, "unitPrice", price))));
+        if (invoice != null) {
+            b.put("invoiceId", invoice);
+        }
+        return money("/sales/credit-notes", b).get("id").asString();
+    }
+
+    @Test
+    @DisplayName("a credit note takes the commission back from whoever earned it, not from the customer's own salesperson")
+    void creditOfSomebodyElsesSale() {
+        String seller = person();
+        String owner = person();
+        rule(seller, "percent_revenue", 10, Map.of());
+        rule(owner, "percent_revenue", 10, Map.of());
+        String p = product(100, 0);
+        String c = customer(owner);
+        String inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", LocalDate.now().toString(), "salespersonId",
+                seller, "lines", List.of(Map.of("productId", p, "quantity", 10, "unitPrice", 100)))).get("id").asString();
+        ok(200, "POST", "/invoices/" + inv + "/post", null);
+        assertThat(previewTotal(seller)).isEqualTo(100);
+        credited(c, p, 4, 100, inv);
+        assertThat(previewTotal(seller)).as("of the 600 that stay").isEqualTo(60);
+        assertThat(previewTotal(owner)).as("sold nothing, loses nothing").isZero();
+    }
+
+    @Test
+    @DisplayName("a credit note takes back the commission on the profit it takes back: the cost of work, not of goods the"
+            + " customer keeps")
+    void profitOfCreditedWork() {
+        for (boolean goods : new boolean[] {false, true}) {
+            String a = person();
+            rule(a, "percent_margin", 10, Map.of());
+            String p = product(100, 40);
+            jdbc.sql("UPDATE \"Product\" SET \"trackInventory\" = ? WHERE id = ?").params(goods, p).update();
+            String c = customer(a);
+            String inv = invoice(c, p, 1000, 10);
+            assertThat(previewTotal(a)).as("10 % of 1,000 less 10 × 40").isEqualTo(60);
+            credited(c, p, 4, 100, inv);
+            assertThat(previewTotal(a)).as(goods ? "10 % of 600 less 10 × 40" : "10 % of 600 less 6 × 40").isEqualTo(goods ? 20
+                    : 36);
+        }
+    }
+
+    @Test
+    @DisplayName("commission on collected money of an invoice in another currency is worked out at the rate of the invoice")
+    void collectedInAnotherCurrency() {
+        String a = person();
+        rule(a, "percent_revenue", 10, Map.of("basis", "paid"));
+        String code;
+        do {
+            code = "V" + (char) ('A' + (int) (Math.random() * 26)) + (char) ('A' + (int) (Math.random() * 26));
+        } while (jdbc.sql("SELECT count(*) FROM \"Currency\" WHERE code = ?").param(code).query(Long.class).single() > 0);
+        ok(201, "POST", "/currencies", Map.of("code", code, "symbol", code, "name", "SG11 " + code));
+        String base = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(demoOrg).query(String.class)
+                .single();
+        ok(201, "POST", "/currencies/rates", Map.of("fromCode", code, "toCode", base, "asOf", LocalDate.now().minusDays(1)
+                .toString(), "rate", 3800));
+        String c = customer(a);
+        String inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", LocalDate.now().toString(), "currencyId",
+                code, "exchangeRate", 3700, "lines", List.of(Map.of("productId", product(100, 0), "quantity", 1, "unitPrice",
+                        100)))).get("id").asString();
+        ok(200, "POST", "/invoices/" + inv + "/post", null);
+        money("/payments", Map.of("partnerId", c, "paymentDate", LocalDate.now().toString(), "amount", 50, "currencyCode", code,
+                "exchangeRate", 3800, "paymentMethod", "cash", "allocations", List.of(Map.of("documentId", inv, "amount", 50))));
+        assertThat(previewTotal(a)).as("10 % of 50 at 3,700").isEqualTo(18500);
+    }
+
+    @Test
+    @DisplayName("commission on collected money counts the cost of a box as that of all its pieces")
+    void collectedBoxes() {
+        String a = person();
+        rule(a, "percent_margin", 10, Map.of("basis", "paid"));
+        String p = product(100, 40);
+        String[] units = new String[2];
+        for (int i = 0; i < 2; i++) {
+            units[i] = UUID.randomUUID().toString();
+            jdbc.sql("INSERT INTO \"UnitOfMeasure\" (id, \"organizationId\", code, name, category, factor, ratio,"
+                    + " \"roundingPrecision\", \"updatedAt\") VALUES (?, ?, ?, ?, 'unit', 1, 1, 1, now())").params(units[i], demoOrg,
+                            "SG11-" + units[i].substring(0, 8), "SG11 " + i).update();
+        }
+        jdbc.sql("UPDATE \"Product\" SET \"uomId\" = ? WHERE id = ?").params(units[0], p).update();
+        ok(200, "PATCH", "/products/" + p, Map.of("units", List.of(Map.of("uomId", units[1], "factor", 12, "isPurchase", true,
+                "isSales", true))));
+        String c = customer(a);
+        String inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", LocalDate.now().toString(), "lines", List.of(
+                Map.of("productId", p, "quantity", 2, "unitPrice", 1000, "uomId", units[1])))).get("id").asString();
+        ok(200, "POST", "/invoices/" + inv + "/post", null);
+        money("/payments", Map.of("partnerId", c, "paymentDate", LocalDate.now().toString(), "amount", 2000, "paymentMethod",
+                "cash", "allocations", List.of(Map.of("documentId", inv, "amount", 2000))));
+        assertThat(previewTotal(a)).as("10 % of 2,000 less 24 pieces at 40").isEqualTo(104);
+    }
+
+    @Test
+    @DisplayName("the commission report of several months is the sum of their statements, tiers starting again each month")
+    void monthByMonth() {
+        String a = person();
+        String p = product(100, 0);
+        rule(a, "percent_revenue", 0, Map.of("productId", p, "tiers", List.of(Map.of("from", 0, "rate", 1), Map.of("from", 1000,
+                "rate", 2))));
+        String c = customer(a);
+        LocalDate first = LocalDate.now().withDayOfMonth(1);
+        for (LocalDate day : List.of(first.minusMonths(1), first)) {
+            String inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", day.toString(), "lines", List.of(Map.of(
+                    "productId", p, "quantity", 1, "unitPrice", 3000)))).get("id").asString();
+            ok(200, "POST", "/invoices/" + inv + "/post", null);
+        }
+        double sum = 0;
+        for (LocalDate day : List.of(first.minusMonths(1), first)) {
+            sum += ok(200, "POST", "/sales/commissions/statements", Map.of("month", day.toString().substring(0, 7),
+                    "salespersonId", a)).get(0).get("total").asDouble();
+        }
+        assertThat(sum).as("twice 1 % of 1,000 and 2 % of 2,000").isEqualTo(100);
+        assertThat(ok(200, "GET", "/sales/report-center/run/commissions?salespersonId=" + a + "&from=" + first.minusMonths(1)
+                + "&to=" + LocalDate.now(), null).at("/totals/amount").asDouble()).isEqualTo(sum);
+        assertThat(ok(200, "GET", "/sales/analytics/profitability?partnerId=" + c + "&from=" + first.minusMonths(1) + "&to="
+                + LocalDate.now(), null).toString()).as("what the profit of the customer is charged with").contains("100");
+    }
+
+    @Test
+    @DisplayName("a draft statement is worked out again when nothing it was made of is left")
+    void emptiedDraft() {
+        String a = person();
+        String p = product(100, 0);
+        String id = rule(a, "percent_revenue", 10, Map.of("productId", p));
+        invoice(customer(a), p, 1000, 1);
+        String month = LocalDate.now().toString().substring(0, 7);
+        ok(200, "POST", "/sales/commissions/statements", Map.of("month", month, "salespersonId", a));
+        assertThat(statementTotal(a, month)).isEqualTo(100);
+        jdbc.sql("UPDATE \"SalesCommissionRule\" SET \"isActive\" = false WHERE id = ?").param(id).update();
+        ok(200, "POST", "/sales/commissions/statements", Map.of("month", month)); // everyone's
+        assertThat(statementTotal(a, month)).as("the rule is gone, so is the commission").isZero();
+    }
+
+    double statementTotal(String salesperson, String month) {
+        return jdbc.sql("SELECT total FROM \"CommissionStatement\" WHERE \"salespersonId\" = ? AND to_char(\"periodStart\","
+                + " 'YYYY-MM') = ?").params(salesperson, month).query(Double.class).single();
+    }
+
+    @Test
+    @DisplayName("a commission rule names its product, customer and customer type")
+    void ruleNames() {
+        String a = person();
+        String c = customer(a);
+        String p = product(100, 0);
+        String id = rule(a, "percent_revenue", 1, Map.of("productId", p, "partnerId", c));
+        JsonNode r = ok(200, "GET", "/sales/commissions/rules", null).valueStream().filter(x -> id.equals(x.get("id")
+                .asString())).findFirst().orElseThrow();
+        assertThat(r.get("productName").asString()).startsWith("SG11 ");
+        assertThat(r.get("partnerName").asString()).startsWith("SG11 ");
+        assertThat(r.get("partnerCategoryName").isNull()).isTrue();
+    }
+
     static void assertRow(JsonNode report, String measure, double target, double actual, double percent) {
         JsonNode row = report.get("rows").valueStream().filter(x -> measure.equals(x.get("measure").asString()))
                 .findFirst().orElseThrow();

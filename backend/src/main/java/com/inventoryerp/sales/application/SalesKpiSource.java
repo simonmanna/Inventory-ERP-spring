@@ -82,6 +82,7 @@ class SalesKpiSource implements KpiSource {
 
     @Override
     public Map<String, KpiParts> measure(KpiQuery q) {
+        db.forReports();
         List<KpiShare> shares = switch (q.key()) {
             case NET_SALES -> sold(q, "sum(f.revenue)", "NULL");
             case UNITS -> sold(q, "sum(f.\"baseQty\")", "NULL");
@@ -131,13 +132,19 @@ class SalesKpiSource implements KpiSource {
                 .toList();
     }
 
+    /** The period of {@code q}, in its branch and product category. */
+    private static Filter filter(KpiQuery q) {
+        Filter f = Filter.of(q.from(), q.to());
+        String branch = q.filter(KpiFilter.BRANCH);
+        String category = q.filter(KpiFilter.CATEGORY);
+        f = branch == null ? f : f.with(SalesReportKit.BRANCH, List.of(branch));
+        return category == null ? f : f.with(SalesReportKit.CATEGORY, List.of(category));
+    }
+
     /** Net sales, units and cost: the sales fact of the report centre. */
     private List<KpiShare> sold(KpiQuery q, String part, String whole) {
-        String branch = q.filter(KpiFilter.BRANCH);
-        Sql s = facts.base(new Filter(q.from(), q.to(), branch == null ? List.of() : List.of(branch), null, null, null,
-                q.filter(KpiFilter.CATEGORY), null, null, null, null, null, null, null, null, null, null, q.to()),
-                "SELECT f.\"salespersonId\" AS sp, " + part + " AS part, " + whole + " AS whole");
-        s.add(" GROUP BY 1");
+        String select = "SELECT f.\"salespersonId\" AS sp, " + part + " AS part, " + whole + " AS whole";
+        Sql s = ((part + whole).contains("f.cost") ? facts.base(filter(q), select) : facts.plain(filter(q), select)).add(" GROUP BY 1");
         return shares(s.toString(), s.params);
     }
 
@@ -157,82 +164,15 @@ class SalesKpiSource implements KpiSource {
      * day the sale that was entered first is the first one.
      */
     private List<KpiShare> newCustomers(KpiQuery q) {
-        Sql s = new Sql("""
-                WITH sale AS (
-                    SELECT d."partnerId", d."issueDate" AS at, d."createdAt" AS made, d.id, d."branchId",
-                           COALESCE(d."salespersonId", so."ownerId", p."salespersonId") AS sp
-                      FROM "Document" d
-                      JOIN "Partner" p ON p.id = d."partnerId"
-                      LEFT JOIN "SalesOrder" so ON d."sourceType" = 'sales_order' AND so.id = d."sourceId"
-                     WHERE d."organizationId" = ? AND d."documentType" = 'sales_invoice' AND d.status IN ('posted', 'paid')
-                    UNION ALL
-                    SELECT v."partnerId", v."issueDate", v."createdAt", v.id, v."branchId",
-                           COALESCE((SELECT u.id FROM "User" u WHERE u.id = v."waiterId"), p."salespersonId")
-                      FROM "Invoice" v JOIN "Partner" p ON p.id = v."partnerId"
-                     WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid', 'refunded')),
-                first AS (SELECT DISTINCT ON ("partnerId") * FROM sale
-                           ORDER BY "partnerId", company_day(at), made, id)
-                SELECT f.sp, count(*) AS part, NULL AS whole
-                  FROM first f JOIN "Partner" p ON p.id = f."partnerId"
-                 WHERE company_between(f.at, ?, ?) AND p.code IS DISTINCT FROM ?
-                   AND NOT EXISTS (SELECT 1 FROM "Document" o WHERE o."partnerId" = f."partnerId"
-                                      AND o."organizationId" = p."organizationId" AND o."sourceKind" = 'opening_balance'
-                                      AND o.status <> 'cancelled')""",
-                org(), org(), q.from(), until(q), SalesOrderService.WALK_IN_CODE);
-        s.eq("f.\"branchId\"", q.filter(KpiFilter.BRANCH)).add(" GROUP BY 1");
+        Sql s = SalesReportFacts.newCustomers(filter(q), "SELECT f.sp, count(*) AS part, NULL AS whole").add(" GROUP BY 1");
         return shares(s.toString(), s.params);
     }
 
-    /**
-     * Receipts less refunds. What a receipt paid counts for the salesperson of that invoice, what it has not paid yet for
-     * the customer's salesperson. A refund counts against the invoice or credit note it belongs to.
-     */
+    /** Receipts less refunds, see {@link SalesBillingReports#cashCollected}. */
     private List<KpiShare> cash(KpiQuery q) {
-        String branch = q.filter(KpiFilter.BRANCH);
-        Sql s = new Sql("""
-                WITH pay AS (
-                    SELECT pm.id, p."salespersonId" AS sp, pm.direction = 'inbound' AS received,
-                           CASE WHEN pm.direction = 'inbound' THEN 1 ELSE -1 END
-                                * round(pm.amount * pm."exchangeRate", 6) AS amount,
-                           CASE WHEN pm.amount > 0 THEN LEAST(pm."allocatedAmount" / pm.amount, 1) ELSE 0 END AS applied
-                      FROM "Payment" pm
-                      JOIN "Partner" p ON p.id = pm."partnerId"
-                     WHERE pm."organizationId" = ? AND pm."voidedAt" IS NULL AND pm.status NOT IN ('draft', 'cancelled')
-                       AND pm."paymentMethod" NOT IN ('gift_card', 'store_credit')
-                       AND company_between(pm."paymentDate", ?, ?)""", org(), q.from(), until(q));
-        s.eq(SalesBillingReports.PAYMENT_BRANCH, branch).add("""
-                       AND (pm.direction = 'inbound' AND (p."isCustomer" OR EXISTS (
-                                SELECT 1 FROM "PaymentAllocation" a WHERE a."paymentId" = pm.id))
-                            OR %s)),
-                paid AS (
-                    SELECT pay.id, a."documentId", a."invoiceId", a.amount
-                      FROM pay JOIN "PaymentAllocation" a ON a."paymentId" = pay.id WHERE pay.received
-                    UNION ALL
-                    SELECT pay.id, NULL, r."invoiceId", (e ->> 'amount')::numeric
-                      FROM "PosRefund" r CROSS JOIN LATERAL jsonb_array_elements(r.payments::jsonb) e
-                      JOIN pay ON pay.id = e ->> 'paymentId' WHERE r."organizationId" = ?
-                    UNION ALL
-                    SELECT pay.id, c."creditNoteId", NULL, c.amount
-                      FROM "CreditNoteRefund" c JOIN pay ON pay.id = c."paymentId" WHERE c."organizationId" = ?),
-                part AS (
-                    SELECT pay.id, pay.amount * CASE WHEN pay.received THEN pay.applied ELSE 1 END
-                                * paid.amount / sum(paid.amount) OVER (PARTITION BY paid.id) AS amount,
-                           COALESCE(d."salespersonId", so."ownerId", rso."ownerId", u.id, pay.sp) AS sp
-                      FROM paid
-                      JOIN pay ON pay.id = paid.id
-                      LEFT JOIN "Document" d ON d.id = paid."documentId"
-                      LEFT JOIN "SalesOrder" so ON d."sourceType" = 'sales_order' AND so.id = d."sourceId"
-                      LEFT JOIN "Document" rd ON rd.id = d."reversedDocumentId"
-                      LEFT JOIN "SalesOrder" rso ON rd."sourceType" = 'sales_order' AND rso.id = rd."sourceId"
-                      LEFT JOIN "Invoice" v ON v.id = paid."invoiceId"
-                      LEFT JOIN "User" u ON u.id = v."waiterId"
-                     WHERE paid.amount > 0)
-                SELECT x.sp, sum(x.amount) AS part, NULL AS whole
-                  FROM (SELECT sp, amount FROM part
-                        UNION ALL
-                        SELECT pay.sp, pay.amount - COALESCE((SELECT sum(part.amount) FROM part WHERE part.id = pay.id), 0)
-                          FROM pay) x
-                 GROUP BY 1""".formatted(SalesBillingReports.CUSTOMER_REFUND), org(), org());
+        Sql s = new Sql("SELECT x.\"salespersonId\" AS sp, sum(x.amount) AS part, NULL AS whole FROM ").add(SalesBillingReports
+                .cashCollected(q.from(), q.to())).add(" x WHERE 1 = 1").eq("x.\"branchId\"", q.filter(KpiFilter.BRANCH))
+                .add(" GROUP BY 1");
         return shares(s.toString(), s.params);
     }
 }

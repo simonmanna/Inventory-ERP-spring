@@ -72,7 +72,8 @@ public class SalesAdvisorService {
             negativeMargin(out, today);
         }
         discountOutliers(out);
-        for (Map<String, Object> q : db.rows("SELECT q.id, q.number, q.\"validUntil\", q.total, q.\"partnerId\", p.name"
+        for (Map<String, Object> q : db.rows("SELECT q.id, q.number, q.\"validUntil\", q.total * " + SalesReportFacts.offerRate("q",
+                        "q.\"issueDate\"") + " AS total, q.\"partnerId\", p.name"
                 + " FROM \"SalesQuotation\" q LEFT JOIN \"Partner\" p ON p.id = q.\"partnerId\" WHERE q.\"organizationId\" = ?"
                 + " AND q.status = 'sent' AND q.\"deletedAt\" IS NULL AND q.\"validUntil\" BETWEEN company_today() AND"
                 + " company_today() + 7 ORDER BY q.\"validUntil\"", org())) {
@@ -81,14 +82,14 @@ public class SalesAdvisorService {
                     "sales_quotation", q.get("id"), q.get("partnerId")));
         }
         for (Map<String, Object> r : db.rows("""
-                SELECT p.id, p.name, sum(d."amountResidual") AS overdue,
+                SELECT p.id, p.name, sum(d."amountResidual" * {rate}) AS overdue,
                        (SELECT count(*) FROM "SalesOrder" o WHERE o."partnerId" = p.id AND o."organizationId" = p."organizationId"
                            AND o.status IN ('confirmed') AND o."deliveryStatus" <> 'full'
                            AND o."deletedAt" IS NULL) AS orders
                   FROM "Document" d JOIN "Partner" p ON p.id = d."partnerId"
                  WHERE d."organizationId" = ? AND d."documentType" = 'sales_invoice' AND d.status = 'posted'
                    AND d."amountResidual" > 0 AND company_day(d."dueDate") < company_today() - 30
-                 GROUP BY p.id, p.name""", org())) {
+                 GROUP BY p.id, p.name""".replace("{rate}", SalesReportFacts.docRate("d")), org())) {
             if (((Number) r.get("orders")).longValue() > 0) {
                 out.add(advice("overdue_with_open_orders", "warning", r.get("name") + " is 30+ days overdue with open"
                         + " orders", fmt(dec(r.get("overdue"))) + " overdue and " + r.get("orders") + " undelivered"

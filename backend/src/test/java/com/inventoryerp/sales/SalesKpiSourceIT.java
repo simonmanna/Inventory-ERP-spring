@@ -274,7 +274,7 @@ class SalesKpiSourceIT extends SaleTestBase {
         Map<KpiFilter, String> f = Map.of(KpiFilter.CATEGORY, cat);
         assertThat(one("sales.units_sold", today, today, f, person(ann))).isEqualByComparingTo("48");
         assertThat(report("sales-by-salesperson", today, today, f).get("totals").get("quantity").asString())
-                .as("the report counts what was sold").isEqualTo("2");
+                .as("SRC-2: the report counts the same units, so boxes and pieces add up").isEqualTo("48");
     }
 
     String unit(String code) {
@@ -380,7 +380,7 @@ class SalesKpiSourceIT extends SaleTestBase {
         jdbc.sql("UPDATE \"Invoice\" SET \"waiterId\" = ? WHERE id = ?").params(ben, sale).update();
 
         String credit = money("/sales/credit-notes", body("partnerId", annsCustomer, "type", "billing_error", "reason",
-                "Overcharged", "reversedDocumentId", invoice, "lines", List.of(Map.of("productId", sold, "quantity", 1,
+                "Overcharged", "invoiceId", invoice, "lines", List.of(Map.of("productId", sold, "quantity", 1,
                         "unitPrice", 1500)))).get("id").asString();
         money("/sales/credit-notes/" + credit + "/refund", Map.of("paymentMethod", "bank"));
 
@@ -444,6 +444,12 @@ class SalesKpiSourceIT extends SaleTestBase {
                                     AND NOT EXISTS (SELECT 1 FROM "PaymentAllocation" a WHERE a."paymentId" = pm.id))
                                AND (pm."paymentDate" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Kampala')::date
                                    BETWEEN ? AND ?""").params(demoOrg, from, today).query(BigDecimal.class).single();
+            // the same for a till return without a receipt that was paid in store credit
+            leftOut = leftOut.subtract(jdbc.sql("""
+                            SELECT COALESCE(sum(n.amount), 0) FROM "PosNoReceiptReturn" n
+                             WHERE n."organizationId" = ? AND n."refundTo" = 'store_credit'
+                               AND (n."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Kampala')::date
+                                   BETWEEN ? AND ?""").params(demoOrg, from, today).query(BigDecimal.class).single());
             assertThat(one("sales.cash_collected", from, today, Map.of(), KpiOwner.company("c")).setScale(2,
                     java.math.RoundingMode.HALF_UP)).as("from " + from).isEqualByComparingTo(received.subtract(refunded)
                             .subtract(leftOut).setScale(2, java.math.RoundingMode.HALF_UP));
