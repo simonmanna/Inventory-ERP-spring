@@ -389,7 +389,7 @@ public class PostingService {
         java.time.LocalDate day = AccountingDay.of(date, AccountingDay.zone(jdbc, org));
         return jdbc.sql("SELECT a.code, to_char(company_day(max(s.\"statementDate\")), 'YYYY-MM-DD') AS through"
                         + " FROM \"BankReconciliationStatement\" s JOIN \"Account\" a ON a.id = s.\"bankAccountId\""
-                        + " WHERE s.\"organizationId\" = ? AND s.\"bankAccountId\" = ANY(?::text[]) GROUP BY a.code"
+                        + " WHERE s.\"organizationId\" = ? AND s.\"reopenedAt\" IS NULL AND s.\"bankAccountId\" = ANY(?::text[]) GROUP BY a.code"
                         + " HAVING company_day(max(s.\"statementDate\")) >= ?::date ORDER BY a.code LIMIT 1")
                 .params(org, new java.util.LinkedHashSet<>(accountIds).toArray(String[]::new), java.sql.Date.valueOf(day))
                 .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).optional().orElse(null);

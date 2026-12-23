@@ -1,5 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
-import type { PaginatedResult } from '@erp/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 // ---- Bank statement files and label printing (INT-3) ----
@@ -16,16 +15,8 @@ export interface BankFileResult {
   preview?: Array<{ postedAt: string; externalRef: string; description: string; amount: string }>;
 }
 
-export function useBankAccountOptions() {
-  return useQuery({
-    queryKey: ['bank-accounts', 'options'],
-    queryFn: async () => (await api.get<PaginatedResult<{ id: string; name: string; bankName: string | null }>>(
-      '/bank-accounts', { params: { page: 1, pageSize: 100 } },
-    )).data.data,
-  });
-}
-
 export function useBankFileImport() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ bankAccountId, format, dryRun, file }: { bankAccountId: string; format: string; dryRun: boolean; file: File }) => {
       const fd = new FormData();
@@ -35,6 +26,7 @@ export function useBankFileImport() {
         headers: { 'Content-Type': 'multipart/form-data' },
       })).data;
     },
+    onSuccess: (r) => (r.dryRun ? undefined : qc.invalidateQueries({ queryKey: ['bank-reconciliation'] })),
   });
 }
 

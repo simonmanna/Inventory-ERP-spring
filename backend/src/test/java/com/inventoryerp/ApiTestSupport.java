@@ -661,4 +661,11 @@ public abstract class ApiTestSupport {
             assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
         }
     }
+
+    /** A fresh bank account of the demo company with no history, so a test sees only its own rows on it. */
+    protected String freshBankAccount() {
+        String code = "TB" + java.util.UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        return ok(201, "POST", "/accounts/cash-flow", java.util.Map.of("code", code, "name", "Test bank " + code,
+                "accountType", "bank")).get("id").asString();
+    }
 }

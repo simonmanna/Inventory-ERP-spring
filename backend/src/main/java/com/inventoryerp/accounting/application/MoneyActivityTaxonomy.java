@@ -23,24 +23,28 @@ public final class MoneyActivityTaxonomy {
     public record Category(String key, String label, List<String> sourceTypes) {}
 
     public static final List<Category> CASH_MOVEMENT_CATEGORIES = List.of(
-            new Category("pos_sales", "POS Sales", List.of("pos", "pos_invoice", "pos_invoice_extra", "pos_payment")),
+            new Category("pos_sales", "POS Sales", List.of("pos", "pos_invoice", "pos_invoice_extra", "pos_payment",
+                    "pos_tip", "pos_gift_card")),
             new Category("customer_receipts", "Customer Receipts",
-                    List.of("payment", "invoice", "sales_invoice", "document", "reservation", "agreement")),
+                    List.of("payment", "invoice", "sales_invoice", "document", "reservation", "agreement",
+                            "customer_deposit")),
             new Category("refunds", "Refunds & Credits", List.of("pos_refund", "pos_payment_refund", "credit_note",
-                    "pos_invoice_writeoff", "store_credit_issue")),
+                    "pos_invoice_writeoff", "store_credit_issue", "pos_no_receipt_return")),
             new Category("supplier_payments", "Supplier Payments", List.of("purchase_payment", "payment_outbound",
-                    "vendor_bill", "debit_note", "purchase_order", "goods_receipt")),
-            new Category("expenses", "Expenses", List.of("expense_payment")),
-            new Category("payroll", "Payroll", List.of("payroll_run")),
-            new Category("transfers", "Internal Transfers", List.of("treasury_transfer")),
-            new Category("deposits", "Other Money In", List.of("cash_flow_deposit")),
-            new Category("withdrawals", "Other Money Out", List.of("cash_flow_withdrawal")),
+                    "vendor_bill", "debit_note", "purchase_order", "goods_receipt", "asset_acquisition")),
+            new Category("expenses", "Expenses", List.of("expense_payment", "expense_advance")),
+            new Category("payroll", "Payroll", List.of("payroll_run", "payroll_payment", "payroll_remittance",
+                    "hr_separation_payment")),
+            new Category("transfers", "Internal Transfers", List.of("treasury_transfer", "petty_cash_replenish")),
+            new Category("deposits", "Other Money In", List.of("cash_flow_deposit", "asset_disposal")),
+            new Category("withdrawals", "Other Money Out", List.of("cash_flow_withdrawal", "tax_settlement")),
             new Category("cash_drawer", "Cash Drawer", List.of("cash_movement", "cash_session_opening",
                     "cash_session_banking", "cash_session_variance", "drawer_account_split")),
             new Category("tender_settlement", "Provider Settlement", List.of("tender_settlement")),
-            new Category("rental", "Rental", List.of("rental_checkout", "rental_inspect", "rental_return")),
+            new Category("rental", "Rental", List.of("rental_checkout", "rental_inspect", "rental_return", "rental_deposit")),
             new Category("adjustments", "Manual & Adjustments", List.of("manual", "reversal", "fx_revaluation",
-                    "period_close", "recurring", "a009_legacy_adjustment")));
+                    "period_close", "recurring", "recurring_entry", "opening_balance", "petty_cash_count",
+                    "a009_legacy_adjustment")));
 
     public static final Category OTHER_CATEGORY = new Category("other", "Other", List.of());
 
@@ -54,7 +58,7 @@ public final class MoneyActivityTaxonomy {
     public static final List<Map<String, Object>> CATEGORY_OPTIONS = categoryOptions();
 
     public static final Set<String> INTERNAL_SOURCE_TYPES = Set.of("treasury_transfer", "tender_settlement",
-            "cash_session_banking", "drawer_account_split");
+            "cash_session_banking", "drawer_account_split", "petty_cash_replenish");
 
     public static final Set<String> ADJUSTMENT_SOURCE_TYPES = adjustmentSources();
 

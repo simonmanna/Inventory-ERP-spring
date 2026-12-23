@@ -88,6 +88,7 @@ public final class RoleTemplates {
                             + " gate with a reason, approves rate overrides",
                     List.of("journal_entry:read", "journal_entry:post", "journal_entry:reverse", "account:read",
                     "invoice:read", "payment:read", "expense:read", "bank_account:read", "bank_reconciliation:approve",
+                    "bank_reconciliation:reopen", "bank_reconciliation:reopen_approve",
                     "partner:read", "currency:read", "currency:approve", "currency:rate_override", "tax:read",
                     "tax:settle", "fiscal_period:read", "fiscal_period:update", "fiscal_period:sign_off",
                     "fiscal_period:close", "fiscal_period:lock", "fiscal_period:reopen",

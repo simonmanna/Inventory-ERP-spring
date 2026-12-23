@@ -76,6 +76,7 @@ const MODULES: { name: string; types: string[] }[] = [
   },
   { name: tx('Assets'), types: ['asset_acquisition', 'asset_disposal', 'asset_transfer', 'asset_revaluation', 'depreciation_run'] },
   { name: tx('Operations'), types: ['fleet_meter_correction', 'quarry_explosive_issue'] },
+  { name: tx('Cash and Banks'), types: ['bank_reconciliation_reopen'] },
   { name: tx('POS'), types: ['pos_discount', 'pos_refund'] },
   { name: tx('Performance & Goals'), types: ['performance_targets', 'performance_target_change', 'performance_evaluation'] },
   { name: tx('Controls'), types: ['config_change'] },

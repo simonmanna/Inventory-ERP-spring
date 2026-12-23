@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -51,12 +52,16 @@ class LabelsAndBankFilesIT extends ApiTestSupport {
     }
 
     Res upload(String query, String token) {
+        return upload(query, token, CSV);
+    }
+
+    Res upload(String query, String token, String content) {
         try {
             String boundary = "stmt-" + UUID.randomUUID();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"s.csv\"\r\n"
                     + "Content-Type: text/csv\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-            out.write(CSV.getBytes(StandardCharsets.UTF_8));
+            out.write(content.getBytes(StandardCharsets.UTF_8));
             out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
             HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port
                             + "/api/v1/bank-reconciliation/import-file?" + query))
@@ -73,6 +78,12 @@ class LabelsAndBankFilesIT extends ApiTestSupport {
     long statementLines() {
         return jdbc.sql("SELECT count(*) FROM \"BankStatementLine\" WHERE \"bankAccountId\" = ?").param(glAccount)
                 .query(Long.class).single();
+    }
+
+    /** The tests share one bank account; each starts with no statement lines on it. */
+    @BeforeEach
+    void noLines() {
+        jdbc.sql("DELETE FROM \"BankStatementLine\" WHERE \"bankAccountId\" = ?").param(glAccount).update();
     }
 
     @Test
@@ -98,6 +109,23 @@ class LabelsAndBankFilesIT extends ApiTestSupport {
         // the GL account id itself is accepted too (same lines, nothing imported twice)
         JsonNode byGl = upload("bankAccountId=" + glAccount, adminToken).body();
         assertThat(byGl.get("imported").asInt()).isZero();
+    }
+
+    @Test
+    @DisplayName("statement file: equal payments under one reference both stay; a file about another account number says so")
+    void repeatedReferenceAndAccountNumber() {
+        jdbc.sql("UPDATE \"BankAccount\" SET \"accountNumber\" = '0100 5551234' WHERE id = ?").param(bankAccount).update();
+        String currency = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(demoOrg)
+                .query(String.class).single();
+        String file = ":20:S\n:25:99887766\n:60F:C261001" + currency + "0,00\n:61:261002C10,00NTRF555\n"
+                + ":61:261002C10,00NTRF555\n:62F:C261002" + currency + "20,00\n";
+        JsonNode r = upload("bankAccountId=" + bankAccount, adminToken, file).body();
+        assertThat(r.get("imported").asInt()).as(r.toString()).isEqualTo(2);
+        assertThat(r.get("warnings").toString()).contains("ending in 7766").contains("ends in 1234")
+                .doesNotContain("99887766");
+        assertThat(upload("bankAccountId=" + bankAccount, adminToken, file).body().get("skipped").asInt()).isEqualTo(2);
+        assertThat(upload("bankAccountId=" + bankAccount, adminToken, file.replace("99887766", "5551234")).body()
+                .get("warnings")).isEmpty();
     }
 
     @Test

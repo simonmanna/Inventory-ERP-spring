@@ -116,6 +116,10 @@ export const PERMISSIONS = {
   // stays bank_account:update.
   bankReconciliation: {
     approve: 'bank_reconciliation:approve',
+    // Owner decision 2026-12-22: reopening the latest lock, and approving that
+    // where a workflow asks for it, are controls of their own.
+    reopen: 'bank_reconciliation:reopen',
+    reopenApprove: 'bank_reconciliation:reopen_approve',
   },
   setting: {
     read: 'setting:read',

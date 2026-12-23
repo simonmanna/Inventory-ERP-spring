@@ -483,6 +483,8 @@ freeze `uomId` + `uomFactor` (V5). Owner-approved 2026-11-27 — see "Deviations
 - [x] POST /api/v1/bank-reconciliation/match — BankReconciliationController.match
 - [x] GET /api/v1/bank-reconciliation/status — BankReconciliationController.status
 - [x] POST /api/v1/bank-reconciliation/unmatch/:lineId — BankReconciliationController.unmatch
+- [x] GET /api/v1/bank-reconciliation/statements — BankReconciliationController.statements (extension)
+- [x] POST /api/v1/bank-reconciliation/statements/:id/reopen — BankReconciliationController.reopen (extension)
 - [x] GET /api/v1/cash-registers — CashRegisterController.list
 - [x] POST /api/v1/cash-registers — CashRegisterController.create
 - [x] DELETE /api/v1/cash-registers/:id — CashRegisterController.remove

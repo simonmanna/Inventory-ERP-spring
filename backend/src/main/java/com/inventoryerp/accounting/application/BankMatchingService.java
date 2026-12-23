@@ -805,7 +805,7 @@ public class BankMatchingService {
 
     private Instant lockedThrough(String org, String bankAccountId) {
         return jdbc.sql("SELECT max(\"statementDate\") FROM \"BankReconciliationStatement\" WHERE \"organizationId\" = ?"
-                        + " AND \"bankAccountId\" = ?").params(org, bankAccountId)
+                        + " AND \"reopenedAt\" IS NULL AND \"bankAccountId\" = ?").params(org, bankAccountId)
                 .query((rs, n) -> rs.getTimestamp(1) == null ? null
                         : rs.getTimestamp(1).toLocalDateTime().toInstant(ZoneOffset.UTC))
                 .optional().orElse(null);
