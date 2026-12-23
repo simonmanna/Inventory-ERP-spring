@@ -18,6 +18,18 @@ const adapter: AxiosAdapter = async (config) => (String(config.headers.Authoriza
   ? { data: { ok: true }, status: 200, statusText: 'OK', headers: {}, config }
   : refusing('Authentication required')(config));
 
+describe('a form with a file', () => {
+  it('is sent as a form, also when the caller does not say so', async () => {
+    const form = new FormData();
+    form.append('file', new Blob(['x']), 'products.xlsx');
+    const sent = await api.post('/products/import/read-xlsx', form, {
+      adapter: async (config) => ({ data: config.data, status: 200, statusText: 'OK', headers: {}, config }),
+    });
+    expect(sent.config.data).toBe(form);
+    expect(sent.config.headers['Content-Type']).toBe('multipart/form-data');
+  });
+});
+
 describe('what counts as an answer of the server', () => {
   afterEach(() => markReachable());
 

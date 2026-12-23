@@ -66,7 +66,7 @@ export default function ProductImportPage() {
   const applyMut = useMutation({
     mutationFn: () => idempotentPost<Run>(`${BASE}/apply`, {
       rows, previewToken: preview?.previewToken, approve: true, fileName,
-    }),
+    }, { timeout: 300_000 }),
     onSuccess: (r) => {
       notify.success(tx('Products imported'), `${r.runCode} · ${r.createdCount} ${tx('new')}, ${r.updatedCount} ${tx('updated')}`);
       setPreview(null);
@@ -144,7 +144,7 @@ export default function ProductImportPage() {
               onClick={() => previewMut.mutate()}>{tx('Preview')}</Button>
             <Button size="sm" disabled={!preview?.valid || !preview.previewToken || applyMut.isPending || needsUpdate}
               onClick={() => applyMut.mutate()}>
-              <CheckCircle2 className="mr-1 h-4 w-4" />{tx('Apply import')}
+              <CheckCircle2 className="mr-1 h-4 w-4" />{applyMut.isPending ? tx('Working…') : tx('Apply import')}
             </Button>
           </div>
           {needsUpdate && <p className="text-sm text-amber-700">{tx('This file updates existing products: you need permission to edit products.')}</p>}
