@@ -429,7 +429,7 @@ public class BankReconciliationService {
     public Map<String, Object> matchLine(String lineId, String paymentId) {
         String org = TenantContext.organizationId();
         Map<String, Object> line = requireLine(lineId, org, true);
-        assertUnlocked(org, line);
+        assertOpenFor(org, line, paymentBooked(org, paymentId));
         lockAccount(org, (String) line.get("bankAccountId"));
         if (!"unmatched".equals(line.get("status"))) {
             throw ApiException.badRequest("Only an unmatched line can be matched");
@@ -537,7 +537,7 @@ public class BankReconciliationService {
     public Map<String, Object> matchLedgerLine(String lineId, String journalLineId) {
         String org = TenantContext.organizationId();
         Map<String, Object> line = requireLine(lineId, org, true);
-        assertUnlocked(org, line);
+        assertOpenFor(org, line, ledgerLineBooked(org, journalLineId));
         String accountId = (String) line.get("bankAccountId");
         lockAccount(org, accountId);
         if (!"unmatched".equals(line.get("status"))) {
@@ -603,11 +603,14 @@ public class BankReconciliationService {
     /** Manually unmatch a single line (Nest throws a plain Error → 500 when the line is unknown). */
     @Transactional
     public Map<String, Object> unmatch(String lineId) {
-        Map<String, Object> current = SqlRows.one(jdbc.sql("SELECT id, \"bankAccountId\", \"postedAt\" FROM"
-                + " \"BankStatementLine\" WHERE id = ? AND \"organizationId\" = ?").params(lineId,
+        Map<String, Object> current = SqlRows.one(jdbc.sql("SELECT id, \"bankAccountId\", \"postedAt\","
+                + " \"matchedPaymentId\", \"matchedJournalLineId\" FROM \"BankStatementLine\" WHERE id = ? AND \"organizationId\" = ?").params(lineId,
                 TenantContext.organizationId()));
         if (current != null) {
-            assertUnlocked(TenantContext.organizationId(), current);
+            String org = TenantContext.organizationId();
+            assertOpenFor(org, current, current.get("matchedPaymentId") != null
+                    ? paymentBooked(org, (String) current.get("matchedPaymentId"))
+                    : ledgerLineBooked(org, (String) current.get("matchedJournalLineId")));
             if (matching != null) {
                 matching.undo(TenantContext.organizationId(), lineId);
             }
@@ -645,6 +648,30 @@ public class BankReconciliationService {
         Instant postedAt = at instanceof Instant i ? i : at instanceof java.sql.Timestamp t
                 ? t.toLocalDateTime().toInstant(java.time.ZoneOffset.UTC) : null;
         assertUnlocked(org, (String) line.get("bankAccountId"), postedAt);
+    }
+
+    /**
+     * A line inside the locked days changes only together with a book entry dated after them: the lock counted that line
+     * as not in the books on its day, and it still was not. This is how a line somebody accepted as open at the lock (a
+     * bank charge booked next month) is settled without reopening. {@code booked} is the entry's posting date.
+     */
+    private void assertOpenFor(String org, Map<String, Object> line, java.sql.Timestamp booked) {
+        Instant locked = lockedThrough(org, (String) line.get("bankAccountId"));
+        if (locked == null || booked == null || !booked.after(bookCutoff(locked))) {
+            assertUnlocked(org, line);
+        }
+    }
+
+    private java.sql.Timestamp paymentBooked(String org, String paymentId) {
+        return paymentId == null ? null : jdbc.sql("SELECT coalesce(e.\"postingDate\", p.\"paymentDate\") FROM \"Payment\" p"
+                + " LEFT JOIN \"JournalEntry\" e ON e.id = p.\"journalEntryId\" WHERE p.id = ? AND p.\"organizationId\" = ?")
+                .params(paymentId, org).query(java.sql.Timestamp.class).optional().orElse(null);
+    }
+
+    private java.sql.Timestamp ledgerLineBooked(String org, String journalLineId) {
+        return journalLineId == null ? null : jdbc.sql("SELECT e.\"postingDate\" FROM \"JournalLine\" l JOIN"
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.id = ? AND l.\"organizationId\" = ?")
+                .params(journalLineId, org).query(java.sql.Timestamp.class).optional().orElse(null);
     }
 
     /** The end of the statement day on the ledger's clock: a book item counts by its journal's posting date. */
@@ -721,12 +748,16 @@ public class BankReconciliationService {
                         + " l.\"postedAt\" <= :day")
                 .param("day", day).param("org", org).param("acct", bankAccountId).param("book", book)
                 .query(BigDecimal.class).single();
+        long openLines = jdbc.sql("SELECT count(*) FROM \"BankStatementLine\" WHERE \"organizationId\" = ? AND"
+                + " \"bankAccountId\" = ? AND status IN ('unmatched', 'partial') AND \"postedAt\" <= ?")
+                .params(org, bankAccountId, day).query(Long.class).single();
         BigDecimal closing = closingBalance == null ? BigDecimal.ZERO : closingBalance;
         BigDecimal difference = closing.add(outstanding).subtract(ledger.add(unrecorded));
         Instant locked = lockedThrough(org, bankAccountId);
         return currencyFields(org, fx, body("bankAccountId", bankAccountId, "asOf", JsonConfig.toJsIso(asOf),
                 "closingBalance", plain(closing), "ledgerBalance", plain(ledger), "outstandingBook", plain(outstanding),
-                "inTransit", plain(transit), "inTransitLineIds", stated, "unrecordedStatement", plain(unrecorded), "difference", plain(difference), "reconciled",
+                "inTransit", plain(transit), "inTransitLineIds", stated, "unrecordedStatement", plain(unrecorded),
+                "openStatementLines", openLines, "difference", plain(difference), "reconciled",
                 difference.abs().compareTo(new BigDecimal("0.01")) <= 0,
                 "lockedThrough", locked == null ? null : JsonConfig.toJsIso(locked)));
     }
@@ -739,17 +770,23 @@ public class BankReconciliationService {
         this.sod = sod;
     }
 
+    private static final int MIN_OPEN_LINES_NOTE = 10;
+
     /** Lock a reconciled statement: refused unless the difference is zero and the date is after any earlier lock. */
     @Transactional
     public Map<String, Object> lockStatement(String bankAccountId, Instant asOf, BigDecimal closingBalance,
             String notes) {
-        return lockStatement(bankAccountId, asOf, closingBalance, notes, List.of());
+        return lockStatement(bankAccountId, asOf, closingBalance, notes, List.of(), false);
     }
 
-    /** As above; the ledger lines stated to be in transit are kept with the audit record of the sign-off. */
+    /**
+     * As above; the ledger lines stated to be in transit are kept with the audit record of the sign-off. The figures can
+     * prove while statement lines are still open (a bank charge nobody booked), and the lock would then freeze the month
+     * without it. So open lines refuse the lock, unless the person accepts them ({@code acceptOpenLines}) and says why.
+     */
     @Transactional
     public Map<String, Object> lockStatement(String bankAccountId, Instant asOf, BigDecimal closingBalance,
-            String notes, List<String> inTransit) {
+            String notes, List<String> inTransit, boolean acceptOpenLines) {
         String org = TenantContext.organizationId();
         requireMoneyAccount(org, bankAccountId);
         // Bank readiness: a lock freezes the account's ledger through its day, so a mistyped year would stop every
@@ -793,6 +830,16 @@ public class BankReconciliationService {
                     + " (closing " + s.get("closingBalance") + " + outstanding book items " + s.get("outstandingBook")
                     + " vs ledger " + s.get("ledgerBalance") + " + unrecorded statement items "
                     + s.get("unrecordedStatement") + ")");
+        }
+        long open = ((Number) s.get("openStatementLines")).longValue();
+        if (open > 0 && !acceptOpenLines) {
+            throw ApiException.badRequest(open + " statement line(s) up to this day are not matched to the books (net "
+                    + s.get("unrecordedStatement") + "). Record and match them first, or accept them as open with a note"
+                    + " that says why");
+        }
+        if (open > 0 && (notes == null || notes.strip().length() < MIN_OPEN_LINES_NOTE)) {
+            throw ApiException.badRequest("Explain in the note why statement lines stay open, in at least "
+                    + MIN_OPEN_LINES_NOTE + " characters");
         }
         String id = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"BankReconciliationStatement\" (id, \"organizationId\", \"bankAccountId\", \"statementDate\","

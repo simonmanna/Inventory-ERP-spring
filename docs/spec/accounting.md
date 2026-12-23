@@ -1835,6 +1835,13 @@ Review of money accounts, statement import and bank reconciliation. Migration V8
   or dated after the day is refused (400). The ids stay in the audit record of the sign-off. They are never counted by
   themselves, because an opening balance is also an unmatched ledger line.
 - A sign-off dated after the company's today is refused: a lock freezes the ledger through its day.
+- A lock is refused (400) while a statement line up to its day is unmatched or partly matched, although the figures prove
+  (month-end trial, 2026-12-23): it would freeze the month without the missing bank charge. `openStatementLines` on
+  `GET /bank-reconciliation/statement` counts them. `acceptOpenLines: true` with a note of 10 characters or more accepts them.
+- A line inside the locked days can be matched by hand to a payment or ledger line dated after the lock, and that match can
+  be undone. The proof of the lock does not change: the line was not in the books on its day.
+- `statementDate` is a calendar day stored as its last second, not a moment. The ledger is frozen through that day; it was
+  converted to the company's clock, which froze the next day too in a company ahead of UTC.
 - `GET /bank-reconciliation/lines/:lineId/ledger-candidates`, and `journalLineId` instead of `paymentId` on
   `POST /bank-reconciliation/lines/:lineId/match`, match a line by hand to a ledger line of the same size and direction.
 
@@ -1852,6 +1859,8 @@ Review of money accounts, statement import and bank reconciliation. Migration V8
 - Permissions: view `bank_account:read`, match `bank_account:update`, lock `bank_reconciliation:approve`, reopen
   `bank_reconciliation:reopen`, approve a reopening `bank_reconciliation:reopen_approve` (named in the workflow step), audit
   `audit_log:read`. V875 gives the two new ones to Administrator and to the Finance Manager template only.
+- Name roles, not only the permission, in the workflow step when few people hold `bank_reconciliation:reopen_approve`: the
+  requester cannot approve, so a single holder could never reopen a lock.
 - Approval is optional: a workflow for `bank_reconciliation_reopen` holds the reopening until somebody other than the
   requester approves it. The request amount is the account's ledger balance on the day in the company's currency, so a
   workflow can ask for it on large accounts only. One approval opens one lock once.

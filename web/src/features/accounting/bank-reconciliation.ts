@@ -171,6 +171,8 @@ export interface ReconciliationStatement {
   ledgerBalance: string;
   outstandingBook: string;
   unrecordedStatement: string;
+  /** Statement lines up to the day that nothing in the books is matched to. */
+  openStatementLines: number;
   difference: string;
   reconciled: boolean;
   lockedThrough: string | null;
@@ -205,7 +207,7 @@ export function useReconciliationStatement(params: {
 /** Lock a reconciled statement (refused by the server unless the difference is zero). */
 export function useLockStatement() {
   return useReconciliationMutation(
-    (input: { bankAccountId: string; asOf: string; closingBalance: number; notes?: string; inTransitLineIds?: string[] }) =>
+    (input: { bankAccountId: string; asOf: string; closingBalance: number; notes?: string; inTransitLineIds?: string[]; acceptOpenLines?: boolean }) =>
       idempotentPost<ReconciliationStatement>('/bank-reconciliation/statement', input),
   );
 }

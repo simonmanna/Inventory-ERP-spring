@@ -165,7 +165,8 @@ public class BankReconciliationController {
             @Pattern(regexp = AccountingDtos.ISO_DATE, message = "must be a valid ISO 8601 date string") String asOf,
             @NotNull(message = "must be a number conforming to the specified constraints") BigDecimal closingBalance,
             String notes,
-            List<String> inTransitLineIds) {}
+            List<String> inTransitLineIds,
+            Boolean acceptOpenLines) {}
 
     /** ACC-6 extension: reconciliation statement (closing + outstanding book items vs ledger + unrecorded lines). */
     @GetMapping("/statement")
@@ -183,7 +184,8 @@ public class BankReconciliationController {
     @RequirePermissions(Permissions.BANK_RECONCILIATION__APPROVE)
     public Map<String, Object> lockStatement(@Valid @RequestBody LockStatementRequest dto) {
         return svc.lockStatement(dto.bankAccountId(), FxRevaluationController.endOfDay(dto.asOf()),
-                dto.closingBalance(), dto.notes(), dto.inTransitLineIds() == null ? List.of() : dto.inTransitLineIds());
+                dto.closingBalance(), dto.notes(), dto.inTransitLineIds() == null ? List.of() : dto.inTransitLineIds(),
+                Boolean.TRUE.equals(dto.acceptOpenLines()));
     }
 
     /** Why a locked reconciliation is reopened. */

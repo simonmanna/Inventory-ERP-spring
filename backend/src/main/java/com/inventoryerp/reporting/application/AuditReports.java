@@ -588,6 +588,9 @@ public class AuditReports implements ReportProvider {
             if ("Reopened".equals(r.get("outcome")) && r.get("relockedAt") == null) {
                 open++;
             }
+            if (r.get("statementDate") != null) {
+                r.put("statementDate", Tables.day(r.get("statementDate"), java.time.ZoneOffset.UTC)); // a calendar day
+            }
             // text, not totals: balances of different accounts and currencies do not add up
             for (String f : List.of("closingBalance", "newClosing")) {
                 r.put(f, r.get(f) == null ? null : dec(r.get(f)).stripTrailingZeros().toPlainString());
