@@ -7,6 +7,14 @@ package com.inventoryerp.invoicing.application;
  */
 public interface InvoicePostGuard {
 
+    /**
+     * Lock order (IPR LK-3, ADR-S094 C2b): called in the transaction that posts or cancels an invoice or posts a credit
+     * note, after its approval gate and before a row is locked or a number is taken. A module that writes against its
+     * own record at the end of it (a fiscal document of the sale) locks that record here, so every command takes the
+     * source before the document, its number and the ledger.
+     */
+    default void lockSource(String documentId) {}
+
     /** Called inside the posting transaction, before the workflow transition. */
     void beforePost(String documentId);
 

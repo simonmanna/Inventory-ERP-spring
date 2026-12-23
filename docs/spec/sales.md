@@ -540,7 +540,8 @@ reconcile needs `sales:invoice:create`. `GET /sales/orders/payment-modes` stays 
   - **M-27.** `POST /sales/orders/:id/reserve` runs in one transaction. It locks the sales order first, then each
     line's cell, so two concurrent reserves cannot both take the same free stock.
   - **LK-3.** The fulfilment rebuild, `recomputeInvoiced` and return receive/close lock the `SalesOrder` row before
-    its `SalesOrderLine` rows, the order every other sales path uses.
+    its `SalesOrderLine` rows, the order every other sales path uses. Posting or cancelling an invoice of the order, and
+    posting a credit note on it, lock the `SalesOrder` row before the document, its number and the ledger (2026-12-23).
   - **F5.** A cash-sale confirm, an invoice auto-issue or collection, and a fleet delivery that is not the sales
     order's own are refused when they would take stock reserved for sales orders ("Only X of P is free in L; Y is
     reserved for sales orders. Release or deliver those reservations first."). POS, stock documents, transfers,
