@@ -745,6 +745,12 @@ public class CashSessionService {
         return name.isEmpty() ? (String) u.get("email") : name;
     }
 
+    /** The reconciliation a refused close answers with: without the drawer's cash when the caller closes blind. */
+    private Map<String, Object> refusalView(Map<String, Object> session, Map<String, Object> reconciliation) {
+        return blindFor(session) ? SessionReconciliation.blind(reconciliation, session.get("drawerAccountId"))
+                : reconciliation;
+    }
+
     /** The single closing rule set (close, force-close, handover). */
     @SuppressWarnings("unchecked")
     private Closing validateClosing(Map<String, Object> session, BigDecimal counted, Map<String, Object> observedInput,
@@ -760,12 +766,13 @@ public class CashSessionService {
         if (openOrderCount > 0 && !carryOpenOrders) {
             throw bad(body("code", "OPEN_ORDERS", "message", openOrderCount + " open order(s) must be settled or voided before"
                     + " closing — resolve unsettled orders first", "openOrderCount", openOrderCount,
-                    "openOrders", reconciliation.get("openOrders"), "reconciliation", reconciliation));
+                    "openOrders", reconciliation.get("openOrders"), "reconciliation", refusalView(session, reconciliation)));
         }
         if (((Number) reconciliation.get("pendingPayments")).longValue() > 0
                 || !((List<String>) reconciliation.get("issues")).isEmpty()) {
             throw bad(body("code", "RECONCILIATION_ISSUES", "message",
-                    "Resolve unsettled orders, payments and posting differences before closing", "reconciliation", reconciliation));
+                    "Resolve unsettled orders, payments and posting differences before closing", "reconciliation",
+                    refusalView(session, reconciliation)));
         }
         Map<String, Object>[] manager = new Map[1];
         java.util.function.Function<String, Map<String, Object>> approve = actionLabel -> {
@@ -850,11 +857,14 @@ public class CashSessionService {
                 .toList();
         if (!providerDifferences.isEmpty()) {
             if (reason == null) {
+                // a cashier who closes blind learns which account is off, not what it should hold
+                boolean blind = blindFor(session);
                 throw bad(body("code", "PROVIDER_BALANCE_VARIANCE", "message",
                         "Explain card, bank or mobile-money balance differences before closing", "requiresReason", true,
                         "requiresManagerApproval", true, "accounts", providerDifferences.stream().map(r -> body(
-                                "accountId", r.get("accountId"), "name", r.get("name"), "expected", r.get("expected"),
-                                "observed", r.get("observed"), "difference", r.get("difference"))).toList()));
+                                "accountId", r.get("accountId"), "name", r.get("name"),
+                                "expected", blind ? null : r.get("expected"), "observed", r.get("observed"),
+                                "difference", blind ? null : r.get("difference"))).toList()));
             }
             approve.apply("electronic tender balance differences");
         }

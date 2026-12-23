@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/i18n/tx', () => ({ tx: (s: string) => s }));
 import { posModeAllows } from '@/lib/features';
-import { isStaleOrderError, nextCourse, resolveCapabilities, terminalShell, unsentCourses } from '../capabilities';
+import { isStaleOrderError, nextCourse, resolveCapabilities, terminalShell, unsentCourses, withBlindClose } from '../capabilities';
 
 // ADR-S098 / C4: screens read capabilities; older APIs (no `capabilities`) fall back to the mode profile (C5).
 describe('POS capabilities', () => {
@@ -13,6 +13,18 @@ describe('POS capabilities', () => {
     expect(old.autoFireOnSave).toBe(false);
     expect(resolveCapabilities(undefined).autoFireOnSave).toBe(true);
     expect(resolveCapabilities({ posMode: 'cafe', showClosingAmounts: false }).blindClose).toBe(true);
+  });
+
+  it('the blind-closing switch works both ways in every mode, also where the mode closes blind by default', () => {
+    // showClosingAmounts alone cannot switch it off in retail: that is why the switch stores an override
+    expect(resolveCapabilities({ posMode: 'retail', showClosingAmounts: true }).blindClose).toBe(true);
+    for (const posMode of ['cafe', 'restaurant', 'takeaway', 'bar', 'retail', 'rental']) {
+      for (const on of [true, false]) {
+        const saved = withBlindClose({ tips: true }, on);
+        expect(resolveCapabilities({ posMode, ...saved })).toMatchObject({ blindClose: on, tips: true });
+        expect(saved.showClosingAmounts).toBe(!on);
+      }
+    }
   });
 
   it('restaurant, takeaway and bar use the cafe shell', () => {

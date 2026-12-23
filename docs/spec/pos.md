@@ -1086,6 +1086,9 @@ Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-
    (`totals.expectedCash`, `cashCollected`, `cashRefunds`, the cash row of `byMethod`), `GET
    /cash-sessions/{id}/reconciliation` (the same, plus `ledgerCash`, the drawer account's row, and `blind: true`) and
    `GET /cash-sessions/{id}/expected` (`expectedCash`). Nest returned the figures and only the screen hid them.
+   A refused close follows the same rule (2026-12-22): the `reconciliation` in `OPEN_ORDERS` and
+   `RECONCILIATION_ISSUES` is blanked, and `PROVIDER_BALANCE_VARIANCE` names the account with `expected` and
+   `difference` = `null`.
 8. **POS-vs-ledger report** (`GET /reports/accounting/pos-gl-reconciliation`): compares the POS with the journal
    entries the POS posted, not with the whole ledger (`scope: "pos"`). POS side: bills with an order, their refunds and
    the no-receipt returns. Ledger side: entries of the POS sale and stock sources and their reversals; the cash-rounding
@@ -1122,6 +1125,12 @@ No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026
 8. **Blind close on the screens** (the server blanks the figures since W2a): shift close works out no difference
    before the count, the handover count shows none, the X report and the payment accounts panel print "Hidden until
    the count" instead of a zero.
+   **The switch (2026-12-22):** POS Settings → "Blind session closing" (`setting:update`). It stores the override
+   `capabilities.blindClose` (and keeps `showClosingAmounts` in step), so it works both ways in every mode; the old
+   checkbox wrote only `showClosingAmounts`, which could not switch blind closing off in retail, where the mode has it
+   on by default. Until it is used, the mode's default holds. On a blind close the dialog also hides the shift's sales
+   total and the received, refunds and variance columns of the wallet and bank accounts.
+   The Android till does not read `blindClose` yet and still shows its expected cash.
 9. **Card and mobile money not yet in the bank**: the daily reconciliation shows the total with a link to Money →
    Settlements (`UnsettledTenderNotice`, only for `cash_session:reconcile`); the shift close links there; a method
    posted straight to a bank account (`directToBank`) is warned about there and on the settlement page.

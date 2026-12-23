@@ -86,7 +86,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   // W2b: with blind close the server sends no expected cash; the count is then taken without a difference.
   const blind = !!expected && expected.expectedCash == null;
   const expectedCash = blind ? 0 : Number(expected?.expectedCash ?? session.openingFloat ?? 0);
-  /* POS Settings → "Closing amounts visible to the cashier": off hides the
+  /* POS Settings → "Blind session closing": on hides the
    * expected figure here too, so the handover count is blind. */
   // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
   const showClosingAmounts = !blind && !resolveCapabilities(posSettings as any).blindClose;

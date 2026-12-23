@@ -6,9 +6,9 @@
  * what the shift should finish with before sealing it. The count is therefore a
  * verification against a known target rather than a blind guess; the drawer
  * difference is still only revealed once the count is committed. POS Settings →
- * "Closing amounts visible to the cashier" turns that disclosure off: the
- * expected figures disappear from the check and confirm steps and the close
- * becomes blind, while the difference after the count stays visible. What changed is
+ * "Blind session closing" turns that disclosure off: the expected figures, and
+ * the takings they can be worked out from, disappear until the shift is closed;
+ * the closing summary then states the difference. What changed is
  * everything around that rule — readiness problems are explained in plain
  * language before the count starts, the numpad shows its own arithmetic, and
  * every server refusal is translated into a sentence that says what to do next
@@ -239,13 +239,15 @@ interface Decoded {
 export function decodeError(body: unknown): Decoded {
   const data = (body && typeof body === 'object' ? body : { message: body }) as {
     code?: string; message?: string | string[]; openOrderCount?: number;
-    accounts?: Array<{ name?: string; expected?: string; observed?: string; difference?: string }>;
+    accounts?: Array<{ name?: string; expected?: string | null; observed?: string; difference?: string | null }>;
   };
   const msg = (Array.isArray(data.message) ? data.message.join('; ') : data.message) || tx('Something went wrong while closing the shift');
   // Structured codes first; the regexes below remain for older servers.
   switch (data.code) {
     case 'PROVIDER_BALANCE_VARIANCE': {
       const lines = (data.accounts ?? []).map((a) => {
+        // Blind close: the server names the account and keeps the expected figure to itself.
+        if (a.expected == null) return tx('{{name}}: you entered {{amount}}', { name: a.name ?? tx('Account'), amount: Number(a.observed ?? 0).toLocaleString() });
         const d = Number(a.difference ?? 0);
         return `${a.name ?? 'Account'}: expected ${Number(a.expected ?? 0).toLocaleString()}, entered ${Number(a.observed ?? 0).toLocaleString()} (${d > 0 ? '+' : ''}${d.toLocaleString()})`;
       });
@@ -651,9 +653,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     builtOnce.current = false;
   }, [open]);
 
-  /* POS Settings → "Closing amounts visible to the cashier". On (default) the
-   * expected figures are shown before the count; off makes the close blind —
-   * the cashier counts first and only learns the difference afterwards. */
+  /* POS Settings → "Blind session closing". Off: the expected figures are shown
+   * before the count. On: the cashier counts first and only learns the
+   * difference afterwards. */
   // Called before the early return below: hooks must run on every render.
   const { data: posSettings } = usePosSettings();
 
@@ -805,7 +807,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   // before the close; the closing summary states it afterwards.
   const expectedCash = recon && !recon.blind ? visibleCash(recon.report?.totals?.expectedCash) : null;
   // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
-  const showClosingAmounts = !resolveCapabilities(posSettings as any).blindClose;
+  const showClosingAmounts = !recon?.blind && !resolveCapabilities(posSettings as any).blindClose;
   const cashVariance = expectedCash != null && countedValid ? countedNum - expectedCash : null;
 
   return (
@@ -858,8 +860,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
               </div>
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Sales this shift')}</p>
+                {/* On a cash-only shift the takings plus the float are the expected cash: hidden on a blind close. */}
                 <p className="font-mono text-sm font-bold text-slate-900">
-                  {recon ? fmt(recon.report?.totals?.salesTotal) : '—'}
+                  {!recon ? '—' : showClosingAmounts ? fmt(recon.report?.totals?.salesTotal) : tx('Hidden until the count')}
                 </p>
                 {recon ? (
                   <p className="text-[10px] text-slate-500">
@@ -1024,7 +1027,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
               ) : (
                 <Notice tone="info" title={tx('Blind count')}>
                   <p>
-                    {tx('The expected closing amounts are not shown on this terminal. Count what is actually there and enter it — the difference is shown when you confirm.')}
+                    {tx('The expected closing amounts are not shown on this terminal. Count what is actually there and enter it — the difference is shown after the shift is closed.')}
                   </p>
                 </Notice>
               )}
@@ -1139,9 +1142,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 </div>
               ) : null}
 
-              {/* Wallet and bank accounts: what the POS took in, and — optionally —
-                  what the provider says it holds. Unlike the drawer these are not
-                  blind: the same expected figure is on the Cash Register page. */}
+              {/* Wallet and bank accounts: what the POS took in, and what the
+                  provider says it holds. A blind close hides the takings, the
+                  expected figure and the variance: any of them gives the answer. */}
               {accountRows.length ? (
                 <div className="rounded-lg border border-slate-200 overflow-x-auto">
                   <p className="border-b border-slate-100 px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
@@ -1152,8 +1155,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                       <tr className="text-[10px] uppercase tracking-wide text-slate-400">
                         <th className="px-3 py-1 text-left font-bold">{tx('Account')}</th>
                         <th className="px-2 py-1 text-right font-bold">{tx('Opening')}</th>
-                        <th className="px-2 py-1 text-right font-bold">{tx('Received')}</th>
-                        <th className="px-2 py-1 text-right font-bold">{tx('Refunds')}</th>
+                        {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Received')}</th> : null}
+                        {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Refunds')}</th> : null}
                         {anyOtherMovements ? (
                           <th
                             className="px-2 py-1 text-right font-bold"
@@ -1164,7 +1167,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                         ) : null}
                         {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Expected')}</th> : null}
                         <th className="px-2 py-1 text-right font-bold">{tx('Provider shows')}</th>
-                        <th className="px-3 py-1 text-right font-bold">{tx('Variance')}</th>
+                        {showClosingAmounts ? <th className="px-3 py-1 text-right font-bold">{tx('Variance')}</th> : null}
                       </tr>
                     </thead>
                     <tbody>
@@ -1177,8 +1180,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                             {row.accountName || row.label}
                           </td>
                           <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.opening)}</td>
-                          <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">{plain(row.received)}</td>
-                          <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.refunds)}</td>
+                          {showClosingAmounts ? <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">{plain(row.received)}</td> : null}
+                          {showClosingAmounts ? <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.refunds)}</td> : null}
                           {anyOtherMovements ? (
                             <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">
                               {row.otherMovements ? `${row.otherMovements > 0 ? '+' : '−'}${plain(Math.abs(row.otherMovements))}` : plain(0)}
@@ -1241,7 +1244,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                               </div>
                             )}
                           </td>
-                          <td className="px-3 py-1 text-right font-mono tabular-nums font-bold">
+                          {showClosingAmounts ? <td className="px-3 py-1 text-right font-mono tabular-nums font-bold">
                             {row.variance == null ? (
                               <span className="text-slate-300">—</span>
                             ) : Math.abs(row.variance) < 0.005 ? (
@@ -1249,7 +1252,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                             ) : (
                               <span className="text-rose-600">{row.variance > 0 ? '+' : ''}{plain(row.variance)}</span>
                             )}
-                          </td>
+                          </td> : null}
                         </tr>
                       ))}
                     </tbody>

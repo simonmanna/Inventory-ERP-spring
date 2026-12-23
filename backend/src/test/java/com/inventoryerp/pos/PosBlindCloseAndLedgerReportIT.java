@@ -127,6 +127,57 @@ class PosBlindCloseAndLedgerReportIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("blind close: a refused close does not tell the cashier the expected figures; switched off, it does")
+    void refusedCloseStaysBlind() {
+        sell();
+        String cashier = tokenHolding("cash_session:read", "cash_session:close", "pos:read");
+        ok(201, "POST", "/pos/orders", Map.of("orderType", "takeaway", "guestCount", 1, "cashSessionId", sessionId,
+                "lines", List.of(Map.of("productId", productId, "description", "Open", "quantity", 1, "unitPrice", 500))));
+        Map<String, Object> close = Map.of("sessionId", sessionId, "closingCounted", 0);
+
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", true)));
+        JsonNode blind = refused(close, cashier, "OPEN_ORDERS").get("reconciliation");
+        assertThat(blind.get("blind").asBoolean()).isTrue();
+        assertThat(blind.get("ledgerCash").isNull()).isTrue();
+        assertThat(blind.get("report").get("totals").get("expectedCash").isNull()).isTrue();
+
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", false)));
+        JsonNode open = refused(close, cashier, "OPEN_ORDERS").get("reconciliation");
+        assertThat(open.has("blind")).isFalse();
+        assertThat(open.get("report").get("totals").get("expectedCash").isNull()).isFalse();
+        releaseHeldOrders();
+
+        // A wallet or bank balance that is off: the account is named, what it should hold is not.
+        Map<String, Object> counts = new LinkedHashMap<>();
+        for (JsonNode a : ok(200, "GET", "/cash-sessions/" + sessionId + "/reconciliation", null).get("accounts")) {
+            counts.put(a.get("accountId").asString(), 987654);
+        }
+        jdbc.sql("SELECT DISTINCT \"accountId\" FROM \"PosPaymentMethod\" WHERE \"organizationId\" = ? AND \"isActive\" = true"
+                + " AND \"deletedAt\" IS NULL AND \"trackInShift\" = true AND \"accountId\" IS NOT NULL").param(demoOrg)
+                .query(String.class).list().forEach(id -> counts.put(id, 987654));
+        String drawer = jdbc.sql("SELECT \"drawerAccountId\" FROM \"CashSession\" WHERE id = ?").param(sessionId)
+                .query(String.class).single();
+        counts.remove(drawer);
+        assertThat(counts).as("DEMO tills track a wallet or bank account").isNotEmpty();
+        Map<String, Object> counted = Map.of("sessionId", sessionId, "closingCounted", 0, "closingAccounts", counts);
+        JsonNode seen = refused(counted, cashier, "PROVIDER_BALANCE_VARIANCE").get("accounts").get(0);
+        assertThat(seen.get("expected").isNull()).isFalse();
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", true)));
+        JsonNode hidden = refused(counted, cashier, "PROVIDER_BALANCE_VARIANCE").get("accounts").get(0);
+        assertThat(hidden.get("name").asString()).isNotBlank();
+        assertThat(hidden.get("expected").isNull()).isTrue();
+        assertThat(hidden.get("difference").isNull()).isTrue();
+    }
+
+    private JsonNode refused(Map<String, Object> body, String token, String code) {
+        Res r = call("POST", "/cash-sessions/close", body, Map.of("Authorization", "Bearer " + token,
+                "Idempotency-Key", UUID.randomUUID().toString()));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(400);
+        assertThat(r.body().get("code").asString()).as(r.raw().body()).isEqualTo(code);
+        return r.body();
+    }
+
+    @Test
     @DisplayName("POS-vs-ledger report: a journal the POS did not post changes nothing; a POS sale moves both sides"
             + " and its cash payment shows per tender")
     void ledgerReportFollowsPosEntries() {
