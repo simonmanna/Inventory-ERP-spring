@@ -1,6 +1,7 @@
 /**
  * Payment dialog rules shared by the retail and the restaurant till (POS readiness W2b). Pure, unit-tested.
  */
+import type { QueryClient } from '@tanstack/react-query';
 import { idempotencyOf } from '@/lib/idempotent-request';
 import { apiErrorMessage } from '@/lib/api-error';
 import { keptOnDevice } from './refusal';
@@ -44,6 +45,18 @@ export interface CreditStanding {
   creditHold: boolean;
   /** False: a customer without a limit may not buy on account. Absent on an older server. */
   allowUnlimited?: boolean;
+}
+
+/** Key of a customer's standing; `orderId` is the saved sale being charged, which the server then leaves out. */
+export const creditStatusKey = (partnerId?: string, orderId?: string | null) => ['pos-credit', 'status', partnerId, orderId ?? null] as const;
+
+/**
+ * The newest standing this till has read of a customer, for whichever sale: shown until the server answers, and all
+ * there is while the connection is gone.
+ */
+export function lastKnownCredit<T extends CreditStanding>(qc: QueryClient, partnerId?: string): T | undefined {
+  const read = qc.getQueryCache().findAll({ queryKey: ['pos-credit', 'status', partnerId] }).filter((q) => q.state.data);
+  return read.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as T | undefined;
 }
 
 /**

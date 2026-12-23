@@ -72,6 +72,11 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
   );
 }
 
+/** The day of a statement: a calendar day sent as its last second, so no clock may move it to the next one. */
+const statementDay = (at: string) => date(at.slice(0, 10));
+
+const MIN_OPEN_LINES_NOTE = 10;
+
 /**
  * Statement sign-off: the bank's closing balance on a date, proved against the
  * ledger (outstanding book items, unrecorded statement lines), then locked. Lock
@@ -91,6 +96,7 @@ function StatementSignOff({
   const [notes, setNotes] = useState('');
   // Ledger lines the person states are on their way; they belong to one statement date only.
   const [inTransit, setInTransit] = useState<string[]>([]);
+  const [acceptOpen, setAcceptOpen] = useState(false);
   const debouncedClosing = useDebouncedValue(closing, 400);
   const statement = useReconciliationStatement({ bankAccountId, asOf, closingBalance: debouncedClosing, inTransitLineIds: inTransit });
   // Lock only what is on screen: the proof must be for the closing balance as typed.
@@ -99,13 +105,19 @@ function StatementSignOff({
   const s = statement.data;
   const items = useLedgerItems(bankAccountId, asOf, inTransit.length > 0 || (!!s && !s.reconciled));
 
+  const openLines = s?.openStatementLines ?? 0;
+  // The figures can prove while a bank charge is still missing from the books: accepting that needs a reason.
+  const openAccepted = openLines === 0 || (acceptOpen && notes.trim().length >= MIN_OPEN_LINES_NOTE);
+  const canLock = !!s?.reconciled && proofCurrent && openAccepted;
+
   const submitLock = async () => {
-    if (!s?.reconciled || !proofCurrent) return;
+    if (!canLock) return;
     if (!confirm(tx('Lock this reconciliation through {{date}}? Statement lines on or before it are frozen.', { date: asOf }))) return;
     try {
-      await lock.mutateAsync({ bankAccountId, asOf, closingBalance: Number(closing), notes: notes || undefined, inTransitLineIds: inTransit });
+      await lock.mutateAsync({ bankAccountId, asOf, closingBalance: Number(closing), notes: notes || undefined, inTransitLineIds: inTransit, acceptOpenLines: openLines > 0 || undefined });
       notify.success(tx('Reconciliation locked through {{date}}', { date: asOf }));
       setNotes('');
+      setAcceptOpen(false);
       setInTransit([]);
     } catch (error) {
       const status = (error as { response?: { status?: number } })?.response?.status;
@@ -122,14 +134,14 @@ function StatementSignOff({
         <CardTitle className="text-base">{tx('Statement sign-off')}</CardTitle>
         <CardDescription>
           {tx('Enter the closing balance from the bank statement. It must equal the ledger once outstanding items are accounted for.')}
-          {s?.lockedThrough && <> {tx('Locked through {{date}}.', { date: date(s.lockedThrough) })}</>}
+          {s?.lockedThrough && <> {tx('Locked through {{date}}.', { date: statementDay(s.lockedThrough) })}</>}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">
             <Label>{tx('Statement date')}</Label>
-            <Input type="date" className="h-9" max={localDay()} value={asOf} onChange={(e) => { setAsOf(e.target.value); setInTransit([]); }} />
+            <Input type="date" className="h-9" max={localDay()} value={asOf} onChange={(e) => { setAsOf(e.target.value); setInTransit([]); setAcceptOpen(false); }} />
           </div>
           <div className="space-y-1">
             <Label>{tx('Closing balance')}</Label>
@@ -142,7 +154,7 @@ function StatementSignOff({
             </div>
           )}
           {canUpdate && (
-            <Button onClick={() => void submitLock()} disabled={!s?.reconciled || !proofCurrent || lock.isPending}>
+            <Button onClick={() => void submitLock()} disabled={!canLock || lock.isPending}>
               <Lock className="mr-2 h-4 w-4" />{lock.isPending ? tx('Locking…') : tx('Lock')}
             </Button>
           )}
@@ -173,10 +185,23 @@ function StatementSignOff({
               <span className="font-semibold">{money(s.difference, undefined, decimals)}</span>
             </div>
             <div className="flex items-center rounded border px-3 py-2">
-              <Badge variant={s.reconciled ? 'default' : 'secondary'}>
-                {s.reconciled ? tx('Reconciled') : tx('Not reconciled')}
+              <Badge variant={s.reconciled && openLines === 0 ? 'default' : 'secondary'}>
+                {!s.reconciled ? tx('Not reconciled') : openLines > 0 ? tx('Balanced, with open lines') : tx('Reconciled')}
               </Badge>
             </div>
+          </div>
+        )}
+        {s?.reconciled && openLines > 0 && (
+          <div className="space-y-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            <p>
+              {tx('Statement lines not matched to the books: {{n}}. Record missing charges and match every line before you lock: after the lock, nothing can be booked on or before this date.', { n: openLines })}
+            </p>
+            {canUpdate && (
+              <label className="flex cursor-pointer items-start gap-2">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={acceptOpen} onChange={(e) => setAcceptOpen(e.target.checked)} />
+                <span>{tx('Lock anyway. I explain in the note why these lines stay open (at least 10 characters).')}</span>
+              </label>
+            )}
           </div>
         )}
         {(items.data?.data.length ?? 0) > 0 && (
@@ -225,7 +250,7 @@ function ReopenDialog({ lock, onClose }: { lock: StatementLock; onClose: () => v
       const r = await reopen.mutateAsync({ id: lock.id, reason: reason.trim() });
       notify.success(
         r.lockedThrough
-          ? tx('Reconciliation reopened. The account is now locked through {{date}}.', { date: date(r.lockedThrough) })
+          ? tx('Reconciliation reopened. The account is now locked through {{date}}.', { date: statementDay(r.lockedThrough) })
           : tx('Reconciliation reopened. No earlier lock is in force.'),
       );
       onClose();
@@ -242,7 +267,7 @@ function ReopenDialog({ lock, onClose }: { lock: StatementLock; onClose: () => v
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{tx('Reopen the reconciliation of {{date}}', { date: date(lock.statementDate) })}</DialogTitle>
+          <DialogTitle>{tx('Reopen the reconciliation of {{date}}', { date: statementDay(lock.statementDate) })}</DialogTitle>
           <DialogDescription>
             {tx('Entries and statement lines after the previous lock can be corrected again. The original lock, your name and the reason stay on record. Lock the account again when the correction is done.')}
           </DialogDescription>
@@ -283,7 +308,7 @@ function LockHistory({ bankAccountId, canReopen, decimals }: { bankAccountId: st
             <li key={l.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 px-3 py-2">
               <div className="min-w-0 flex-1 basis-56">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{date(l.statementDate)}</span>
+                  <span className="font-medium">{statementDay(l.statementDate)}</span>
                   <Badge variant={l.reopenedAt ? 'outline' : 'default'}>{l.reopenedAt ? tx('Reopened') : tx('Locked')}</Badge>
                 </div>
                 <p className="text-xs text-muted-foreground">

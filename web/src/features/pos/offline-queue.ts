@@ -48,7 +48,12 @@ export interface QueuedSale {
    *  a cash pay-out recorded after a sale must replay after it, and a drawer
    *  op replayed out of order lands on the wrong session balance. */
   seq?: number;
+  /** What the till calls this sale once it goes out under another key than its first one (`retryFailed`). */
+  ref?: string;
 }
+
+/** Short reference of a waiting or refused sale; it stays the same however often the sale is sent. */
+export const saleRef = (sale: QueuedSale): string => sale.ref ?? sale.idempotencyKey.slice(0, 8).toUpperCase();
 
 /** A sale the server actively rejected (4xx). Moved out of the pending queue
  *  so it can't poison replay, but kept for cashier/manager review — a rejected
@@ -343,7 +348,10 @@ export async function recoverEntitySaleOperation(endpoint: string) {
   const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot);
   if (!key) throw new Error(tx('No pending operation for this invoice'));
   try { const result = await recoverSaleOperation(key); localStorage.removeItem(slot); return result; }
-  catch (e: any) { if (e?.response?.data?.safeToRetry) localStorage.removeItem(slot); throw e; }
+  catch (e: any) {
+    if (e?.response?.data?.safeToRetry) { localStorage.removeItem(slot); await discardFailed(key); } // whoever asked has the reason, and does it again
+    throw e;
+  }
 }
 
 /**
@@ -384,7 +392,10 @@ export async function recoverSaleOperation(key: string) {
   if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId) throw new Error(tx('Recover this operation as its original operator'));
   const rejection = (sale as FailedSale).rejection;
   if (rejection?.safeToRetry) {
-    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+    if (useCartStore.getState().idempotencyKey === key) {
+      useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+      await discardFailed(key); // the cart has it back: kept for review as well, it could be sold twice
+    }
     throw Object.assign(new Error(rejection.message || 'Payment was rejected before any sale committed. Your cart is preserved; correct the payment and try again.'), { response: { data: rejection } });
   }
   return submitSaleOperation(sale.endpoint ?? '/pos/checkout', sale.payload, key);
@@ -451,15 +462,32 @@ export async function listFailed(): Promise<FailedSale[]> {
   }
 }
 
-/** Move a rejected sale back into the pending queue for another attempt
- *  (e.g. after the server-side cause was fixed). Same idempotency key. */
-export async function retryFailed(idempotencyKey: string): Promise<void> {
-  const failed = await listFailed();
-  const sale = failed.find((s) => s.idempotencyKey === idempotencyKey);
-  if (!sale) return;
-  const { failedAt: _f, httpStatus: _s, ...pending } = sale;
-  await idbPut({ ...pending, attempts: 0, lastError: undefined });
-  await idbDel(idempotencyKey, FAILED_STORE);
+/**
+ * Move a refused sale back into the pending queue, after its cause was fixed. The server keeps a refusal under the key of
+ * the sale and repeats it for good, so a sale of which it said that nothing was booked (`safeToRetry`) goes out under a
+ * new key. Without that word the key stays: then the sale could be booked already. One step on the device, so pressed
+ * twice or in two windows it moves once. Returns the sale as it waits now, null when it was not there any more.
+ */
+export async function retryFailed(idempotencyKey: string): Promise<QueuedSale | null> {
+  const write = (await openDb()).transaction([STORE, FAILED_STORE], 'readwrite');
+  const refused = write.objectStore(FAILED_STORE);
+  const read = refused.get(idempotencyKey);
+  let moved: QueuedSale | null = null;
+  read.onsuccess = () => {
+    const sale = read.result as FailedSale | undefined;
+    if (!sale) return;
+    const { failedAt: _f, httpStatus: _s, lastError: _l, rejection, ...rest } = sale;
+    moved = { ...rest, attempts: 0 };
+    if (rejection?.safeToRetry) {
+      // A manager's approval counts for the old key only: without it the server says that one is needed.
+      const { approvalToken: _a, ...payload } = sale.payload;
+      moved = { ...moved, idempotencyKey: newKey(), ref: saleRef(sale), payload };
+    }
+    write.objectStore(STORE).put(moved);
+    refused.delete(idempotencyKey);
+  };
+  await written(write);
+  return moved;
 }
 
 /** Permanently discard a rejected sale. Caller must confirm with the user —
@@ -535,7 +563,9 @@ async function sendQueued(sale: QueuedSale): Promise<ReplayOutcome> {
       attempts: sale.attempts + 1,
       lastError: e?.response?.data?.message || e?.message || 'unknown',
     };
-    if (status && status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 409 && status !== 408 && status !== 429) {
+    // A manager's approval holds for ten minutes: a sale that waited longer is refused each time, whoever sends it.
+    const approvalOver = status === 403 && !!sale.payload?.approvalToken && /approval expired/i.test(next.lastError ?? '');
+    if (approvalOver || (status && status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 409 && status !== 408 && status !== 429)) {
       // 4xx other than 408 (timeout) / 429 (rate-limit) — park for review.
       const failed: FailedSale = { ...next, failedAt: Date.now(), httpStatus: status, rejection: e?.response?.data };
       if (await tryPut(failed, FAILED_STORE)) {
@@ -552,10 +582,8 @@ async function sendQueued(sale: QueuedSale): Promise<ReplayOutcome> {
 /** Retry one rejected sale in place: moves it back to the pending queue and
  *  syncs it immediately, returning the same outcome as a pending replay. */
 export async function retryAndSyncFailed(sale: FailedSale): Promise<ReplayOutcome> {
-  await retryFailed(sale.idempotencyKey);
-  const pending = (await listPending()).find((s) => s.idempotencyKey === sale.idempotencyKey);
-  if (!pending) return { status: 'rejected' };
-  return replaySale(pending);
+  const pending = await retryFailed(sale.idempotencyKey);
+  return pending ? replaySale(pending) : { status: 'busy' }; // another window has it, or it was discarded there
 }
 
 /** Unresolved ops on this device that must be dealt with before a shift can
@@ -796,7 +824,7 @@ export function useOfflineQueue(
  */
 export function useFailedSales(): {
   failed: FailedSale[];
-  retry: (idempotencyKey: string) => Promise<void>;
+  retry: (sale: FailedSale) => Promise<ReplayOutcome>;
   discard: (idempotencyKey: string) => Promise<void>;
   refresh: () => Promise<void>;
 } {
@@ -815,9 +843,8 @@ export function useFailedSales(): {
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
-  const retry = async (key: string) => {
-    await retryFailed(key);
-    await refresh();
+  const retry = async (sale: FailedSale) => {
+    try { return await retryAndSyncFailed(sale); } finally { await refresh(); }
   };
   const discard = async (key: string) => {
     await discardFailed(key);

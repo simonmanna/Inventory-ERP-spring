@@ -1100,6 +1100,10 @@ Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-
    the no-receipt returns. Ledger side: entries of the POS sale and stock sources and their reversals; the cash-rounding
    account counts as revenue. New `tenders` section: till payments per tender against their own journal entries.
    ⚑ Back-office sales invoices (`Document`) are no longer part of this report.
+   Corrected 2026-12-23, two differences the report showed although the books were right: the stock side now nets goods
+   taken back without a receipt (`pos_no_receipt_return`), whose cost entry it already counted; and the tax side reads
+   the account mapped for `tax_payable` when a tax has no account of its own, because that is where its sales are posted.
+   Tests: `PosRetailExtrasIT` "restocks", `AccountingSpecsTest`.
 9. `GET /cash-sessions/tender-settlements/sources`: each source carries `directToBank` (a card or wallet method mapped
    straight to a bank account, which has nothing to sweep and cannot match the processor's net deposits).
 
@@ -1654,6 +1658,35 @@ on the next row with amount columns that grow, the service charge and rounding i
 mixed sale, the credit rule on `GET /pos/customers/{id}/credit`, the approval kinds `no_sale` and `cash_out`, product
 pictures that stay, returns without a receipt in the X/Z and period reports. The rule that the open orders of a floor
 stop a shift from closing is unchanged there.
+
+### Sales on account: one limit for the till and the office (2026-12-23, branch `fix/till-credit-limit`; awaiting owner approval)
+
+Deviations from Nest. No migration; no route or field changed (one optional parameter); the refusals keep their Nest
+wording. This closes a gap in ADR-S022, which names the central credit management the only credit authority for every
+channel.
+
+1. **The limit counts everything the customer owes.** Nest compared the limit with the unpaid credit sales of the till
+   only, so a customer whose limit was used up by office invoices could still buy on account at the till. The till now
+   asks `CreditService.standing`: receivables, unpaid till sales on account, confirmed orders not yet invoiced, less
+   deposits and credits. `outstanding` and `available` on `GET /pos/customers/{id}/credit` are that figure (never below
+   0). The order being charged is left out, so it does not count twice; `?orderId=` does the same for the payment window.
+   The limit on the customer's tab still applies when the customer has none.
+2. **An open cart is no debt.** The central figure counted every saved cart of a till as an order on account, also in the
+   office (`OrdersCreditContributor`; ADR-S022 means credit orders only). It is checked when it is charged.
+3. **What the office granted works at the till.** Extra room and a waived hold (`PartnerCreditOverride`) count for
+   everybody but the person who granted them, as in the office. A customer whose credit risk is `blocked` is refused
+   like one on hold.
+4. **A sale on account has a due date.** It takes the payment term of the customer when the invoice has none, and the
+   due date that term gives. Without one, every statement and ageing report counted it as overdue from the day of the
+   sale. A customer without a payment term still gets no due date. Invoices from before this change stay as they are.
+5. **No connection.** The till showed "No limit" and "owing 0" for a customer it had not read before the connection was
+   lost. It now shows a dash and says that the limit is checked when the sale is sent.
+6. **Customer page.** Where the tile "Outstanding" is more than the till's own sales, it says so.
+
+Not asked at the till, as before: the limit of a customer group, the overdue rule, the credit period and the review date
+of the central policy. The central overdue figure does not include till invoices.
+
+Tests: `PosCreditLimitIT` (7), `CentralCreditIT`, `CreditControlIT`, `PosMoneyIT`, `PosTabPaymentIT`.
 
 ## Status
 

@@ -151,6 +151,25 @@ public class CreditService {
         return out;
     }
 
+    /**
+     * A customer's standing in figures, for a channel that asks and answers in its own words (the till).
+     *
+     * @param exposure everything the customer owes or has on order; negative when they are in credit
+     * @param effectiveLimit the limit that applies with the extra room granted; 0 = no limit set
+     * @param blocked no new credit: on hold without a grant that covers it, or their credit risk is blocked
+     */
+    public record Standing(BigDecimal exposure, BigDecimal effectiveLimit, boolean blocked) {}
+
+    /** {@link #exposure(String, String, String)} as {@link Standing}. */
+    @Transactional(readOnly = true)
+    @SuppressWarnings("unchecked")
+    public Standing standing(String partnerId, String branchId, String excludeDocumentId) {
+        Map<String, Object> e = exposure(partnerId, branchId, excludeDocumentId);
+        boolean holdCovered = Boolean.TRUE.equals(((Map<String, Object>) e.get("grants")).get("coversHold"));
+        return new Standing(dec(e.get("exposure")), dec(e.get("effectiveLimit")),
+                Boolean.TRUE.equals(e.get("creditHold")) && !holdCovered || "blocked".equals(e.get("riskCategory")));
+    }
+
     private Map<String, Object> partner(String partnerId) {
         return partnerId == null ? null : db.row("SELECT id, name, \"creditLimit\", \"creditHold\", \"creditPeriodDays\", \"creditReviewDate\","
                 + " \"creditRiskCategory\", \"parentId\" FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ?",

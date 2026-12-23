@@ -124,7 +124,7 @@ class Acc0BankReconciliationIT extends AccountingFixtures {
         assertThat(wrong.status()).as(wrong.raw().body()).isEqualTo(400);
         assertThat(wrong.body().get("message").asString()).startsWith("Statement does not reconcile: difference 5");
         Res lock = moneyAs(b, "POST", "/bank-reconciliation/statement", Map.of("bankAccountId", bank, "asOf", day,
-                "closingBalance", 285));
+                "closingBalance", 285, "acceptOpenLines", true, "notes", "The charge is booked next month"));
         assertThat(lock.status()).as(lock.raw().body()).isLessThan(300);
         String matchedLine = jdbc.sql("SELECT id FROM \"BankStatementLine\" WHERE \"organizationId\" = ? AND"
                 + " status = 'matched'").param(b.org()).query(String.class).single();

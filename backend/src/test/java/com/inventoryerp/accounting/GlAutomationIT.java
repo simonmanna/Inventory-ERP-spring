@@ -506,7 +506,8 @@ class GlAutomationIT extends AccountingFixtures {
                 baseCurrency(demoOrg),
                 "lines", List.of(Map.of("postedAt", old, "externalRef", "L70", "description", "Old", "amount", 70))));
         Res lock = as("POST", "/bank-reconciliation/statement", Map.of("bankAccountId", locked, "asOf",
-                demoToday().minusDays(3).toString(), "closingBalance", 70));
+                demoToday().minusDays(3).toString(), "closingBalance", 70, "acceptOpenLines", true, "notes",
+                "Receipt not matched yet"));
         assertThat(lock.status()).as(lock.raw().body()).isLessThan(300);
         Res refused = as("POST", "/bank-reconciliation/lines/" + lineId(demoOrg, locked, "L70") + "/allocate",
                 Map.of("allocations", List.of(Map.of("paymentId", lp))));

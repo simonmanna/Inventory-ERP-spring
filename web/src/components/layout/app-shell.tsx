@@ -157,6 +157,7 @@ import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable 
 import { usePosSettings, type PosNavVisibility } from '@/features/pos/api';
 import { LicenseBanner } from '@/components/license/LicenseBanner';
 import { OfflineDataBanner } from '@/components/offline/OfflineDataBanner';
+import { OwnPasswordDialog } from '@/components/change-password-dialog';
 import { LicenseBlockedDialog } from '@/components/license/LicenseBlockedDialog';
 import { useLicense } from '@/features/license/api';
 import { api } from '@/lib/api';
@@ -189,10 +190,12 @@ interface BranchOption {
 }
 
 function BranchSwitcher() {
-  const { currentBranchId, setCurrentBranch } = useAuthStore();
+  const { currentBranchId, setCurrentBranch, hasPermission } = useAuthStore();
+  const canRead = hasPermission(PERMISSIONS.branch.read);
   const { data } = useQuery<{ data: BranchOption[] }>({
     queryKey: ['branches-switch'],
     queryFn: async () => (await api.get('/branches', { params: { pageSize: 200 } })).data,
+    enabled: canRead,
   });
 
   const branches = data?.data ?? [];
@@ -207,18 +210,26 @@ function BranchSwitcher() {
     }
   };
 
+  // Nothing to choose without the right to read them; asking anyway showed a refusal each time the menu opened.
+  if (!canRead) return null;
+
   return (
-    <Select value={currentBranchId ?? '__all__'} onValueChange={onSelect}>
-      <SelectTrigger className="h-8 text-xs">
-        <SelectValue placeholder={tx('Select branch')} />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="__all__">{tx('All branches')}</SelectItem>
-        {branches.map((b) => (
-          <SelectItem key={b.id} value={b.id}>{b.name} ({b.code})</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className="px-2 py-1.5">
+      <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+        {tx('Active Branch')}
+      </label>
+      <Select value={currentBranchId ?? '__all__'} onValueChange={onSelect}>
+        <SelectTrigger className="h-8 text-xs">
+          <SelectValue placeholder={tx('Select branch')} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">{tx('All branches')}</SelectItem>
+          {branches.map((b) => (
+            <SelectItem key={b.id} value={b.id}>{b.name} ({b.code})</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -1090,6 +1101,7 @@ export function AppShell() {
   const org = useAuthStore((s) => s.organization);
   const setOrganization = useAuthStore((s) => s.setOrganization);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
   // Permissions are cached at sign-in; refresh them so role changes (and permissions added by
   // upgrades) apply to an open session without signing out and back in.
@@ -1541,7 +1553,7 @@ export function AppShell() {
                     <ChevronDown className="hidden h-4 w-4 text-muted-foreground sm:inline" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuContent align="end" className="w-56 [&>[role=separator]+[role=separator]]:hidden">
                   <DropdownMenuLabel className="flex flex-col gap-0.5">
                     <span className="text-sm font-semibold text-foreground">
                       {user?.firstName} {user?.lastName}
@@ -1552,13 +1564,13 @@ export function AppShell() {
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   <CompanySwitcher />
-                  <div className="px-2 py-1.5">
-                    <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {tx('Active Branch')}
-                    </label>
-                    <BranchSwitcher />
-                  </div>
+                  <BranchSwitcher />
                   <DropdownMenuSeparator />
+                  {/* After the menu has closed: two layers at once leave the page unclickable. */}
+                  <DropdownMenuItem onSelect={() => setTimeout(() => setPasswordOpen(true), 50)} className="cursor-pointer">
+                    <KeyRound className="mr-2 h-4 w-4" />
+                    <span>{tx('Change password')}</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={logout} className="cursor-pointer text-destructive focus:text-destructive">
                     <LogOut className="mr-2 h-4 w-4" />
                     <span>{t('auth.signOut')}</span>
@@ -1589,6 +1601,7 @@ export function AppShell() {
       <PendingCashOperations />
       <PushBootstrap />
       <LicenseBlockedDialog />
+      <OwnPasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
       <GuidePanel />
       <TourOverlay />
     </div>

@@ -47,6 +47,7 @@ import {
   blockingOperationsForSession, replaySale, retryAndSyncFailed, discardFailed,
   type QueuedSale, type FailedSale,
 } from '@/features/pos/offline-queue';
+import { tellOutcome, waitingAmount, waitingLabel } from '@/features/pos/waiting-sale';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { usePosSettings, useTillStaff } from '@/features/pos/api';
 import type { CashSession } from './types';
@@ -111,29 +112,6 @@ const Notice: React.FC<{ tone: Tone; title: string; children?: React.ReactNode }
 
 /* ------------------------------------------------- device-queue resolution */
 
-const opLabel = (op: QueuedSale | FailedSale): string => {
-  const ep: string = op.endpoint ?? '/pos/checkout';
-  if (/checkout$/.test(ep)) return tx('Sale payment');
-  if (/settle$/.test(ep)) return tx('Table settlement');
-  if (/refund$/.test(ep)) return 'Refund';
-  if (/items$/.test(ep)) return tx('Kitchen round');
-  if (/payments$/.test(ep)) return tx('Credit collection');
-  if (/write-off$/.test(ep)) return 'Write-off';
-  return ep.replace(/^\/+|\/+$/g, '') || 'Operation';
-};
-
-const opAmount = (op: QueuedSale | FailedSale): number | null => {
-  const tenders = op.payload?.tenders;
-  if (Array.isArray(tenders) && tenders.length > 0) {
-    return tenders.reduce((s: number, t: any) => s + (Number(t?.amount) || 0), 0);
-  }
-  for (const k of ['amount', 'grossAmount', 'totalAmount']) {
-    const n = Number(op.payload?.[k]);
-    if (Number.isFinite(n) && n > 0) return n;
-  }
-  return null;
-};
-
 /** One stuck payment with its resolve actions, rendered inside the check step. */
 const DeviceOpRow: React.FC<{
   op: QueuedSale | FailedSale;
@@ -146,12 +124,12 @@ const DeviceOpRow: React.FC<{
   onDiscard: () => void;
 }> = ({ op, busy, confirmingDiscard, onStartDiscard, onCancelDiscard, onSync, onRetry, onDiscard }) => {
   const failed = !!(op as FailedSale).failedAt;
-  const amount = opAmount(op);
+  const amount = waitingAmount(op);
   return (
     <li className="rounded border border-amber-200 bg-white/70 px-2.5 py-2">
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold">
-          {opLabel(op)}
+          {waitingLabel(op)}
           {amount != null ? ` · ${orgCur()} ${Number(amount).toLocaleString()}` : ''}
         </span>
         <span className="text-[11px] text-slate-500">{dateAs(op.createdAt, { timeStyle: 'medium' })}</span>
@@ -457,11 +435,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const syncOne = async (op: QueuedSale) => {
     setBusyOp(op.idempotencyKey);
     try {
-      const outcome = await replaySale(op);
-      if (outcome.status === 'identity') toast.warning(tx('This payment was queued under a different organization — it cannot be synced from this sign-in.'));
-      else if (outcome.status === 'ok') toast.success(tx('Payment synced'));
-      else if (outcome.status === 'rejected') toast.info(tx('The server rejected it — review it in the list.'));
-      else toast.error(tx('Could not reach the server. The payment stays queued.'));
+      tellOutcome(await replaySale(op), false);
       await refreshDeviceOps();
       void recheck();
     } finally {
@@ -472,11 +446,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const retryOne = async (op: FailedSale) => {
     setBusyOp(op.idempotencyKey);
     try {
-      const outcome = await retryAndSyncFailed(op);
-      if (outcome.status === 'ok') toast.success(tx('Payment synced'));
-      else if (outcome.status === 'rejected') toast.info(tx('The server rejected it again — see the reason in the list.'));
-      else if (outcome.status === 'identity') toast.warning(tx('This payment was queued under a different organization — it cannot be synced from this sign-in.'));
-      else toast.error(tx('Could not reach the server. The payment stays queued.'));
+      tellOutcome(await retryAndSyncFailed(op), true);
       await refreshDeviceOps();
       void recheck();
     } finally {

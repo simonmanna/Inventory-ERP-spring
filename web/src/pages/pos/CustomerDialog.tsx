@@ -26,7 +26,7 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick, current
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const { data: list = [] } = useCustomers(q || undefined);
+  const { data: list } = useCustomers(q.trim() || undefined);
   const create = useCreateCustomer();
   // W5: adding a customer needs `partner:create`. Staff without it are told so instead of being offered a form the
   // server refuses.

@@ -521,6 +521,8 @@ function PosStatementView({ partnerId }: { partnerId: string }) {
   if (isLoading) return <div className="p-8"><Skeleton className="h-48 w-full" /></div>;
   if (!data) return <div className="p-8 text-center text-muted-foreground">{tx('No statement data.')}</div>;
 
+  // The limit counts everything the customer owes; the movements below are those of the till.
+  const outsideTill = Number(data.outstanding) !== Number(data.entries.at(-1)?.runningBalance ?? 0);
   const typeBadge: Record<string, string> = {
     credit_issue: 'bg-blue-50 text-blue-700',
     payment: 'bg-emerald-50 text-emerald-700',
@@ -545,6 +547,7 @@ function PosStatementView({ partnerId }: { partnerId: string }) {
           <CardContent className="pt-6">
             <div className="text-sm text-muted-foreground">{tx('Outstanding')}</div>
             <div className="text-2xl font-bold">{money(data.outstanding)}</div>
+            {outsideTill ? <div className="text-xs text-muted-foreground">{tx('Includes debts from outside the till')}</div> : null}
           </CardContent>
         </Card>
         <Card>

@@ -118,7 +118,8 @@ api.interceptors.request.use((config) => {
   // Attribute POS requests to the cashier who PINned in (the backend overrides
   // the request identity from this token; the bearer JWT still bounds the org).
   const posToken = getPosToken();
-  if (posToken) {
+  // `false`: the request is about the login itself (its password), whoever is signed in at the till.
+  if (posToken && config.headers?.['X-Pos-User'] !== false) {
     config.headers = config.headers ?? {};
     config.headers['X-Pos-User'] = posToken;
   }

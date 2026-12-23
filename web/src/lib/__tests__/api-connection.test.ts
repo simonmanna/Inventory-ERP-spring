@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { AxiosError, type AxiosAdapter } from 'axios';
+import { setPosToken } from '@/features/pos/pos-session';
 import { api, serverUnreachable } from '@/lib/api';
 import { markReachable } from '@/lib/offline/reachability';
 import { useAuthStore } from '@/stores/auth.store';
@@ -27,6 +28,19 @@ describe('a form with a file', () => {
     });
     expect(sent.config.data).toBe(form);
     expect(sent.config.headers['Content-Type']).toBe('multipart/form-data');
+  });
+});
+
+describe('whose request it is', () => {
+  const sent = async (headers?: Record<string, boolean>) => (await api.post('/auth/change-password', {}, {
+    headers, adapter: async (config) => ({ data: null, status: 200, statusText: 'OK', headers: {}, config }),
+  })).config.headers.toJSON()['X-Pos-User'];
+  afterEach(() => setPosToken(null));
+
+  it('the one of the person signed in at the till, unless it is about the login itself', async () => {
+    setPosToken('pin-token');
+    expect(await sent()).toBe('pin-token');
+    expect(await sent({ 'X-Pos-User': false })).toBeUndefined();
   });
 });
 

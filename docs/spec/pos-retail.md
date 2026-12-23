@@ -432,6 +432,18 @@ checked against the ledger. The points below came out of it. No migration, no ne
     refusal by the server ends it now, and the windows of a browser share what one of them has renewed. A PIN entered in
     the seconds after a session had run out was answered "Authentication required"; the session is renewed first.
 
+28. **A sale refused after an outage can be sent again.** *Retry* sent it under its old key, for which the server repeats
+    its first answer: raising the customer's limit, or adding the missing stock, changed nothing, and the window said
+    "Nothing left to review". A sale of which the server said that nothing was booked (`safeToRetry`) now goes out under a
+    new key, keeps its reference and the time it was sold, and the till says at once whether it was booked. Without that
+    word the key stays. A manager's approval counts for the old key and for ten minutes only: a sale that waited longer
+    comes to the review instead of being refused every 15 seconds, and is rung up again with a new approval. A refused
+    payment that its cart has back is no longer in the review as well, where it could be sold a second time. The list names
+    the sale and its total, also of a sale on account (it showed an address of the API and no amount).
+29. **Customers are found without a connection.** The till keeps the active customers (500, by name) and looks in them until
+    the server answers; the search asked the server only, and said "No customers found". Archived customers and suppliers
+    are not offered any more. A phone number is found however it is written.
+
 The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
 flow is unchanged. *Print Bill* there no longer reports "Bill already printed" for the bill it has just registered, and
 prints nothing more where the shop's network printer has printed it. A bill printed before is shown as a copy, which a

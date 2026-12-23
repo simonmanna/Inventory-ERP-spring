@@ -656,9 +656,16 @@ public class InvoiceService {
         return doc;
     }
 
+    private void lockSource(String id) {
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.lockSource(id));
+        }
+    }
+
     /** Post (stock issue for tracked lines + AR / revenue / tax entry). */
     @Transactional
     public Map<String, Object> post(String id) {
+        lockSource(id);
         Map<String, Object> doc = builder.document(id, "sales_invoice");
         if (doc == null) {
             throw ApiException.notFound("Invoice not found");
@@ -872,7 +879,9 @@ public class InvoiceService {
             postGuards.orderedStream().forEach(g -> g.beforeCancelLocks(id));
         }
         // Owner request 2026-11-29: customer deposits applied to the invoice go back to their deposits (the application
-        // payment is voided, the amount re-opens on the deposit) instead of blocking the cancel.
+        // payment is voided, the amount re-opens on the deposit) instead of blocking the cancel. The sale is locked
+        // before them.
+        lockSource(id);
         List<Map<String, Object>> released = releaseDepositApplications(id, (String) doc.get("documentNumber"), reason);
         // Lock before reading what is settled against it: a payment allocation or credit note locks the invoice too.
         jdbc.sql("SELECT id FROM \"Document\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())

@@ -252,7 +252,7 @@ const TerminalPage: React.FC = () => {
    * store_credit tender tile in PaymentDialog). */
   const { data: storeCredit } = useStoreCredit(customer?.id);
   /* House-account standing — drives the Charge dialog's credit panel. */
-  const { data: creditInfo } = useCreditInfo(customer?.id);
+  const { data: creditInfo } = useCreditInfo(customer?.id, useCartStore((s) => s.orderId));
 
   /* ============== Discounts ============== */
   const [showDiscount, setShowDiscount] = useState(false);
