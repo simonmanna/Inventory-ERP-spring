@@ -17192,6 +17192,7 @@
   "Sign-offs": "Idhini",
   "Signature": "Sahihi",
   "Signed by": "Imesainiwa na",
+  "Signed in at the till": "Aliyeingia kwenye rejista",
   "Signed on": "Imesainiwa tarehe",
   "Signing secret: {{v1}}…": "Siri ya kusaini: {{v1}}…",
   "Signs them out everywhere, and the revocation reaches offline terminals on their next sync so the PIN stops working there too.": "Inawatoa kila mahali, na ubatilishaji unafika kwenye terminal zisizo mtandaoni katika usawazishaji wao ujao hivyo PIN inaacha kufanya kazi huko pia.",

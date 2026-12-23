@@ -101,7 +101,10 @@ export function ChangePasswordDialog({ open, onOpenChange, save }: Props) {
   );
 }
 
-/** For a login of the office. The change ends every session of the login, this one too, so it asks to sign in again. */
+/**
+ * The password of the login whose name the user menu shows, also while a colleague is signed in at the till with a PIN.
+ * The change ends every session of the login, this one too, so it asks to sign in again.
+ */
 export function OwnPasswordDialog({ open, onOpenChange }: Omit<Props, 'save'>) {
   const clear = useAuthStore((s) => s.clear);
   const navigate = useNavigate();
@@ -110,7 +113,7 @@ export function OwnPasswordDialog({ open, onOpenChange }: Omit<Props, 'save'>) {
       open={open}
       onOpenChange={onOpenChange}
       save={async (input) => {
-        await api.post('/auth/change-password', input);
+        await api.post('/auth/change-password', input, { headers: { 'X-Pos-User': false } });
         notify.success(tx('Password changed — please sign in again'));
         clear();
         navigate('/login', { replace: true });

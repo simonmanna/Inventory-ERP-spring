@@ -17192,6 +17192,7 @@
   "Sign-offs": "",
   "Signature": "",
   "Signed by": "",
+  "Signed in at the till": "المسجَّل على هذا الصندوق",
   "Signed on": "",
   "Signing secret: {{v1}}…": "",
   "Signs them out everywhere, and the revocation reaches offline terminals on their next sync so the PIN stops working there too.": "",
