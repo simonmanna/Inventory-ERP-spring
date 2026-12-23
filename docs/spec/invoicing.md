@@ -353,6 +353,15 @@ These are additive routes the owner asked for. Nest has no counterpart.
 - `GET/POST /opening-balances`. Permissions are `opening_balance:read` and `opening_balance:post`, and the POST
   requires an `Idempotency-Key`. GL lines post as one `GEN` entry, and any difference goes to `retained_earnings`.
   Customer and supplier balances become posted invoices and bills, tagged `sourceType = opening_balance`.
+- `/opening-balances/migration`, `/preview` and `/entries` ([ADR-S108](../adr/ADR-S108-opening-balances-and-migration.md),
+  step 1): a company that moves from its old books sets a cut-off date, enters old customer debts and advances, and has
+  them approved. Routes, permissions and rules are in the ADR. Off until `OPENING_BALANCE_MIGRATION_ENABLED=true`.
+  - Once a cut-off date is set, `POST /opening-balances` answers 409.
+  - An old invoice is a document with `sourceType = opening_balance`, `sourceId` = its entry and the number
+    `OB-<year>-<n>-<line>`. It moves through the transitions `post_opening` and `cancel_opening`, which need no permission
+    of their own and refuse every other document. No `invoice.created` or `invoice.posted` is published for it.
+  - An old advance is a customer deposit with `source = opening_balance`. It cannot be used or refunded while the VAT
+    status of its line is `unknown` or `declared`, and it is reversed in its entry, not with `/void`.
 - `GET /reports/tax/summary?from&to&branchId` (`report:accounting`) shows output tax and input tax by tax, the
   net amount payable, and a GL cross-check.
 - `GET /reports/ar/customers/:id/statement[.pdf]`, `POST …/statement/email` and

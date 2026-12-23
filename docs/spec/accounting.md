@@ -419,8 +419,9 @@ Where Nest behaves the same, the change is a deliberate deviation from the refer
   in base with no currency. V499 adds `NOT VALID` CHECK constraints: non-negative amounts, never debit and credit on one
   line.
 - **G-7 / G-8.** Reverse and draft approval lock the entry row; approval re-checks the draft's accounts.
-- **G-9.** Opening balances refuse accounts that do not allow manual posting (inventory, tax and other control
-  accounts), as manual journals do.
+- **G-9.** Opening balances refuse accounts that do not allow manual posting, as manual journals do. (Corrected
+  2026-12-23: this named inventory and tax accounts, but the chart of a new company allows manual posting on them, so they
+  are accepted there. Only an account that is closed to manual posting is refused.)
 - `POST /fx-revaluations` is `@Idempotent` (answers 200, not 201).
 - **U-1.** `POST /accounts` requires `categoryId` only for a postable account (`isPostable` not `false`), with the same
   messages; a group account is created without one (Nest required it always and also forbade it on a group, so groups
@@ -1285,7 +1286,8 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - FX rate policy saves;
   - stated rates let through beyond tolerance by a `currency:rate_override` (entity `FxRateOverride`).
 - **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V827
-  for existing ones; existing roles with those names are untouched).
+  for existing ones; existing roles with those names are untouched). V892 adds the opening-balance permissions of
+  ADR-S108 to them (and to Sales Manager) where a company still has them.
 - **Evidence guards** (V826):
   - `TaxSettlement` cannot be updated or deleted, except being reversed once (`reversedAt`, `reversedBy` and
     `reversalJournalEntryId` set while empty);
@@ -1902,3 +1904,32 @@ Review of money accounts, statement import and bank reconciliation. Migration V8
 - The accounts screens show a foreign account's balance in its own currency beside its book value. Its ledger does too:
   `foreignAmount` and `foreignRunningBalance` on `/accounts/cash-flow/:id/transactions` (null on a company-currency account
   and on one whose foreign balance is not designated yet; a revaluation moves only the book value).
+
+## Opening entries and the two dates (ADR-S108, step 1)
+
+[ADR](../adr/ADR-S108-opening-balances-and-migration.md). No Nest counterpart; nothing changes for a company without a
+cut-off date.
+
+- **`JournalEntry.balanceDate`** (V890, nullable): the position an opening entry describes, 00:00 on the cut-off date in
+  the company's time zone. Every other entry leaves it empty. `postingDate` keeps its meaning and decides periods, locks,
+  ledger balances and the tie-outs. Reports ask for the balance date to tell an opening balance from a movement, never for
+  the type of the journal.
+- **`PostingService.postOpening(request, balanceDate)`** is the only writer of that field. It is `post` with these
+  additions: balance sheet accounts only, not before the cut-off date is reached, and the posting time is the balance date,
+  or now when that day is closed. A replay answers with the entry that exists, as always. `reverse` copies the balance date.
+- **Opening Balance Equity** (mapping `opening_balance_equity`, account 3900) is refused in every entry that is not an
+  opening entry or the reversal of one: "Account 3900 Opening Balance Equity only takes the balances brought from the old
+  books; choose another account". The migration remembers its account, so a later change of the mapping does not matter. The
+  check looks it up only when an entry uses an equity account.
+- **`OpeningEntries`** gives the four services that open balances their other side: Opening Balance Equity and the journal
+  `OPENING` while the migration is open, else the `retained_earnings` mapping and the journal they used before.
+- **`PeriodControlsService.lockThrough(day)`** moves the books lock forward to the day before the cut-off date, never back,
+  with the checks and the audit row of the period controls.
+- **Time zone:** `TimeZoneLock` also refuses a zone that would move the balance date of a standing opening entry to another
+  day. A zone further east keeps the day and is allowed; entries posted from then on use the new midnight.
+- **I30 `opening_balances`** (nightly and live): the balance date of every opening entry that stands lies on the cut-off
+  date, a reversal has that of its original, and both touch balance sheet accounts only; no other entry touches
+  Opening Balance Equity, or lies before the cut-off date while an opening entry stands. Skipped in a company without a
+  migration. That an entry is never posted before its balance date is a CHECK of the table.
+- Tests: `OpeningMigrationIT`, `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`; nothing else changes:
+  `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`.

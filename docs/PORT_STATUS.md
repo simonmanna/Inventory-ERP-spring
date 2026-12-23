@@ -2551,6 +2551,25 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - Tests: `PosBelowCostIT` (12), `PosCashRoundingIT` (8); web `sale-approval`, `retail-till`, `retail-extras`,
   `offline-queue`, `handover-start`, `handover-slip`
 
+## Opening balances and the move from the old books (ADR-S108, V890–V899 reserved; no Nest counterpart)
+
+[ADR](adr/ADR-S108-opening-balances-and-migration.md). One step per pull request; steps 1 to 3 are merged and deployed
+together. Off on an installation until `OPENING_BALANCE_MIGRATION_ENABLED`.
+- [x] Step 1: balance date on opening entries, cut-off date, Opening Balance Equity (3900), entries for old customer debts
+  and advances with preview, approval, correction and reversal, duplicate check, integrity check I30 (V890–V892). Permissions
+  `opening_balance:create`, `:approve`, `:close`; pair `opening_balance` (off by default); event `opening_balance.posted`
+  - [x] GET and PUT /api/v1/opening-balances/migration — OpeningBalanceEntriesController
+  - [x] POST /api/v1/opening-balances/preview
+  - [x] GET, POST /api/v1/opening-balances/entries; GET, PUT /api/v1/opening-balances/entries/{id}
+  - [x] POST /api/v1/opening-balances/entries/{id}/approve, /return, /cancel, /reverse, /lines/{lineId}/vat
+  - Existing routes: `POST /opening-balances` answers 409 once a cut-off date is set. Opening count, opening stock import and
+    asset import post to 3900 while a migration is open. Unchanged without a cut-off date
+- [ ] Step 2a: old balances are no sales; the two dates in every report
+- [ ] Step 2b: old debts stay quiet until finishing; VAT on old advances
+- [ ] Step 3: customer screens; step 4: Excel; steps 5a and 5b: finishing, late balances; step 6: the other areas
+- Tests: `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`, `OpeningMigrationIT`; nothing changes without a migration:
+  `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`
+
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 
 No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.
