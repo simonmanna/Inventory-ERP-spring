@@ -426,8 +426,11 @@ public class PosSplitService {
             Map<String, Object> genDto = new LinkedHashMap<>();
             genDto.put("expectedTotal", due);
             genDto.put("cashSessionId", cashSessionId);
-            if (dto.get("occurredAt") != null) {
-                genDto.put("occurredAt", dto.get("occurredAt"));
+            // R-series: a manager's approval of this bill (a discount over the limit, a line below cost)
+            for (String k : List.of("occurredAt", "overrideById", "overridePin", "belowCostReason")) {
+                if (dto.get(k) != null) {
+                    genDto.put(k, dto.get(k));
+                }
             }
             Map<String, Object> invoice = billing.generatePosInvoice((String) billOrder.get("id"), genDto, true);
             Map<String, Object> pay = billing.receivePayment((String) invoice.get("id"), dto, true);

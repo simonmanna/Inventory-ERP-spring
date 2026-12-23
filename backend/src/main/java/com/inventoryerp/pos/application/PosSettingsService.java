@@ -5,6 +5,8 @@ import static com.inventoryerp.pos.application.PosSql.org;
 
 import com.inventoryerp.core.domain.Product;
 import com.inventoryerp.inventory.domain.StockItem;
+import com.inventoryerp.kernel.audit.AuditService;
+import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.domain.MenuItem;
@@ -27,6 +29,7 @@ public class PosSettingsService {
     private final JdbcClient jdbc;
     private final PricingPolicy pricing;
     private final ReceiptHeader receiptHeader;
+    private final AuditService audit;
     private com.inventoryerp.core.application.UomConversionService uom;
 
     /** R-series: pack quantities in the sales unit (setter: keeps the constructor unchanged). */
@@ -35,7 +38,8 @@ public class PosSettingsService {
         this.uom = uom;
     }
 
-    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing, ReceiptHeader receiptHeader) {
+    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing, ReceiptHeader receiptHeader, AuditService audit) {
+        this.audit = audit;
         this.jdbc = jdbc;
         this.pricing = pricing;
         this.receiptHeader = receiptHeader;
@@ -354,7 +358,30 @@ public class PosSettingsService {
         return Boolean.TRUE.equals(getPosSettings().get("sharedDrawer"));
     }
 
+    /** The settings a save changed, old and new, in the audit trail: they decide what a till may do without a manager. */
+    private void auditChange(String orgId, Map<String, Object> before, Map<String, Object> after) {
+        Map<String, Object> old = new LinkedHashMap<>();
+        Map<String, Object> now = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : after.entrySet()) {
+            Object was = before.get(e.getKey());
+            if (!same(was, e.getValue())) {
+                old.put(e.getKey(), was);
+                now.put(e.getKey(), e.getValue());
+            }
+        }
+        if (!now.isEmpty()) {
+            audit.recordWithCommand(AuditInput.of("PosSettings", orgId, "update", old, now));
+        }
+    }
+
+    private static boolean same(Object a, Object b) {
+        String x = EntityJson.toJson(a);
+        String y = EntityJson.toJson(b);
+        return java.util.Objects.equals(x == null ? null : EntityJson.tree(x), y == null ? null : EntityJson.tree(y));
+    }
+
     /** Merge {@code dto} into the module config; mirror {@code posMode} as the {@code pos.mode} setting. */
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> updatePosSettings(Map<String, Object> dto) {
         String orgId = org();
         Map<String, Object> existing = moduleConfig(orgId);
@@ -408,6 +435,7 @@ public class PosSettingsService {
                         + " \"enabledAt\") VALUES (?, ?, 'pos', true, ?::jsonb, " + NOW + ") ON CONFLICT (\"organizationId\","
                         + " \"moduleName\") DO UPDATE SET config = EXCLUDED.config")
                 .params(UUID.randomUUID().toString(), orgId, json).update();
+        auditChange(orgId, existing == null ? Map.of() : existing, config);
         Object posMode = dto.get("posMode");
         if (PosSql.truthy(posMode)) {
             String value = EntityJson.toJson(posMode);

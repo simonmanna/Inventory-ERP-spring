@@ -24,6 +24,9 @@ import {
 import type { PaymentTender } from '@/features/pos/types';
 import type { ChangeLegInput } from './types';
 import { changeText } from '@/features/pos/till-currency';
+import { approvalAsked, namedIn, type ApprovalKind } from '@/features/pos/sale-approval';
+import { apiErrorMessage } from '@/lib/api-error';
+import { OverrideDialog, type OverrideResult } from './OverrideDialog';
 import { tx } from '@/lib/i18n/tx';
 
 const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
@@ -59,6 +62,8 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
   const [qtyByLine, setQtyByLine] = useState<Record<string, number>>({});
   const [payingBill, setPayingBill] = useState<SplitBill | null>(null);
   const [receipt, setReceipt] = useState<{ invoiceId: string; invoiceNumber?: string; receiptHtml?: string } | null>(null);
+  /** The approval the server asked for while a bill was being paid (a line below cost, a discount over the limit). */
+  const [approval, setApproval] = useState<{ kinds: ApprovalKind[]; named: string; answer: (r: OverrideResult | null) => void } | null>(null);
 
   const bills = state?.bills ?? [];
   const lines = state?.lines ?? [];
@@ -139,10 +144,23 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
 
   const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number; change?: ChangeLegInput[]; tip?: TipInput }) => {
     if (!payingBill) return;
-    const res = await settleBill.mutateAsync({
+    const pay = (given: OverrideResult | null) => settleBill.mutateAsync({
       billId: payingBill.id, tableId, tenders: input.tenders, cashSessionId, amountTendered: input.amountTendered, change: input.change, expectedTotal: payingBill.totalAmount,
-      tip: input.tip,
+      tip: input.tip, overrideById: given?.managerId, overridePin: given?.pin, belowCostReason: given?.reason,
     });
+    // A refusal that wants a manager booked nothing: ask, and pay again. One answer covers everything asked so far.
+    const settle = async (given: OverrideResult | null, asked: ApprovalKind[]): ReturnType<typeof pay> => {
+      try { return await pay(given); } catch (e) {
+        const msg = apiErrorMessage(e, ''), kind = approvalAsked(msg);
+        if (!kind || asked.includes(kind)) throw e;
+        const kinds: ApprovalKind[] = kind === 'below_cost' ? [kind, ...asked] : [...asked, kind];
+        const answer = await new Promise<OverrideResult | null>((resolve) => setApproval({ kinds, named: kind === 'below_cost' ? namedIn(msg) : '', answer: resolve }));
+        setApproval(null);
+        if (!answer) throw e;
+        return settle(answer, kinds);
+      }
+    };
+    const res = await settle(null, []);
     toast.success(tx('{{label}} paid — change {{v2}}', { label: payingBill.label, v2: changeText(res, fmt) }));
     setPayingBill(null);
     if (res.invoiceId) setTimeout(() => setReceipt({ invoiceId: res.invoiceId, invoiceNumber: res.invoiceNumber, receiptHtml: res.receiptHtml }), 100);
@@ -342,6 +360,16 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
           cashSessionId={cashSessionId}
         />
       ) : null}
+
+      <OverrideDialog
+        open={!!approval}
+        kind={approval?.kinds[0] ?? 'discount'}
+        alsoKinds={approval?.kinds.slice(1)}
+        title={approval?.kinds[0] === 'below_cost' ? tx('Manager approval: selling below cost') : undefined}
+        details={approval?.named ? [approval.named] : undefined}
+        onClose={() => approval?.answer(null)}
+        onVerified={(result) => approval?.answer(result)}
+      />
 
       {/* Per-bill receipt */}
       {receipt ? (

@@ -146,12 +146,78 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
   return out.join('\n');
 }
 
-export function buildClosingStatementHtml(p: ClosingStatementInput): string {
-  const text = buildClosingStatementText(p);
+/** A shift handed over in the middle of the day: who gave the till to whom, who approved it, and the cash that went along. */
+export interface HandoverSlipInput {
+  /** The shift that ended; the server prints the slip of a shift that is closed. */
+  outgoingSessionId: string;
+  registerName?: string | null;
+  shiftOpenedAt?: string | null;
+  handedOverAt?: string | null;
+  outgoingCashierName?: string | null;
+  incomingCashierName?: string | null;
+  approvedByName?: string | null;
+  openingFloat?: number | string | null;
+  /** Left out where the count is blind: the cashier's copy then has only what was counted. */
+  expected?: number | string | null;
+  counted?: number | string | null;
+  difference?: number | string | null;
+  varianceReason?: string | null;
+  carriedOpenOrders?: number | null;
+  currencies?: Array<{ currency: string; expected?: number | string | null; counted?: number | string | null; difference?: number | string | null }>;
+}
+
+const plus = (n: number, amount: (v: number) => string) => (n > 0 ? '+' : '') + amount(n);
+/** Words over as many rows as they need. */
+const wrap = (s: string): string[] => s.trim().split(/\s+/).reduce<string[]>((rows, w) => {
+  const last = rows[rows.length - 1];
+  if (last != null && (last + ' ' + w).length <= W) rows[rows.length - 1] = last + ' ' + w;
+  else rows.push(w.slice(0, W));
+  return rows;
+}, []);
+
+export function buildHandoverSlipText(p: HandoverSlipInput): string {
+  const name = (s: string | null | undefined) => (s || '—').slice(0, 26);
+  const out: string[] = ['='.repeat(W)];
+  if (orgName()) out.push(center(orgName().toUpperCase()));
+  out.push(center(tx('SHIFT HANDOVER')));
+  out.push('-'.repeat(W));
+  if (p.registerName) out.push(two(tx('Register'), name(p.registerName)));
+  if (p.shiftOpenedAt) out.push(two(tx('Shift opened'), when(p.shiftOpenedAt)));
+  out.push(two(tx('Handed over'), when(p.handedOverAt)));
+  out.push('-'.repeat(W));
+  out.push(two(tx('Outgoing cashier'), name(p.outgoingCashierName)));
+  out.push(two(tx('Incoming cashier'), name(p.incomingCashierName)));
+  out.push(two(tx('Approved by'), name(p.approvedByName)));
+  out.push('-'.repeat(W));
+  if (p.openingFloat != null) out.push(two(tx('Opening Float'), cur(p.openingFloat)));
+  if (p.expected != null) out.push(two(tx('Cash Expected'), cur(p.expected)));
+  out.push(two(tx('Cash Counted'), cur(p.counted)));
+  if (p.difference != null) out.push(two(tx('Difference'), plus(Number(p.difference), cur)));
+  for (const c of p.currencies ?? []) {
+    const amt = (n: number | string | null | undefined) => `${c.currency} ${money(n)}`;
+    if (c.expected != null) out.push(two(`${c.currency} ${tx('Expected')}`, amt(c.expected)));
+    if (c.counted != null) out.push(two(`${c.currency} ${tx('Counted')}`, amt(c.counted)));
+    if (c.difference != null) out.push(two(`${c.currency} ${tx('Difference')}`, plus(Number(c.difference), amt)));
+  }
+  if (p.varianceReason) out.push(...wrap(`${tx('Reason')}: ${p.varianceReason}`));
+  out.push('-'.repeat(W));
+  out.push(two(tx('Cash handed over'), cur(p.counted)));
+  if (p.carriedOpenOrders) out.push(two(tx('Open orders handed over'), String(p.carriedOpenOrders)));
+  out.push('-'.repeat(W));
+  for (const who of [tx('Outgoing cashier'), tx('Incoming cashier'), tx('Manager')]) out.push('', `${who}:`, '', '_'.repeat(W));
+  out.push('', two(tx('Printed'), when(new Date().toISOString())));
+  out.push('='.repeat(W));
+  return out.join('\n');
+}
+
+export const buildClosingStatementHtml = (p: ClosingStatementInput): string => ticketHtml(buildClosingStatementText(p), 'Closing Statement');
+
+/** The ticket on its 72 mm paper, for the preview and for printing through the browser. */
+export function ticketHtml(text: string, title: string): string {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Closing Statement</title>
+<html><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { margin:0; padding:0; width:72mm; height:auto; }

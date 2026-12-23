@@ -25,17 +25,19 @@ import {
   useXReport, useZReport, useSalesByHour, useTopItems, useOpenSession, useSalesSummary,
   useSoldItems, useSalesReport, useOrderReport, useCashierReport, useCashierShiftSummary,
   useWaiterReport, useItemsByGroup, useItemsByServer, useItemSales, useReportFilterOptions, useOpenTills,
+  useBelowCostSales, useShiftHandovers,
 } from './api';
 import type {
   XReport as XReportType, SalesSummaryReport, SoldItem, SalesReportRow, OrderReportRow,
   CashierReportRow, CashierShiftSummaryRow, WaiterReportRow, ItemsByGroupRow, ItemSalesReport,
-  ItemsByServerReport, ItemsByServerRow, ReportFilterOptions,
+  ItemsByServerReport, ItemsByServerRow, ReportFilterOptions, BelowCostRow, ShiftHandoverRow,
 } from './types';
+import { printHandoverSlip } from './HandoverSlip';
 import ReportFilterBar, { emptyFilters, scopedFilters } from './ReportFilterBar';
 import type { ReportFilterField, ReportFilterState } from './ReportFilterBar';
 import ReportTable, { ShopReports } from './ReportTable';
 import type { ReportColumn } from './ReportTable';
-import { sumMoney, fmtDate, fmtTime, humanise } from './report-utils';
+import { sumMoney, fmtDate, fmtDateTime, fmtTime, humanise } from './report-utils';
 import './pos-pro.css';
 import { ccyAmount } from '@/features/pos/till-currency';
 import type { ReconCurrency } from '@/features/pos/session-reconciliation';
@@ -65,7 +67,7 @@ const totalRows = (n: number) => `${tx('Total')} (${n})`;
 type TabId =
   | 'sales' | 'items' | 'item-sales' | 'items-by-group' | 'items-by-server' | 'orders' | 'cashier'
   | 'cashier-summary' | 'waiter' | 'daily' | 'weekly' | 'monthly' | 'hourly'
-  | 'top' | 'x' | 'z';
+  | 'top' | 'below-cost' | 'handovers' | 'x' | 'z';
 
 /**
  * Which filters each tab supports. This is the contract: a field listed here is
@@ -87,6 +89,8 @@ const TAB_FIELDS: Record<TabId, readonly ReportFilterField[]> = {
   monthly: ['waiter', 'payment', 'orderType'],
   hourly: ['waiter', 'payment', 'orderType'],
   top: ['category', 'waiter', 'payment', 'orderType'],
+  'below-cost': ['cashier', 'search'],
+  handovers: ['register'],
   x: [],
   z: [],
 };
@@ -132,6 +136,8 @@ const tabs = (shop: boolean): Array<{ id: TabId; label: string }> => [
   { id: 'monthly', label: tx('Monthly Sales') },
   { id: 'hourly', label: tx('Sales by hour') },
   { id: 'top', label: tx('Top items') },
+  { id: 'below-cost', label: tx('Sales Below Cost') },
+  { id: 'handovers', label: tx('Shift Handovers') },
   { id: 'x', label: tx('X-Report') },
   { id: 'z', label: tx('Z-Report') },
 ];
@@ -204,11 +210,13 @@ const ReportsPage: React.FC = () => {
   const daily = useSalesSummary(fromDate, toDate, 'day', scoped, tab === 'daily');
   const weekly = useSalesSummary(fromDate, toDate, 'week', scoped, tab === 'weekly');
   const monthly = useSalesSummary(fromDate, toDate, 'month', scoped, tab === 'monthly');
+  const belowCost = useBelowCostSales(fromDate, toDate, scoped, tab === 'below-cost');
+  const handovers = useShiftHandovers(fromDate, toDate, scoped, tab === 'handovers');
 
   const active: Record<TabId, { data?: any; isLoading: boolean; isFetching: boolean; refetch: () => void; error?: unknown }> = {
     x, z, hourly, top, sales, items, 'item-sales': itemSales, 'items-by-group': itemsByGroup,
     'items-by-server': itemsByServer,
-    orders, cashier, 'cashier-summary': shifts, waiter, daily, weekly, monthly,
+    orders, cashier, 'cashier-summary': shifts, waiter, daily, weekly, monthly, 'below-cost': belowCost, handovers,
   } as any;
   const current = active[tab];
 
@@ -339,6 +347,10 @@ const ReportsPage: React.FC = () => {
               groupBy={serverGroupBy}
               onGroupBy={setServerGroupBy}
             />
+          ) : tab === 'below-cost' ? (
+            <BelowCostView rows={belowCost.data ?? []} loading={belowCost.isLoading} range={filters} />
+          ) : tab === 'handovers' ? (
+            <HandoversView rows={handovers.data ?? []} loading={handovers.isLoading} range={filters} />
           ) : tab === 'items' ? (
             <ItemsReportView items={(items.data as SoldItem[]) ?? []} loading={items.isLoading} range={filters} />
           ) : (
@@ -823,6 +835,115 @@ const CashierShiftSummaryView: React.FC<{ rows: CashierShiftSummaryRow[]; loadin
             cell: (r) => diffCell(r.difference), text: (r) => (r.difference == null ? '—' : num(r.difference)), pdf: (r) => (r.difference == null ? '—' : fmt(r.difference)),
             footer: () => diffCell(String(variance)),
           },
+        ]}
+      />
+    </div>
+  );
+};
+
+/* ============== Sales below cost ============== */
+
+/** What an offline till's sale came without, in words; the server's own words for anything newer. */
+const belowCostProblem = (problem?: string | null) => ({
+  'no manager approval': tx('Sold offline without approval'),
+  'manager approval not verified': tx('Sold offline, approval could not be checked'),
+  'no reason': tx('Sold offline without a reason'),
+}[problem ?? ''] ?? problem ?? tx('Not approved'));
+
+const BelowCostView: React.FC<{ rows: BelowCostRow[]; loading: boolean; range: Range }> = ({ rows, loading, range }) => {
+  // What an item costs is not for everybody who may see the sales: without that right the columns are not there.
+  const costs = rows.some((r) => r.cost != null);
+  const open = rows.filter((r) => !r.approved).length;
+  const sales = new Set(rows.map((r) => r.invoiceId)).size;
+  const columns: Array<ReportColumn<BelowCostRow>> = [
+    { key: 'date', header: tx('Date'), sort: (r) => r.saleDate ?? '', cell: (r) => <span className="whitespace-nowrap text-sm">{fmtDateTime(r.saleDate)}</span>, text: (r) => fmtDateTime(r.saleDate), footer: () => totalRows(rows.length) },
+    { key: 'sale', header: tx('Sale'), sort: (r) => r.invoiceNumber, cell: (r) => <span className="font-mono text-sm">{r.invoiceNumber}</span>, text: (r) => r.invoiceNumber },
+    { key: 'till', header: tx('Till'), sort: (r) => r.registerName ?? '', cell: (r) => <span className="text-sm">{r.registerName ?? '—'}</span>, text: (r) => r.registerName ?? '—' },
+    { key: 'cashier', header: tx('Cashier'), sort: (r) => r.cashierName ?? '', cell: (r) => <span className="text-sm">{r.cashierName ?? '—'}</span>, text: (r) => r.cashierName ?? '—' },
+    { key: 'item', header: tx('Item'), sort: (r) => r.description ?? '', cell: (r) => <span className="text-sm">{r.description ?? '—'}</span>, text: (r) => r.description ?? '—' },
+    { key: 'qty', header: tx('Qty'), align: 'right', sort: (r) => Number(r.quantity), cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => qty(r.quantity) },
+    { key: 'net', header: tx('Sold for (before tax)'), align: 'right', sort: (r) => Number(r.net), cell: (r) => money(r.net), text: (r) => num(r.net), pdf: (r) => fmt(r.net), footer: totalOf((r: BelowCostRow) => r.net) },
+    ...(costs ? [
+      { key: 'cost', header: tx('Cost'), align: 'right', sort: (r) => Number(r.cost ?? 0), cell: (r) => money(r.cost), text: (r) => num(r.cost), pdf: (r) => fmt(r.cost), footer: totalOf((r: BelowCostRow) => r.cost) },
+      { key: 'loss', header: tx('Loss'), align: 'right', sort: (r) => Number(r.loss ?? 0), cell: (r) => <span className="font-mono font-bold text-rose-600">{fmt(r.loss)}</span>, text: (r) => num(r.loss), pdf: (r) => fmt(r.loss), footer: totalOf((r: BelowCostRow) => r.loss) },
+    ] satisfies Array<ReportColumn<BelowCostRow>> : []),
+    { key: 'reason', header: tx('Reason'), sort: (r) => r.reason ?? '', cell: (r) => <span className="text-sm">{r.reason ?? '—'}</span>, text: (r) => r.reason ?? '—' },
+    {
+      key: 'approved', header: tx('Approved by'), sort: (r) => (r.approved ? r.approvedByName ?? '' : ''),
+      cell: (r) => (r.approved ? <span className="text-sm">{r.approvedByName ?? '—'}</span>
+        : <span className="text-sm font-semibold text-rose-600">{belowCostProblem(r.problem)}</span>),
+      text: (r) => (r.approved ? r.approvedByName ?? '—' : belowCostProblem(r.problem)),
+    },
+  ];
+  return (
+    <div className="space-y-4">
+      <div className="pos-report-grid">
+        <ReportCard title={tx('Items sold below cost')} value={String(rows.length)} sub={salesCount(sales)} />
+        {costs ? <ReportCard title={tx('Loss')} value={fmt(sumMoney(rows, (r) => r.loss))} sub={tx('cost less what the items brought in, before tax')} /> : null}
+        <ReportCard title={tx('Without approval')} value={String(open)} sub={open ? tx('Sold while the till was offline: check these') : tx('Every one approved by a manager')} />
+      </div>
+      <ReportTable<BelowCostRow>
+        title={heading(tx('Sales Below Cost'), range)}
+        note={tx('One row for each item sold for less than it cost at that moment. A sale refunded later stays in the list.')}
+        rows={rows} loading={loading}
+        exportName={`sales-below-cost-${suffix(range)}`}
+        emptyMessage={tx('Nothing was sold below cost in these days.')}
+        initialSortKey="date"
+        rowKey={(r, i) => `${r.invoiceId}-${i}`}
+        columns={columns}
+      />
+    </div>
+  );
+};
+
+/* ============== Shift handovers ============== */
+
+const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; range: Range }> = ({ rows, loading, range }) => {
+  const short = rows.filter((r) => Number(r.difference ?? 0) < 0).length;
+  const over = rows.filter((r) => Number(r.difference ?? 0) > 0).length;
+  const person = (key: string, header: string, pick: (r: ShiftHandoverRow) => string | null): ReportColumn<ShiftHandoverRow> => ({
+    key, header, sort: (r) => pick(r) ?? '', cell: (r) => <span className="text-sm">{pick(r) ?? '—'}</span>, text: (r) => pick(r) ?? '—',
+  });
+  const cash = (key: string, header: string, pick: (r: ShiftHandoverRow) => string | null): ReportColumn<ShiftHandoverRow> => ({
+    key, header, align: 'right', sort: (r) => Number(pick(r) ?? 0), cell: (r) => (pick(r) == null ? '—' : money(pick(r))),
+    text: (r) => (pick(r) == null ? '—' : num(pick(r))), pdf: (r) => (pick(r) == null ? '—' : fmt(pick(r))),
+  });
+  /** A drawer of another currency has its count next to the cash, in its own currency. */
+  const others = (r: ShiftHandoverRow) => (r.currencies ?? []).filter((c) => c.counted != null).map((c) => ccyAmount(Number(c.counted), c.currency)).join(', ');
+  return (
+    <div className="space-y-4">
+      <div className="pos-report-grid">
+        <ReportCard title={tx('Handovers')} value={String(rows.length)} />
+        <ReportCard title={tx('Cash variance')} value={fmt(sumMoney(rows, (r) => r.difference))} sub={tx('{{short}} short · {{over}} over', { short, over })} />
+      </div>
+      <ReportTable<ShiftHandoverRow>
+        title={heading(tx('Shift Handovers'), range)}
+        note={tx('Who gave the till to whom, who approved it, and the cash counted at that moment. The counted cash is what the next cashier starts with.')}
+        rows={rows} loading={loading}
+        exportName={`shift-handovers-${suffix(range)}`}
+        emptyMessage={tx('No shift was handed over in these days.')}
+        initialSortKey="at"
+        rowKey={(r) => r.incomingSessionId}
+        columns={[
+          { key: 'at', header: tx('Handed over'), sort: (r) => r.handedOverAt, cell: (r) => <span className="whitespace-nowrap text-sm">{fmtDateTime(r.handedOverAt)}</span>, text: (r) => fmtDateTime(r.handedOverAt) },
+          person('till', tx('Till'), (r) => r.registerName),
+          person('outgoing', tx('Outgoing cashier'), (r) => r.outgoingCashierName),
+          person('incoming', tx('Incoming cashier'), (r) => r.incomingCashierName),
+          person('approvedBy', tx('Approved by'), (r) => r.approvedByName),
+          cash('opening', tx('Opening Cash'), (r) => r.openingFloat),
+          cash('expected', tx('Expected Cash'), (r) => r.expected),
+          { ...cash('counted', tx('Cash handed over'), (r) => r.counted), cell: (r) => <>{moneyBold(r.counted)}{others(r) ? <div className="text-xs text-slate-500">{others(r)}</div> : null}</> },
+          {
+            ...cash('difference', tx('Difference'), (r) => r.difference),
+            cell: (r) => <span className={'font-mono ' + (Number(r.difference) < 0 ? 'text-rose-600' : Number(r.difference) > 0 ? 'text-emerald-600' : '')}>{fmt(r.difference)}</span>,
+          },
+          person('why', tx('Reason'), (r) => r.varianceReason),
+          { key: 'slip', header: '', cell: (r) => (r.outgoingSessionId ? (
+            <Button size="sm" variant="outline" className="no-print px-2" title={tx('Print slip')} aria-label={tx('Print slip')}
+              onClick={() => void printHandoverSlip({ ...r, outgoingSessionId: r.outgoingSessionId! })}>
+              <Printer className="h-4 w-4" />
+            </Button>
+          ) : null) },
         ]}
       />
     </div>

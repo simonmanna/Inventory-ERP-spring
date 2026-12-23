@@ -15,6 +15,7 @@ import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { tx } from '@/lib/i18n/tx';
 import { usePosSettings } from '@/features/pos/api';
+import { cashRuleFor, refundTotal } from '@/features/pos/retail-money';
 import { ccyAmount } from '@/features/pos/till-currency';
 import type { RefundPolicy } from '@/features/pos/till-currency-api';
 import {
@@ -141,12 +142,21 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
     else if (registers.length === 1) setCashSessionId(registers[0].id);
   }, [registers, cashSessionId, tillSessionId]);
 
-  const selections = invoice.lines
+  // What the bill was rounded by is no item: the server gives it back with the last goods.
+  const lines = invoice.lines.filter((l) => l.lineKind !== 'rounding');
+  const selections = lines
     .map((l) => ({ line: l, q: Math.min(num(qty[l.id]), num(l.remaining)) }))
     .filter((s) => s.q > 0);
-  const total = selections.reduce((s, x) => s + x.q * num(x.line.unitRefund), 0);
-  const canRestock = selections.every((s) => s.line.productId || s.line.menuItemId);
-  const nothingLeft = invoice.lines.every((l) => num(l.remaining) <= 0);
+  const value = selections.reduce((s, x) => s + x.q * num(x.line.unitRefund), 0);
+  const total = selections.length === 0 ? 0 : refundTotal({
+    value, left: num(invoice.totalAmount) - num(invoice.amountRefunded), decimals: currencyDecimals(currency),
+    everything: lines.every((l) => l.lineKind || num(l.remaining) <= 0 || num(qty[l.id]) >= num(l.remaining)),
+    allCash: refundTo !== 'store_credit' && num(invoice.amountResidual) <= 0
+      && invoice.tenders.every((t) => t.paymentMethod === 'cash' || num(t.amount) - num(t.refundedAmount) <= 0),
+    rule: cashRuleFor(undefined, posSettings?.retail?.cashRounding, true),
+  });
+  const canRestock = selections.every((s) => s.line.productId || s.line.menuItemId || s.line.lineKind);
+  const nothingLeft = lines.every((l) => num(l.remaining) <= 0);
 
   const blocker = useMemo(() => {
     if (!invoice.postingReady) return tx('This legacy sale must be reconciled before it can take a return.');
@@ -159,7 +169,7 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
   }, [invoice.postingReady, nothingLeft, selections.length, reason, disposition, canRestock, paidCash, cashSessionId]);
 
   const returnAll = () =>
-    setQty(Object.fromEntries(invoice.lines.filter((l) => num(l.remaining) > 0).map((l) => [l.id, String(num(l.remaining))])));
+    setQty(Object.fromEntries(lines.filter((l) => num(l.remaining) > 0).map((l) => [l.id, String(num(l.remaining))])));
 
   const submit = async (managerId: string, pin?: string) => {
     try {
@@ -221,7 +231,7 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {invoice.lines.map((l) => {
+              {lines.map((l) => {
                 const remaining = num(l.remaining);
                 const over = num(qty[l.id]) > remaining;
                 return (

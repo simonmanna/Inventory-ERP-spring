@@ -3,6 +3,7 @@ package com.inventoryerp.pos.web;
 import com.inventoryerp.accounting.application.TillCurrencyReconciliation;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
+import com.inventoryerp.pos.application.PosControlReportsService;
 import com.inventoryerp.pos.application.PosReportsService;
 import com.inventoryerp.pos.application.PosReportsService.Filters;
 import com.inventoryerp.pos.application.PosSql;
@@ -21,10 +22,13 @@ public class PosReportsController {
 
     private final PosReportsService svc;
     private final TillCurrencyReconciliation currencyReconciliation;
+    private final PosControlReportsService controls;
 
-    public PosReportsController(PosReportsService svc, TillCurrencyReconciliation currencyReconciliation) {
+    public PosReportsController(PosReportsService svc, TillCurrencyReconciliation currencyReconciliation,
+            PosControlReportsService controls) {
         this.svc = svc;
         this.currencyReconciliation = currencyReconciliation;
+        this.controls = controls;
     }
 
     /** {@code opt}: trimmed, or {@code null} when blank. */
@@ -48,6 +52,26 @@ public class PosReportsController {
     public Map<String, Object> currencyReconciliation(@RequestParam(required = false) String cashRegisterId,
             @RequestParam(required = false) Integer days) {
         return currencyReconciliation.report(opt(cashRegisterId), days);
+    }
+
+    /**
+     * R-series (Spring-only): the lines sold below cost with their reason and who approved them. Cost and loss are null
+     * for a caller who may not see costs ({@code inventory_valuation:read}).
+     */
+    @GetMapping("/below-cost-sales")
+    @RequirePermissions(Permissions.POS__REPORTS)
+    public List<Map<String, Object>> belowCostSales(@RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate, @RequestParam(required = false) String cashierId,
+            @RequestParam(required = false) String search) {
+        return controls.belowCostSales(fromDate, toDate, opt(cashierId), opt(search));
+    }
+
+    /** R-series (Spring-only): who handed which till over to whom, with what cash, and who approved it. */
+    @GetMapping("/shift-handovers")
+    @RequirePermissions(Permissions.POS__REPORTS)
+    public List<Map<String, Object>> shiftHandovers(@RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate, @RequestParam(required = false) String registerId) {
+        return controls.shiftHandovers(fromDate, toDate, opt(registerId));
     }
 
     @GetMapping("/x-report")

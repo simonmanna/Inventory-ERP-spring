@@ -112,6 +112,22 @@
     "tab": "top"
   },
   {
+    "id": "pos.below-cost",
+    "label": "Sales Below Cost",
+    "group": "POS Reports",
+    "permission": "pos:reports",
+    "route": "/pos/reports",
+    "tab": "below-cost"
+  },
+  {
+    "id": "pos.handovers",
+    "label": "Shift Handovers",
+    "group": "POS Reports",
+    "permission": "pos:reports",
+    "route": "/pos/reports",
+    "tab": "handovers"
+  },
+  {
     "id": "pos.x",
     "label": "X-Report",
     "group": "POS Reports",
