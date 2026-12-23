@@ -254,7 +254,7 @@ All scenario routes of DC-1 take the three new kinds.
 | DC-CF-2 | Open receivables and payables fall in the month of their due date (issue date when none); overdue and as-of-month items in the first month. Receivables overdue 1–90 days are collected at `overdueCollectionPct`, over 90 days at `over90CollectionPct`; the rest is reported as doubtful. | `PlanningEnginesTest.cashFlow` |
 | DC-CF-3 | The P&L month by month comes from `ScenarioEngine.project` (the same projection as a business scenario): net revenue (with extra deductions) is collected, cost of sales paid as purchases, operating and other expenses paid in the month, other income received in the month. | `PlanningEnginesTest.followsDrivers` |
 | DC-CF-4 | A flow of month i paid L days later: λ = L ÷ 30; the share 1 − frac(λ) lands ⌊λ⌋ months later, frac(λ) one month after that. What falls beyond the horizon is reported apart. | `PlanningEnginesTest.cashFlow` |
-| DC-CF-5 | Depreciation and amortisation (account code 5600 or name with depreciation / amortisation, as `mgmt.ratios`) are costs without cash: left out and reported. | `PlanningEnginesTest.cashFlow`, `DecisionPlanningIT.cashFlow` |
+| DC-CF-5 | Book entries without cash are left out and reported apart (`nonCashCosts`, `nonCashIncome`): account code 5600, or an account name with depreciation, amortisation, stock adjustment, overhead absorbed, exchange gain / loss, revaluation, disposal, write-off / written off. This holds for other income too (`cashflow-2`; walkthrough 2026-12-23: DEMO's stock-count gain of 795 M was projected as cash every month). | `PlanningEnginesTest.cashFlow`, `.bookEntriesWithoutCash`, `DecisionPlanningIT.cashFlow` |
 | DC-CF-6 | Late payers: `sharePct` of every collection (open and new) arrives `days` later. | `PlanningEnginesTest.delayShock` |
 | DC-CF-7 | Items outside the P&L (equipment, loans in and out, tax, owner, asset sale, other): signed amount in a month or every month to `endMonth`. | `PlanningEnginesTest.cashFlow` |
 | DC-CF-8 | Each column is rounded per month to 2 decimals; net = sum of the rounded columns; closing = opening + net. Tax on sales (VAT) is not projected. | `PlanningEnginesTest.cashFlow` |
@@ -336,6 +336,7 @@ Errors: `horizonMonths must be between 1 and 24` (400) · `A forecast run is alr
 | DC-JOB-1 | A job is a `DcJob` row: queued → running → done / failed. One forecast job queued or running per company. | `DecisionForecastIT.forecastJob` |
 | DC-JOB-2 | A worker takes the oldest queued job (`FOR UPDATE SKIP LOCKED`, so several instances can poll) with a new lease token and an expiry of 10 minutes, and runs it in the job's company; a company without the module fails its job. | `DecisionForecastIT.forecastJob` |
 | DC-JOB-3 | Every minute (ShedLock) jobs whose lease expired go back to the queue; after 3 attempts the job fails with `The job did not finish in time`. | `DecisionForecastIT.leaseTakeover`, `.failsAfterThreeAttempts` |
+| DC-JOB-5 | A failed job keeps a rule's own message (`ApiException`, `IllegalArgumentException`); any other error shows "The run stopped on an unexpected error. It is recorded in the server log under job {id}." and the stack trace goes to the server log. One scores run refreshes every page it feeds (demand, customers, Action Board, insights, health, overview). | `DcJobRunnerTest.userMessage` |
 | DC-JOB-4 | Fencing: the forecast is computed first, then written in one transaction that first locks the job row **by its token**; a worker whose lease was taken over writes nothing. | `DecisionForecastIT.leaseTakeover` |
 
 ### Forecasts (DC-FC)
@@ -752,6 +753,36 @@ can no longer be read; store the key again` · `The stored API key does not belo
   without figures; `decision:view` alone → 403 on ask and brief; authorization matrix. Brief: 6 cards (profit 10 000,
   cash 62 000) and a PDF, export audited. Nothing posted (journal, stock ledger, payments, budgets).
 - Loss prevention unchanged: `LpAssistantIT` and `LpAssistantProvidersTest` green after the move to `kernel.ai`.
+
+## Browser walkthrough on a copy of live (2026-12-23)
+
+DC-7 jar and web on a scratch copy of the live database (restored from a read-only dump; V880–V887 applied in 1.4 s),
+company DEMO, administrator login, `ENABLE_DECISION_CENTER=true`. Fixes are on `phase/DC8-walkthrough` (stacked on DC-7).
+
+| # | Found | Fix |
+|---|---|---|
+| W-1 | The nightly scores job failed on DEMO data (`ClassCastException`: a vendor-bill date read as `java.sql.Date`), so Action Board, insights, health and both DC-4 pages stayed empty. No IT had two vendor bills for one product. | Date read as either type; `DecisionInsightIT.supplierPriceRise` reproduces it. On the copy the run then finished and the Action Board showed 3 recommendations. |
+| W-2 | "Work out now" refreshed only Demand planning and Customer intelligence: the Action Board never showed the run starting, failing or finishing. | The run refreshes every page it feeds (DC-JOB-5). |
+| W-3 | A failed job showed the Java exception text to the user; the log had no stack trace. | DC-JOB-5. |
+| W-4 | The cash projection counted DEMO's stock-count gain (4200 Stock Adjustment Income, 795 M in November) as cash received every month. | DC-CF-5 extended to income and more non-cash accounts (`cashflow-2`). |
+| W-5 | Cash table showed "−-UGX 1,764,000" for a cost line that is a net credit. | Outflow columns carry one sign. |
+| W-6 | Advisor and brief sentences showed raw numbers ("31312068.01"); stock, customer and action cards said "0 products may run out" / "Nothing on the Action Board" when the figures had never been worked out; "1 decisions are registered"; the brief named no currency. | Amounts as on the pages ("31,312,068"); "These figures have not been worked out yet" card (confidence none); singular; "amounts in UGX". `DecisionAdvisorIT.deterministicWhenOff`, `DcAdvisorRulesTest.answerAmountsReadLikeThePages`. |
+| W-7 | Overview "Today" cards cut the amounts at 1440 px ("UGX 31,31…"). | Three columns up to 1536 px. |
+| W-8 | Monte Carlo and capital-allocation fields had no visible caption once filled. | Small captions over each field. |
+| W-9 | The person who submitted a decision saw no Approve button and no reason. | Note: someone else with the right to approve decides. |
+
+Left for the owner (not changed):
+
+- **Run-rate of one-off income.** Scenarios and goal seek carry November's 795 M stock-count gain forward every month
+  (other income 9.5 bn over 12 months). Proposal: a cost class "one-off / leave out of projections" with stock
+  adjustment, disposal and revaluation accounts on it by default.
+- **Absorbed overhead.** 5350 Manufacturing Overhead Absorbed (a credit) defaults to "fixed", so "+5 % fixed costs"
+  raises profit and break-even shows 0. Proposal: default it to "moves with volume", or leave it out of the fixed-cost
+  lever.
+- **Switching it on.** Live's settings have no `ENABLE_DECISION_CENTER`; with it off the menu is hidden, and a direct
+  link to `/decision` shows "could not be loaded" instead of "not switched on".
+- Data on DEMO: grade D (2 months of postings, entries dated 2027-12-01, negative stock lines); every figure on the
+  screens agreed with the books.
 
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 

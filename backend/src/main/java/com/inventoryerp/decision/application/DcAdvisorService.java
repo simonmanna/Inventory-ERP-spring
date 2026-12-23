@@ -363,9 +363,9 @@ public class DcAdvisorService {
         }
         boolean below = cash != null && cash.compareTo(min) < 0;
         boolean forecastBelow = lowest != null && lowest.compareTo(min) < 0;
-        String answer = "Cash and bank are " + plain(cash) + (below ? ", under the minimum of " + plain(min) + "."
+        String answer = "Cash and bank are " + money(cash) + (below ? ", under the minimum of " + money(min) + "."
                 : ".") + (forecastBelow ? " The forecast falls under the minimum in " + lowestMonth + "." : "");
-        return card("cash", answer, data, below ? "Short by " + plain(min.subtract(cash)) + " today." : null, List.of(
+        return card("cash", answer, data, below ? "Short by " + money(min.subtract(cash)) + " today." : null, List.of(
                 "Cash is the ledger balance of cash and bank accounts today.", lowest == null ? "No usable cash"
                         + " forecast." : "The forecast is the stored cash forecast; its 80 % range is on the forecast"
                                 + " page."), below || forecastBelow ? "Protect cash: delay spending, collect what is"
@@ -394,7 +394,7 @@ public class DcAdvisorService {
         }
         BigDecimal np = kpi(o.kpis(), "netProfit");
         BigDecimal nr = kpi(o.kpis(), "netRevenue");
-        String answer = "In " + o.lastCompleteMonth() + " net revenue was " + plain(nr) + " and net profit " + plain(
+        String answer = "In " + o.lastCompleteMonth() + " net revenue was " + money(nr) + " and net profit " + money(
                 np) + ".";
         return card("profit", answer, data, null, List.of("Figures of the last complete month from the income"
                 + " statement."), np != null && np.signum() < 0 ? "Look at the Action Board for the biggest leaks."
@@ -414,6 +414,9 @@ public class DcAdvisorService {
             data.add(new Fact(i + ". " + actionLabel(r), r.impact(), r.impact() == null ? null : "money", cat,
                     r.id()));
         }
+        if (top.isEmpty() && (b.lastJob() == null || !"done".equals(b.lastJob().status()))) {
+            return notWorkedOut("actions", b.lastJob(), new Link("Action Board", "/decision/actions"));
+        }
         if (top.isEmpty()) {
             return card("actions", "Nothing on the Action Board needs doing now.", List.of(), null, List.of(), null,
                     b.lastJob() == null ? "none" : "medium", List.of(new Link("Action Board", "/decision/actions")),
@@ -421,7 +424,7 @@ public class DcAdvisorService {
         }
         DcActionService.Recommendation first = top.getFirst();
         return card("actions", "The most urgent: " + actionLabel(first) + ".", data, first.impact() == null ? null
-                : "Expected effect " + plain(first.impact()) + " over " + first.horizonMonths() + " months.", List.of(
+                : "Expected effect " + money(first.impact()) + " over " + first.horizonMonths() + " months.", List.of(
                         "Ranked by urgency, confidence and expected effect (DC-ACT-4).",
                         "Advice only: nothing changes until you act in the module concerned."), actionLabel(first)
                                 + ".", first.confidence(), List.of(new Link("Action Board", "/decision/actions")),
@@ -444,8 +447,8 @@ public class DcAdvisorService {
             }
         }
         ForecastEngine.Point next = f.points().getFirst();
-        return card("forecast", "Net revenue for " + next.month() + " is forecast at " + plain(next.point())
-                + " (80 % range " + plain(next.lo80()) + " to " + plain(next.hi80()) + ").", data, null, List.of(
+        return card("forecast", "Net revenue for " + next.month() + " is forecast at " + money(next.point())
+                + " (80 % range " + money(next.lo80()) + " to " + money(next.hi80()) + ").", data, null, List.of(
                         "Method " + f.method() + ", chosen by backtest; reliability " + f.reliability() + "."),
                 null, "ok".equals(f.reliability()) ? "medium" : "low", List.of(new Link("Forecasts",
                         "/decision/forecasts")), f.asOf());
@@ -453,6 +456,9 @@ public class DcAdvisorService {
 
     private Card stock() {
         DcIntelligenceService.Demand d = intelligence.demandView(null);
+        if (d.asOf() == null) {
+            return notWorkedOut("stock", d.lastJob(), new Link("Demand planning", "/decision/demand"));
+        }
         List<Fact> data = new ArrayList<>();
         for (Map.Entry<String, Integer> e : d.counts().entrySet()) {
             data.add(new Fact("Products " + e.getKey(), BigDecimal.valueOf(e.getValue()), "count", "aggregates",
@@ -474,6 +480,9 @@ public class DcAdvisorService {
 
     private Card customers() {
         DcIntelligenceService.Customers c = intelligence.customersView(null, null);
+        if (c.asOf() == null) {
+            return notWorkedOut("customers", c.lastJob(), new Link("Customer intelligence", "/decision/customers"));
+        }
         List<Fact> data = new ArrayList<>();
         for (Map.Entry<String, Integer> e : c.bands().entrySet()) {
             data.add(new Fact("Customers with " + e.getKey() + " payment risk", BigDecimal.valueOf(e.getValue()),
@@ -504,7 +513,8 @@ public class DcAdvisorService {
         counts.forEach((k, v) -> data.add(new Fact("Decisions " + k, BigDecimal.valueOf(v), "count", "aggregates",
                 null)));
         data.add(new Fact("Decisions due for review", BigDecimal.valueOf(due), "count", "aggregates", null));
-        return card("decisions", all.size() + " decisions are registered; " + due + " are due for review.", data, null,
+        return card("decisions", (all.size() == 1 ? "1 decision is" : all.size() + " decisions are") + " registered; " + due
+                + (due == 1 ? " is" : " are") + " due for review.", data, null,
                 List.of(), due > 0 ? "Record the outcome of the decisions due for review." : null, "high", List.of(
                         new Link("Decision Register", "/decision/decisions")), null);
     }
@@ -526,6 +536,20 @@ public class DcAdvisorService {
 
     private static BigDecimal pct(BigDecimal share) {
         return share == null ? null : share.multiply(BigDecimal.valueOf(100)).setScale(1, RoundingMode.HALF_UP);
+    }
+
+    /** A scores-based card before the first successful run: say so instead of reporting zeros. */
+    private Card notWorkedOut(String intent, DcJobs.Job job, Link page) {
+        boolean failed = job != null && "failed".equals(job.status());
+        return card(intent, "These figures have not been worked out yet" + (failed ? "; the last run failed" : "")
+                + ". Work them out on the " + page.label() + " page, or wait for tonight's run.", List.of(), null,
+                List.of(), null, "none", List.of(page), null);
+    }
+
+    /** An amount in an answer sentence: whole units with thousands separators, as the pages show it. */
+    public static String money(BigDecimal v) {
+        return v == null ? "—" : String.format(Locale.ROOT, "%,d", v.setScale(0, RoundingMode.HALF_UP)
+                .toBigIntegerExact());
     }
 
     public static String plain(BigDecimal v) {

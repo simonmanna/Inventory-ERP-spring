@@ -13,7 +13,7 @@ import {
   useBaselines, useCreateBaseline, useCreateScenario, usePricingProducts, useScenarios, useScenarioTemplates,
   type ScenarioKind,
 } from '@/features/decision/api';
-import { NativeSelect, Pill, kindLabel, statusLabel, statusTone, useDecisionRights } from './shared';
+import { NativeSelect, Pill, kindLabel, statusLabel, statusTone, useDecisionRights, baselineNote } from './shared';
 
 export function NewScenarioDialog({ open, onClose, initialKind = 'business', initialBaseline = '' }: { open: boolean; onClose: () => void; initialKind?: ScenarioKind; initialBaseline?: string }) {
   const navigate = useNavigate();
@@ -62,7 +62,7 @@ export function NewScenarioDialog({ open, onClose, initialKind = 'business', ini
           <label className="block"><span className="font-medium">{tx('Baseline')}</span>
             <NativeSelect className="mt-1 w-full" label={tx('Baseline')} value={baselineId} onChange={setBaselineId}>
               <option value="">{tx('Freeze the books now')}</option>
-              {(baselines.data ?? []).map((b) => <option key={b.id} value={b.id}>{`${b.asOf} · ${tx('Grade')} ${b.qualityGrade}${b.note ? ` · ${b.note}` : ''}`}</option>)}
+              {(baselines.data ?? []).map((b) => <option key={b.id} value={b.id}>{`${b.asOf} · ${tx('Grade')} ${b.qualityGrade}${b.note ? ` · ${baselineNote(b.note)}` : ''}`}</option>)}
             </NativeSelect></label>
           {kind === 'business' && (
             <label className="block"><span className="font-medium">{tx('Start from')}</span>

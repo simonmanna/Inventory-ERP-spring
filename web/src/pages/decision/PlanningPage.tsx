@@ -10,7 +10,7 @@ import { Panel } from '@/pages/sales/dashboard/widgets';
 import {
   useBaselines, useCreateBaseline, usePosition, useScenarios, type Aging, type ScenarioKind,
 } from '@/features/decision/api';
-import { NativeSelect, Pill, amount, kindLabel, statusLabel, statusTone, useDecisionRights } from './shared';
+import { NativeSelect, Pill, amount, kindLabel, statusLabel, statusTone, useDecisionRights, baselineNote } from './shared';
 import { NewScenarioDialog } from './ScenariosPage';
 
 function agingLine(a: Aging, currency: string | null) {
@@ -45,7 +45,7 @@ export function PlanningPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <NativeSelect label={tx('Baseline')} value={baselineId} onChange={setPicked}>
-            {(baselines.data ?? []).map((b) => <option key={b.id} value={b.id}>{`${b.asOf} · ${tx('Grade')} ${b.qualityGrade}${b.note ? ` · ${b.note}` : ''}`}</option>)}
+            {(baselines.data ?? []).map((b) => <option key={b.id} value={b.id}>{`${b.asOf} · ${tx('Grade')} ${b.qualityGrade}${b.note ? ` · ${baselineNote(b.note)}` : ''}`}</option>)}
           </NativeSelect>
           {rights.simulate && (
             <Button variant="outline" disabled={freeze.isPending} onClick={() => freeze.mutateAsync({ note: tx('For planning') })
@@ -64,7 +64,7 @@ export function PlanningPage() {
             <Pill tone="info">{tx('Actual')}</Pill>
             <span>{`${tx('Books to')} ${p.asOf} · ${tx('ratios measured')} ${p.ratios.from} – ${p.ratios.to}`}</span>
           </div>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard label={tx('Cash and bank')} value={amount(p.cash, cur)} sub={`${tx('Minimum')} ${amount(p.minimumCash, cur)}`} />
             <KpiCard label={tx('Receivable days (DSO)')} value={days(p.ratios.dso)} sub={amount(p.ratios.receivable, cur)} />
             <KpiCard label={tx('Inventory days (DIO)')} value={days(p.ratios.dio)} sub={amount(p.ratios.inventory, cur)} />

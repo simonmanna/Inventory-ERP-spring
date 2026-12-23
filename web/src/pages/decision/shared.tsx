@@ -151,3 +151,9 @@ export function NativeSelect({ value, onChange, children, label, className, disa
     </select>
   );
 }
+
+/** A baseline's note; the one a new scenario writes ("For scenario …") is shown in the reader's language. */
+export function baselineNote(note: string | null | undefined): string {
+  if (!note) return '';
+  return note.startsWith('For scenario ') ? `${tx('For scenario')} ${note.slice('For scenario '.length)}` : note;
+}

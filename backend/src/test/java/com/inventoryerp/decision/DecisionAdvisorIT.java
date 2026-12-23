@@ -195,13 +195,18 @@ class DecisionAdvisorIT extends ApiTestSupport {
         assertThat(card.get("intent").asString()).isEqualTo("cash");
         assertThat(card.get("narrativeStatus").asString()).isEqualTo("off");
         assertThat(card.get("narrative").isNull()).isTrue();
-        assertThat(card.get("answer").asString()).startsWith("Cash and bank are 30000");
+        assertThat(card.get("answer").asString()).startsWith("Cash and bank are 30,000");
         assertThat(new java.math.BigDecimal(card.get("data").get(0).get("value").asString())).isEqualByComparingTo("30000");
         assertThat(card.get("links").size()).isGreaterThan(0);
+        // walkthrough: before the first scores run the card says so instead of reporting zeros as findings
+        JsonNode stock = call("POST", "/decision/advisor/ask", Map.of("question", "Which products will run out?"),
+                c.token()).body();
+        assertThat(stock.get("answer").asString()).startsWith("These figures have not been worked out yet");
+        assertThat(stock.get("confidence").asString()).isEqualTo("none");
         // a question the rules do not know gets the help card, never a guess
         JsonNode help = call("POST", "/decision/advisor/ask", Map.of("question", "Write me a poem"), c.token()).body();
         assertThat(help.get("intent").asString()).isEqualTo("help");
-        assertThat(rows("DcAdvisorLog", c.org())).isEqualTo(2);
+        assertThat(rows("DcAdvisorLog", c.org())).isEqualTo(3);
         assertThat(rows("DcOutboundDataLog", c.org())).isZero();
         assertThat(booksRows()).isEqualTo(books);
         // the fake-provider service answers the same way while the company has it off: the provider is never called

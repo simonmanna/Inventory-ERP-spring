@@ -185,16 +185,16 @@ export function CashFlowResultView({ r }: { r: CashFlowResult }) {
                 <td className="py-1 text-end tabular-nums">{amount(m.collectionsOpen, cur)}</td>
                 <td className="py-1 text-end tabular-nums">{amount(m.collectionsNew, cur)}</td>
                 <td className="py-1 text-end tabular-nums">{amount(m.otherIncome, cur)}</td>
-                <td className="py-1 text-end tabular-nums">−{amount(m.paymentsOpen, cur)}</td>
-                <td className="py-1 text-end tabular-nums">−{amount(m.purchases, cur)}</td>
-                <td className="py-1 text-end tabular-nums">−{amount(m.operating, cur)}</td>
+                <td className="py-1 text-end tabular-nums">{signed(-num(m.paymentsOpen), cur)}</td>
+                <td className="py-1 text-end tabular-nums">{signed(-num(m.purchases), cur)}</td>
+                <td className="py-1 text-end tabular-nums">{signed(-num(m.operating), cur)}</td>
                 <td className="py-1 text-end tabular-nums">{signed(m.items, cur)}</td>
                 <td className={cn('py-1 text-end font-medium tabular-nums', m.belowMinimum && 'text-rose-700 dark:text-rose-400')}>{amount(m.closing, cur)}</td>
               </tr>
             ))}</tbody>
           </table>
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">{`${tx('Still to come after the horizon')}: ${tx('collections')} ${amount(s.collectionsAfterHorizon, cur)}, ${tx('payments')} ${amount(s.paymentsAfterHorizon, cur)}. ${tx('Doubtful receivables left out')}: ${amount(s.doubtfulReceivables, cur)}. ${tx('Depreciation (no cash)')}: ${amount(s.nonCashCosts, cur)}.`}</p>
+        <p className="mt-2 text-xs text-muted-foreground">{`${tx('Still to come after the horizon')}: ${tx('collections')} ${amount(s.collectionsAfterHorizon, cur)}, ${tx('payments')} ${amount(s.paymentsAfterHorizon, cur)}. ${tx('Doubtful receivables left out')}: ${amount(s.doubtfulReceivables, cur)}. ${tx('Left out as book entries without cash')}: ${tx('costs')} ${amount(s.nonCashCosts, cur)}, ${tx('income')} ${amount(s.nonCashIncome ?? 0, cur)}.`}</p>
       </Panel>
     </div>
   );

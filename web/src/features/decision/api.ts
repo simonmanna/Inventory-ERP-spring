@@ -514,7 +514,7 @@ export interface CashFlowResult {
   kind: 'simulated'; engine: 'cashflow'; engineVersion: string; currency: string | null; firstMonth: string; horizonMonths: number;
   minimumCash: Decimal; collectionDays: Decimal; paymentDays: Decimal; baseMonths: string[];
   months: Array<{ month: string; opening: Decimal; collectionsOpen: Decimal; collectionsNew: Decimal; otherIncome: Decimal; paymentsOpen: Decimal; purchases: Decimal; operating: Decimal; items: Decimal; net: Decimal; closing: Decimal; belowMinimum: boolean }>;
-  summary: { openingCash: Decimal; closingCash: Decimal; minimumBalance: Decimal; minimumMonth: string; deficitMonths: number; firstDeficitMonth: string | null; recoveryMonth: string | null; collectionsAfterHorizon: Decimal; paymentsAfterHorizon: Decimal; doubtfulReceivables: Decimal; nonCashCosts: Decimal };
+  summary: { openingCash: Decimal; closingCash: Decimal; minimumBalance: Decimal; minimumMonth: string; deficitMonths: number; firstDeficitMonth: string | null; recoveryMonth: string | null; collectionsAfterHorizon: Decimal; paymentsAfterHorizon: Decimal; doubtfulReceivables: Decimal; nonCashCosts: Decimal; nonCashIncome?: Decimal };
   warnings: string[];
 }
 
@@ -731,8 +731,10 @@ export const useRunScores = () => {
   return useMutation({
     mutationFn: async () => (await api.post<DcJob>('/decision/intelligence/runs')).data,
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['decision-demand'] });
-      qc.invalidateQueries({ queryKey: ['decision-customers'] });
+      // One run feeds every page below: each must see it start, finish or fail without a reload.
+      for (const key of ['decision-demand', 'decision-customers', 'decision-actions', 'decision-insights', 'decision-health', 'decision-overview']) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
     },
   });
 };

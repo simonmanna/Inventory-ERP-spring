@@ -21,6 +21,12 @@ function leverName(l: Lever | 'inflation_pct'): string {
   return l === 'inflation_pct' ? tx('Inflation (%): unit and fixed costs') : driverLabel(l);
 }
 
+
+/** A small visible caption over an input whose value would otherwise hide what it is. */
+function Cap({ text, className, children }: { text: string; className?: string; children: ReactNode }) {
+  return <label className={`flex flex-col gap-1 text-xs text-muted-foreground ${className ?? ''}`}><span>{text}</span>{children}</label>;
+}
+
 function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <section className="space-y-3 rounded-xl border p-4">
@@ -191,9 +197,9 @@ function MonteCarlo() {
               <option value="uniform">{tx('Uniform')}</option>
               <option value="lognormal">{tx('Lognormal')}</option>
             </NativeSelect>
-            <input type="number" step="any" className={input} aria-label={la} placeholder={la} value={v.a} onChange={(e) => set({ a: e.target.value })} />
-            {lb ? <input type="number" step="any" className={input} aria-label={lb} placeholder={lb} value={v.b} onChange={(e) => set({ b: e.target.value })} /> : <span />}
-            {lc ? <input type="number" step="any" className={input} aria-label={lc} placeholder={lc} value={v.c} onChange={(e) => set({ c: e.target.value })} /> : <span />}
+            <Cap text={la}><input type="number" step="any" className={input} aria-label={la} placeholder={la} value={v.a} onChange={(e) => set({ a: e.target.value })} /></Cap>
+            {lb ? <Cap text={lb}><input type="number" step="any" className={input} aria-label={lb} placeholder={lb} value={v.b} onChange={(e) => set({ b: e.target.value })} /></Cap> : <span />}
+            {lc ? <Cap text={lc}><input type="number" step="any" className={input} aria-label={lc} placeholder={lc} value={v.c} onChange={(e) => set({ c: e.target.value })} /></Cap> : <span />}
           </div>
         );
       })}
@@ -261,11 +267,11 @@ function Allocation() {
         const set = (patch: Partial<OptRow>) => setRows(rows.map((x, k) => (k === i ? { ...x, ...patch } : x)));
         return (
           <div key={i} className="grid gap-2 rounded-md bg-muted/30 p-2 sm:grid-cols-6">
-            <input className={input} aria-label={tx('Option')} value={r.label} onChange={(e) => set({ label: e.target.value })} />
-            <input className={`${input} sm:col-span-2`} aria-label={tx('Return curve')} placeholder="1000:300; 5000:1200" value={r.points} onChange={(e) => set({ points: e.target.value })} />
-            <input type="number" className={input} aria-label={tx('Minimum')} placeholder={tx('Minimum')} value={r.min} onChange={(e) => set({ min: e.target.value })} />
-            <input type="number" className={input} aria-label={tx('Maximum')} placeholder={tx('Maximum')} value={r.max} onChange={(e) => set({ max: e.target.value })} />
-            <input type="number" step="0.05" min={0} max={1} className={input} aria-label={tx('Downside')} placeholder={tx('Downside')} value={r.downside} onChange={(e) => set({ downside: e.target.value })} />
+            <Cap text={tx('Option')}><input className={input} aria-label={tx('Option')} value={r.label} onChange={(e) => set({ label: e.target.value })} /></Cap>
+            <Cap text={tx('Return curve')} className="sm:col-span-2"><input className={input} aria-label={tx('Return curve')} placeholder="1000:300; 5000:1200" value={r.points} onChange={(e) => set({ points: e.target.value })} /></Cap>
+            <Cap text={tx('Minimum')}><input type="number" className={input} aria-label={tx('Minimum')} placeholder={tx('Minimum')} value={r.min} onChange={(e) => set({ min: e.target.value })} /></Cap>
+            <Cap text={tx('Maximum')}><input type="number" className={input} aria-label={tx('Maximum')} placeholder={tx('Maximum')} value={r.max} onChange={(e) => set({ max: e.target.value })} /></Cap>
+            <Cap text={tx('Downside')}><input type="number" step="0.05" min={0} max={1} className={input} aria-label={tx('Downside')} placeholder={tx('Downside')} value={r.downside} onChange={(e) => set({ downside: e.target.value })} /></Cap>
           </div>
         );
       })}

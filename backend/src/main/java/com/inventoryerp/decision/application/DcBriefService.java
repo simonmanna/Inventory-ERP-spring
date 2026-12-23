@@ -57,17 +57,18 @@ public class DcBriefService {
     @Transactional
     public byte[] pdf() {
         List<DcAdvisorService.Card> cards = cards();
-        Map<String, Object> org = db.row("SELECT name FROM \"Organization\" WHERE id = ?", DcDb.org());
+        Map<String, Object> org = db.row("SELECT name, \"currencyCode\" FROM \"Organization\" WHERE id = ?", DcDb.org());
         String company = org == null ? "" : String.valueOf(org.get("name"));
+        String currency = org == null ? null : DcDb.str(org.get("currencyCode"));
         LocalDate today = cards.stream().map(
                 DcAdvisorService.Card::asOf).filter(java.util.Objects::nonNull).findFirst().orElse(null);
-        byte[] bytes = render(company, today, cards);
+        byte[] bytes = render(company, today, currency, cards);
         audit.record("DcBrief", DcDb.org(), "export", Map.of("sections", SECTIONS.size(), "bytes", bytes.length,
                 "engineVersion", DcAdvisorService.VERSION));
         return bytes;
     }
 
-    static byte[] render(String company, LocalDate asOf, List<DcAdvisorService.Card> cards) {
+    static byte[] render(String company, LocalDate asOf, String currency, List<DcAdvisorService.Card> cards) {
         Document pdf = new Document(PageSize.A4, 45, 45, 45, 45);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         PdfWriter.getInstance(pdf, out);
@@ -78,7 +79,8 @@ public class DcBriefService {
         Font bold = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 10);
         Font gray = FontFactory.getFont(FontFactory.HELVETICA, 8, Color.GRAY);
         pdf.add(new Paragraph("Executive brief", title));
-        pdf.add(new Paragraph(company + (asOf == null ? "" : " · as of " + asOf), gray));
+        pdf.add(new Paragraph(company + (asOf == null ? "" : " · as of " + asOf) + (currency == null ? ""
+                : " · amounts in " + currency), gray));
         pdf.add(new Paragraph("Figures come from the books and the Decision Center's stored runs. Scores are"
                 + " rule-based assessments; forecasts are estimates with ranges, not promises.", gray));
         for (DcAdvisorService.Card c : cards) {

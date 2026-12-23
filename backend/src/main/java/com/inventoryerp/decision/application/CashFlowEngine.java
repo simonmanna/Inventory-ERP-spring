@@ -23,7 +23,7 @@ import java.util.Locale;
 public final class CashFlowEngine {
 
     public static final String NAME = "cashflow";
-    public static final String VERSION = "cashflow-1";
+    public static final String VERSION = "cashflow-2";
 
     private static final MathContext MC = new MathContext(20, RoundingMode.HALF_UP);
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
@@ -39,19 +39,24 @@ public final class CashFlowEngine {
     public record Summary(BigDecimal openingCash, BigDecimal closingCash, BigDecimal minimumBalance,
             String minimumMonth, int deficitMonths, String firstDeficitMonth, String recoveryMonth,
             BigDecimal collectionsAfterHorizon, BigDecimal paymentsAfterHorizon, BigDecimal doubtfulReceivables,
-            BigDecimal nonCashCosts) {}
+            BigDecimal nonCashCosts, BigDecimal nonCashIncome) {}
 
     public record Result(String kind, String engine, String engineVersion, String currency, String firstMonth,
             int horizonMonths, BigDecimal minimumCash, BigDecimal collectionDays, BigDecimal paymentDays,
             List<String> baseMonths, List<MonthRow> months, Summary summary, List<String> warnings) {}
 
     /** DC-CF-5: depreciation and amortisation are costs without cash (as {@code mgmt.ratios} finds them). */
+    /** DC-CF-5: words in an account name that mark a book entry without cash (gain or cost). */
+    static final List<String> NON_CASH_WORDS = List.of("depreciation", "amortisation", "amortization",
+            "stock adjustment", "overhead absorbed", "exchange gain", "exchange loss", "revaluation", "disposal",
+            "write-off", "write off", "written off");
+
     static boolean nonCash(AccountLine l) {
         if ("5600".equals(l.code())) {
             return true;
         }
         String n = l.name() == null ? "" : l.name().toLowerCase(Locale.ROOT);
-        return n.contains("depreciation") || n.contains("amortisation") || n.contains("amortization");
+        return NON_CASH_WORDS.stream().anyMatch(n::contains);
     }
 
     public static Result run(BusinessState s, CashFlowAssumptions a, BigDecimal companyMinimumCash) {
@@ -87,6 +92,7 @@ public final class CashFlowEngine {
         BigDecimal[] otherIncome = zeros(h);
         BigDecimal[] items = zeros(h);
         BigDecimal nonCash = BigDecimal.ZERO;
+        BigDecimal nonCashIncome = BigDecimal.ZERO;
 
         // DC-CF-3: the P&L month by month
         for (AccountLine l : s.accounts()) {
@@ -96,7 +102,13 @@ public final class CashFlowEngine {
                 switch (l.section()) {
                     case "revenue", "contra_revenue" -> collect(collectNew, i, x, collectionDays, delay);
                     case "cogs" -> purchases.add(i, x, paymentDays);
-                    case "other_income" -> otherIncome[i] = otherIncome[i].add(x);
+                    case "other_income" -> {
+                        if (nonCash(l)) {
+                            nonCashIncome = nonCashIncome.add(x);
+                        } else {
+                            otherIncome[i] = otherIncome[i].add(x);
+                        }
+                    }
                     case "operating_expense", "other_expense" -> {
                         if (nonCash(l)) {
                             nonCash = nonCash.add(x);
@@ -187,7 +199,7 @@ public final class CashFlowEngine {
         String recovery = lastDeficit >= 0 && lastDeficit + 1 < h ? rows.get(lastDeficit + 1).month() : null;
         Summary sum = new Summary(m(s.cash().balance()), opening, low, lowMonth, deficits, firstDeficit, recovery,
                 m(collectOpen.after.add(collectNew.after)), m(payOpen.after.add(purchases.after)), m(doubtful),
-                m(nonCash));
+                m(nonCash), m(nonCashIncome));
         return new Result("simulated", NAME, VERSION, s.currency(), first.toString(), h, m(minimum),
                 collectionDays, paymentDays, p.baseMonths(), rows, sum, warnings);
     }

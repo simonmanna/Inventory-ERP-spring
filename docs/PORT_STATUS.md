@@ -2609,3 +2609,8 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] POST /api/v1/decision/advisor/ask, GET|PUT /api/v1/decision/advisor/settings, GET
   /api/v1/decision/advisor/outbound, GET /api/v1/decision/brief, GET /api/v1/decision/brief/pdf —
   DecisionAdvisorController
+- [x] Browser walkthrough on a copy of live, DEMO, en/am/ar, desktop and phone (no new routes or migrations): scores
+  job failed on DEMO vendor bills (fixed), pages now refresh after a run, readable job errors, cash projection leaves
+  out non-cash income (`cashflow-2`), advisor amounts and "not worked out yet" cards, layout and caption fixes. Spec
+  section "Browser walkthrough". Tests `DecisionInsightIT.supplierPriceRise`, `DecisionAdvisorIT`, `DcJobRunnerTest`,
+  `PlanningEnginesTest.bookEntriesWithoutCash`, `DcAdvisorRulesTest`. Awaiting review

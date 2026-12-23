@@ -266,7 +266,7 @@ public class DcInsightService {
         List<Insight> found = new ArrayList<>();
         for (List<Map<String, Object>> g : groups.values()) {
             Map<String, Object> lastBuy = g.getLast();
-            LocalDate day = ((java.sql.Date) lastBuy.get("day")).toLocalDate();
+            LocalDate day = date(lastBuy.get("day"));
             if (day.isBefore(recent) || g.size() < 2) {
                 continue;
             }
@@ -874,7 +874,8 @@ public class DcInsightService {
                 whole, 2, RoundingMode.HALF_UP);
     }
 
-    private static LocalDate date(Object v) {
-        return v == null ? null : v instanceof java.sql.Date d ? d.toLocalDate() : LocalDate.parse(v.toString());
+    static LocalDate date(Object v) {
+        return v == null ? null : v instanceof java.sql.Date d ? d.toLocalDate() : v instanceof LocalDate l ? l
+                : LocalDate.parse(v.toString());
     }
 }
