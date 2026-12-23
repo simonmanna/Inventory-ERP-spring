@@ -7,7 +7,7 @@ const cmp = (current: number, previous: number) => ({ current, previous, changeP
 
 const data: PresentationData = {
   organization: { name: 'Demo Granite Group', currencyCode: 'UGX' },
-  period: { from: '2026-11-30', to: '2026-12-06', days: 7 },
+  period: { from: '2026-11-30', to: '2026-12-06', days: 7, span: 'days' },
   previousPeriod: { from: '2026-11-23', to: '2026-11-29' },
   olderPeriod: { from: '2026-11-16', to: '2026-11-22' },
   generatedAt: '2026-12-07T08:00:00Z',
@@ -94,33 +94,36 @@ const deck = (own: Partial<PresentationData>, more: Partial<Parameters<typeof bu
   const slides = buildReport({ data: { ...data, ...own }, older: null, month: null, presenter: 'Asha', ...more });
   return (id: string) => slides.find((s) => s.id === id)!;
 };
-const at = (from: string, to: string) => {
+const at = (span: PresentationData['period']['span'], from: string, to: string): PresentationData['period'] => {
   const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
-  return { from, to, days: day(to) - day(from) + 1 };
+  return { from, to, days: day(to) - day(from) + 1, span };
 };
 
 describe('the period of a deck', () => {
   it.each([
-    ['2026-12-22', '2026-12-22', 'day'], ['2026-12-14', '2026-12-20', 'week'], ['2026-12-21', '2026-12-22', 'week'], ['2026-12-16', '2026-12-22', 'week'], ['2026-12-01', '2026-12-22', 'month'],
-    ['2026-11-01', '2026-11-30', 'month'], ['2026-10-01', '2026-12-22', 'quarter'], ['2026-07-01', '2026-09-30', 'quarter'], ['2026-01-01', '2026-12-22', 'year'], ['2025-01-01', '2025-12-31', 'year'],
-    ['2026-11-23', '2026-12-22', 'period'], ['2026-08-01', '2026-09-30', 'period'],
-  ])('%s to %s is a %s', (from, to, word) => {
-    expect(periodWord(at(from, to))).toBe(word);
+    ['day', '2026-12-22', '2026-12-22', 'day'], ['week', '2026-12-21', '2026-12-22', 'week'], ['days', '2026-12-01', '2026-12-07', 'week'], ['month', '2026-12-01', '2026-12-07', 'month'],
+    ['month', '2027-01-01', '2027-01-20', 'month'], ['quarter', '2027-01-01', '2027-01-20', 'quarter'], ['year', '2027-01-01', '2027-01-20', 'year'],
+    ['days', '2026-11-23', '2026-12-22', 'period'], ['months', '2026-08-01', '2026-09-30', 'period'],
+  ] as const)('%s, %s to %s, is a %s', (span, from, to, word) => {
+    expect(periodWord(at(span, from, to))).toBe(word);
   });
 
   it('names what it is compared with', () => {
     expect(before(data)).toBe('last week');
-    expect(before({ period: at('2026-12-01', '2026-12-22'), previousPeriod: { from: '2026-11-01', to: '2026-11-22' } })).toBe('the same days of last month');
-    expect(before({ period: at('2026-11-01', '2026-11-30'), previousPeriod: { from: '2026-10-01', to: '2026-10-31' } })).toBe('last month');
-    expect(before({ period: at('2026-12-22', '2026-12-22'), previousPeriod: { from: '2026-12-21', to: '2026-12-21' } })).toBe('the day before');
-    expect(before({ period: at('2026-11-23', '2026-12-22'), previousPeriod: { from: '2026-10-24', to: '2026-11-22' } })).toBe('the 30 days before');
+    expect(before({ period: at('days', '2026-12-01', '2026-12-07'), previousPeriod: { from: '2026-11-24', to: '2026-11-30' } })).toBe('last week');
+    expect(before({ period: at('month', '2026-12-01', '2026-12-22'), previousPeriod: { from: '2026-11-01', to: '2026-11-22' } })).toBe('the same days of last month');
+    expect(before({ period: at('month', '2026-11-01', '2026-11-30'), previousPeriod: { from: '2026-10-01', to: '2026-10-31' } })).toBe('last month');
+    expect(before({ period: at('year', '2027-01-01', '2027-01-20'), previousPeriod: { from: '2026-01-01', to: '2026-01-20' } })).toBe('the same days of last year');
+    expect(before({ period: at('day', '2026-12-22', '2026-12-22'), previousPeriod: { from: '2026-12-21', to: '2026-12-21' } })).toBe('the day before');
+    expect(before({ period: at('days', '2026-11-23', '2026-12-22'), previousPeriod: { from: '2026-10-24', to: '2026-11-22' } })).toBe('the 30 days before');
+    expect(before({ period: at('months', '2026-11-01', '2027-02-28'), previousPeriod: { from: '2026-07-01', to: '2026-10-31' } })).toBe('the 4 months before');
   });
 
   it('has a month beside a week, and the month before beside a month', () => {
     expect(monthToDate(data)).toEqual({ from: '2026-12-01', to: '2026-12-06' });
-    const month = { ...data, period: at('2026-12-01', '2026-12-06') };
+    const month = { ...data, period: at('month', '2026-12-01', '2026-12-06') };
     expect(deck({}, { month: { ...month, kpis: { ...data.kpis, revenue: cmp(40, 0) } } })('summary').table?.header).toEqual(['Metric', 'This Week', 'Month', 'Comment']);
-    const monthly = { period: at('2026-11-01', '2026-11-30'), previousPeriod: { from: '2026-10-01', to: '2026-10-31' } };
+    const monthly = { period: at('month', '2026-11-01', '2026-11-30'), previousPeriod: { from: '2026-10-01', to: '2026-10-31' } };
     expect(monthToDate({ ...data, ...monthly })).toBeNull();
     const summary = deck(monthly)('summary');
     expect(summary.title).toBe('MONTHLY ACTIVITY REPORT — DEMO GRANITE GROUP');
@@ -136,7 +139,7 @@ describe('the period of a deck', () => {
 
 describe('category slides', () => {
   it('compare three periods, or two when the older one is not known', () => {
-    const older = { ...data, period: at('2026-11-16', '2026-11-22'), categories: [{ ...data.categories[0], revenue: 5_000_000 }] };
+    const older = { ...data, period: at('days', '2026-11-16', '2026-11-22'), categories: [{ ...data.categories[0], revenue: 5_000_000 }] };
     const three = deck({}, { older });
     expect(three('cat-compare-slab')).toMatchObject({ title: '3. GRANITE SLAB SALES COMPARISON', note: 'LAST 3 WEEKS GRAPH', chart: { labels: ['16 NOV - 22 NOV', '23 NOV - 29 NOV', '30 NOV - 06 DEC'], values: [5_000_000, 7_000_000, 9_000_000] } });
     expect(three('cat-compare-tile').chart?.values).toEqual([0, 3_000_000, 3_000_000]);
@@ -147,7 +150,7 @@ describe('category slides', () => {
     expect(deck({})('cat-compare-slab').text).toContain('Granite slab sales rose 28.6% to UGX 9,000,000.00 compared with last week (UGX 7,000,000.00)');
     expect(deck({})('cat-compare-tile').text).toContain('Tiles sales stayed at UGX 3,000,000.00 compared with last week');
     const fell = [{ ...data.categories[0], revenue: 3_500_000 }];
-    expect(deck({ categories: fell, period: at('2026-12-01', '2026-12-22'), previousPeriod: { from: '2026-11-01', to: '2026-11-22' } })('cat-compare-slab').text)
+    expect(deck({ categories: fell, period: at('month', '2026-12-01', '2026-12-22'), previousPeriod: { from: '2026-11-01', to: '2026-11-22' } })('cat-compare-slab').text)
       .toContain('dropped 50.0% to UGX 3,500,000.00 compared with the same days of last month');
   });
 

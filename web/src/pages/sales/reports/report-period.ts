@@ -59,14 +59,40 @@ export function periodOf(state: ReportParams, usual = DEFAULT_PERIOD): string {
   return !state.period && (state.from || state.to) ? 'custom' : usual;
 }
 
-/** The days an address asks for. A custom range that is incomplete or reversed falls back to the usual period. */
-export function rangeOf(state: ReportParams, usual = DEFAULT_PERIOD): [string, string] {
+/** The choice whose days are asked for: a custom range that is incomplete or reversed falls back to the usual one. */
+function chosen(state: ReportParams, usual: string): string {
   const p = periodOf(state, usual);
-  if (p !== 'custom') return periodRange(p) as [string, string];
-  return isDay(state.from) && isDay(state.to) && state.from <= state.to ? [state.from, state.to] : periodRange(usual) as [string, string];
+  return p !== 'custom' || (isDay(state.from) && isDay(state.to) && state.from <= state.to) ? p : usual;
 }
 
-const PAGE_ONLY = ['r', 'period', 'view', 'from', 'to'];
+/** The days an address asks for. */
+export function rangeOf(state: ReportParams, usual = DEFAULT_PERIOD): [string, string] {
+  const p = chosen(state, usual);
+  return p === 'custom' ? [state.from, state.to] : periodRange(p) as [string, string];
+}
+
+const SPANS: Record<string, string> = {
+  today: 'day', yesterday: 'day', this_week: 'week', last_week: 'week', last_7_days: 'days', last_30_days: 'days', this_month: 'month', last_month: 'month',
+  this_quarter: 'quarter', last_quarter: 'quarter', this_year: 'year', last_year: 'year', last_12_months: 'year',
+};
+const NAMED = [...new Set(Object.values(SPANS))];
+
+/**
+ * What the days of an address stand for, which decides what the server compares them with: in January the same days are this
+ * month, this quarter and this year. Of a custom range the server judges by its dates, unless the address says it.
+ */
+export function spanOf(state: ReportParams, usual = DEFAULT_PERIOD): string | undefined {
+  const p = chosen(state, usual);
+  return p !== 'custom' ? SPANS[p] : NAMED.includes(state.span) ? state.span : undefined;
+}
+
+/** The chosen period as a custom range, to change its days. Until one is changed they stand for the same, and so do the figures. */
+export function asCustom(state: ReportParams, usual = DEFAULT_PERIOD): ReportParams {
+  const [from, to] = rangeOf(state, usual);
+  return { period: 'custom', from, to, span: spanOf(state, usual) ?? '' };
+}
+
+const PAGE_ONLY = ['r', 'period', 'view', 'from', 'to', 'span'];
 
 /** Request parameters from the page's URL state (period preset resolved to dates; UI-only keys dropped). */
 export function requestParams(state: ReportParams): ReportParams {
@@ -75,5 +101,6 @@ export function requestParams(state: ReportParams): ReportParams {
     if (v && !PAGE_ONLY.includes(k)) out[k] = v;
   }
   [out.from, out.to] = rangeOf(state);
-  return out;
+  const span = spanOf(state);
+  return span ? { ...out, span } : out;
 }

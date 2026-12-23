@@ -13,8 +13,15 @@ describe('what is sent for a report', () => {
     expect(sent).toEqual({ from: '2026-03-01', to: '2026-03-31', branchId: 'b1,b2', status: 'open' });
   });
 
+  it('says what the chosen period stands for, a custom range only when the address does', () => {
+    expect(reportRequest(def(['period']), { period: 'this_quarter' }).span).toBe('quarter');
+    expect(reportRequest(def(['period']), { from: '2027-01-01', to: '2027-01-20', span: 'year' }).span).toBe('year');
+    expect(reportRequest(def(['period']), { from: '2027-01-01', to: '2027-01-20' })).not.toHaveProperty('span');
+  });
+
   it('has no dates for a report without a period', () => {
-    expect(reportRequest(def(['asOf', 'customer']), { from: '2026-03-01', to: '2026-03-31', asOf: '2026-02-01', partnerId: 'c' })).toEqual({ asOf: '2026-02-01', partnerId: 'c' });
+    expect(reportRequest(def(['asOf', 'customer']), { from: '2026-03-01', to: '2026-03-31', span: 'month', asOf: '2026-02-01', partnerId: 'c' })).toEqual({ asOf: '2026-02-01', partnerId: 'c' });
+    expect(reportRequest(def(['asOf']), { period: 'this_month' })).toEqual({});
   });
 
   it('leaves out a choice carried over from another report that this one does not offer', () => {
@@ -38,6 +45,14 @@ describe('the address after a change', () => {
   it('drops the custom dates when a preset is chosen, and keeps them for a custom range', () => {
     expect(patched(address('period=custom&from=2026-01-01&to=2026-01-31'), { period: 'this_month' }).toString()).toBe('period=this_month');
     expect(patched(address('period=this_month'), { period: 'custom', from: '2026-01-01', to: '2026-01-31' }).toString()).toBe('period=custom&from=2026-01-01&to=2026-01-31');
+  });
+
+  it('forgets what the last days stood for once others are chosen, not when another filter is', () => {
+    const year = 'period=custom&from=2027-01-01&to=2027-01-20&span=year';
+    expect(patched(address(year), { period: 'custom', from: '2027-01-01', to: '2027-01-10' }).get('span')).toBeNull();
+    expect(patched(address(year), { period: 'this_month' }).toString()).toBe('period=this_month');
+    expect(patched(address(year), { branchId: 'b1' }).get('span')).toBe('year');
+    expect(switched(address(`r=a&${year}`), 'b').get('span')).toBe('year');
   });
 
   it('does not change the address it was given', () => {
@@ -66,7 +81,9 @@ describe('opening the report behind a row', () => {
   });
 
   it('drops the custom days when the row names a period', () => {
-    expect(drillState({ period: 'custom', from: '2026-01-01', to: '2026-01-02' }, { period: 'last_month' })).toEqual({ period: 'last_month' });
+    expect(drillState({ period: 'custom', from: '2026-01-01', to: '2026-01-02', span: 'week' }, { period: 'last_month' })).toEqual({ period: 'last_month' });
+    expect(drillState({ period: 'custom', from: '2026-01-01', to: '2026-01-20', span: 'year' }, { from: '2026-01-05', to: '2026-01-11' })).toEqual({ period: 'custom', from: '2026-01-05', to: '2026-01-11' });
+    expect(drillState({ period: 'custom', from: '2026-01-01', to: '2026-01-20', span: 'year' }, { partnerId: 'c1' }).span).toBe('year');
   });
 });
 

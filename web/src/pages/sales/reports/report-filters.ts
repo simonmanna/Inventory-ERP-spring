@@ -35,9 +35,11 @@ export const PICKERS: Picker[] = [
 
 /** Controls whose values mean something else in another report, so they do not follow the user there. */
 const OWN = ['status', 'groupBy', 'dimension', 'compare', 'measure', 'threshold', 'days', 'limit', 'asOf', 'search'];
-const PAGE = ['r', 'view', 'period', 'from', 'to'];
+/** The period of an address: a choice, or the days of a custom range and what they stand for. */
+const PERIOD = ['period', 'from', 'to', 'span'];
+const PAGE = ['r', 'view', ...PERIOD];
 /** Filters that mean the same everywhere. */
-const SHARED = ['period', 'from', 'to', ...PICKERS.map((p) => p.param).filter((k) => !OWN.includes(k))];
+const SHARED = [...PERIOD, ...PICKERS.map((p) => p.param).filter((k) => !OWN.includes(k))];
 
 /** The overview figures with the two filters every page of theirs has. */
 export const PERIOD_AND_BRANCH: ReportDef = { key: 'overview', category: 'overview', title: '', description: '', permission: '', filters: ['period', 'branch'], params: {} };
@@ -56,7 +58,7 @@ export function usedBy(def: Filters, state: ReportParams): ReportParams {
   const out: ReportParams = {};
   for (const f of def.filters) {
     const own = def.params?.[f]?.options ?? [];
-    for (const param of f === 'period' ? ['period', 'from', 'to'] : [paramOf(f)]) {
+    for (const param of f === 'period' ? PERIOD : [paramOf(f)]) {
       const value = own.length === 0 ? state[param] : listOf(state[param]).map((v) => RENAMED[v] ?? v).filter((v) => own.some((o) => o.id === v)).join(',');
       if (value) out[param] = value;
     }
@@ -66,13 +68,14 @@ export function usedBy(def: Filters, state: ReportParams): ReportParams {
 
 /** What is sent for a report: the filters it uses, with the period as dates. The server refuses what it does not know. */
 export function reportRequest(def: Filters, state: ReportParams): ReportParams {
-  const { from, to, ...rest } = requestParams(usedBy(def, state));
-  return def.filters.includes('period') ? { ...rest, from, to } : rest;
+  const sent = requestParams(usedBy(def, state));
+  return def.filters.includes('period') ? sent : Object.fromEntries(Object.entries(sent).filter(([k]) => !PERIOD.includes(k)));
 }
 
-/** The address after `patch`; an empty value removes its parameter. A preset drops the dates of a custom range. */
+/** The address after `patch`; an empty value removes its parameter. Another period drops the days of the last one. */
 export function patched(current: URLSearchParams, patch: ReportParams): URLSearchParams {
   const next = new URLSearchParams(current);
+  if (PERIOD.some((k) => k in patch)) next.delete('span');
   for (const [k, v] of Object.entries(patch)) {
     if (v) next.set(k, v); else next.delete(k);
   }
@@ -112,9 +115,11 @@ export function drillState(state: ReportParams, params: ReportParams): ReportPar
   }
   if (params.from || params.to) {
     out.period = 'custom';
+    delete out.span;
   } else if (params.period && params.period !== 'custom') {
     delete out.from;
     delete out.to;
+    delete out.span;
   }
   return { ...out, ...params };
 }

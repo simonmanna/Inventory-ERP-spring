@@ -11,7 +11,7 @@ import {
   useLookupSearch, useReportLookups, type AppliedFilter, type ReportDef, type ReportParams,
 } from '@/features/sales/report-center-api';
 import { choicesOf, controlLabel, countActive, listOf, NONE, PICKERS, unused, usedBy, type Picker } from './report-filters';
-import { DEFAULT_PERIOD, isDay, periodOf, rangeOf, REPORT_PERIODS } from './report-period';
+import { asCustom, DEFAULT_PERIOD, isDay, periodOf, rangeOf, REPORT_PERIODS } from './report-period';
 
 export const selectCls = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm shadow-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 
@@ -129,7 +129,7 @@ export function PeriodFields({ state, onChange, usual = DEFAULT_PERIOD }: { stat
     <>
       <FilterField label={tx('Period')}>
         <select aria-label={tx('Period')} className={selectCls} value={period}
-          onChange={(e) => onChange(e.target.value === 'custom' ? { period: 'custom', from: range[0], to: range[1] } : { period: e.target.value })}>
+          onChange={(e) => onChange(e.target.value === 'custom' ? asCustom(state, usual) : { period: e.target.value })}>
           {REPORT_PERIODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
       </FilterField>

@@ -31,7 +31,7 @@ export function Targets({ state, change, reset }: TabProps) {
   const canManage = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.targetManage));
   const month = state.month || thisMonth();
   const query = useQuery({
-    queryKey: ['sales', 'targets', month], placeholderData: keepPreviousData,
+    queryKey: ['sales', 'targets-2', month], placeholderData: keepPreviousData, // an answer kept on the device under `targets` has no status and no amount due
     queryFn: async () => (await api.get<Target[]>('/sales/targets/achievement', { params: { month }, timeout: REPORT_TIMEOUT })).data,
   });
   const { data: catalog } = useReportCatalog();

@@ -25,7 +25,7 @@ import { LookProvider, ScaledSlide } from './presentation/SlideView';
 import type { LeftOut, PresentationData } from './presentation/types';
 import { FilterField, PeriodFields } from './reports/ReportFilters';
 import { choicesOf, listOf, PICKERS } from './reports/report-filters';
-import { rangeOf } from './reports/report-period';
+import { rangeOf, spanOf } from './reports/report-period';
 import { Answer, LoadFailed } from './reports/ReportStatus';
 import { useAddress } from './reports/use-address';
 
@@ -88,14 +88,17 @@ function Deck({ company, presenter }: { company: string; presenter: string }) {
 
   const [from, to] = rangeOf(state, USUAL);
   const chosen = Object.fromEntries(FILTERS.filter((p) => state[p.param]).map((p) => [p.param, state[p.param]]));
-  const asked: ReportParams = { from, to, ...chosen };
-  const key = deckKey(asked);
+  const span = spanOf(state, USUAL);
+  const asked: ReportParams = { from, to, ...(span ? { span } : {}), ...chosen };
   const current = useDeckData(asked);
   const data = current.data;
+  // in January the month and the year hold the same days and are compared with others: two decks. Of a custom range the server says what it is
+  const known = data?.period.span ?? span;
+  const key = deckKey({ ...asked, span: known ?? '' });
   const olderSpan = data ? { ...asked, ...data.olderPeriod } : null;
   const older = useDeckData(olderSpan);
   const monthSpan = data ? monthToDate(data) : null;
-  const month = useDeckData(monthSpan && { ...asked, ...monthSpan });
+  const month = useDeckData(monthSpan && { ...asked, ...monthSpan, span: 'month' });
   const loading = current.isFetching || older.isFetching || month.isFetching;
   // a deck made while a figure is still on its way would show a gap as if it were a zero
   const ready = !!data && !older.isLoading && !month.isLoading;
@@ -104,7 +107,7 @@ function Deck({ company, presenter }: { company: string; presenter: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [key, data]);
   const own = useMemo(() => editsFor(edits, key), [edits, key]);
-  const others = edits.decks.filter((d) => d.key !== key);
+  const others = known ? edits.decks.filter((d) => d.key !== key) : [];
 
   const slides = useMemo(() => (data
     ? mergeExtras(applyEdits(buildReport({ data, older: older.data ?? null, month: month.data ?? null, presenter }), own), extras)

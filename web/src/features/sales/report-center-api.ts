@@ -61,6 +61,11 @@ export type ReportParams = Record<string, string>;
 
 const BASE = '/sales/report-center';
 const FIVE_MINUTES = 5 * 60_000;
+/**
+ * Answers are kept on the device for a day (lib/offline) and shown before the new ones arrive. A page must not read one that an
+ * earlier version stored with fewer fields, so a change of their shape needs another name here; until then they were `report-center`.
+ */
+const KEY = ['sales', 'reports-2'];
 
 /**
  * How long a report may take to answer. After the 30 seconds of other requests the app takes the server for unreachable and
@@ -75,17 +80,17 @@ export function unlessRefused(failures: number, error: Error): boolean {
 }
 
 export function useReportCatalog() {
-  return useQuery({ queryKey: ['sales', 'report-center', 'catalog'], staleTime: FIVE_MINUTES, queryFn: async () => (await api.get<ReportCatalog>(`${BASE}/catalog`)).data });
+  return useQuery({ queryKey: [...KEY, 'catalog'], staleTime: FIVE_MINUTES, queryFn: async () => (await api.get<ReportCatalog>(`${BASE}/catalog`)).data });
 }
 
 export function useReportLookups() {
-  return useQuery({ queryKey: ['sales', 'report-center', 'lookups'], staleTime: FIVE_MINUTES, queryFn: async () => (await api.get<ReportLookups>(`${BASE}/lookups`)).data });
+  return useQuery({ queryKey: [...KEY, 'lookups'], staleTime: FIVE_MINUTES, queryFn: async () => (await api.get<ReportLookups>(`${BASE}/lookups`)).data });
 }
 
 /** Customers or products by name or code, for lists too long to load whole. */
 export function useLookupSearch(kind: 'customers' | 'products' | undefined, search: string) {
   return useQuery({
-    queryKey: ['sales', 'report-center', 'lookups', kind, search],
+    queryKey: [...KEY, 'lookups', kind, search],
     enabled: !!kind && search.trim().length > 0,
     staleTime: FIVE_MINUTES,
     placeholderData: keepPreviousData,
@@ -99,7 +104,7 @@ export function useLookupSearch(kind: 'customers' | 'products' | undefined, sear
  */
 export function useReportRun(key: string | undefined, params: ReportParams, enabled = true) {
   return useQuery<ReportResult>({
-    queryKey: ['sales', 'report-center', 'run', key, params],
+    queryKey: [...KEY, 'run', key, params],
     enabled: !!key && enabled,
     placeholderData: (prev) => (prev?.key === key ? prev : undefined),
     retry: unlessRefused,
@@ -109,7 +114,7 @@ export function useReportRun(key: string | undefined, params: ReportParams, enab
 
 export function useReportDashboard(params: ReportParams) {
   return useQuery({
-    queryKey: ['sales', 'report-center', 'dashboard', params],
+    queryKey: [...KEY, 'dashboard', params],
     placeholderData: keepPreviousData,
     retry: unlessRefused,
     queryFn: async ({ signal }) => (await api.get<ReportDashboard>(`${BASE}/dashboard`, { params, signal, timeout: REPORT_TIMEOUT })).data,

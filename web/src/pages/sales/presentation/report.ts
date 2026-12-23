@@ -420,6 +420,10 @@ export function before(data: Pick<PresentationData, 'period' | 'previousPeriod'>
   const next = new Date(a.y, a.m - 1, a.d + 1);
   const p = parts(data.period.from);
   const whole = next.getFullYear() === p.y && next.getMonth() + 1 === p.m && next.getDate() === p.d;
+  if (data.period.span === 'months') {
+    const last = parts(data.period.to);
+    return `the ${(last.y - p.y) * 12 + last.m - p.m + 1} months before`;
+  }
   if (word === 'period') return `the ${data.period.days} days before`;
   return whole ? `last ${word}` : `the same days of last ${word}`;
 }

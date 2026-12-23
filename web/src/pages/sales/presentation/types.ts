@@ -27,7 +27,8 @@ export type LeftOut = 'pipeline' | 'activities' | 'advisories';
 
 export interface PresentationData {
   organization: { name: string; currencyCode: string };
-  period: { from: string; to: string; days: number };
+  /** `span`: what the days stand for, and so what they are compared with; `months` are several whole ones, `days` any others. */
+  period: { from: string; to: string; days: number; span: 'day' | 'week' | 'month' | 'quarter' | 'year' | 'months' | 'days' };
   previousPeriod: { from: string; to: string };
   /** The period before the previous one. */
   olderPeriod: { from: string; to: string };

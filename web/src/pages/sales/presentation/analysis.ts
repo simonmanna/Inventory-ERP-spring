@@ -34,18 +34,10 @@ const moved = (change: number | null) => (change == null ? 'started' : change >=
 const plural = (n: number, one: string, many = `${one}s`) => `${nf0.format(n)} ${n === 1 ? one : many}`;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-const monthIndex = (iso: string) => { const p = ymd(iso); return p.y * 12 + p.m; };
-/** What the deck calls its period; the same spans the server compares with the one before. */
-export function periodWord({ from, to, days }: { from: string; to: string; days: number }): 'day' | 'week' | 'month' | 'quarter' | 'year' | 'period' {
-  const a = ymd(from);
-  const monday = new Date(a.y, a.m - 1, a.d).getDay() === 1;
-  if (days === 1) return 'day';
-  if (days === 7 || (days < 7 && monday)) return 'week';
-  if (a.d !== 1) return 'period';
-  const span = monthIndex(to) - monthIndex(from) + 1;
-  if (span === 1) return 'month';
-  if (span <= 3 && a.m % 3 === 1) return 'quarter';
-  return span === 12 || (span < 12 && a.m === 1) ? 'year' : 'period';
+/** What the deck calls its period: what the server says its days stand for. The last 7 days are the week the report is made for. */
+export function periodWord({ span, days }: Pick<PresentationData['period'], 'span' | 'days'>): 'day' | 'week' | 'month' | 'quarter' | 'year' | 'period' {
+  if (span === 'days') return days === 7 ? 'week' : 'period';
+  return span === 'months' ? 'period' : span;
 }
 
 /** "Branch: Kampala · Sales team: Retail", or nothing for the whole company. */
