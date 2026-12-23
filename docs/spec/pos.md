@@ -1100,6 +1100,10 @@ Deviations from Nest, all additions. ⚑ = deviation the owner approved on 2026-
    the no-receipt returns. Ledger side: entries of the POS sale and stock sources and their reversals; the cash-rounding
    account counts as revenue. New `tenders` section: till payments per tender against their own journal entries.
    ⚑ Back-office sales invoices (`Document`) are no longer part of this report.
+   Corrected 2026-12-23, two differences the report showed although the books were right: the stock side now nets goods
+   taken back without a receipt (`pos_no_receipt_return`), whose cost entry it already counted; and the tax side reads
+   the account mapped for `tax_payable` when a tax has no account of its own, because that is where its sales are posted.
+   Tests: `PosRetailExtrasIT` "restocks", `AccountingSpecsTest`.
 9. `GET /cash-sessions/tender-settlements/sources`: each source carries `directToBank` (a card or wallet method mapped
    straight to a bank account, which has nothing to sweep and cannot match the processor's net deposits).
 
