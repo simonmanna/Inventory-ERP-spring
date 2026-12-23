@@ -228,7 +228,12 @@ export const PERMISSIONS = {
   },
   openingBalance: {
     read: 'opening_balance:read',
+    /** Posts directly, in a company without a cut-off date. */
     post: 'opening_balance:post',
+    // ADR-S108, the move from the old books: enter; approve and post; the cut-off date
+    create: 'opening_balance:create',
+    approve: 'opening_balance:approve',
+    close: 'opening_balance:close',
   },
 
   // ---- Accounting (Phase 2) ----

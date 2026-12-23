@@ -658,6 +658,23 @@ public class ApprovalsService {
         }
     }
 
+    /**
+     * ADR-S108: the document changed, so nothing decided about it before counts any more: a request that waits is
+     * withdrawn and an approval that was given but not used yet is cancelled. No-op when it was refused or used;
+     * audited.
+     */
+    @Transactional
+    public void supersede(String requestId, String reason) {
+        int n = em.createNativeQuery("UPDATE \"ApprovalRequest\" SET status = 'cancelled', \"updatedAt\" = now()"
+                        + " WHERE id = ?1 AND \"organizationId\" = ?2 AND status IN ('pending', 'approved')"
+                        + " AND \"consumedAt\" IS NULL")
+                .setParameter(1, requestId).setParameter(2, TenantContext.organizationId()).executeUpdate();
+        if (n > 0) {
+            audit.recordInTx(AuditInput.of("ApprovalRequest", requestId, "cancel", null,
+                    java.util.Map.of("status", "cancelled", "reason", reason)));
+        }
+    }
+
     /** Record a synchronously-authorized manager override as an already-approved request. */
     @Transactional
     public Map<String, Object> recordSynchronousOverride(String entityType, String entityId, String approverId,

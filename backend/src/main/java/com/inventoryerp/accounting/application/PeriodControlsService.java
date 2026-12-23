@@ -104,21 +104,9 @@ public class PeriodControlsService {
                 throw ApiException.forbidden("Missing required permission(s): " + Permissions.FISCAL_PERIOD__REOPEN);
             }
             if (lock != null) {
-                if (!lock.isBefore(today)) {
-                    throw ApiException.badRequest("The books lock date must be before today (" + today + ")");
-                }
-                long drafts = jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
-                                + " AND status::text = 'draft' AND \"postingDate\" <= ?")
-                        .params(org(), FiscalPeriodControl.ts(AccountingDay.endInclusive(lock, zone)))
-                        .query(Long.class).single();
-                if (drafts > 0) {
-                    throw ApiException.badRequest(drafts + " draft journal " + (drafts == 1 ? "entry is" : "entries are")
-                            + " dated on or before " + lock + "; post or delete "
-                            + (drafts == 1 ? "it" : "them") + " before locking the books");
-                }
+                assertLockable(lock, today, zone);
             }
-            jdbc.sql("UPDATE \"Organization\" SET \"booksLockDate\" = ?, \"updatedAt\" = now() WHERE id = ?")
-                    .params(lockTs, org()).update();
+            writeLock(lockTs);
             oldValues.put("booksLockDate", was == null ? null : was.toString());
             newValues.put("booksLockDate", lock == null ? null : lock.toString());
         }
@@ -143,6 +131,56 @@ public class PeriodControlsService {
             settings.set(FiscalPeriodControl.FUTURE_LIMIT_SETTING, in.futurePostingLimitDays(), null, null);
         }
         return view(orgRow(false));
+    }
+
+    /**
+     * ADR-S108: lock the books through {@code day}, with the checks and the audit of {@link #update}. Forward only: a
+     * lock that already covers the day stays as it is.
+     */
+    @Transactional
+    public void lockThrough(LocalDate day) {
+        OrgRow before = orgRow(true);
+        Timestamp lockTs = WallClockDays.endTs(day);
+        if (before.booksLockDate() != null && !lockTs.after(before.booksLockDate())) {
+            return;
+        }
+        ZoneId zone = AccountingDay.zone(jdbc);
+        assertLockable(day, AccountingDay.of(Instant.now(), zone), zone);
+        writeLock(lockTs);
+        LocalDate was = before.lockDay();
+        Map<String, Object> oldValues = new LinkedHashMap<>();
+        oldValues.put("booksLockDate", was == null ? null : was.toString());
+        audit.recordInTx(AuditInput.of("Organization", org(), "update", oldValues,
+                new LinkedHashMap<>(Map.of("booksLockDate", day.toString()))));
+    }
+
+    /**
+     * ADR-S108: nobody changes the controls until the transaction ends; for a caller that will {@link #lockThrough}.
+     */
+    @Transactional
+    public void holdLocks() {
+        orgRow(true);
+    }
+
+    /** A lock lies before today and leaves no draft journal entry on or before it. */
+    private void assertLockable(LocalDate lock, LocalDate today, ZoneId zone) {
+        if (!lock.isBefore(today)) {
+            throw ApiException.badRequest("The books lock date must be before today (" + today + ")");
+        }
+        long drafts = jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
+                        + " AND status::text = 'draft' AND \"postingDate\" <= ?")
+                .params(org(), FiscalPeriodControl.ts(AccountingDay.endInclusive(lock, zone)))
+                .query(Long.class).single();
+        if (drafts > 0) {
+            throw ApiException.badRequest(drafts + " draft journal " + (drafts == 1 ? "entry is" : "entries are")
+                    + " dated on or before " + lock + "; post or delete "
+                    + (drafts == 1 ? "it" : "them") + " before locking the books");
+        }
+    }
+
+    private void writeLock(Timestamp lockTs) {
+        jdbc.sql("UPDATE \"Organization\" SET \"booksLockDate\" = ?, \"updatedAt\" = now() WHERE id = ?")
+                .params(lockTs, org()).update();
     }
 
     private static LocalDate parseDay(String value) {
