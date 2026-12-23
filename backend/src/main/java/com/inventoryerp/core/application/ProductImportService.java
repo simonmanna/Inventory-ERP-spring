@@ -9,6 +9,7 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
+import jakarta.persistence.EntityManager;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -97,15 +98,17 @@ public class ProductImportService {
     }
 
     private final JdbcClient jdbc;
+    private final EntityManager em;
     private final ProductService products;
     private final SequenceService seq;
     private final AuditService audit;
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
 
-    public ProductImportService(JdbcClient jdbc, ProductService products, SequenceService seq, AuditService audit,
-            PlatformTransactionManager txm) {
+    public ProductImportService(JdbcClient jdbc, EntityManager em, ProductService products, SequenceService seq,
+            AuditService audit, PlatformTransactionManager txm) {
         this.jdbc = jdbc;
+        this.em = em;
         this.products = products;
         this.seq = seq;
         this.audit = audit;
@@ -500,6 +503,9 @@ public class ProductImportService {
                     products.update(c.productId(), c.change(), null);
                     updated.add(c.productId());
                 }
+                // Hibernate checks every product it still holds before each query: with 5,000 rows that took minutes.
+                em.flush();
+                em.clear();
             }
             return null;
         });

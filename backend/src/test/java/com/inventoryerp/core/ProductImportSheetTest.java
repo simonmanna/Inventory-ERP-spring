@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 /** What the product import reads out of the cells of an Excel file: what they hold, however Excel shows it. */
 class ProductImportSheetTest {
 
-    private final ProductImportService service = new ProductImportService(null, null, null, null, null);
+    private final ProductImportService service = new ProductImportService(null, null, null, null, null, null);
 
     @Test
     @DisplayName("numbers arrive as they are, not as Excel shows them")
