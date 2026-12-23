@@ -4,12 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.inventoryerp.accounting.application.LedgerIntegrityService;
-import com.inventoryerp.accounting.application.PostingRequest;
-import com.inventoryerp.accounting.application.PostingRequest.Line;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -19,12 +18,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -34,9 +32,6 @@ import tools.jackson.databind.JsonNode;
 class OpeningMigrationIT extends OpeningMigrationFixtures {
 
     static final String MIGRATION = "/opening-balances/migration";
-
-    @Autowired
-    Flyway flyway;
 
     // ------------------------------------------------------------------ the switch
 
@@ -113,16 +108,18 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         monthlyPeriods(b, day.minusMonths(1), day);
         Instant start = day.atStartOfDay(ZoneId.of(zone)).toInstant();
         String early = ordinary(b, start.minusMillis(1));
+        String system = post(b, start.minusMillis(1), "acc0", "5200", "1100");
         ordinary(b, start);
 
         JsonNode asked = okAs(b, 200, "GET", MIGRATION + "?candidate=" + day, null);
         assertThat(Instant.parse(asked.get("boundary").asString())).isEqualTo(start);
-        assertThat(asked.get("entriesBefore").asInt()).as("the one of 23:59:59.999, not the one of 00:00").isEqualTo(1);
-        assertThat(id(asked.get("firstEntriesBefore").get(0))).isEqualTo(early);
+        assertThat(asked.get("entriesBefore").asInt()).as("those of 23:59:59.999, not the one of 00:00").isEqualTo(2);
+        assertThat(asked.get("firstEntriesBefore").valueStream().map(OpeningMigrationFixtures::id))
+                .containsExactlyInAnyOrder(early, system);
+        assertThat(refused(409, tryCutOff(b, day))).contains("2 entries are dated before " + day);
+        takeOut(b, early, start.minusMillis(1));
         assertThat(refused(409, tryCutOff(b, day))).contains("1 entry is dated before " + day);
-        inTenant(b.org(), b.ownerId(), () -> {
-            posting.reverse(early, start.minusMillis(1), "Only a trial");
-        });
+        takeOut(b, system, start.minusMillis(1));
         cutOff(b, day);
 
         JsonNode posted = postOld(b, debt(customer(b, "Boundary Ltd"), 9_000));
@@ -132,6 +129,76 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         assertThatThrownBy(() -> ordinary(b, start.minusMillis(1))).as("the old books are closed")
                 .hasMessageContaining("locked");
         ordinary(b, start);
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("a journal somebody wrote by hand before the cut-off date is found, as a draft and once it is posted")
+    void journalByHand() {
+        Books b = company(KAMPALA);
+        LocalDate day = cutOffDay();
+        monthlyPeriods(b, day.minusMonths(1), day);
+        Map<String, Object> journal = new LinkedHashMap<>(manual(b, "5200"));
+        journal.put("date", day.minusDays(1).toString());
+        String draft = id(good(as(b, "POST", "/journal-entries", journal)));
+        assertThat(refused(409, tryCutOff(b, day))).contains("1 entry is dated before " + day).contains("DRAFT-")
+                .contains("delete");
+        okAs(b, 204, "DELETE", "/journal-entries/" + draft, null);
+        assertThat(okAs(b, 200, "GET", MIGRATION + "?candidate=" + day, null).get("entriesBefore").asInt()).isZero();
+
+        String posted = id(good(as(b, "POST", "/journal-entries", journal)));
+        good(as(withRole(b, "Administrator"), "POST", "/journal-entries/" + posted + "/post", null));
+        assertThat(okAs(b, 200, "GET", MIGRATION + "?candidate=" + day, null).get("entriesBefore").asInt())
+                .isEqualTo(1);
+        assertThat(refused(409, tryCutOff(b, day))).contains("1 entry is dated before " + day);
+        good(as(b, "POST", "/journal-entries/" + posted + "/reverse", Map.of("description", "Only a trial")));
+        cutOff(b, day);
+    }
+
+    @Test
+    @DisplayName("an entry that came in after the date was set stops the first balance, also when the books were locked"
+            + " by hand")
+    void lockedByHandOverAnEntry() {
+        Books b = company(KAMPALA);
+        LocalDate day = cutOffDay();
+        monthlyPeriods(b, day.minusMonths(1), day);
+        cutOff(b, day);
+        Instant evening = start(day, KAMPALA).minusSeconds(60);
+        String late = ordinary(b, evening);
+        JsonNode waiting = enter(b, debt(customer(b, "Unseen Ltd"), 1_000));
+        good(tryLockBooks(b, day.minusDays(1)));
+        assertThat(refused(409, tryApprove(b, waiting))).contains("1 entry is dated before " + day);
+        assertThat(journalEntries(b)).isEqualTo(1);
+        // No balance stands yet, so the books can be opened again and the entry taken out.
+        good(tryLockBooks(b, null));
+        takeOut(b, late, evening);
+        good(tryLockBooks(b, day.minusDays(1)));
+        approve(b, waiting);
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("while an opening balance stands, the time before the cut-off date stays locked")
+    void oldTimeStaysLocked() {
+        Books b = company(KAMPALA);
+        LocalDate thisMonth = cutOffDay();
+        LocalDate day = thisMonth.minusMonths(1);
+        monthlyPeriods(b, day, thisMonth);
+        cutOff(b, day);
+        good(tryLockBooks(b, day.minusDays(10)));
+        good(tryLockBooks(b, null));
+        JsonNode posted = postOld(b, debt(customer(b, "Locked Time Ltd"), 1_000));
+        String through = day.minusDays(1).toString();
+        assertThat(booksLockedThrough(b)).isEqualTo(through);
+        assertThat(refused(409, tryLockBooks(b, null))).contains("stay locked through " + through);
+        assertThat(refused(409, tryLockBooks(b, day.minusDays(2)))).contains("stay locked through " + through);
+        assertThat(booksLockedThrough(b)).isEqualTo(through);
+        // Later than that, and back again, as in any company.
+        good(tryLockBooks(b, thisMonth.minusDays(1)));
+        good(tryLockBooks(b, day.minusDays(1)));
+        good(tryReverse(b, posted));
+        good(tryLockBooks(b, null));
+        assertThat(okAs(b, 200, "GET", MIGRATION, null).get("booksLockedThrough").isNull()).isTrue();
         ledgerIsSound(b);
     }
 
@@ -152,9 +219,13 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         assertThat(at(header(journalId(line(posted, 1))).get("balanceDate"))).isEqualTo(start(day.minusDays(1),
                 KAMPALA));
 
-        assertThat(refused(409, tryCutOff(b, day))).contains("1 opening entry is posted for it. Reverse it");
-        assertThat(cutOff(b, day.minusDays(1)).get("canChange").asBoolean()).as("the same date is no change").isFalse();
+        String reason = refused(409, tryCutOff(b, day));
+        assertThat(reason).contains("1 opening entry is posted for it. Reverse it");
+        JsonNode same = cutOff(b, day.minusDays(1));
+        assertThat(same.get("canChange").asBoolean()).as("the same date is no change").isFalse();
+        assertThat(same.get("fixedBecause").asString()).as("the page says so before anybody tries").isEqualTo(reason);
         good(tryReverse(b, posted));
+        assertThat(okAs(b, 200, "GET", MIGRATION, null).get("fixedBecause").isNull()).isTrue();
         assertThat(cutOff(b, day).get("cutOffDate").asString()).isEqualTo(day.toString());
         postOld(b, debt(c, 1_000, "OLD-1"));
         ledgerIsSound(b);
@@ -218,6 +289,16 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
                 .isEqualByComparingTo("10000000");
         assertThat(balance(b, "1300")).isEqualTo("13000000");
         ledgerIsSound(b);
+
+        // Undone after the close as well: the closed month stays, and the reversal is no movement either.
+        good(tryReverse(b, first));
+        Map<String, Object> undone = header(reversalOf(journalId(line(first, 1))));
+        assertThat(at(undone.get("postingDate"))).isBetween(before, Instant.now().plusSeconds(1));
+        assertThat(at(undone.get("balanceDate"))).isEqualTo(start(lastMonth, KAMPALA));
+        assertThat(tbAsOf(b.org(), lastMonth.plusMonths(1).minusDays(1).toString(), TbView.POST_CLOSING).get("1300"))
+                .isEqualByComparingTo("10000000");
+        assertThat(balance(b, "1300")).isEqualTo("3000000");
+        ledgerIsSound(b);
     }
 
     @Test
@@ -229,15 +310,12 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         monthlyPeriods(b, lastMonth, thisMonth);
         cutOff(b, lastMonth);
         String locked = thisMonth.minusDays(1).toString();
-        JsonNode controls = okAs(b, 200, "GET", "/fiscal-periods/controls", null);
-        okAs(b, 200, "PUT", "/fiscal-periods/controls", Map.of("booksLockDate", locked, "requireFiscalPeriod",
-                controls.get("requireFiscalPeriod").asBoolean(), "autoCreatePeriods", controls.get("autoCreatePeriods")
-                        .asBoolean(), "futurePostingLimitDays", controls.get("futurePostingLimitDays").asInt()));
+        good(tryLockBooks(b, thisMonth.minusDays(1)));
         JsonNode posted = postOld(b, debt(customer(b, "Locked Ltd"), 1_000));
         Map<String, Object> entry = header(journalId(line(posted, 1)));
         assertThat(at(entry.get("postingDate"))).isAfter(start(thisMonth, KAMPALA).minusMillis(1));
         assertThat(at(entry.get("balanceDate"))).isEqualTo(start(lastMonth, KAMPALA));
-        assertThat(okAs(b, 200, "GET", MIGRATION, null).get("booksLockedThrough").asString()).isEqualTo(locked);
+        assertThat(booksLockedThrough(b)).isEqualTo(locked);
         ledgerIsSound(b);
     }
 
@@ -286,6 +364,15 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         // An ordinary count difference is one of its own day: no opening entry, no 3900.
         count(b, checker, "spot", store, rice, 12);
         assertThat(balance(b, "3900")).isEqualTo("-4108000");
+        ledgerIsSound(b);
+
+        // The asset import can be taken back, opening stock cannot: from then on the date is final, and it says so.
+        String batch = id(okAs(b, 200, "GET", "/fixed-assets/import/batches", null).get(0));
+        good(as(b, "POST", "/fixed-assets/import/batches/" + batch + "/reverse", null));
+        assertThat(at(header(reversalOf(asset)).get("balanceDate"))).isEqualTo(start(cutOffDay(), KAMPALA));
+        assertThat(balance(b, "3900")).isEqualTo("-108000");
+        assertThat(refused(409, tryCutOff(b, cutOffDay().minusDays(1)))).contains("opening stock").contains(
+                "cannot be reversed").doesNotContain("Reverse");
         ledgerIsSound(b);
     }
 
@@ -343,7 +430,7 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
                 "3900")).query(Boolean.class).single()).isFalse();
         assertThat(refused(400, as(b, "POST", "/journal-entries", manual(b, "3900")))).contains(
                 "Account 3900 does not allow manual posting");
-        assertThatThrownBy(() -> post(b, Instant.now(), "3900", "1100")).hasMessageContaining(
+        assertThatThrownBy(() -> post(b, Instant.now(), "acc0", "3900", "1100")).hasMessageContaining(
                 "3900 Opening Balance Equity only takes the balances brought from the old books");
         // Nor when the company opens the account to manual posting by itself.
         jdbc.sql("UPDATE \"Account\" SET \"allowManualPosting\" = true WHERE id = ?").param(account(b.org(), "3900"))
@@ -421,29 +508,79 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
     // ------------------------------------------------------------------ the nightly check
 
     @Test
-    @DisplayName("I30 finds an ordinary entry before the cut-off date and one on 3900 that came in by other means")
+    @DisplayName("I30 finds what came in by other means: a wrong date, a wrong account, an ordinary entry on 3900")
     void nightlyCheck() {
         Books b = migrating();
-        postOld(b, debt(customer(b, "Checked Ltd"), 1_000));
+        JsonNode posted = postOld(b, debt(customer(b, "Checked Ltd"), 1_000), debt(customer(b, "Undone Ltd"), 2_000));
+        good(tryReverse(b, posted, id(line(posted, 2))));
+        String opening = journalId(line(posted, 1));
+        String reversal = reversalOf(journalId(line(posted, 2)));
+        String ordinary = ordinary(b, Instant.now());
         ledgerIsSound(b);
-        String moved = ordinary(b, Instant.now());
-        // Only the owner of the tables can do this; the application is refused by the triggers.
-        tamper("UPDATE \"JournalEntry\" SET \"postingDate\" = ? WHERE id = ?", start(cutOffDay(), KAMPALA)
-                .minusSeconds(1), moved);
-        JsonNode found = check(b, LedgerIntegrityService.OPENING_BALANCES);
-        assertThat(found.get("ok").asBoolean()).isFalse();
-        assertThat(found.get("rows")).hasSize(1);
-        assertThat(found.get("rows").get(0).get("problem").asString()).isEqualTo("other entry before the cut-off date");
-        tamper("UPDATE \"JournalEntry\" SET \"postingDate\" = ? WHERE id = ?", Instant.now(), moved);
+        Instant start = start(cutOffDay(), KAMPALA);
+        Instant dayBefore = start(cutOffDay().minusDays(1), KAMPALA);
+
+        for (String other : List.of(ordinary, post(b, Instant.now(), "acc0", "5200", "1100"))) {
+            finds(b, "other entry before the cut-off date", "JournalEntry", "postingDate", other,
+                    start.minusSeconds(1));
+        }
+        finds(b, "other entry on Opening Balance Equity", "JournalLine", "accountId", lineOn(ordinary, "1100"),
+                account(b.org(), "3900"));
+        finds(b, "balance date is not the cut-off date", "JournalEntry", "balanceDate", opening, dayBefore);
+        finds(b, "reversal has another balance date than its original", "JournalEntry", "balanceDate", reversal,
+                dayBefore);
+        finds(b, "account outside the balance sheet", "JournalLine", "accountId", lineOn(opening, "1300"),
+                account(b.org(), "5200"));
+    }
+
+    @Test
+    @DisplayName("what is posted is evidence: the application can change neither the two dates nor a posted line")
+    void evidence() {
+        Books b = migrating();
+        JsonNode posted = postOld(b, debt(customer(b, "Evidence Ltd"), 1_000, "OLD-1"));
+        String opening = "\"JournalEntry\" WHERE id = '" + journalId(line(posted, 1)) + "'";
+        String ordinary = "\"JournalEntry\" WHERE id = '" + ordinary(b, Instant.now()) + "'";
+        String line = "\"OpeningBalanceLine\" WHERE id = '" + id(line(posted, 1)) + "'";
+        List<String> changes = List.of(change(opening, "\"balanceDate\" = NULL"),
+                change(opening, "\"postingDate\" = \"postingDate\" + interval '1 day'"),
+                change(ordinary, "\"balanceDate\" = \"postingDate\""), change(line, "amount = 5"),
+                change(line, "\"duplicateKey\" = NULL"), change(line, "status = 'waiting'"), "DELETE FROM " + line,
+                "DELETE FROM \"OpeningBalanceBatch\" WHERE id = '" + id(posted) + "'");
+        for (String change : changes) {
+            assertThatThrownBy(() -> inTenant(b.org(), b.ownerId(), () -> jdbc.sql(change).update())).as(change)
+                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageMatching(
+                            "(?s).*(reverse it|cannot move from posted to waiting).*");
+        }
         ledgerIsSound(b);
     }
 
-    private void tamper(String sql, Instant at, String id) {
+    private static String change(String row, String set) {
+        return "UPDATE " + row.replace(" WHERE ", " SET " + set + " WHERE ");
+    }
+
+    /** Change one value as only the owner of the tables can, see that the check names it, and change it back. */
+    private void finds(Books b, String problem, String table, String column, String id, Object wrong) {
+        Object right = jdbc.sql("SELECT \"" + column + "\" FROM \"" + table + "\" WHERE id = ?").param(id).query()
+                .singleValue();
+        tamper(table, column, id, wrong);
+        JsonNode found = check(b, LedgerIntegrityService.OPENING_BALANCES);
+        assertThat(found.get("ok").asBoolean()).as(problem).isFalse();
+        assertThat(found.get("rows").valueStream().map(r -> r.get("problem").asString())).containsExactly(problem);
+        tamper(table, column, id, right);
+        ledgerIsSound(b);
+    }
+
+    private void tamper(String table, String column, String id, Object value) {
+        String sql = "UPDATE \"" + table + "\" SET \"" + column + "\" = ? WHERE id = ?";
         try (Connection owner = flyway.getConfiguration().getDataSource().getConnection()) {
             owner.setAutoCommit(false);
             try (Statement off = owner.createStatement(); PreparedStatement change = owner.prepareStatement(sql)) {
                 off.execute("SET LOCAL session_replication_role = replica");
-                change.setObject(1, at.atOffset(ZoneOffset.UTC).toLocalDateTime());
+                change.setObject(1, switch (value) {
+                    case Instant at -> at.atOffset(ZoneOffset.UTC).toLocalDateTime();
+                    case Timestamp at -> at.toLocalDateTime();
+                    default -> value;
+                });
                 change.setString(2, id);
                 assertThat(change.executeUpdate()).isEqualTo(1);
             }
@@ -453,21 +590,19 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         }
     }
 
+    private String reversalOf(String entryId) {
+        return jdbc.sql("SELECT id FROM \"JournalEntry\" WHERE \"reversalOfId\" = ?").param(entryId)
+                .query(String.class).single();
+    }
+
+    private String lineOn(String entryId, String code) {
+        return jdbc.sql("SELECT l.id FROM \"JournalLine\" l JOIN \"Account\" a ON a.id = l.\"accountId\" WHERE"
+                + " l.\"journalEntryId\" = ? AND a.code = ?").params(entryId, code).query(String.class).single();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private Res tryCutOff(Books b, LocalDate day) {
         return moneyAs(b, "PUT", MIGRATION, Map.of("cutOffDate", day.toString()));
-    }
-
-    /** An ordinary entry of the system at this moment. */
-    private String ordinary(Books b, Instant at) {
-        return post(b, at, "5200", "1100");
-    }
-
-    private String post(Books b, Instant at, String debit, String credit) {
-        String source = UUID.randomUUID().toString();
-        return (String) inTenant(b.org(), b.ownerId(), () -> posting.post(PostingRequest.of("GEN", at, "Ordinary entry",
-                "acc0", source, "acc0:" + source, List.of(Line.debit(account(b.org(), debit), "10", "Ordinary"),
-                        Line.credit(account(b.org(), credit), "10", "Ordinary"))))).get("id");
     }
 }

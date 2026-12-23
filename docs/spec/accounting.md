@@ -1924,7 +1924,8 @@ cut-off date.
 - **`OpeningEntries`** gives the four services that open balances their other side: Opening Balance Equity and the journal
   `OPENING` while the migration is open, else the `retained_earnings` mapping and the journal they used before.
 - **`PeriodControlsService.lockThrough(day)`** moves the books lock forward to the day before the cut-off date, never back,
-  with the checks and the audit row of the period controls.
+  with the checks and the audit row of the period controls. While an opening entry stands, `PUT /fiscal-periods/controls`
+  answers 409 to a lock that is taken away or moved back behind that day.
 - **Time zone:** `TimeZoneLock` also refuses a zone that would move the balance date of a standing opening entry to another
   day. A zone further east keeps the day and is allowed; entries posted from then on use the new midnight.
 - **I30 `opening_balances`** (nightly and live): the balance date of every opening entry that stands lies on the cut-off

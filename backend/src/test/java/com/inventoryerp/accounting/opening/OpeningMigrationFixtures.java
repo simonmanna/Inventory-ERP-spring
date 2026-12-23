@@ -4,8 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.accounting.application.LedgerIntegrityService;
 import com.inventoryerp.accounting.application.OpeningMigrationSwitches;
+import com.inventoryerp.accounting.application.PostingRequest;
+import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.support.AccountingFixtures;
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -14,6 +20,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +41,9 @@ abstract class OpeningMigrationFixtures extends AccountingFixtures {
 
     @Autowired
     OpeningMigrationSwitches switches;
+
+    @Autowired
+    Flyway flyway;
 
     @BeforeAll
     void switchOn() {
@@ -70,6 +86,21 @@ abstract class OpeningMigrationFixtures extends AccountingFixtures {
 
     JsonNode cutOff(Books b, LocalDate day) {
         return good(moneyAs(b, "PUT", "/opening-balances/migration", Map.of("cutOffDate", day.toString())));
+    }
+
+    /** Lock the books through {@code day}, or open them with null, as the page with the fiscal periods does. */
+    Res tryLockBooks(Books b, LocalDate day) {
+        JsonNode now = okAs(b, 200, "GET", "/fiscal-periods/controls", null);
+        Map<String, Object> controls = new LinkedHashMap<>();
+        controls.put("booksLockDate", day == null ? null : day.toString());
+        controls.put("requireFiscalPeriod", now.get("requireFiscalPeriod").asBoolean());
+        controls.put("autoCreatePeriods", now.get("autoCreatePeriods").asBoolean());
+        controls.put("futurePostingLimitDays", now.get("futurePostingLimitDays").asInt());
+        return as(b, "PUT", "/fiscal-periods/controls", controls);
+    }
+
+    String booksLockedThrough(Books b) {
+        return okAs(b, 200, "GET", "/opening-balances/migration", null).get("booksLockedThrough").asString();
     }
 
     /** Somebody else in the company, with exactly these permissions. */
@@ -208,6 +239,71 @@ abstract class OpeningMigrationFixtures extends AccountingFixtures {
         assertThat(r.status()).as(r.raw().uri() + " → " + r.raw().body()).isEqualTo(status);
         return r.body().get("message").isArray() ? r.body().get("message").toString()
                 : r.body().get("message").asString();
+    }
+
+    // ------------------------------------------------------------------ ordinary entries
+
+    /** An ordinary entry at this moment, stored like a journal written by hand: it names no source. */
+    String ordinary(Books b, Instant at) {
+        return post(b, at, null, "5200", "1100");
+    }
+
+    String post(Books b, Instant at, String sourceType, String debit, String credit) {
+        String source = sourceType == null ? null : UUID.randomUUID().toString();
+        String key = sourceType == null ? null : sourceType + ":" + source;
+        return (String) inTenant(b.org(), b.ownerId(), () -> posting.post(PostingRequest.of("GEN", at, "Ordinary entry",
+                sourceType, source, key, List.of(Line.debit(account(b.org(), debit), "10", "Ordinary"),
+                        Line.credit(account(b.org(), credit), "10", "Ordinary"))))).get("id");
+    }
+
+    /** Reverse a trial entry on its own day: the two leave nothing behind. */
+    void takeOut(Books b, String entryId, Instant at) {
+        inTenant(b.org(), b.ownerId(), () -> {
+            posting.reverse(entryId, at, "Only a trial");
+        });
+    }
+
+    // ------------------------------------------------------------------ two people at once
+
+    /**
+     * Two calls that cross in a fixed way: {@code first} gets as far as a row another session holds, {@code second}
+     * comes in and gets as far as it can, then the row is released. The answers of both.
+     *
+     * @param heldRow table and condition, as in {@code "Partner" WHERE id = '...'}
+     */
+    List<Res> crossing(String heldRow, Supplier<Res> first, Supplier<Res> second) {
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+                Connection holder = flyway.getConfiguration().getDataSource().getConnection();
+                Connection watcher = flyway.getConfiguration().getDataSource().getConnection();
+                Statement hold = holder.createStatement(); Statement watch = watcher.createStatement()) {
+            holder.setAutoCommit(false);
+            hold.execute("SELECT 1 FROM " + heldRow + " FOR UPDATE");
+            CompletableFuture<Res> one = CompletableFuture.supplyAsync(first, pool);
+            assertThat(waitsForALock(watch, 1, one)).as("the first call waits for " + heldRow).isTrue();
+            CompletableFuture<Res> two = CompletableFuture.supplyAsync(second, pool);
+            waitsForALock(watch, 2, two);
+            holder.rollback();
+            return List.of(one.join(), two.join());
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Whether {@code sessions} of this database wait for a lock before {@code call} is through. */
+    private static boolean waitsForALock(Statement watch, int sessions, CompletableFuture<Res> call)
+            throws SQLException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!call.isDone() && System.nanoTime() < end) {
+            try (ResultSet rs = watch.executeQuery("SELECT count(*) FROM pg_stat_activity WHERE datname ="
+                    + " current_database() AND wait_event_type = 'Lock'")) {
+                rs.next();
+                if (rs.getInt(1) >= sessions) {
+                    return true;
+                }
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ the ledger

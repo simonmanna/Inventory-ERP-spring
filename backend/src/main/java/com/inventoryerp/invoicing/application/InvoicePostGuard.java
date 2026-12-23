@@ -24,6 +24,13 @@ public interface InvoicePostGuard {
     default void afterCancel(String documentId) {}
 
     /**
+     * ADR-S108: called inside the cancelling transaction of a posted invoice before anything is locked. A module that
+     * always locks a row of its own before its invoices does so here too; otherwise a cancel and that module could each
+     * hold what the other needs. Throwing refuses the cancel.
+     */
+    default void beforeCancelLocks(String documentId) {}
+
+    /**
      * Called inside the cancelling transaction of a posted invoice, once its row is locked and before anything is
      * reversed: a module refuses the cancel while something still depends on the posted invoice. Throwing rolls back.
      */

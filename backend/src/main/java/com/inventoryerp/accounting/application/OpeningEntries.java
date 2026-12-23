@@ -35,16 +35,21 @@ public class OpeningEntries {
 
     /**
      * SQL condition on journal entry {@code e}: it opened a balance before a cut-off date was set, against retained
-     * earnings (the opening balances page, the stock and asset imports, an opening count).
+     * earnings (the opening balances page, the stock and asset imports, an opening count). Never null: a journal
+     * written by hand names no source, and it opened nothing.
      */
     static final String OPENED_WITHOUT_CUT_OFF = """
-            (e."sourceType" IN ('opening_balance', 'opening_stock_import', 'asset_import')
+            coalesce(e."sourceType" IN ('opening_balance', 'opening_stock_import', 'asset_import')
              OR (e."sourceType" IN ('invoice', 'vendor_bill') AND EXISTS (SELECT 1 FROM "Document" od
                   WHERE od.id = e."sourceId" AND od."organizationId" = e."organizationId"
                     AND od."sourceType" = 'opening_balance'))
              OR (e."sourceType" = 'stock_adjustment' AND EXISTS (SELECT 1 FROM "StockAdjustment" oa
                   JOIN "InventoryCountSession" oc ON oc."adjustmentId" = oa.id AND oc."countType" = 'opening'
-                  WHERE oa."adjCode" = e."sourceId" AND oa."organizationId" = e."organizationId")))""";
+                  WHERE oa."adjCode" = e."sourceId" AND oa."organizationId" = e."organizationId")), false)""";
+
+    /** SQL condition on journal entry {@code e}: an opening entry that stands, posted and not reversed. */
+    static final String STANDING =
+            "e.\"balanceDate\" IS NOT NULL AND e.status::text = 'posted' AND e.\"reversalOfId\" IS NULL";
 
     /**
      * SQL condition on journal entry {@code e}: an ordinary entry dated before {@code :start} that counts there. Not
@@ -128,17 +133,22 @@ public class OpeningEntries {
     }
 
     /**
-     * The first step of a caller that writes something before it posts (records an approval, creates documents): from
-     * now on the cut-off date cannot change, and while the books are not locked yet the company's row is held, so two
-     * first entries at the same time wait for each other instead of blocking each other. Changes nothing itself.
+     * The first step of a caller that writes something before it posts (records an approval, creates documents). From
+     * now on neither the cut-off date nor the books lock can change; while the books are not locked yet the company's
+     * row is held to change it, so two first entries at the same time wait for each other instead of blocking each
+     * other. Then a look, every time, that nothing ordinary lies before the cut-off date: it may have come in after
+     * the date was set, also when somebody locked the books by hand since. Changes nothing itself.
      */
     public void reserve(OpeningMigration m) {
         if (!hold(false).filter(m::equals).isPresent()) {
             throw ApiException.conflict("The cut-off date was changed meanwhile: check the entry and try again");
         }
-        if (!oldBooksLocked(m)) {
+        if (!oldBooksLocked(m, "")) {
             periods.holdLocks();
+        } else if (!oldBooksLocked(m, " FOR SHARE")) {
+            throw ApiException.conflict("The books were opened again meanwhile: check the books lock and try again");
         }
+        assertNothingBefore(m.cutOffDate());
     }
 
     /**
@@ -162,13 +172,11 @@ public class OpeningEntries {
 
     /**
      * No sale, bill, payment or stock move can be dated before the cut-off date once a balance is posted: the books are
-     * locked through the day before, after a last look that nothing ordinary is there. A lock that already reaches that
-     * day stays as it is.
+     * locked through the day before. A lock that already reaches that day stays as it is.
      */
     private void lockOldBooks(OpeningMigration m) {
-        if (!oldBooksLocked(m)) {
+        if (!oldBooksLocked(m, "")) {
             periods.lockThrough(lastOldDay(m));
-            assertNothingBefore(m.cutOffDate());
         }
     }
 
@@ -176,8 +184,8 @@ public class OpeningEntries {
         return m.cutOffDate().minusDays(1);
     }
 
-    private boolean oldBooksLocked(OpeningMigration m) {
-        Timestamp lock = jdbc.sql("SELECT \"booksLockDate\" FROM \"Organization\" WHERE id = ?").param(org())
+    private boolean oldBooksLocked(OpeningMigration m, String rowLock) {
+        Timestamp lock = jdbc.sql("SELECT \"booksLockDate\" FROM \"Organization\" WHERE id = ?" + rowLock).param(org())
                 .query((rs, n) -> Optional.ofNullable(rs.getTimestamp(1))).single().orElse(null);
         return lock != null && !com.inventoryerp.kernel.common.WallClockDays.endTs(lastOldDay(m)).after(lock);
     }
@@ -193,7 +201,8 @@ public class OpeningEntries {
         if (f.count() > 0) {
             throw ApiException.conflict(f.count() + (f.count() == 1 ? " entry is" : " entries are") + " dated before "
                     + cutOffDate + " (first: " + f.first() + "). Everything before the cut-off date belongs to the old"
-                    + " system: choose an earlier cut-off date, or reverse what was only a trial.");
+                    + " system. Choose an earlier cut-off date, or take out what was only a trial: delete drafts, and"
+                    + " reverse entries while the books are still open for that day.");
         }
     }
 }

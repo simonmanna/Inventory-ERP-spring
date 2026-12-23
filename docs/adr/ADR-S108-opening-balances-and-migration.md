@@ -27,11 +27,16 @@ no advances and no preview, its other side goes to Retained Earnings, and nothin
 The cut-off date is the first day the company works in this system. The boundary is 00:00 on that day in the company's
 time zone. Everything before it belongs to the old books, everything from then on to this ledger.
 
-- It is refused while ordinary entries exist before the boundary; `GET /opening-balances/migration` lists them. A pair of
-  an entry and its reversal before the boundary cancels out and is allowed.
-- The first posted balance locks the books through the day before, with the existing books lock. The lock only ever moves
-  forward here.
-- It can change only while no opening entry stands. An entry that was saved for another date has to be saved again.
+- It is refused while ordinary entries exist before the boundary, whether the system wrote them, somebody wrote them by
+  hand, or they are still drafts; `GET /opening-balances/migration` lists them. A pair of an entry and its reversal before
+  the boundary cancels out and is allowed.
+- The first posted balance locks the books through the day before, with the existing books lock. The lock only moves forward
+  here, and as long as a balance stands nobody can move it back behind that day.
+- Every posting looks again that nothing ordinary lies before the boundary. Something may have come in after the date was
+  set, and somebody may have locked the books by hand since.
+- It can change only while no opening entry stands; `fixedBecause` says why it cannot. An entry that was saved for another
+  date has to be saved again. Opening stock cannot be reversed (neither a submitted count nor an import), so once it is
+  posted the date is final.
 - It can lie in the future: entries are prepared before, and posted from that day on.
 - The company's time zone cannot change in a way that moves the boundary or a posted entry to another day.
 
@@ -98,7 +103,8 @@ into this one. A unique index settles two people who enter the same invoice at t
 
 **Correcting.** A posted line is never edited. The entry, or some of its lines, are reversed with a reason and entered
 again. That is refused while something is settled against a line: a payment, a credit note, a used advance. Cancelling one
-old invoice as an invoice (`POST /invoices/{id}/cancel`) reverses its line too and gives its number free.
+old invoice as an invoice (`POST /invoices/{id}/cancel`) reverses its line too and gives its number free. Both ways lock the
+entry before the invoice, so two people who use both at the same moment come one after the other.
 
 ### 5. Who may do what
 
@@ -116,6 +122,12 @@ old invoice as an invoice (`POST /invoices/{id}/cancel`) reverses its line too a
   nobody who entered or corrected an entry can approve it. It is off at first.
 - A company can set up an approval workflow for the type `opening_balance`. The decisions are then taken on the entry or in
   the approvals inbox, and the last approver posts it. A corrected entry needs a new decision.
+- A decision on the entry comes after every check that can refuse the posting: an earlier entry, a closed day, a line that is
+  no longer right. Decisions are announced to whoever asked, and nobody should hear of an approval that posted nothing. In
+  the inbox the decision comes first: an entry that cannot be posted then keeps waiting with its approval, and whoever may
+  approve posts it later.
+- Where a company has reversals approved (workflow type `invoice_cancel`), a request is for the lines it names. What was
+  approved for one line does not cover the next; an approval of the whole entry covers what is left of it.
 - Posting does not need `invoice:post`: a Finance Manager does not hold it. The documents move through transitions of their
   own (`post_opening`, `cancel_opening`), which exist only for opening documents.
 - `opening_balance:approve` is a new permission instead of `opening_balance:post`, because `post` opens the direct route in

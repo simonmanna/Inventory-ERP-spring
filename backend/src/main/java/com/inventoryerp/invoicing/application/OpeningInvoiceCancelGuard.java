@@ -21,7 +21,7 @@ class OpeningInvoiceCancelGuard implements InvoicePostGuard {
     }
 
     @Override
-    public void beforeCancel(String documentId) {
+    public void beforeCancelLocks(String documentId) {
         entries.beforeInvoiceCancelled(documentId);
     }
 

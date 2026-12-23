@@ -868,6 +868,9 @@ public class InvoiceService {
             reversals.assertSeparated("Document", id, java.util.Arrays.asList((String) doc.get("createdBy"),
                     (String) doc.get("postedBy")));
         }
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.beforeCancelLocks(id));
+        }
         // Owner request 2026-11-29: customer deposits applied to the invoice go back to their deposits (the application
         // payment is voided, the amount re-opens on the deposit) instead of blocking the cancel.
         List<Map<String, Object>> released = releaseDepositApplications(id, (String) doc.get("documentNumber"), reason);

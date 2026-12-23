@@ -5,6 +5,7 @@ import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.accounting.application.AccountResolverService.AccountMeta;
 import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.accounting.application.DocumentReversalService;
+import com.inventoryerp.accounting.application.FiscalPeriodControl;
 import com.inventoryerp.accounting.application.FxRateOverride;
 import com.inventoryerp.accounting.application.OpeningEntries;
 import com.inventoryerp.accounting.application.OpeningMigration;
@@ -109,6 +110,7 @@ public class OpeningBalanceEntryService {
     private final OpeningInvoiceService invoices;
     private final CustomerDepositService deposits;
     private final PostingService posting;
+    private final FiscalPeriodControl periods;
     private final AccountDeterminationService determination;
     private final AccountResolverService accounts;
     private final DocumentReversalService reversals;
@@ -121,9 +123,10 @@ public class OpeningBalanceEntryService {
 
     public OpeningBalanceEntryService(JdbcClient jdbc, OpeningEntries openings, OpeningMigrationSwitches switches,
             OpeningBalanceChecks checks, OpeningInvoiceService invoices, CustomerDepositService deposits,
-            PostingService posting, AccountDeterminationService determination, AccountResolverService accounts,
-            DocumentReversalService reversals, ApprovalsService approvals, SegregationOfDutiesService sod,
-            BranchScopeService scopes, SequenceService sequence, AuditService audit, EventBus events) {
+            PostingService posting, FiscalPeriodControl periods, AccountDeterminationService determination,
+            AccountResolverService accounts, DocumentReversalService reversals, ApprovalsService approvals,
+            SegregationOfDutiesService sod, BranchScopeService scopes, SequenceService sequence, AuditService audit,
+            EventBus events) {
         this.jdbc = jdbc;
         this.openings = openings;
         this.switches = switches;
@@ -131,6 +134,7 @@ public class OpeningBalanceEntryService {
         this.invoices = invoices;
         this.deposits = deposits;
         this.posting = posting;
+        this.periods = periods;
         this.determination = determination;
         this.accounts = accounts;
         this.reversals = reversals;
@@ -163,14 +167,14 @@ public class OpeningBalanceEntryService {
         ZoneId zone = AccountingDay.zone(jdbc);
         Instant balanceDate = m.balanceDate(zone);
         boolean reached = !balanceDate.isAfter(Instant.now());
+        Instant at = reached ? posting.openDateOrToday(balanceDate) : balanceDate;
         List<Map<String, Object>> lines = r[0].lines().stream().map(l -> Obj.of("line", l.number(), "area", l.area(),
                 "partnerId", l.partnerId(), "partnerName", l.partnerName(), "reference", l.reference(), "amount",
                 l.amount(), "currencyCode", l.currency() == null ? posting.baseCurrency() : l.currency(),
                 "exchangeRate", l.rate(), "baseAmount", l.base())).toList();
         return Obj.of("valid", r[0].problems().isEmpty(), "problems", findings(r[0].problems()), "warnings",
                 findings(r[0].warnings()), "cutOffDate", m.cutOffDate().toString(), "balanceDate", balanceDate,
-                "canPostNow", reached, "postingDate", reached ? AccountingDay.of(posting.openDateOrToday(balanceDate),
-                        zone).toString() : m.cutOffDate().toString(),
+                "canPostNow", reached && periods.isOpen(at), "postingDate", AccountingDay.of(at, zone).toString(),
                 "currencyCode", posting.baseCurrency(), "totals", totals(r[0].lines()), "lines", lines, "journal",
                 r[0].problems().isEmpty() ? journal(r[0].lines(), m) : List.of());
     }
@@ -347,19 +351,23 @@ public class OpeningBalanceEntryService {
         Map<String, Object> b = lock(id);
         assertStatus(b, "approved", WAITING);
         assertVersion(b, version);
-        // Everything that can refuse the posting comes first: a decision is announced as soon as it is taken.
-        OpeningEntries.Target target = ready(b);
+        // What can stand in the way of the posting comes first: a decision is announced even if it is rolled back.
+        Ready ready = ready(b);
         if (cleared(b, comment)) {
-            post(b, target);
+            post(b, ready);
         }
         return detail(id);
     }
 
+    /** An entry that can be posted now: where its other side goes, and the one posting time of all its lines. */
+    private record Ready(OpeningEntries.Target target, Instant at) {}
+
     /**
      * Whether a waiting entry could be posted now: the cut-off date is still the one it was entered for and is reached,
-     * and its lines still pass every check. From here on nobody can change that date.
+     * nothing ordinary lies before it, that day or today is open, and the lines still pass every check. From here on
+     * nobody can change that date.
      */
-    private OpeningEntries.Target ready(Map<String, Object> b) {
+    private Ready ready(Map<String, Object> b) {
         OpeningMigration m = openMigration();
         if (!m.cutOffDate().equals(b.get("cutOffDate")) || m.round() != ((Number) b.get("round")).intValue()) {
             throw ApiException.conflict("The cut-off date changed after " + b.get("number") + " was saved. Check it and"
@@ -369,7 +377,11 @@ public class OpeningBalanceEntryService {
         OpeningEntries.Target target = openings.target("GEN");
         String id = (String) b.get("id");
         refuse(checks.check(storedLines(id).stream().map(OpeningBalanceEntryService::input).toList(), m, id, true));
-        return target;
+        // The balance date, or now when that day is closed. To the millisecond the tables keep, or an invoice (cut off)
+        // and an advance (rounded) would end up a millisecond apart.
+        Instant at = posting.openDateOrToday(m.balanceDate(AccountingDay.zone(jdbc))).truncatedTo(ChronoUnit.MILLIS);
+        periods.assertOpen(at);
+        return new Ready(target, at);
     }
 
     /**
@@ -410,14 +422,12 @@ public class OpeningBalanceEntryService {
     }
 
     /** Post every line of an approved entry, or nothing. */
-    private void post(Map<String, Object> b, OpeningEntries.Target target) {
+    private void post(Map<String, Object> b, Ready ready) {
         String id = (String) b.get("id");
         String number = (String) b.get("number");
-        OpeningMigration m = target.migration();
-        openings.prepare(m);
-        // One time for the whole entry: the balance date, or now when that day is closed. To the millisecond the tables
-        // keep, or an invoice (cut off) and an advance (rounded) would end up a millisecond apart.
-        Instant at = posting.openDateOrToday(m.balanceDate(AccountingDay.zone(jdbc))).truncatedTo(ChronoUnit.MILLIS);
+        OpeningEntries.Target target = ready.target();
+        Instant at = ready.at();
+        openings.prepare(target.migration());
         String base = posting.baseCurrency();
         for (Map<String, Object> l : storedLines(id)) {
             String lineNumber = number + "-" + l.get("lineNumber");
@@ -513,9 +523,9 @@ public class OpeningBalanceEntryService {
             returned(b, comment == null || comment.isBlank() ? "Refused in the approvals inbox" : comment.trim());
         } else if ("approved".equals(status)) {
             switches.requireMigration();
-            OpeningEntries.Target target = ready(b);
+            Ready ready = ready(b);
             if (cleared(b, null)) {
-                post(b, target);
+                post(b, ready);
             }
         }
     }
@@ -532,12 +542,10 @@ public class OpeningBalanceEntryService {
     public Map<String, Object> reverse(String id, List<String> lineIds, String reasonIn) {
         String reason = reversals.requireReason(reasonIn, "reverse an opening balance");
         Map<String, Object> seen = find(id);
-        // Asks in a transaction of its own, so before anything is locked here.
-        reversals.requireApproval("invoice_cancel", id, "opening balance " + seen.get("number"), standing(id, lineIds)
-                .stream().map(l -> SqlRows.dec(l, "baseAmount")).reduce(BigDecimal.ZERO, BigDecimal::add));
+        assertReversible(seen);
+        requireReversalApproval(seen, lineIds);
         Map<String, Object> b = lock(id);
-        assertStatus(b, "reversed", POSTED);
-        assertMigrationOpen();
+        assertReversible(b);
         List<String> people = new ArrayList<>(makers(b));
         people.add((String) b.get("approvedById"));
         reversals.assertSeparated(AUDIT, id, people);
@@ -551,6 +559,30 @@ public class OpeningBalanceEntryService {
         }
         reversed(id, lines.stream().map(l -> (String) l.get("id")).toList(), reason);
         return detail(id);
+    }
+
+    private void assertReversible(Map<String, Object> b) {
+        assertStatus(b, "reversed", POSTED);
+        assertMigrationOpen();
+    }
+
+    /**
+     * Where reversals are approved, an approval is for the lines it names: some lines of an entry are a request of
+     * their own, so what was approved for one line does not cover the next. An approval of the whole entry covers what
+     * is left of it. Asks in a transaction of its own, so before anything is locked here.
+     */
+    private void requireReversalApproval(Map<String, Object> b, List<String> lineIds) {
+        String id = (String) b.get("id");
+        List<Map<String, Object>> lines = standing(id, lineIds);
+        String request = id;
+        String what = "opening balance " + b.get("number");
+        if (lines.size() < standing(id, null).size()) {
+            List<String> numbers = lines.stream().map(l -> String.valueOf(l.get("lineNumber"))).toList();
+            request = id + ":" + String.join(",", numbers);
+            what += numbers.size() == 1 ? ", line " + numbers.getFirst() : ", lines " + String.join(", ", numbers);
+        }
+        reversals.requireApproval("invoice_cancel", request, what, lines.stream().map(l -> SqlRows.dec(l,
+                "baseAmount")).reduce(BigDecimal.ZERO, BigDecimal::add));
     }
 
     /** The posted lines to reverse; each one asked for has to stand. */
@@ -581,11 +613,22 @@ public class OpeningBalanceEntryService {
                 ? "reversed" : POSTED, "reversedLines", lineIds, "reason", reason)));
     }
 
-    /** An old invoice is about to be cancelled on its own, as an invoice: only while the migration is open. */
+    /**
+     * An old invoice is about to be cancelled on its own, as an invoice: only while the migration is open. Its entry is
+     * locked before the invoice, as everywhere here, so whoever reverses the entry at the same time comes before or
+     * after.
+     */
     void beforeInvoiceCancelled(String documentId) {
-        if (batchOf(documentId) != null) {
-            assertMigrationOpen();
+        Map<String, Object> line = batchOf(documentId);
+        if (line == null) {
+            return;
         }
+        Map<String, Object> b = row((String) line.get("batchId"), true);
+        if (batchOf(documentId) == null) {
+            throw ApiException.conflict("Opening balance " + b.get("number") + " was reversed meanwhile, and this old"
+                    + " invoice with it");
+        }
+        assertMigrationOpen();
     }
 
     /**

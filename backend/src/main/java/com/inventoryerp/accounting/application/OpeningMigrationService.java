@@ -71,14 +71,16 @@ public class OpeningMigrationService {
         ZoneId zone = AccountingDay.zone(jdbc);
         LocalDate cutOff = m == null ? null : m.cutOffDate();
         LocalDate asked = candidate != null ? candidate : cutOff;
-        long standing = standingEntries();
+        Standing standing = standing();
+        String fixed = m == null ? null : fixedBecause(m, standing);
         Map<String, Object> out = Obj.of("enabled", switches.migration(), "declaredVatEnabled", switches.declaredVat(),
                 "cutOffDate", cutOff == null ? null : cutOff.toString(), "status", m == null ? null : m.status(),
                 "round", m == null ? null : m.round(), "timezone", zone.getId(),
                 "boundary", asked == null ? null : AccountingDay.start(asked, zone),
                 "booksLockedThrough", jdbc.sql("SELECT to_char(\"booksLockDate\", 'YYYY-MM-DD') AS d FROM"
                         + " \"Organization\" WHERE id = ?").param(org()).query().singleRow().get("d"),
-                "postedEntries", standing, "canChange", standing == 0);
+                "postedEntries", standing.entries(), "canChange", fixed == null);
+        out.put("fixedBecause", fixed);
         out.put("equityAccount", m == null ? null : account(m.equityAccountId()));
         out.put("journalCode", m == null ? null : m.journalCode());
         out.put("entriesBefore", asked == null ? 0 : countBefore(asked, zone));
@@ -144,15 +146,31 @@ public class OpeningMigrationService {
     }
 
     private void assertChangeable(OpeningMigration m) {
+        String fixed = fixedBecause(m, standing());
+        if (fixed != null) {
+            throw ApiException.conflict(fixed);
+        }
+    }
+
+    /**
+     * Why the cut-off date cannot change now, or null while it can. Old invoices, advances and an asset import can be
+     * reversed first; opening stock cannot, neither a submitted opening count nor an opening stock import.
+     */
+    private static String fixedBecause(OpeningMigration m, Standing standing) {
         if (!m.isOpen()) {
-            throw ApiException.conflict("The move from the old books is finished: its cut-off date cannot change");
+            return "The move from the old books is finished: its cut-off date cannot change";
         }
-        long standing = standingEntries();
-        if (standing > 0) {
-            throw ApiException.conflict("The cut-off date is " + m.cutOffDate() + " and " + standing
-                    + (standing == 1 ? " opening entry is" : " opening entries are") + " posted for it. Reverse "
-                    + (standing == 1 ? "it" : "them") + " before changing the date.");
+        if (standing.stock() > 0) {
+            return "The cut-off date is " + m.cutOffDate() + " and opening stock is posted for it. Opening stock cannot"
+                    + " be reversed, so this date is final.";
         }
+        if (standing.entries() > 0) {
+            boolean one = standing.entries() == 1;
+            return "The cut-off date is " + m.cutOffDate() + " and " + standing.entries()
+                    + (one ? " opening entry is" : " opening entries are") + " posted for it. Reverse "
+                    + (one ? "it" : "them") + " before changing the date.";
+        }
+        return null;
     }
 
     /** The old invoices of a company on EFRIS must not reach the tax authority as new ones; that is not tested yet. */
@@ -168,11 +186,14 @@ public class OpeningMigrationService {
         }
     }
 
-    /** Opening entries that stand: posted, not reversed. */
-    private long standingEntries() {
-        return jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"balanceDate\" IS NOT"
-                + " NULL AND status::text = 'posted' AND \"reversalOfId\" IS NULL").param(org()).query(Long.class)
-                .single();
+    /** Opening entries that stand, and how many of them brought stock. */
+    private record Standing(long entries, long stock) {}
+
+    private Standing standing() {
+        return jdbc.sql("SELECT count(*) AS entries, count(*) FILTER (WHERE e.\"sourceType\" IN ('stock_adjustment',"
+                        + " 'opening_stock_import')) AS stock FROM \"JournalEntry\" e WHERE e.\"organizationId\" = ?"
+                        + " AND " + OpeningEntries.STANDING).param(org())
+                .query((rs, n) -> new Standing(rs.getLong("entries"), rs.getLong("stock"))).single();
     }
 
     // ------------------------------------------------------------------ account and journal

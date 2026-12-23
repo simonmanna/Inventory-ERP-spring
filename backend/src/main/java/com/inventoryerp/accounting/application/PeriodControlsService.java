@@ -103,6 +103,9 @@ public class PeriodControlsService {
             if (loosens && !TenantContext.has(Permissions.FISCAL_PERIOD__REOPEN)) {
                 throw ApiException.forbidden("Missing required permission(s): " + Permissions.FISCAL_PERIOD__REOPEN);
             }
+            if (loosens) {
+                assertOldBooksStayLocked(lock);
+            }
             if (lock != null) {
                 assertLockable(lock, today, zone);
             }
@@ -152,6 +155,21 @@ public class PeriodControlsService {
         oldValues.put("booksLockDate", was == null ? null : was.toString());
         audit.recordInTx(AuditInput.of("Organization", org(), "update", oldValues,
                 new LinkedHashMap<>(Map.of("booksLockDate", day.toString()))));
+    }
+
+    /**
+     * ADR-S108: what lies before the cut-off date is in the balances brought from the old books. As long as one of them
+     * stands, nothing else may be dated there, so the lock cannot go back behind that day.
+     */
+    private void assertOldBooksStayLocked(LocalDate lock) {
+        LocalDate cutOff = jdbc.sql("SELECT m.\"cutOffDate\" FROM \"OpeningBalanceMigration\" m WHERE"
+                        + " m.\"organizationId\" = ? AND EXISTS (SELECT 1 FROM \"JournalEntry\" e WHERE"
+                        + " e.\"organizationId\" = m.\"organizationId\" AND " + OpeningEntries.STANDING + ")")
+                .param(org()).query(LocalDate.class).optional().orElse(null);
+        if (cutOff != null && (lock == null || lock.isBefore(cutOff.minusDays(1)))) {
+            throw ApiException.conflict("Balances from the old books are posted for the cut-off date " + cutOff
+                    + ". As long as they stand, the books stay locked through " + cutOff.minusDays(1) + ".");
+        }
     }
 
     /**

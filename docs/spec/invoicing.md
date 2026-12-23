@@ -360,6 +360,8 @@ These are additive routes the owner asked for. Nest has no counterpart.
   - An old invoice is a document with `sourceType = opening_balance`, `sourceId` = its entry and the number
     `OB-<year>-<n>-<line>`. It moves through the transitions `post_opening` and `cancel_opening`, which need no permission
     of their own and refuse every other document. No `invoice.created` or `invoice.posted` is published for it.
+  - Cancelled on its own as an invoice, it takes its line along. `InvoicePostGuard.beforeCancelLocks` locks the entry before
+    the invoice is locked, the order in which the entry's own reversal takes them.
   - An old advance is a customer deposit with `source = opening_balance`. It cannot be used or refunded while the VAT
     status of its line is `unknown` or `declared`, and it is reversed in its entry, not with `/void`.
 - `GET /reports/tax/summary?from&to&branchId` (`report:accounting`) shows output tax and input tax by tax, the
