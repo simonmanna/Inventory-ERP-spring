@@ -21,9 +21,6 @@ repositories {
     mavenCentral()
 }
 
-// Security patch levels over the Spring Boot BOM (Trivy findings, P8). Drop each line once Boot ships the fix.
-extra["tomcat.version"] = "11.0.29" // CVE-2026-118028 in tomcat-embed-core (CRITICAL), fixed in 11.0.29
-
 dependencyManagement {
     imports {
         mavenBom("org.springframework.modulith:spring-modulith-bom:${libs.versions.spring.modulith.get()}")
