@@ -168,6 +168,7 @@ import { ThemePicker } from '@/components/theme-picker';
 import { MONEY_SECTIONS, moneySectionOf } from '@/lib/money-sections';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { DiscussHeaderButton } from '@/features/communication/discuss-header-button';
+import { PendingRatesHeaderButton } from '@/features/accounting/pending-rates-button';
 import { GuideHeaderButton, GuidePanel } from '@/features/guide/GuidePanel';
 import { TourOverlay } from '@/features/guide/TourOverlay';
 import { useTranslation } from 'react-i18next';
@@ -1530,6 +1531,7 @@ export function AppShell() {
               </div>
             </div>
             <div className="flex items-center gap-1 sm:gap-2">
+              <PendingRatesHeaderButton />
               <GuideHeaderButton />
               <DiscussHeaderButton />
               <LanguageSwitcher />

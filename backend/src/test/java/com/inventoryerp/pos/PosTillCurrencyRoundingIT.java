@@ -166,6 +166,8 @@ class PosTillCurrencyRoundingIT extends PosTillCurrencyFixtures {
         assertThat(total(t, s)).isEqualByComparingTo("120850");
         assertThat(billRounding(t, s)).isEqualByComparingTo("-25");
         assertThat(s.get("change").asInt()).isZero();
+        assertThat(okAs(t.b(), 200, "GET", "/pos/receipts?search=" + s.get("invoiceNumber").asString(), null).get("data")
+                .get(0).get("itemCount").asInt()).as("the rounding is no item").isEqualTo(1);
         assertThat(baseMoves(t)).containsExactly("sale 83300");
         everythingTies(t);
         closes(t);

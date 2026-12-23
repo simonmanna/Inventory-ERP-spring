@@ -64,6 +64,8 @@ const KIND_ICON: Record<string, React.ReactNode> = {
 
 const fmt = (n: number | string) =>
   `${orgCur()} ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: currencyDecimals(orgCur()) })}`;
+/** The same amount for running text: it stays in one piece where the line wraps ("UGX -25"). */
+const fmtWhole = (n: number | string) => fmt(n).replace(/\s/g, '\u00a0');
 
 interface Props {
   open: boolean;
@@ -997,10 +999,10 @@ export const PaymentDialog: React.FC<Props> = ({
               {rounded ? (
                 <div className="text-[11px] text-slate-500 mt-1" data-testid="cash-rounding">
                   {cashBill - paidOtherwise <= EPS
-                    ? tx('Bill {{v1}} (rounding {{v2}})', { v1: fmt(total), v2: fmt(cashBill - total) })
+                    ? tx('Bill {{v1}} (rounding {{v2}})', { v1: fmtWhole(total), v2: fmtWhole(cashBill - total) })
                     : paidOtherwise > 0
-                    ? tx('Bill {{v1}} · in cash {{v2}} (rounding {{v3}})', { v1: fmt(total), v2: fmt(cashBill - paidOtherwise), v3: fmt(cashBill - total) })
-                    : tx('Bill {{v1}} · cash total {{v2}} (rounding {{v3}})', { v1: fmt(total), v2: fmt(cashBill), v3: fmt(cashBill - total) })}
+                    ? tx('Bill {{v1}} · in cash {{v2}} (rounding {{v3}})', { v1: fmtWhole(total), v2: fmtWhole(cashBill - paidOtherwise), v3: fmtWhole(cashBill - total) })
+                    : tx('Bill {{v1}} · cash total {{v2}} (rounding {{v3}})', { v1: fmtWhole(total), v2: fmtWhole(cashBill), v3: fmtWhole(cashBill - total) })}
                 </div>
               ) : null}
             </div>
@@ -1012,7 +1014,7 @@ export const PaymentDialog: React.FC<Props> = ({
               ) : null}
               {change > 0 && changeRounding !== 0 ? (
                 <div className="text-end text-[11px] text-slate-500" data-testid="change-rounding">
-                  {tx('Due {{v1}} (rounding {{v2}})', { v1: fmt(change), v2: fmt(changeRounding) })}
+                  {tx('Due {{v1}} (rounding {{v2}})', { v1: fmtWhole(change), v2: fmtWhole(changeRounding) })}
                 </div>
               ) : null}
             </div>

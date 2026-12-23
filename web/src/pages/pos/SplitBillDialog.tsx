@@ -84,7 +84,17 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
     setActiveBillId(openBills[0]?.id ?? null);
   }, [open, openBills, activeBillId]);
 
-  if (!tableId) return null;
+  // Paying the last bill closes the table, and with it this window; the receipt of that bill stays open.
+  const receiptWindow = receipt ? (
+    <ReceiptPreviewDialog
+      open
+      invoiceId={receipt.invoiceId}
+      invoiceNumber={receipt.invoiceNumber}
+      receiptHtml={receipt.receiptHtml}
+      onClose={() => setReceipt(null)}
+    />
+  ) : null;
+  if (!tableId) return receiptWindow;
 
   /** What the bill being paid comes to in cash, and how the part of it paid in cash is rounded. */
   const cashTotal = payingBill ? cashTotalFor(payingBill.totalAmount, payingBill.rounding, null, false) : undefined;
@@ -378,16 +388,7 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
         onVerified={(result) => approval?.answer(result)}
       />
 
-      {/* Per-bill receipt */}
-      {receipt ? (
-        <ReceiptPreviewDialog
-          open
-          invoiceId={receipt.invoiceId}
-          invoiceNumber={receipt.invoiceNumber}
-          receiptHtml={receipt.receiptHtml}
-          onClose={() => setReceipt(null)}
-        />
-      ) : null}
+      {receiptWindow}
     </>
   );
 };

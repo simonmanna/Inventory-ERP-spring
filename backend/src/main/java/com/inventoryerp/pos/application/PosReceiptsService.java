@@ -678,7 +678,7 @@ public class PosReceiptsService {
             out.add(two("  " + p.get("label") + ":", ugx(p.get("amount")), w));
         }
         for (String[] t : tenderLines(inv)) {
-            out.add(two(t[0], t[1], w));
+            out.add(two("  " + t[0], t[1], w));
         }
         double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
         double change = inv.get("changeGiven") != null ? num(inv.get("changeGiven"))
@@ -1695,7 +1695,9 @@ public class PosReceiptsService {
                 + " i.\"paymentStatus\"::text AS \"paymentStatus\", i.\"paymentMode\"::text AS \"paymentMode\","
                 + " i.\"settlementStatus\"::text AS \"settlementStatus\", i.status::text AS status, i.\"partnerId\","
                 + " (SELECT o.\"orderType\"::text FROM \"Order\" o WHERE o.\"invoiceId\" = i.id LIMIT 1) AS \"orderType\","
-                + " (SELECT count(*) FROM \"InvoiceItem\" ii WHERE ii.\"invoiceId\" = i.id) AS \"itemCount\""
+                // what was sold: the rows of a service charge and of a cash rounding are no items
+                + " (SELECT count(*) FROM \"InvoiceItem\" ii WHERE ii.\"invoiceId\" = i.id AND ii.\"lineKind\" IS NULL)"
+                + " AS \"itemCount\""
                 + " FROM \"Invoice\" i WHERE " + where + " ORDER BY i.\"createdAt\" DESC LIMIT ? OFFSET ?").params(pp));
         long total = jdbc.sql("SELECT count(*) FROM \"Invoice\" i WHERE " + where).params(params).query(Long.class).single();
         List<Map<String, Object>> data = new ArrayList<>();

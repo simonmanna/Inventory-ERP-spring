@@ -144,6 +144,8 @@ export function billText(p: BillInput): string {
   const out: string[] = [];
   const money = (n: number) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: p.decimals });
   const amount = (n: number) => `${p.currency} ${money(n)}`.trim();
+  // A percentage has decimals of its own: 3.3 % is not 3 %, also where the money has none.
+  const percent = (n: number) => `${Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
   const middle = (s: string) => { for (const row of wrapText(s, W)) out.push(center(row)); };
 
   out.push('='.repeat(W));
@@ -199,14 +201,14 @@ export function billText(p: BillInput): string {
     if (it.modifiers?.length) out.push(`  + ${it.modifiers.join(', ')}`);
     const off = lineDiscount(it);
     offLines += off;
-    if (off > 0) out.push(it.discountPercent > 0 && !it.discountAmount ? `  (discount ${money(it.discountPercent)}%: -${money(off)})` : `  (discount: -${money(off)})`);
+    if (off > 0) out.push(it.discountPercent > 0 && !it.discountAmount ? `  (discount ${percent(it.discountPercent)}: -${money(off)})` : `  (discount: -${money(off)})`);
     if (it.note) out.push(`  Note: ${it.note}`);
   }
   out.push('-'.repeat(W));
   out.push(two('Subtotal', amount(gross)));
   const offOrder = p.discountAmount || (gross - offLines) * (Math.max(0, p.discountPercent ?? 0) / 100);
   if (offLines + offOrder > 0) {
-    const pct = p.discountPercent && p.discountPercent > 0 && offLines === 0 ? ` (${money(p.discountPercent)}%)` : '';
+    const pct = p.discountPercent && p.discountPercent > 0 && offLines === 0 ? ` (${percent(p.discountPercent)})` : '';
     out.push(two(`Discount${pct}`, `-${amount(offLines + offOrder)}`));
   }
   if (p.serviceCharge && p.serviceCharge.amount > 0) out.push(two(p.serviceCharge.label, amount(p.serviceCharge.amount)));

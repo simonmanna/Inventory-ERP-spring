@@ -239,7 +239,8 @@ ran before.
   10 % unless the company sets another one; the first rate of a currency is held against its other side.
 - **Whoever may approve is told** that a rate waits: a notice with the new rate, the one in force and the reason, which
   opens the Currency page. The list there shows both sides of a till rate as one decision, the change in percent, the
-  reason and who entered it. The person who entered it gets no notice and still cannot decide.
+  reason and who entered it. The person who entered it gets no notice and still cannot decide. The web app shows its
+  notices on no page yet, so its header has a button of its own, "Rates to approve: 2", for whoever may decide.
 - **The payment window says since when the rate holds**, in amber once it is older than 24 hours (a setting; 0 = never).
   It does not stop the sale: a shop must be able to sell while its manager is away.
 
@@ -438,7 +439,7 @@ All are additions. A client that sends none of the new fields is served as befor
 | 15 | A cash or bank account can be the drawer of any number of registers for another currency (MC-1) | One register per drawer account and currency; treasury, expenses and petty cash refuse such an account (built in MC-3) |
 
 | 16 | Cash rounding, for a sale with money in another currency | Only the functional cash is rounded, in, out and in refunds; the rest too small for any coin is dropped; payments carry a `Cash rounding · till` line. Split bills are rounded too (section 15) |
-| 17 | A rate is stored as entered | A till rate more than 10 % (a setting) from the one in force is refused until it is confirmed; approvers get a notice; the till marks a rate older than 24 hours (a setting) (section 16) |
+| 17 | A rate is stored as entered | A till rate more than 10 % (a setting) from the one in force is refused until it is confirmed; approvers get a notice and a button in the header; the till marks a rate older than 24 hours (a setting) (section 16) |
 | 18 | What a device sends through the sync is checked like a request | Work a device already did is booked as it happened: a shift close without the counts of other currencies, a refund without a pay-out rule (then in the functional currency) and a no-sale opening without approval are accepted |
 
 ## Points still open for the owner

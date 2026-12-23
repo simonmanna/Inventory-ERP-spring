@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CurrencyRate } from '../api';
-import { pendingEntries } from '../pending-rates';
+import { entriesToDecide, pendingEntries } from '../pending-rates';
 
 const row = (over: Partial<CurrencyRate>): CurrencyRate => ({
   id: 'r', fromCode: 'USD', toCode: 'UGX', asOf: '2026-12-23T08:00:00.000Z', rate: 3750, source: 'till', rateType: 'till_buy',
@@ -29,5 +29,15 @@ describe('rates waiting for approval', () => {
   it('an older server names no pair: every rate is its own decision', () => {
     const rows = [row({ id: 'b', fromCode: undefined, toCode: undefined }), row({ id: 's', rateType: 'till_sell', fromCode: undefined, toCode: undefined })];
     expect(pendingEntries(rows)).toHaveLength(2);
+  });
+
+  it('leaves out what the person entered: somebody else approves it', () => {
+    const rows = [
+      row({ id: 'mine', createdBy: 'ann' }), row({ id: 'mine-change', rateType: 'till_sell', createdBy: 'ann' }),
+      row({ id: 'theirs', fromCode: 'SSP', createdBy: 'ben' }),
+    ];
+    expect(entriesToDecide(rows, 'ann').map((e) => e.rate.id)).toEqual(['theirs']);
+    expect(entriesToDecide(rows, 'ben').map((e) => e.rate.id)).toEqual(['mine']);
+    expect(entriesToDecide(rows, 'eve')).toHaveLength(2);
   });
 });

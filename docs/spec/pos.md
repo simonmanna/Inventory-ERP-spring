@@ -1670,7 +1670,9 @@ exist. Now:
 
 **A rate that waits** sends a notice to everybody who may approve it (`currency:approve`, without the person who entered
 it): category `accounting`, `payload` `{kind: till_rate_pending, rateId, currencyCode, href: /currency}`. `GET
-/currencies/rates` adds `fromCode`, `toCode`, `previousRate`, `reason` and `createdByName` to each row.
+/currencies/rates` adds `fromCode`, `toCode`, `previousRate`, `reason` and `createdByName` to each row. The header of the web
+app shows "Rates to approve: n" (every minute anew) to whoever has `currency:read` and `currency:approve`, for the rates
+somebody else entered: the app shows its notices on no page yet.
 
 **An old rate.** `multiCurrency.rateOldAfterHours`: from this age on the payment window marks the rate. It stops nothing.
 
@@ -1684,7 +1686,10 @@ Screens: the payment window shows what is left for each way to pay (exact for ot
 for cash), the change that is given with what it was rounded by, and since when the rate holds; "Till currencies" shows how
 far a typed rate is from the one in force, asks once more when it is far, and has the two limits; the Currency page lists
 the rates that wait with both sides, the change in percent, the reason and the person; the receipt a till prints without
-the server names the notes and the rounding.
+the server names the notes and the rounding, and a discount of 3.3 % as 3.3 % (it said 3 %); the receipt page of the
+office names what was paid and given in another currency, with the rate. The receipt of the last split bill opens when it
+is paid (it was missing, and opened with the next table). `itemCount` of `GET /pos/receipts` counts what was sold, without
+the rows of a service charge and of a rounding.
 
 Tests: `PosTillCurrencyRoundingIT` (the examples of the ADR, change in two currencies, a tip, the direction, the three
 refund rules, part refunds, offline sales, split bills, a sale in the company's currency unchanged; each ends with the

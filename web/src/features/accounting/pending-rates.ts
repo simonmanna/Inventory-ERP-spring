@@ -21,3 +21,8 @@ export function pendingEntries(rows: CurrencyRate[]): PendingEntry[] {
   return rows.filter((r) => !joined.has(r))
     .map((r) => ({ rate: r, sell: r.rateType === 'till_buy' ? sells.get(key(r)) : undefined }));
 }
+
+/** The decisions that are up to this person: who entered a rate cannot approve it. */
+export function entriesToDecide(rows: CurrencyRate[], me: string | undefined): PendingEntry[] {
+  return pendingEntries(rows).filter((e) => !me || e.rate.createdBy !== me);
+}

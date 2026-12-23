@@ -37,6 +37,12 @@ describe('the receipt a till prints without the server', () => {
     expect(flat(text)).toContain('gift box');
   });
 
+  it('prints a discount of 3.3 % as 3.3 %, in a currency without decimals too', () => {
+    const line = { name: 'Cream liqueur', quantity: 1, unitPrice: 95000, discountPercent: 3.3 };
+    expect(bill({ lines: [line], total: 91865 })).toContain('(discount 3.3%: -3,135)');
+    expect(bill({ lines: [{ ...line, discountPercent: 0 }], discountPercent: 3.3, total: 91865 })).toContain('(3.3%)');
+  });
+
   it('shows rows that lead to the total: line discounts, the order discount and cash rounding', () => {
     const text = flat(bill({
       lines: [

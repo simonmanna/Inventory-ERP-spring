@@ -1163,10 +1163,11 @@ export interface FxRatePolicy {
 }
 
 /** FX-2 B: rates waiting for a second person's approval. */
-export function usePendingRates() {
+export function usePendingRates(options: { enabled?: boolean; refetchInterval?: number } = {}) {
   return useQuery({
     queryKey: ['currency-rates', 'pending'],
     queryFn: async () => (await api.get<CurrencyRate[]>('/currencies/rates', { params: { status: 'pending' } })).data,
+    ...options,
   });
 }
 
