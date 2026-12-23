@@ -111,6 +111,7 @@ class SalesTillReportingIT extends SaleTestBase {
     void withoutAReceipt() {
         String p = item("Unknown");
         BigDecimal before = collected();
+        JsonNode ledger = tillAgainstLedger();
         sale(p, 3, null);
         JsonNode back = money("/pos/returns/no-receipt", Map.of("cashSessionId", session, "reason", "No receipt", "lines",
                 List.of(Map.of("productId", p, "quantity", 1, "unitPrice", 100)), "refundTo", "cash", "stockDisposition",
@@ -135,11 +136,19 @@ class SalesTillReportingIT extends SaleTestBase {
         assertThat(run("refunds", "search=" + back.get("number").asString()).get("rows").size()).isEqualTo(1);
         assertThat(run("sales-by-channel", "productId=" + p).get("rows").valueStream().map(r -> r.get("label").asString())
                 .toList()).hasSize(1);
-        // the ledger check knows these returns too, so none of them is a difference
-        JsonNode r5b = run("ledger-reconciliation", "").get("rows").valueStream().filter(r -> "R5B".equals(r.get("check")
-                .asString())).findFirst().orElseThrow();
-        assertThat(r5b.get("exceptions") == null || r5b.get("exceptions").asInt() == 0).as(r5b.toString()).isTrue();
-        assertThat(r5b.get("status").asString()).as(r5b.toString()).isEqualTo("ok");
+        // the ledger check knows the sale and the three returns, and none of them is a difference
+        JsonNode r5b = tillAgainstLedger();
+        assertThat(r5b.get("documents").asInt() - ledger.get("documents").asInt()).as(r5b.toString()).isEqualTo(4);
+        assertThat(r5b.path("exceptions").asInt(0)).as(r5b.toString()).isEqualTo(ledger.path("exceptions").asInt(0));
+        assertThat(r5b.get("report").decimalValue().subtract(ledger.get("report").decimalValue())).as("300 sold, 250 returned")
+                .isEqualByComparingTo("50");
+        assertThat(r5b.get("ledger").decimalValue().subtract(ledger.get("ledger").decimalValue())).isEqualByComparingTo("50");
+    }
+
+    /** Till revenue of the whole company as the reports and as the ledger have it; other tests write till sales without a journal. */
+    JsonNode tillAgainstLedger() {
+        return run("ledger-reconciliation", "").get("rows").valueStream().filter(r -> "R5B".equals(r.get("check").asString()))
+                .findFirst().orElseThrow();
     }
 
     @Test
