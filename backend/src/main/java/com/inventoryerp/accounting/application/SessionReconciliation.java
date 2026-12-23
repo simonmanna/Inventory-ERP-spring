@@ -36,6 +36,9 @@ public class SessionReconciliation {
     /** {@code InvoiceItem.lineKind} of the POS service-charge line (ADR-S099). */
     private static final String SERVICE_CHARGE = "service_charge";
 
+    /** {@code InvoiceItem.lineKind} of the rounding of a POS bill to whole currency units. */
+    private static final String ROUNDING = "rounding";
+
     /** Most open orders returned for display; the blocker itself is a full count. */
     public static final int OPEN_ORDER_DISPLAY_LIMIT = 50;
 
@@ -52,6 +55,14 @@ public class SessionReconciliation {
     @org.springframework.beans.factory.annotation.Autowired
     void setSessionCurrencies(CashSessionCurrencies sessionCurrencies) {
         this.sessionCurrencies = sessionCurrencies;
+    }
+
+    private org.springframework.beans.factory.ObjectProvider<CashSessionHooks> hooks;
+
+    /** What the POS module knows about its tills (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setHooks(org.springframework.beans.factory.ObjectProvider<CashSessionHooks> hooks) {
+        this.hooks = hooks;
     }
 
     public SessionReconciliation(JdbcClient jdbc, PosPaymentMethodService paymentMethods, PostingService posting,
@@ -288,11 +299,41 @@ public class SessionReconciliation {
     private static final String SAME_BRANCH = " AND (o.\"branchId\" IS NULL OR CAST(:branch AS text) IS NULL"
             + " OR o.\"branchId\" = CAST(:branch AS text))";
 
-    private List<Map<String, Object>> openOrderSummaries(String organizationId, String sessionId, String branchId) {
-        var spec = jdbc.sql("SELECT o.*" + heldOrderSql() + (sessionId == null ? SAME_BRANCH : " AND o.\"cashSessionId\" = :sid")
-                + " ORDER BY o.\"openedAt\" ASC LIMIT " + OPEN_ORDER_DISPLAY_LIMIT).param("org", organizationId);
-        spec = sessionId != null ? spec.param("sid", sessionId) : spec.param("branch", branchId);
-        List<Map<String, Object>> orders = SqlRows.list(spec);
+    /**
+     * Held orders an open shift of a shop answers for (deviation, docs/spec/pos-retail.md). A shop has no floor shared
+     * by its tills: a parked sale belongs to the till that rang it up, and one parked sale stopped every other till from
+     * closing. The shift answers for its own parked sales, and for those of its branch no open shift answers for.
+     */
+    private static final String OWN_OR_UNATTENDED = " AND (o.\"cashSessionId\" = :sid OR (NOT EXISTS (SELECT 1 FROM"
+            + " \"CashSession\" cs WHERE cs.id = o.\"cashSessionId\" AND cs.status::text = 'open')" + SAME_BRANCH + "))";
+
+    /** Which held orders a shift answers for, and the parameters that say so. */
+    private record HeldOrders(String condition, Map<String, Object> params) {}
+
+    private HeldOrders heldOrdersOf(String organizationId, String sessionId, boolean open, String branchId) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("org", organizationId);
+        if (!open) {
+            params.put("sid", sessionId);
+            return new HeldOrders(" AND o.\"cashSessionId\" = :sid", params);
+        }
+        params.put("branch", branchId);
+        if (!counterShop(organizationId)) {
+            return new HeldOrders(SAME_BRANCH, params);
+        }
+        params.put("sid", sessionId);
+        return new HeldOrders(OWN_OR_UNATTENDED, params);
+    }
+
+    /** The tills of the organisation are a counter shop's (the POS module knows). */
+    private boolean counterShop(String organizationId) {
+        CashSessionHooks h = hooks == null ? null : hooks.getIfAvailable();
+        return h != null && h.counterShop(organizationId);
+    }
+
+    private List<Map<String, Object>> openOrderSummaries(HeldOrders held) {
+        List<Map<String, Object>> orders = SqlRows.list(jdbc.sql("SELECT o.*" + heldOrderSql() + held.condition()
+                + " ORDER BY o.\"openedAt\" ASC LIMIT " + OPEN_ORDER_DISPLAY_LIMIT).params(held.params()));
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> o : orders) {
             String tableName = o.get("tableId") == null ? null : jdbc.sql("SELECT name FROM \"PosTable\" WHERE id = ?")
@@ -318,12 +359,9 @@ public class SessionReconciliation {
     public Map<String, Object> reconcileSession(String organizationId, Map<String, Object> session) {
         String sessionId = (String) session.get("id");
         boolean open = "open".equals(session.get("status"));
-        String orderScope = open ? null : sessionId;
-        String branchId = (String) session.get("branchId");
-        var countSpec = jdbc.sql("SELECT count(*)" + heldOrderSql() + (orderScope == null ? SAME_BRANCH : " AND o.\"cashSessionId\" = :sid"))
-                .param("org", organizationId);
-        countSpec = orderScope != null ? countSpec.param("sid", orderScope) : countSpec.param("branch", branchId);
-        long unsettledOrders = countSpec.query(Long.class).single();
+        HeldOrders held = heldOrdersOf(organizationId, sessionId, open, (String) session.get("branchId"));
+        long unsettledOrders = jdbc.sql("SELECT count(*)" + heldOrderSql() + held.condition()).params(held.params())
+                .query(Long.class).single();
         List<Map<String, Object>> payments = SqlRows.list(jdbc.sql("SELECT * FROM \"Payment\" WHERE \"organizationId\" = ?"
                 + " AND \"cashSessionId\" = ? AND status::text <> 'cancelled'").params(organizationId, sessionId));
         List<Map<String, Object>> movements = SqlRows.list(jdbc.sql("SELECT * FROM \"CashMovement\" WHERE \"organizationId\" = ?"
@@ -335,7 +373,7 @@ public class SessionReconciliation {
                 .params(organizationId, organizationId, sessionId).query(Long.class).single();
         Map<String, Object> register = SqlRows.one(jdbc.sql("SELECT * FROM \"CashRegister\" WHERE id = ? AND \"organizationId\" = ?")
                 .params(session.get("cashRegisterId"), organizationId));
-        List<Map<String, Object>> openOrders = unsettledOrders > 0 ? openOrderSummaries(organizationId, orderScope, branchId) : List.of();
+        List<Map<String, Object>> openOrders = unsettledOrders > 0 ? openOrderSummaries(held) : List.of();
         List<String> issues = new ArrayList<>();
         String drawerAccountId = session.get("drawerAccountId") != null ? (String) session.get("drawerAccountId")
                 : register == null ? null : (String) register.get("defaultAccountId");
@@ -554,6 +592,14 @@ public class SessionReconciliation {
                 }
             }
         }
+        // Goods taken back without a receipt take revenue and tax back too, without a PosRefund row
+        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT coalesce(sum(subtotal), 0) AS revenue,"
+                + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(amount), 0) AS total FROM \"PosNoReceiptReturn\""
+                + " WHERE \"organizationId\" = ? AND \"cashSessionId\" = ?").params(organizationId, sessionId));
+        BigDecimal noReceiptTotal = SqlRows.dec(noReceipt, "total");
+        refundedTotal = refundedTotal.add(noReceiptTotal);
+        refundedRevenue = refundedRevenue.add(SqlRows.dec(noReceipt, "revenue"));
+        refundedTax = refundedTax.add(SqlRows.dec(noReceipt, "tax"));
         Map<String, Map<String, Object>> categories = new LinkedHashMap<>();
         BigDecimal approvedDiscounts = BigDecimal.ZERO;
         BigDecimal serviceCharge = BigDecimal.ZERO;
@@ -579,7 +625,9 @@ public class SessionReconciliation {
                 if (service) {
                     serviceCharge = serviceCharge.add(SqlRows.dec(item, "subtotal"));
                 }
+                boolean rounding = ROUNDING.equals(item.get("lineKind"));
                 Map<String, Object> category = service ? Map.of("id", SERVICE_CHARGE, "name", "Service charge")
+                        : rounding ? Map.of("id", ROUNDING, "name", "Rounding")
                         : item.get("_catId") == null ? null
                         : Map.of("id", item.get("_catId"), "name", item.get("_catName"));
                 String key = category == null ? "uncategorised" : (String) category.get("id");
@@ -592,7 +640,8 @@ public class SessionReconciliation {
                     b.put("total", "0");
                     return b;
                 });
-                bucket.put("count", ((BigDecimal) bucket.get("count")).add(SqlRows.dec(item, "quantity")));
+                bucket.put("count", ((BigDecimal) bucket.get("count"))
+                        .add(rounding ? BigDecimal.ZERO : SqlRows.dec(item, "quantity")));
                 bucket.put("total", plain(new BigDecimal((String) bucket.get("total")).add(SqlRows.dec(item, "total"))));
                 if (item.get("discountApprovedBy") != null) {
                     approvedDiscounts = approvedDiscounts.add(SqlRows.dec(item, "discountAmount"));
@@ -630,6 +679,9 @@ public class SessionReconciliation {
         totals.put("netRevenueAfterRefunds", plain(netRevenue.subtract(refundedRevenue)));
         totals.put("taxAfterRefunds", plain(taxTotal.subtract(refundedTax)));
         totals.put("netSalesAfterRefunds", plain(grossSales.subtract(refundedTotal)));
+        if (noReceiptTotal.signum() != 0) {
+            totals.put("noReceiptReturns", plain(noReceiptTotal)); // part of refundedTotal
+        }
         totals.put("saleCount", invoices.size());
         totals.put("salesTotal", plain(grossSales));
         totals.put("cashCollected", plain(movementTotal(movements, "sale")));

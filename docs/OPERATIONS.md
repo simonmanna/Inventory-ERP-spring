@@ -158,6 +158,14 @@ docker compose up -d --build
 curl -fsS http://localhost:3001/api/v1/health/ready
 ```
 
+The `seed` profile is for demos: it creates the company `DEMO` with sample staff whose passwords and PINs are in this
+repository. For real customers leave it out and follow `docs/runbooks/inventory-production-server.md`.
+
+Creating a company (`POST /api/v1/organizations/bootstrap`) is a step for the server itself: nginx answers it with 404
+(the web image's `infra/docker/nginx.conf`, and the site snippet on the live test server since 2026-12-22). Call it on the
+server against `http://127.0.0.1:3001`, as the runbook's step 5 shows. The demo seeders in `tools/demo-data` already
+use that address.
+
 ## 4. Upgrade and rollback
 
 Scripted (Linux/macOS: `scripts/upgrade.sh`, Windows: `scripts/upgrade.ps1`):
@@ -387,7 +395,7 @@ WAL archiving and PITR are infrastructure tasks for the hosting environment. The
 | Stock not deducted after sales | `/pos/posting-monitor` → jobs/exceptions; retry; check `stock-posting-drain` lock |
 | Cannot close cash session | 409 `SYNC_DEAD_LETTERS_OPEN`: a money op of this shift was rejected by sync — resolve it in `/sync/dead-letters` (retry, recover, or discard with a note), or a supervisor with `pos:override` closes with `syncOverrideReason` (audited). Pending stock postings: posting monitor |
 | Device revoked or token expired with unsynced sales | its pushes are held as `DEVICE_REVOKED` / `DEVICE_TOKEN_EXPIRED` dead letters, never applied automatically. Check each against paper receipts, then `POST /sync/dead-letters/{id}/recover` with a note, in device-sequence order. A sequence gap (ops that never arrived) needs `acknowledgeGap: true`. Every recovery is audited |
-| Printer not printing | `pos.printerHost/Port` setting; `nc -vz host 9100`; reprint from receipts screen |
+| Printer not printing | `pos.printerHost/Port` setting; `nc -vz host 9100`; reprint from receipts screen. Without that setting (server in the cloud) the till's own computer prints: set the receipt printer as its default printer, paper 80 mm. Chrome started with `--kiosk-printing` prints without the print window. The cash drawer opens through the printer driver ("open drawer before printing") |
 | Login lockout | `POST /users/:id/unlock` (admin) |
 | Disk full | prune old backups (`/admin/backups/cleanup`), check `var/uploads` |
 | `/health/ready` says `degraded` | read `advisory.backup.error` — usually no encryption password, no second destination, or a stale/failed backup |
@@ -507,7 +515,8 @@ Configuration → *Opening stock import* (`/inventory/opening-stock`); API: `/ap
    base unit; serials separated by `|`), fill it, upload it and **Preview** (`inventory_valuation:manage`). Fix every
    row error; check the journal (Dr stock / Cr opening equity) and the total.
 4. **Approve and import** (`inventory_valuation:post`). Each batch (at most 2,000 rows of one location) posts on its
-   own. For maker-checker, configure an approval workflow for entity type `opening_stock_import` (the approval is bound
+   own. A new company separates duties: whoever previewed the file first cannot import it; a second person opens the
+   same file, previews it and imports it. For a formal approval step as well, configure an approval workflow for entity type `opening_stock_import` (the approval is bound
    to the preview token).
 5. If the run is *partial* or *failed*, open it, read the batch error, fix the cause and **Retry** the batch (a stale
    batch shows its journal as it would post now; approve it again). The same file cannot be imported twice.

@@ -57,6 +57,14 @@ public final class PosCapabilities {
         return out;
     }
 
+    /**
+     * A counter shop: every till sells for itself, and there is no floor of open orders its tills share. As the web's
+     * {@code terminalShell}, the one place that reads this from the mode.
+     */
+    public static boolean counterShop(Object mode) {
+        return "retail".equals(mode);
+    }
+
     /** Refuse unknown capability keys or non-boolean values (a typo would silently change nothing). */
     public static void validate(Map<?, ?> overrides) {
         if (overrides == null) {

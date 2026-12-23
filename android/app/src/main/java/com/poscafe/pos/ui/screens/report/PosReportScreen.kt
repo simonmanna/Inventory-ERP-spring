@@ -143,6 +143,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------
@@ -511,6 +512,15 @@ private fun KpiRow(ui: ReportUi) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (p != null) Text("Change ${ui.compareLabel}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(10.dp))
+            // What was sold, what went back, what is left: the same three lines as the Summary's sales card.
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                SalesStatement(r?.gross, r?.refunds, r?.net, Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
             }
         }
     }
@@ -982,20 +992,17 @@ private fun LazyListScope.overviewTab(r: PosReport.Result, ui: ReportUi, onTab: 
         }
     }
     item(key = "glance") {
-        val net = r.gross - r.tax
-        val margin = if (net > 0) r.profit / net * 100 else 0.0
+        // Sales, refunds and net sales sit under the totals above; these tiles are after refunds too.
+        val exTax = r.net - r.netTax
+        val margin = if (exTax > 0.005) r.profit / exTax * 100 else 0.0
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Metric("Net sales", Money.format(r.net), "after ${shortMoney(r.refunds)} refunds", Icons.Outlined.Payments, KpiBlue, Modifier.weight(1f))
-                Metric("Gross margin", "%.0f%%".format(margin), "cost ${shortMoney(r.cogs)}", Icons.Outlined.Percent, KpiGreen, Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Metric("Gross margin", "%.0f%%".format(Locale.US, margin), "cost ${shortMoney(r.netCogs)}", Icons.Outlined.Percent, KpiGreen, Modifier.weight(1f))
                 Metric("Avg ticket", Money.format(r.avgTicket), plural(r.count, "receipt"), Icons.AutoMirrored.Outlined.ReceiptLong, KpiPurple, Modifier.weight(1f))
-                Metric("Items sold", qty(r.itemsSold), "%.1f per receipt".format(r.itemsPerSale), Icons.Outlined.Inventory2, chartColor(3), Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Metric("Refunds & voids", Money.format(r.refunds), "${plural(r.refundCount, "refund")} · ${plural(r.voidCount, "void")}", Icons.AutoMirrored.Outlined.Undo, chartColor(4), Modifier.weight(1f))
-                Metric("Tax collected", Money.format(r.tax), "on ${shortMoney(r.gross)} sales", Icons.Outlined.AccountBalance, chartColor(7), Modifier.weight(1f))
+                Metric("Items sold", qty(r.itemsSold), "%.1f per receipt".format(Locale.US, r.itemsPerSale), Icons.Outlined.Inventory2, chartColor(3), Modifier.weight(1f))
+                Metric("Tax collected", signedMoney(r.netTax), "on ${shortMoney(r.net)} net sales", Icons.Outlined.AccountBalance, chartColor(7), Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Metric("Discounts", Money.format(r.lineDiscounts), "on item lines", Icons.Outlined.LocalOffer, chartColor(6), Modifier.weight(1f))

@@ -11,6 +11,9 @@ import {
   PowerCircle,
   PanelLeft,
   PanelLeftClose,
+  AlertTriangle,
+  Loader2,
+  Store,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, ChevronDown } from 'lucide-react';
@@ -59,6 +62,8 @@ interface Props {
   staffName?: string;
   staffRole?: string;
   session: CashSession | null;
+  /** The server has not said yet whether a shift is open: neither "Open shift" nor "Close shift" is offered. */
+  shiftPending?: boolean;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onLogout: () => void;
@@ -69,6 +74,8 @@ interface Props {
   ordersCount?: number;
   /** Dine-in: show the table-selector button; takeaway/delivery: hide it. */
   orderType?: 'dine-in' | 'takeaway' | 'delivery';
+  /** Retail: which till this is and who is signed in on it, always in sight. */
+  till?: { name: string; person?: string; note?: string; attention?: boolean };
   /** Extra nodes pinned to the right cluster (e.g. the offline indicator). */
   rightExtras?: React.ReactNode;
   /** Logged-in app-level user (first/last/email/role) for the profile menu. */
@@ -97,6 +104,7 @@ export const Topbar: React.FC<Props> = ({
   staffName,
   staffRole,
   session,
+  shiftPending = false,
   fullscreen,
   onToggleFullscreen,
   onLogout,
@@ -106,6 +114,7 @@ export const Topbar: React.FC<Props> = ({
   ordersCount = 0,
   orderType,
   rightExtras,
+  till,
   user,
 }) => {
   const { t } = useTranslation();
@@ -221,9 +230,23 @@ export const Topbar: React.FC<Props> = ({
 
       <div className="flex-1" />
 
+      {till ? (
+        <div
+          className={'pos-staff-pill mr-2 hidden min-w-0 max-w-[260px] lg:inline-flex' + (till.attention ? ' !border-amber-300 !bg-amber-400/25' : '')}
+          title={till.note} data-testid="till-pill"
+        >
+          {till.attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-200" /> : <Store className="ml-1 h-4 w-4 shrink-0 opacity-80" />}
+          <span className="truncate">{till.person ? `${till.name} · ${till.person}` : till.name}</span>
+        </div>
+      ) : null}
+
       {/* Shift open/close — right cluster, just before Log off. W4: only for staff who may do it (a waiter
           neither opens nor closes the shift). */}
-      {tillUserCan(shiftOpen ? 'cash_session:close' : 'cash_session:open') ? (
+      {shiftPending && !shiftOpen ? (
+        <span className="mr-2 inline-flex items-center gap-1.5 px-2 text-sm text-white/80" role="status">
+          <Loader2 className="h-4 w-4 animate-spin" /> <span>{tx('Checking the shift…')}</span>
+        </span>
+      ) : tillUserCan(shiftOpen ? 'cash_session:close' : 'cash_session:open') ? (
         <button
           type="button"
           className={`pos-nav-btn mr-2 ${shiftOpen ? 'pos-nav-btn--open' : 'pos-nav-btn--closed'}`}
@@ -308,7 +331,7 @@ export const Topbar: React.FC<Props> = ({
 
       <button
         type="button"
-        className="pos-icon-btn ml-2"
+        className="pos-icon-btn pos-fullscreen-btn ml-2"
         onClick={onToggleFullscreen}
         title={fullscreen ? tx('Exit fullscreen') : tx('Fullscreen')}
       >

@@ -280,4 +280,39 @@ class ReplenishmentIT extends ApiTestSupport {
     void authorization() {
         assertThat(assertAuthorizationMatrix(ReplenishmentController.class)).isEqualTo(8);
     }
+
+    @Test
+    @DisplayName("INV-prod A7: once everything ordered from its request has arrived, an alert still short opens again")
+    void finishedPurchaseReopensTheAlert() {
+        String p = product();
+        String l = location();
+        rule(p, l, Map.of("supplierId", supplier, "reorderQty", 40));
+        ok(201, "POST", "/inventory/replenishment/scan", null);
+        String alertId = liveAlert(l).get(0).get("id").asString();
+        ok(201, "POST", "/inventory/replenishment/requisition", Map.of("alertIds", List.of(alertId)));
+        drain();
+        String requestId = liveAlert(l).get(0).get("purchaseRequestId").asString();
+        String po = ok(201, "POST", "/procurement/purchase-orders", Map.of("partnerId", supplier, "warehouseId", l,
+                "paymentType", "credit", "currencyCode", "UGX", "lines", List.of(Map.of("productId", p, "description",
+                        "Sand", "quantity", 4, "unitPrice", 4)))).get("id").asString();
+        jdbc.sql("UPDATE \"PurchaseOrderLine\" SET \"requestLineId\" = (SELECT id FROM \"PurchaseRequestLine\" WHERE"
+                + " \"purchaseRequestId\" = ?) WHERE \"purchaseOrderId\" = ?").params(requestId, po).update();
+        jdbc.sql("UPDATE \"PurchaseRequest\" SET status = 'converted' WHERE id = ?").param(requestId).update();
+
+        // 4 are on order: too few, but the answer still stands
+        ok(201, "POST", "/inventory/replenishment/scan", null);
+        assertThat(liveAlert(l).get(0).get("status").asString()).isEqualTo("requisitioned");
+        assertThat(as("POST", "/inventory/replenishment/alerts/" + alertId + "/dismiss", Map.of("reason", "no")).status())
+                .isEqualTo(400);
+
+        // they arrived and were sold: nothing more comes from the request
+        jdbc.sql("UPDATE \"PurchaseOrderLine\" SET \"receivedQuantity\" = quantity WHERE \"purchaseOrderId\" = ?").param(po)
+                .update();
+        jdbc.sql("UPDATE \"PurchaseOrder\" SET status = 'received' WHERE id = ?").param(po).update();
+        ok(201, "POST", "/inventory/replenishment/scan", null);
+        JsonNode again = liveAlert(l).get(0);
+        assertThat(again.get("id").asString()).isEqualTo(alertId);
+        assertThat(again.get("status").asString()).isEqualTo("open");
+        assertThat(again.get("statusReason").asString()).startsWith("Re-opened");
+    }
 }

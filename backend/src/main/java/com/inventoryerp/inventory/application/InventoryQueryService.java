@@ -558,7 +558,8 @@ public class InventoryQueryService {
             params.add(SqlRows.ts(bound(q.get("dateTo"), false)));
         }
         List<Map<String, Object>> rows = SqlRows.list(InventoryLedger.class, jdbc.sql("SELECT * FROM \"InventoryLedger\""
-                + " WHERE" + where + " ORDER BY \"createdAt\" DESC LIMIT " + size + " OFFSET " + (page - 1) * size)
+                + " WHERE" + where + " ORDER BY \"createdAt\" DESC, seq DESC LIMIT " + size + " OFFSET "
+                + (page - 1) * size)
                 .params(params));
         long total = jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE" + where).params(params)
                 .query(Long.class).single();

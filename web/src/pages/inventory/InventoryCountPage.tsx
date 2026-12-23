@@ -13,8 +13,12 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
+import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchable-select';
+import { useProductSearch } from '@/features/products/product-search';
+import { defaultLocation, useStockLocations } from '@/features/inventory/locations';
 import { api } from '@/lib/api';
-import { useIdempotencyKey } from '@/lib/idempotency';
+import { notifyApiError } from '@/lib/api-error';
+import { idempotentPost } from '@/lib/idempotent-request';
 import { notify } from '@/lib/notify';
 import { dateTime } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
@@ -24,6 +28,9 @@ import { ExportCsvButton } from '@/features/inventory/stock-export-button';
 import { exportCount } from '@/features/inventory/stock-export';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { countLinesFor, countedAfterScan } from '@/features/inventory/scan-lines';
+import { useUnsavedGuard } from '@/pages/sales/use-unsaved-guard';
+import { editOf, hasUnsavedCounts, serialDelta, serialProblem, serialsToSave, type CountEdit } from '@/features/inventory/count-serials';
+import { CountSerials } from '@/features/inventory/count-serials-field';
 
 type CountType = 'opening' | 'closing' | 'cycle' | 'spot';
 const COUNT_TYPE_LABEL: Record<CountType, string> = {
@@ -55,6 +62,10 @@ interface CountLine {
   /** Draft review only: what submit would post (count + movements after counting − on-hand now). */
   postingDelta?: string | null;
   movementsSinceCount?: string | null;
+  /** Serial-tracked product: a difference must name its units. */
+  serialTracked?: boolean;
+  missingSerials?: string[] | null;
+  foundSerials?: string[] | null;
 }
 interface CountSession {
   id: string;
@@ -78,9 +89,60 @@ interface CountSession {
   _count?: { lines: number };
 }
 
-type Edit = { countedQty: string; reason: string };
+const EMPTY_EDIT: CountEdit = { countedQty: '', reason: '', missing: [], found: '' };
 
 const num = (v: string | number | null | undefined) => Number(v ?? 0);
+
+interface CountRowData { ln: CountLine; ed: CountEdit; counted: number | null; variance: number | null }
+
+/** One line of the sheet, with its serial numbers below it when a serial-tracked product differs. */
+function CountRow({ row, indent, isDraft, blindView, locationId, setEdit }: {
+  row: CountRowData; indent?: boolean; isDraft: boolean; blindView: boolean; locationId: string;
+  setEdit: (id: string, patch: Partial<CountEdit>) => void;
+}) {
+  const { ln, ed, counted, variance } = row;
+  const hasVar = variance !== null && variance !== 0;
+  const needReason = hasVar && !ed.reason.trim();
+  const tone = variance === null || variance === 0 ? 'text-muted-foreground' : variance > 0 ? 'text-emerald-600' : 'text-destructive';
+  return (
+    <>
+      <tr className="border-b hover:bg-muted/20">
+        <td className={`px-3 py-1.5 ${indent ? 'pl-10' : ''}`}>
+          {ln.productName}
+          {ln.unit && <span className="ml-1 text-xs text-muted-foreground">({ln.unit})</span>}
+          {ln.lotLine && <span className="ml-1 text-xs text-muted-foreground">· {ln.batchNumber ? tx('Lot {{lot}}', { lot: ln.batchNumber }) : tx('No lot / new lot')}</span>}
+        </td>
+        <td className="px-3 py-1.5 text-right font-mono tabular-nums">{blindView ? <span className="text-xs text-muted-foreground">{tx('Hidden')}</span> : num(ln.systemQty)}</td>
+        <td className="px-3 py-1.5">
+          <Input type="number" inputMode="decimal" className="h-8 text-right" placeholder={isDraft ? '—' : tx('Start count')} disabled={!isDraft} value={ed.countedQty} onChange={(e) => setEdit(ln.id, { countedQty: e.target.value })} />
+        </td>
+        <td className={`px-3 py-1.5 text-right font-mono tabular-nums ${tone}`}>
+          {variance === null ? '—' : `${variance > 0 ? '+' : ''}${variance}`}
+          {ln.postingDelta != null && !blindView && variance !== null && Number(ln.postingDelta) !== variance && (
+            <div className="text-[10px] font-sans text-muted-foreground" title={tx('Stock moved after this line was counted; submit keeps those movements')}>{tx('posts {{delta}}', { delta: `${Number(ln.postingDelta) > 0 ? '+' : ''}${Number(ln.postingDelta)}` })}</div>
+          )}
+        </td>
+        <td className="px-3 py-1.5">
+          {hasVar || blindView ? (
+            <Input className={`h-8 ${needReason ? 'border-destructive focus-visible:ring-destructive' : ''}`} placeholder={hasVar ? tx('Reason required…') : tx('Note (optional)')} disabled={!isDraft} value={ed.reason} onChange={(e) => setEdit(ln.id, { reason: e.target.value })} />
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          )}
+        </td>
+        <td className="px-3 py-1.5 text-center">
+          {counted !== null && variance === 0 && <CheckCircle2 className="mx-auto h-4 w-4 text-emerald-600" />}
+        </td>
+      </tr>
+      {isDraft && serialDelta(ln, ed) !== 0 && (
+        <tr className="border-b bg-muted/20">
+          <td colSpan={6} className={`px-3 py-2 ${indent ? 'pl-10' : ''}`}>
+            <CountSerials line={ln} edit={ed} locationId={locationId} onChange={(patch) => setEdit(ln.id, patch)} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
 
 export function InventoryCountPage() {
   const qc = useQueryClient();
@@ -96,6 +158,7 @@ export function InventoryCountPage() {
   const [scopeProductIds, setScopeProductIds] = useState<string[]>([]);
   const canReview = useAuthStore((st) => st.hasPermission)('inventory_count:submit');
   const lookups = useLookups();
+  const spotProducts = useProductSearch<{ id: string; code: string; name: string }>({ enabled: countType === 'spot' });
   const partial = countType === 'cycle' || countType === 'spot';
   const scopeParams = partial
     ? {
@@ -105,7 +168,7 @@ export function InventoryCountPage() {
     : {};
 
   const [session, setSession] = useState<CountSession | null>(null);
-  const [edits, setEdits] = useState<Record<string, Edit>>({});
+  const [edits, setEdits] = useState<Record<string, CountEdit>>({});
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [onlyVariance, setOnlyVariance] = useState(false);
@@ -132,10 +195,7 @@ export function InventoryCountPage() {
     enabled: !!viewSessionId,
   });
 
-  const locations = useQuery<Location[]>({
-    queryKey: ['inventory-locations'],
-    queryFn: async () => (await api.get<{ data: Location[] }>('/inventory/locations')).data.data ?? [],
-  });
+  const locations = useStockLocations();
 
   // Pick a location as soon as we know one. The page used to open with no
   // location selected, which left "Start Count" disabled and the sheet empty —
@@ -143,9 +203,9 @@ export function InventoryCountPage() {
   // button, with nothing saying a dropdown had to be touched first.
   useEffect(() => {
     if (locationId) return;
-    const first = locations.data?.[0];
+    const first = defaultLocation(locations.locations);
     if (first) setLocationId(first.id);
-  }, [locations.data, locationId]);
+  }, [locations.locations, locationId]);
 
 
   // Product → category name, used only for the category filter dropdown.
@@ -171,9 +231,9 @@ export function InventoryCountPage() {
 
   const loadSession = (s: CountSession) => {
     setSession(s);
-    const e: Record<string, Edit> = {};
+    const e: Record<string, CountEdit> = {};
     for (const ln of s.lines) {
-      e[ln.id] = { countedQty: ln.countedQty ?? '', reason: ln.reason ?? '' };
+      e[ln.id] = editOf(ln);
     }
     setEdits(e);
     setDraftName(s.name ?? '');
@@ -187,7 +247,9 @@ export function InventoryCountPage() {
    * resolves to that very session and the Count tab becomes editable again,
    * with Save Draft and Submit Count both available.
    */
-  const resumeDraft = (s: CountSession) => {
+  const resumeDraft = (s: CountSession) => (session?.id === s.id ? openDraft(s) : leaveCount(() => openDraft(s)));
+
+  const openDraft = (s: CountSession) => {
     setLocationId(s.locationId);
     setCountType(s.countType);
     setTab('count');
@@ -207,8 +269,9 @@ export function InventoryCountPage() {
    * server-built preview of exactly what Start would create. This is what makes
    * the product list visible before a session exists.
    */
+  const sheetKey = ['inventory-count-sheet', locationId, countType, scopeParams];
   const sheet = useQuery<CountSession>({
-    queryKey: ['inventory-count-sheet', locationId, countType, scopeParams],
+    queryKey: sheetKey,
     queryFn: async () =>
       (await api.get<CountSession>('/inventory/counts/preview', { params: { locationId, countType, ...scopeParams } })).data,
     enabled: !!locationId,
@@ -223,6 +286,13 @@ export function InventoryCountPage() {
     loadSession(s);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet.data]);
+
+  /** Saved counts replace every cached sheet, so coming back to this location never shows (and re-saves) an older one. */
+  const loadSaved = (s: CountSession) => {
+    qc.setQueryData(sheetKey, s);
+    qc.removeQueries({ queryKey: ['inventory-count-sheet'], type: 'inactive' });
+    loadSession(s);
+  };
 
   const start = useMutation({
     // restart=true discards an open draft that already has counts; without it
@@ -249,12 +319,13 @@ export function InventoryCountPage() {
     name: draftName.trim() || undefined,
     notes: draftNotes.trim() || undefined,
     lines: (session?.lines ?? []).map((ln) => {
-      const ed = edits[ln.id] ?? { countedQty: '', reason: '' };
+      const ed = edits[ln.id] ?? EMPTY_EDIT;
       const raw = ed.countedQty.trim();
       return {
         lineId: ln.id,
         countedQty: raw === '' ? null : Number(raw),
         reason: ed.reason.trim() || undefined,
+        ...serialsToSave(ln, ed),
       };
     }),
   });
@@ -264,21 +335,36 @@ export function InventoryCountPage() {
       if (!session) throw new Error(tx('No session'));
       return (await api.patch<CountSession>(`/inventory/counts/${session.id}/draft`, buildPayload())).data;
     },
-    onSuccess: (s) => { loadSession(s); notify.success(tx('Draft saved')); },
+    onSuccess: (s) => { loadSaved(s); notify.success(tx('Draft saved')); },
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Save failed')),
   });
 
-  // Submitting posts the variance adjustment: one Idempotency-Key per submit action (required by the server).
-  const submitKey = useIdempotencyKey();
+  // Submitting posts the variance adjustment: idempotentPost keeps one key until the server gives a final answer.
   const submit = useMutation({
     mutationFn: async () => {
       if (!session) throw new Error(tx('No session'));
       // Persist the latest edits, then finalise.
-      await api.patch(`/inventory/counts/${session.id}/draft`, buildPayload());
-      return (await api.post<CountSession>(`/inventory/counts/${session.id}/submit`, {}, submitKey.config())).data;
+      let saved: CountSession;
+      try {
+        saved = (await api.patch<CountSession>(`/inventory/counts/${session.id}/draft`, buildPayload())).data;
+      } catch (e) {
+        // An earlier submit whose answer was lost: the count is already posted, so show that instead of an error.
+        const now = await api.get<CountSession>(`/inventory/counts/${session.id}`).then((r) => r.data, () => null);
+        if (now?.status === 'submitted') return now;
+        throw e;
+      }
+      // Only the saved count knows what moved since the sheet was loaded, so the serial numbers are checked on it.
+      const problems = saved.lines.filter((ln) => serialProblem(ln, editOf(ln)) !== null).length;
+      if (problems > 0) {
+        loadSaved(saved);
+        setOnlyVariance(true);
+        notify.error(tx('{{n}} line(s) need their serial numbers', { n: problems }));
+        return null;
+      }
+      return idempotentPost<CountSession>(`/inventory/counts/${session.id}/submit`, {});
     },
     onSuccess: (s) => {
-      submitKey.settle();
+      if (!s) return; // serial numbers are still needed
       notify.success(s.adjustmentId ? tx('Count submitted — stock adjusted') : tx('Count submitted — no variances'));
       setSession(null);
       setEdits({});
@@ -287,8 +373,10 @@ export function InventoryCountPage() {
       qc.invalidateQueries({ queryKey: ['inventory-count-sheet'] });
       qc.invalidateQueries({ queryKey: ['inventory-items'] });
       qc.invalidateQueries({ queryKey: ['inventory-ledger'] });
+      qc.invalidateQueries({ queryKey: ['inventory-serials'] });
+      qc.invalidateQueries({ queryKey: ['inventory-item-detail'] });
     },
-    onError: (e: any) => { submitKey.settle(e); notify.error(e?.response?.data?.message ?? tx('Submit failed')); },
+    onError: (e) => notifyApiError(e, tx('Submit failed')),
   });
 
   /** Blind count: a submitter saves the counts, then loads the unmasked sheet to reconcile. */
@@ -298,7 +386,7 @@ export function InventoryCountPage() {
       await api.patch(`/inventory/counts/${session.id}/draft`, buildPayload());
       return (await api.get<CountSession>(`/inventory/counts/${session.id}/review`)).data;
     },
-    onSuccess: (s) => { loadSession(s); notify.success(tx('System quantities revealed for review')); },
+    onSuccess: (s) => { loadSaved(s); notify.success(tx('System quantities revealed for review')); },
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Could not load the review sheet')),
   });
 
@@ -316,8 +404,8 @@ export function InventoryCountPage() {
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Cancel failed')),
   });
 
-  const setEdit = (id: string, patch: Partial<Edit>) =>
-    setEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { countedQty: '', reason: '' }), ...patch } }));
+  const setEdit = (id: string, patch: Partial<CountEdit>) =>
+    setEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY_EDIT), ...patch } }));
 
   /**
    * IIP E4: scan to count. One matching line gets +1 (or the pack quantity of a pack barcode); a product counted per
@@ -343,7 +431,7 @@ export function InventoryCountPage() {
   const rows = useMemo(() => {
     const lines = session?.lines ?? [];
     return lines.map((ln) => {
-      const ed = edits[ln.id] ?? { countedQty: '', reason: '' };
+      const ed = edits[ln.id] ?? EMPTY_EDIT;
       const counted = ed.countedQty.trim() === '' ? null : Number(ed.countedQty);
       const variance = counted === null || ln.systemQty === null ? null : counted - num(ln.systemQty);
       return { ln, ed, counted, variance };
@@ -352,14 +440,14 @@ export function InventoryCountPage() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rows.filter(({ ln, variance }) => {
+    return rows.filter(({ ln, ed, variance }) => {
       if (q) {
         const matches = ln.productName.toLowerCase().includes(q)
           || (ln.parentProductName ?? '').toLowerCase().includes(q);
         if (!matches) return false;
       }
       if (category !== 'all' && (categoryOf.get(ln.productId) ?? 'Uncategorised') !== category) return false;
-      if (onlyVariance && !(variance !== null && variance !== 0)) return false;
+      if (onlyVariance && !(variance !== null && variance !== 0) && serialProblem(ln, ed) === null) return false;
       return true;
     });
   }, [rows, search, category, onlyVariance, categoryOf]);
@@ -372,6 +460,13 @@ export function InventoryCountPage() {
 
   const countedTotal = rows.filter((r) => r.counted !== null).length;
   const varianceCount = rows.filter((r) => r.variance !== null && r.variance !== 0).length;
+  /** Typed quantities are only on this screen until Save Draft: ask before anything replaces them. */
+  const unsaved = session?.status === 'draft' && hasUnsavedCounts(session.lines, edits);
+  useUnsavedGuard(unsaved, tx('The quantities you typed are not saved. Continue and lose them?'));
+  const leaveCount = (go: () => void) => {
+    if (unsaved && !window.confirm(tx('The quantities you typed are not saved. Continue and lose them?'))) return;
+    go();
+  };
   const missingReasons = rows.filter((r) => r.variance !== null && r.variance !== 0 && !r.ed.reason.trim()).length;
 
   const grouped = useMemo(() => {
@@ -419,6 +514,8 @@ export function InventoryCountPage() {
     return groups;
   }, [filtered]);
 
+  const rowProps = { isDraft, blindView, locationId: session?.locationId ?? locationId, setEdit };
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -447,10 +544,10 @@ export function InventoryCountPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="text-sm font-medium">{tx('Location')}</label>
-                <Select value={locationId} onValueChange={setLocationId}>
+                <Select value={locationId} onValueChange={(v) => leaveCount(() => setLocationId(v))}>
                   <SelectTrigger><SelectValue placeholder={tx('Store / Kitchen / Warehouse')} /></SelectTrigger>
                   <SelectContent>
-                    {locations.data?.map((l) => (
+                    {locations.locations?.map((l) => (
                       <SelectItem key={l.id} value={l.id}>{l.code} — {l.name}</SelectItem>
                     ))}
                   </SelectContent>
@@ -458,7 +555,7 @@ export function InventoryCountPage() {
               </div>
               <div>
                 <label className="text-sm font-medium">{tx('Count Type')}</label>
-                <Select value={countType} onValueChange={(v) => setCountType(v as CountType)}>
+                <Select value={countType} onValueChange={(v) => leaveCount(() => setCountType(v as CountType))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="opening">{tx('Morning (Opening)')}</SelectItem>
@@ -516,17 +613,23 @@ export function InventoryCountPage() {
               )}
               {countType === 'spot' && (
                 <div className="min-w-[260px] flex-1">
-                  <label className="text-sm font-medium" htmlFor="count-scope-products">{tx('Items (Ctrl/⌘-click for several)')}</label>
-                  <select
-                    id="count-scope-products"
-                    multiple
-                    className="block h-24 w-full rounded-md border bg-background px-2 text-sm"
-                    value={scopeProductIds}
-                    disabled={isDraft}
-                    onChange={(e) => setScopeProductIds(Array.from(e.target.selectedOptions).map((o) => o.value))}
-                  >
-                    {(lookups.products.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.code ? `${p.code} — ` : ''}{p.name}</option>)}
-                  </select>
+                  <span className="text-sm font-medium">{tx('Items to check')}</span>
+                  <SearchableSelect value="" disabled={isDraft} contentClassName={PRODUCT_PICKER_PANEL} wrap
+                    options={spotProducts.options.filter((o) => !scopeProductIds.includes(o.value))}
+                    onQueryChange={spotProducts.onQueryChange} loading={spotProducts.loading} footer={spotProducts.footer}
+                    placeholder={tx('Add an item…')} searchPlaceholder={tx('Search by code or name…')} emptyText={tx('No products match')}
+                    onValueChange={(v) => setScopeProductIds((cur) => [...cur, v])} />
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {scopeProductIds.map((id) => (
+                      <Badge key={id} variant="secondary" className="gap-1">
+                        {spotProducts.labelOf(id) ?? id}
+                        {!isDraft && (
+                          <button type="button" aria-label={tx('Remove {{name}}', { name: spotProducts.labelOf(id) ?? id })}
+                            onClick={() => setScopeProductIds((cur) => cur.filter((x) => x !== id))}><XCircle className="h-3 w-3" /></button>
+                        )}
+                      </Badge>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -535,7 +638,7 @@ export function InventoryCountPage() {
                 <span>{tx('Could not load stock locations, so no count can be started.')}</span>
                 <Button size="sm" variant="outline" onClick={() => locations.refetch()}>{tx('Retry')}</Button>
               </div>
-            ) : !locations.isLoading && (locations.data?.length ?? 0) === 0 ? (
+            ) : !locations.isLoading && (locations.locations?.length ?? 0) === 0 ? (
               <p className="text-xs text-destructive">
                 {tx('No stock locations exist yet. Create one under Inventory → Locations before counting.')}
               </p>
@@ -595,7 +698,7 @@ export function InventoryCountPage() {
               )}
               <ExportCsvButton onExport={() => exportCount(session.countCode ?? 'preview', session.lines,
                 (l) => edits[(l as CountLine).id]?.countedQty ?? (l as CountLine).countedQty)} />
-              <Button size="sm" variant="ghost" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+              <Button size="sm" variant="ghost" onClick={() => { if (window.confirm(tx('Cancel count {{code}}? Every quantity entered so far is discarded.', { code: session.countCode }))) cancel.mutate(); }} disabled={cancel.isPending}>
                 <XCircle className="mr-1 h-4 w-4" /> {tx('Cancel')}
               </Button>
               {blindView && canReview && (
@@ -653,40 +756,7 @@ export function InventoryCountPage() {
               </thead>
               <tbody>
                 {grouped.map((group) => {
-                  if (!group.isVariantGroup) {
-                    const { ln, ed, counted, variance } = group.items[0];
-                    const hasVar = variance !== null && variance !== 0;
-                    const needReason = hasVar && !ed.reason.trim();
-                    return (
-                      <tr key={ln.id} className="border-b hover:bg-muted/20">
-                        <td className="px-3 py-1.5">
-                          {ln.productName}
-                          {ln.unit && <span className="ml-1 text-xs text-muted-foreground">({ln.unit})</span>}
-                          {ln.lotLine && <span className="ml-1 text-xs text-muted-foreground">· {ln.batchNumber ? tx('Lot {{lot}}', { lot: ln.batchNumber }) : tx('No lot / new lot')}</span>}
-                        </td>
-                        <td className="px-3 py-1.5 text-right font-mono tabular-nums">{blindView ? <span className="text-xs text-muted-foreground">{tx('Hidden')}</span> : num(ln.systemQty)}</td>
-                        <td className="px-3 py-1.5">
-                          <Input type="number" inputMode="decimal" className="h-8 text-right" placeholder={isDraft ? '—' : tx('Start count')} disabled={!isDraft} value={ed.countedQty} onChange={(e) => setEdit(ln.id, { countedQty: e.target.value })} />
-                        </td>
-                        <td className={`px-3 py-1.5 text-right font-mono tabular-nums ${variance === null ? 'text-muted-foreground' : variance === 0 ? 'text-muted-foreground' : variance > 0 ? 'text-emerald-600' : 'text-destructive'}`}>
-                          {variance === null ? '—' : `${variance > 0 ? '+' : ''}${variance}`}
-                          {ln.postingDelta != null && !blindView && variance !== null && Number(ln.postingDelta) !== variance && (
-                            <div className="text-[10px] font-sans text-muted-foreground" title={tx('Stock moved after this line was counted; submit keeps those movements')}>{tx('posts {{delta}}', { delta: `${Number(ln.postingDelta) > 0 ? '+' : ''}${Number(ln.postingDelta)}` })}</div>
-                          )}
-                        </td>
-                        <td className="px-3 py-1.5">
-                          {hasVar || blindView ? (
-                            <Input className={`h-8 ${needReason ? 'border-destructive focus-visible:ring-destructive' : ''}`} placeholder={hasVar ? tx('Reason required…') : tx('Note (optional)')} disabled={!isDraft} value={ed.reason} onChange={(e) => setEdit(ln.id, { reason: e.target.value })} />
-                          ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-1.5 text-center">
-                          {counted !== null && variance === 0 && <CheckCircle2 className="mx-auto h-4 w-4 text-emerald-600" />}
-                        </td>
-                      </tr>
-                    );
-                  }
+                  if (!group.isVariantGroup) return <CountRow key={group.key} row={group.items[0]} {...rowProps} />;
 
                   const expanded = expandedGroups.has(group.key);
                   return (
@@ -700,39 +770,7 @@ export function InventoryCountPage() {
                           </div>
                         </td>
                       </tr>
-                      {expanded && group.items.map(({ ln, ed, counted, variance }) => {
-                        const hasVar = variance !== null && variance !== 0;
-                        const needReason = hasVar && !ed.reason.trim();
-                        return (
-                          <tr key={ln.id} className="border-b hover:bg-muted/20">
-                            <td className="px-3 py-1.5 pl-10">
-                              {ln.productName}
-                              {ln.unit && <span className="ml-1 text-xs text-muted-foreground">({ln.unit})</span>}
-                              {ln.lotLine && <span className="ml-1 text-xs text-muted-foreground">· {ln.batchNumber ? tx('Lot {{lot}}', { lot: ln.batchNumber }) : tx('No lot / new lot')}</span>}
-                            </td>
-                            <td className="px-3 py-1.5 text-right font-mono tabular-nums">{blindView ? <span className="text-xs text-muted-foreground">{tx('Hidden')}</span> : num(ln.systemQty)}</td>
-                            <td className="px-3 py-1.5">
-                              <Input type="number" inputMode="decimal" className="h-8 text-right" placeholder={isDraft ? '—' : tx('Start count')} disabled={!isDraft} value={ed.countedQty} onChange={(e) => setEdit(ln.id, { countedQty: e.target.value })} />
-                            </td>
-                            <td className={`px-3 py-1.5 text-right font-mono tabular-nums ${variance === null ? 'text-muted-foreground' : variance === 0 ? 'text-muted-foreground' : variance > 0 ? 'text-emerald-600' : 'text-destructive'}`}>
-                              {variance === null ? '—' : `${variance > 0 ? '+' : ''}${variance}`}
-                              {ln.postingDelta != null && !blindView && variance !== null && Number(ln.postingDelta) !== variance && (
-                            <div className="text-[10px] font-sans text-muted-foreground" title={tx('Stock moved after this line was counted; submit keeps those movements')}>{tx('posts {{delta}}', { delta: `${Number(ln.postingDelta) > 0 ? '+' : ''}${Number(ln.postingDelta)}` })}</div>
-                          )}
-                            </td>
-                            <td className="px-3 py-1.5">
-                              {hasVar || blindView ? (
-                                <Input className={`h-8 ${needReason ? 'border-destructive focus-visible:ring-destructive' : ''}`} placeholder={hasVar ? tx('Reason required…') : tx('Note (optional)')} disabled={!isDraft} value={ed.reason} onChange={(e) => setEdit(ln.id, { reason: e.target.value })} />
-                              ) : (
-                                <span className="text-xs text-muted-foreground">—</span>
-                              )}
-                            </td>
-                            <td className="px-3 py-1.5 text-center">
-                              {counted !== null && variance === 0 && <CheckCircle2 className="mx-auto h-4 w-4 text-emerald-600" />}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {expanded && group.items.map((row) => <CountRow key={row.ln.id} row={row} indent {...rowProps} />)}
                       {expanded && group.items.length === 0 && (
                         <tr><td colSpan={6} className="px-3 py-4 pl-10 text-center text-muted-foreground">{tx('No variants')}</td></tr>
                       )}

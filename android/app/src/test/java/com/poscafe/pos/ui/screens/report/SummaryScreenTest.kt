@@ -11,10 +11,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -180,11 +183,12 @@ class SummaryScreenTest {
     @Test
     fun `the first screen shows the period, filters and sales`() {
         show()
+        // "Sales" is the card's title and, further down, the first of its three lines: the title comes first.
         listOf("Summary", "Today", "This Week", "This Month", "Custom", "Filters", "All cashiers · all payment methods", "Sales").forEach {
-            compose.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed()
+            compose.onAllNodesWithText(it, useUnmergedTree = true).onFirst().assertIsDisplayed()
         }
         compose.onNodeWithText("This till · ${today.format(DateTimeFormatter.ofPattern("EEE d MMM"))}", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("UGX 1,300,000", useUnmergedTree = true).onFirst().assertIsDisplayed()
         compose.onNodeWithContentDescription("Export CSV").assertIsDisplayed()
         snapshot("summary")
     }
@@ -196,8 +200,12 @@ class SummaryScreenTest {
         // Sales: 1,435,000 rung up, a 135,000 receipt refunded: 1,300,000 kept against 1,145,000 yesterday.
         listOf(
             "UGX 1,300,000", "After refunds, tax included", "+13.5%", "Yesterday: UGX 1,145,000", "Receipts", "Average sale",
-            "UGX 287,000", "Tax included", "UGX 198,306", "Before refunds", "UGX 1,435,000", "Refunds · 1", "−UGX 135,000",
+            "UGX 287,000", "Tax included", "UGX 198,306", "Sales", "UGX 1,435,000", "Refunds", "−UGX 135,000", "Net sales",
         ).forEach { assertTrue(it, seen(it)) }
+        // The three lines read as one each: label and amount together.
+        compose.onNodeWithText("UGX 1,435,000").assert(hasText("Sales"))
+        compose.onNodeWithText("−UGX 135,000").assert(hasText("Refunds"))
+        compose.onNodeWithText("Net sales").assert(hasText("UGX 1,300,000"))
         // Expenses: 223,000 against 60,000; transport typed twice is one category, the two smallest fold into Other.
         listOf("Expenses", "7 expenses recorded on this till", "UGX 223,000", "+271.7%", "Yesterday: UGX 60,000",
             "Electricity", "Transport", "UGX 75,000", "Repairs", "Cleaning", "Other", "UGX 18,000").forEach { assertTrue(it, seen(it)) }
@@ -236,15 +244,17 @@ class SummaryScreenTest {
     fun `an empty period says so`() {
         show(ui(saleRows = emptyList(), expenseRows = emptyList(), refundRows = emptyList()))
         listOf("UGX 0", "No sales", "None", "No change", "No expenses recorded in this period.").forEach { assertTrue(it, seen(it)) }
-        assertFalse(seen("Before refunds"))
-        assertFalse(seen("Refunds ·"))
+        // The three lines still show, all at nought, and nothing in red.
+        compose.onNodeWithText("Net sales").assert(hasText("UGX 0"))
+        assertTrue(compose.onAllNodes(hasText("Refunds") and hasText("UGX 0")).fetchSemanticsNodes().size == 1)
+        assertFalse(seen("−UGX"))
         snapshot("summary-empty")
     }
 
     @Test
     fun `dark theme`() {
         show(dark = true)
-        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("UGX 1,300,000", useUnmergedTree = true).onFirst().assertIsDisplayed()
         snapshot("summary-dark")
     }
 
@@ -253,7 +263,7 @@ class SummaryScreenTest {
     fun `a small phone keeps every figure readable`() {
         show()
         compose.onNodeWithText("Summary", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("UGX 1,300,000", useUnmergedTree = true).onFirst().assertIsDisplayed()
         snapshot("summary-small")
     }
 
@@ -279,7 +289,7 @@ class SummaryScreenTest {
     @Config(qualifiers = "w800dp-h1280dp-mdpi")
     fun `a tablet in portrait`() {
         show()
-        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("UGX 1,300,000", useUnmergedTree = true).onFirst().assertIsDisplayed()
         snapshot("summary-tablet")
     }
 
@@ -287,7 +297,7 @@ class SummaryScreenTest {
     @Config(qualifiers = "w1280dp-h800dp-mdpi")
     fun `a tablet in landscape`() {
         show()
-        compose.onNodeWithText("UGX 1,300,000", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithText("UGX 1,300,000", useUnmergedTree = true).onFirst().assertIsDisplayed()
         snapshot("summary-tablet-land")
     }
 
@@ -295,7 +305,7 @@ class SummaryScreenTest {
     @Config(qualifiers = "w411dp-h2000dp-xhdpi")
     fun `large text still fits`() {
         show(fontScale = 1.6f)
-        listOf("UGX 1,300,000", "Before refunds", "UGX 276,694", "UGX 53,694").forEach { assertTrue(it, seen(it)) }
+        listOf("UGX 1,300,000", "Net sales", "UGX 276,694", "UGX 53,694").forEach { assertTrue(it, seen(it)) }
         snapshot("summary-large-text")
     }
 

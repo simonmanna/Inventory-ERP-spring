@@ -17,6 +17,14 @@ public interface CashSessionHooks {
         return false;
     }
 
+    /**
+     * Till rehearsal (2026-12-22): whether the organisation's tills are a counter shop's, each selling for itself. A shift
+     * then answers for its own parked sales, not for those of the whole branch.
+     */
+    default boolean counterShop(String organizationId) {
+        return false;
+    }
+
     /** Generate (and persist) the Z-report snapshot of a closed session; {@code false} when unavailable. */
     default boolean generateZReport(String cashSessionId) {
         return false;

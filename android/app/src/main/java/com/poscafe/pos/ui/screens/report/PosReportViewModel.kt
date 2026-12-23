@@ -180,11 +180,11 @@ class PosReportViewModel @Inject constructor(
         fun row(section: String, label: String, count: Any = "", qty: Any = "", amount: Any = "") =
             sb.append(section).append(',').append(esc(label)).append(',').append(count).append(',').append(qty).append(',').append(amount).append('\n')
         row("Period", "${filter.from} to ${filter.to}")
-        row("Summary", "Gross sales", r.count, r.itemsSold, r.gross)
+        row("Summary", "Sales", r.count, r.itemsSold, r.gross)
         row("Summary", "Refunds", r.refundCount + r.voidCount, "", r.refunds)
         row("Summary", "Net sales", "", "", r.net)
-        row("Summary", "Tax", "", "", r.tax)
-        row("Summary", "Cost of goods", "", "", r.cogs)
+        row("Summary", "Tax", "", "", r.netTax)
+        row("Summary", "Cost of goods", "", "", r.netCogs)
         row("Summary", "Gross profit", "", "", r.profit)
         r.byMethod.forEach { row("Payment", it.label, it.count, "", it.amount) }
         r.byCashier.forEach { row("Cashier", it.label, it.count, it.qty, it.amount) }

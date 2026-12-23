@@ -55,6 +55,8 @@ interface CartState {
    * minted on clear()/load() — i.e. once the previous sale is done.
    */
   idempotencyKey: string;
+  /** The line the last `addLine` created or raised; `seq` moves on every add. Not kept over a reload. */
+  lastAdded?: { lineId: string; seq: number };
   /** Add a product line, merging by (productId or sku) + taxInclusive flag. */
   addLine: (line: Omit<CartLine, 'lineId' | 'discountPercent'> & { discountPercent?: number }) => void;
   /**
@@ -176,8 +178,10 @@ export const useCartStore = create<CartState>()(
             '|n:' + (l.note ?? '');
           const key = keyOf(line);
           const existing = state.lines.find((l) => keyOf(l) === key);
+          const seq = (state.lastAdded?.seq ?? 0) + 1;
           if (existing) {
             return {
+              lastAdded: { lineId: existing.lineId, seq },
               lines: state.lines.map((l) =>
                 l.lineId === existing.lineId ? { ...l, quantity: l.quantity + (line.quantity || 1) } : l,
               ),
@@ -188,12 +192,14 @@ export const useCartStore = create<CartState>()(
           // item lands rather than one auto-save later. The server re-stamps
           // authoritatively on create and wins on the next load.
           const actor = usePosAuthStore.getState().user;
+          const lineId = newLineId();
           return {
+            lastAdded: { lineId, seq },
             lines: [
               ...state.lines,
               {
                 ...line,
-                lineId: newLineId(),
+                lineId,
                 discountPercent: line.discountPercent ?? 0,
                 punchedById: line.punchedById ?? actor?.userId,
                 punchedByName: line.punchedByName
@@ -311,7 +317,7 @@ export const useCartStore = create<CartState>()(
         setItem: (_name, value) => localStorage.setItem(cartStorageKey(), value),
         removeItem: () => localStorage.removeItem(cartStorageKey()),
       })),
-      partialize: ({ overridePin: _pin, ...state }) => state,
+      partialize: ({ overridePin: _pin, lastAdded: _added, ...state }) => state,
     },
   ),
 );

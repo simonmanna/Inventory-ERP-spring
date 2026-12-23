@@ -9,7 +9,8 @@
  */
 import React from 'react';
 import { Wifi, WifiOff, CloudUpload, AlertTriangle, RotateCcw, Trash2 } from 'lucide-react';
-import { useOfflineQueue, useFailedSales, type FailedSale } from '@/features/pos/offline-queue';
+import { useQueryClient } from '@tanstack/react-query';
+import { serverOnThisPc, useOfflineQueue, useFailedSales, type FailedSale } from '@/features/pos/offline-queue';
 import { usePosSettings } from '@/features/pos/api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
@@ -112,11 +113,19 @@ const FailedSaleRow: React.FC<{
 };
 
 export const OfflineIndicator: React.FC = () => {
-  // Connection mode "offline" (the default) = local-only install: the API and
-  // database run on this PC, so there is no connection to check or display.
+  // Connection mode "offline" (the default) = local-only install: the API and database run on this PC, so there is no
+  // connection to check or display. It is also what a company that never chose has, and its till may well be on another
+  // computer: that till watches the connection whatever the setting says, or its offline sales would wait for ever.
   const { data: posSettings } = usePosSettings();
-  const monitor = posSettings?.connectionMode === 'online';
-  const { online, pending, replaying, replay } = useOfflineQueue({ monitor });
+  const monitor = posSettings?.connectionMode === 'online' || !serverOnThisPc();
+  const qc = useQueryClient();
+  const onSent = React.useCallback(() => {
+    toast.success(tx('The sales made offline are now saved.'));
+    for (const key of ['pos-orders', 'pos-reports', 'pos-credit', 'cash-session', 'receipts', 'pos-stock-levels']) {
+      void qc.invalidateQueries({ queryKey: [key] });
+    }
+  }, [qc]);
+  const { online, pending, replaying, replay } = useOfflineQueue({ monitor, onSent });
   const { failed, retry, discard } = useFailedSales();
   const [reviewOpen, setReviewOpen] = React.useState(false);
 
@@ -175,7 +184,10 @@ export const OfflineIndicator: React.FC = () => {
         {online ? (
           pending.length > 0 ? <AlertTriangle className="h-4 w-4 text-amber-200" /> : <Wifi className="h-4 w-4 text-emerald-200" />
         ) : (
-          <WifiOff className="h-4 w-4 text-rose-200" />
+          <>
+            <WifiOff className="h-4 w-4 text-rose-200" />
+            <span className="text-xs font-bold text-rose-100">{tx('Offline')}</span>
+          </>
         )}
         {pending.length > 0 ? (
           <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-white/90 text-[10px] font-bold text-slate-900 leading-none">

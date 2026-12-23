@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/i18n/tx', () => ({ tx: (s: string) => s }));
 import { posModeAllows } from '@/lib/features';
-import { isStaleOrderError, nextCourse, resolveCapabilities, terminalShell, unsentCourses, withBlindClose } from '../capabilities';
+import { counterShop, isClosedOrderError, isPriceMovedError, isStaleOrderError, nextCourse, resolveCapabilities, terminalShell, unsentCourses, withBlindClose } from '../capabilities';
 
 // ADR-S098 / C4: screens read capabilities; older APIs (no `capabilities`) fall back to the mode profile (C5).
 describe('POS capabilities', () => {
@@ -33,6 +33,10 @@ describe('POS capabilities', () => {
     expect(terminalShell('rental')).toBe('rental');
   });
 
+  it('only retail tills are a counter shop, as the API decides (PosCapabilitiesTest)', () => {
+    expect(['cafe', 'retail', 'rental', 'restaurant', 'takeaway', 'bar', undefined].filter(counterShop)).toEqual(['retail']);
+  });
+
   it('lists courses with unsent quantity, uncoursed first', () => {
     expect(unsentCourses([
       { course: 2, quantity: 1, kitchenPrintedQty: 0 },
@@ -57,6 +61,27 @@ describe('POS capabilities', () => {
     expect(isStaleOrderError({ response: { status: 400, data: { message: 'An order version is required before clearing saved items' } } })).toBe(false);
     expect(isStaleOrderError({ response: { status: 400, data: { message: 'Saved order changed; review the current order before billing' } } })).toBe(true);
     expect(isStaleOrderError({ response: { status: 400, data: { message: 'The split price changed. Refresh the bill before paying' } } })).toBe(true);
+  });
+
+  it('tells a moved price from a moved order: only the first needs the sale saved again', () => {
+    const refused = (message: string) => ({ response: { status: 400, data: { message } } });
+    const moved = refused('The price has changed. Review the refreshed quote before taking payment.');
+    expect(isStaleOrderError(moved)).toBe(true);
+    expect(isPriceMovedError(moved)).toBe(true);
+    expect(isPriceMovedError(refused('The price changed. Refresh the quote before payment.'))).toBe(true);
+    expect(isPriceMovedError(refused('The saved order changed. Review it before paying.'))).toBe(false);
+    expect(isPriceMovedError(refused('Tenders sum 10 does not match amount due 12'))).toBe(false);
+  });
+
+  it('knows a sale that was cancelled or paid on another terminal', () => {
+    const refused = (status: number, message: string) => isClosedOrderError({ response: { status, data: { message } } });
+    expect(refused(400, 'Order is cancelled')).toBe(true);
+    expect(refused(409, 'Order is cancelled')).toBe(true);
+    expect(refused(400, 'This order is already billed; collect against its existing invoice')).toBe(true);
+    expect(refused(409, 'Order is already billed and cannot be edited')).toBe(true);
+    expect(refused(400, 'The order is empty')).toBe(false);
+    expect(refused(500, 'Order is cancelled')).toBe(false);
+    expect(isClosedOrderError(new Error('network'))).toBe(false);
   });
 
   // #111: Menu, Modifiers, Tables and Zones belong to every food-service mode, not only "cafe".

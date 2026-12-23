@@ -207,4 +207,53 @@ class PosRecipeVariantIT extends ApiTestSupport {
         assertThat(refunded.body().get("message").asString()).isEqualTo("Cannot restock this line type");
         assertThat(onHand(shirt[0], shirt[1])).isEqualByComparingTo("18");
     }
+
+    @Test
+    @DisplayName("INV-prod A6: an ingredient or component of a product kept per variant must name the variant; ones"
+            + " saved before the rule are listed by the integrity report")
+    void variantMustBeNamed() {
+        String[] gin = variantProduct("Gin");
+        jdbc.sql("UPDATE \"Product\" SET \"hasVariants\" = true WHERE id = ?").param(gin[0]).update();
+        Res recipe = as("POST", "/pos/menu/items", Map.of("name", "Tonic " + sfx, "basePrice", 100,
+                "isInventoryTracked", true, "ingredients", List.of(Map.of("productId", gin[0], "quantity", 1))));
+        assertThat(recipe.status()).as(recipe.raw().body()).isEqualTo(400);
+        assertThat(recipe.body().get("message").asString()).isEqualTo("Choose a variant for Gin " + sfx);
+        Res combo = as("POST", "/pos/modifiers/combos", Map.of("name", "Pair " + sfx, "price", 150, "items",
+                List.of(Map.of("productId", gin[0], "quantity", 1))));
+        assertThat(combo.status()).as(combo.raw().body()).isEqualTo(400);
+        assertThat(combo.body().get("message").asString()).isEqualTo("Choose a variant for Gin " + sfx);
+
+        String item = ok(201, "POST", "/pos/menu/items", Map.of("name", "Old tonic " + sfx, "basePrice", 100,
+                "isInventoryTracked", true, "ingredients", List.of(Map.of("productId", gin[0], "variantId", gin[1],
+                        "quantity", 1)))).get("id").asString();
+        assertThat(recipesWithoutVariant(item)).isZero();
+        jdbc.sql("UPDATE \"MenuProduct\" SET \"variantId\" = NULL WHERE \"menuItemId\" = ?").param(item).update();
+        assertThat(recipesWithoutVariant(item)).isEqualTo(1);
+
+        // an item that issues no stock needs no variant, until tracking is switched on
+        String untracked = ok(201, "POST", "/pos/menu/items", Map.of("name", "Garnish " + sfx, "basePrice", 100,
+                "isInventoryTracked", false, "ingredients", List.of(Map.of("productId", gin[0], "quantity", 1))))
+                .get("id").asString();
+        assertThat(recipesWithoutVariant(untracked)).isZero();
+        Res on = as("PATCH", "/pos/menu/items/" + untracked, Map.of("isInventoryTracked", true));
+        assertThat(on.status()).as(on.raw().body()).isEqualTo(400);
+        assertThat(on.body().get("message").asString()).isEqualTo("Choose a variant for Gin " + sfx);
+        Res finished = as("POST", "/manufacturing/production-orders/finished-goods/" + gin[0] + "/menu-item", null);
+        assertThat(finished.status()).as(finished.raw().body()).isEqualTo(400);
+        assertThat(finished.body().get("message").asString()).isEqualTo("Choose a variant for Gin " + sfx);
+        jdbc.sql("UPDATE \"MenuProduct\" SET \"variantId\" = ? WHERE \"menuItemId\" = ?").params(gin[1], item).update();
+    }
+
+    private long recipesWithoutVariant(String menuItemId) {
+        for (JsonNode c : ok(200, "GET", "/inventory/reports/integrity", null).get("reportOnlyChecks")) {
+            if ("recipe_variant_missing".equals(c.get("key").asString())) {
+                long n = 0;
+                for (JsonNode r : c.get("rows")) {
+                    n += menuItemId.equals(r.path("itemId").asString()) ? 1 : 0;
+                }
+                return n;
+            }
+        }
+        throw new AssertionError("no recipe_variant_missing check");
+    }
 }

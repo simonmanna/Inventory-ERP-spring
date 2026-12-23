@@ -139,6 +139,13 @@ when `app.jobs.enabled` and `app.modules.rental`). Per org in its tenant scope: 
    matches an arbitrary row of the organization (e.g. `POST /rental/extensions` without `lineId`, `/rental/swaps`
    without `toUnitId`, `/rental/returns` without `agreementId`, rates / packages / units without `productId`). Spring
    binds SQL `NULL`, so these answer the route's not-found error (404 / 400) instead of acting on a random row.
+7. **Partial returns and double inspection** (INV-prod A8, 2026-12-19, approved with the plan). An agreement becomes
+   `returned` when nothing of it is still out, or when one return names every line and reports what is still out on
+   it as missing. Otherwise it stays `partially_returned`: units reported missing stay in RENT-OUT, so a later return can
+   still bring them back, and settling closes the agreement from either status. Nest looked only at whether the return
+   named every line, so returning 3 of 5 closed the agreement and left 2 in RENT-OUT, and lines returned on different
+   days never closed it. An inspection naming one return line twice is refused with the existing "has already been
+   inspected" message; Nest moved its stock twice.
 
 - **Swap returns the line's quantity (Phase I5, audit S-6).** `POST /rental/swaps` moves the line's quantity back from
   the rented-out location, as checkout moved it out; Nest returned 1 whatever the line quantity, so swapping a line of

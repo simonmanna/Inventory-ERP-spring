@@ -164,6 +164,9 @@ export const RetailSettingsCard: React.FC<{
               label={tx('Opening the drawer without a sale needs a manager PIN')} />
             <Check checked={f.autoPrintReceipt} onChange={(v) => set({ autoPrintReceipt: v })}
               label={tx('Print the receipt as soon as a sale is paid')} />
+            <p className="ps-7 text-xs text-slate-500">
+              {tx('On the shop’s network printer, or on this computer’s own printer through the browser.')}
+            </p>
             <Check checked={f.taxExemptCustomers} onChange={(v) => set({ taxExemptCustomers: v })}
               label={tx('Customers marked tax exempt buy without VAT')} />
           </section>

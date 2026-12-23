@@ -21,7 +21,7 @@
  * "not checked", exactly as at shift open — and only then is a variance claimed.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveCapabilities } from '@/features/pos/capabilities';
+import { counterShop, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   PowerOff, AlertTriangle, Check, ShieldCheck, Calculator, RefreshCw,
   CircleCheck, Info, ArrowLeft, ArrowRight, Loader2, Trash2, Printer, CloudUpload,
@@ -41,17 +41,19 @@ import {
 import { api, serverUnreachable } from '@/lib/api';
 import { OfflineShiftCloseDialog } from './OfflineShiftCloseDialog';
 import {
-  useSessionReconciliation, closeBlockers, blockerCount, tenderAccountRows, visibleCash } from '@/features/pos/session-reconciliation';
+  useSessionReconciliation, closeBlockers, blockerCount, closingBalances, tenderAccountRows, visibleCash } from '@/features/pos/session-reconciliation';
+import { finishPrint, type PrintAnswer } from '@/features/pos/print-ticket';
 import {
   blockingOperationsForSession, replaySale, retryAndSyncFailed, discardFailed,
   type QueuedSale, type FailedSale,
 } from '@/features/pos/offline-queue';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
-import { usePosSettings } from '@/features/pos/api';
+import { usePosSettings, useTillStaff } from '@/features/pos/api';
 import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 import { dateAs } from '@/lib/format';
+import { localDay, localDayOf } from '@/lib/dates';
 
 import { orgCur, cashDenominations, denominationTotal } from '@/features/pos/currency';
 import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
@@ -254,7 +256,7 @@ export function decodeError(body: unknown): Decoded {
       return {
         tone: 'warn',
         title: tx('A wallet or bank balance does not match'),
-        detail: `${lines.length ? lines.join('. ') + '. ' : ''}Re-check the figure, or write why it differs and ask a manager to approve below.`,
+        detail: `${lines.length ? lines.join('. ') + '. ' : ''}${tx('Re-check the figure, or write why it differs and ask a manager to approve below.')}`,
         goTo: 'confirm',
         focusReason: true,
         revealManager: true,
@@ -264,21 +266,21 @@ export function decodeError(body: unknown): Decoded {
       return {
         tone: 'warn',
         title: tx('There are still open orders'),
-        detail: `${data.openOrderCount ?? 'Some'} open order(s) must be settled or voided before the shift can close. The list below shows them.`,
+        detail: tx('What is still open must be paid or given up before the shift can close. The list below shows it.'),
         goTo: 'check',
       };
     case 'RECONCILIATION_ISSUES':
       return {
         tone: 'warn',
         title: tx('There is still open work on this shift'),
-        detail: 'The list below shows what is left. Clear it, tap Check again, then come back.',
+        detail: tx('The list below shows what is left. Clear it, tap Check again, then come back.'),
         goTo: 'check',
       };
     case 'CASH_VARIANCE_REASON_REQUIRED':
       return {
         tone: 'warn',
         title: tx('The drawer does not balance'),
-        detail: 'That is fine — it happens. Write one line about why, and we can finish closing.',
+        detail: tx('That is fine — it happens. Write one line about why, and we can finish closing.'),
         goTo: 'confirm',
         focusReason: true,
       };
@@ -286,7 +288,7 @@ export function decodeError(body: unknown): Decoded {
       return {
         tone: 'warn',
         title: tx('This needs a manager'),
-        detail: 'Ask a manager to enter their email and PIN below, then close the shift again.',
+        detail: tx('Ask a manager to choose their name below and enter their PIN, then close the shift again.'),
         goTo: 'confirm',
         revealManager: true,
       };
@@ -300,7 +302,7 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'warn',
       title: tx('The drawer does not balance'),
-      detail: 'That is fine — it happens. Write one line about why, and we can finish closing.',
+      detail: tx('That is fine — it happens. Write one line about why, and we can finish closing.'),
       goTo: 'confirm',
       focusReason: true,
     };
@@ -309,7 +311,7 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'warn',
       title: tx('This difference is large enough to need a manager'),
-      detail: 'Ask a manager to enter their email and PIN below, then close the shift again.',
+      detail: tx('Ask a manager to choose their name below and enter their PIN, then close the shift again.'),
       goTo: 'confirm',
       revealManager: true,
     };
@@ -318,7 +320,7 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'warn',
       title: tx('There is still open work on this shift'),
-      detail: 'The list below shows what is left. Clear it, tap Check again, then come back.',
+      detail: tx('The list below shows what is left. Clear it, tap Check again, then come back.'),
       goTo: 'check',
     };
   }
@@ -326,7 +328,7 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'warn',
       title: tx('This device still has payments waiting to sync'),
-      detail: 'The list below shows each one. Sync it, or retry/discard it if the server rejected it, then close the shift. A supervisor can close anyway with a reason.',
+      detail: tx('The list below shows each one. Sync it, or retry/discard it if the server rejected it, then close the shift. A supervisor can close anyway with a reason.'),
       goTo: 'check',
     };
   }
@@ -334,7 +336,7 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'warn',
       title: tx('A supervisor must close this shift'),
-      detail: 'This till still holds payments the server has not confirmed. Sync them first, or ask a supervisor to sign in and close the shift with a reason.',
+      detail: tx('This till still holds payments the server has not confirmed. Sync them first, or ask a supervisor to sign in and close the shift with a reason.'),
       goTo: 'check',
     };
   }
@@ -342,7 +344,7 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'warn',
       title: tx('An earlier drawer action never got a reply'),
-      detail: 'Retry that one first with its original amount — the pending-operation notice at the top right has it.',
+      detail: tx('Retry that one first with its original amount — the pending-operation notice at the top right has it.'),
       goTo: 'check',
     };
   }
@@ -350,14 +352,14 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'error',
       title: tx('This register is not open any more'),
-      detail: 'Someone may have closed it already. Refresh the page to see where it stands.',
+      detail: tx('Someone may have closed it already. Refresh the page to see where it stands.'),
     };
   }
   if (/negative/i.test(msg)) {
     return {
       tone: 'error',
       title: tx('The counted amount cannot be negative'),
-      detail: 'Enter the cash actually in the drawer — use 0 if the drawer is empty.',
+      detail: tx('Enter the cash actually in the drawer — use 0 if the drawer is empty.'),
       goTo: 'count',
     };
   }
@@ -365,7 +367,7 @@ export function decodeError(body: unknown): Decoded {
     return {
       tone: 'error',
       title: tx('Could not reach the server'),
-      detail: 'Your count has not been lost. Check the connection and try closing again.',
+      detail: tx('Your count has not been lost. Check the connection and try closing again.'),
     };
   }
   return { tone: 'error', title: tx('The shift could not be closed'), detail: msg };
@@ -404,6 +406,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const [byDenom, setByDenom] = useState(false);
   const [denom, setDenom] = useState<Record<number, string>>({});
   const [showManager, setShowManager] = useState(false);
+  const [approverId, setApproverId] = useState('');
   const [approverEmail, setApproverEmail] = useState('');
   const [managerPin, setManagerPin] = useState('');
   /** When accepted, a counted-short / counted-over drawer difference is booked as a withdrawal / cash-in movement. */
@@ -418,10 +421,13 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const { data: paymentMethods = [] } = usePosPaymentMethods();
   // Poll faster than the register page: the cashier is standing here waiting
   // for open orders to clear.
-  const { data: recon, isFetching: checking, refetch: recheck } = useSessionReconciliation(
+  const { data: lastLook, dataUpdatedAt, isFetching: checking, refetch: recheck } = useSessionReconciliation(
     open && session ? session.id : undefined,
     10_000,
   );
+  // Until this opening's own answer is in, the last one is not shown: it would still list a sale paid a moment ago.
+  const openedAt = useMemo(() => (open ? Date.now() : 0), [open]);
+  const recon = checking && dataUpdatedAt < openedAt ? undefined : lastLook;
 
   /* Device-local payments bound to this shift: unsynced sales and rejected
    * sales not marked safeToRetry. The server cannot see these — its
@@ -532,7 +538,15 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const countedNum = byDenom ? denomTotal : Number(counted);
   const countedValid = Number.isFinite(countedNum) && countedNum >= 0 && (byDenom || counted.trim() !== '');
 
-  const blockers = closeBlockers(recon);
+  /* POS Settings → "Blind session closing". Off: the expected figures are shown
+   * before the count. On: the cashier counts first and only learns the
+   * difference afterwards. */
+  const { data: posSettings } = usePosSettings();
+  const shop = counterShop(posSettings?.posMode);
+  const blockers = closeBlockers(recon, shop);
+  // Who may sign the close off: a manager other than the cashier of the shift.
+  const { data: staff } = useTillStaff(open);
+  const approvers = (staff ?? []).filter((u) => u.id !== session?.userId && u.canApproveShift !== false);
   const problemCount = blockerCount(blockers);
   // Unsynced device payments surface for a sync / retry / discard below. On a
   // browser till what is still left needs a supervisor's reason to close over
@@ -543,30 +557,15 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
 
   // Per-account movement for every wallet/bank account this till collects into.
   const trackedAccounts = useMemo(() => shiftTrackedAccounts(paymentMethods), [paymentMethods]);
-  const accountRows = useMemo(
-    () => tenderAccountRows({
-      accounts: trackedAccounts,
-      recon,
-      openingAccounts: (session as any)?.openingAccounts,
-      counted: accountCounts,
-    }),
-    [trackedAccounts, recon, session, accountCounts],
-  );
+  const { accountRows, balances } = useMemo(() => {
+    const shift = { accounts: trackedAccounts, recon, openingAccounts: (session as any)?.openingAccounts };
+    const closing = closingBalances(tenderAccountRows(shift), accountCounts, uncounted, !!recon);
+    return { balances: closing, accountRows: tenderAccountRows({ ...shift, counted: closing }) };
+  }, [trackedAccounts, recon, session, accountCounts, uncounted]);
   // Cash banked from the drawer, settlements and transfers move a wallet or bank balance without being a sale or a
   // refund. They get a column of their own when there are any: on a blind close the Expected column is hidden, and a
   // deposit the cashier made showed up as an unexplained variance.
   const anyOtherMovements = accountRows.some((row) => !!row.otherMovements);
-
-  useEffect(() => {
-    setAccountCounts((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const row of accountRows) {
-        if (!(row.accountId in next) && row.expected === 0) { next[row.accountId] = 0; changed = true; }
-      }
-      return changed ? next : prev;
-    });
-  }, [accountRows]);
 
   /* The closing summary is built as soon as the shift closes and previewed on
    * the done step — the same shape as the receipt / bill / KOT flow: the paper
@@ -612,16 +611,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     if (!paper || !sessionId) return;
     setPrinting(true);
     try {
-      const r = await api.post<{ ok: boolean; backend: string; message?: string }>(
-        '/pos/receipts/print-closing-statement',
-        { sessionId, text: paper.text },
-      );
-      if (r.data.ok) {
-        setPrinted(true);
-        toast.success(r.data.backend === 'console' ? r.data.message ?? tx('Logged (no printer)') : tx('Closing summary sent to printer'));
-      } else {
-        toast.warning(r.data.message ?? tx('Printer error'));
-      }
+      const { data } = await api.post<PrintAnswer>('/pos/receipts/print-closing-statement', { sessionId, text: paper.text });
+      const by = await finishPrint(data, paper.html, tx('This browser could not print.'));
+      if (by) setPrinted(true);
+      if (by === 'server') toast.success(tx('Closing summary sent to printer'));
     } catch (e: any) {
       toast.error(e?.response?.data?.message || tx('Print failed'));
     } finally {
@@ -644,6 +637,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     setByDenom(false);
     setDenom({});
     setShowManager(false);
+    setApproverId('');
     setApproverEmail('');
     setManagerPin('');
     setStatement(null);
@@ -652,12 +646,6 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     setPaperH(PAPER_MIN_H);
     builtOnce.current = false;
   }, [open]);
-
-  /* POS Settings → "Blind session closing". Off: the expected figures are shown
-   * before the count. On: the cashier counts first and only learns the
-   * difference afterwards. */
-  // Called before the early return below: hooks must run on every render.
-  const { data: posSettings } = usePosSettings();
 
   if (!session) return null;
 
@@ -683,7 +671,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
       setProblem({
         tone: 'error',
         title: tx('We still need the counted amount'),
-        detail: 'Enter the cash in the drawer, or switch to counting note by note.',
+        detail: tx('Enter the cash in the drawer, or switch to counting note by note.'),
         goTo: 'count',
       });
       setStep('count');
@@ -691,17 +679,12 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     }
     // Every tracked wallet/bank account needs a closing observation, or an
     // explicit "not counted" with a reason — the server refuses silence.
-    const effectiveCounts: Record<string, number> = { ...accountCounts };
-    for (const row of accountRows) {
-      if (!(row.accountId in effectiveCounts) && row.expected === 0) effectiveCounts[row.accountId] = 0;
-    }
-    if (Object.keys(effectiveCounts).length !== Object.keys(accountCounts).length) setAccountCounts(effectiveCounts);
-    const unchecked = accountRows.filter((row) => !(row.accountId in effectiveCounts) && !(uncounted[row.accountId] ?? '').trim());
+    const unchecked = accountRows.filter((row) => !(row.accountId in balances) && !(uncounted[row.accountId] ?? '').trim());
     if (unchecked.length) {
       setProblem({
         tone: 'error',
         title: tx('Check every wallet and bank account'),
-        detail: `Enter what the provider shows for ${unchecked.map((r) => r.label).join(', ')}, or mark it "not counted" and say why.`,
+        detail: tx('Enter what the provider shows for {{list}}, or choose "Could not check" and say why.', { list: unchecked.map((r) => r.label).join(', ') }),
         goTo: 'confirm',
       });
       setStep('confirm');
@@ -709,12 +692,12 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     }
     const uncountedAccounts = Object.fromEntries(Object.entries(uncounted).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
     const needsManager = showManager || Object.keys(uncountedAccounts).length > 0;
-    if (Object.keys(uncountedAccounts).length > 0 && (!approverEmail.trim() || !managerPin.trim())) {
+    if (Object.keys(uncountedAccounts).length > 0 && (!(approverId || approverEmail.trim()) || !managerPin.trim())) {
       setShowManager(true);
       setProblem({
         tone: 'error',
         title: tx('A manager must approve uncounted accounts'),
-        detail: 'Ask a manager to enter their email and PIN below.',
+        detail: tx('Ask a manager to choose their name below and enter their PIN.'),
         goTo: 'confirm',
       });
       setStep('confirm');
@@ -736,13 +719,14 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
         notes: notes.trim() || undefined,
         varianceReason: varianceReason.trim() || undefined,
         autoAdjustCash: autoAdjustCash && cashVariance != null && Math.abs(cashVariance) > 0.005 ? true : undefined,
-        approverEmail: needsManager ? approverEmail.trim() || undefined : undefined,
+        approvedById: needsManager ? approverId || undefined : undefined,
+        approverEmail: needsManager && !approverId ? approverEmail.trim() || undefined : undefined,
         managerPin: needsManager ? managerPin.trim() || undefined : undefined,
         closingDenomination,
         closingCurrencies: drawerCounts.counts.length > 0 ? drawerCounts.counts : undefined,
         // Only accounts the cashier actually confirmed; the server treats an
         // absent account as unchecked rather than as a zero balance.
-        closingAccounts: Object.keys(effectiveCounts).length ? effectiveCounts : undefined,
+        closingAccounts: Object.keys(balances).length ? balances : undefined,
         uncountedAccounts: Object.keys(uncountedAccounts).length ? uncountedAccounts : undefined,
         sessionId: session.id,
         syncOverrideReason: needsSyncOverride ? syncOverrideReason.trim() || undefined : undefined,
@@ -768,17 +752,17 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
    * sales breakdown per payment mode — previewed on the done step as soon as
    * the shift closes; printed only when the cashier asks. */
   const showSummary = async () => {
-    // The frozen Z-report written by the close is the authoritative record; the polled reconciliation can be up to
-    // one poll behind (a sale settled in the last seconds would be missing from the printed statement). Cashiers
-    // without pos:reports fall back to the last polled figures.
+    // Read after the close: the polled figures can be a sale behind, and a blind close keeps the cash out of them until
+    // the shift is sealed (the statement had no cash line). The frozen Z-report is the record; it needs pos:reports
+    // (W3: not asked for when the server would refuse it), a cashier without it gets the shift's own reconciliation.
     let report: any = recon?.report ?? {};
-    if (tillUserCan('pos:reports')) {  // W3: not asked for when the server would refuse it
-      try {
-        const frozen = (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data;
-        if (frozen && typeof frozen === 'object') report = frozen;
-      } catch {
-        /* keep the polled figures */
-      }
+    try {
+      const sealed = tillUserCan('pos:reports')
+        ? (await api.get('/pos/reports/z-report', { params: { cashSessionId: session.id } })).data
+        : (await api.get(`/cash-sessions/${session.id}/reconciliation`)).data?.report;
+      if (sealed && typeof sealed === 'object') report = sealed;
+    } catch {
+      /* keep the polled figures */
     }
     setStatement({
       openingFloat: session.openingFloat,
@@ -873,7 +857,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Open since')}</p>
                 <p className="text-sm font-bold text-slate-900">
-                  {session.openedAt ? dateAs(session.openedAt, { timeStyle: 'medium' }) : '—'}
+                  {!session.openedAt ? '—' : localDayOf(session.openedAt) === localDay()
+                    ? dateAs(session.openedAt, { timeStyle: 'medium' })
+                    : dateAs(session.openedAt, { dateStyle: 'medium', timeStyle: 'short' })}
                 </p>
               </div>
             </div>
@@ -1222,7 +1208,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                                   step="any"
                                   placeholder="—"
                                   className="w-28 rounded border border-slate-200 p-1 text-right font-mono text-xs"
-                                  value={accountCounts[row.accountId] ?? ''}
+                                  value={balances[row.accountId] ?? ''}
                                   onChange={(e) => {
                                     const next = { ...accountCounts };
                                     if (e.target.value === '') delete next[row.accountId];
@@ -1259,7 +1245,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                   </table>
                   <p className="px-3 py-1 text-[11px] text-slate-500">
                     {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Cash and Banks → Settlements.')}{' '}
-                    <a href="/accounts/cash-accounts/settlements" target="_blank" rel="noopener" className="font-semibold underline">{tx('Open Settlements')}</a>
+                    {tillUserCan('cash_session:reconcile') ? (
+                      <a href="/accounts/cash-accounts/settlements" target="_blank" rel="noopener" className="font-semibold underline">{tx('Open Settlements')}</a>
+                    ) : null}
                   </p>
                 </div>
               ) : null}
@@ -1298,7 +1286,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                   rows={2}
                   value={varianceReason}
                   onChange={(e) => setVarianceReason(e.target.value)}
-                  placeholder={tx('e.g. {{v1}} 5,000 short — gave wrong change on table 4', { v1: orgCur() })}
+                  placeholder={shop ? tx('e.g. {{v1}} 5,000 short — gave wrong change', { v1: orgCur() })
+                    : tx('e.g. {{v1}} 5,000 short — gave wrong change on table 4', { v1: orgCur() })}
                   className="mt-1 resize-none"
                 />
               </div>
@@ -1310,7 +1299,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 <Input
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder={tx('e.g. Took {{v1}} 20,000 for the bread run', { v1: orgCur() })}
+                  placeholder={shop ? tx('e.g. The card machine was off from 3 to 4 pm')
+                    : tx('e.g. Took {{v1}} 20,000 for the bread run', { v1: orgCur() })}
                   className="mt-1"
                 />
               </div>
@@ -1330,15 +1320,27 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 {showManager ? (
                   <div className="mt-2 space-y-2">
                     <p className="text-xs text-slate-500">
-                      {tx('A manager (not you) enters their own login below. We ask when the cash difference is large, when a wallet/bank balance differs, or when an account could not be checked.')}
+                      {tx('A manager (not you) signs off with their PIN. We ask when the cash difference is large, when a wallet/bank balance differs, or when an account could not be checked.')}
                     </p>
                     <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        value={approverEmail}
-                        onChange={(e) => setApproverEmail(e.target.value)}
-                        placeholder={tx('Manager email')}
-                        autoComplete="off"
-                      />
+                      {approvers.length > 0 ? (
+                        <select
+                          aria-label={tx('Approving manager')}
+                          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+                          value={approverId}
+                          onChange={(e) => setApproverId(e.target.value)}
+                        >
+                          <option value="">{tx('Select…')}</option>
+                          {approvers.map((u) => <option key={u.id} value={u.id}>{[u.firstName, u.lastName].filter(Boolean).join(' ')}</option>)}
+                        </select>
+                      ) : (
+                        <Input
+                          value={approverEmail}
+                          onChange={(e) => setApproverEmail(e.target.value)}
+                          placeholder={tx('Manager email')}
+                          autoComplete="off"
+                        />
+                      )}
                       <Input
                         type="password"
                         value={managerPin}

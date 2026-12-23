@@ -137,7 +137,9 @@ public class PosCustomerStatementService {
 
     /** Credit limit / outstanding / headroom / hold for one customer. */
     public Map<String, Object> creditStatus(String partnerId) {
-        return CreditStatus.resolve(jdbc, org(), partnerId, false).toMap();
+        Map<String, Object> out = CreditStatus.resolve(jdbc, org(), partnerId, false).toMap();
+        out.put("allowUnlimited", CreditStatus.unlimitedAllowed(jdbc, org()));
+        return out;
     }
 
     /** Every open credit invoice, oldest first (the receivables worklist). */
