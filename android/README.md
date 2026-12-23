@@ -365,7 +365,9 @@ customer, time, amount and status (Paid, Pending sync, Sync failed, Part refund,
 searchable by receipt number, customer, cashier or item. A receipt opens to its lines, tax,
 payments, refunds, cost and gross profit, and whether the back office has it. Total Sales, Total
 Profit and Total Orders are compared with the period before (yesterday, last week, last month, or
-the same number of days before a custom range). The bell lists what needs a look: rejected or
+the same number of days before a custom range). Under them three lines read **Sales**, **Refunds**
+and **Net sales**, label and amount joined by dots as on a till slip, the same three lines as on the
+Summary's sales card. The bell lists what needs a look: rejected or
 unsynced receipts, refunds and voids, drawers closed short or over, and shifts left open from an
 earlier day. The other tabs are the overview, items, item groups, shifts and cash flow.
 
@@ -381,14 +383,25 @@ When a payment-method filter is on, a sale paid with two methods counts under ea
 same share of its cost as of its amount. Before this, the whole cost landed under each method, so a
 filtered profit could go wrong, even negative.
 
+Refunds and voids count on the day they were given. Total Profit, the gross margin and the tax
+collected are after refunds: a refund takes back its share of the sale's value and tax, and the cost
+of goods put back on the shelf comes off the cost of goods, while wasted or unreturned goods stay a
+cost. The profit a refund takes back lands in the hour and day it was given, so the profit trend
+still adds up to Total Profit. Under a cashier, payment-method, order-type or item-group filter, a
+refund counts when its sale matches the filter, whatever day that sale was made, so the filtered
+figures add up to the whole till; a payment-method filter takes that method's share of the sale. A
+shift filter counts the refunds given in that shift, as the shift's Z report does. The cash-flow tab's
+cash refunds keep their own rule. Items and item groups show what was sold, before refunds.
+
 ## Summary
 
 The dashboard's **Summary** tile, and the first entry in the POS sidebar, open a one-page summary of
 the period. It has four cards:
 
 - **Sales**: what customers paid and kept: sales less refunds and voids, tax included. It shows the
-  change from the period before and a small trend line, then receipts, the average sale, the tax in
-  the amount and, when there were refunds, the sales before refunds and the refunds.
+  change from the period before and a small trend line, then three lines, **Sales**, **Refunds** and
+  **Net sales** (the same as under the POS report's totals), then receipts, the average sale and the
+  tax in the amount.
 - **Expenses**: the total, then the biggest categories as bars. A category typed in different cases
   counts once, and the smallest ones fold into *Other*.
 - **Sales vs cost of goods**: one bar splits the sales without tax into the cost of goods and the
@@ -400,13 +413,9 @@ or two dates), plus a cashier and a payment method. Both filters narrow sales an
 Each figure is compared with the period before. The share icon exports the summary as CSV; a typed
 category or name that starts like a spreadsheet formula (`=`, `+`, `-`, `@`) is written as text.
 
-The Summary reads the same records through the same engine as the POS report. Refunds and voids
-count on the day they were given, as in the POS report's net sales. A refund takes back its share of
-the sale's value and tax; the cost of goods put back on the shelf comes off the cost of goods, while
-wasted or unreturned goods stay a cost. Under a cashier or payment-method filter, a refund counts
-when its sale matches the filter, whatever day that sale was made, so the filtered figures add up to
-the whole till; a payment-method filter takes that method's share of the sale. The POS report's own profit figure does not net refunds yet, so on a day with
-refunds the Summary's gross profit is the lower, net figure.
+The Summary reads the same records through the same engine as the POS report and nets refunds the
+same way (see the POS report above), so its net sales and gross profit are the POS report's Net sales
+and Total Profit for the same period and filters.
 
 Only expenses recorded on this till are included: expenses entered in the web ERP are not synced
 down to the device, and the screen says so. Expenses the server refused and a manager discarded are

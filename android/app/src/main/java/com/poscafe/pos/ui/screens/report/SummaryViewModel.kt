@@ -176,9 +176,9 @@ internal fun summaryCsv(w: ReportWindow, cashier: String?, method: String?, f: P
     row("Period", "${w.from} to ${w.to}")
     cashier?.let { row("Filter", "Cashier: $it") }
     method?.let { row("Filter", "Paid by: $it") }
-    row("Sales", "Sales before refunds", num(f.sales))
+    row("Sales", "Sales", num(f.sales))
     row("Sales", "Refunds", num(f.refunds))
-    row("Sales", "Net sales incl. tax", num(f.netSales))
+    row("Sales", "Net sales", num(f.netSales))
     row("Sales", "Receipts", f.receipts.toString())
     row("Sales", "Average sale", num(f.avgSale))
     row("Sales", "Tax", num(f.netTax))
