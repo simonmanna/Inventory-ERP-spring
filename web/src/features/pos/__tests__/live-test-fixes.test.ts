@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { rankByName } from '../name-search';
 import { withoutSaleBlocked } from '../sale-blocked';
 
 /**
@@ -23,11 +24,17 @@ describe('live till test fixes', () => {
     expect(withoutSaleBlocked([])).toEqual([]);
   });
 
+  it('a blocked product stays out of the search results, however well its name fits', () => {
+    const rows = [{ id: 'beer', name: 'Bavaria Original' }, { id: 'old', name: 'Gin', saleBlocked: true }, { id: 'gin', name: 'Gin 750 ml' }];
+    expect(rankByName(withoutSaleBlocked(rows), 'gin').map((r) => r.id)).toEqual(['gin', 'beer']);
+  });
+
   it('the retail grid, search and category counts drop blocked products from the catalogue rows themselves', () => {
     const src = read('pages/pos/RetailTerminal.tsx');
     // The first fix filtered the mapped tile objects, which do not carry the flag, so nothing was hidden on live.
     expect(src).toContain('const tileProducts = useMemo(() => withoutSaleBlocked(allProducts), [allProducts]);');
-    expect(src).toContain('return withoutSaleBlocked(searchHits);');
+    // The server's answer to a search goes through the same filter, then the best names come first.
+    expect(src).toContain('return rankByName(withoutSaleBlocked(searchHits) as any[], nameQuery);');
     expect(src).toContain('for (const p of tileProducts as any[])');
     expect(src).toContain('totalCount={tileProducts.length}');
     expect(src).not.toMatch(/catalogItems\.filter\(/);

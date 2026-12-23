@@ -6,7 +6,7 @@ vi.mock('@/stores/auth.store', () => ({
 }));
 
 import { cashDenominations, denominationTotal, orgCur } from '../currency';
-import { creditOwed, overrideOffered, paymentErrorMessage, recoveredSale, referenceMissing } from '../payment-rules';
+import { creditOwed, creditProblem, overrideOffered, paymentErrorMessage, recoveredSale, referenceMissing } from '../payment-rules';
 import { visibleCash } from '../session-reconciliation';
 import { unsettledSummary } from '@/features/money/unsettled';
 
@@ -48,6 +48,7 @@ describe('payment dialog rules', () => {
       .toBe('A current server price quote is required before payment');
     expect(paymentErrorMessage({ idempotency: { message: 'This payment is still being confirmed.' }, response: { status: 409, data: { message: 'x' } } }, 'f'))
       .toBe('This payment is still being confirmed.');
+    expect(paymentErrorMessage(Object.assign(new Error('timeout of 30000ms exceeded'), { keptOnDevice: true }), 'Payment failed')).toMatch(/never booked twice/);
     expect(paymentErrorMessage(null, 'Payment failed')).toBe('Payment failed');
   });
 
@@ -97,5 +98,24 @@ describe('blind close and settlement notice', () => {
     ]);
     expect(s).toEqual({ total: 200000, accounts: 2, directToBank: ['Stanbic current'] });
     expect(unsettledSummary(null)).toEqual({ total: 0, accounts: 0, directToBank: [] });
+  });
+});
+
+describe('why a sale cannot go on account', () => {
+  const money = (n: number) => `UGX ${n}`;
+  const customer = { creditLimit: 0, available: null, creditHold: false };
+
+  it('says a customer without a limit may not buy on account when the shop does not allow it', () => {
+    expect(creditProblem({ ...customer, allowUnlimited: false }, 1000, money)).toContain('no credit limit');
+    expect(creditProblem({ ...customer, allowUnlimited: true }, 1000, money)).toBeNull();
+    expect(creditProblem(customer, 1000, money)).toBeNull(); // an older server does not say
+  });
+
+  it('counts the credit left, and a hold comes first', () => {
+    const limited = { creditLimit: 5000, available: 900, creditHold: false, allowUnlimited: false };
+    expect(creditProblem(limited, 1000, money)).toContain('UGX 900');
+    expect(creditProblem(limited, 900, money)).toBeNull();
+    expect(creditProblem({ ...limited, creditHold: true }, 100, money)).toContain('credit hold');
+    expect(creditProblem(null, 100, money)).toBeNull();
   });
 });

@@ -385,11 +385,27 @@ public class PosInvoiceService {
         Totals totals = serviceCharge.savedOrder(order, items, input).withCharge();
         String partnerId = input.get("partnerId") != null ? (String) input.get("partnerId") : (String) order.get("partnerId");
         // R-series: the payment covers the rounded bill (currency, and the cash increment when cash is tendered).
-        preflightPayment(rounding.target(totals.total(), PosRounding.cashPayment(input)).doubleValue(), input, partnerId);
+        BigDecimal due = rounding.target(totals.total(), PosRounding.cashPayment(input));
+        // A price that moved since the sale was saved is said as such: every tender of it misses the bill by the same
+        // amount, and "Tenders sum … does not match" told neither the cashier nor the till what to do.
+        assertExpectedTotal(input.get("expectedTotal"), due, rounding.target(totals.total(), false));
+        preflightPayment(due.doubleValue(), input, partnerId);
         List<PosLines.Resolved> captured = new ArrayList<>();
         items.forEach(i -> captured.add(PosLines.itemToResolved(i)));
         assertTillCapture(captured, input.get("cashSessionId") != null ? (String) input.get("cashSessionId")
                 : (String) order.get("cashSessionId"));
+    }
+
+    /** The total the till showed must be the bill's: {@code due}, or {@code plain} = the same without cash rounding. */
+    private static void assertExpectedTotal(Object expectedTotal, BigDecimal due, BigDecimal plain) {
+        if (expectedTotal == null) {
+            return;
+        }
+        BigDecimal expected = dec(expectedTotal);
+        BigDecimal eps = new BigDecimal("0.000001");
+        if (due.subtract(expected).abs().compareTo(eps) > 0 && plain.subtract(expected).abs().compareTo(eps) > 0) {
+            throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
+        }
     }
 
     /** {@code inventory.stockPostingTiming}. */
@@ -562,13 +578,14 @@ public class PosInvoiceService {
             throw ApiException.badRequest("Set a quantity before billing: " + String.join(", ", unquantified));
         }
         String timing = stockPostingTiming();
+        List<Map<String, Object>> toIssue = notIssued(orderId, orgId, items);
         String atpMode = settings.resolveString("inventory.atpMode", SettingContext.EMPTY);
         if (atpMode != null && !"post_commit".equals(atpMode)) {
-            atpCheck(items, atpMode, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
+            atpCheck(toIssue, atpMode, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                     : (String) dto.get("cashSessionId"), orderId);
         }
-        assertBlockedItemsInStock(items, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
-                : (String) dto.get("cashSessionId"));
+        assertBlockedItemsInStock(toIssue, order.get("cashSessionId") != null
+                ? (String) order.get("cashSessionId") : (String) dto.get("cashSessionId"));
         if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
             assertVariantsChosen(items, order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                     : (String) dto.get("cashSessionId"));
@@ -664,15 +681,8 @@ public class PosInvoiceService {
                     ? rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged, cashPay, true)
                     : new PosRounding.Rounded(charged, BigDecimal.ZERO);
             Totals totals = rounded.totals();
-            if (dto.get("expectedTotal") != null) {
-                BigDecimal expected = dec(dto.get("expectedTotal"));
-                BigDecimal eps = new BigDecimal("0.000001");
-                BigDecimal plain = rounding == null || !posSale ? totals.total() : rounding.target(charged.total(), false);
-                if (totals.total().subtract(expected).abs().compareTo(eps) > 0
-                        && plain.subtract(expected).abs().compareTo(eps) > 0) {
-                    throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
-                }
-            }
+            assertExpectedTotal(dto.get("expectedTotal"), totals.total(),
+                    rounding == null || !posSale ? totals.total() : rounding.target(charged.total(), false));
             // SF-02: POS and sales invoices share one gap-free INV series per organization and year, so a number is
             // never issued twice (the POS used its own counter with the same prefix).
             String invoiceNumber = gapless != null ? gapless.next("invoice:" + year, "INV-" + year + "-", 6)
@@ -874,12 +884,14 @@ public class PosInvoiceService {
      *
      * <p>The same pass refuses a bill with a stock-moving line when the till has no stock location at all (no active
      * register location, no {@code pos.stockLocationId}, and more than one warehouse): its stock job could only fail.
+     *
+     * <p>{@code items} leaves out the lines already issued ({@link #notIssued}).
      */
     private void assertBlockedItemsInStock(List<Map<String, Object>> items, String cashSessionId) {
+        String orgId = org();
         if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
             return;
         }
-        String orgId = org();
         String warehouse = locations.resolve(orgId, sessionLocation(cashSessionId));
         Map<List<String>, BigDecimal> need = new LinkedHashMap<>();
         for (Map<String, Object> it : items) {
@@ -2322,7 +2334,7 @@ public class PosInvoiceService {
 
     private void printReceiptSafe(String invoiceId) {
         try {
-            receipts.printReceipt(invoiceId, user(), false);
+            receipts.printWithSale(invoiceId, user());
         } catch (RuntimeException e) {
             log.warn("auto-print receipt failed for {}: {}", invoiceId, e.getMessage());
         }
@@ -2357,10 +2369,7 @@ public class PosInvoiceService {
             throw ApiException.badRequest("This customer is on credit hold — new credit sales are blocked");
         }
         if (status.creditLimit() <= 0) {
-            Object settingsJson = jdbc.sql("SELECT settings FROM \"Organization\" WHERE id = ?").param(orgId)
-                    .query(PosSql.SCALAR).optional().map(PosSql::java).orElse(null);
-            Map<String, Object> credit = settingsJson instanceof Map<?, ?> m ? PosSql.map(PosSql.map(m).get("credit")) : null;
-            if (credit != null && Boolean.TRUE.equals(credit.get("allowUnlimited"))) {
+            if (CreditStatus.unlimitedAllowed(jdbc, orgId)) {
                 return;
             }
             throw ApiException.badRequest(
@@ -2374,6 +2383,24 @@ public class PosInvoiceService {
 
     // ─── reservations / fiscal ───
 
+    /** Whether the order's stock was already issued (its stock posting finished). */
+    private boolean stockIssued(String orderId, String orgId) {
+        return orderId != null && jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE \"orderId\" = ? AND"
+                + " \"organizationId\" = ? AND status = 'done'").params(orderId, orgId).query(Long.class).single() > 0;
+    }
+
+    /**
+     * The order's lines whose stock has not been issued yet. Under an order-level stock timing the goods of a line may
+     * have left before the bill: what is on hand now belongs to other sales, so availability is not asked again for
+     * them. A line added after that issue is still checked.
+     */
+    private List<Map<String, Object>> notIssued(String orderId, String orgId, List<Map<String, Object>> items) {
+        Set<String> issued = new java.util.HashSet<>(jdbc.sql("SELECT unnest(\"postedLineKeys\") FROM"
+                + " \"StockPostingJob\" WHERE \"orderId\" = ? AND \"organizationId\" = ? AND status = 'done'")
+                .params(orderId, orgId).query(String.class).list());
+        return items.stream().filter(it -> !issued.contains(String.valueOf(it.get("id")))).toList();
+    }
+
     private void reserveForInvoice(Map<String, Object> invoice, String orderId) {
         String mode = reservations.mode();
         if (mode == null || "none".equals(mode)) {
@@ -2382,8 +2409,7 @@ public class PosInvoiceService {
         String orgId = org();
         // T-1: stock already issued for this order (posted at confirmation) is not reserved again — such a
         // reservation would never be consumed.
-        if (orderId != null && jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE \"orderId\" = ? AND"
-                + " \"organizationId\" = ? AND status = 'done'").params(orderId, orgId).query(Long.class).single() > 0) {
+        if (stockIssued(orderId, orgId)) {
             return;
         }
         String warehouse = saleLocation(invoice); // IIP P2-1: at the till, where the sale issues

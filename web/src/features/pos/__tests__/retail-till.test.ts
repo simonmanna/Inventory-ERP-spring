@@ -9,12 +9,28 @@ import { cashRound, cashTotalFor, dueFor, quickCashAmounts } from '../retail-mon
 import { QtyDropTracker, checkoutLine, lineVoidLine, serialsNeeded, shouldFallbackToCheckout } from '../retail-sale';
 import { RecordedOfflineError, opFor } from '../pos-ops';
 import { fetchAllPages } from '../paging';
-import { cartLinePayload } from '../cart-payload';
+import { cartLinePayload, draftRestore, serverLineToCart } from '../cart-payload';
 import type { CartLine } from '../types';
 import { useAuthStore } from '@/stores/auth.store';
 
 const line = (over: Partial<CartLine> = {}): CartLine => ({
   lineId: 'l1', productId: 'p1', name: 'Soap', quantity: 3, unitPrice: 2500, discountPercent: 0, ...over,
+});
+
+describe('a parked sale called back', () => {
+  it('has no customer when it was saved for nobody in particular', () => {
+    expect(draftRestore({ customer: { id: 'w', code: 'WALKIN', name: 'Walk-in Customer' } }).customer).toBeNull();
+    expect(draftRestore({ customer: null }).customer).toBeNull();
+    const named = { id: 'c', code: 'C-1', name: 'Kololo' };
+    expect(draftRestore({ customer: named }).customer).toEqual(named);
+  });
+
+  it('keeps a changed price, the serials and the lot, and sends them back with the next save', () => {
+    const line = serverLineToCart({ id: 'l1', productId: 'p', description: 'Gin', quantity: '1', unitPrice: '240000',
+      overridePrice: '240000', priceOverrideReason: 'Price match', serialNumbers: ['S1'], lotId: 'lot' });
+    expect(line).toMatchObject({ overridePrice: 240000, priceOverrideReason: 'Price match', serialNumbers: ['S1'], lotId: 'lot' });
+    expect(cartLinePayload(line)).toMatchObject({ overridePrice: 240000, priceOverrideReason: 'Price match', serialNumbers: ['S1'], lotId: 'lot' });
+  });
 });
 
 describe('keyboard-wedge scan capture', () => {
@@ -227,6 +243,10 @@ describe('offline mid-sale fallback', () => {
     expect(shouldFallbackToCheckout({ response: { status: 409, data: { message: 'changed on another terminal' } } })).toBe(false);
     expect(shouldFallbackToCheckout(new RecordedOfflineError({ opId: 'o', clientId: 'c', type: 'sale.checkout' }))).toBe(false);
     expect(shouldFallbackToCheckout(null)).toBe(false);
+  });
+
+  it('never sells the cart again when the payment itself was sent: only its answer may be lost', () => {
+    expect(shouldFallbackToCheckout(Object.assign(new Error('timeout of 30000ms exceeded'), { keptOnDevice: true }))).toBe(false);
   });
 });
 

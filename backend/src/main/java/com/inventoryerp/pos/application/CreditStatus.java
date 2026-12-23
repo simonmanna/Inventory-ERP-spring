@@ -13,6 +13,15 @@ public record CreditStatus(double creditLimit, double outstanding, Double availa
                 "available", available == null ? null : PosSql.js(available), "creditHold", creditHold);
     }
 
+    /**
+     * The organisation lets a customer without a credit limit buy on account ({@code settings.credit.allowUnlimited}).
+     * Off, such a customer cannot; the till says so before the sale is rung up instead of after three approvals.
+     */
+    static boolean unlimitedAllowed(JdbcClient db, String orgId) {
+        return db.sql("SELECT coalesce(settings->'credit'->>'allowUnlimited', 'false') = 'true' FROM \"Organization\""
+                + " WHERE id = ?").param(orgId).query(Boolean.class).optional().orElse(false);
+    }
+
     /** Resolve; {@code lock} takes FOR UPDATE on the Partner and CustomerTab rows (D3, settle path only). */
     public static CreditStatus resolve(JdbcClient db, String orgId, String partnerId, boolean lock) {
         if (lock) {

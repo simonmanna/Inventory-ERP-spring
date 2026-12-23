@@ -32,6 +32,7 @@ import {
 } from '@/features/inventory/stock-levels';
 import { tx } from '@/lib/i18n/tx';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
+import { LotField } from '@/features/inventory/lot-field';
 import { NO_VARIANT, VariantSelect } from '@/features/products/variant-select';
 import { fetchVariantOptions } from '@/features/products/variants-api';
 import { type VariantStockRow, variantQty, variantStockQuery } from '@/features/inventory/variant-stock';
@@ -62,6 +63,9 @@ interface DraftLine {
   actual: string;
   /** Review M-7: the product has variants, so the line must name one (its stock is per variant). */
   hasVariants?: boolean;
+  /** Counts one lot of a lot-tracked product instead of the whole product; `lotOnHand` is that lot's quantity. */
+  batchNumber?: string;
+  lotOnHand?: number;
 }
 
 // Must match STOCK_ADJUSTMENT_REASONS in @erp/shared (API rejects anything else).
@@ -157,12 +161,13 @@ export function StockAdjustmentsPage() {
   const variantLine = (l: DraftLine) => !!l.productId && (!!l.variantId || !!l.hasVariants);
   const systemOf = (l: DraftLine): number | undefined => {
     if (!l.productId) return undefined;
+    if (l.batchNumber?.trim()) return l.lotOnHand ?? 0;
     if (variantLine(l)) {
       return l.variantId ? variantQty(variantStockBy.get(l.productId), l.variantId === NO_VARIANT ? null : l.variantId) : undefined;
     }
     return levelById.get(l.productId)?.totalQuantity ?? 0;
   };
-  const prefill = (q: number | undefined) => (q === undefined ? '' : String(Number(q.toFixed(4))));
+  const prefill = (q: number | undefined) => (q === undefined ? '' : String(Number(q.toFixed(6))));
 
   const productOptions = useMemo(
     () => (stockLevels.data ?? []).map((s) => ({
@@ -183,7 +188,7 @@ export function StockAdjustmentsPage() {
   };
 
   const invalidateStock = () => {
-    for (const key of ['stock-adjustments', 'inventory-product-stock-levels', 'inventory-items', 'inventory-stats', 'inventory-ledger', 'inventory-variant-stock', 'inventory-item-detail']) {
+    for (const key of ['stock-adjustments', 'inventory-product-stock-levels', 'inventory-items', 'inventory-stats', 'inventory-ledger', 'inventory-variant-stock', 'inventory-item-detail', 'inventory-serials']) {
       qc.invalidateQueries({ queryKey: [key] });
     }
   };
@@ -212,6 +217,7 @@ export function StockAdjustmentsPage() {
           ...(l.variantId && l.variantId !== NO_VARIANT ? { variantId: l.variantId } : {}),
           qtyActual: Number(l.actual),
           unit: levelById.get(l.productId)?.uom ?? undefined,
+          ...(l.batchNumber?.trim() ? { batchNumber: l.batchNumber.trim() } : {}),
         })),
       });
       if (!post) return { doc, posted: false as const };
@@ -271,7 +277,7 @@ export function StockAdjustmentsPage() {
     // Review M-7: the listed on-hand is the total of all variants, so a product with variants is pre-filled only once
     // its variant is known (chosen, or scanned with its barcode) with that variant's own figure; a product without
     // variants is pre-filled with the system figure.
-    updateLine(key, { productId, variantId: scannedVariantId, actual: '', hasVariants: undefined });
+    updateLine(key, { productId, variantId: scannedVariantId, actual: '', hasVariants: undefined, batchNumber: '', lotOnHand: undefined });
     fetchVariantOptions(qc, productId).then(async (options) => {
       const hasVariants = options.length > 0;
       let actual: string | undefined;
@@ -301,7 +307,12 @@ export function StockAdjustmentsPage() {
   /** A variant line is pre-filled with the variant's own on-hand at the location (blank until it is loaded). */
   const pickVariant = (key: number, productId: string, variantId: string | null) => {
     const q = variantId ? variantQty(variantStockBy.get(productId), variantId === NO_VARIANT ? null : variantId) : undefined;
-    updateLine(key, { variantId, actual: prefill(q) });
+    updateLine(key, { variantId, actual: prefill(q), batchNumber: '', lotOnHand: undefined });
+  };
+  /** The actual quantity follows what the line is measured against: the lot, or the whole product once it is cleared. */
+  const pickLot = (line: DraftLine, batchNumber: string, lotOnHand: number | undefined) => {
+    const next = { ...line, batchNumber, lotOnHand };
+    updateLine(line.key, { batchNumber, lotOnHand, actual: prefill(batchNumber.trim() ? lotOnHand : systemOf(next)) });
   };
 
   const isPending = (s: string) => s === 'pending' || s === 'draft';
@@ -434,7 +445,10 @@ export function StockAdjustmentsPage() {
                 <label className="text-sm font-medium">{tx('Location')} <span className="text-destructive">*</span></label>
                 <SearchableSelect
                   value={locationId}
-                  onValueChange={setLocationId}
+                  onValueChange={(v) => {
+                    setLocationId(v);
+                    setLines((cur) => cur.map((l) => ({ ...l, batchNumber: '', lotOnHand: undefined })));
+                  }}
                   options={locationOptions}
                   footer={locations.footer}
                   placeholder={tx('Select location')}
@@ -540,6 +554,12 @@ export function StockAdjustmentsPage() {
                               <VariantSelect productId={ln.productId || null} value={ln.variantId}
                                 onChange={(v) => pickVariant(ln.key, ln.productId, v)}
                                 stock={ln.productId ? variantStockBy.get(ln.productId) : undefined} unit={level?.uom} />
+                              {level?.batchTracking && (!isVariantLine || ln.variantId) && (
+                                <LotField allowNew className="mt-1" productId={ln.productId} locationId={locationId}
+                                  variantId={ln.variantId === NO_VARIANT ? null : ln.variantId} value={ln.batchNumber ?? ''}
+                                  placeholder={tx('Lot (empty = the whole product)')}
+                                  onChange={(batchNumber, onHand) => pickLot(ln, batchNumber, onHand)} />
+                              )}
                               {dup && <p className="mt-1 text-xs text-destructive">{isVariantLine ? tx('Variant already on another line') : tx('Product already on another line')}</p>}
                             </td>
                             <td className="px-2 py-1.5 text-right font-mono tabular-nums text-muted-foreground">

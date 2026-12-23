@@ -13,7 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { money, date, useOrgCurrency } from '@/lib/format';
+import { currencyDecimals, date, money as plainMoney, useOrgCurrency } from '@/lib/format';
 
 import { useReceipt } from '@/pages/pos/api';
 import { ViewFootageButton } from '@/pages/loss-prevention/FootageDialog';
@@ -35,12 +35,21 @@ export function ReceiptDetailPage() {
   const { data: receipt, isLoading } = useReceipt(id);
     const has = useAuthStore((s) => s.hasPermission);
     const currency = useOrgCurrency();
+  const money = (value: string | number | null | undefined, ccy: string) => plainMoney(value, ccy, currencyDecimals(ccy));
 
   if (isLoading || !receipt) {
     return <div className="text-sm text-muted-foreground">{tx('Loading...')}</div>;
   }
 
   const lines = receipt.lines ?? [];
+  /* What the bill holds besides goods: the server keeps these apart from the lines, or the items would not add up. */
+  const { serviceCharge, rounding, totalAmount } = receipt as unknown as {
+    serviceCharge?: { label: string; amount: number | string } | null; rounding?: number | string | null; totalAmount?: number | string;
+  };
+  const extras = [
+    ...(Number(serviceCharge?.amount ?? 0) !== 0 ? [{ label: serviceCharge!.label, amount: serviceCharge!.amount }] : []),
+    ...(Number(rounding ?? 0) !== 0 ? [{ label: tx('Rounding'), amount: rounding! }] : []),
+  ];
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -119,6 +128,18 @@ export function ReceiptDetailPage() {
                       <TableCell className="text-right">{money(l.total, currency)}</TableCell>
                     </TableRow>
                   ))}
+                  {extras.map((x) => (
+                    <TableRow key={x.label}>
+                      <TableCell colSpan={2} className="text-muted-foreground">{x.label}</TableCell>
+                      <TableCell className="text-right">{plainMoney(x.amount, currency)}</TableCell>
+                    </TableRow>
+                  ))}
+                  {totalAmount != null ? (
+                    <TableRow className="font-semibold">
+                      <TableCell colSpan={2}>{tx('Total')}</TableCell>
+                      <TableCell className="text-right">{money(totalAmount, currency)}</TableCell>
+                    </TableRow>
+                  ) : null}
                 </TableBody>
               </Table>
             </div>

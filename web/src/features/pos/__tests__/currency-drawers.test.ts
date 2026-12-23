@@ -215,4 +215,15 @@ describe('the closing statement', () => {
     const plain = buildClosingStatementText({ openingFloat: 0, counted: 1, expected: 1, difference: 0 });
     expect(plain).not.toContain('DRAWER');
   });
+
+  it('leads from the float to the cash expected: cash after refunds, cash in and cash out', () => {
+    const text = buildClosingStatementText({
+      openingFloat: 300000, counted: 603132, expected: 603132, difference: 0,
+      totals: { salesTotal: 823820, saleCount: 5, refundedTotal: 131870, netSalesAfterRefunds: 691950, payInsTotal: 100000, payOutsTotal: 232000 },
+      byMethod: [{ method: 'cash', count: 7, total: '435132' }, { method: 'mobile_money', count: 2, total: '161818' }],
+    });
+    expect(text).toMatch(/\(refunds taken off\)\n\s*Cash\s+435,132/);
+    expect(text).toMatch(/Cash in\s+100,000/);
+    expect(text).toMatch(/Cash out\s+232,000/);
+  });
 });

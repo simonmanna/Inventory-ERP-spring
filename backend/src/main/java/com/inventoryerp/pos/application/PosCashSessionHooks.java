@@ -28,6 +28,11 @@ public class PosCashSessionHooks implements CashSessionHooks {
     }
 
     @Override
+    public boolean counterShop(String organizationId) {
+        return settings.counterShop(organizationId);
+    }
+
+    @Override
     public void drainStockPostings(String cashSessionId) {
         stockPosting.drainSession(cashSessionId);
     }

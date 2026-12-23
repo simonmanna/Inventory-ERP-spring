@@ -56,6 +56,7 @@ export interface BatchInfo {
   expiryDate: string | null;
   receivedAt: string;
   isActive: boolean;
+  variantId?: string | null;
   location: { id: string; code: string; name: string };
 }
 

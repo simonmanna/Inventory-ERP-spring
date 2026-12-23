@@ -232,6 +232,7 @@ class DirectSaleIT extends SaleTestBase {
     @DisplayName("a quotation converts into a draft direct sale, completed with its payment and delivery details")
     void fromQuotation() {
         BigDecimal before = onHand(goods);
+        String receiver = "Okello James " + UUID.randomUUID(); // counted below; unique on a reused database
         JsonNode converted = quotedSale(customer());
         assertThat(converted.get("status").asString()).isEqualTo("converted");
         assertThat(converted.get("convertedType").asString()).isEqualTo("sales_order");
@@ -253,12 +254,12 @@ class DirectSaleIT extends SaleTestBase {
         assertThat(sale(id).get("status").asString()).isEqualTo("draft");
 
         JsonNode done = money(PATH + "/" + id + "/complete", Map.of("tenders", List.of(tender(mode("cash"),
-                quotedTotal.intValueExact() + 2)), "handover", Map.of("method", "pickup", "receivedBy", "Okello James")));
+                quotedTotal.intValueExact() + 2)), "handover", Map.of("method", "pickup", "receivedBy", receiver)));
         assertThat(done.get("directSale").get("stage").asString()).isEqualTo("done");
         assertThat(done.get("directSale").get("change").decimalValue()).isEqualByComparingTo("2");
         assertThat(invoice(done.get("directSale").get("invoiceId").asString()).get("status")).isEqualTo("paid");
         assertThat(onHand(goods)).isEqualByComparingTo(before.subtract(BigDecimal.ONE));
-        assertThat(count("SELECT count(*) FROM \"FleetProofOfDelivery\" WHERE \"receiverName\" = ?", "Okello James"))
+        assertThat(count("SELECT count(*) FROM \"FleetProofOfDelivery\" WHERE \"receiverName\" = ?", receiver))
                 .isEqualTo(1);
     }
 
@@ -525,5 +526,116 @@ class DirectSaleIT extends SaleTestBase {
         Res denied = call("POST", PATH, b, key(noPay));
         assertThat(denied.status()).isEqualTo(403);
         assertThat(message(denied)).isEqualTo("Taking payment for a sale needs the payment:create permission");
+    }
+
+    // ------------------------------------------------------------------ INV-prod A2 / A3
+
+    private BigDecimal onHandAt(String product, String loc) {
+        return jdbc.sql("SELECT COALESCE(sum(quantity), 0) FROM \"StockItem\" WHERE \"productId\" = ? AND"
+                + " \"locationId\" = ?").params(product, loc).query(BigDecimal.class).single();
+    }
+
+    private static Map<String, Object> lineFrom(String product, int qty, String tax, String loc) {
+        return Map.of("productId", product, "quantity", qty, "unitPrice", 100, "taxId", tax, "sourceLocationId", loc);
+    }
+
+    @Test
+    @DisplayName("INV-prod A2: each line leaves the warehouse chosen on it, not the sale's warehouse")
+    void linesLeaveTheirOwnWarehouse() {
+        String store = location("Back store " + sfx, branch);
+        String other = product("Sand " + sfx, "warn");
+        receive(other, store, 50);
+        receive(goods, store, 50);
+        BigDecimal floorBefore = onHand(goods);
+        Map<String, Object> b = body(customer(), "cash", 1, List.of(tender(mode("cash"), 590)));
+        b.put("lines", List.of(Map.of("productId", goods, "quantity", 2, "unitPrice", 100, "taxId", vat),
+                lineFrom(other, 2, vat, store), lineFrom(goods, 1, vat, store)));
+        JsonNode s = registered(b);
+        assertThat(s.get("directSale").get("stage").asString()).isEqualTo("done");
+        assertThat(sale(s.get("id").asString()).get("deliveryStatus").asString()).isEqualTo("full");
+        assertThat(onHand(goods)).as("the line without a warehouse").isEqualByComparingTo(floorBefore.subtract(
+                new BigDecimal("2")));
+        assertThat(onHandAt(other, store)).isEqualByComparingTo("48");
+        assertThat(onHandAt(other, location)).as("nothing left the sale's warehouse").isEqualByComparingTo("0");
+        assertThat(onHandAt(goods, store)).isEqualByComparingTo("49");
+        assertThat(count("SELECT count(*) FROM \"StockReservation\" r JOIN \"SalesOrderLine\" l ON l.id = r.\"sourceId\""
+                + " WHERE l.\"orderId\" = ? AND r.status = 'active'", s.get("id").asString())).isZero();
+    }
+
+    @Test
+    @DisplayName("INV-prod A3: a branch user cannot sell from another branch's warehouse, on an order or a direct sale")
+    void lineWarehouseStaysInScope() {
+        String foreignBranch = branch("Other branch " + sfx);
+        String foreign = location("Other store " + sfx, foreignBranch);
+        receive(goods, foreign, 20);
+        String role = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
+                + " VALUES (?, ?, ?, false, ?, now())").params(role, demoOrg, "A3 seller " + sfx,
+                        everyPermissionBut(List.of(com.inventoryerp.kernel.security.Permissions.SALES__BRANCH_OVERRIDE)))
+                .update();
+        String email = "a3-" + sfx + "@demo.test";
+        String userId = createUser(demoOrg, email, "Orders@12345", role);
+        ok(200, "PUT", "/user-data-scopes/" + userId, Map.of("branchIds", List.of(branch), "locationIds", List.of()));
+        String token = login("DEMO", email, "Orders@12345");
+        String c = customer();
+
+        Map<String, Object> order = orderBody(branch, c, goods, 1);
+        order.put("lines", List.of(lineFrom(goods, 1, vat, foreign)));
+        Res refused = call("POST", "/sales/orders", order, key(token));
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(403);
+        assertThat(message(refused)).isEqualTo("This warehouse is outside your data access");
+
+        Map<String, Object> direct = body(c, "cash", 1, List.of(tender(mode("cash"), 118)));
+        direct.put("lines", List.of(lineFrom(goods, 1, vat, foreign)));
+        assertThat(call("POST", PATH, direct, key(token)).status()).isEqualTo(403);
+        Map<String, Object> header = body(c, "cash", 1, List.of(tender(mode("cash"), 118)));
+        header.put("locationId", foreign);
+        assertThat(call("POST", PATH, header, key(token)).status()).isEqualTo(403);
+        assertThat(onHandAt(goods, foreign)).isEqualByComparingTo("20");
+
+        // their own branch's warehouse works, and a line a manager put elsewhere stays editable
+        order.put("lines", List.of(lineFrom(goods, 1, vat, location)));
+        Res mine = call("POST", "/sales/orders", order, key(token));
+        assertThat(mine.status()).as(mine.raw().body()).isEqualTo(201);
+        String id = mine.body().get("id").asString();
+        ok(200, "PUT", "/sales/orders/" + id, Map.of("lines", List.of(lineFrom(goods, 1, vat, foreign))));
+        Res edit = call("PUT", "/sales/orders/" + id, Map.of("lines", List.of(lineFrom(goods, 2, vat, foreign))),
+                key(token));
+        assertThat(edit.status()).as(edit.raw().body()).isEqualTo(200);
+
+        // a copy leaves the foreign warehouse behind instead of being refused
+        Res copy = call("POST", "/sales/orders/" + id + "/duplicate", null, key(token));
+        assertThat(copy.status()).as(copy.raw().body()).isEqualTo(201);
+        assertThat(copy.body().get("lines").get(0).path("sourceLocationId").asString("")).isEmpty();
+
+        // once confirmed: a change request and a delivery follow the same rule
+        order.put("lines", List.of(lineFrom(goods, 1, vat, location)));
+        String open = call("POST", "/sales/orders", order, key(token)).body().get("id").asString();
+        ok(200, "POST", "/sales/orders/" + open + "/confirm", null);
+        Map<String, Object> added = Map.of("reason", "More", "changes", Map.of("addLines", List.of(lineFrom(goods, 1, vat,
+                foreign))));
+        assertThat(message(call("POST", "/sales/orders/" + open + "/change-requests", added, key(token))))
+                .isEqualTo("This warehouse is outside your data access");
+        Map<String, Object> moved = Map.of("reason", "Elsewhere", "changes", Map.of("header", Map.of("locationId", foreign)));
+        assertThat(message(call("POST", "/sales/orders/" + open + "/change-requests", moved, key(token))))
+                .isEqualTo("This warehouse is outside your data access");
+        assertThat(message(call("POST", "/sales/orders/" + open + "/deliveries", Map.of("vehiclePlate", "UAX 1",
+                "locationId", foreign), key(token)))).isEqualTo("This warehouse is outside your data access");
+        ok(201, "POST", "/sales/orders/" + open + "/change-requests", added);
+    }
+
+    @Test
+    @DisplayName("INV-prod A2: a quantity with more than three decimals is handed over from two warehouses")
+    void longQuantityFromTwoWarehouses() {
+        String store = location("Scale store " + sfx, branch);
+        receive(goods, store, 10);
+        Map<String, Object> b = body(customer(), "credit", 1, null);
+        b.put("lines", List.of(Map.of("productId", goods, "quantity", 2.3454, "unitPrice", 100, "taxId", vat),
+                lineFrom(goods, 1, vat, store)));
+        BigDecimal floorBefore = onHandAt(goods, location);
+        registered(b);
+        // deliveries hold three decimals (so does a one-warehouse sale); the order keeps the rest open
+        assertThat(floorBefore.subtract(onHandAt(goods, location))).isEqualByComparingTo("2.345");
+        assertThat(onHandAt(goods, store)).isEqualByComparingTo("9");
     }
 }

@@ -76,7 +76,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.abs
 
 /** Everything the summary draws, so it renders the same in a JVM test as on the till. */
 internal data class SummaryUi(
@@ -260,13 +259,11 @@ private fun SalesCard(f: PosSummary.Figures, b: PosSummary.Figures?, ui: Summary
             Sparkline(ui.trend, KpiBlue)
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        SalesStatement(f.sales, f.refunds, f.netSales)
+        Spacer(Modifier.height(10.dp))
         KvRow("Receipts", "%,d".format(Locale.US, f.receipts))
         KvRow("Average sale", Money.format(f.avgSale))
         KvRow("Tax included", signedMoney(f.netTax))
-        if (f.refundCount > 0) {
-            KvRow("Before refunds", Money.format(f.sales))
-            KvRow("Refunds · ${f.refundCount}", "−" + Money.format(f.refunds), MaterialTheme.colorScheme.error)
-        }
     }
 }
 
@@ -439,9 +436,6 @@ private fun Readable(content: @Composable () -> Unit) {
 
 /** Figures read left to right on every phone, so "−UGX 12,500" never shows as "UGX 12,500−". */
 private fun TextStyle.ltr() = copy(textDirection = TextDirection.Ltr)
-
-/** "UGX 12,500", or "−UGX 12,500" below zero: the sign leads, as on the rest of the till. */
-internal fun signedMoney(v: Double): String = if (v < -0.005) "−" + Money.format(abs(v)) else Money.format(abs(v))
 
 /** The till's records could not be read: say so plainly and offer to read them again. */
 @Composable

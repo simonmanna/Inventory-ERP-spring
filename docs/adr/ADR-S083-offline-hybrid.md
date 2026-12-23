@@ -351,8 +351,10 @@ refunds/voids, reservations and expenses stay online-only on the web (their ops 
   - Size cap (20 M characters serialized): the most recently fetched results are kept; "LRU" is approximated by
     fetch time.
 - **Reachability:** `reachability.ts`, one sticky answer. Unreachable from a request with no answer until any
-  answered request or a health probe (every 10 s while unreachable) succeeds. `navigator.onLine` events only trigger a
-  probe. `serverUnreachable()` (used by the POS routing of O2) now reads this sticky state instead of a 15 s window.
+  answered request or a health probe (every 10 s while unreachable) succeeds. The error page of a web server in front of
+  the API (502 and above, not JSON) is no answer either: the API is down or starting. `navigator.onLine` events only
+  trigger a probe. `serverUnreachable()` (used by the POS routing of O2) now reads this sticky state instead of a 15 s
+  window.
 - **React Query follows it** (`onlineManager`): while unreachable, queries pause and keep the cached data on screen
   instead of turning into error screens; they refetch when the server answers. Mutations run with
   `networkMode: 'always'`, so every write reports its outcome. This also fixes a latent O2 issue: with the browser

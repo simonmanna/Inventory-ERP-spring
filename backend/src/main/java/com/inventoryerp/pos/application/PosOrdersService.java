@@ -455,7 +455,10 @@ public class PosOrdersService {
         });
     }
 
-    /** Auto-save: replace the order's item set with exactly these lines. */
+    /**
+     * Auto-save: replace the order's item set with exactly these lines, priced for the customer this save leaves on the
+     * order. An explicit {@code "partnerId": null} makes it a walk-in sale again (left out = customer unchanged).
+     */
     public Map<String, Object> saveItems(String orderId, Map<String, Object> dto) {
         String orgId = org();
         boolean bypassRequired = PosSql.truthy(dto.get("overrideById")) && assertOverride((String) dto.get("overrideById"));
@@ -463,7 +466,12 @@ public class PosOrdersService {
         if (!lines.isEmpty()) {
             validateLines(lines, bypassRequired);
         }
-        List<Resolved> resolved = lines.isEmpty() ? List.of() : resolveLines(lines, orderPartner(orderId));
+        // A customer chosen after the goods were scanned brings their own prices: priced for the customer the order had
+        // before, the saved bill differed from the quote on the screen and the payment was refused.
+        String newPartner = PosSql.truthy(dto.get("partnerId")) ? (String) dto.get("partnerId")
+                : dto.containsKey("partnerId") && dto.get("partnerId") == null ? ensureWalkInCustomer(orgId) : null;
+        List<Resolved> resolved = lines.isEmpty() ? List.of()
+                : resolveLines(lines, newPartner != null ? newPartner : orderPartner(orderId));
         Map<String, Object> saved = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
@@ -472,14 +480,13 @@ public class PosOrdersService {
             requireSellableAtTill(resolved, orderId);
             writeItems(orderId, resolved, true, false, dto);
             Object guestCount = dto.get("guestCount");
-            Object partnerId = dto.get("partnerId");
-            if (guestCount != null || PosSql.truthy(partnerId)) {
+            if (guestCount != null || newPartner != null) {
                 Map<String, Object> data = new LinkedHashMap<>();
                 if (guestCount != null) {
                     data.put("guestCount", intOrNull(guestCount));
                 }
-                if (PosSql.truthy(partnerId)) {
-                    data.put("partnerId", partnerId);
+                if (newPartner != null) {
+                    data.put("partnerId", newPartner);
                 }
                 db.update(Order.class, data, "id = ? AND \"organizationId\" = ?", orderId, orgId);
             }
@@ -1194,6 +1201,20 @@ public class PosOrdersService {
                 r.discountPercent(), r.discountType(), r.discountAmount(), r.discountReason(), r.note(), taxInclusive,
                 r.modifiers(), r.variantId(), r.variantName(), r.accompanimentNames(), r.accompanimentOptionIds(),
                 r.course(), r.combo(), r.resolvedMods(), extras);
+    }
+
+    /**
+     * The price a cashier typed on a line whose price was changed. A tax-exempt customer's line is stored without the tax
+     * that was in it ({@link #applyRetail}); sent back as stored, the tax would come off a second time.
+     */
+    BigDecimal typedPrice(Map<String, Object> item) {
+        BigDecimal stored = PosSql.dec(item.get("unitPrice"));
+        return jdbc.sql("SELECT t.rate FROM \"Tax\" t JOIN \"Tax\" line ON line.id = ? AND line.code = 'EXEMPT'"
+                        + " WHERE t.\"organizationId\" = ? AND t.\"isInclusive\" = true AND t.id <> line.id AND t.id = COALESCE("
+                        + "(SELECT \"taxId\" FROM \"MenuItem\" WHERE id = ?), (SELECT \"taxId\" FROM \"Product\" WHERE id = ?))")
+                .params(item.get("taxId"), org(), item.get("menuItemId"), item.get("productId")).query(BigDecimal.class)
+                .optional().map(rate -> stored.multiply(BigDecimal.ONE.add(rate.movePointLeft(2)))
+                        .setScale(4, java.math.RoundingMode.HALF_UP)).orElse(stored);
     }
 
     /** The organisation's "Exempt" VAT (rate 0, category exempt, code {@code EXEMPT}), created on first use. */

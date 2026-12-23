@@ -13,12 +13,13 @@ import {
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
 // Multi-tender payment dialog. Maps directly to POST /pos/checkout with `tenders`.
 // Quick-amount buttons, change calculation, manager override for high discounts.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote, Smartphone, CreditCard, Building2, Wallet, Check, X, Plus, Gift, UserPlus, AlertTriangle,
   Settings2, Ticket,
 } from 'lucide-react';
 import { Link } from 'react-router';
+import { PERMISSIONS } from '@erp/shared';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,7 +31,12 @@ import { giftCardCodeValid, giftCardTenderDefault, giftCardUsed, type GiftCard }
 import { fetchGiftCard } from '@/features/pos/retail-extras-api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { localDayOf } from '@/lib/dates';
-import { overrideOffered, paymentErrorMessage, referenceMissing } from '@/features/pos/payment-rules';
+import {
+  creditProblem, overrideOffered, paymentErrorMessage, referenceMissing, type CreditStanding,
+} from '@/features/pos/payment-rules';
+import { ScanGuard, errorBeep, keyTime } from '@/features/pos/retail-scan';
+import { currencyDecimals } from '@/lib/format';
+import { tillUserCan } from './api';
 
 /** The pay panel offers the tender kinds PLUS a non-tender "settle on account"
  *  mode (credit_settlement) that books the sale to the customer's AR instead of
@@ -54,7 +60,8 @@ const KIND_ICON: Record<string, React.ReactNode> = {
   gift_card: <Ticket className="h-4 w-4" />,
 };
 
-const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string) =>
+  `${orgCur()} ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: currencyDecimals(orgCur()) })}`;
 
 interface Props {
   open: boolean;
@@ -92,7 +99,7 @@ interface Props {
   /** Selected customer's display name, shown on the credit panel. */
   customerName?: string;
   /** Selected customer's credit standing (GET /pos/customers/:id/credit). */
-  creditInfo?: { creditLimit: number; outstanding: number; available: number | null; creditHold: boolean } | null;
+  creditInfo?: (CreditStanding & { outstanding: number }) | null;
   /** Opens the customer picker — the credit tile is useless without a customer. */
   onPickCustomer?: () => void;
   /**
@@ -112,6 +119,13 @@ interface Props {
 }
 
 const EPS = 0.000001;
+
+/** One payment as it is recorded, what was handed over for it, and what the cashier picked. */
+interface Entered {
+  tender: PaymentTender;
+  raw: number;
+  label: string;
+}
 
 export const PaymentDialog: React.FC<Props> = ({
   open, total, effectiveDiscountPercent = 0, storeCreditBalance = 0, onRequestOverride, onClose, onSettle,
@@ -142,6 +156,13 @@ export const PaymentDialog: React.FC<Props> = ({
   const [tenderLabels, setTenderLabels] = useState<string[]>([]);
   const [activeKind, setActiveKind] = useState<SettleMode>('cash');
   const [tendered, setTendered] = useState(() => String(cashTotal ?? total));
+  /** The amount in the box was typed by the cashier, not filled in by the dialog. */
+  const [typed, setTyped] = useState(false);
+  const amountRef = useRef<HTMLInputElement>(null);
+  /** Tells a barcode read into the amount box from an amount typed by hand. */
+  const scanGuard = useMemo(() => new ScanGuard<{ tendered: string; typed: boolean }>(), []);
+  /** Only a member of staff who may set up payment methods is sent there. */
+  const maySetUp = tillUserCan(PERMISSIONS.account.update);
   const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -160,6 +181,7 @@ export const PaymentDialog: React.FC<Props> = ({
     setTenderRaw([]);
     setTenderLabels([]);
     setTendered(String(cashDue));
+    setTyped(false);
     setReference('');
     setError(null);
     setOverrideId(undefined);
@@ -216,6 +238,8 @@ export const PaymentDialog: React.FC<Props> = ({
   const selectedMethod = kindMethods.find((m) => m.id === methodId)
     ?? (kindMethods.length === 1 ? kindMethods[0] : undefined);
   const unconfigured = needsMethod && kindMethods.length === 0;
+  /** What this payment is called: its account when there are several of the kind, else the kind as on its button. */
+  const payName = (kindMethods.length > 1 ? selectedMethod?.label : undefined) ?? activeTile?.label ?? '';
   const isCredit = activeKind === 'credit_settlement';
   /** The currencies cash may be taken in: each one this register has a drawer for. */
   const cashCurrencies = useMemo(() => (till ? till.currencies.filter((c) => c.hasDrawer !== false && !!c.buy?.rateId) : []), [till]);
@@ -227,30 +251,27 @@ export const PaymentDialog: React.FC<Props> = ({
   /** The account is held in a currency this till does not take: the server would refuse the payment. */
   const accountCcyRefused = !!accountCcy && accountCcy !== baseCode && !tenderCcy;
 
-  const paid = useMemo(() => tenders.reduce((s, t) => s + (t.amount || 0), 0), [tenders]);
-  /** What the bill is due at with the tenders so far (its cash total once cash is among them). */
-  const due = dueFor(tenders, total, cashTotal);
-  const remaining = Math.max(0, due - paid);
-  /** What a cash tender would still have to cover (adding cash switches the bill to its cash total). */
-  const cashRemaining = Math.max(0, cashDue - paid);
+  const added = useMemo(() => tenders.reduce((s, t) => s + (t.amount || 0), 0), [tenders]);
+  /** What is still to be entered: on the bill's own total, and on its cash total (adding cash switches to that). */
+  const remaining = Math.max(0, dueFor(tenders, total, cashTotal) - added);
+  const cashRemaining = Math.max(0, cashDue - added);
   const kindRemaining = activeKind === 'cash' ? cashRemaining : remaining;
-  /** The total moved under tenders already entered (a new quote): they now cover more than the bill. */
-  const overTendered = tenders.length > 0 && paid > due + 0.000001;
   const rounded = cashTotal != null && Math.abs(cashTotal - total) > 0.000001;
+
+  /** What a payment by `kind` still has to cover after `list`, as the amount box shows it ('' when nothing is left). */
+  const restFor = (kind: SettleMode, list: PaymentTender[]): string => {
+    if (kind === 'gift_card' || kind === 'credit_settlement') return '';
+    const sum = (rows: PaymentTender[]) => rows.reduce((s, t) => s + (t.amount || 0), 0);
+    const left = (kind === 'cash' ? cashDue : dueFor(list, total, cashTotal)) - sum(list);
+    const most = kind === 'store_credit' ? Math.min(left, storeCreditBalance - sum(list.filter((t) => t.method === 'store_credit'))) : left;
+    return most > EPS ? String(Number(most.toFixed(baseDecimals))) : '';
+  };
 
   // A new total with nothing entered yet: keep the amount box on the amount due.
   useEffect(() => {
-    if (open && tenders.length === 0) setTendered(String(activeKind === 'cash' ? cashDue : total));
+    if (open && tenders.length === 0 && !typed) setTendered(String(activeKind === 'cash' ? cashDue : total));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [total, cashDue]);
-  // Change = cash over-tender: each tender's raw entered amount minus the amount
-  // actually applied to the bill (only cash is allowed to exceed the bill).
-  const rawChange = useMemo(() => changeDue(tenders, tenderRaw), [tenders, tenderRaw]);
-  const tipMethods = tipMethodsFor(tenders);
-  const tip = tipsEnabled ? tipPayload(Number(tipAmount), tipMethods.includes(tipMethod) ? tipMethod : 'cash', tenders)
-    : undefined;
-  // A cash tip is kept out of the change (ADR-S100); the handed-over cash must cover it.
-  const { amountTendered, change } = settleWithTip(paid, rawChange, tip);
   const creditUsed = useMemo(
     () => tenders.filter((t) => t.method === 'store_credit').reduce((s, t) => s + t.amount, 0),
     [tenders],
@@ -275,11 +296,11 @@ export const PaymentDialog: React.FC<Props> = ({
   // Why Add is unavailable, in the cashier's words. A disabled button that says
   // nothing reads as a broken terminal — this is what the till shows instead.
   const blockedReason = (() => {
-    if (unconfigured) return `No ${TENDER_KIND_LABEL[activeKind]?.toLowerCase()} account is set up yet.`;
+    if (unconfigured) return tx('No account is set up yet for {{method}}.', { method: activeTile?.label ?? '' });
     if (needsMethod && !selectedMethod) {
       return activeKind === 'mobile_money'
         ? tx('Choose which wallet the customer paid into.')
-        : `Choose which ${TENDER_KIND_LABEL[activeKind]?.toLowerCase()} account this went to.`;
+        : tx('Choose the account this payment went to.');
     }
     if (kindRemaining <= 0) return tx('This bill is already fully covered.');
     if (creditBlocked) return tx('This customer has no store credit left.');
@@ -298,100 +319,127 @@ export const PaymentDialog: React.FC<Props> = ({
         v2: ccyAmount(tenderCcyMax, tenderCcy.currencyCode, tenderCcy.decimals),
       });
     }
-    if (referenceWanted) return tx('Enter the {{method}} transaction id.', { method: selectedMethod?.label ?? '' });
+    if (referenceWanted) return tx('Enter the {{method}} transaction id.', { method: payName });
     return null;
   })();
 
   // Why an on-account sale can't go through right now (null = it can). The API
   // enforces all of this too; this only saves the cashier a round-trip.
   const balanceAfter = (creditInfo?.outstanding ?? 0) + total;
-  const creditBlockReason = useMemo(() => {
-    if (!creditEnabled) return tx('Select a customer to charge this sale to.');
-    if (creditInfo?.creditHold) return 'This customer is on credit hold — new credit sales are blocked.';
-    if (creditInfo?.available != null && creditInfo.available + 0.01 < total) {
-      return `Over credit limit — only ${fmt(creditInfo.available)} of credit is available.`;
-    }
-    return null;
-  }, [creditEnabled, creditInfo, total]);
+  const creditBlockReason = !creditEnabled ? tx('Select a customer to charge this sale to.') : creditProblem(creditInfo, total, fmt);
 
-  const addTender = () => {
+  /** The payment the amount box describes, null when it is not one yet. */
+  const entry = ((): Entered | null => {
     // credit_settlement is not a tender — it's routed to onCreditSale instead.
-    if (activeKind === 'credit_settlement') return;
-    if (!tenderValid || kindRemaining <= 0 || creditBlocked || referenceWanted) return;
-    // The tile decides the account. Only ask when a kind has SEVERAL providers
-    // and none is picked yet; a kind with nothing configured is disabled upstream.
-    if (needsMethod && !selectedMethod) {
-      setError(`Choose which ${TENDER_KIND_LABEL[activeKind] ?? activeKind} account this payment went to`);
-      return;
-    }
+    if (blockedReason || activeKind === 'credit_settlement') return null;
     if (tenderCcy) {
       // ADR-S106: the leg is what the money pays of the bill in the company's currency; cash worth more than is owed
       // gives change, any other method may not be worth more (blockedReason says so before Add is offered).
-      if (blockedReason) return;
       const amount = Math.min(tenderValue, kindRemaining);
-      if (!(amount > 0)) return;
-      const kind: PaymentMethod = activeKind;
-      setTenders((prev) => [...prev, {
-        method: kind, amount, accountId: kind === 'cash' ? undefined : selectedMethod?.accountId ?? undefined,
-        reference: reference.trim() || undefined,
-        tenderCurrency: tenderCcy.currencyCode, tenderAmount: tenderNum, rateId: tenderCcy.buy!.rateId,
-      }]);
-      setTenderRaw((prev) => [...prev, tenderValue]);
-      setTenderLabels((prev) => [...prev, `${selectedMethod?.label ?? TENDER_KIND_LABEL[kind] ?? kind} · ${ccyAmount(tenderNum, tenderCcy.currencyCode, tenderCcy.decimals)}`]);
-      setTendered(''); setReference(''); setError(null); setCashCcy('');
-      return;
+      if (!(amount > 0)) return null;
+      return {
+        tender: {
+          method: activeKind, amount, accountId: activeKind === 'cash' ? undefined : selectedMethod?.accountId ?? undefined,
+          reference: reference.trim() || undefined,
+          tenderCurrency: tenderCcy.currencyCode, tenderAmount: tenderNum, rateId: tenderCcy.buy!.rateId,
+        },
+        raw: tenderValue,
+        label: `${payName} · ${ccyAmount(tenderNum, tenderCcy.currencyCode, tenderCcy.decimals)}`,
+      };
     }
     // Cash may exceed the bill (customer overpays → change). The tender LEG stays
     // clamped to `remaining` so tenders still sum to the total (backend guard),
     // while the raw amount handed over is remembered to compute the change.
     const leg = tenderLeg({ entered: tenderNum, remaining: kindRemaining, method: activeKind,
-      availableCredit: activeKind === 'gift_card' ? giftLeft : availableCredit });
-    if (!leg) return;
-    const { amount, raw } = leg;
-    const method: PaymentMethod = activeKind;
-    // Cash carries no account: the register's own drawer wins server-side.
-    const accountId = method === 'cash' ? undefined : selectedMethod?.accountId ?? undefined;
-    if (method === 'gift_card') {
-      if (!giftCard || offline) return;
+      availableCredit: isGift ? giftLeft : availableCredit });
+    if (!leg) return null;
+    if (isGift) {
       // The card's code is the tender reference; the server re-checks the balance at settle.
-      setTenders((prev) => [...prev, { method, amount, reference: giftCard.code }]);
-      setTenderRaw((prev) => [...prev, raw]);
-      setTenderLabels((prev) => [...prev, `${TENDER_KIND_LABEL.gift_card} ${giftCard.code}`]);
-      setTendered(''); setError(null);
-      return;
+      return giftCard ? { tender: { method: 'gift_card', amount: leg.amount, reference: giftCard.code }, raw: leg.raw,
+        label: `${TENDER_KIND_LABEL.gift_card} ${giftCard.code}` } : null;
     }
-    setTenders((prev) => [...prev, { method, amount, accountId, reference: reference.trim() || undefined }]);
-    setTenderRaw((prev) => [...prev, raw]);
-    setTenderLabels((prev) => [...prev, selectedMethod?.label ?? TENDER_KIND_LABEL[method] ?? method]);
-    setTendered(''); setReference(''); setError(null);
+    // The tile decides the account. Cash carries none: the register's own drawer wins server-side.
+    return {
+      tender: { method: activeKind, amount: leg.amount, accountId: activeKind === 'cash' ? undefined : selectedMethod?.accountId ?? undefined,
+        reference: reference.trim() || undefined },
+      raw: leg.raw, label: payName,
+    };
+  })();
+
+  /**
+   * Put a payment on the list. The amount box is empty afterwards: what is left is filled in when the cashier picks the
+   * next method, so Enter pressed once too often does not take the rest of a split bill by the same method.
+   */
+  const add = (e: Entered) => {
+    setTenders((prev) => [...prev, e.tender]);
+    setTenderRaw((prev) => [...prev, e.raw]);
+    setTenderLabels((prev) => [...prev, e.label]);
+    setTendered(''); setTyped(false); setReference(''); setError(null); setCashCcy('');
+    // Enter settles from the amount box. Not on a touch screen, where it would bring up the keyboard.
+    setTimeout(() => { if (window.matchMedia?.('(pointer: fine)').matches) amountRef.current?.focus(); }, 0);
+  };
+  const addTender = () => { if (entry && !busy) add(entry); };
+
+  /** Pick how the next part is paid; an amount the cashier typed stays, else the box shows what is left. */
+  const pickKind = (kind: SettleMode) => {
+    setActiveKind(kind); setMethodId(''); setError(null); setCashCcy('');
+    if (typed && !tenderCcy) return;
+    setTendered(restFor(kind, tenders)); setTyped(false);
   };
 
   const removeTender = (i: number) => {
-    setTenders((prev) => prev.filter((_, idx) => idx !== i));
+    const next = tenders.filter((_, idx) => idx !== i);
+    setTenders(next);
     setTenderRaw((prev) => prev.filter((_, idx) => idx !== i));
     setTenderLabels((prev) => prev.filter((_, idx) => idx !== i));
+    if (!typed && !tenderCcy) setTendered(restFor(activeKind, next));
   };
+
+  /* What the sale is settled with: the payments on the list and, when the cashier typed an amount that covers the rest,
+   * that one too. The change then shows while the amount is typed, and Settle needs no "Add" first. */
+  const covers = typed && !!entry
+    && added + entry.tender.amount >= dueFor([...tenders, entry.tender], total, cashTotal) - EPS;
+  const list = useMemo(() => (covers && entry ? [...tenders, entry.tender] : tenders),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tenders, covers, entry?.tender.amount, entry?.tender.method, entry?.tender.accountId, entry?.tender.reference, entry?.tender.tenderAmount, entry?.tender.tenderCurrency, entry?.tender.rateId]);
+  const listRaw = useMemo(() => (covers && entry ? [...tenderRaw, entry.raw] : tenderRaw),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tenderRaw, covers, entry?.raw]);
+  const paid = useMemo(() => list.reduce((s, t) => s + (t.amount || 0), 0), [list]);
+  /** What the bill is due at with these payments (its cash total once cash is among them). */
+  const due = dueFor(list, total, cashTotal);
+  const stillOwed = Math.max(0, due - paid);
+  /** The total moved under tenders already entered (a new quote): they now cover more than the bill. */
+  const overTendered = list.length > 0 && paid > due + 0.000001;
+  // Change = cash over-tender: each tender's raw entered amount minus the amount
+  // actually applied to the bill (only cash is allowed to exceed the bill).
+  const rawChange = useMemo(() => changeDue(list, listRaw), [list, listRaw]);
+  const tipMethods = tipMethodsFor(list);
+  const tip = tipsEnabled ? tipPayload(Number(tipAmount), tipMethods.includes(tipMethod) ? tipMethod : 'cash', list)
+    : undefined;
+  // A cash tip is kept out of the change (ADR-S100); the handed-over cash must cover it.
+  const { amountTendered, change } = settleWithTip(paid, rawChange, tip);
 
   // ---- ADR-S106: the change, in the currencies the drawer can give
   /** Cash of each other currency this sale puts in the drawer: it can be given back as change. */
   const cashIn = useMemo(() => {
     const out: Record<string, number> = {};
-    for (const t of tenders) {
+    for (const t of list) {
       if (t.method === 'cash' && t.tenderCurrency) out[t.tenderCurrency] = (out[t.tenderCurrency] ?? 0) + (t.tenderAmount ?? 0);
     }
     return out;
-  }, [tenders]);
+  }, [list]);
   /** The same with the company's own cash of this sale, for what each drawer can give back. */
   const cashInAll = useMemo(() => {
     const out: Record<string, number> = { ...cashIn };
-    tenders.forEach((t, i) => {
-      if (t.method === 'cash' && !t.tenderCurrency) out[baseCode] = (out[baseCode] ?? 0) + (tenderRaw[i] ?? t.amount);
+    list.forEach((t, i) => {
+      if (t.method === 'cash' && !t.tenderCurrency) out[baseCode] = (out[baseCode] ?? 0) + (listRaw[i] ?? t.amount);
     });
     return out;
-  }, [cashIn, tenders, tenderRaw, baseCode]);
+  }, [cashIn, list, listRaw, baseCode]);
   /** The tenders worth more than they pay. The server takes one, and it must be cash. */
-  const overIndexes = tenders.map((t, i) => ((tenderRaw[i] ?? t.amount) > t.amount + EPS ? i : -1)).filter((i) => i >= 0);
-  const overTender = overIndexes.length > 0 ? tenders[overIndexes[overIndexes.length - 1]] : undefined;
+  const overIndexes = list.map((t, i) => ((listRaw[i] ?? t.amount) > t.amount + EPS ? i : -1)).filter((i) => i >= 0);
+  const overTender = overIndexes.length > 0 ? list[overIndexes[overIndexes.length - 1]] : undefined;
   const changeCurrencies = useMemo(() => (till ? till.currencies.filter(canGiveChangeIn) : []), [till]);
   const changeOptions = useMemo(
     () => (till && change > 0 && changeCurrencies.length > 0
@@ -403,7 +451,7 @@ export const PaymentDialog: React.FC<Props> = ({
   const pickedChange = changeOptions.find((o) => o.key === changeKey) ?? changeOptions[0];
   const changeLegs: ChangeLeg[] = typedChange ? typedChange.legs : pickedChange?.legs ?? [];
   /** The till knows a drawer cannot give this change: said before the server has to refuse the sale. */
-  const changeShort = tenders.some((t) => !!t.tenderCurrency) || changeLegs.some((l) => l.currency !== baseCode)
+  const changeShort = list.some((t) => !!t.tenderCurrency) || changeLegs.some((l) => l.currency !== baseCode)
     ? changeShortIn(changeLegs, till, cashInAll) : null;
   const changeError = !typedChange?.error
     ? (changeShort ? tx('The {{ccy}} drawer does not hold that much.', { ccy: changeShort }) : null)
@@ -415,13 +463,13 @@ export const PaymentDialog: React.FC<Props> = ({
   /** The change as the settle routes take it; undefined when all of it is in the company's currency. */
   const changeOut = change > 0 ? changePayload(changeLegs, baseCode) : undefined;
   /** A tender or part of the change is in another currency: the request names what was handed over on each tender. */
-  const named = tenders.some((t) => !!t.tenderCurrency) || !!changeOut;
+  const named = list.some((t) => !!t.tenderCurrency) || !!changeOut;
   const cashTip = tip?.method === 'cash' ? tip.amount : 0;
   /** The cash in the company's currency a cash tip (and the change) comes out of. */
   const baseCashIndex = (() => {
-    const over = overIndexes.find((i) => tenders[i].method === 'cash' && !tenders[i].tenderCurrency);
+    const over = overIndexes.find((i) => list[i].method === 'cash' && !list[i].tenderCurrency);
     if (over !== undefined) return over;
-    for (let i = tenders.length - 1; i >= 0; i--) if (tenders[i].method === 'cash' && !tenders[i].tenderCurrency) return i;
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].method === 'cash' && !list[i].tenderCurrency) return i;
     return -1;
   })();
   // A cash tip is kept from cash in the company's currency (the server refuses it from other cash).
@@ -430,37 +478,32 @@ export const PaymentDialog: React.FC<Props> = ({
 
   // A-019: match the backend's ε (1e-6) — the old 0.01 slack let a 1-cent-short
   // tender through to the server, which then 400'd mid-payment.
-  const canSettle = tenders.length > 0 && paid >= due - 0.000001 && !overTendered && !changeError && !tipRefused && !tooManyOver;
+  const canSettle = list.length > 0 && paid >= due - 0.000001 && !overTendered && !changeError && !tipRefused && !tooManyOver;
 
   /** Quick cash: add a cash tender of exactly this handed-over amount. */
   const addQuickCash = (amount: number) => {
-    if (activeKind !== 'cash' || cashRemaining <= 0) return;
+    if (activeKind !== 'cash' || cashRemaining <= 0 || busy) return;
+    const cash = TENDER_KIND_LABEL.cash ?? 'Cash';
     if (tenderCcy) {
       const value = valueAt(amount, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals);
       const applied = Math.min(value, cashRemaining);
       if (!(applied > 0)) return;
-      setTenders((prev) => [...prev, {
-        method: 'cash', amount: applied, tenderCurrency: tenderCcy.currencyCode, tenderAmount: amount, rateId: tenderCcy.buy!.rateId,
-      }]);
-      setTenderRaw((prev) => [...prev, value]);
-      setTenderLabels((prev) => [...prev, `${TENDER_KIND_LABEL.cash ?? 'Cash'} · ${ccyAmount(amount, tenderCcy.currencyCode, tenderCcy.decimals)}`]);
-      setTendered(''); setError(null); setCashCcy('');
+      add({
+        tender: { method: 'cash', amount: applied, tenderCurrency: tenderCcy.currencyCode, tenderAmount: amount, rateId: tenderCcy.buy!.rateId },
+        raw: value, label: `${cash} · ${ccyAmount(amount, tenderCcy.currencyCode, tenderCcy.decimals)}`,
+      });
       return;
     }
     const leg = tenderLeg({ entered: amount, remaining: cashRemaining, method: 'cash' });
-    if (!leg) return;
-    setTenders((prev) => [...prev, { method: 'cash', amount: leg.amount }]);
-    setTenderRaw((prev) => [...prev, leg.raw]);
-    setTenderLabels((prev) => [...prev, TENDER_KIND_LABEL.cash ?? 'Cash']);
-    setTendered(''); setError(null);
+    if (leg) add({ tender: { method: 'cash', amount: leg.amount }, raw: leg.raw, label: cash });
   };
   /** Quick amounts in the currency being entered. With till currencies the notes come from the server's list. */
   const quickCash = activeKind !== 'cash' || cashRemaining <= 0 ? []
     : tenderCcy
       ? quickTenderAmounts(amountCovering(cashRemaining, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals), faces(tenderCcy), tenderCcy.decimals, 7)
       : till && faces(till.baseCurrency).length > 0
-        ? quickTenderAmounts(cashRemaining, faces(till.baseCurrency), baseDecimals)
-        : quickCashAmounts(cashRemaining, orgCur());
+        ? quickTenderAmounts(cashRemaining, faces(till.baseCurrency), baseDecimals, 7)
+        : quickCashAmounts(cashRemaining, orgCur(), 7);
 
   /** Pick the currency of the cash; the amount box moves to what is owed in it. */
   const pickCashCcy = (code: string) => {
@@ -468,23 +511,24 @@ export const PaymentDialog: React.FC<Props> = ({
     setError(null);
     const c = cashCurrencies.find((x) => x.currencyCode === code);
     setTendered(cashRemaining <= 0 ? '' : String(c ? amountCovering(cashRemaining, c.buy!.rate, c.decimals, baseDecimals) : cashRemaining));
+    setTyped(false);
   };
   // A mobile-money or bank account held in another currency: the amount box moves to what it may take.
   useEffect(() => {
     if (!open || activeKind === 'cash') return;
-    if (tenderCcy) setTendered(tenderCcyMax > 0 ? String(tenderCcyMax) : '');
+    if (tenderCcy) { setTendered(tenderCcyMax > 0 ? String(tenderCcyMax) : ''); setTyped(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenderCcy?.currencyCode, activeKind, selectedMethod?.id]);
 
   const settle = async () => {
-    if (!canSettle) return;
+    if (!canSettle || busy) return;
     try {
       setBusy(true); setError(null);
       // ADR-S106: with another currency in the sale the cash handed over goes on its own tender: the one that was too
       // much, or (for a cash tip without change) the last cash in the company's currency.
-      const tendersOut = !named ? tenders : tenders.map((t, i) => {
+      const tendersOut = !named ? list : list.map((t, i) => {
         if (i !== baseCashIndex) return t;
-        const extra = Math.max((tenderRaw[i] ?? t.amount) - t.amount, cashTip);
+        const extra = Math.max((listRaw[i] ?? t.amount) - t.amount, cashTip);
         return extra > EPS ? { ...t, tenderAmount: t.amount + extra } : t;
       });
       await onSettle({
@@ -519,7 +563,7 @@ export const PaymentDialog: React.FC<Props> = ({
   // Settle on account: no money collected now — books the sale to the customer's
   // AR (postpaid) via the credit pipeline. Routed to the parent, not a tender.
   const settleOnAccount = async () => {
-    if (!onCreditSale) return;
+    if (!onCreditSale || busy) return;
     try {
       setBusy(true); setError(null);
       await onCreditSale();
@@ -542,6 +586,7 @@ export const PaymentDialog: React.FC<Props> = ({
         setError(tx('Gift card is void or expired'));
       } else {
         setTendered(String(giftCardTenderDefault(card.balance, remaining, giftCardUsed(tenders, card.code))));
+        setTyped(false);
       }
     } catch (e) {
       setGiftCard(null);
@@ -556,8 +601,16 @@ export const PaymentDialog: React.FC<Props> = ({
     if (result) { setOverrideId(result.managerId); setOverridePin(result.pin); }
   };
 
+  /** Enter in one of the boxes: put the payment on the list, or settle once the list covers the bill. */
+  const onEnter = () => {
+    if (busy) return;
+    if (canSettle && !covers && tendered.trim() === '') void settle();
+    else addTender();
+  };
+
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+    // While the payment is being sent the window stays: closing it would hide whether the customer has paid.
+    <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
       <DialogContent
         className="sm:max-w-[860px] p-0 overflow-hidden"
         onKeyDown={(e) => {
@@ -594,7 +647,8 @@ export const PaymentDialog: React.FC<Props> = ({
                       background: active ? `${m.color}15` : '#fff',
                       color: active ? m.color : '#64748b',
                     }}
-                    onClick={() => { setActiveKind(m.key); setMethodId(''); setError(null); setCashCcy(''); }}
+                    disabled={busy}
+                    onClick={() => pickKind(m.key)}
                   >
                     {m.icon}
                     <span className="text-[11px] font-bold">{m.label}</span>
@@ -639,7 +693,10 @@ export const PaymentDialog: React.FC<Props> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">{tx('Credit limit')}</span>
-                      <span className="font-mono">{creditInfo && creditInfo.creditLimit > 0 ? fmt(creditInfo.creditLimit) : tx('No limit')}</span>
+                      <span className="font-mono">
+                        {creditInfo && creditInfo.creditLimit > 0 ? fmt(creditInfo.creditLimit)
+                          : creditInfo?.allowUnlimited === false ? tx('None set') : tx('No limit')}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">{tx('Already owing')}</span>
@@ -670,17 +727,19 @@ export const PaymentDialog: React.FC<Props> = ({
             {unconfigured ? (
               <div className="rounded-lg border-2 border-amber-200 bg-amber-50 p-4 space-y-2">
                 <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
-                  <AlertTriangle className="h-4 w-4" /> {tx('No')} {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('account is set up')}
+                  <AlertTriangle className="h-4 w-4" /> {tx('No account is set up yet for {{method}}.', { method: activeTile?.label ?? '' })}
                 </div>
                 <p className="text-xs text-amber-700">
-                  A {TENDER_KIND_LABEL[activeKind]?.toLowerCase()} {tx('payment has to land in a named finance account. Ask finance to add one under Cash and Banks, then connect it in Settings → Payment methods — the mode will appear here automatically.')}
+                  {tx('This money has to land in a named finance account. Ask finance to add one under Cash and Banks and to connect it in Settings → Payment methods. Until then, take another method.')}
                 </p>
-                <Link
-                  to="/settings/payment-methods"
-                  className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
-                >
-                  <Settings2 className="h-3.5 w-3.5" /> {tx('Open Payment methods')}
-                </Link>
+                {maySetUp ? (
+                  <Link
+                    to="/settings/payment-methods"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" /> {tx('Open Payment methods')}
+                  </Link>
+                ) : null}
               </div>
             ) : null}
 
@@ -695,7 +754,10 @@ export const PaymentDialog: React.FC<Props> = ({
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => { setMethodId(m.id); setError(null); }}
+                        onClick={() => {
+                          setMethodId(m.id); setError(null);
+                          if (!typed || tenderCcy) { setTendered(restFor(activeKind, tenders)); setTyped(false); }
+                        }}
                         className="rounded-full border-2 px-3 py-1.5 text-xs font-bold transition-all"
                         style={{
                           borderColor: picked ? activeTile?.color : '#e2e8f0',
@@ -768,18 +830,29 @@ export const PaymentDialog: React.FC<Props> = ({
                 {tenderCcy ? ` (${tenderCcy.currencyCode})` : ''}
               </Label>
               <Input
+                ref={amountRef}
                 type="number"
+                inputMode="decimal"
                 value={tendered}
-                onChange={(e) => setTendered(e.target.value)}
+                onChange={(e) => { setTendered(e.target.value); setTyped(e.target.value.trim() !== ''); }}
+                onFocus={(e) => e.target.select()}
                 placeholder="0"
                 className="text-right text-xl h-12 font-mono font-bold"
                 autoFocus={!isGift}
-                disabled={unconfigured || accountCcyRefused || (isGift && (!giftCard || offline))}
+                disabled={busy || unconfigured || accountCcyRefused || (isGift && (!giftCard || offline))}
                 onKeyDown={(e) => {
+                  const held = scanGuard.key(e.key, keyTime(e.nativeEvent), { tendered, typed });
+                  if (held) {
+                    // A barcode was read into this box: it is no amount.
+                    e.preventDefault();
+                    setTendered(held.tendered); setTyped(held.typed);
+                    errorBeep();
+                    setError(tx('That was a barcode, not an amount. Close this window to scan more items.'));
+                    return;
+                  }
                   if (e.key !== 'Enter') return;
                   e.preventDefault();
-                  if (canSettle && !busy && tendered.trim() === '') void settle();
-                  else addTender();
+                  onEnter();
                 }}
               />
               {tenderCcy ? (
@@ -825,7 +898,9 @@ export const PaymentDialog: React.FC<Props> = ({
                 <Input
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
-                  placeholder={selectedMethod?.provider ? `e.g. ${selectedMethod.provider.toUpperCase()}-12345` : tx('e.g. MTN-12345')}
+                  disabled={busy}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter(); } }}
+                  placeholder={tx('e.g. {{id}}', { id: selectedMethod?.provider ? `${selectedMethod.provider.toUpperCase()}-12345` : '1234567890' })}
                   className="font-mono"
                 />
               </div>
@@ -833,11 +908,11 @@ export const PaymentDialog: React.FC<Props> = ({
 
             <Button
               onClick={addTender}
-              disabled={blockedReason != null}
+              disabled={busy || blockedReason != null}
               className="w-full"
               style={{ background: activeTile?.color }}
             >
-              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {selectedMethod?.label ?? activeTile?.label} — {tenderCcy ? ccyAmount(tenderValid ? tenderNum : 0, tenderCcy.currencyCode, tenderCcy.decimals) : fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : kindRemaining) : Math.min(tenderValid ? tenderNum : kindRemaining, activeKind === 'store_credit' ? Math.min(kindRemaining, availableCredit) : isGift ? Math.min(kindRemaining, giftLeft) : kindRemaining))}
+              <Plus className="h-4 w-4 mr-1" /> {tx('Add')} {payName} — {tenderCcy ? ccyAmount(tenderValid ? tenderNum : 0, tenderCcy.currencyCode, tenderCcy.decimals) : fmt(activeKind === 'cash' ? (tenderValid ? tenderNum : kindRemaining) : Math.min(tenderValid ? tenderNum : kindRemaining, activeKind === 'store_credit' ? Math.min(kindRemaining, availableCredit) : isGift ? Math.min(kindRemaining, giftLeft) : kindRemaining))}
             </Button>
 
             {/* Never leave a dead button unexplained. */}
@@ -867,7 +942,7 @@ export const PaymentDialog: React.FC<Props> = ({
             </div>
             <div className="space-y-1 text-sm">
               <div className="flex justify-between"><span>{tx('Tenders entered')}</span><span className="font-mono">{fmt(paid)}</span></div>
-              <div className="flex justify-between font-bold text-emerald-600"><span>{tx('Remaining')}</span><span className="font-mono">{fmt(remaining)}</span></div>
+              <div className="flex justify-between font-bold text-emerald-600"><span>{tx('Remaining')}</span><span className="font-mono">{fmt(stillOwed)}</span></div>
               {change > 0 ? (
                 <div className="flex justify-between font-bold text-amber-600"><span>{tx('Change')}</span><span className="font-mono">{fmt(change)}</span></div>
               ) : null}
@@ -959,9 +1034,10 @@ export const PaymentDialog: React.FC<Props> = ({
               </div>
             ) : null}
             <div className="mt-3 flex-1 overflow-y-auto space-y-1.5">
-              {tenders.length === 0 ? (
+              {list.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center mt-4">{tx('No tenders yet')}</p>
-              ) : tenders.map((t, i) => (
+              ) : null}
+              {tenders.map((t, i) => (
                 <div key={i} className="flex items-center justify-between bg-white rounded border border-slate-200 px-2 py-1.5 text-xs">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full" style={{ background: TENDER_KIND_COLOR[t.method] }} />
@@ -969,10 +1045,21 @@ export const PaymentDialog: React.FC<Props> = ({
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono font-bold">{fmt(t.amount)}</span>
-                    <button type="button" onClick={() => removeTender(i)} className="text-rose-500 hover:text-rose-700"><X className="h-3.5 w-3.5" /></button>
+                    <button type="button" disabled={busy} onClick={() => removeTender(i)} aria-label={tx('Remove this payment')}
+                      className="-m-1 p-1 text-rose-500 hover:text-rose-700 disabled:opacity-40"><X className="h-3.5 w-3.5" /></button>
                   </div>
                 </div>
               ))}
+              {/* The amount being typed covers the rest: it is part of what Settle records. */}
+              {covers && entry ? (
+                <div className="flex items-center justify-between rounded border border-dashed border-slate-300 bg-white/60 px-2 py-1.5 text-xs" data-testid="typed-tender">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full" style={{ background: TENDER_KIND_COLOR[entry.tender.method] }} />
+                    <span className="font-bold">{entry.label}</span>
+                  </div>
+                  <span className="font-mono font-bold">{fmt(entry.tender.amount)}</span>
+                </div>
+              ) : null}
             </div>
 
             {/* Optional manager override indicator (already verified upstream via parent) */}
@@ -998,7 +1085,7 @@ export const PaymentDialog: React.FC<Props> = ({
         </div>
 
         <DialogFooter className="border-t border-slate-200 p-3 bg-slate-50">
-          <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>{tx('Cancel')}</Button>
           {/* A discount above the organisation's approval tier and no override yet: let the cashier ask for one. */}
           {overrideOffered(effectiveDiscountPercent, overrideThresholdPercent) && !overrideId ? (
             <Button onClick={requestOverride} variant="outline" className="border-amber-300 text-amber-700">

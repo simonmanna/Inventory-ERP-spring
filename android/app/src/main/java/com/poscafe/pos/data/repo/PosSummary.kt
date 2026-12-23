@@ -21,8 +21,9 @@ object PosSummary {
         val receipts: Int,
         /** Tax included in [sales]. */
         val tax: Double,
-        /** What the refunds and voids in the period took back, tax included ([PosReport.Result.refundValue]). */
+        /** What the refunds and voids in the period took back, tax included ([PosReport.Result.refunds]). */
         val refunds: Double,
+        /** How many refunds and voids that is. */
         val refundCount: Int,
         /** The tax those refunds gave back. */
         val refundTax: Double = 0.0,
@@ -100,8 +101,8 @@ object PosSummary {
         sales = r.gross,
         receipts = r.count,
         tax = r.tax,
-        refunds = r.refundValue,
-        refundCount = r.nettedRefunds,
+        refunds = r.refunds,
+        refundCount = r.refundCount + r.voidCount,
         refundTax = r.refundTax,
         cogs = r.cogs,
         refundCost = r.refundCost,

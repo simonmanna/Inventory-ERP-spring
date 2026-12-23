@@ -120,6 +120,7 @@ public class PosService {
             throw ApiException.badRequest("Cart is empty");
         }
         String orgId = org();
+        assertNotSoldAlready(input.get("replacesOrderId"), orgId);
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         String cashSessionId = requireCashSession(input);
         input.put("cashSessionId", cashSessionId);
@@ -235,6 +236,26 @@ public class PosService {
             ordered.put("priceVariance", offlineVariance);
         }
         return ordered;
+    }
+
+    /**
+     * The order this checkout replaces may have been paid after all: the answer to that payment was lost and the till
+     * sold the same cart again, or another till took the order over. Selling it here too would book one sale twice, so
+     * the checkout is refused before anything is written; from an offline till it lands with the sales somebody has to
+     * look at. Waits for a payment that is booking the order at this moment.
+     */
+    private void assertNotSoldAlready(Object replacesOrderId, String orgId) {
+        if (!(replacesOrderId instanceof String id) || id.isBlank()) {
+            return;
+        }
+        tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                .params(id, orgId).query().listOfRows());
+        jdbc.sql("SELECT i.\"invoiceNumber\" FROM \"Order\" o JOIN \"Invoice\" i ON i.id = o.\"invoiceId\""
+                + " AND i.\"organizationId\" = o.\"organizationId\" WHERE o.id = ? AND o.\"organizationId\" = ?")
+                .params(id, orgId).query(String.class).optional().ifPresent(invoice -> {
+                    throw ApiException.badRequest("This order is already billed as " + invoice
+                            + ". Check that sale before you take the payment again.");
+                });
     }
 
     /**
@@ -578,6 +599,17 @@ public class PosService {
             l.put("accompanimentNames", PosSql.strings(it.get("accompanimentNames")));
             l.put("accompanimentPriceImpact", PosSql.js(impact));
             l.put("modifiers", mods);
+            // R-series (V766): what the till captured on the line comes back with it; a recalled sale lost it before
+            if (it.get("originalUnitPrice") != null) {
+                l.put("overridePrice", PosSql.jsString(orders.typedPrice(it)));
+                l.put("priceOverrideReason", it.get("priceOverrideReason"));
+            }
+            if (!PosSql.strings(it.get("serialNumbers")).isEmpty()) {
+                l.put("serialNumbers", PosSql.strings(it.get("serialNumbers")));
+            }
+            if (it.get("lotId") != null) {
+                l.put("lotId", it.get("lotId"));
+            }
             lines.add(l);
         }
         view.put("lines", lines);

@@ -16,4 +16,8 @@ describe('safeToApplyUpdate', () => {
   it('never while a payment is in flight', () => {
     expect(safeToApplyUpdate({ pathname: '/settings', cartLines: 0, operationPending: true })).toBe(false);
   });
+  it('not while a window is open: the receipt still to be printed, a cash count, a return being entered', () => {
+    expect(safeToApplyUpdate({ pathname: '/pos/terminal', cartLines: 0, operationPending: false, windowOpen: true })).toBe(false);
+    expect(safeToApplyUpdate({ pathname: '/inventory', cartLines: 0, operationPending: false, windowOpen: true })).toBe(false);
+  });
 });

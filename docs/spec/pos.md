@@ -87,6 +87,12 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
   peak hours, reservations, table reports and order filters use the company's day. The trading day of till reports
   still starts at 06:00.
 
+INV-prod (2026-12-19, approved with the plan): saving a menu recipe or a combo with a stocked product that has
+variants, without naming the variant, is refused: 400 "Choose a variant for <product>" (before, the sale was paid and
+its stock issue failed). A menu item that does not track stock may leave it open until tracking is switched on. The
+same answer is given when a manufactured product with variants is turned into a menu item. The till no longer re-checks
+stock when it bills order lines whose goods were already issued; a line added after the issue is still checked.
+
 R-series — retail till (2026-12-01, audit `docs/audits/2026-12-01-pos-retail-readiness.md`, contract and the full
 deviation list in `docs/spec/pos-retail.md`; **approved by the owner 2026-12-01**): whole-currency bills and refunds with a
 `rounding` line, optional cash rounding, offline discounts / price changes flagged instead of dead-lettered, loyalty
@@ -1630,6 +1636,15 @@ written into the MC-4 section above: the early check of a sale, the keys on `GET
 added by the check: `PosTillCurrencySaleIT.refusedSaleMayBeSentAgain` and
 `.blindCashierIsNotToldWhatTheDrawerHolds`, the close answer in `PosTillShiftCurrencyIT`, and
 `shift-tracked-accounts.test.ts`.
+
+### Till rehearsal in a shop (2026-12-22, branch `fix/retail-till-rehearsal`; awaiting owner approval)
+
+A shop day on the retail till, checked against the ledger; the list of changes is in
+[pos-retail.md](pos-retail.md) ("Till rehearsal"). What a café or rental till gets from it: receipt names that continue
+on the next row with amount columns that grow, the service charge and rounding in rows of their own, the payments of a
+mixed sale, the credit rule on `GET /pos/customers/{id}/credit`, the approval kinds `no_sale` and `cash_out`, product
+pictures that stay, returns without a receipt in the X/Z and period reports. The rule that the open orders of a floor
+stop a shift from closing is unchanged there.
 
 ## Status
 

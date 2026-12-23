@@ -201,10 +201,15 @@ public class OpeningStockImportService {
         return view;
     }
 
-    /** IPR review 1 (finding 5): everyone who previewed the journal of {@code previewToken} (its makers). */
+    /**
+     * IPR review 1 (finding 5): the maker of the journal of {@code previewToken}: whoever previewed it first. The screen
+     * previews before every import, so the second person previews the same file too; counting them as a maker as well
+     * left nobody who could import (INV-prod).
+     */
     private List<String> previewers(String previewToken) {
-        return read(() -> jdbc.sql("SELECT DISTINCT \"previewedById\" FROM \"OpeningStockImportPreview\" WHERE"
-                + " \"organizationId\" = ? AND \"previewToken\" = ? AND \"previewedById\" IS NOT NULL")
+        return read(() -> jdbc.sql("SELECT \"previewedById\" FROM \"OpeningStockImportPreview\" WHERE"
+                + " \"organizationId\" = ? AND \"previewToken\" = ? AND \"previewedById\" IS NOT NULL ORDER BY \"createdAt\", id"
+                + " LIMIT 1")
                 .params(org(), previewToken).query(String.class).list());
     }
 
@@ -935,7 +940,7 @@ public class OpeningStockImportService {
         }
         if (approval == null) {
             // IPR review 1 (finding 5): with no approval workflow the caller's approve: true is the only approval, so
-            // under the inventory valuation pair whoever previewed the journal cannot also import it. Nothing changes
+            // under the inventory valuation pair whoever first previewed the journal cannot also import it. Nothing changes
             // while the pair is off (one person may preview and import).
             read(() -> {
                 sod.assertSeparated(SegregationOfDutiesService.INVENTORY_VALUATION, "OpeningStockImportRun",

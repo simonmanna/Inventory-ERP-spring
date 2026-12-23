@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useShiftHandover, useExpectedCash } from './api';
-import { usePosSettings, useTillStaff } from '@/features/pos/api';
+import { usePosSettings, useTillStaff, type TillStaff } from '@/features/pos/api';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation } from '@/features/pos/session-reconciliation';
 import { apiErrorMessage } from '@/lib/api-error';
@@ -19,6 +19,7 @@ import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
+import { decodeError } from './ShiftCloseDialog';
 import {
   closingCounts, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
 } from '@/features/pos/currency-drawers';
@@ -27,13 +28,14 @@ import { useTillCurrencies } from '@/features/pos/till-currency-api';
 interface Props {
   open: boolean;
   session: CashSession | null;
-  /** The cashier currently logged in at the terminal (excluded from the incoming list). */
+  /** The cashier signed in at the terminal: the one who takes over when the shift is somebody else's. */
   currentUserId?: string;
   onClose: () => void;
   onDone: () => void;
 }
 
 const fmt = (n: number | string | null | undefined) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
+const fullName = (u: TillStaff) => [u.firstName, u.lastName].filter(Boolean).join(' ');
 
 export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, onClose, onDone }) => {
   const [counted, setCounted] = useState('');
@@ -64,10 +66,13 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const { data: tillData } = useTillCurrencies(session?.cashRegisterId, session?.id, open && !!session);
   const currencyDrawers = useMemo(() => drawersOfShift(recon?.currencies, tillData), [recon, tillData]);
 
+  /* The till is handed over by whoever runs its shift, also when a colleague who stays starts the handover. */
+  const outgoingId = session?.userId ?? currentUserId;
+
   useEffect(() => {
     if (open) {
       setCounted('');
-      setIncomingUserId('');
+      setIncomingUserId(currentUserId && currentUserId !== outgoingId ? currentUserId : '');
       setIncomingPin('');
       setApprovedById('');
       setManagerPin('');
@@ -77,9 +82,11 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       setCcyCounts(EMPTY_DRAWER_COUNTS);
       setErr(null);
     }
-  }, [open]);
+  }, [open, outgoingId, currentUserId]);
 
   const staff = users ?? [];
+  const incoming = staff.filter((u) => u.id !== outgoingId && u.canSell !== false);
+  const approvers = staff.filter((u) => u.id !== outgoingId && u.id !== incomingUserId && u.canApproveShift !== false);
 
   if (!session) return null;
 
@@ -101,12 +108,12 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
     setErr(null);
     if (!hasCount) { setErr(tx('Counted cash must be a non-negative number')); return; }
     if (!incomingUserId) { setErr(tx('Select the incoming cashier')); return; }
-    if (incomingUserId === currentUserId) { setErr(tx('Incoming cashier must be different from the current one')); return; }
+    if (incomingUserId === outgoingId) { setErr(tx('Incoming cashier must be different from the current one')); return; }
     if (!incomingPin) { setErr(tx('Enter the incoming cashier\'s PIN')); return; }
     if (!approvedById) { setErr(tx('Select the approving manager')); return; }
     if (!managerPin) { setErr(tx('Enter the manager\'s PIN')); return; }
     if (approvedById === session.userId || approvedById === incomingUserId) { setErr(tx('The approving manager must be neither the outgoing nor the incoming cashier')); return; }
-    if (needsReason && !varianceReason.trim()) { setErr('A variance reason is required when the drawer is off'); return; }
+    if (needsReason && !varianceReason.trim()) { setErr(tx('A variance reason is required when the drawer is off')); return; }
     const drawerCounts = closingCounts(currencyDrawers, ccyCounts);
     if (drawerCounts.missing.length > 0) {
       setErr(tx('Enter what the drawer holds in {{list}}. Enter 0 when it is empty.', { list: drawerCounts.missing.join(', ') }));
@@ -117,13 +124,13 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
     const uncountedAccounts: Record<string, string> = {};
     for (const a of trackedAccounts) {
       if (a.accountId in uncounted) {
-        if (!uncounted[a.accountId].trim()) { setErr(`Say why ${a.label} was not checked`); return; }
+        if (!uncounted[a.accountId].trim()) { setErr(tx('Say why {{account}} was not checked', { account: a.label })); return; }
         uncountedAccounts[a.accountId] = uncounted[a.accountId].trim();
       } else {
         const v = accountCounts[a.accountId];
         if (v == null || v.trim() === '' || !(Number(v) >= 0)) {
           if (expectedByAccount.get(a.accountId) === 0) { closingAccounts[a.accountId] = 0; continue; }
-          setErr(`Enter what the provider shows for ${a.label}, or mark it not checked`);
+          setErr(tx('Enter what the provider shows for {{account}}, or mark it not checked', { account: a.label }));
           return;
         }
         closingAccounts[a.accountId] = Number(v);
@@ -146,7 +153,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       onDone();
       onClose();
     } catch (e: any) {
-      setErr(apiErrorMessage(e, tx('Handover failed')));
+      const refused = e?.response?.data?.code ? decodeError(e.response.data) : null;
+      setErr(refused ? `${refused.title}. ${refused.detail}` : apiErrorMessage(e, tx('Handover failed')));
     }
   };
 
@@ -209,9 +217,17 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
         <CurrencyDrawerCounts drawers={currencyDrawers} value={ccyCounts} onChange={setCcyCounts} stage="closing"
           hideExpected={!showClosingAmounts} />
 
-        {needsReason ? (
+        {/* Not only when a difference is known here: a blind till does not see it, and a wallet can differ too. */}
+        {hasCount ? (
           <div>
-            <Label>{tx('Variance reason *')}</Label>
+            <Label>
+              {needsReason ? tx('Variance reason *') : (
+                <>
+                  {tx('If the drawer or a wallet doesn’t balance, why?')}{' '}
+                  <span className="font-normal text-slate-400">{tx('(only needed if it does not balance)')}</span>
+                </>
+              )}
+            </Label>
             <Input
               value={varianceReason}
               onChange={(e) => setVarianceReason(e.target.value)}
@@ -225,9 +241,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
               <Label>{tx('Incoming cashier')}</Label>
               <select className={selectCls} value={incomingUserId} onChange={(e) => setIncomingUserId(e.target.value)}>
                 <option value="">{tx('Select…')}</option>
-                {staff.filter((u) => u.id !== currentUserId).map((u) => (
-                  <option key={u.id} value={u.id}>{u.firstName}</option>
-                ))}
+                {incoming.map((u) => <option key={u.id} value={u.id}>{fullName(u)}</option>)}
               </select>
             </div>
             <div>
@@ -238,9 +252,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
               <Label>{tx('Approving manager')}</Label>
               <select className={selectCls} value={approvedById} onChange={(e) => setApprovedById(e.target.value)}>
                 <option value="">{tx('Select…')}</option>
-                {staff.map((u) => (
-                  <option key={u.id} value={u.id}>{u.firstName}</option>
-                ))}
+                {approvers.map((u) => <option key={u.id} value={u.id}>{fullName(u)}</option>)}
               </select>
             </div>
             <div>

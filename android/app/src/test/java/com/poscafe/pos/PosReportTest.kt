@@ -172,11 +172,53 @@ class PosReportTest {
     @Test
     fun `profit by hour and day adds up to the profit`() {
         val r = build()
-        // Gross 30000, tax 3000, cost of 3 teas 3000.
-        assertEquals(24000.0, r.profit, 0.001)
+        // Gross 30000, tax 3000, cost of 3 teas 3000: 24000 as sold. The 13:00 refund of sale a takes back its 7000
+        // (10000 less 1000 tax less the 2000 of tea back on the shelf): 17000.
+        assertEquals(17000.0, r.profit, 0.001)
         assertEquals(r.profit, r.byHour.sumOf { it.profit }, 0.001)
         assertEquals(r.profit, r.byDay.sumOf { it.profit }, 0.001)
         assertEquals(10000.0 - 1000.0 - 2000.0, r.byHour[9].profit, 0.001)
+        // The refund lands in the hour it was given; the takings by hour stay as rung up.
+        assertEquals(-7000.0, r.byHour[13].profit, 0.001)
+        assertEquals(0.0, r.byHour[13].amount, 0.001)
+    }
+
+    @Test
+    fun `net sales, tax, cost and profit are after refunds`() {
+        val r = build()
+        assertEquals(30000.0, r.gross, 0.001)
+        assertEquals(10000.0, r.refunds, 0.001)
+        assertEquals(20000.0, r.net, 0.001)
+        assertEquals(1, r.refundCount)
+        assertEquals(0, r.voidCount)
+        // Sale a's 1000 tax goes back, and its two teas (cost 2000) went back on the shelf.
+        assertEquals(1000.0, r.refundTax, 0.001)
+        assertEquals(2000.0, r.netTax, 0.001)
+        assertEquals(2000.0, r.refundCost, 0.001)
+        assertEquals(1000.0, r.netCogs, 0.001)
+        assertEquals(r.net - r.netTax - r.netCogs, r.profit, 0.001)
+        // Thrown away instead, the teas (cost 2000) stay a cost: 2000 less profit.
+        val wasted = refunds.map { it.copy(stockDisposition = "waste") }
+        val w = PosReport.build(sales, wasted, moves, PosReport.Filter(day, day), zone, lookups)
+        assertEquals(3000.0, w.netCogs, 0.001)
+        assertEquals(15000.0, w.profit, 0.001)
+    }
+
+    @Test
+    fun `a shift counts the refunds given in it, as its Z report does`() {
+        // Sale a was rung up in shift s1; its refund is given in shift s2, after the change of shift.
+        val late = listOf(refunds.single().copy(cashSessionLocalId = "s2"))
+        val s1 = PosReport.build(sales, late, moves, PosReport.Filter(day, day, sessionId = "s1"), zone, lookups)
+        assertEquals(30000.0, s1.gross, 0.001)
+        assertEquals(0.0, s1.refunds, 0.001)
+        assertEquals(24000.0, s1.profit, 0.001)
+        val s2 = PosReport.build(sales, late, moves, PosReport.Filter(day, day, sessionId = "s2"), zone, lookups)
+        assertEquals(0, s2.count)
+        assertEquals(10000.0, s2.refunds, 0.001)
+        assertEquals(-10000.0, s2.net, 0.001)
+        assertEquals(-7000.0, s2.profit, 0.001)
+        // Unfiltered it counts once.
+        assertEquals(10000.0, PosReport.build(sales, late, moves, PosReport.Filter(day, day), zone, lookups).refunds, 0.001)
     }
 
     @Test

@@ -1,6 +1,6 @@
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
-import { dateAs } from '@/lib/format';
+import { paperTime } from './bill-text';
 
 /**
  * Cash Register Closing Statement Summary — previewed after a shift close.
@@ -11,8 +11,9 @@ import { dateAs } from '@/lib/format';
 const W = 44;
 
 import { orgCur } from '@/features/pos/currency';
-const orgName = () => useAuthStore.getState().organization?.name || 'ABILIZ CAFE AND PATISSERIE';
-const money = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
+const orgName = () => useAuthStore.getState().organization?.name ?? '';
+// 'en-US' as on the receipts: a browser that writes Arabic digits would send the printer signs it cannot print.
+const money = (n: number | string | null | undefined) => Number(n || 0).toLocaleString('en-US');
 const cur = (n: number | string | null | undefined) => `${orgCur()} ${money(n)}`;
 
 const center = (s: string) => {
@@ -23,8 +24,7 @@ const two = (l: string, r: string) => l + ' '.repeat(Math.max(1, W - l.length - 
 const methodLabel = (m: string) =>
   m.replace(/[_-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-const when = (iso: string | null | undefined) =>
-  iso ? dateAs(iso, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+const when = (iso: string | null | undefined) => (iso ? paperTime(iso) : '—');
 
 export interface ClosingStatementInput {
   openingFloat: number | string | null | undefined;
@@ -88,7 +88,7 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
   const totals = p.totals ?? {};
 
   out.push('='.repeat(W));
-  out.push(center(orgName().toUpperCase()));
+  if (orgName()) out.push(center(orgName().toUpperCase()));
   out.push(center('CASH REGISTER CLOSING'));
   out.push(center('STATEMENT SUMMARY'));
   out.push('-'.repeat(W));
@@ -107,14 +107,15 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
   }
   out.push('-'.repeat(W));
   out.push(center('SALES BY PAYMENT MODE'));
+  if (Number(totals.refundedTotal ?? 0) > 0) out.push(center('(refunds taken off)'));
   const modes = (p.byMethod ?? []).filter((m) => Number(m.total || 0) !== 0);
   if (!modes.length) out.push(center(tx('No sales recorded')));
   for (const m of modes) {
     out.push(two(methodLabel(m.method).slice(0, 30), cur(m.total)));
     if (m.count) out.push(`   ${m.count} transaction${m.count === 1 ? '' : 's'}`);
   }
-  if (Number(totals.payInsTotal ?? 0) > 0) out.push(two('Pay-ins (owner cash-in)', cur(totals.payInsTotal)));
-  if (Number(totals.payOutsTotal ?? 0) > 0) out.push(two('Pay-outs (withdrawals)', cur(totals.payOutsTotal)));
+  if (Number(totals.payInsTotal ?? 0) > 0) out.push(two('Cash in', cur(totals.payInsTotal)));
+  if (Number(totals.payOutsTotal ?? 0) > 0) out.push(two('Cash out', cur(totals.payOutsTotal)));
   out.push('-'.repeat(W));
   out.push(two(tx('Cash Expected'), cur(p.expected)));
   out.push(two(tx('Cash Counted'), cur(p.counted)));

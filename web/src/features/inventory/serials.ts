@@ -34,11 +34,11 @@ export interface SerialRow {
   movements?: SerialMovement[];
 }
 
-export function useProductSerials(productId: string | undefined, status?: string) {
+export function useProductSerials(productId: string | undefined, status?: string, locationId?: string) {
   return useQuery<SerialRow[]>({
-    queryKey: ['inventory-serials', productId, status ?? ''],
+    queryKey: ['inventory-serials', productId, status ?? '', locationId ?? ''],
     queryFn: async () => (await api.get(`/inventory/items/${productId}/serials`,
-      { params: status ? { status } : {} })).data,
+      { params: { ...(status ? { status } : {}), ...(locationId ? { locationId } : {}) } })).data,
     enabled: !!productId,
   });
 }

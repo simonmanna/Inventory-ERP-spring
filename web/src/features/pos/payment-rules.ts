@@ -3,6 +3,8 @@
  */
 import { idempotencyOf } from '@/lib/idempotent-request';
 import { apiErrorMessage } from '@/lib/api-error';
+import { keptOnDevice } from './refusal';
+import { tx } from '@/lib/i18n/tx';
 
 /**
  * What to show when a payment failed: what the request layer knows about an unanswered payment first, then the
@@ -12,6 +14,7 @@ import { apiErrorMessage } from '@/lib/api-error';
 export function paymentErrorMessage(e: unknown, fallback: string): string {
   const known = idempotencyOf(e)?.message;
   if (known) return known;
+  if (keptOnDevice(e)) return tx('The server has not answered, so this may already be saved. Try again with the same amounts: it is never booked twice.');
   const server = apiErrorMessage(e, '');
   if (server) return server;
   const err = e as { response?: unknown; message?: unknown } | null | undefined;
@@ -31,6 +34,32 @@ export function referenceMissing(method: { requiresReference?: boolean } | null 
 export function overrideOffered(effectiveDiscountPercent: number, tierPercent: number | null | undefined): boolean {
   const tier = Number(tierPercent);
   return effectiveDiscountPercent > (Number.isFinite(tier) && tier >= 0 ? tier : 10);
+}
+
+/** A customer's standing on account, as `GET /pos/customers/:id/credit` gives it. */
+export interface CreditStanding {
+  /** 0 = no limit configured. */
+  creditLimit: number;
+  available: number | null;
+  creditHold: boolean;
+  /** False: a customer without a limit may not buy on account. Absent on an older server. */
+  allowUnlimited?: boolean;
+}
+
+/**
+ * Why this sale cannot go on the customer's account, null when it can. The server decides; the till says it before the
+ * cashier tries. `money` prints an amount.
+ */
+export function creditProblem(info: CreditStanding | null | undefined, total: number, money: (n: number) => string): string | null {
+  if (!info) return null;
+  if (info.creditHold) return tx('This customer is on credit hold — new credit sales are blocked.');
+  if (!(info.creditLimit > 0) && info.allowUnlimited === false) {
+    return tx('This customer has no credit limit, so they cannot buy on account. Ask the office to set one, or take payment now.');
+  }
+  if (info.available != null && info.available + 0.01 < total) {
+    return tx('Over the credit limit: only {{v1}} of credit is left.', { v1: money(info.available) });
+  }
+  return null;
 }
 
 /** What a recovered payment returned, as far as the receipt needs it. */

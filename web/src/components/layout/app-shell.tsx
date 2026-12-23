@@ -29,6 +29,7 @@ import {
   Banknote,
   Clock,
   Scale,
+  PackageMinus,
   PackageX,
   FileSpreadsheet,
   Settings as SettingsIcon,
@@ -436,7 +437,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/pos/receivables', label: tx('Receivables'), icon: HandCoins, permission: PERMISSIONS.pos.read },
       { to: '/pos/kds', label: tx('Kitchen Display'), icon: ChefHat, permission: PERMISSIONS.pos.kds, posVisibility: 'showKitchenDisplay' },
       { to: '/pos/reports', label: tx('POS Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: POS_REPORT_TAB_IDS, group: 'Reporting' },
-      { to: '/pos/kds-reports', label: tx('Kitchen Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: 'pos.kds', posVisibility: 'showKitchenReports', group: 'Reporting' },
+      { to: '/pos/kds-reports', label: tx('Kitchen Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: 'pos.kds', posVisibility: 'showKitchenReports', group: 'Reporting', posModes: ['cafe'] },
       { to: '/inventory/posting-monitor', label: tx('Posting monitor'), icon: ListChecks, permission: PERMISSIONS.pos.reports, group: 'Reporting' },
       // F13 — combo authoring hidden while combo selling is paused (the POS
       // checkout guard rejects combo lines). Route kept for when it is finished.
@@ -445,7 +446,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/menu/modifiers', label: tx('Modifiers'), icon: Tag, permission: PERMISSIONS.menu.view, group: 'Configuration', posModes: ['cafe'] },
       { to: '/tables', label: tx('Tables'), icon: LayoutGrid, permission: PERMISSIONS.menu.view, group: 'Configuration', posModes: ['cafe'] },
       { to: '/tables/zones', label: tx('Areas/Zones'), icon: MapPin, permission: PERMISSIONS.menu.view, group: 'Configuration', posModes: ['cafe'] },
-      { to: '/pos/kitchen-stations', label: tx('Kitchen Stations'), icon: UtensilsCrossed, permission: PERMISSIONS.pos.override, group: 'Configuration' },
+      { to: '/pos/kitchen-stations', label: tx('Kitchen Stations'), icon: UtensilsCrossed, permission: PERMISSIONS.pos.override, group: 'Configuration', posModes: ['cafe'] },
       { to: '/pos/printers', label: tx('Printers'), icon: Printer, permission: PERMISSIONS.pos.override, group: 'Configuration' },
       { to: '/pos/settings', label: tx('POS Settings'), icon: Settings2, permission: PERMISSIONS.setting.update, group: 'Configuration' },
       { to: '/settings/payment-methods', label: tx('Payment Methods'), icon: Wallet, permission: PERMISSIONS.account.read, group: 'Configuration' },
@@ -510,6 +511,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/inventory/transfers', label: tx('Stock Transfers'), icon: Truck, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/adjustments', label: tx('Stock Adjustments'), icon: Scale, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/count', label: tx('Stock Count'), icon: ClipboardList, permission: PERMISSIONS.inventoryCount.read, group: 'Stock Movements' },
+      { to: '/inventory/stock-outs', label: tx('Stock Issues'), icon: PackageMinus, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/waste', label: tx('Damages & Waste'), icon: PackageX, permission: PERMISSIONS.inventoryDoc.read, group: 'Stock Movements' },
       { to: '/inventory/reservations', label: tx('Stock Reservations'), icon: ClipboardCheck, permission: 'inventory:read', group: 'Stock Movements' },
       // IIP D7 (owner, 2026-11-30): menu entry only; the per-location rules engine stays beside the product min-stock alerts.

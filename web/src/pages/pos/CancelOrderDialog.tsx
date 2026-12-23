@@ -15,6 +15,7 @@ import { OverrideDialog } from './OverrideDialog';
 import { tx } from '@/lib/i18n/tx';
 import { money, useOrgCurrency } from '@/lib/format';
 import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
+import { keptOnDevice, stillRunning } from '@/features/pos/refusal';
 import { ccyAmount } from '@/features/pos/till-currency';
 import { useTillCurrencies, type RefundPolicy } from '@/features/pos/till-currency-api';
 
@@ -86,10 +87,15 @@ export const CancelOrderDialog: React.FC<Props> = ({
       onDone();
       onClose();
     } catch (e: any) {
-      // 409 = the identical void is already in flight (server-side idempotency
+      // The identical void is already in flight (server-side idempotency
       // lock). Not an error — the first request will complete.
-      if (e?.response?.status === 409) {
+      if (stillRunning(e)) {
         toast.info(tx('This cancellation is already being processed.'));
+        return;
+      }
+      if (keptOnDevice(e)) {
+        toast.warning(tx('The server has not answered. The refund is kept on this device and sent again by itself: do not enter it a second time.'), { duration: 15000 });
+        onClose();
         return;
       }
       if (e?.response?.data?.safeToRetry) idemKeyRef.current = crypto.randomUUID();

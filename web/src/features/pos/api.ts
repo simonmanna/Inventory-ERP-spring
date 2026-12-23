@@ -138,6 +138,9 @@ export interface TillStaff {
   email: string;
   hasPin: boolean;
   roles: string[];
+  /** May take payments; may approve a shift handover or close. Absent from an older API: then nobody is left out. */
+  canSell?: boolean;
+  canApproveShift?: boolean;
 }
 
 /** W4: the till's staff names (`GET /pos/auth/staff`, `pos:read`), for pickers such as the shift handover. */
@@ -361,6 +364,8 @@ export function usePosSettings() {
       capabilities?: Partial<import('./capabilities').PosCapabilities>;
       /** R-series retail settings (docs/spec/pos-retail.md); absent on an older API. */
       retail?: RetailSettings;
+      /** The head and foot of the shop's receipts, for what the till prints by itself. */
+      receipt?: { businessName?: string | null; contact?: string[]; taxId?: string | null; footer?: string | null };
     } & PosNavVisibility>('/pos/settings')).data),
     staleTime: 60_000,
   });

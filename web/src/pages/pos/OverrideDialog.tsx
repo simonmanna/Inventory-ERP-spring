@@ -14,25 +14,33 @@ export interface OverrideResult {
   pin: string;
 }
 
+/** What a manager approves (the server's `APPROVER_PERMISSION` kinds the till asks for). */
+export type OverrideKind = 'discount' | 'void' | 'manual_refund' | 'price_change' | 'no_sale' | 'cash_out';
+
 interface Props {
   open: boolean;
   /** What is being overridden. Recorded in audit + event. */
-  kind: 'discount' | 'void' | 'manual_refund' | 'price_change';
+  kind: OverrideKind;
   /** Optional title override. */
   title?: string;
+  /** What exactly is approved, one row each (a changed price: from, to). */
+  details?: string[];
   onClose: () => void;
   /** Resolves with the verified manager result (id + pin), or null if cancelled/failed. */
   onVerified: (result: OverrideResult | null) => void;
 }
 
-const KIND_LABEL: Record<Props['kind'], string> = {
-  discount: tx('discount this sale'),
-  void: tx('void this sale'),
-  manual_refund: tx('issue a manual refund'),
-  price_change: tx('change this item\'s price'),
-};
+/** Said when the dialog is drawn, in the language in use by then. */
+const kindText = (kind: OverrideKind): string => ({
+  discount: tx('A manager must approve this discount.'),
+  void: tx('A manager must approve taking this off the sale.'),
+  manual_refund: tx('A manager must approve giving this money back.'),
+  price_change: tx('A manager must approve the changed price.'),
+  no_sale: tx('A manager must approve opening the drawer without a sale.'),
+  cash_out: tx('A manager must approve taking this cash out of the drawer.'),
+}[kind]);
 
-export const OverrideDialog: React.FC<Props> = ({ open, kind, title, onClose, onVerified }) => {
+export const OverrideDialog: React.FC<Props> = ({ open, kind, title, details, onClose, onVerified }) => {
   const [email, setEmail] = useState('');
   const [pin, setPin] = useState('');
   const [usePassword, setUsePassword] = useState(false);
@@ -52,7 +60,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, onClose, on
       if (!email) { setErr(tx('Manager email is required for password verification')); return; }
       if (!password) { setErr(tx('Password is required')); return; }
     } else if (!pin) {
-      setErr('PIN is required');
+      setErr(tx('PIN is required'));
       return;
     }
     try {
@@ -77,9 +85,14 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, onClose, on
             {title ?? tx('Manager override required')}
           </DialogTitle>
           <DialogDescription>
-            {tx('To')} {KIND_LABEL[kind]}{tx(', please verify with a manager.')}
+            {kindText(kind)}
           </DialogDescription>
         </DialogHeader>
+        {details?.length ? (
+          <ul className="max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
+            {details.map((d, i) => <li key={i}>{d}</li>)}
+          </ul>
+        ) : null}
 
         {usePassword && (
           <div>
@@ -107,13 +120,16 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, onClose, on
               autoFocus
               onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
             />
-            <button
-              type="button"
-              onClick={() => setUsePassword(true)}
-              className="text-[11px] text-blue-600 hover:underline mt-1"
-            >
-              {tx('Use manager password instead')}
-            </button>
+            {/* A drawer movement takes the approver's PIN only. */}
+            {kind === 'cash_out' ? null : (
+              <button
+                type="button"
+                onClick={() => setUsePassword(true)}
+                className="text-[11px] text-blue-600 hover:underline mt-1"
+              >
+                {tx('Use manager password instead')}
+              </button>
+            )}
           </div>
         ) : (
           <div>
