@@ -163,6 +163,11 @@ object PosReport {
         val gross: Double,
         val tax: Double,
         val lineDiscounts: Double,
+        /**
+         * What the refunds and voids given in the period take back, tax included, measured the way the sales are. Under
+         * a filter they are the refunds of the sales it keeps, whenever those were rung up, and a payment-method filter
+         * takes the method's share of each; a shift filter keeps the refunds given in that shift, as its Z report does.
+         */
         val refunds: Double,
         val refundCount: Int,
         val voidCount: Int,
@@ -179,23 +184,25 @@ object PosReport {
         val groups: List<GroupRow>,
         val cash: CashFlow,
         val unsynced: Int,
-        /**
-         * What the refunds and voids given in the period take back, measured the way the sales are. Under a filter
-         * they are the refunds of the sales the filter keeps, whenever those were rung up, and a payment-method filter
-         * takes the method's share of each. Without a filter it equals [refunds].
-         */
-        val refundValue: Double = 0.0,
-        /** How many refunds and voids [refundValue] covers. */
-        val nettedRefunds: Int = 0,
         /** The tax those refunds give back: their share of each sale's tax. */
         val refundTax: Double = 0.0,
         /** The cost of the refunded goods put back on the shelf; wasted or unreturned goods stay a cost. */
         val refundCost: Double = 0.0,
     ) {
         val count: Int get() = sales.size
+
+        /** Net sales: sales less refunds, tax included. */
         val net: Double get() = gross - refunds
+
+        /** Tax on the sales kept. */
+        val netTax: Double get() = tax - refundTax
+
+        /** Cost of the goods kept sold: refunded goods put back on the shelf come off, wasted ones stay. */
+        val netCogs: Double get() = cogs - refundCost
         val avgTicket: Double get() = if (sales.isEmpty()) 0.0 else gross / sales.size
-        val profit: Double get() = gross - tax - cogs
+
+        /** Gross profit after refunds: net sales less their tax and the cost of the goods kept sold. */
+        val profit: Double get() = net - netTax - netCogs
         val itemsPerSale: Double get() = if (sales.isEmpty()) 0.0 else itemsSold / sales.size
     }
 
@@ -296,6 +303,9 @@ object PosReport {
     /** Receipts, takings and profit falling in one hour or day. */
     private data class Slot(val count: Int = 0, val amount: Double = 0.0, val profit: Double = 0.0) {
         fun plus(amount: Double, profit: Double) = Slot(count + 1, this.amount + amount, this.profit + profit)
+
+        /** A refund given in this slot takes its profit back; the takings and receipts stay as rung up. */
+        fun less(profit: Double) = copy(profit = this.profit - profit)
     }
 
     fun build(
@@ -320,13 +330,14 @@ object PosReport {
                 s.copy(refundRows = rs.sortedBy { it.occurredAt }.map { RefundInfo(it.type, it.amount, it.reason, Instant.ofEpochMilli(it.occurredAt)) })
             } ?: s
         }
-        fun matches(s: Sale) =
-            (filter.sessionId == null || s.sessionId == filter.sessionId) &&
-                (filter.cashierId == null || s.cashierId == filter.cashierId) &&
+        // Who rang a sale up, how it was paid and what was in it. The shift is checked on its own: a sale belongs to the
+        // shift it was rung up in, a refund to the shift it was given in.
+        fun matchesSale(s: Sale) =
+            (filter.cashierId == null || s.cashierId == filter.cashierId) &&
                 (filter.orderType == null || s.orderType == filter.orderType) &&
                 (filter.method == null || s.tenders.any { it.method == filter.method }) &&
                 (filter.group == null || s.lines.any { it.group == filter.group })
-        val picked = all.filter(::matches)
+        val picked = all.filter { s -> (filter.sessionId == null || s.sessionId == filter.sessionId) && matchesSale(s) }
         // Item/group filters narrow the lines too, so "Drinks" shows only drink revenue.
         val lineOk = { l: Line -> filter.group == null || l.group == filter.group }
 
@@ -341,7 +352,9 @@ object PosReport {
         val saleById = all.associateBy { it.id }
         val entityById = sales.associateBy { it.id }
         val pickedIds = picked.map { it.id }.toSet()
-        val refundRows = liveRefunds.filter { r ->
+        // Only the drawer's cash refunds use this older rule: the refunds of the sales in view, plus, under a lone shift
+        // filter, the refunds given in that shift. Every other refund figure is netted below.
+        val drawerRefunds = liveRefunds.filter { r ->
             inRange(r.occurredAt) && (
                 filter.activeCount == 0 || r.saleLocalId in pickedIds ||
                     (filter.activeCount == 1 && filter.sessionId != null && r.cashSessionLocalId == filter.sessionId)
@@ -369,7 +382,8 @@ object PosReport {
             return cost * (valueOf(s) / s.total.coerceAtLeast(0.01)).coerceIn(0.0, 1.0)
         }
 
-        // Gross profit of one sale in this view; summed over the picked sales it is exactly Result.profit.
+        // Gross profit of one sale in this view. Summed over the picked sales, less what the refunds take back (netted
+        // below), it is exactly Result.profit.
         fun profitOf(s: Sale): Double {
             val v = valueOf(s)
             return v - s.tax * (v / s.total.coerceAtLeast(0.01)) - costOf(s)
@@ -410,7 +424,7 @@ object PosReport {
         // Cash drawer view. Movements belong to shifts, not sales, so only the shift filter applies.
         val moves = movements.filter { inRange(it.occurredAt) && (filter.sessionId == null || it.sessionLocalId == filter.sessionId) }
         val cashSales = picked.sumOf { s -> s.tenders.filter { it.method == "cash" }.sumOf { it.amount } }
-        val cashRefunds = refundRows.sumOf { r ->
+        val cashRefunds = drawerRefunds.sumOf { r ->
             val s = saleById[r.saleLocalId] ?: entityById[r.saleLocalId]?.let { toSale(it, lookups) } ?: return@sumOf 0.0
             val cashShare = s.tenders.filter { it.method == "cash" }.sumOf { it.amount } / s.total.coerceAtLeast(0.01)
             r.amount * cashShare.coerceIn(0.0, 1.0)
@@ -430,33 +444,43 @@ object PosReport {
             if (filter.group != null || filter.method == null) return cost
             return cost * (valueOf(s) / s.total.coerceAtLeast(0.01)).coerceIn(0.0, 1.0)
         }
-        // Netted here: every refund given in the period whose sale the filter keeps, whenever that sale was rung up, so
-        // a cashier's or a method's figures add up to the whole (refundRows keeps the POS report's own rule). A refund
-        // of a sale no longer on the till counts, amount only, when nothing is filtered; one of a discarded sale never.
-        var refundValue = 0.0
+        // The refunds netted off the sales, the tax and the profit: every refund given in the period whose sale the filter
+        // keeps, whenever that sale was rung up, so a cashier's or a method's figures add up to the whole. A shift filter
+        // keeps the refunds given in that shift, as the shift's Z report counts them. A refund of a sale no longer on the
+        // till counts, amount only, unless a filter needs the sale; a refund of a discarded sale never counts. What a
+        // refund takes off the profit lands in the hour and day it was given, so those still add up to Result.profit.
+        val saleFilters = listOfNotNull(filter.cashierId, filter.method, filter.orderType, filter.group).size
+        var refundTotal = 0.0
         var refundTax = 0.0
         var refundCost = 0.0
-        var nettedRefunds = 0
+        var refundCount = 0
+        var voidCount = 0
         liveRefunds.forEach { r ->
             if (!inRange(r.occurredAt)) return@forEach
+            if (filter.sessionId != null && r.cashSessionLocalId != filter.sessionId) return@forEach
             val entity = entityById[r.saleLocalId]
             if (entity?.syncStatus == "discarded") return@forEach
             val s = saleById[r.saleLocalId] ?: entity?.let { toSale(it, lookups) }
-            if (s == null) {
-                if (filter.activeCount == 0) {
-                    refundValue += r.amount
-                    nettedRefunds++
-                }
-                return@forEach
+            val kept = if (s == null) saleFilters == 0 else matchesSale(s)
+            if (!kept) return@forEach
+            var back = r.amount
+            var backTax = 0.0
+            var backCost = 0.0
+            if (s != null) {
+                val total = s.total.coerceAtLeast(0.01)
+                val share = (r.amount / total).coerceIn(0.0, 1.0)
+                val v = valueOf(s)
+                back = share * v
+                backTax = share * s.tax * (v / total)
+                if ((r.stockDisposition ?: "restock") == "restock") backCost = refundedCost(r, s, share)
             }
-            if (filter.activeCount > 0 && !matches(s)) return@forEach
-            nettedRefunds++
-            val total = s.total.coerceAtLeast(0.01)
-            val share = (r.amount / total).coerceIn(0.0, 1.0)
-            val v = valueOf(s)
-            refundValue += share * v
-            refundTax += share * s.tax * (v / total)
-            if ((r.stockDisposition ?: "restock") == "restock") refundCost += refundedCost(r, s, share)
+            refundTotal += back
+            refundTax += backTax
+            refundCost += backCost
+            if (r.type == "void") voidCount++ else refundCount++
+            val t = Instant.ofEpochMilli(r.occurredAt).atZone(zone)
+            hours[t.hour] = hours[t.hour].less(back - backTax - backCost)
+            days[t.toLocalDate()] = (days[t.toLocalDate()] ?: Slot()).less(back - backTax - backCost)
         }
 
         val pickedLines = picked.flatMap { s -> s.lines.filter(lineOk) }
@@ -465,9 +489,9 @@ object PosReport {
             gross = picked.sumOf(::valueOf),
             tax = picked.sumOf { s -> s.tax * (valueOf(s) / s.total.coerceAtLeast(0.01)) },
             lineDiscounts = pickedLines.sumOf { it.lineDiscount },
-            refunds = refundRows.sumOf { it.amount },
-            refundCount = refundRows.count { it.type == "refund" },
-            voidCount = refundRows.count { it.type == "void" },
+            refunds = refundTotal,
+            refundCount = refundCount,
+            voidCount = voidCount,
             itemsSold = pickedLines.sumOf { it.qty },
             cogs = picked.sumOf { costOf(it) },
             byMethod = methodTotals.map { (m, ca) -> Bucket(m, methodLabel(m), ca.first, 0.0, ca.second) }.sortedByDescending { it.amount },
@@ -487,10 +511,8 @@ object PosReport {
                 movements = moves.sortedByDescending { it.occurredAt },
             ),
             unsynced = picked.count { !it.synced },
-            refundValue = refundValue,
             refundTax = refundTax,
             refundCost = refundCost,
-            nettedRefunds = nettedRefunds,
         )
     }
 
