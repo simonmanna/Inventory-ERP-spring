@@ -63,7 +63,6 @@ The wire contract (paths, JSON, status codes, error messages) is the NestJS POS-
 - Spring Boot 4.1.4 with the PostgreSQL driver 42.7.15, Tomcat 11.0.30 and Jackson 3.1.9 / 2.21.9; the last two are no longer pinned
   by hand. jose4j 0.9.6 stays patched over the Spring Boot BOM; the unused
   AsyncHttpClient (via web-push) is excluded.
-- Web: axios 1.20.0 → 1.22.0.
 - Web: React Router 6.30.6 → 7.18.6 (`react-router`; `react-router-dom` dropped, imports moved) for
   CVE-2026-139998 (route-matching ReDoS, no 6.x fix). No route or URL changes.
 - Web dependency security upgrade (`pnpm audit`: 28 advisories → 0): zod 3 → 4.6 with @hookform/resolvers 5, i18next
