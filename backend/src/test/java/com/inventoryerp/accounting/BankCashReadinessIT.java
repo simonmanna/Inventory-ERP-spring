@@ -90,6 +90,95 @@ class BankCashReadinessIT extends AccountingFixtures {
         assertThat(s.get("reconciled").asBoolean()).isTrue();
     }
 
+    Res lock(Books b, String asOf, int closing, Map<String, Object> more) {
+        Map<String, Object> body = new HashMap<>(Map.of("bankAccountId", bank(b), "asOf", asOf, "closingBalance", closing));
+        body.putAll(more);
+        return as(b, "POST", "/bank-reconciliation/statement", body);
+    }
+
+    @Test
+    @DisplayName("a month with a bank charge missing from the books is not locked, unless accepted with a reason; the"
+            + " accepted line is settled by an entry after the lock, never by one inside it")
+    void openLinesAndTheLock() {
+        Books b = freshBooks();
+        String expense = accountCodeOfCategory(b.org(), "operating_expense");
+        postJe(b, daysAgo(9), List.of(JeLine.dr(bankCode(b), 1000), JeLine.cr("3100", 1000)));
+        postJe(b, daysAgo(9), List.of(JeLine.dr(expense, 40), JeLine.cr(bankCode(b), 40)));
+        importLines(b, List.of(st(daysAgo(9), "IN", "Capital", 1000), st(daysAgo(5), "FEE", "Ledger fee", -15),
+                st(daysAgo(5), "CARD", "Card", -40)));
+        okAs(b, 200, "POST", "/bank-reconciliation/match?bankAccountId=" + bank(b), Map.of("dateToleranceDays", 1));
+        // the figures prove (985 - 40 - 15 = 945 at the bank), although two lines are open
+        String day = daysAgo(4);
+        assertThat(ledgerAndOpen(b, day, 945, List.of(items(b, day).get(0).get("id").asString()))).isEqualTo(2);
+        Map<String, Object> transit = Map.of("inTransitLineIds", List.of(items(b, day).get(0).get("id").asString()));
+        Res refused = lock(b, day, 945, transit);
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.body().get("message").asString()).startsWith("2 statement line(s)");
+        Map<String, Object> accepted = new HashMap<>(transit);
+        accepted.put("acceptOpenLines", true);
+        assertThat(lock(b, day, 945, accepted).status()).as("without a reason").isEqualTo(400);
+        accepted.put("notes", "Fee is booked next month");
+        Res locked = lock(b, day, 945, accepted);
+        assertThat(locked.status()).as(locked.raw().body()).isLessThan(300);
+
+        postJe(b, daysAgo(2), List.of(JeLine.dr(expense, 15), JeLine.cr(bankCode(b), 15)));
+        Res later = matchByHand(b, "FEE");
+        assertThat(later.status()).as(later.raw().body()).isLessThan(300);
+        JsonNode proof = statement(b, day, 945, "&inTransitLineIds=" + ((List<?>) transit.get("inTransitLineIds")).get(0));
+        assertThat(dec(proof, "difference")).as("what the lock proved still holds").isEqualByComparingTo("0");
+        assertThat(dec(proof, "unrecordedStatement")).isEqualByComparingTo("-55");
+        Res inside = matchByHand(b, "CARD");
+        assertThat(inside.status()).as("an entry inside the locked days").isEqualTo(400);
+        assertThat(inside.body().get("message").asString()).contains("is locked through");
+        // a mistake in the late match can be taken back; the line is open again
+        assertThat(as(b, "POST", "/bank-reconciliation/unmatch/" + lineId(b, "FEE"), null).status()).isEqualTo(200);
+        assertThat(as(b, "POST", "/bank-reconciliation/unmatch/" + lineId(b, "IN"), null).status()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("in a company ahead of UTC a lock freezes the ledger through its day and not the day after")
+    void lockEndsWithItsDay() {
+        Books b = freshBooks();
+        assertThat(as(b, "PATCH", "/organizations/me/settings", Map.of("timezone", "Africa/Kampala")).status())
+                .isLessThan(300);
+        String expense = accountCodeOfCategory(b.org(), "operating_expense");
+        Res locked = lock(b, daysAgo(4), 0, Map.of());
+        assertThat(locked.status()).as(locked.raw().body()).isLessThan(300);
+        postJe(b, daysAgo(3), List.of(JeLine.dr(expense, 15), JeLine.cr(bankCode(b), 15)));
+        Res inside = as(b, "POST", "/journal-entries", Map.of("journalCode", "GEN", "date", daysAgo(4), "lines", List.of(
+                Map.of("accountId", account(b.org(), expense), "debit", 1, "credit", 0),
+                Map.of("accountId", bank(b), "debit", 0, "credit", 1))));
+        assertThat(inside.status()).as(inside.raw().body()).isEqualTo(400);
+        assertThat(inside.body().get("message").asString()).contains("reconciled through " + daysAgo(4));
+        String id = locked.body().get("id").asString();
+        assertThat(as(b, "POST", "/bank-reconciliation/statements/" + id + "/reopen", Map.of("reason",
+                "Fee was missing")).status()).isLessThan(300);
+        assertThat(okAs(b, 200, "POST", "/reports/run/audit.reconciliation-reopenings", Map.of("from", daysAgo(1), "to",
+                LocalDate.now().plusDays(1).toString())).toString()).contains("\"statementDate\":\"" + daysAgo(4));
+    }
+
+    JsonNode items(Books b, String asOf) {
+        return okAs(b, 200, "GET", "/bank-reconciliation/ledger-items?bankAccountId=" + bank(b) + "&asOf=" + asOf, null)
+                .get("data");
+    }
+
+    int ledgerAndOpen(Books b, String asOf, int closing, List<String> transit) {
+        JsonNode s = statement(b, asOf, closing, "&inTransitLineIds=" + transit.get(0));
+        assertThat(s.get("reconciled").asBoolean()).as(s.toString()).isTrue();
+        return s.get("openStatementLines").asInt();
+    }
+
+    String lineId(Books b, String ref) {
+        return jdbc.sql("SELECT id FROM \"BankStatementLine\" WHERE \"organizationId\" = ? AND \"externalRef\" = ?")
+                .params(b.org(), ref).query(String.class).single();
+    }
+
+    Res matchByHand(Books b, String ref) {
+        JsonNode c = okAs(b, 200, "GET", "/bank-reconciliation/lines/" + lineId(b, ref) + "/ledger-candidates", null);
+        return as(b, "POST", "/bank-reconciliation/lines/" + lineId(b, ref) + "/match", Map.of("journalLineId", c.get(0)
+                .get("id").asString()));
+    }
+
     @Test
     @DisplayName("a reconciliation cannot be locked for a day that has not come: it would freeze the bank until then")
     void futureLockRefused() {
