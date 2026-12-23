@@ -577,6 +577,9 @@ public class CreditNoteService {
         if (cn == null) {
             throw ApiException.notFound("Credit note not found");
         }
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(guard -> guard.lockSource(id));
+        }
         // Review N1 / audit A-1: lock the credited invoice, then the credit note (the invoice cancel locks the invoice
         // first as well), and read both states under the locks: two concurrent posts never both restock and journal,
         // and a credit note never posts against an invoice that was cancelled meanwhile.

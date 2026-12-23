@@ -393,6 +393,15 @@ AD-2 decides. **Nothing is built before AD-2.**
   trip → sale order of the delivery commands is unchanged. Test LO-1 holds the sale on a separate connection and shows
   that each reaction waits for it before it touches a line. Without the fix, the test fails with "could not obtain lock
   on row".
+
+  **Invoices take the sale first too (2026-12-23).** Posting or cancelling an invoice of a sale, and posting a credit
+  note on it, took the document, the gap-free number and the ledger first and reached the sale last, when they queued
+  the fiscal document (its foreign key takes a key-share lock on the sale). A reaction that held the sale and was
+  waiting for the ledger closed the circle: HTTP 409 on posting an invoice right after a delivery or another invoice of
+  the same sale (found in CI, `SalesDownPaymentVatIT`). `InvoicePostGuard.lockSource` is now called in those three
+  transactions before anything is locked (after the approval gate, which writes its request in a transaction of its
+  own), and sales locks the sale there. Test LO-2 shows that each of them waits for the sale before it holds the
+  document.
 - **Credit undelivered.** New route `POST /sales/orders/{id}/lines/{lineId}/credit-undelivered`:
   - needs `sales:order:close_short` **and** `sales:credit_note:write`; Idempotency-Key and reason required.
   - For each posted invoice of the line, newest first, it posts a quantity credit note against that invoice. The credit
