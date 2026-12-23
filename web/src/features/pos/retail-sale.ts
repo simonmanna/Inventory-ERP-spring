@@ -4,15 +4,17 @@
  */
 import type { CartLine } from './types';
 import { cartLinePayload } from './cart-payload';
-import { isRecordedOffline } from './pos-ops';
+import { keptOnDevice } from './refusal';
 
 /**
  * Settling an order-backed cart failed: sell it through the offline-capable checkout instead?
  * Only when the server could not be reached (no HTTP answer, or the client's own "needs connection" refusal of a
  * write it could not route offline, e.g. a cash session opened offline). A business refusal (any real 4xx/5xx answer) keeps the cart and shows the message.
+ * Never when the payment itself was sent (`keptOnDevice`): the server may have booked it and only the answer was lost.
+ * It is asked again under its own key; the same cart sold once more would be a second sale.
  */
 export function shouldFallbackToCheckout(e: unknown): boolean {
-  if (!e || isRecordedOffline(e)) return false;
+  if (!e || keptOnDevice(e)) return false;
   const err = e as { response?: unknown; needsConnection?: boolean };
   return !err.response || err.needsConnection === true;
 }

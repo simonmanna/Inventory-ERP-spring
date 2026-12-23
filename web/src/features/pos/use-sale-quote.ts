@@ -6,6 +6,34 @@ import { cartLinePayload } from './cart-payload';
 import { quoteOrderType, type ServiceChargeQuote } from './service-charge';
 import type { QuoteRounding } from './retail-money';
 
+/** What the company's discount rules make of the cart (`POST /pos/orders/quote`, `authority`). */
+export interface QuoteAuthority {
+  maxDiscountPercent?: number;
+  threshold?: number;
+  discountAmount?: number;
+  thresholdAmount?: number;
+  requiresReason?: boolean;
+  /** A manager has to approve before the sale can be settled. */
+  requiresApproval?: boolean;
+  hasDiscountPermission?: boolean;
+}
+
+export interface SaleQuote {
+  total: number;
+  subtotal: number;
+  taxAmount: number;
+  discountTotal: number;
+  pricingVersion: number;
+  /**
+   * One row per line sent, in the same order: the price charged (price list, quantity price, size, add-ons), and for a
+   * price the cashier changed the one before.
+   */
+  baseLines?: Array<{ unitPrice?: number | string | null; originalUnitPrice?: number | null }>;
+  authority?: QuoteAuthority;
+  serviceCharge?: ServiceChargeQuote;
+  rounding?: QuoteRounding;
+}
+
 export function useSaleQuote() {
   const cart = useCartStore();
   const organizationId = useAuthStore((s) => s.organization?.id);
@@ -20,7 +48,7 @@ export function useSaleQuote() {
   };
   return useQuery({
     queryKey: ['pos-sale-quote', organizationId, body],
-    queryFn: async () => (await api.post<{ total: number; subtotal: number; taxAmount: number; discountTotal: number; pricingVersion: number; serviceCharge?: ServiceChargeQuote; rounding?: QuoteRounding }>('/pos/orders/quote', body)).data,
+    queryFn: async () => (await api.post<SaleQuote>('/pos/orders/quote', body)).data,
     enabled: cart.lines.length > 0 && !!organizationId,
     staleTime: 15_000, retry: false,
   });

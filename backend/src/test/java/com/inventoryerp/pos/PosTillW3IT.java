@@ -79,6 +79,12 @@ class PosTillW3IT extends ApiTestSupport {
         return id;
     }
 
+    /** The account the books use for this purpose. */
+    String mapped(String key) {
+        return jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key = ?")
+                .params(demoOrg, key).query(String.class).single();
+    }
+
     List<String> ids(JsonNode rows) {
         List<String> out = new ArrayList<>();
         rows.forEach(r -> out.add(r.get("id").asString()));
@@ -102,6 +108,23 @@ class PosTillW3IT extends ApiTestSupport {
                 + " AND \"defaultAccountId\" IS NOT NULL AND \"deletedAt\" IS NULL").param(demoOrg).query(String.class).list();
         assertThat(ids(targets.get("safes"))).as("no register's drawer is a safe").doesNotContainAnyElementsOf(drawers);
         assertThat(targets.toString()).as("no balance leaves the back office").doesNotContain("balance");
+        // What a cash-out may be spent on: an expense the shop named itself, and the general one. The accounts the books
+        // post to by themselves are no choice for a person at the till.
+        String transport = ok(201, "POST", "/accounts", Map.of("code", "E" + sfx, "name", "Transport " + sfx,
+                "categoryId", jdbc.sql("SELECT \"categoryId\" FROM \"Account\" WHERE id = ?").param(mapped("default_expense"))
+                        .query(String.class).single())).get("id").asString();
+        targets = ok(200, "GET", "/cash-sessions/" + sessionId + "/drop-targets", null);
+        assertThat(ids(targets.get("expenses"))).contains(transport, mapped("default_expense"))
+                .doesNotContain(mapped("cash_short_over"), mapped("rounding"), mapped("fx_loss"), mapped("cogs"),
+                        mapped("purchase_price_variance"), mapped("depreciation_expense"));
+        assertThat(ids(targets.get("owed"))).doesNotContain(mapped("accounts_payable"), mapped("tax_payable"),
+                mapped("gift_card_liability"));
+        assertThat(ids(targets.get("owner"))).doesNotContain(mapped("retained_earnings"));
+        // The owner's and the loan accounts are for those who may read accounts.
+        JsonNode checker = call("GET", "/cash-sessions/" + sessionId + "/drop-targets", null,
+                tokenHolding("cash_session:open", "cash_session:reconcile")).body();
+        assertThat(ids(checker.get("expenses"))).contains(transport);
+        assertThat(checker.has("owner") || checker.has("owed")).isFalse();
 
         // Another cashier (till permissions only) cannot read this shift's targets; without the permission: 403.
         String cashier = tokenHolding("cash_session:open", "cash_session:read", "pos:read");

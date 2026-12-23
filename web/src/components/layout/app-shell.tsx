@@ -437,7 +437,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/pos/receivables', label: tx('Receivables'), icon: HandCoins, permission: PERMISSIONS.pos.read },
       { to: '/pos/kds', label: tx('Kitchen Display'), icon: ChefHat, permission: PERMISSIONS.pos.kds, posVisibility: 'showKitchenDisplay' },
       { to: '/pos/reports', label: tx('POS Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: POS_REPORT_TAB_IDS, group: 'Reporting' },
-      { to: '/pos/kds-reports', label: tx('Kitchen Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: 'pos.kds', posVisibility: 'showKitchenReports', group: 'Reporting' },
+      { to: '/pos/kds-reports', label: tx('Kitchen Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: 'pos.kds', posVisibility: 'showKitchenReports', group: 'Reporting', posModes: ['cafe'] },
       { to: '/inventory/posting-monitor', label: tx('Posting monitor'), icon: ListChecks, permission: PERMISSIONS.pos.reports, group: 'Reporting' },
       // F13 — combo authoring hidden while combo selling is paused (the POS
       // checkout guard rejects combo lines). Route kept for when it is finished.
@@ -446,7 +446,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/menu/modifiers', label: tx('Modifiers'), icon: Tag, permission: PERMISSIONS.menu.view, group: 'Configuration', posModes: ['cafe'] },
       { to: '/tables', label: tx('Tables'), icon: LayoutGrid, permission: PERMISSIONS.menu.view, group: 'Configuration', posModes: ['cafe'] },
       { to: '/tables/zones', label: tx('Areas/Zones'), icon: MapPin, permission: PERMISSIONS.menu.view, group: 'Configuration', posModes: ['cafe'] },
-      { to: '/pos/kitchen-stations', label: tx('Kitchen Stations'), icon: UtensilsCrossed, permission: PERMISSIONS.pos.override, group: 'Configuration' },
+      { to: '/pos/kitchen-stations', label: tx('Kitchen Stations'), icon: UtensilsCrossed, permission: PERMISSIONS.pos.override, group: 'Configuration', posModes: ['cafe'] },
       { to: '/pos/printers', label: tx('Printers'), icon: Printer, permission: PERMISSIONS.pos.override, group: 'Configuration' },
       { to: '/pos/settings', label: tx('POS Settings'), icon: Settings2, permission: PERMISSIONS.setting.update, group: 'Configuration' },
       { to: '/settings/payment-methods', label: tx('Payment Methods'), icon: Wallet, permission: PERMISSIONS.account.read, group: 'Configuration' },

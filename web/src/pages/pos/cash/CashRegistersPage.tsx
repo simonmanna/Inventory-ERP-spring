@@ -30,12 +30,15 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import {
   useCashRegisters, useDailyReconciliation,
-  useCounterpartAccounts, useDropTargets, useOpenSession, useRecordDrawerOpening, useRecordMovement,
+  useDropTargets, useOpenSession, useRecordDrawerOpening, useRecordMovement,
   useReconcileDay, useReconcileSession,
   useRegisterOpenSession, useSessionHistory, useSessionMovements, useUpdateVariance,
   type ReconcileDayResult,
 } from '../api';
 import { HandoverDialog } from '../HandoverDialog';
+import { OverrideDialog } from '../OverrideDialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { cashAmountProblem, cashCounterparts, counterpartGroups, type CounterpartKind } from '@/features/pos/till-cash';
 import { DrawerCurrencyChips } from './DrawerCurrencyChips';
 import { counterpartsOf } from '@/features/pos/currency-drawers';
 import { ccyAmount } from '@/features/pos/till-currency';
@@ -358,29 +361,24 @@ export const NoSaleButton: React.FC<{
         </Button>
       )}
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={close}>
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <Banknote className="h-4 w-4 text-slate-600" /> {tx('No sale (open drawer)')}
-              </h2>
-              <button onClick={close} aria-label={tx('Close')}><X className="h-5 w-5 text-slate-400" /></button>
-            </div>
-            <p className="text-sm text-slate-600">{tx('Every drawer opening without a sale is recorded against your shift.')}</p>
-            <div>
-              <Label>{tx('Note (optional)')}</Label>
-              <Input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder={tx('e.g. Change for a customer')} autoFocus />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={close}>{tx('Cancel')}</Button>
-              <Button onClick={handleSubmit} disabled={record.isPending}>
-                {record.isPending ? tx('Recording…') : tx('Open drawer')}
-              </Button>
-            </div>
+      <Dialog open={open} onOpenChange={(o) => { if (!o && !record.isPending) close(); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><Banknote className="h-4 w-4 text-slate-600" /> {tx('No sale (open drawer)')}</DialogTitle>
+            <DialogDescription>{tx('Every drawer opening without a sale is recorded against your shift.')}</DialogDescription>
+          </DialogHeader>
+          <div>
+            <Label htmlFor="no-sale-note">{tx('Note (optional)')}</Label>
+            <Input id="no-sale-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder={tx('e.g. Change for a customer')} autoFocus />
           </div>
-        </div>
-      )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={close} disabled={record.isPending}>{tx('Cancel')}</Button>
+            <Button onClick={handleSubmit} disabled={record.isPending}>
+              {record.isPending ? tx('Recording…') : tx('Open drawer')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 };
@@ -389,6 +387,15 @@ export const NoSaleButton: React.FC<{
    Cash In / Cash Out Button + Dialog (shown while SHOW_CASH_MOVEMENTS is on;
    the API enforces cash_session:cash_out or manager approval for pay-outs)
    ========================================================================== */
+
+/** Said when the dialog is drawn, in the language in use by then. */
+const counterpartGroupLabel = (kind: CounterpartKind): string => ({
+  expense: tx('Expenses'),
+  safe: tx('Petty cash and safe'),
+  bank: tx('Bank and mobile money'),
+  owner: tx('Owner'),
+  owed: tx('Loans and other money owed'),
+}[kind]);
 
 export const CashInOutButton: React.FC<{
   sessionId: string;
@@ -402,38 +409,45 @@ export const CashInOutButton: React.FC<{
   const controlled = openProp !== undefined;
   const open = controlled ? openProp : openState;
   const setOpen = (o: boolean) => (controlled ? onOpenChange?.(o) : setOpenState(o));
+  const isIn = direction === 'pay_in';
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
-  // W3: read only while the dialog is open; a cashier without account:read gets the safes and banks (no 403 message).
-  const { data: counterparts = [] } = useCounterpartAccounts(sessionId, open);
-  // ADR-S106: the shift's drawers of other currencies; '' is the company's own drawer.
-  const { data: dropTargets } = useDropTargets(sessionId, open);
+  // W3: read only while the dialog is open: the accounts the server takes for this shift, and (ADR-S106) its drawers of
+  // other currencies.
+  const { data: dropTargets, isLoading: loadingAccounts } = useDropTargets(sessionId, open);
+  /** '' is the company's own drawer. */
   const [ccy, setCcy] = useState('');
   const [counterpartAccountId, setCounterpartAccountId] = useState('');
   // A drawer of another currency moves against a cash or bank account held in that currency, or against an account
   // that holds no money (an expense). Anything else is an exchange, which the server refuses here.
-  const offered = useMemo(() => counterpartsOf(counterparts, ccy, orgCur()), [counterparts, ccy]);
-  const [approverEmail, setApproverEmail] = useState('');
-  const [managerPin, setManagerPin] = useState('');
+  const groups = useMemo(
+    () => counterpartGroups(counterpartsOf(cashCounterparts(dropTargets), ccy, orgCur()), direction),
+    [dropTargets, ccy, direction],
+  );
   const record = useRecordMovement();
+  const [asking, setAsking] = useState(false);
 
-  const reset = () => { setAmount(''); setReason(''); setCcy(''); };
-  const close = () => { reset(); setOpen(false); };
+  const close = () => { setAmount(''); setReason(''); setCcy(''); setCounterpartAccountId(''); setAsking(false); setOpen(false); };
 
-  const handleSubmit = async () => {
-    const amt = Number(amount);
-    if (!Number.isFinite(amt) || amt <= 0) { toast.error(tx('Enter a valid amount')); return; }
-    if (!reason.trim()) { toast.error(tx('Enter a reason')); return; }
+  const ready = (): boolean => {
+    const problem = cashAmountProblem(amount) ?? (!counterpartAccountId
+      ? (isIn ? tx('Choose where the money comes from') : tx('Choose where the money goes')) : !reason.trim() ? tx('Enter a reason') : null);
+    if (problem) toast.error(problem);
+    return !problem;
+  };
+
+  const save = async (approval?: { managerId: string; pin: string }) => {
     try {
       await record.mutateAsync({
         sessionId,
         movementType: direction,
-        amount: amt,
+        amount: Number(amount),
         currency: ccy || undefined,
         reason: reason.trim(),
-        counterpartAccountId, approverEmail: approverEmail || undefined, managerPin: managerPin || undefined,
+        counterpartAccountId,
+        approvedById: approval?.managerId, managerPin: approval?.pin,
       });
-      toast.success(direction === 'pay_in' ? tx('Cash in recorded') : tx('Cash out recorded'));
+      toast.success(isIn ? tx('Cash in recorded') : tx('Cash out recorded'));
       close();
       onDone();
     } catch (e: any) {
@@ -441,7 +455,9 @@ export const CashInOutButton: React.FC<{
     }
   };
 
-  const isIn = direction === 'pay_in';
+  // Cash leaves the drawer only with a manager other than the shift's cashier: their PIN is asked for once the rest is
+  // filled in (it used to be an e-mail and a PIN typed on the same form).
+  const submit = () => { if (ready()) { if (isIn) void save(); else setAsking(true); } };
 
   return (
     <>
@@ -456,44 +472,67 @@ export const CashInOutButton: React.FC<{
         </Button>
       )}
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={close}>
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                {isIn ? <Plus className="h-4 w-4 text-emerald-600" /> : <Minus className="h-4 w-4 text-amber-600" />}
-                {isIn ? tx('Cash In') : tx('Cash Out')}
-              </h2>
-              <button onClick={close}><X className="h-5 w-5 text-slate-400" /></button>
-            </div>
+      <Dialog open={open} onOpenChange={(o) => { if (!o && !record.isPending) close(); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {isIn ? <Plus className="h-4 w-4 text-emerald-600" /> : <Minus className="h-4 w-4 text-amber-600" />}
+              {isIn ? tx('Cash In') : tx('Cash Out')}
+            </DialogTitle>
+            <DialogDescription>
+              {isIn ? tx('Money put into the drawer that is not a sale. The shift\'s expected cash goes up by this amount.')
+                : tx('Money taken out of the drawer. The shift\'s expected cash goes down by this amount. A manager approves it.')}
+            </DialogDescription>
+          </DialogHeader>
 
+          <div className="space-y-3">
             <DrawerCurrencyChips currencies={dropTargets?.currencies} value={ccy} onChange={(c) => { setCcy(c); setCounterpartAccountId(''); }} />
             <div>
-              <Label>{tx('Amount (')}{ccy || orgCur()})</Label>
-              <Input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" autoFocus />
+              <Label htmlFor="cash-move-amount">{tx('Amount (')}{ccy || orgCur()})</Label>
+              <Input id="cash-move-amount" type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0"
+                className="text-right font-mono" autoFocus />
             </div>
             {ccy ? (
               <p className="text-xs text-slate-500">
                 {tx('{{ccy}} cash moves to or from a cash or bank account held in {{ccy}}, or an account that is not cash or bank.', { ccy })}
               </p>
             ) : null}
-
             <div>
-              <Label>{tx('Reason')}</Label>
-              <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={isIn ? tx('e.g. Added change money') : tx('e.g. Purchased milk')} />
+              <Label htmlFor="cash-move-account">{isIn ? tx('Where does it come from?') : tx('Where does it go?')}</Label>
+              {!loadingAccounts && groups.length === 0 ? (
+                <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
+                  {tx('No account is set up for this. Add one under Accounting → Cash & bank accounts.')}
+                </p>
+              ) : (
+                <select id="cash-move-account" className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  value={counterpartAccountId} disabled={loadingAccounts} onChange={(e) => setCounterpartAccountId(e.target.value)}>
+                  <option value="">{loadingAccounts ? tx('Loading…') : tx('Choose…')}</option>
+                  {groups.map((g) => (
+                    <optgroup key={g.kind} label={counterpartGroupLabel(g.kind)}>
+                      {g.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+              )}
             </div>
-
-            <label className="block text-sm">{tx('Expense / safe / counterpart account')}<select className="block border rounded p-2 w-full" value={counterpartAccountId} onChange={(e) => setCounterpartAccountId(e.target.value)}><option value="">{tx('Choose account')}</option>{offered.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
-            {!isIn && <><Input aria-label={tx('Approving manager email')} placeholder={tx('Manager email')} value={approverEmail} onChange={(e) => setApproverEmail(e.target.value)} /><Input aria-label={tx('Approving manager PIN')} type="password" placeholder={tx('Manager PIN')} value={managerPin} onChange={(e) => setManagerPin(e.target.value)} /></>}
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={close}>{tx('Cancel')}</Button>
-              <Button onClick={handleSubmit} disabled={record.isPending} style={{ background: isIn ? '#16a34a' : '#d97706' }}>
-                {record.isPending ? tx('Recording…') : isIn ? tx('Record Cash In') : tx('Record Cash Out')}
-              </Button>
+            <div>
+              <Label htmlFor="cash-move-reason">{tx('Reason')}</Label>
+              <Input id="cash-move-reason" value={reason} onChange={(e) => setReason(e.target.value)}
+                placeholder={isIn ? tx('e.g. Added change money') : tx('e.g. Transport, cleaning, tea')}
+                onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
             </div>
           </div>
-        </div>
-      )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={close} disabled={record.isPending}>{tx('Cancel')}</Button>
+            <Button onClick={submit} disabled={record.isPending} style={{ background: isIn ? '#16a34a' : '#d97706' }}>
+              {record.isPending ? tx('Recording…') : isIn ? tx('Record Cash In') : tx('Record Cash Out')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <OverrideDialog open={asking} kind="cash_out" title={tx('Manager approval: cash out {{amount}}', { amount: `${ccy || orgCur()} ${Number(amount || 0).toLocaleString()}` })}
+        onClose={() => setAsking(false)}
+        onVerified={(result) => { setAsking(false); if (result) void save(result); }} />
     </>
   );
 };

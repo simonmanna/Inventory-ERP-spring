@@ -16,6 +16,7 @@ import type { SyncEngine } from '@/lib/offline/engine';
 import { offlineWindow } from '@/lib/offline/session';
 import type { OfflinePolicy, SyncOp } from '@/lib/offline/types';
 import { DEFAULT_POLICY } from '@/lib/offline/types';
+import { tx } from '@/lib/i18n/tx';
 
 /** Fields that mean "a manager approved this online" — never stored offline. */
 export const SECRET_FIELDS = ['overridePin', 'managerPin', 'incomingPin', 'approvalToken', 'approverEmail', 'pin'] as const;
@@ -101,15 +102,15 @@ export interface RecordInput {
 export function refusal(body: Record<string, unknown>, lastSyncAt: number | null, policy: OfflinePolicy,
     now: number): string | null {
   if (SECRET_FIELDS.some((k) => body[k] !== undefined && body[k] !== null && body[k] !== '')) {
-    return 'This needs a connection: a manager PIN cannot be checked offline.';
+    return tx('This needs a connection: a manager PIN cannot be checked offline.');
   }
   const w = offlineWindow(lastSyncAt, policy, now);
   if (!w.writable) {
     return w.reason === 'clock_rollback'
-      ? 'This device clock is behind its last sync. Fix the date and time, then try again.'
+      ? tx('This device clock is behind its last sync. Fix the date and time, then try again.')
       : w.reason === 'never_synced'
-        ? 'This device has not synced yet. Connect once before working offline.'
-        : 'This device has been offline too long. Connect to sync before recording more.';
+        ? tx('This device has not synced yet. Connect once before working offline.')
+        : tx('This device has been offline too long. Connect to sync before recording more.');
   }
   return null;
 }
@@ -120,9 +121,9 @@ export function refusal(body: Record<string, unknown>, lastSyncAt: number | null
  */
 export async function recordOffline(engine: SyncEngine, input: RecordInput): Promise<SyncOp> {
   const op = opFor(input.endpoint, input.body);
-  if (!op) throw new NeedsConnectionError('This needs a connection.');
+  if (!op) throw new NeedsConnectionError(tx('This needs a connection.'));
   const device = await engine.device();
-  if (!device) throw new NeedsConnectionError('This needs a connection: the device is not registered for offline use.');
+  if (!device) throw new NeedsConnectionError(tx('This needs a connection: the device is not registered for offline use.'));
   const now = input.now ?? Date.now();
   const policy = { ...DEFAULT_POLICY, ...(await engine.store.getMeta<OfflinePolicy>('offlinePolicy')) };
   const why = refusal(input.body, (await engine.store.getMeta<number>('lastSyncAt')) ?? null, policy, now);

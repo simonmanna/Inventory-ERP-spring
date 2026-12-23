@@ -5,12 +5,24 @@
  * After successful PIN verification, the store is hydrated and the terminal
  * unlocks.
  */
-import React, { useEffect, useState } from 'react';
-import { Coffee, Loader2, AlertCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Coffee, Loader2, AlertCircle, Store } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useAuthStore } from '@/stores/auth.store';
+import { usePosSettings } from '@/features/pos/api';
+import { counterShop } from '@/features/pos/capabilities';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { offlineStaff } from '@/features/pos/pos-sync';
 import { tx } from '@/lib/i18n/tx';
+
+const MIN_PIN = 4;
+const MAX_PIN = 8;
+/**
+ * A PIN has 4 to 8 digits, so the screen cannot tell from the count that it is complete. It signs in by itself once the
+ * typing stops for this long; Enter and OK do it at once. It used to try at every digit from the fourth on: someone
+ * with a longer PIN was refused on the way, and each try counted towards the lock.
+ */
+const TYPING_STOPPED_MS = 700;
 
 interface Props {
   onLoggedIn: () => void;
@@ -23,6 +35,8 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
   const login = usePosAuthStore((s) => s.login);
   const loading = usePosAuthStore((s) => s.loading);
   const error = usePosAuthStore((s) => s.error);
+  const shopName = useAuthStore((s) => s.organization?.name);
+  const retail = counterShop(usePosSettings().data?.posMode);
 
   const [step, setStep] = useState<'select' | 'pin'>('select');
   const [selectedUserId, setSelectedUserId] = useState<string>('');
@@ -67,18 +81,9 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
     setStep('pin');
   };
 
-  const MIN_PIN = 4;
-  const MAX_PIN = 8;
-
   const handlePinDigit = (digit: string) => {
-    if (pin.length >= MAX_PIN) return;
-    const newPin = pin + digit;
-    setPin(newPin);
     setLocalError(null);
-    if (newPin.length >= MIN_PIN) {
-      onBeforeSubmit?.();
-      submitLogin(selectedUserId, newPin);
-    }
+    setPin((p) => (p.length >= MAX_PIN ? p : p + digit));
   };
 
   const handleClearPin = () => {
@@ -96,19 +101,33 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
     setLocalError(null);
   };
 
-  const submitLogin = async (userId: string, pinValue: string) => {
-    if (!userId || pinValue.length < MIN_PIN) {
-      setLocalError(`Enter at least ${MIN_PIN} digits`);
+  /** One sign-in at a time: Enter just before the typing pause ends sent the PIN twice. */
+  const sending = useRef(false);
+  const submitLogin = async () => {
+    if (sending.current) return;
+    if (!selectedUserId || pin.length < MIN_PIN) {
+      setLocalError(tx('Enter at least {{n}} digits', { n: MIN_PIN }));
       return;
     }
+    sending.current = true;
+    onBeforeSubmit?.();
     try {
-      await login(userId, pinValue);
+      await login(selectedUserId, pin);
       onLoggedIn();
     } catch {
       // error is in the store
       setPin('');
+    } finally {
+      sending.current = false;
     }
   };
+  const submitRef = useRef(submitLogin);
+  submitRef.current = submitLogin;
+  useEffect(() => {
+    if (step !== 'pin' || pin.length < MIN_PIN) return;
+    const t = setTimeout(() => { void submitRef.current(); }, pin.length >= MAX_PIN ? 0 : TYPING_STOPPED_MS);
+    return () => clearTimeout(t);
+  }, [step, pin]);
 
   // Physical keyboard: type the PIN, Backspace to correct, Enter to sign in.
   useEffect(() => {
@@ -116,12 +135,11 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
     const onKey = (e: KeyboardEvent) => {
       if (e.key >= '0' && e.key <= '9') { e.preventDefault(); handlePinDigit(e.key); }
       else if (e.key === 'Backspace') { e.preventDefault(); handleBackspace(); }
-      else if (e.key === 'Enter') { e.preventDefault(); onBeforeSubmit?.(); submitLogin(selectedUserId, pin); }
+      else if (e.key === 'Enter') { e.preventDefault(); void submitRef.current(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, pin, selectedUserId, loading]);
+  }, [step]);
 
   const displayError = localError || error;
 
@@ -139,9 +157,9 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
 
         <div className="mb-8 text-center">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-white/10 mb-4">
-            <Coffee className="h-8 w-8 text-white" />
+            {retail ? <Store className="h-8 w-8 text-white" /> : <Coffee className="h-8 w-8 text-white" />}
           </div>
-          <h1 className="text-2xl font-bold text-white">{tx('POS Terminal')}</h1>
+          <h1 className="text-2xl font-bold text-white">{shopName || tx('POS Terminal')}</h1>
           <p className="text-slate-400 text-sm mt-1">{tx('Select your name to start')}</p>
           {offlineLogin && (
             <p className="text-amber-300 text-xs mt-2">{tx('Offline — signing in with the PIN saved on this device')}</p>
@@ -254,6 +272,14 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
           ⌫
         </button>
       </div>
+      <button
+        type="button"
+        onClick={() => { void submitLogin(); }}
+        disabled={loading || pin.length < MIN_PIN}
+        className="mt-3 h-14 w-[260px] rounded-xl bg-emerald-500 text-lg font-bold text-white transition-all hover:bg-emerald-400 disabled:opacity-40"
+      >
+        {tx('Sign in')}
+      </button>
 
       {loading && (
         <div className="mt-4 flex items-center gap-2 text-slate-400">

@@ -26,6 +26,7 @@ public class PosSettingsService {
 
     private final JdbcClient jdbc;
     private final PricingPolicy pricing;
+    private final ReceiptHeader receiptHeader;
     private com.inventoryerp.core.application.UomConversionService uom;
 
     /** R-series: pack quantities in the sales unit (setter: keeps the constructor unchanged). */
@@ -34,9 +35,10 @@ public class PosSettingsService {
         this.uom = uom;
     }
 
-    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing) {
+    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing, ReceiptHeader receiptHeader) {
         this.jdbc = jdbc;
         this.pricing = pricing;
+        this.receiptHeader = receiptHeader;
     }
 
     /** Finance accounts a POS tender may land in (cash, bank, mobile money + the card clearing account). */
@@ -294,6 +296,16 @@ public class PosSettingsService {
         return out;
     }
 
+    /**
+     * What a till reads when it starts: the settings, and the head and foot of its receipts, which it prints itself while
+     * the server cannot be reached.
+     */
+    public Map<String, Object> getTillSettings() {
+        Map<String, Object> out = getPosSettings();
+        out.put("receipt", receiptHeader.forTill());
+        return out;
+    }
+
     /** ADR-S098: this organisation's resolved POS capabilities. */
     public Map<String, Boolean> capabilities() {
         // #111: read on every order save — resolve from the module config only, not the whole settings payload.
@@ -329,6 +341,12 @@ public class PosSettingsService {
         return PosCapabilities.resolve(config.getOrDefault("posMode", "cafe"),
                 overrides instanceof Map<?, ?> m ? PosSql.map(m) : null,
                 Boolean.FALSE.equals(config.get("showClosingAmounts")));
+    }
+
+    /** The organisation's tills are a counter shop's ({@link PosCapabilities#counterShop}). */
+    public boolean counterShop(String organizationId) {
+        Map<String, Object> config = moduleConfig(organizationId);
+        return config != null && PosCapabilities.counterShop(config.get("posMode"));
     }
 
     /** {@code getPosSettings().sharedDrawer === true}. */

@@ -1,6 +1,6 @@
 // Customer dialog — search existing partners (isCustomer=true) or create a new one.
 import React, { useEffect, useState } from 'react';
-import { Search, UserPlus, User } from 'lucide-react';
+import { Search, UserPlus, User, UserX } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,9 +13,12 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onPick: (c: Customer) => void;
+  /** The customer on the sale now, and how to take them off it again. */
+  current?: { name: string } | null;
+  onClear?: () => void;
 }
 
-export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
+export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick, current, onClear }) => {
   const [q, setQ] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -33,6 +36,12 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
     if (!open) return;
     setQ(''); setName(''); setPhone(''); setEmail(''); setErr(null);
   }, [open]);
+
+  /** The walk-in customer stands for "nobody in particular": picked, the sale has no customer. */
+  const pick = (c: Customer) => {
+    if (c.code === 'WALKIN' && onClear) onClear(); else onPick(c);
+    onClose();
+  };
 
   const createAndAttach = async () => {
     if (!name.trim()) { setErr(tx('Name is required')); return; }
@@ -74,7 +83,7 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => { onPick(c); onClose(); }}
+                  onClick={() => pick(c)}
                   className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-slate-50 border-b last:border-b-0"
                 >
                   <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center">
@@ -118,6 +127,11 @@ export const CustomerDialog: React.FC<Props> = ({ open, onClose, onPick }) => {
         )}
 
         <DialogFooter>
+          {current && onClear ? (
+            <Button variant="outline" className="sm:me-auto" onClick={() => { onClear(); onClose(); }}>
+              <UserX className="me-1 h-4 w-4" /> {tx('Remove {{name}}', { name: current.name })}
+            </Button>
+          ) : null}
           <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
           {canCreate ? (
             <Button onClick={createAndAttach} disabled={busy || !name.trim()}>

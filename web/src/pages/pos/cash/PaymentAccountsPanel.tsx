@@ -22,7 +22,7 @@ import { useSessionReconciliation, type ReconAccount, type ReconCurrency } from 
 import { ccyAmount } from '@/features/pos/till-currency';
 import type { CashSession } from '../types';
 import { tx } from '@/lib/i18n/tx';
-import { dateAs } from '@/lib/format';
+import { dateTime } from '@/lib/format';
 
 import { orgCur } from '@/features/pos/currency';
 const num = (v: unknown) => {
@@ -218,13 +218,13 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
           <Tile
             label={tx('Opening float')}
             value={`${orgCur()} ${money(session.openingFloat)}`}
-            sub={`Open since ${session.openedAt ? dateAs(session.openedAt, { timeStyle: 'medium' }) : '—'}`}
+            sub={`${tx('Open since')} ${dateTime(session.openedAt)}`}
             icon={<span className="text-lg leading-none">💵</span>}
           />
           <Tile
             label={tx('Total sales')}
             value={`${orgCur()} ${money(salesTotal)}`}
-            sub={`${num(totals?.saleCount)} transactions · ${orgCur()} ${money(tenderTotal)} tendered`}
+            sub={tx('{{count}} transactions · {{amount}} tendered', { count: num(totals?.saleCount), amount: `${orgCur()} ${money(tenderTotal)}` })}
             icon={<span className="text-lg leading-none">🧾</span>}
           />
           <Tile
