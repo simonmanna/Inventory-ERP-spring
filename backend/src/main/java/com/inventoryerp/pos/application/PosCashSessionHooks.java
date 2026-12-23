@@ -28,6 +28,11 @@ public class PosCashSessionHooks implements CashSessionHooks {
     }
 
     @Override
+    public boolean blindSales() {
+        return !Boolean.FALSE.equals(settings.capabilities().get("blindSales"));
+    }
+
+    @Override
     public boolean counterShop(String organizationId) {
         return settings.counterShop(organizationId);
     }

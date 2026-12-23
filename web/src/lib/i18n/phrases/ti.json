@@ -54,6 +54,8 @@
   "-normal": "-ንቡር",
   "-report data.": "ጸብጻብ ዳታ።",
   "-report…": "-ጸብጻብ…",
+  "Also hide the sales totals of the open shift": "ጠቕላላ መሸጣ ናይቲ ክፉት ሽፍቲ እውን ሕባእ",
+  "On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.": "ጥረ ገንዘብ ጥራይ ኣብ ዝቕበል ሽፍቲ፣ መኽፈቲ ገንዘብን መሸጣን ብሓባር ኣብቲ መሳቢያ ክንደይ ክህሉ ከም ዝግባእ የርእዩ።",
   "—": "—",
   "— a locked period cannot be unlocked.": "— ዝተዓጽወ ግዜ ክኽፈት ኣይክእልን።",
   "— Accounting > Account Mappings": "— ሕሳብ > ምድባት ሕሳብ",

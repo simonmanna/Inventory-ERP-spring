@@ -407,6 +407,8 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
   }
 
   const t = report.totals;
+  /** W2b: on a blind close the server blanks these figures of an open shift. */
+  const hidden = (n: number | string | null | undefined) => (n == null ? tx('Hidden until the count') : fmt(n));
   /** What the count at the close said; only a finished shift has it. */
   const close = report as XReportType & { closingCounted?: string | null; closingDifference?: string | null; varianceReason?: string | null };
   const maxCategory = Math.max(1, ...report.byCategory.map((c) => Number(c.total)));
@@ -427,16 +429,15 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
       </div>
 
       <div className="pos-report-grid">
-        <ReportCard title={tx('Gross sales')} value={fmt(t.grossSales)} sub={`${tx('incl. tax')} · ${salesCount(t.saleCount)}`} />
+        <ReportCard title={tx('Gross sales')} value={hidden(t.grossSales)} sub={`${tx('incl. tax')} · ${salesCount(t.saleCount)}`} />
         {Number(t.refundedTotal ?? 0) > 0 ? (
           <ReportCard title={tx('Refunded')} value={fmt(t.refundedTotal)}
             sub={Number(t.noReceiptReturns ?? 0) > 0 ? tx('{{amount}} of it without a receipt', { amount: fmt(t.noReceiptReturns) }) : tx('incl. tax')} />
         ) : null}
-        <ReportCard title={tx('Net revenue')} value={fmt(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
+        <ReportCard title={tx('Net revenue')} value={hidden(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
         <ReportCard title={tx('Discounts')} value={fmt(t.discountTotal)} sub={tx('given this shift')} />
-        {/* W2b: with blind close the server hides the drawer figures of an open shift from a cashier. */}
-        <ReportCard title={tx('Cash collected')} value={t.cashCollected == null ? tx('Hidden until the count') : fmt(t.cashCollected)} sub={tx('cash taken into the drawer')} />
-        <ReportCard title={tx('Expected cash')} value={t.expectedCash == null ? tx('Hidden until the count') : fmt(t.expectedCash)} sub={tx('float + cash − refunds + cash in − cash out')} accent />
+        <ReportCard title={tx('Cash collected')} value={hidden(t.cashCollected)} sub={tx('cash taken into the drawer')} />
+        <ReportCard title={tx('Expected cash')} value={hidden(t.expectedCash)} sub={tx('float + cash − refunds + cash in − cash out')} accent />
         {kind === 'Z' && close.closingCounted != null ? (
           <>
             <ReportCard title={tx('Counted cash')} value={fmt(close.closingCounted)} sub={tx('in the drawer at the close')} />
@@ -458,7 +459,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
                 <div className="pos-report-bar-track">
                   <div className="pos-report-bar-fill" style={{ width: `${(Number(m.total) / maxMethod) * 100}%` }} />
                 </div>
-                <div className="pos-report-bar-value">{fmt(m.total)} ({m.count})</div>
+                <div className="pos-report-bar-value">{m.total == null ? hidden(null) : `${fmt(m.total)} (${m.count})`}</div>
               </div>
             ))
           )}
@@ -475,7 +476,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
                 <div className="pos-report-bar-track">
                   <div className="pos-report-bar-fill" style={{ width: `${(Number(c.total) / maxCategory) * 100}%` }} />
                 </div>
-                <div className="pos-report-bar-value">{fmt(c.total)} ({c.count})</div>
+                <div className="pos-report-bar-value">{hidden(c.total)} ({c.count})</div>
               </div>
             ))
           )}

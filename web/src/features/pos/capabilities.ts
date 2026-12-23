@@ -20,21 +20,23 @@ export interface PosCapabilities {
   priceOverride: boolean;
   /** R-series: the customer's sales pricelist prices POS lines. */
   pricelists: boolean;
+  /** A blind close hides the sales totals of the open shift too. No effect without `blindClose`. */
+  blindSales: boolean;
 }
 
-const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose', 'serviceCharge', 'tips', 'priceOverride', 'pricelists'];
+const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose', 'serviceCharge', 'tips', 'priceOverride', 'pricelists', 'blindSales'];
 
 const PROFILES: Record<string, boolean[]> = {
-  // tables courses kds autoFire hold seat blind service tips priceOverride pricelists
-  cafe: [true, false, true, true, true, false, false, false, false, false, false],
-  restaurant: [true, true, true, false, true, true, false, true, true, false, false],
-  takeaway: [false, false, true, true, true, false, false, false, false, false, false],
-  bar: [true, false, true, true, true, false, false, false, false, false, false],
-  retail: [false, false, false, true, true, false, true, false, false, true, true],
-  rental: [false, false, false, true, false, false, false, false, false, false, false],
+  // tables courses kds autoFire hold seat blind service tips priceOverride pricelists blindSales
+  cafe: [true, false, true, true, true, false, false, false, false, false, false, true],
+  restaurant: [true, true, true, false, true, true, false, true, true, false, false, true],
+  takeaway: [false, false, true, true, true, false, false, false, false, false, false, true],
+  bar: [true, false, true, true, true, false, false, false, false, false, false, true],
+  retail: [false, false, false, true, true, false, true, false, false, true, true, true],
+  rental: [false, false, false, true, false, false, false, false, false, false, false, true],
 };
 
-/** Labels for the settings page (blind close has a switch of its own there). */
+/** Labels for the settings page (blind close and blind sales have switches of their own there). */
 export const CAPABILITY_LABELS: Partial<Record<keyof PosCapabilities, string>> = {
   tables: tx('Tables and floor plan'),
   courses: tx('Courses (send each course to the kitchen)'),

@@ -18,6 +18,14 @@ public interface CashSessionHooks {
     }
 
     /**
+     * Whether a blind close hides the sales totals of the open shift too (the POS {@code blindSales} capability). Read
+     * only while {@link #blindClose} is on.
+     */
+    default boolean blindSales() {
+        return true;
+    }
+
+    /**
      * Till rehearsal (2026-12-22): whether the organisation's tills are a counter shop's, each selling for itself. A shift
      * then answers for its own parked sales, not for those of the whole branch.
      */

@@ -747,8 +747,7 @@ public class CashSessionService {
 
     /** The reconciliation a refused close answers with: without the drawer's cash when the caller closes blind. */
     private Map<String, Object> refusalView(Map<String, Object> session, Map<String, Object> reconciliation) {
-        return blindFor(session) ? SessionReconciliation.blind(reconciliation, session.get("drawerAccountId"))
-                : reconciliation;
+        return blindFor(session) ? blind(reconciliation, session) : reconciliation;
     }
 
     /** The single closing rule set (close, force-close, handover). */
@@ -1130,6 +1129,7 @@ public class CashSessionService {
     // ------------------------------------------------------------------ reads
 
     /** The open session on a register (or the caller's own), with register and movements; {@code null} when none. */
+    @SuppressWarnings("unchecked")
     public Map<String, Object> findOpen(String cashRegisterId) {
         return inTx(() -> {
             Map<String, Object> s = cashRegisterId != null
@@ -1143,6 +1143,9 @@ public class CashSessionService {
             s.put("cashRegister", SqlRows.one(jdbc.sql("SELECT * FROM \"CashRegister\" WHERE id = ?").param(s.get("cashRegisterId"))));
             s.put("movements", SqlRows.list(jdbc.sql("SELECT * FROM \"CashMovement\" WHERE \"cashSessionId\" = ?"
                     + " ORDER BY \"createdAt\" ASC").param(s.get("id"))));
+            if (blindFor(s)) {
+                CashSessionCurrencies.blindMovements((List<Map<String, Object>>) s.get("movements"));
+            }
             return s;
         });
     }
@@ -1244,6 +1247,10 @@ public class CashSessionService {
             List<Map<String, Object>> other = sessionCurrencies.movements(org(), sessionId);
             if (!other.isEmpty()) {
                 out.put("currencyMovements", other);
+            }
+            if (blindFor(s)) {
+                CashSessionCurrencies.blindMovements(rows);
+                CashSessionCurrencies.blindMovements(other);
             }
             return out;
         });
@@ -1439,7 +1446,7 @@ public class CashSessionService {
                         .params(organizationId, s.get("cashRegisterId")).query(Long.class).single() > 0) {
                     throw ApiException.badRequest("A shift is open on this register; bank the cash from that shift");
                 }
-                Map<String, Object> outcome = sessionCurrencies.bank(s, open, dto.currency(), amt, destination.id(),
+                Map<String, Object> outcome = sessionCurrencies.bank(s, open, blindFor(s), dto.currency(), amt, destination.id(),
                         dto.receivedAmount(), reason, shiftPostingDate(s));
                 audit.recordInTx(AuditInput.of("CashSession", (String) s.get("id"), "update", null, body("kind",
                         open ? "banking" : "banking_after_close", "currency", outcome.get("currency"), "amount",
@@ -1454,7 +1461,8 @@ public class CashSessionService {
             if ("open".equals(status)) {
                 BigDecimal onHand = computeExpected(s);
                 if (amt.compareTo(onHand) > 0) {
-                    throw ApiException.badRequest("Deposit " + plain(amt) + " exceeds cash on hand " + plain(onHand));
+                    throw ApiException.badRequest("Deposit " + plain(amt) + " exceeds cash on hand"
+                            + (blindFor(s) ? "" : " " + plain(onHand)));
                 }
                 String movementId = UUID.randomUUID().toString();
                 jdbc.sql("INSERT INTO \"CashMovement\" (id, \"organizationId\", \"cashSessionId\", \"movementType\", amount, reason,"
@@ -1688,7 +1696,10 @@ public class CashSessionService {
             BigDecimal gRefunds = BigDecimal.ZERO;
             BigDecimal gBanked = BigDecimal.ZERO;
             BigDecimal gAdjust = BigDecimal.ZERO;
+            boolean anyBlind = false;
             for (Map<String, Object> s : sessions) {
+                boolean blind = blindFor(s);
+                anyBlind |= blind;
                 BigDecimal sales = BigDecimal.ZERO;
                 BigDecimal payIns = BigDecimal.ZERO;
                 BigDecimal payOuts = BigDecimal.ZERO;
@@ -1733,17 +1744,20 @@ public class CashSessionService {
                         .query(String.class).optional().orElse(null);
                 rows.add(body("sessionId", s.get("id"), "cashRegisterName", s.get("register_name"),
                         "cashierName", cashier == null ? "(unknown)" : cashier, "openedAt", s.get("openedAt"),
-                        "closedAt", s.get("closedAt"), "openingFloat", plain(opening), "salesTotal", plain(sales),
-                        "payInsTotal", plain(payIns), "payOutsTotal", plain(payOuts), "refundsTotal", plain(refunds),
-                        "expectedCash", plain(expected), "actualCash", actual == null ? null : plain(actual),
+                        "closedAt", s.get("closedAt"), "openingFloat", plain(opening),
+                        "salesTotal", blind ? null : plain(sales),
+                        "payInsTotal", plain(payIns), "payOutsTotal", plain(payOuts), "refundsTotal", blind ? null : plain(refunds),
+                        "expectedCash", blind ? null : plain(expected), "actualCash", actual == null ? null : plain(actual),
                         "variance", variance == null ? null : plain(variance), "varianceReason", s.get("varianceReason"),
                         "bankedAmount", plain(banked)));
             }
             BigDecimal gExpected = gOpening.add(gSales).add(gPayIns).add(gAdjust).subtract(gPayOuts).subtract(gRefunds);
             return body("date", dateStr.trim().substring(0, Math.min(10, dateStr.trim().length())), "sessionCount", sessions.size(),
-                    "sessions", rows, "totals", body("openingFloat", plain(gOpening), "salesTotal", plain(gSales),
-                            "payInsTotal", plain(gPayIns), "payOutsTotal", plain(gPayOuts), "refundsTotal", plain(gRefunds),
-                            "bankedAmount", plain(gBanked), "adjustmentsTotal", plain(gAdjust), "expectedCash", plain(gExpected)));
+                    "sessions", rows, "totals", body("openingFloat", plain(gOpening),
+                            "salesTotal", anyBlind ? null : plain(gSales), "payInsTotal", plain(gPayIns), "payOutsTotal",
+                            plain(gPayOuts), "refundsTotal", anyBlind ? null : plain(gRefunds), "bankedAmount",
+                            plain(gBanked), "adjustmentsTotal", plain(gAdjust), "expectedCash",
+                            anyBlind ? null : plain(gExpected)));
         });
     }
 
@@ -1756,7 +1770,7 @@ public class CashSessionService {
                 throw ApiException.notFound("Session not found");
             }
             Map<String, Object> evidence = recon.reconcileSession(org(), s);
-            return blindFor(s) ? SessionReconciliation.blind(evidence, s.get("drawerAccountId")) : evidence;
+            return blindFor(s) ? blind(evidence, s) : evidence;
         });
     }
 
@@ -1774,6 +1788,18 @@ public class CashSessionService {
         }
         CashSessionHooks h = hooks.getIfAvailable();
         return h != null && h.blindClose();
+    }
+
+    /** The evidence of an open shift as a caller who closes blind ({@link #blindFor}) may see it. */
+    public Map<String, Object> blind(Map<String, Object> evidence, Map<String, Object> session) {
+        CashSessionHooks h = hooks.getIfAvailable();
+        return SessionReconciliation.blind(evidence, session.get("drawerAccountId"), h == null || h.blindSales());
+    }
+
+    /** Whether the register has an open shift whose cash the caller must not be told ({@link #blindFor}). */
+    public boolean blindOnRegister(String registerId) {
+        return inTx(() -> blindFor(SqlRows.one(jdbc.sql("SELECT * FROM \"CashSession\" WHERE \"organizationId\" = ?"
+                + " AND \"cashRegisterId\" = ? AND status = 'open' LIMIT 1").params(org(), registerId))));
     }
 
     /** {@link #expectedCash} for the caller: {@code null} when the caller closes blind ({@link #blindFor}). */

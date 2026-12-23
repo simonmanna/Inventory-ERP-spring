@@ -103,13 +103,14 @@ export interface CashRegister {
 export interface CashMovementItem {
   id: string;
   movementType: string;
-  amount: string;
+  amount: string | null;
   reason: string | null;
   paymentMethod: string | null;
   paymentReference: string | null;
   performedBy: string | null;
   createdAt: string;
-  runningTotal: string;
+  /** Null, as the amount of a sale, a refund or change, on an open shift the caller closes blind. */
+  runningTotal: string | null;
 }
 
 /** ADR-S106: a movement of a drawer of another currency. `amount` is in `currency`; an adjustment is signed. */
@@ -117,14 +118,15 @@ export interface CurrencyMovementItem {
   id: string;
   currency: string;
   movementType: string;
-  amount: string;
+  amount: string | null;
   baseAmount: string;
   reason: string | null;
   paymentMethod: string | null;
   paymentReference: string | null;
   performedBy: string | null;
   createdAt: string;
-  runningTotal: string;
+  /** Null, as the amount of a sale, a refund or change, on an open shift the caller closes blind. */
+  runningTotal: string | null;
 }
 
 export interface SessionDetail {
