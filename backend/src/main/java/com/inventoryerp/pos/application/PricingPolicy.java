@@ -170,7 +170,7 @@ public class PricingPolicy {
                     problem = "no manager approval";
                 } else {
                     try {
-                        overrides.verifyOperationApproval(overrideById, PosSql.str(input, "overridePin"), "discount");
+                        verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "discount");
                     } catch (RuntimeException e) {
                         problem = "manager approval not verified";
                     }
@@ -194,7 +194,7 @@ public class PricingPolicy {
             if (overrideById == null || overrideById.isEmpty()) {
                 throw ApiException.forbidden("This discount requires manager approval and PIN");
             }
-            verifyKind(overrideById, PosSql.str(input, "overridePin"), "discount", "price_change");
+            verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "discount");
         }
         return v.maxDiscountPercent();
     }
@@ -271,7 +271,7 @@ public class PricingPolicy {
                 problem = "price change without manager approval";
             } else {
                 try {
-                    verifyKind(overrideById, PosSql.str(input, "overridePin"), "price_change", "discount");
+                    verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "price_change");
                 } catch (RuntimeException e) {
                     problem = "price change approval not verified";
                 }
@@ -293,24 +293,42 @@ public class PricingPolicy {
         if (overrideById == null || overrideById.isEmpty()) {
             throw ApiException.forbidden("This price change requires manager approval and PIN");
         }
-        verifyKind(overrideById, PosSql.str(input, "overridePin"), "price_change", "discount");
+        verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "price_change");
         if (input != null) {
             input.put(PRICE_OVERRIDE_BY, overrideById);
         }
     }
 
+    /** What a manager can approve on one sale: a discount, a changed price, selling below cost. */
+    private static final java.util.Set<String> SALE_KINDS = java.util.Set.of("discount", "price_change",
+            PosBelowCost.APPROVAL);
+
     /**
-     * Verifies a manager approval for {@code kind}. A sale's one transaction-bound approval may have been granted for
-     * the {@code sibling} kind (a bill with both a discount and a price change): the same manager then also needs the
-     * approver right of {@code kind}.
+     * Verifies a manager's approval of {@code kind} on a sale. A sale carries one transaction-bound approval for all
+     * that needs one on it, given for the kind the till asked for: the same manager then also needs the approver right
+     * of {@code kind}.
      */
-    private void verifyKind(String managerId, String pin, String kind, String sibling) {
+    void verifySaleApproval(String managerId, String pin, String kind) {
         com.inventoryerp.kernel.idempotency.BusinessOutcome.Operation op =
                 com.inventoryerp.kernel.idempotency.BusinessOutcome.current();
-        if (op != null && managerId.equals(op.approvedById()) && sibling.equals(op.approvedKind())) {
+        if (op != null && managerId.equals(op.approvedById()) && op.approvedKind() != null
+                && SALE_KINDS.contains(op.approvedKind())) {
             overrides.assertCanOverride(managerId, kind);
             return;
         }
         overrides.verifyOperationApproval(managerId, pin, kind);
+    }
+
+    /** A sale that names an approver must carry a real approval of it, whatever it was given for. */
+    void verifyNamedApprover(Map<String, Object> input) {
+        String managerId = PosSql.str(input, "overrideById");
+        if (!PosSql.truthy(managerId)) {
+            return;
+        }
+        com.inventoryerp.kernel.idempotency.BusinessOutcome.Operation op =
+                com.inventoryerp.kernel.idempotency.BusinessOutcome.current();
+        boolean granted = op != null && managerId.equals(op.approvedById()) && op.approvedKind() != null
+                && SALE_KINDS.contains(op.approvedKind());
+        verifySaleApproval(managerId, PosSql.str(input, "overridePin"), granted ? op.approvedKind() : "discount");
     }
 }

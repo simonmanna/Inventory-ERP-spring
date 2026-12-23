@@ -5,6 +5,7 @@ import DeviceSyncBadge from './DeviceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PosLogoffButton } from './PosLogoffButton';
 import { useSaleQuote } from '@/features/pos/use-sale-quote';
+import { approvalAsked, approvalsNeeded, belowCostRow, givenReason, namedIn } from '@/features/pos/sale-approval';
 import { cartLinePayload, cartSignature, draftPricing, draftRestore, serverLineToCart } from '@/features/pos/cart-payload';
 import { useAuthStore } from '@/stores/auth.store';
 /**
@@ -48,7 +49,7 @@ import type { TipInput } from '@/features/pos/tips';
 import { DiscountDialog } from './DiscountDialog';
 import { LineDiscountDialog } from './LineDiscountDialog';
 import { CustomerDialog } from './CustomerDialog';
-import { OverrideDialog } from './OverrideDialog';
+import { OverrideDialog, type OverrideKind, type OverrideResult } from './OverrideDialog';
 import { PinConfirmDialog } from './PinConfirmDialog';
 import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
@@ -77,7 +78,7 @@ import {
 } from '@/features/tables/utils';
 import { usePosSignals } from '@/features/pos/realtime';
 import { resolveCapabilities, terminalShell, isPriceMovedError, isStaleOrderError } from '@/features/pos/capabilities';
-import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
+import { cashRuleFor, cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
 import {
@@ -134,6 +135,9 @@ import { tx } from '@/lib/i18n/tx';
 import { PageLoading } from '@/components/page-loading';
 
 const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
+
+/** What the approval window says besides the kind of approval. */
+type OverrideMore = Pick<React.ComponentProps<typeof OverrideDialog>, 'title' | 'details' | 'alsoKinds' | 'initialReason'>;
 
 /** Stable signature of an order's line-set — used to detect cart⇄server drift
  * so auto-save only fires on a real change (and never loops with the loader). */
@@ -281,8 +285,9 @@ const TerminalPage: React.FC = () => {
   const [showPayment, setShowPayment] = useState(false);
 
   /* ============== Manager override ============== */
-  const [overrideKind, setOverrideKind] = useState<'discount' | 'void' | 'manual_refund' | null>(null);
-  const [overrideResolver, setOverrideResolver] = useState<((result: {managerId: string; pin: string} | null) => void) | null>(null);
+  const [overrideKind, setOverrideKind] = useState<OverrideKind | null>(null);
+  const [overrideMore, setOverrideMore] = useState<OverrideMore>({});
+  const [overrideResolver, setOverrideResolver] = useState<((result: OverrideResult | null) => void) | null>(null);
 
   /* ============== PIN confirm (item delete) ============== */
   const [showPinConfirm, setShowPinConfirm] = useState(false);
@@ -466,10 +471,11 @@ const TerminalPage: React.FC = () => {
   const transactionDiscountAmount = useCartStore((s) => s.transactionDiscountAmount);
   const transactionDiscountReason = useCartStore((s) => s.transactionDiscountReason);
   const estimatedTotal = useCartStore(selectTotal);
-  const saleQuote = useSaleQuote();
+  const saleQuote = useSaleQuote(session?.id);
   const total = saleQuote.data?.total ?? estimatedTotal;
   /* W2b: cash rounding on the cafe / restaurant till too — the server's cashTotal, or offline the same rounding. */
   const cashTotal = cashTotalFor(total, saleQuote.data?.rounding, (posSettings as any)?.retail?.cashRounding, serverUnreachable());
+  const cashRule = cashRuleFor(saleQuote.data?.rounding, (posSettings as any)?.retail?.cashRounding, serverUnreachable());
   /* ADR-S099: the service charge the server quote carries (restaurant table bills), shown as its own line. */
   const serviceChargeRow = saleQuote.data?.serviceCharge
     ? { label: saleQuote.data.serviceCharge.label, amount: Number(saleQuote.data.serviceCharge.amount) }
@@ -1307,18 +1313,36 @@ const TerminalPage: React.FC = () => {
   const onInc = (line: CartLine) => setQuantity(line.lineId, line.quantity + 1);
   const onDec = (line: CartLine) => setQuantity(line.lineId, line.quantity - 1);
   /* ============== Manager override helper ============== */
-  const requestOverride = useCallback((kind: 'discount' | 'void' | 'manual_refund'): Promise<{managerId: string; pin: string} | null> => {
-    return new Promise<{managerId: string; pin: string} | null>((resolve) => {
+  const requestOverride = useCallback((kind: OverrideKind, more: OverrideMore = {}): Promise<OverrideResult | null> => {
+    return new Promise<OverrideResult | null>((resolve) => {
       setOverrideKind(kind);
+      setOverrideMore(more);
       setOverrideResolver(() => resolve);
     });
   }, []);
 
-  const onOverrideVerified = (result: {managerId: string; pin: string} | null) => {
+  const onOverrideVerified = (result: OverrideResult | null) => {
     if (overrideResolver) overrideResolver(result);
     setOverrideKind(null);
+    setOverrideMore({});
     setOverrideResolver(null);
   };
+
+  /**
+   * A manager's approval, with the reason, to sell what the server says is below cost. The same answer covers a discount
+   * over the limit, so nobody types a PIN twice. `named`: the items the server named, when the quote did not.
+   */
+  const askBelowCost = useCallback((named = '') => {
+    const authority = saleQuote.data?.authority;
+    const below = authority?.belowCostLines ?? [];
+    const rows = lines.filter((_, i) => below.includes(i)).map((l) => belowCostRow(l, billPriced, fmt));
+    return requestOverride('below_cost', {
+      title: tx('Manager approval: selling below cost'),
+      details: rows.length ? rows : named ? [named] : undefined,
+      alsoKinds: approvalsNeeded({ lines, authority, mayChangePrice: true }).filter((k) => k !== 'below_cost'),
+      initialReason: givenReason(lines, below, transactionDiscountReason),
+    });
+  }, [saleQuote.data, lines, billPriced, transactionDiscountReason, requestOverride]);
 
   /* ============== Taking a line off the order ==============
    * Delete and Void are the same act with different words on the button, so
@@ -1666,14 +1690,17 @@ const TerminalPage: React.FC = () => {
       await retry(input);
       return true;
     }
-    if (/manager (override|approval)/i.test(msg) && !input.overrideById) {
-      const result = await requestOverride('discount');
+    const asked = approvalAsked(msg);
+    const belowCost = asked === 'below_cost' || (!!asked && !!saleQuote.data?.authority?.belowCostLines?.length);
+    // An approval given for the discount says nothing about a line below cost: that one needs its reason too.
+    if (asked && (!input.overrideById || (belowCost && !input.belowCostReason))) {
+      const result = belowCost ? await askBelowCost(asked === 'below_cost' ? namedIn(msg) : '') : await requestOverride(asked);
       if (!result) return false;
-      await retry({ ...input, overrideById: result.managerId, overridePin: result.pin });
+      await retry({ ...input, overrideById: result.managerId, overridePin: result.pin, belowCostReason: result.reason });
       return true;
     }
     return false;
-  }, [requestDiscountReason, requestOverride]);
+  }, [requestDiscountReason, requestOverride, askBelowCost, saleQuote.data]);
 
   /* A settle that was sent and got no answer (`keptOnDevice`) is already safe:
    * `submitSaleOperation` wrote the operation envelope to IndexedDB BEFORE the
@@ -1708,13 +1735,13 @@ const TerminalPage: React.FC = () => {
     finish();
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode; tip?: TipInput }) => {
     // Offline the quote cannot be had; the cart total stands in and the queued
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
     const isCredit = input.settleMode === 'credit';
     /* W2b: a bill paid (partly) in cash is invoiced at its cash-rounded total, as on the retail till. */
-    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal);
+    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal, cashRule);
     /** For the receipt this till prints itself when the server cannot be reached. */
     const handedOver = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0) + (input.changeValue ?? 0);
     const paidOffline: BillPaid | undefined = isCredit ? undefined : {
@@ -1758,7 +1785,7 @@ const TerminalPage: React.FC = () => {
         await saveFirst();
         const res = await settleTabMut.mutateAsync({
           tableId,
-          overrideById: input.overrideById, overridePin: input.overridePin,
+          overrideById: input.overrideById, overridePin: input.overridePin, belowCostReason: input.belowCostReason,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
           change: input.change,
@@ -1823,6 +1850,7 @@ const TerminalPage: React.FC = () => {
           discountReason: transactionDiscountReason,
           overrideById: input.overrideById,
           overridePin: input.overridePin,
+          belowCostReason: input.belowCostReason,
           cashSessionId: session?.id,
           settleMode: input.settleMode,
           partnerId: customer?.id,
@@ -1899,6 +1927,7 @@ const TerminalPage: React.FC = () => {
       discountReason: transactionDiscountReason,
       overrideById: input.overrideById,
       overridePin: input.overridePin,
+      belowCostReason: input.belowCostReason,
       cashSessionId: session?.id,
       branchId: undefined,
       reference: undefined,
@@ -2612,7 +2641,7 @@ const TerminalPage: React.FC = () => {
         total={total}
         effectiveDiscountPercent={Math.max(transactionDiscountPercent, ...lines.map((l) => l.discountPercent))}
         storeCreditBalance={storeCredit?.balance ?? 0}
-        onRequestOverride={requestOverride}
+        onRequestOverride={(kind) => (saleQuote.data?.authority?.belowCostLines?.length ? askBelowCost() : requestOverride(kind))}
         onClose={() => { setShowPayment(false); setIsTabSettle(false); }}
         onSettle={onSettle}
         creditEnabled={!!customer?.id}
@@ -2621,7 +2650,7 @@ const TerminalPage: React.FC = () => {
         creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
         tipsEnabled={caps.tips}
-        cashTotal={cashTotal !== total ? cashTotal : undefined}
+        cashTotal={cashTotal !== total ? cashTotal : undefined} cashRule={cashRule}
         giftCardsEnabled
         offline={serverUnreachable()}
         overrideThresholdPercent={discountTier1}
@@ -2631,6 +2660,7 @@ const TerminalPage: React.FC = () => {
       <OverrideDialog
         open={!!overrideKind}
         kind={overrideKind ?? 'discount'}
+        {...overrideMore}
         onClose={() => onOverrideVerified(null)}
         onVerified={onOverrideVerified}
       />

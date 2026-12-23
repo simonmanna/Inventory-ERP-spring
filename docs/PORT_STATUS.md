@@ -2538,6 +2538,19 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
   `PosTillW3IT.dropTargets`; web `priced-cart`, `sale-approval`, `till-search`, `offline-sales`, `bill-text`,
   `landing-page`, `w3-till`, `retail-till`, `capabilities`, `currency-drawers`, `print-ticket`, `kept-shift`, `offline-queue`
 
+### Below-cost approval, cash rounding, handover record (2026-12-23, owner decisions; `docs/spec/pos-retail.md`; no migration)
+- [x] GET /api/v1/pos/reports/below-cost-sales — PosReportsController.belowCostSales (new, `pos:reports`)
+- [x] GET /api/v1/pos/reports/shift-handovers — PosReportsController.shiftHandovers (new, `pos:reports`)
+- [x] `retail.belowCostRequiresApproval` (off by default): a line below cost needs a manager and a reason, at every till and
+  for a split bill (`belowCostReason`; approval kind `below_cost`); the quote names the lines (`authority.belowCostLines`)
+- [x] Cash rounding rounds the part paid in cash only, refunds and returns without a receipt too; a return takes the rounding
+  of its bill along (`lines[].lineKind`); the quote says how (`rounding.mode`)
+- [x] Web tills: one window for approval and reason, two reports (*Sales Below Cost*, *Shift Handovers*), the handover slip
+- [x] The handover window: a manager who opens it on a cashier's shift is its approver; an empty count is refused
+- [x] Changes of the till settings are in the audit trail
+- Tests: `PosBelowCostIT` (12), `PosCashRoundingIT` (8); web `sale-approval`, `retail-till`, `retail-extras`,
+  `offline-queue`, `handover-start`, `handover-slip`
+
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 
 No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.

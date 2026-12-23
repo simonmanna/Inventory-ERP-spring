@@ -71,6 +71,18 @@ describe('sales on their way to the server', () => {
     expect(await listFailed()).toEqual([]);
   });
 
+  it('a manager approves what the sale is: below cost with its reason, else the discount', async () => {
+    post.mockImplementation(async (url: string) => (url === '/pos/operation-approval' ? { data: { approvalToken: 't' } } : answer('INV-9')));
+    const asked = () => post.mock.calls.filter(([url]) => url === '/pos/operation-approval').map(([, body]) => body);
+    await submitSaleOperation('/pos/checkout', { lines: [], overrideById: 'm1', overridePin: '1234', belowCostReason: 'Short date' }, 'key-bc');
+    await submitSaleOperation('/pos/checkout', { lines: [], overrideById: 'm1', overridePin: '1234' }, 'key-dc');
+    expect(asked().map((b) => b.overrideKind)).toEqual(['below_cost', 'discount']);
+    expect(asked()[0].payload.belowCostReason).toBe('Short date'); // the approval is for this very reason
+    const [, paid] = post.mock.calls.find(([url]) => url === '/pos/checkout')!;
+    expect(paid).toMatchObject({ belowCostReason: 'Short date', approvalToken: 't' });
+    expect(paid.overridePin).toBeUndefined(); // the PIN is not kept with the sale
+  });
+
   describe('a failure says what became of the payment', () => {
     const failure = (key: string, body: object = { lines: [] }) => submitSaleOperation('/pos/checkout', body, key).then(() => null, (e) => e);
     const failing = (method: 'add' | 'put', store: string) => {

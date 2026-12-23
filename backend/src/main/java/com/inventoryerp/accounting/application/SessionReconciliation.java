@@ -586,14 +586,17 @@ public class SessionReconciliation {
         for (Map<String, Object> r : refundEvents) {
             refundedTotal = refundedTotal.add(SqlRows.dec(r, "amount"));
             if (r.get("items") instanceof JsonNode items && items.isArray()) {
+                BigDecimal tax = BigDecimal.ZERO;
                 for (JsonNode it : items) {
-                    refundedRevenue = refundedRevenue.add(num(it.get("subtotal")));
-                    refundedTax = refundedTax.add(num(it.get("taxAmount")));
+                    tax = tax.add(num(it.get("taxAmount")));
                 }
+                refundedTax = refundedTax.add(tax);
+                // like a bill's own rounding line, what the refund was rounded by is part of its revenue
+                refundedRevenue = refundedRevenue.add(SqlRows.dec(r, "amount").subtract(tax));
             }
         }
         // Goods taken back without a receipt take revenue and tax back too, without a PosRefund row
-        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT coalesce(sum(subtotal), 0) AS revenue,"
+        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT coalesce(sum(amount - \"taxAmount\"), 0) AS revenue,"
                 + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(amount), 0) AS total FROM \"PosNoReceiptReturn\""
                 + " WHERE \"organizationId\" = ? AND \"cashSessionId\" = ?").params(organizationId, sessionId));
         BigDecimal noReceiptTotal = SqlRows.dec(noReceipt, "total");

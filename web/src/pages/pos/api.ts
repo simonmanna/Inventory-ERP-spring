@@ -41,6 +41,7 @@ import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
   ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
+  BelowCostRow, ShiftHandoverRow,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -630,6 +631,8 @@ export interface CheckoutBody {
   discountReason?: string;
   overrideById?: string;
   overridePin?: string;
+  /** Why the sale goes below cost (with a manager's approval). */
+  belowCostReason?: string;
   cashSessionId?: string;
   branchId?: string;
   reference?: string;
@@ -722,6 +725,8 @@ export function useSettleTab() {
       expectedTotal?: number; expectedVersion?: number;
       overrideById?: string;
       overridePin?: string;
+      /** Why the sale goes below cost (with a manager's approval). */
+      belowCostReason?: string;
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
@@ -811,6 +816,8 @@ export function useSettleOrder() {
       expectedTotal?: number; expectedVersion?: number;
       overrideById?: string;
       overridePin?: string;
+      /** Why the sale goes below cost (with a manager's approval). */
+      belowCostReason?: string;
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
@@ -1008,7 +1015,7 @@ export function useSendToKitchen() {
 
 export function useVerifyOverride() {
   return useMutation({
-    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' | 'no_sale' | 'cash_out' }) =>
+    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' | 'below_cost' | 'no_sale' | 'cash_out' }) =>
       (await api.post('/pos/override/verify', body)).data,
   });
 }
@@ -1125,6 +1132,30 @@ export function useWaiterReport(fromDate: string, toDate: string, filters: Repor
   return useQuery({
     queryKey: ['pos-reports', 'waiter-report', fromDate, toDate, filterKey(filters)],
     queryFn: async () => (await api.get('/pos/reports/waiter-report', { params: { fromDate, toDate, ...clean(filters) } })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** The lines sold below cost in these days, with their reasons and approvals. */
+export function useBelowCostSales(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { waiterId, search } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'below-cost-sales', fromDate, toDate, filterKey({ waiterId, search })],
+    queryFn: async () => (await api.get<BelowCostRow[]>('/pos/reports/below-cost-sales', {
+      params: { fromDate, toDate, ...clean({ search }), cashierId: waiterId?.trim() || undefined },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** The shifts handed over in these days: who to whom, approved by whom, and the cash. */
+export function useShiftHandovers(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { registerId } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'shift-handovers', fromDate, toDate, filterKey({ registerId })],
+    queryFn: async () => (await api.get<ShiftHandoverRow[]>('/pos/reports/shift-handovers', {
+      params: { fromDate, toDate, ...clean({ registerId }) },
+    })).data,
     enabled: !!fromDate && !!toDate && enabled,
   });
 }
@@ -1672,9 +1703,14 @@ export function useSettleSplitBill() {
       cashSessionId?: string;
       expectedTotal?: number;
       tip?: TipInput;
+      /** A manager's approval of this bill (a line below cost, a discount over the limit). */
+      overrideById?: string;
+      overridePin?: string;
+      belowCostReason?: string;
       _idemKey?: string;
     }) => {
       const body = {
+        overrideById: vars.overrideById, overridePin: vars.overridePin, belowCostReason: vars.belowCostReason,
         tenders: vars.tenders,
         paymentMethod: vars.paymentMethod,
         amountTendered: vars.amountTendered,

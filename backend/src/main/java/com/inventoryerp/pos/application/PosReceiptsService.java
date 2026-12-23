@@ -357,7 +357,7 @@ public class PosReceiptsService {
         PosServiceCharge.Charge charge = priced == null ? null : priced.charge();
         // R-series: the pre-bill shows the bill in whole currency units, as the settle will invoice it.
         PosRounding.Rounded rounded = priced == null || rounding == null ? null
-                : rounding.apply(priced.chargedInputs(), priced.withCharge(), false, false);
+                : rounding.apply(priced.chargedInputs(), priced.withCharge(), PosRounding.Paid.NO_CASH, false);
         if (charge != null || rounded != null && rounded.hasLine()) {
             com.inventoryerp.invoicing.application.DocumentBuilderService.Totals t = rounded != null ? rounded.totals()
                     : charge.totals();

@@ -19,7 +19,7 @@ import { PaymentDialog } from './PaymentDialog';
 import { DiscountDialog } from './DiscountDialog';
 import { LineDiscountDialog } from './LineDiscountDialog';
 import { CustomerDialog } from './CustomerDialog';
-import { OverrideDialog, type OverrideKind } from './OverrideDialog';
+import { OverrideDialog, type OverrideKind, type OverrideResult } from './OverrideDialog';
 import { PinConfirmDialog } from './PinConfirmDialog';
 import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
@@ -67,8 +67,8 @@ import { isProductCode, matchNames, rankByName } from '@/features/pos/name-searc
 import { usePricedCart } from '@/features/pos/use-priced-cart';
 import { chargedPrices, pricesMoved } from '@/features/pos/priced-cart';
 import { asCopy, finishPrint, isAlreadyPrinted, type PrintAnswer } from '@/features/pos/print-ticket';
-import { approvalFor, approvalsNeeded, reasonMissing, type ApprovalKind, type SaleApproval } from '@/features/pos/sale-approval';
-import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
+import { approvalAsked, approvalFor, approvalsNeeded, belowCostRow, givenReason, namedIn, reasonMissing, type ApprovalKind, type SaleApproval } from '@/features/pos/sale-approval';
+import { cashRuleFor, cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { QtyDropTracker, checkoutLine, lineVoidLine, serialsNeeded, shouldFallbackToCheckout } from '@/features/pos/retail-sale';
 import { recordLineVoid } from '@/features/pos/line-voids';
 import { removePending } from '@/features/pos/offline-queue';
@@ -113,9 +113,6 @@ const GRID_CAP = 120;
 
 /** A refusal raised by this terminal itself (never "the server could not be reached"). */
 const localRefusal = (message: string) => Object.assign(new Error(message), { response: { status: 400, data: { message } } });
-
-/** Server asked for a manager's approval (discount / price) — collect one and retry. */
-const needsApproval = (msg: string) => /manager (override|approval)/i.test(msg);
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto
   ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
@@ -288,7 +285,8 @@ const RetailTerminal: React.FC = () => {
   const [overrideKind, setOverrideKind] = useState<OverrideKind | null>(null);
   const [overrideTitle, setOverrideTitle] = useState<string | undefined>(undefined);
   const [overrideDetails, setOverrideDetails] = useState<string[] | undefined>(undefined);
-  const [overrideResolver, setOverrideResolver] = useState<((result: {managerId: string; pin: string} | null) => void) | null>(null);
+  const [overrideMore, setOverrideMore] = useState<{ alsoKinds?: OverrideKind[]; initialReason?: string }>({});
+  const [overrideResolver, setOverrideResolver] = useState<((result: OverrideResult | null) => void) | null>(null);
 
   /* ============== PIN confirm (item delete) ============== */
   const [showPinConfirm, setShowPinConfirm] = useState(false);
@@ -366,7 +364,7 @@ const RetailTerminal: React.FC = () => {
   const transactionDiscountAmount = useCartStore((s) => s.transactionDiscountAmount);
   const transactionDiscountReason = useCartStore((s) => s.transactionDiscountReason);
   const estimatedTotal = useCartStore(selectTotal);
-  const saleQuote = useSaleQuote();
+  const saleQuote = useSaleQuote(session?.id);
   const total = saleQuote.data?.total ?? estimatedTotal;
   const quoteRef = useRef(saleQuote);
   quoteRef.current = saleQuote;
@@ -397,6 +395,7 @@ const RetailTerminal: React.FC = () => {
   const retail = posSettings?.retail;
   /* Cash rounding (R-series): the server's cashTotal, or offline the same rounding from settings. */
   const cashTotal = cashTotalFor(total, saleQuote.data?.rounding, retail?.cashRounding, serverUnreachable());
+  const cashRule = cashRuleFor(saleQuote.data?.rounding, retail?.cashRounding, serverUnreachable());
 
   /* ============== Mutations ============== */
   const checkout = useCheckout();
@@ -669,20 +668,23 @@ const RetailTerminal: React.FC = () => {
   useEffect(() => () => { clearTimeout(qtyFlushTimer.current); }, []);
 
   /* ============== Manager override helper ============== */
-  const requestOverride = useCallback((kind: OverrideKind, title?: string, details?: string[]): Promise<{managerId: string; pin: string} | null> => {
-    return new Promise<{managerId: string; pin: string} | null>((resolve) => {
+  const requestOverride = useCallback((kind: OverrideKind, title?: string, details?: string[],
+    more: { alsoKinds?: OverrideKind[]; initialReason?: string } = {}): Promise<OverrideResult | null> => {
+    return new Promise<OverrideResult | null>((resolve) => {
       setOverrideKind(kind);
       setOverrideTitle(title);
       setOverrideDetails(details);
+      setOverrideMore(more);
       setOverrideResolver(() => resolve);
     });
   }, []);
 
-  const onOverrideVerified = (result: {managerId: string; pin: string} | null) => {
+  const onOverrideVerified = (result: OverrideResult | null) => {
     if (overrideResolver) overrideResolver(result);
     setOverrideKind(null);
     setOverrideTitle(undefined);
     setOverrideDetails(undefined);
+    setOverrideMore({});
     setOverrideResolver(null);
   };
 
@@ -1134,26 +1136,41 @@ const RetailTerminal: React.FC = () => {
     }
   }, [scanQueue]);
 
-  /** One question for everything `kinds` names; a changed price is shown as it was and as it is now. */
-  const askApproval = async (kinds: ApprovalKind[]): Promise<boolean> => {
+  /** What a manager has to approve about the cart as the server last priced it. */
+  const needed = (cart: readonly CartLine[]) => approvalsNeeded({ lines: cart, authority: quoteRef.current.data?.authority, mayChangePrice });
+
+  /**
+   * One question for everything `kinds` names; a changed price is shown as it was and as it is now, a line below cost
+   * with what it brings in (never what it costs). `named`: the items the server named, when the quote did not.
+   */
+  const askApproval = async (kinds: ApprovalKind[], named?: string): Promise<boolean> => {
     const authority = quoteRef.current.data?.authority;
-    const cart = useCartStore.getState().lines;
+    const { lines: cart, transactionDiscountReason: saleReason } = useCartStore.getState();
     const given = {
       percent: Math.round(Number(authority?.maxDiscountPercent ?? 0) * 100) / 100, amount: fmt(authority?.discountAmount ?? 0),
     };
-    const title = !kinds.includes('discount') ? tx('Manager approval: changed price')
+    const belowCost = kinds.includes('below_cost');
+    const below = belowCost ? authority?.belowCostLines ?? [] : [];
+    const title = belowCost ? tx('Manager approval: selling below cost')
+      : !kinds.includes('discount') ? tx('Manager approval: changed price')
       : kinds.includes('price_change') ? tx('Manager approval: changed price and {{percent}}% discount, {{amount}} in all', given)
         : tx('Manager approval: {{percent}}% discount, {{amount}} in all', given);
     const key = orderSig(cart);
     // A changed line holds the new price only; the one before it comes with the quote.
     const priced = quoteRef.current.data?.baseLines;
-    const result = await requestOverride(kinds[0], title, cart.flatMap((l, i) => {
-      if (l.overridePrice == null) return [];
+    const rows = cart.flatMap((l, i) => {
       const before = priced?.length === cart.length ? priced[i].originalUnitPrice : null;
-      return [`${l.name}: ${before == null ? '' : `${fmt(before)} → `}${fmt(l.overridePrice)}`];
-    }));
+      const changed = l.overridePrice == null ? [] : [`${l.name}: ${before == null ? '' : `${fmt(before)} → `}${fmt(l.overridePrice)}`];
+      return below.includes(i) ? [belowCostRow(l, pricedRef.current, fmt), ...changed] : changed;
+    });
+    if (belowCost && kinds.includes('discount')) rows.push(tx('{{percent}}% discount, {{amount}} in all', given));
+    if (belowCost && !below.length && named) rows.unshift(named);
+    const result = await requestOverride(kinds[0], title, rows, {
+      alsoKinds: kinds.slice(1),
+      initialReason: belowCost ? givenReason(cart, below, saleReason) : undefined,
+    });
     if (!result) return false;
-    approval.current = { key, managerId: result.managerId, pin: result.pin };
+    approval.current = { key, managerId: result.managerId, pin: result.pin, belowCostReason: result.reason };
     return true;
   };
 
@@ -1180,8 +1197,10 @@ const RetailTerminal: React.FC = () => {
         orderDiscount: st.transactionDiscountType === 'fixed_amount' ? st.transactionDiscountAmount : st.transactionDiscountPercent,
       })) { payAfterReason.current = true; setShowDiscountReason(true); return; }
       if (!serverUnreachable()) {
-        const kinds = approvalsNeeded({ lines: cart, authority: quoteRef.current.data?.authority, mayChangePrice });
-        if (kinds.length > 0 && !approvalFor(approval.current, orderSig(cart)) && !(await askApproval(kinds))) {
+        const kinds = needed(cart);
+        const given = approvalFor(approval.current, orderSig(cart));
+        const answered = !!given && (!!given.belowCostReason || !kinds.includes('below_cost'));
+        if (kinds.length > 0 && !answered && !(await askApproval(kinds))) {
           toast.info(tx('This sale needs a manager\'s approval before payment.'));
           return;
         }
@@ -1241,7 +1260,7 @@ const RetailTerminal: React.FC = () => {
     }
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; settleMode?: SettleMode }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode }) => {
     if (useCartStore.getState().operationPending) throw stillConfirming(); // never paid twice
     if (!(await cartPriced())) throw new Error(tx('The server has not answered with a price yet. Try again.'));
     if (!serverUnreachable() && Number(quoteRef.current.data?.total) !== Number(total)) {
@@ -1249,11 +1268,12 @@ const RetailTerminal: React.FC = () => {
     }
     // The order this cart is being opened as: the sale settles it, never a second one next to it.
     if (createInFlight.current) await createInFlight.current;
-    const approved = input.overrideById ? { overrideById: input.overrideById, overridePin: input.overridePin }
+    const approved = input.overrideById
+      ? { overrideById: input.overrideById, overridePin: input.overridePin, belowCostReason: input.belowCostReason }
       : approvalFor(approval.current, orderSig(useCartStore.getState().lines));
     const isCredit = input.settleMode === 'credit';
     /** The amount this bill is invoiced at: its cash total once cash is among the tenders. */
-    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal);
+    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal, cashRule);
     /* Credit collects nothing — say who owes what instead of announcing change. */
     const settledToast = () => tx('Charged {{v1}} to {{who}} — due later', { v1: fmt(total), who: customer?.name ?? tx('account') });
     const effectiveTxPct = transactionDiscountType === 'fixed_amount' && transactionDiscountAmount > 0
@@ -1315,10 +1335,13 @@ const RetailTerminal: React.FC = () => {
       setShowPayment(false);
     };
     const retryWithApproval = async (msg: string): Promise<boolean> => {
-      if (input.overrideById || !needsApproval(msg)) return false;
-      if (!(await askApproval([/price/i.test(msg) ? 'price_change' : 'discount']))) return false;
+      const kind = input.overrideById ? null : approvalAsked(msg);
+      if (!kind) return false;
+      // A cost that moved after the cart was priced: the answer replaces the one given before, so it covers that too.
+      const kinds = kind === 'below_cost' ? [kind, ...needed(useCartStore.getState().lines).filter((k) => k !== kind)] : [kind];
+      if (!(await askApproval(kinds, namedIn(msg)))) return false;
       const given = approval.current!;
-      await onSettle({ ...input, overrideById: given.managerId, overridePin: given.pin });
+      await onSettle({ ...input, overrideById: given.managerId, overridePin: given.pin, belowCostReason: given.belowCostReason });
       return true;
     };
 
@@ -1344,6 +1367,7 @@ const RetailTerminal: React.FC = () => {
           discountReason: transactionDiscountReason,
           overrideById: approved?.overrideById,
           overridePin: approved?.overridePin,
+          belowCostReason: approved?.belowCostReason,
           cashSessionId: session?.id,
           settleMode: input.settleMode,
           partnerId: customer?.id,
@@ -1381,6 +1405,7 @@ const RetailTerminal: React.FC = () => {
       discountReason: transactionDiscountReason,
       overrideById: approved?.overrideById,
       overridePin: approved?.overridePin,
+      belowCostReason: approved?.belowCostReason,
       cashSessionId: session?.id,
       partnerId: customer?.id,
       orderType: 'takeaway' as const,
@@ -1737,10 +1762,10 @@ const RetailTerminal: React.FC = () => {
         creditEnabled={!!customer?.id} onCreditSale={onCreditSale}
         customerName={customer?.name} creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
-        cashTotal={cashTotal !== total ? cashTotal : undefined}
+        cashTotal={cashTotal !== total ? cashTotal : undefined} cashRule={cashRule}
         giftCardsEnabled offline={serverUnreachable()} overrideThresholdPercent={discountTier1}
         cashRegisterId={session?.cashRegisterId} cashSessionId={session?.id} />
-      <OverrideDialog open={!!overrideKind} kind={overrideKind ?? 'discount'} title={overrideTitle} details={overrideDetails} onClose={() => onOverrideVerified(null)}
+      <OverrideDialog open={!!overrideKind} kind={overrideKind ?? 'discount'} title={overrideTitle} details={overrideDetails} {...overrideMore} onClose={() => onOverrideVerified(null)}
         onVerified={onOverrideVerified} />
       <SerialCaptureDialog request={serialRequest} onDone={(serials) => closeSerials(serials)} onCancel={() => closeSerials(null)} />
       <PriceOverrideDialog line={priceLine} onClose={() => setPriceLine(null)} onApply={onPriceOverrideApply} />

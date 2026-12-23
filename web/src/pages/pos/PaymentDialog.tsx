@@ -1,5 +1,5 @@
 import { changeDue, tenderLeg } from './tender-math';
-import { dueFor, quickCashAmounts } from '@/features/pos/retail-money';
+import { dueFor, leftFor, quickCashAmounts, type CashRule } from '@/features/pos/retail-money';
 import {
   methodsByKind, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
   type PosPaymentMethod as PosMethod,
@@ -37,6 +37,7 @@ import {
 import { ScanGuard, errorBeep, keyTime } from '@/features/pos/retail-scan';
 import { currencyDecimals } from '@/lib/format';
 import { tillUserCan } from './api';
+import type { OverrideResult } from './OverrideDialog';
 
 /** The pay panel offers the tender kinds PLUS a non-tender "settle on account"
  *  mode (credit_settlement) that books the sale to the customer's AR instead of
@@ -71,7 +72,7 @@ interface Props {
   /** Selected customer's redeemable store-credit balance (0 / undefined hides it). */
   storeCreditBalance?: number;
   /** Called by parent when the cashier needs to verify a manager. */
-  onRequestOverride: (kind: 'discount' | 'void' | 'manual_refund') => Promise<{managerId: string; pin: string} | null>;
+  onRequestOverride: (kind: 'discount' | 'void' | 'manual_refund') => Promise<OverrideResult | null>;
   onClose: () => void;
   onSettle: (input: {
     tenders: PaymentTender[];
@@ -87,6 +88,8 @@ interface Props {
     changeValue?: number;
     overrideById?: string;
     overridePin?: string;
+    /** Why the sale goes below cost, when the approval was asked for that too. */
+    belowCostReason?: string;
     /** ADR-S100: a tip taken with this payment (not revenue, never on the invoice). */
     tip?: TipInput;
   }) => Promise<void>;
@@ -103,10 +106,11 @@ interface Props {
   /** Opens the customer picker — the credit tile is useless without a customer. */
   onPickCustomer?: () => void;
   /**
-   * R-series: the bill's total after cash rounding (`rounding.cashTotal`). A bill paid (partly) in cash is due at
-   * this amount; absent = no cash rounding.
+   * R-series: the bill's total when all of it is paid in cash (`rounding.cashTotal`); absent = the total itself.
    */
   cashTotal?: number;
+  /** R-series: how the part paid in cash is rounded, next to other payments too; absent = no cash rounding. */
+  cashRule?: CashRule;
   /** R-series: offer the gift-card tender (redeemed by code; online only). */
   giftCardsEnabled?: boolean;
   /** The server cannot be reached: tenders that need it (gift card) are disabled. */
@@ -129,7 +133,7 @@ interface Entered {
 
 export const PaymentDialog: React.FC<Props> = ({
   open, total, effectiveDiscountPercent = 0, storeCreditBalance = 0, onRequestOverride, onClose, onSettle,
-  creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer, tipsEnabled = false, cashTotal,
+  creditEnabled = false, onCreditSale, customerName, creditInfo, onPickCustomer, tipsEnabled = false, cashTotal, cashRule,
   giftCardsEnabled = false, offline = false, overrideThresholdPercent, cashRegisterId, cashSessionId,
 }) => {
   const cashDue = cashTotal ?? total;
@@ -168,6 +172,7 @@ export const PaymentDialog: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [overrideId, setOverrideId] = useState<string | undefined>(undefined);
   const [overridePin, setOverridePin] = useState<string | undefined>(undefined);
+  const [overrideReason, setOverrideReason] = useState<string | undefined>(undefined);
   const [tipAmount, setTipAmount] = useState('');
   const [tipMethod, setTipMethod] = useState<TipMethod>('cash');
   /** Gift-card tender: the code typed / scanned and the card it resolved to. */
@@ -186,6 +191,7 @@ export const PaymentDialog: React.FC<Props> = ({
     setError(null);
     setOverrideId(undefined);
     setOverridePin(undefined);
+    setOverrideReason(undefined);
     setActiveKind('cash');
     setMethodId('');
     setTipAmount('');
@@ -252,17 +258,16 @@ export const PaymentDialog: React.FC<Props> = ({
   const accountCcyRefused = !!accountCcy && accountCcy !== baseCode && !tenderCcy;
 
   const added = useMemo(() => tenders.reduce((s, t) => s + (t.amount || 0), 0), [tenders]);
-  /** What is still to be entered: on the bill's own total, and on its cash total (adding cash switches to that). */
-  const remaining = Math.max(0, dueFor(tenders, total, cashTotal) - added);
-  const cashRemaining = Math.max(0, cashDue - added);
+  /** What is still to be entered: by another method exactly what is left, in cash the rounded amount. */
+  const remaining = Math.max(0, leftFor('other', tenders, total, cashTotal, cashRule));
+  const cashRemaining = Math.max(0, leftFor('cash', tenders, total, cashTotal, cashRule));
   const kindRemaining = activeKind === 'cash' ? cashRemaining : remaining;
-  const rounded = cashTotal != null && Math.abs(cashTotal - total) > 0.000001;
 
   /** What a payment by `kind` still has to cover after `list`, as the amount box shows it ('' when nothing is left). */
   const restFor = (kind: SettleMode, list: PaymentTender[]): string => {
     if (kind === 'gift_card' || kind === 'credit_settlement') return '';
     const sum = (rows: PaymentTender[]) => rows.reduce((s, t) => s + (t.amount || 0), 0);
-    const left = (kind === 'cash' ? cashDue : dueFor(list, total, cashTotal)) - sum(list);
+    const left = leftFor(kind, list, total, cashTotal, cashRule);
     const most = kind === 'store_credit' ? Math.min(left, storeCreditBalance - sum(list.filter((t) => t.method === 'store_credit'))) : left;
     return most > EPS ? String(Number(most.toFixed(baseDecimals))) : '';
   };
@@ -398,7 +403,7 @@ export const PaymentDialog: React.FC<Props> = ({
   /* What the sale is settled with: the payments on the list and, when the cashier typed an amount that covers the rest,
    * that one too. The change then shows while the amount is typed, and Settle needs no "Add" first. */
   const covers = typed && !!entry
-    && added + entry.tender.amount >= dueFor([...tenders, entry.tender], total, cashTotal) - EPS;
+    && added + entry.tender.amount >= dueFor([...tenders, entry.tender], total, cashTotal, cashRule) - EPS;
   const list = useMemo(() => (covers && entry ? [...tenders, entry.tender] : tenders),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tenders, covers, entry?.tender.amount, entry?.tender.method, entry?.tender.accountId, entry?.tender.reference, entry?.tender.tenderAmount, entry?.tender.tenderCurrency, entry?.tender.rateId]);
@@ -406,9 +411,15 @@ export const PaymentDialog: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tenderRaw, covers, entry?.raw]);
   const paid = useMemo(() => list.reduce((s, t) => s + (t.amount || 0), 0), [list]);
-  /** What the bill is due at with these payments (its cash total once cash is among them). */
-  const due = dueFor(list, total, cashTotal);
-  const stillOwed = Math.max(0, due - paid);
+  /** What the bill is due at with these payments (the cash among them rounded). */
+  const due = dueFor(list, total, cashTotal, cashRule);
+  /** The bill when what is still owed is paid in cash, and the cash of it: shown when the rounding changes them. */
+  const cashBill = dueFor([...list, { method: 'cash' }], total, cashTotal, cashRule);
+  const paidOtherwise = list.reduce((s, t) => s + (t.method === 'cash' ? 0 : t.amount || 0), 0);
+  const rounded = Math.abs(cashBill - total) > EPS;
+  /** What the window calls the total due: while cash is chosen for what is left, the bill as it comes to in cash. */
+  const shownDue = activeKind === 'cash' && cashRemaining > EPS ? cashBill : due;
+  const stillOwed = Math.max(0, shownDue - paid);
   /** The total moved under tenders already entered (a new quote): they now cover more than the bill. */
   const overTendered = list.length > 0 && paid > due + 0.000001;
   // Change = cash over-tender: each tender's raw entered amount minus the amount
@@ -540,6 +551,7 @@ export const PaymentDialog: React.FC<Props> = ({
         changeValue: change > 0 ? change : undefined,
         overrideById: overrideId,
         overridePin: overridePin,
+        belowCostReason: overrideReason,
         tip,
       });
     } catch (e: any) {
@@ -598,7 +610,7 @@ export const PaymentDialog: React.FC<Props> = ({
 
   const requestOverride = async () => {
     const result = await onRequestOverride('discount');
-    if (result) { setOverrideId(result.managerId); setOverridePin(result.pin); }
+    if (result) { setOverrideId(result.managerId); setOverridePin(result.pin); setOverrideReason(result.reason); }
   };
 
   /** Enter in one of the boxes: put the payment on the list, or settle once the list covers the bill. */
@@ -933,10 +945,12 @@ export const PaymentDialog: React.FC<Props> = ({
           <div className="bg-slate-50 border-l border-slate-200 p-4 flex flex-col">
             <div className="text-center mb-3">
               <div className="text-xs uppercase tracking-wider text-slate-500">{tx('Total due')}</div>
-              <div className="text-3xl font-extrabold text-slate-800 mt-1">{fmt(due)}</div>
+              <div className="text-3xl font-extrabold text-slate-800 mt-1">{fmt(shownDue)}</div>
               {rounded ? (
                 <div className="text-[11px] text-slate-500 mt-1" data-testid="cash-rounding">
-                  {tx('Bill {{v1}} · cash total {{v2}} (rounding {{v3}})', { v1: fmt(total), v2: fmt(cashTotal ?? total), v3: fmt((cashTotal ?? total) - total) })}
+                  {paidOtherwise > 0
+                    ? tx('Bill {{v1}} · in cash {{v2}} (rounding {{v3}})', { v1: fmt(total), v2: fmt(cashBill - paidOtherwise), v3: fmt(cashBill - total) })
+                    : tx('Bill {{v1}} · cash total {{v2}} (rounding {{v3}})', { v1: fmt(total), v2: fmt(cashBill), v3: fmt(cashBill - total) })}
                 </div>
               ) : null}
             </div>
@@ -1079,7 +1093,7 @@ export const PaymentDialog: React.FC<Props> = ({
                 ? tx('Processing…')
                 : isCredit
                   ? <><Wallet className="h-4 w-4 mr-1" /> {tx('Charge')} {fmt(total)} {tx('to account')}</>
-                  : <><Check className="h-4 w-4 mr-1" /> {tx('Settle')} {fmt(due)}</>}
+                  : <><Check className="h-4 w-4 mr-1" /> {tx('Settle')} {fmt(shownDue)}</>}
             </Button>
           </div>
         </div>

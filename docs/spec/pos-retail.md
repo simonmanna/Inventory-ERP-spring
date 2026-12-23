@@ -18,6 +18,7 @@ except where noted. Partial `retail` patches merge into the stored object (like 
   "returnWindowDays": null,          // null = no limit
   "refundToStoreCredit": true,       // the refund dialog may refund to store credit (exchange flow)
   "noSaleRequiresApproval": false,   // a "no sale" drawer opening needs a manager PIN
+  "belowCostRequiresApproval": false, // a line below what it costs needs a manager PIN and a reason
   "autoPrintReceipt": false,         // print the receipt as soon as a sale settles
   "taxExemptCustomers": true,        // a customer flagged taxExempt buys without output tax
   "noReceiptReturns": "store_credit" // off | store_credit (refund as store credit only) | any (cash or store credit)
@@ -28,15 +29,16 @@ Retail profile: `blindClose` now on by default (recommended for a counter shop).
 
 Currency rounding is NOT configurable: every POS bill total and every refund is rounded to the currency's decimals
 (UGX 0). The difference goes on a `rounding` bill line (`InvoiceItem.lineKind = 'rounding'`, the shared account
-"Rounding Differences" `ROUNDING` / mapping `rounding`, created on first use). Cash rounding (when `increment > 0`) uses the same line.
+"Rounding Differences" `ROUNDING` / mapping `rounding`, created on first use). Cash rounding (when `increment > 0`) uses
+the same line: see "Cash rounding".
 
 ## Quote / checkout / settle
 
 - `POST /pos/orders/quote` and the checkout quote answer adds
-  `rounding: { amount, increment, appliesTo, total, cashTotal, cashAdjustment }`. The quote takes `partnerId`.
-  `total` already includes currency rounding; `cashTotal` = total after cash rounding (= total when off).
-  A settle/checkout whose tenders include cash (or `paymentMethod` cash) is invoiced at `cashTotal`;
-  `expectedTotal` is compared against the total that applies.
+  `rounding: { amount, increment, mode, appliesTo, total, cashTotal, cashAdjustment }`. The quote takes `partnerId`.
+  `total` already includes currency rounding; `cashTotal` = the total when all of it is paid in cash (= total when off).
+  A settle/checkout whose tenders include cash (or `paymentMethod` cash) is invoiced at what the other tenders pay plus
+  the rounded cash; `expectedTotal` may be the quote's total or the total that applies.
 - Line fields (checkout lines and order lines): `serialNumbers: string[]`, `lotId: string`,
   `overridePrice: number` + `priceOverrideReason: string` (needs `priceOverride` capability; manager approval with the
   bill's `overrideById`/`overridePin`, kind `price_change`, unless the caller holds `pos:price_override`).
@@ -84,6 +86,76 @@ With `retail.noSaleRequiresApproval`, `POST /pos/cash-drawer/openings` with `rea
 403 "Opening the drawer without a sale requires manager approval and PIN". The approver is stored in
 `CashDrawerOpening.approvedById` (V766). The sync op `cash_drawer.open` takes `approvedById` + `managerPin`; an offline
 replay is never refused (note "Offline no-sale without approval").
+
+## Cash rounding (owner decision 2026-12-23: only cash, and seen in the books)
+With `retail.cashRounding.increment` (100 for UGX) and `appliesTo: cash`:
+
+- **A sale.** Only what is paid in cash is rounded. 12,833 is 12,800 in cash and 12,833 by mobile money, card, credit or
+  store credit. Paid 5,025 by mobile money, the other 7,808 are 7,800 in cash and the bill is 12,825. Before, the bill was
+  rounded as a whole once any cash was in it, which left 7,775 to pay in coins. An amount is never rounded down to nothing.
+- **A refund.** What goes back in cash is rounded the same way, on each cash payment of the bill; mobile money goes back to
+  the shilling, store credit too. The last goods of a bill take exactly what is left of it, so a sale taken back whole
+  gives back what was paid. A return without a receipt paid in cash is rounded as well.
+- **The rounding line is no item.** A return that names every item gets the rounding of the bill with the last of them.
+  A bill rounded down could not be refunded whole at all ("Refund exceeds remaining invoice value"), one rounded up stayed
+  open for the difference unless the line was named, and *Return everything* could not restock.
+  `GET /returns/invoices/{id}` → `lines[].lineKind` (`rounding`, `service_charge`; left out for goods) lets the screen
+  leave it out.
+- **The ledger.** The difference is on "Rounding Differences" in the entry of the sale or the refund, untaxed. The bill,
+  its payment, the drawer, the X and Z report and the ledger carry the same amounts. The revenue taken back by a refund
+  (X/Z report, sales summary, till-to-ledger reconciliation) includes what it was rounded by, as the revenue of a sale
+  does; a partly returned bill showed a difference of up to one unit there.
+- **On the till** the payment window shows the rounded amount as the total due while *Cash* is chosen, the exact amount for
+  the other ways to pay, and below it the bill, its cash and what is rounded. The receipt has a row for it.
+- **Without a connection** the till rounds by the setting. A device that does not round (the Android till) is booked at the
+  cash it took: no price difference is noted, and nothing is left owing.
+- Not rounded: the shares of a split bill, a later payment of a sale on account, and the change for another currency.
+
+## Selling below cost (owner decision 2026-12-23; needs `retail.belowCostRequiresApproval`)
+A line that brings in less than its goods cost is sold only with a manager's approval **and** a reason, and the sale
+keeps both. Off by default: a company that does not switch it on sells as before, and nothing below is in any answer.
+
+- **What is judged.** Each line on its own, so that a good line does not hide a bad one: what it brings in after every
+  discount and without tax, against what its stock costs now at the till's stock location (the standard cost, the unit
+  cost of a named serial or lot, else the running average there, the last receipt, the product's cost price). A line sold
+  in a carton is compared with the cost of the carton; a combo, a menu item and its extras with the stock they take. A
+  price list, a promotion, a changed price, a discount and a low shelf price all count alike. A difference under 0.1 % of
+  the cost, or under the smallest unit of the currency, is rounding and passes. A line without a known cost passes, and
+  so do rentals, repairs and fees.
+- **Who approves.** `overrideById` + `overridePin` (or the transaction-bound `approvalToken`), kind `below_cost`, right
+  `pos:price_override` next to `pos:override`. A manager who sells is asked too, and answers with their own PIN. One
+  approval covers everything the sale needs: its discount, its changed prices and its lines below cost.
+- **The reason** is `belowCostReason` (500 characters are kept) on `POST /pos/checkout`, `/pos/orders/{id}/settle`,
+  `/pos/orders/{id}/invoice`, `/pos/tabs/{id}/settle` and `/pos/split-bills/{id}/settle`.
+- **Refusals**, before anything is written: 403 "Selling below cost requires manager approval and PIN: {items}", then 400
+  "A reason for selling below cost is required: {items}".
+- **The quote** says which lines, never what they cost: `authority.belowCostLines` (numbers from 0, only when there are
+  any). It takes `cashSessionId`, which says from what location the goods come.
+- **The record** is an audit row of the invoice, written with it in one transaction: `kind: below_cost_sale`, the reason,
+  who approved, who sold, and per line the quantity, the amount, the cost and the loss.
+- **A sale made without a connection** is never refused. It is recorded with `approved: false` and what was missing
+  (`problem`). This is also how a sale of the Android till arrives, which does not ask for the approval yet.
+- **`GET /pos/reports/below-cost-sales`** (`pos:reports`; `fromDate`, `toDate`, `cashierId`, `search`): one row per line.
+  `cost` and `loss` are null without `inventory_valuation:read`. On screen: POS Reports → *Sales Below Cost*.
+
+The back office has a rule of its own for quotations and orders (the margin floor); this one is about the tills.
+
+## Shift handovers
+A shift is handed over by who holds `pos:close_session`, with the PIN of the cashier who takes over and the PIN of a
+manager who is neither of the two. `GET /pos/reports/shift-handovers` (`pos:reports`; `fromDate`, `toDate`, `registerId`)
+lists them from the audit trail, those made before this report existed included: when, which till, who handed over to whom,
+who approved and who recorded it, the opening cash, the cash expected and counted, the difference with its reason, the cash
+the next shift starts with, the open orders that went along, and each drawer of another currency. On screen: POS Reports →
+*Shift Handovers*. After a handover the till shows the slip, which both cashiers and the manager sign; the report prints it
+again (`POST /pos/receipts/print-closing-statement` with the id of the shift that ended).
+
+On the till: a manager who opens the window on somebody else's shift is its approver and chooses who comes in; a colleague
+who may not approve takes the till over. Whoever is chosen to come in cannot be the approver. The drawer has to be
+counted: an empty box is refused, and `0` is typed for an empty drawer.
+
+## Till settings are audited
+`PATCH /pos/settings` writes an audit row (`PosSettings`, the changed keys with their old and new values, who and when),
+in the same transaction. A save that changes nothing writes none.
 
 ## Returns
 - `retail.returnWindowDays`: a refund of a sale older than N days answers 400
@@ -211,6 +283,14 @@ and unit-tested but not yet tried on devices (runbook §1, §6).
 10. Gift cards (`/pos/gift-cards`, `gift_card` tender, 2195 liability), no-receipt returns (`/pos/returns/no-receipt`,
     2196 clearing), POS fiscal recovery routes, buy-X-get-Y promotions and promotions / default lists on walk-in POS
     bills (Nest priced POS bills from the catalog only).
+
+11. Cash rounding is for the part paid in cash, in sales and in refunds, and a return takes the rounding of its bill along
+    (owner decision 2026-12-23, "Cash rounding"). It was for the whole bill, and refunds were not rounded.
+12. Selling below cost with approval and reason, its report, the list and the slip of shift handovers, and the audit of
+    till settings (owner decision 2026-12-23). The bill split over several payers takes `overrideById`, `overridePin` and
+    `belowCostReason`: a split bill with a discount over the limit had no way to be approved. A saved order settled with an
+    approval given for a price change is accepted, like a checkout; it answered "This manager approval authorises
+    price_change, not discount".
 
 ## Till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; **deviations awaiting owner approval**)
 A whole shop day was run on the retail till: two tills, scans, sizes, price lists, discounts, split payment, gift card,

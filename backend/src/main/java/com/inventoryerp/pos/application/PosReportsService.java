@@ -732,9 +732,10 @@ public class PosReportsService {
             if (itemsRaw instanceof List<?> items) {
                 for (Object o : items) {
                     Map<String, Object> item = PosSql.map(o);
-                    net = net.add(dec(item == null || item.get("subtotal") == null ? 0 : item.get("subtotal")));
                     tax = tax.add(dec(item == null || item.get("taxAmount") == null ? 0 : item.get("taxAmount")));
                 }
+                // like a bill's own rounding line, what the refund was rounded by is part of its revenue
+                net = dec(refund.get("amount")).subtract(tax);
             }
             BigDecimal amount = dec(refund.get("amount"));
             cur.refunds = cur.refunds.add(amount);

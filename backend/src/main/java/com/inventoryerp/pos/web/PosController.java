@@ -69,6 +69,8 @@ public class PosController {
             @Max(value = 3650, message = "retail.returnWindowDays must not be greater than 3650") Integer returnWindowDays,
             Boolean refundToStoreCredit,
             Boolean noSaleRequiresApproval,
+            // a sale below cost needs a manager's approval and a reason
+            Boolean belowCostRequiresApproval,
             Boolean autoPrintReceipt,
             Boolean taxExemptCustomers,
             @OneOf({"off", "store_credit", "any"}) String noReceiptReturns) {}
@@ -110,7 +112,8 @@ public class PosController {
             @NotNull(message = STR) String operationKey,
             @NotNull(message = STR) String endpoint,
             @NotNull(message = OBJ) Map<String, Object> payload,
-            @OneOf({"discount", "price_change", "void", "manual_refund", "write_off"}) String overrideKind) {}
+            @OneOf({"discount", "price_change", "below_cost", "void", "manual_refund", "write_off"})
+            String overrideKind) {}
 
     private final PosSettingsService settings;
     private final PosOverridesService overrides;

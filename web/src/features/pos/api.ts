@@ -330,6 +330,8 @@ export interface RetailSettings {
   returnWindowDays?: number | null;
   refundToStoreCredit?: boolean;
   noSaleRequiresApproval?: boolean;
+  /** A line below what it costs needs a manager's approval and a reason; the sale keeps both. */
+  belowCostRequiresApproval?: boolean;
   autoPrintReceipt?: boolean;
   taxExemptCustomers?: boolean;
   /** Returns without a receipt: off | refunded to store credit only | cash or store credit. */

@@ -292,7 +292,8 @@ async function keepAndSend(endpoint: string, input: any, key: string) {
   if (!prior && payload.overrideById && payload.overridePin) {
     // The grant is bound to WHAT it authorises; the server rejects it on any
     // other kind of operation, so a refund approval can never settle a discount.
-    const overrideKind = /\/refund$/.test(endpoint) ? 'manual_refund' : /\/write-off$/.test(endpoint) ? 'write_off' : 'discount';
+    const overrideKind = /\/refund$/.test(endpoint) ? 'manual_refund' : /\/write-off$/.test(endpoint) ? 'write_off'
+      : payload.belowCostReason ? 'below_cost' : 'discount';
     const approved = await api.post('/pos/operation-approval', { managerId: payload.overrideById, pin: payload.overridePin, operationKey: key, endpoint, payload, overrideKind })
       .catch((e) => { throw e?.response ? e : refusedHere(tx('This needs a connection: a manager PIN cannot be checked offline.')); });
     payload.approvalToken = approved.data.approvalToken;

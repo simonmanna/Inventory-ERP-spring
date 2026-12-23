@@ -24,11 +24,14 @@ import {
   closingCounts, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
 } from '@/features/pos/currency-drawers';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
+import { handoverStart } from '@/features/pos/handover-start';
+import type { HandoverSlipInput } from './closing-statement';
+import { HandoverDone } from './HandoverSlip';
 
 interface Props {
   open: boolean;
   session: CashSession | null;
-  /** The cashier signed in at the terminal: the one who takes over when the shift is somebody else's. */
+  /** Who is signed in at the terminal: when the shift is somebody else's, its approver or the one who takes it over. */
   currentUserId?: string;
   onClose: () => void;
   onDone: () => void;
@@ -39,9 +42,10 @@ const fullName = (u: TillStaff) => [u.firstName, u.lastName].filter(Boolean).joi
 
 export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, onClose, onDone }) => {
   const [counted, setCounted] = useState('');
-  const [incomingUserId, setIncomingUserId] = useState('');
+  /** Null until somebody chooses: the window then proposes who it is (see `handoverStart`). */
+  const [incomingChoice, setIncomingChoice] = useState<string | null>(null);
   const [incomingPin, setIncomingPin] = useState('');
-  const [approvedById, setApprovedById] = useState('');
+  const [approverChoice, setApproverChoice] = useState<string | null>(null);
   const [managerPin, setManagerPin] = useState('');
   const [varianceReason, setVarianceReason] = useState('');
   const [accountCounts, setAccountCounts] = useState<Record<string, string>>({});
@@ -49,6 +53,9 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const [err, setErr] = useState<string | null>(null);
   /** ADR-S106: the count of each drawer of another currency. */
   const [ccyCounts, setCcyCounts] = useState<DrawerCountState>(EMPTY_DRAWER_COUNTS);
+
+  /** The handover that has just been done: its slip stays on screen, although the till has another shift by then. */
+  const [slip, setSlip] = useState<HandoverSlipInput | null>(null);
 
   const handover = useShiftHandover();
   const { data: expected } = useExpectedCash(open && session ? session.id : undefined);
@@ -72,9 +79,9 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   useEffect(() => {
     if (open) {
       setCounted('');
-      setIncomingUserId(currentUserId && currentUserId !== outgoingId ? currentUserId : '');
+      setIncomingChoice(null);
       setIncomingPin('');
-      setApprovedById('');
+      setApproverChoice(null);
       setManagerPin('');
       setVarianceReason('');
       setAccountCounts({});
@@ -82,12 +89,18 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       setCcyCounts(EMPTY_DRAWER_COUNTS);
       setErr(null);
     }
-  }, [open, outgoingId, currentUserId]);
+  }, [open]);
 
   const staff = users ?? [];
+  const start = handoverStart(staff.find((u) => u.id === currentUserId), outgoingId);
+  const incomingUserId = incomingChoice ?? start.incoming;
+  // Nobody approves their own takeover: who comes in is no longer the approver.
+  const chosenApprover = approverChoice ?? start.approver;
+  const approvedById = chosenApprover === incomingUserId ? '' : chosenApprover;
   const incoming = staff.filter((u) => u.id !== outgoingId && u.canSell !== false);
   const approvers = staff.filter((u) => u.id !== outgoingId && u.id !== incomingUserId && u.canApproveShift !== false);
 
+  if (slip) return <HandoverDone slip={slip} onClose={() => { setSlip(null); onDone(); onClose(); }} />;
   if (!session) return null;
 
   // W2b: with blind close the server sends no expected cash; the count is then taken without a difference.
@@ -98,7 +111,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
   const showClosingAmounts = !blind && !resolveCapabilities(posSettings as any).blindClose;
   const countedNum = Number(counted);
-  const hasCount = Number.isFinite(countedNum) && countedNum >= 0;
+  // An empty box is no count: read as 0, it would hand over a drawer of nothing.
+  const hasCount = counted.trim() !== '' && Number.isFinite(countedNum) && countedNum >= 0;
   const variance = hasCount && !blind ? countedNum - expectedCash : 0;
   // ADR-S106: a difference in any other currency needs the reason too.
   const ccyDiffers = !blind && currencyDrawers.some((d) => Math.abs(drawerDifference(d, ccyCounts) ?? 0) > 1e-9);
@@ -137,7 +151,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       }
     }
     try {
-      await handover.mutateAsync({
+      const done: any = await handover.mutateAsync({
         cashRegisterId: session.cashRegisterId,
         closingCounted: countedNum,
         incomingUserId,
@@ -150,8 +164,16 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
         closingCurrencies: drawerCounts.counts.length > 0 ? drawerCounts.counts : undefined,
       });
       toast.success(tx('Register handed over to the incoming cashier'));
-      onDone();
-      onClose();
+      const nameOf = (id?: string | null) => { const u = staff.find((s) => s.id === id); return u ? fullName(u) : null; };
+      setSlip({
+        outgoingSessionId: done?.outgoingSessionId ?? session.id,
+        registerName: session.cashRegister?.name ?? null, shiftOpenedAt: session.openedAt, handedOverAt: new Date().toISOString(),
+        outgoingCashierName: nameOf(outgoingId), incomingCashierName: nameOf(incomingUserId), approvedByName: nameOf(approvedById),
+        openingFloat: session.openingFloat, counted: countedNum, varianceReason: varianceReason.trim() || null,
+        // A till that hides what was expected hides it on this paper too; the managers' report has it.
+        ...(showClosingAmounts ? { expected: done?.expected, difference: done?.variance } : {}),
+        currencies: (done?.currencies ?? []).map((c: any) => (showClosingAmounts ? c : { currency: c.currency, counted: c.counted })),
+      });
     } catch (e: any) {
       const refused = e?.response?.data?.code ? decodeError(e.response.data) : null;
       setErr(refused ? `${refused.title}. ${refused.detail}` : apiErrorMessage(e, tx('Handover failed')));
@@ -239,7 +261,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
           <div className="grid gap-3 sm:grid-cols-4">
             <div>
               <Label>{tx('Incoming cashier')}</Label>
-              <select className={selectCls} value={incomingUserId} onChange={(e) => setIncomingUserId(e.target.value)}>
+              <select className={selectCls} value={incomingUserId} onChange={(e) => { setIncomingChoice(e.target.value); setIncomingPin(''); }}>
                 <option value="">{tx('Select…')}</option>
                 {incoming.map((u) => <option key={u.id} value={u.id}>{fullName(u)}</option>)}
               </select>
@@ -250,7 +272,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
             </div>
             <div>
               <Label>{tx('Approving manager')}</Label>
-              <select className={selectCls} value={approvedById} onChange={(e) => setApprovedById(e.target.value)}>
+              <select className={selectCls} value={approvedById} onChange={(e) => { setApproverChoice(e.target.value); setManagerPin(''); }}>
                 <option value="">{tx('Select…')}</option>
                 {approvers.map((u) => <option key={u.id} value={u.id}>{fullName(u)}</option>)}
               </select>

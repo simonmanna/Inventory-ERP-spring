@@ -135,13 +135,21 @@ public class PosOrdersService {
         PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
         Totals charged = charge == null ? itemTotals : charge.totals();
         // R-series: the bill total in whole currency units (+ the cash-rounding view the tender screen needs).
-        Totals totals = rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged, false, false).totals();
+        Totals totals = rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged,
+                PosRounding.Paid.NO_CASH, false).totals();
         PricingPolicy.Verdict authority = pricing.evaluate(pricingLines(resolved), input);
         List<Map<String, Object>> base = new ArrayList<>();
         resolved.forEach(r -> base.add(r.toMap()));
+        Map<String, Object> rules = authority.toMap();
+        List<PosBelowCost.Line> below = belowCost.find(PosBelowCost.cart(resolved), itemTotals.prepared(),
+                (String) input.get("cashSessionId"));
+        if (!below.isEmpty()) {
+            // additive, and only which lines (from 0): what an item costs is not the till's to know
+            rules.put("belowCostLines", below.stream().map(PosBelowCost.Line::index).toList());
+        }
         Map<String, Object> out = Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
                 "discountTotal", PosSql.js(totals.discountTotal()), "taxAmount", PosSql.js(totals.taxAmount()),
-                "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", authority.toMap());
+                "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", rules);
         if (charge != null) {
             out.put("serviceCharge", charge.toMap()); // ADR-S099: additive, only when a charge applies
         }
@@ -152,13 +160,10 @@ public class PosOrdersService {
     /** Resolved lines + their totals, for the checkout / tab paths (quote without serialization). */
     /**
      * {@code total}: the bill total for this payment (R-series: rounded to the currency, and to the cash increment when
-     * the payment has cash); {@code plainTotal}: the same bill without cash rounding (what a quote showed).
+     * the payment has cash); {@code plainTotal}: the same bill without cash rounding (what a quote showed);
+     * {@code prepared}: the lines priced and discounted, in the order of {@code baseLines}.
      */
-    public record Quote(List<Resolved> baseLines, double total, double plainTotal) {
-
-        public Quote(List<Resolved> baseLines, double total) {
-            this(baseLines, total, total);
-        }
+    public record Quote(List<Resolved> baseLines, List<PreparedLine> prepared, double total, double plainTotal) {
 
         /** True when {@code expected} matches the bill with or without cash rounding. */
         public boolean matches(double expected) {
@@ -175,8 +180,9 @@ public class PosOrdersService {
         Totals itemTotals = builder.prepareLines(inputs);
         PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
         BigDecimal charged = (charge == null ? itemTotals : charge.totals()).total();
-        return new Quote(resolved, rounding.target(charged, PosRounding.cashPayment(input)).doubleValue(),
-                rounding.target(charged, false).doubleValue());
+        return new Quote(resolved, itemTotals.prepared(),
+                rounding.target(charged, PosRounding.paid(input)).doubleValue(),
+                rounding.target(charged, PosRounding.Paid.NO_CASH).doubleValue());
     }
 
     /** The order type a cart is sold as: the stated one, else dine-in at a table, else takeaway (as checkout). */
@@ -191,6 +197,14 @@ public class PosOrdersService {
     @org.springframework.beans.factory.annotation.Autowired
     void setServiceCharge(PosServiceCharge serviceCharge) {
         this.serviceCharge = serviceCharge;
+    }
+
+    private PosBelowCost belowCost;
+
+    /** R-series: lines sold for less than they cost (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setBelowCost(PosBelowCost belowCost) {
+        this.belowCost = belowCost;
     }
 
     private PosRounding rounding;

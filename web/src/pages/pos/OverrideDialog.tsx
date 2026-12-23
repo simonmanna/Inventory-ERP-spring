@@ -1,6 +1,6 @@
 // Manager override dialog. Verifies the manager's PIN (or password) via
 // POST /pos/override/verify. Returns the managerId on success.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyRound, ShieldCheck, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -12,19 +12,25 @@ import { tx } from '@/lib/i18n/tx';
 export interface OverrideResult {
   managerId: string;
   pin: string;
+  /** Why, where the approval is kept with a reason (selling below cost). */
+  reason?: string;
 }
 
 /** What a manager approves (the server's `APPROVER_PERMISSION` kinds the till asks for). */
-export type OverrideKind = 'discount' | 'void' | 'manual_refund' | 'price_change' | 'no_sale' | 'cash_out';
+export type OverrideKind = 'discount' | 'void' | 'manual_refund' | 'price_change' | 'below_cost' | 'no_sale' | 'cash_out';
 
 interface Props {
   open: boolean;
   /** What is being overridden. Recorded in audit + event. */
   kind: OverrideKind;
+  /** What the same approval covers besides `kind`: the manager must have the right to each of them. */
+  alsoKinds?: OverrideKind[];
   /** Optional title override. */
   title?: string;
   /** What exactly is approved, one row each (a changed price: from, to). */
   details?: string[];
+  /** The reason already given on the sale (of its discount, of a changed price); the manager sees it and may change it. */
+  initialReason?: string;
   onClose: () => void;
   /** Resolves with the verified manager result (id + pin), or null if cancelled/failed. */
   onVerified: (result: OverrideResult | null) => void;
@@ -36,26 +42,33 @@ const kindText = (kind: OverrideKind): string => ({
   void: tx('A manager must approve taking this off the sale.'),
   manual_refund: tx('A manager must approve giving this money back.'),
   price_change: tx('A manager must approve the changed price.'),
+  below_cost: tx('This is less than the goods cost. A manager must approve it and say why; both are kept with the sale.'),
   no_sale: tx('A manager must approve opening the drawer without a sale.'),
   cash_out: tx('A manager must approve taking this cash out of the drawer.'),
 }[kind]);
 
-export const OverrideDialog: React.FC<Props> = ({ open, kind, title, details, onClose, onVerified }) => {
+/** The usual reasons for selling below cost, one tap each; anything else is typed. */
+const belowCostReasons = () => [tx('Damaged item'), tx('Short date'), tx('Clearance'), tx('Price match'), tx('Staff purchase')];
+
+export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, details, initialReason, onClose, onVerified }) => {
   const [email, setEmail] = useState('');
   const [pin, setPin] = useState('');
   const [usePassword, setUsePassword] = useState(false);
   const [password, setPassword] = useState('');
+  const [reason, setReason] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const pinBox = useRef<HTMLInputElement>(null);
   const verify = useVerifyOverride();
+  const wantsReason = kind === 'below_cost';
 
   useEffect(() => {
-    if (!open) {
-      setEmail(''); setPin(''); setPassword(''); setUsePassword(false); setErr(null);
-    }
-  }, [open]);
+    if (open) setReason(initialReason ?? '');
+    else { setEmail(''); setPin(''); setPassword(''); setReason(''); setUsePassword(false); setErr(null); }
+  }, [open, initialReason]);
 
   const submit = async () => {
     setErr(null);
+    if (wantsReason && !reason.trim()) { setErr(tx('Say why this is sold below cost.')); return; }
     if (usePassword) {
       if (!email) { setErr(tx('Manager email is required for password verification')); return; }
       if (!password) { setErr(tx('Password is required')); return; }
@@ -64,13 +77,22 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, details, on
       return;
     }
     try {
-      const res = await verify.mutateAsync({
-        email: usePassword ? email.trim().toLowerCase() : undefined,
-        pin: !usePassword ? pin : undefined,
-        password: usePassword ? password : undefined,
-        overrideKind: kind,
+      let managerId: string | null = null;
+      for (const k of [kind, ...(alsoKinds ?? [])]) {
+        const res = await verify.mutateAsync({
+          email: usePassword ? email.trim().toLowerCase() : undefined,
+          pin: !usePassword ? pin : undefined,
+          password: usePassword ? password : undefined,
+          overrideKind: k,
+        });
+        // One person approves the sale: a PIN two managers share could answer for one of them here and the other there.
+        if (managerId && res.managerId !== managerId) { setErr(tx('Use the manager\'s email and password: this PIN belongs to more than one person.')); return; }
+        managerId = res.managerId;
+      }
+      onVerified({
+        managerId: managerId!, pin: usePassword ? `password:${password}` : pin,
+        ...(wantsReason ? { reason: reason.trim() } : {}),
       });
-      onVerified({ managerId: res.managerId, pin: usePassword ? `password:${password}` : pin });
     } catch (e: any) {
       setErr(e?.response?.data?.message || tx('Invalid credentials'));
     }
@@ -94,9 +116,27 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, details, on
           </ul>
         ) : null}
 
+        {wantsReason ? (
+          <div>
+            <Label htmlFor="override-why">{tx('Reason for selling below cost')}</Label>
+            <div className="my-1.5 flex flex-wrap gap-1.5">
+              {belowCostReasons().map((r) => (
+                <button key={r} type="button" aria-pressed={reason === r}
+                  className={'min-h-9 rounded-full border px-3 text-xs font-medium '
+                    + (reason === r ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-slate-200 hover:bg-slate-50')}
+                  onClick={() => { setReason(r); pinBox.current?.focus(); }}>{r}</button>
+              ))}
+            </div>
+            <Input id="override-why" value={reason} maxLength={200} autoFocus={!initialReason}
+              placeholder={tx('Or type the reason')}
+              onChange={(e) => setReason(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); pinBox.current?.focus(); } }} />
+          </div>
+        ) : null}
+
         {usePassword && (
           <div>
-            <Label>{tx('Manager email')}</Label>
+            <Label className="mb-1.5 block">{tx('Manager email')}</Label>
             <Input
               type="email"
               value={email}
@@ -108,16 +148,17 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, details, on
 
         {!usePassword ? (
           <div>
-            <Label className="flex items-center gap-1">
+            <Label className="mb-1.5 flex items-center gap-1">
               <KeyRound className="h-3 w-3" /> {tx('Manager PIN (4–8 digits)')}
             </Label>
             <Input
+              ref={pinBox}
               type="password"
               value={pin}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
               placeholder="••••"
               maxLength={8}
-              autoFocus
+              autoFocus={!wantsReason || !!initialReason}
               onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
             />
             {/* A drawer movement takes the approver's PIN only. */}
@@ -133,7 +174,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, title, details, on
           </div>
         ) : (
           <div>
-            <Label>{tx('Manager password')}</Label>
+            <Label className="mb-1.5 block">{tx('Manager password')}</Label>
             <Input
               type="password"
               value={password}

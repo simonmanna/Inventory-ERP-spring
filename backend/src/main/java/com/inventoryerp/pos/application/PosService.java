@@ -52,7 +52,6 @@ public class PosService {
     private final PosTablesService tables;
     private final PosLoyaltyService loyalty;
     private final PosReceiptsService receipts;
-    private final PosOverridesService overrides;
     private final PosSettingsService settings;
     private final PricingPolicy pricing;
     private final TransactionTemplate tx;
@@ -60,9 +59,8 @@ public class PosService {
     private final AuditService audit;
 
     public PosService(PosDb db, EventBus events, PosOrdersService orders, PosInvoiceService billing,
-            PosTablesService tables, PosLoyaltyService loyalty, PosReceiptsService receipts, PosOverridesService overrides,
-            PosSettingsService settings, PricingPolicy pricing, PlatformTransactionManager txm, DetachedWrites detached,
-            AuditService audit) {
+            PosTablesService tables, PosLoyaltyService loyalty, PosReceiptsService receipts, PosSettingsService settings,
+            PricingPolicy pricing, PlatformTransactionManager txm, DetachedWrites detached, AuditService audit) {
         this.audit = audit;
         this.db = db;
         this.jdbc = db.jdbc();
@@ -72,7 +70,6 @@ public class PosService {
         this.tables = tables;
         this.loyalty = loyalty;
         this.receipts = receipts;
-        this.overrides = overrides;
         this.settings = settings;
         this.pricing = pricing;
         this.tx = new TransactionTemplate(txm);
@@ -136,6 +133,7 @@ public class PosService {
         orders.requireSellableAtTill(quote.baseLines(), null);
         billing.assertTillCapture(quote.baseLines(), cashSessionId);
         double effectiveDiscount = pricing.assertAuthority(PosOrdersService.pricingLines(quote.baseLines()), input);
+        belowCost.check(PosBelowCost.cart(quote.baseLines()), quote.prepared(), cashSessionId, input);
         // Phase I6 (owner decision 1): an offline sale already happened; a total the device saw differently is kept
         // and flagged, never refused. Online checkout still refuses below.
         input.remove("allowPartial");
@@ -296,11 +294,11 @@ public class PosService {
 
     private static Map<String, Object> invoiceDto(Map<String, Object> input) {
         Map<String, Object> d = new LinkedHashMap<>();
-        // R-series: the invoice takes the cash-rounded total when this payment includes cash.
-        d.put("cashPayment", PosRounding.cashPayment(input));
+        // R-series: the invoice takes the total rounded for what of it is paid in cash.
+        d.put("paid", PosRounding.paid(input));
         for (String k : List.of("cashSessionId", "transactionDiscountPercent", "transactionDiscountType",
-                "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "expectedTotal",
-                "expectedVersion", "occurredAt")) {
+                "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "belowCostReason",
+                "expectedTotal", "expectedVersion", "occurredAt")) {
             if (input.get(k) != null) {
                 d.put(k, input.get(k));
             }
@@ -822,11 +820,9 @@ public class PosService {
                 lines.add(l);
             }
             pricing.assertAuthority(lines, input);
+            billing.preflightBelowCost(order, priced, input);
         }
-        if (PosSql.truthy(input.get("overrideById"))) {
-            overrides.verifyOperationApproval((String) input.get("overrideById"), (String) input.get("overridePin"),
-                    "discount");
-        }
+        pricing.verifyNamedApprover(input);
         Object partnerId = input.get("partnerId");
         if (PosSql.truthy(partnerId) && !partnerId.equals(order.get("partnerId"))) {
             // Post-parity: the customer attached at settle must belong to this organization (Nest wrote any id).
@@ -892,6 +888,14 @@ public class PosService {
         }
         putReceipt(out, res);
         return out;
+    }
+
+    private PosBelowCost belowCost;
+
+    /** R-series: selling below cost (setter: keeps this service's constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setBelowCost(PosBelowCost belowCost) {
+        this.belowCost = belowCost;
     }
 
     private PosTipsService tips;

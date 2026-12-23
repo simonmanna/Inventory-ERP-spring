@@ -16,6 +16,11 @@ export interface QuoteAuthority {
   /** A manager has to approve before the sale can be settled. */
   requiresApproval?: boolean;
   hasDiscountPermission?: boolean;
+  /**
+   * The lines (from 0, in the order sent) that would be sold below what they cost, where the company wants a manager's
+   * approval and a reason for that. Only which lines: the cost itself is not told to a till.
+   */
+  belowCostLines?: number[];
 }
 
 export interface SaleQuote {
@@ -34,7 +39,8 @@ export interface SaleQuote {
   rounding?: QuoteRounding;
 }
 
-export function useSaleQuote() {
+/** `cashSessionId`: the shift the cart is sold in, which says what stock location the goods come from. */
+export function useSaleQuote(cashSessionId?: string) {
   const cart = useCartStore();
   const organizationId = useAuthStore((s) => s.organization?.id);
   const body = {
@@ -45,6 +51,7 @@ export function useSaleQuote() {
     // R-series: the bill's customer, so the quote has the customer's pricelist prices and tax exemption that the
     // settle applies (without it a wholesale customer's bill was refused with "The price has changed").
     partnerId: cart.customer?.id || undefined,
+    cashSessionId: cashSessionId || undefined,
   };
   return useQuery({
     queryKey: ['pos-sale-quote', organizationId, body],

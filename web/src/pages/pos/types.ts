@@ -397,6 +397,50 @@ export interface CashierShiftSummaryRow {
   difference: string | null;
 }
 
+/** A line sold below cost, with the reason and who approved it. */
+export interface BelowCostRow {
+  invoiceId: string;
+  invoiceNumber: string;
+  saleDate: string | null;
+  status: string;
+  registerName: string | null;
+  cashierName: string | null;
+  description: string | null;
+  quantity: number;
+  /** What the line brought in, without tax. */
+  net: string;
+  /** Null for who may not see what items cost. */
+  cost: string | null;
+  loss: string | null;
+  reason: string | null;
+  approved: boolean;
+  approvedByName: string | null;
+  /** What was missing on a sale a till had already made offline. */
+  problem?: string | null;
+}
+
+/** A shift handed over in the middle of the day. */
+export interface ShiftHandoverRow {
+  handedOverAt: string;
+  registerId: string;
+  registerName: string | null;
+  outgoingSessionId: string | null;
+  outgoingCashierName: string | null;
+  incomingSessionId: string;
+  incomingCashierName: string | null;
+  approvedByName: string | null;
+  recordedByName: string | null;
+  shiftOpenedAt: string | null;
+  openingFloat: string | null;
+  expected: string | null;
+  counted: string | null;
+  difference: string | null;
+  varianceReason: string | null;
+  carriedCash: string;
+  carriedOpenOrders: number | null;
+  currencies?: Array<{ currency: string; expected?: string | number | null; counted?: string | number | null; difference?: string | number | null }>;
+}
+
 export interface WaiterReportRow {
   waiterName: string | null;
   orderNumber: string;

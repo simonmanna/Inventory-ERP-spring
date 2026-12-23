@@ -15,7 +15,8 @@ import java.util.Map;
  */
 public record RetailSettings(CashRounding cashRounding, String serialCapture, String lotCapture, String expiredStock,
         ScaleBarcode scaleBarcode, Integer returnWindowDays, boolean refundToStoreCredit,
-        boolean noSaleRequiresApproval, boolean autoPrintReceipt, boolean taxExemptCustomers, String noReceiptReturns) {
+        boolean noSaleRequiresApproval, boolean belowCostRequiresApproval, boolean autoPrintReceipt,
+        boolean taxExemptCustomers, String noReceiptReturns) {
 
     public static final List<String> SERIAL_CAPTURE = List.of("off", "prompt", "required");
     public static final List<String> LOT_CAPTURE = List.of("auto", "prompt");
@@ -98,7 +99,8 @@ public record RetailSettings(CashRounding cashRounding, String serialCapture, St
         return new RetailSettings(rounding, pick(m.get("serialCapture"), SERIAL_CAPTURE, "prompt"),
                 pick(m.get("lotCapture"), LOT_CAPTURE, "auto"), pick(m.get("expiredStock"), EXPIRED_STOCK, "warn"),
                 scale, window, !Boolean.FALSE.equals(m.get("refundToStoreCredit")),
-                Boolean.TRUE.equals(m.get("noSaleRequiresApproval")), Boolean.TRUE.equals(m.get("autoPrintReceipt")),
+                Boolean.TRUE.equals(m.get("noSaleRequiresApproval")),
+                Boolean.TRUE.equals(m.get("belowCostRequiresApproval")), Boolean.TRUE.equals(m.get("autoPrintReceipt")),
                 !Boolean.FALSE.equals(m.get("taxExemptCustomers")),
                 pick(m.get("noReceiptReturns"), NO_RECEIPT_RETURNS, "store_credit"));
     }
@@ -114,6 +116,7 @@ public record RetailSettings(CashRounding cashRounding, String serialCapture, St
         out.put("returnWindowDays", returnWindowDays);
         out.put("refundToStoreCredit", refundToStoreCredit);
         out.put("noSaleRequiresApproval", noSaleRequiresApproval);
+        out.put("belowCostRequiresApproval", belowCostRequiresApproval);
         out.put("autoPrintReceipt", autoPrintReceipt);
         out.put("taxExemptCustomers", taxExemptCustomers);
         out.put("noReceiptReturns", noReceiptReturns);

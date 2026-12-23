@@ -84,7 +84,7 @@ public class PosGlReconciliationService {
                 + " FROM \"Invoice\" WHERE \"organizationId\" = ? AND \"issueDate\" >= ? AND \"issueDate\" <= ?"
                 + " AND \"orderId\" IS NOT NULL AND status::text IN ('posted', 'paid', 'refunded')").params(org, f, t));
         // W2: a no-receipt return takes revenue and tax back like a refund, without a PosRefund row
-        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT count(*) AS n, coalesce(sum(subtotal), 0) AS revenue,"
+        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT count(*) AS n, coalesce(sum(amount - \"taxAmount\"), 0) AS revenue,"
                 + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(amount), 0) AS total FROM \"PosNoReceiptReturn\""
                 + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?").params(org, f, t));
         Map<String, Object> backlog = new LinkedHashMap<>();
@@ -99,8 +99,9 @@ public class PosGlReconciliationService {
                 .params(org, f, t).query(BigDecimal.class).single();
         Map<String, Object> refunds = SqlRows.one(jdbc.sql("SELECT count(*) AS n, coalesce(sum(amount), 0) AS total"
                 + " FROM \"PosRefund\" WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?").params(org, f, t));
-        // R-1: split refunds into revenue vs tax from the immutable PosRefund.items line fractions.
-        Map<String, Object> refundSplit = SqlRows.one(jdbc.sql("SELECT coalesce(sum(coalesce((it->>'subtotal')::numeric, 0)), 0) AS revenue,"
+        // R-1: split refunds into revenue vs tax from the immutable PosRefund.items line fractions. The revenue is what
+        // the refund gave back less that tax: its rounding, which the ledger side counts as revenue, is in it.
+        Map<String, Object> refundSplit = SqlRows.one(jdbc.sql("SELECT"
                 + " coalesce(sum(coalesce((it->>'taxAmount')::numeric, 0)), 0) AS tax FROM \"PosRefund\" r,"
                 + " jsonb_array_elements(CASE WHEN jsonb_typeof(r.items) = 'array' THEN r.items ELSE '[]'::jsonb END) it"
                 + " WHERE r.\"organizationId\" = ? AND r.\"createdAt\" >= ? AND r.\"createdAt\" <= ?").params(org, f, t));
@@ -133,7 +134,8 @@ public class PosGlReconciliationService {
                 SqlRows.dec(pos, "discount"), ((Number) pos.get("n")).longValue(),
                 ((Number) refunds.get("n")).longValue() + ((Number) noReceipt.get("n")).longValue(),
                 SqlRows.dec(refunds, "total").add(SqlRows.dec(noReceipt, "total")),
-                SqlRows.dec(refundSplit, "revenue").add(SqlRows.dec(noReceipt, "revenue")),
+                SqlRows.dec(refunds, "total").subtract(SqlRows.dec(refundSplit, "tax"))
+                        .add(SqlRows.dec(noReceipt, "revenue")),
                 SqlRows.dec(refundSplit, "tax").add(SqlRows.dec(noReceipt, "tax")),
                 gl, sections, taxAccountIds, stockIssues, stockReturns, backlog));
         out.put("scope", "pos");

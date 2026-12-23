@@ -2,7 +2,8 @@
  * Retail till money helpers (R-series contract, docs/spec/pos-retail.md). Pure, unit-tested.
  *
  * The server's quote carries `rounding.cashTotal`; offline the till computes the same cash rounding from
- * `settings.retail.cashRounding` so the drawer takes what the server will invoice.
+ * `settings.retail.cashRounding` so the drawer takes what the server will invoice. Only what is paid in cash is rounded:
+ * a bill paid in part by another method keeps that amount, and the cash that completes it is rounded.
  */
 
 export type CashRoundingMode = 'nearest' | 'down' | 'up';
@@ -15,7 +16,7 @@ export interface CashRoundingSetting {
 
 const EPS = 1e-9;
 
-/** Round `amount` to `increment` (0 = off). `nearest` rounds half up (2,825 → 2,850 at 50). */
+/** Round `amount` to `increment` (0 = off), never down to nothing. `nearest` rounds half up (2,825 → 2,850 at 50). */
 export function cashRound(amount: number, increment: number | undefined, mode: CashRoundingMode | string = 'nearest'): number {
   const inc = Number(increment ?? 0);
   if (!Number.isFinite(amount) || !(inc > 0)) return amount;
@@ -26,13 +27,15 @@ export function cashRound(amount: number, increment: number | undefined, mode: C
   else r = Math.floor(units + 0.5 + EPS);
   // Keep the result on the increment's decimal grid (0.05 steps never print as 0.15000000000000002).
   const decimals = (String(inc).split('.')[1] ?? '').length;
-  return Number((r * inc).toFixed(decimals));
+  return Number((r * inc).toFixed(decimals)) || amount;
 }
 
 /** The server's `rounding` block on a quote (absent on an older server). */
 export interface QuoteRounding {
   amount?: number;
   increment?: number;
+  /** Sent by a server that rounds only the part paid in cash. */
+  mode?: string;
   appliesTo?: string;
   /** The bill total (already rounded to whole currency). */
   total?: number;
@@ -48,9 +51,54 @@ export function cashTotalFor(total: number, rounding: QuoteRounding | null | und
   return total;
 }
 
-/** The amount due given the tenders so far: a bill paid (partly) in cash is invoiced at its cash total. */
-export function dueFor(tenders: Array<{ method: string }>, total: number, cashTotal?: number): number {
-  return cashTotal != null && tenders.some((t) => t.method === 'cash') ? cashTotal : total;
+/** How the part of a bill paid in cash is rounded. */
+export interface CashRule {
+  increment: number;
+  mode: string;
+}
+
+/**
+ * The rule for the part paid in cash: the server's, or offline the setting's. Undefined without cash rounding, when every
+ * total is rounded (`appliesTo: all`, the total is a round one already), and for a server that rounds the whole bill.
+ */
+export function cashRuleFor(rounding: QuoteRounding | null | undefined, setting: CashRoundingSetting | null | undefined,
+    offline: boolean): CashRule | undefined {
+  const from = rounding?.cashTotal != null ? (rounding.mode ? rounding : null) : offline ? setting : null;
+  const increment = Number(from?.increment ?? 0);
+  return increment > 0 && from?.appliesTo !== 'all' ? { increment, mode: from?.mode ?? 'nearest' } : undefined;
+}
+
+/**
+ * The amount due given the tenders so far. With cash among them the bill is due at what the others pay plus the cash that
+ * completes it, rounded; without a rule for that, at its cash total.
+ */
+export function dueFor(tenders: Array<{ method: string; amount?: number }>, total: number, cashTotal?: number, rule?: CashRule): number {
+  if (!tenders.some((t) => t.method === 'cash')) return total;
+  if (!rule) return cashTotal ?? total;
+  const other = tenders.reduce((s, t) => s + (t.method === 'cash' ? 0 : t.amount || 0), 0);
+  const inCash = total - other;
+  return inCash > EPS ? other + cashRound(inCash, rule.increment, rule.mode) : total;
+}
+
+/** What a payment by `method` still has to cover after `tenders` (0 or less: the bill is covered). */
+export function leftFor(method: string, tenders: Array<{ method: string; amount?: number }>, total: number, cashTotal?: number,
+    rule?: CashRule): number {
+  const paid = tenders.reduce((s, t) => s + (t.amount || 0), 0);
+  const inCash = dueFor([...tenders, { method: 'cash' }], total, cashTotal, rule) - paid;
+  if (method === 'cash') return inCash;
+  // Cash that already completes the bill at its rounded amount leaves nothing for another method.
+  return tenders.some((t) => t.method === 'cash') && (!rule || inCash <= 1e-6) ? inCash : total - paid;
+}
+
+/**
+ * What a return gives back: with the last goods all that is left of the bill, else the value of the goods, rounded when it
+ * all goes back in cash (and never up to all that is left).
+ */
+export function refundTotal(p: { value: number; left: number; everything: boolean; allCash: boolean; rule?: CashRule; decimals: number }): number {
+  if (p.everything) return p.left;
+  const value = Number(p.value.toFixed(p.decimals));
+  const cash = p.allCash && p.rule ? cashRound(value, p.rule.increment, p.rule.mode) : value;
+  return cash < p.left ? cash : value;
 }
 
 const UGX_NOTES = [1000, 2000, 5000, 10000, 20000, 50000];

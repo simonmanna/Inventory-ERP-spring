@@ -45,6 +45,8 @@ public class PosOverridesService {
     public static final Map<String, String> APPROVER_PERMISSION = Map.of(
             "discount", "pos:discount",
             "price_change", "pos:price_override",
+            // R-series: a sale below cost (retail.belowCostRequiresApproval), the same authority over prices
+            "below_cost", "pos:price_override",
             "void", "pos:void",
             "manual_refund", "pos:refund",
             "write_off", "pos:write_off",
