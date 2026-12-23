@@ -22,8 +22,6 @@ repositories {
 
 // Security patch levels over the Spring Boot BOM — keep in step with backend/build.gradle.kts.
 extra["tomcat.version"] = "11.0.29"
-extra["jackson-bom.version"] = "3.1.7"
-extra["jackson-2-bom.version"] = "2.21.7"
 
 dependencies {
     // Web / security
