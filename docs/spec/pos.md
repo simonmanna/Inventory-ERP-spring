@@ -1657,29 +1657,32 @@ stop a shift from closing is unchanged there.
 
 ### Sales on account: one limit for the till and the office (2026-12-23, branch `fix/till-credit-limit`; awaiting owner approval)
 
-Deviations from Nest. No migration; no route or field changed; the refusals keep their Nest wording. This closes a gap
-in ADR-S022, which names the central credit management the only credit authority for every channel.
+Deviations from Nest. No migration; no route or field changed (one optional parameter); the refusals keep their Nest
+wording. This closes a gap in ADR-S022, which names the central credit management the only credit authority for every
+channel.
 
 1. **The limit counts everything the customer owes.** Nest compared the limit with the unpaid credit sales of the till
    only, so a customer whose limit was used up by office invoices could still buy on account at the till. The till now
-   asks `CreditService.standing`: receivables, confirmed orders not yet invoiced, other open till sales, less deposits
-   and credits. `outstanding` and `available` on `GET /pos/customers/{id}/credit` are that figure (never below 0). The
-   saved order being charged is left out, so it does not count twice. The limit on the customer's tab still applies
-   when the customer has none.
-2. **What the office granted works at the till.** Extra room and a waived hold (`PartnerCreditOverride`) count for
+   asks `CreditService.standing`: receivables, unpaid till sales on account, confirmed orders not yet invoiced, less
+   deposits and credits. `outstanding` and `available` on `GET /pos/customers/{id}/credit` are that figure (never below
+   0). The order being charged is left out, so it does not count twice; `?orderId=` does the same for the payment window.
+   The limit on the customer's tab still applies when the customer has none.
+2. **An open cart is no debt.** The central figure counted every saved cart of a till as an order on account, also in the
+   office (`OrdersCreditContributor`; ADR-S022 means credit orders only). It is checked when it is charged.
+3. **What the office granted works at the till.** Extra room and a waived hold (`PartnerCreditOverride`) count for
    everybody but the person who granted them, as in the office. A customer whose credit risk is `blocked` is refused
    like one on hold.
-3. **A sale on account has a due date.** It takes the payment term of the customer when the invoice has none, and the
+4. **A sale on account has a due date.** It takes the payment term of the customer when the invoice has none, and the
    due date that term gives. Without one, every statement and ageing report counted it as overdue from the day of the
    sale. A customer without a payment term still gets no due date. Invoices from before this change stay as they are.
-4. **No connection.** The till showed "No limit" and "owing 0" for a customer it had not read before the connection was
+5. **No connection.** The till showed "No limit" and "owing 0" for a customer it had not read before the connection was
    lost. It now shows a dash and says that the limit is checked when the sale is sent.
-5. **Customer page.** Where the tile "Outstanding" is more than the till's own sales, it says so.
+6. **Customer page.** Where the tile "Outstanding" is more than the till's own sales, it says so.
 
 Not asked at the till, as before: the limit of a customer group, the overdue rule, the credit period and the review date
 of the central policy. The central overdue figure does not include till invoices.
 
-Tests: `PosCreditLimitIT` (6), `CentralCreditIT`, `CreditControlIT`, `PosMoneyIT`, `PosTabPaymentIT`.
+Tests: `PosCreditLimitIT` (7), `CentralCreditIT`, `CreditControlIT`, `PosMoneyIT`, `PosTabPaymentIT`.
 
 ## Status
 

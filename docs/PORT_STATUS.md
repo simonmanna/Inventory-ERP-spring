@@ -2554,10 +2554,10 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 ### Sales on account: one limit for the till and the office (2026-12-23, branch `fix/till-credit-limit`; `docs/spec/pos.md`; no migration)
 - [x] GET /api/v1/pos/customers/{id}/credit, POST /pos/checkout, /pos/orders/{id}/settle, /pos/invoices/{id}/credit: the limit
   counts everything the customer owes (`CreditService.standing`), extra room and a waived hold granted by the office, and
-  a blocked credit risk
+  a blocked credit risk; an open till cart is no debt, also not in the office; optional `orderId` on the first route
 - [x] A sale on account takes the customer's payment term and its due date
 - [x] Web till without a connection: an unknown debt is shown as unknown, not as "No limit, owing 0"
-- Tests: `PosCreditLimitIT` (6)
+- Tests: `PosCreditLimitIT` (7)
 
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 

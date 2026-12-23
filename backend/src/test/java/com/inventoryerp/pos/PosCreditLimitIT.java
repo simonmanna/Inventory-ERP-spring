@@ -137,20 +137,43 @@ class PosCreditLimitIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("a saved sale charged to the account is not counted twice; another open one of the customer counts")
-    void savedSaleCountsOnce() {
+    @DisplayName("an open cart is no debt, at the till and in the office, until it is charged; then the limit is asked again")
+    void openCartIsNoDebt() {
         String c = customer(1000);
         String order = savedSale(c, 9);
-        Res settled = keyed("/pos/orders/" + order + "/settle", Map.of("cashSessionId", session, "settleMode", "credit"),
-                adminToken);
+        assertFigures(standing(c, adminToken), "1000", "0", "1000");
+        assertThat(ok(200, "GET", "/credit-control/customers/" + c, null).get("exposure").decimalValue())
+                .as("nor does the office count it").isEqualByComparingTo("0");
+        Res settled = chargeOrder(order);
         assertThat(settled.status()).as(settled.raw().body()).isEqualTo(200);
         assertFigures(standing(c, adminToken), "1000", "900", "100");
 
         String other = customer(1000);
-        savedSale(other, 8);
-        assertFigures(standing(other, adminToken), "1000", "800", "200");
-        assertThat(message(onAccount(other, 3, adminToken)))
-                .isEqualTo("Credit limit exceeded: outstanding 800 + 300 > limit 1000");
+        String parked = savedSale(other, 8);
+        Res sold = onAccount(other, 3, adminToken);
+        assertThat(sold.status()).as(sold.raw().body()).isEqualTo(200);
+        assertThat(message(chargeOrder(parked))).isEqualTo("Credit limit exceeded: outstanding 300 + 800 > limit 1000");
+    }
+
+    @Test
+    @DisplayName("an order taken on account in the office counts at the till, but not on top of itself when it is charged there")
+    void officeOrderCountsOnce() {
+        String c = customer(1000);
+        String order = ok(200, "POST", "/orders", Map.of("partnerId", c, "lines", List.of(Map.of("productId", service,
+                "quantity", 6, "unitPrice", 100)))).get("id").asString();
+        assertFigures(standing(c, adminToken), "1000", "600", "400");
+        assertThat(message(onAccount(c, 5, adminToken)))
+                .isEqualTo("Credit limit exceeded: outstanding 600 + 500 > limit 1000");
+        JsonNode charging = ok(200, "GET", "/pos/customers/" + c + "/credit?orderId=" + order, null);
+        assertFigures(charging, "1000", "0", "1000");
+        Res settled = chargeOrder(order);
+        assertThat(settled.status()).as(settled.raw().body()).isEqualTo(200);
+        assertFigures(standing(c, adminToken), "1000", "600", "400");
+    }
+
+    Res chargeOrder(String order) {
+        return keyed("/pos/orders/" + order + "/settle", Map.of("cashSessionId", session, "settleMode", "credit"),
+                adminToken);
     }
 
     String savedSale(String customer, int hundreds) {

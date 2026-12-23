@@ -120,7 +120,8 @@ The credit module is the only credit authority for every channel.
 
 - **Profile**: `Partner.creditLimit`, `creditHold`, `creditRiskCategory`. Branch / currency `CreditLimit` rows are
   sub-limits that only lower it; the org-wide row mirrors the profile (V211).
-- **Exposure contributors**: sales (undelivered, delivered-not-invoiced), orders (unbilled credit `Order`s), fleet
+- **Exposure contributors**: sales (undelivered, delivered-not-invoiced), orders (unbilled credit `Order`s; not the
+  open cart of a till, which is checked when it is charged), fleet
   (manual delivery orders not invoiced), invoicing (receivables, drafts, credits, deposits), pos (credit invoices). The
   document being checked is left out (`CreditExposureContributor.contribute(partnerId, excludeDocumentId)`).
 - **Check points**: `quote_submit`, `order_confirm`, `amendment`, `trip_dispatch`, `pos_credit_sale`,

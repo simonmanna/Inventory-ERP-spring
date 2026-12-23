@@ -2,6 +2,7 @@ import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
+import { creditStatusKey, lastKnownCredit } from '@/features/pos/payment-rules';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
 import { keepShift, keptShift } from '@/features/pos/kept-shift';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
@@ -1484,12 +1485,15 @@ export function useSettleCredit() {
 
 /* ============== Credit / receivables ============== */
 
-/** A customer's credit standing — drives the Charge dialog's credit panel. */
-export function useCreditInfo(partnerId?: string) {
+/** A customer's credit standing — drives the Charge dialog's credit panel. `orderId` is the saved sale being charged:
+ *  the dialog adds its amount, so the server leaves it out. */
+export function useCreditInfo(partnerId?: string, orderId?: string | null) {
+  const qc = useQueryClient();
   return useQuery({
-    queryKey: ['pos-credit', 'status', partnerId],
+    queryKey: creditStatusKey(partnerId, orderId),
     enabled: !!partnerId,
-    queryFn: async () => (await api.get<CreditStatus>(`/pos/customers/${partnerId}/credit`)).data,
+    placeholderData: () => lastKnownCredit<CreditStatus>(qc, partnerId),
+    queryFn: async () => (await api.get<CreditStatus>(`/pos/customers/${partnerId}/credit`, { params: orderId ? { orderId } : {} })).data,
   });
 }
 

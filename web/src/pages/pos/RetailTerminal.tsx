@@ -265,7 +265,7 @@ const RetailTerminal: React.FC = () => {
   const [showCustomer, setShowCustomer] = useState(false);
   const { data: storeCredit } = useStoreCredit(customer?.id);
   /* House-account standing — drives the Charge dialog's credit panel. */
-  const { data: creditInfo } = useCreditInfo(customer?.id);
+  const { data: creditInfo } = useCreditInfo(customer?.id, useCartStore((s) => s.orderId));
 
   /* ============== Discounts ============== */
   const [showDiscount, setShowDiscount] = useState(false);

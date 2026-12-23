@@ -1,12 +1,15 @@
 /** POS readiness W2b: the till rules behind the payment dialog, shift close and the settlement notice. */
 import { describe, expect, it, vi } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
 
 vi.mock('@/stores/auth.store', () => ({
   useAuthStore: { getState: () => ({ organization: (globalThis as any).__org ?? null }) },
 }));
 
 import { cashDenominations, denominationTotal, orgCur } from '../currency';
-import { creditOwed, creditProblem, overrideOffered, paymentErrorMessage, recoveredSale, referenceMissing } from '../payment-rules';
+import {
+  creditOwed, creditProblem, creditStatusKey, lastKnownCredit, overrideOffered, paymentErrorMessage, recoveredSale, referenceMissing,
+} from '../payment-rules';
 import { visibleCash } from '../session-reconciliation';
 import { unsettledSummary } from '@/features/money/unsettled';
 
@@ -117,5 +120,16 @@ describe('why a sale cannot go on account', () => {
     expect(creditProblem(limited, 900, money)).toBeNull();
     expect(creditProblem({ ...limited, creditHold: true }, 100, money)).toContain('credit hold');
     expect(creditProblem(null, 100, money)).toBeNull();
+  });
+
+  it('remembers what was last read of a customer, for whichever sale, and nothing of another one', () => {
+    const qc = new QueryClient();
+    const standing = (available: number) => ({ creditLimit: 5000, available, creditHold: false });
+    expect(lastKnownCredit(qc, 'ann')).toBeUndefined();
+    qc.setQueryData(creditStatusKey('ann', 'sale-1'), standing(900), { updatedAt: 2000 });
+    qc.setQueryData(creditStatusKey('ann'), standing(1500), { updatedAt: 1000 });
+    qc.setQueryData(creditStatusKey('ben'), standing(10), { updatedAt: 3000 });
+    expect(lastKnownCredit(qc, 'ann')).toEqual(standing(900));
+    expect(lastKnownCredit(qc, 'cleo')).toBeUndefined();
   });
 });
