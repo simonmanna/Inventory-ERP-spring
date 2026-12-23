@@ -99,7 +99,8 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
   out.push('-'.repeat(W));
   out.push(two(tx('Opening Float'), cur(p.openingFloat)));
   out.push('-'.repeat(W));
-  out.push(two('TOTAL SALES', cur(totals.salesTotal ?? 0)));
+  // null: the closed shift's figures could not be read and the last ones known were blanked (blind close)
+  if (totals.salesTotal !== null) out.push(two('TOTAL SALES', cur(totals.salesTotal ?? 0)));
   if (totals.saleCount != null) out.push(two('Transactions', String(totals.saleCount)));
   if (Number(totals.refundedTotal ?? 0) > 0) {
     out.push(two('Refunds', '-' + cur(totals.refundedTotal)));

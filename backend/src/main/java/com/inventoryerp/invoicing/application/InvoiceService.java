@@ -875,6 +875,9 @@ public class InvoiceService {
             reversals.assertSeparated("Document", id, java.util.Arrays.asList((String) doc.get("createdBy"),
                     (String) doc.get("postedBy")));
         }
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.beforeCancelLocks(id));
+        }
         // Owner request 2026-11-29: customer deposits applied to the invoice go back to their deposits (the application
         // payment is voided, the amount re-opens on the deposit) instead of blocking the cancel. The sale is locked
         // before them.
@@ -961,7 +964,8 @@ public class InvoiceService {
         return released;
     }
 
-    private void assertNothingSettled(String id, String number) {
+    /** Also asked before an old invoice (ADR-S108) is reversed. */
+    void assertNothingSettled(String id, String number) {
         List<Map<String, Object>> paid = reversals.appliedPayments(id);
         BigDecimal amountPaid = jdbc.sql("SELECT \"amountPaid\" FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(id, org())
                 .query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);

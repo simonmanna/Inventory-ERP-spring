@@ -54,6 +54,8 @@
   "-normal": "-kawaida",
   "-report data.": "data ya ripoti.",
   "-report…": "-ripoti…",
+  "Also hide the sales totals of the open shift": "Ficha pia jumla ya mauzo ya zamu iliyo wazi",
+  "On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.": "Katika zamu inayopokea pesa taslimu pekee, pesa za kuanzia pamoja na mauzo huonyesha kiasi kinachopaswa kuwa kwenye droo.",
   "—": "—",
   "— a locked period cannot be unlocked.": "— kipindi kilichofungwa hakiwezi kufunguliwa.",
   "— Accounting > Account Mappings": "— Uhasibu > Upangaji wa Akaunti",

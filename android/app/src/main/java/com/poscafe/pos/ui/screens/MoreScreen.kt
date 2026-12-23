@@ -50,12 +50,15 @@ class MoreViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     val config: DeviceConfig,
     private val printer: com.poscafe.pos.printing.ReceiptPrinter,
+    blindClose: com.poscafe.pos.data.repo.BlindClose,
 ) : ViewModel() {
     companion object {
         const val DEVICE_PERMISSION = "organization:update"
     }
 
     val session = sessions.openSession().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    /** Blind closing: hidden until the first answer, so no figure flashes by. */
+    val hidden = blindClose.hidden.stateIn(viewModelScope, SharingStarted.Eagerly, com.poscafe.pos.data.repo.BlindClose.Hidden(cash = true, sales = true))
     val queued = opQueue.queuedCount().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val failed = opQueue.failedCount().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
@@ -274,6 +277,7 @@ fun MoreScreen(
 ) {
     val context = LocalContext.current
     val session by vm.session.collectAsStateWithLifecycle()
+    val hidden by vm.hidden.collectAsStateWithLifecycle()
     val queued by vm.queued.collectAsStateWithLifecycle()
     val failed by vm.failed.collectAsStateWithLifecycle()
 
@@ -323,8 +327,8 @@ fun MoreScreen(
                     vm.xReport?.let { x ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             StatCard("${x.salesCount}", "Sales", Modifier.weight(1f))
-                            StatCard(Money.bare(x.salesTotal), "Takings", Modifier.weight(1f))
-                            StatCard(Money.bare(x.expectedCash), "Expected cash", Modifier.weight(1f), accent = MaterialTheme.colorScheme.primary)
+                            StatCard(if (hidden.sales) "Hidden" else Money.bare(x.salesTotal), "Takings", Modifier.weight(1f))
+                            StatCard(if (hidden.cash) "Hidden" else Money.bare(x.expectedCash), "Expected cash", Modifier.weight(1f), accent = MaterialTheme.colorScheme.primary)
                         }
                     }
                     // Two rows: three buttons in one row wrapped/clipped their
@@ -437,6 +441,7 @@ fun MoreScreen(
             trackedTenders = vm.cashContext?.trackedTenders.orEmpty(),
             blocker = vm.closeBlocker,
             error = vm.dialogError,
+            blind = hidden.cash,
             onClose = { req -> vm.closeSession(req) { showClose = false } },
             onDismiss = { showClose = false },
         )

@@ -835,9 +835,11 @@ public class SessionReconciliation {
      * balance, expected cash, cash collected and refunded, the cash row of the tender totals and the drawer account's
      * own row. Blind close was only a rule of the screen before; the same numbers came back from the API. Orders,
      * issues, non-cash tenders and provider accounts are unchanged (the close needs them). Marks {@code blind: true}.
+     *
+     * @param hideSales blank the sales totals of the shift as well; the number of sales stays
      */
     @SuppressWarnings("unchecked")
-    public static Map<String, Object> blind(Map<String, Object> evidence, Object drawerAccountId) {
+    public static Map<String, Object> blind(Map<String, Object> evidence, Object drawerAccountId, boolean hideSales) {
         evidence.put("ledgerCash", null);
         evidence.put("blind", true);
         // ADR-S106: the same for each drawer of another currency (the currency and its drawer account stay)
@@ -871,10 +873,22 @@ public class SessionReconciliation {
                 for (String k : List.of("expectedCash", "cashCollected", "cashRefunds")) {
                     ((Map<String, Object>) totals).put(k, null);
                 }
+                if (hideSales) {
+                    ((Map<String, Object>) totals).replaceAll((k, v) -> SALES_TOTALS.contains(k) ? null : v);
+                }
+            }
+            if (hideSales && report.get("byCategory") instanceof List<?> categories) {
+                for (Object o : categories) {
+                    ((Map<String, Object>) o).put("total", null);
+                }
             }
         }
         return evidence;
     }
+
+    /** The totals of a shift's report that tell how much it sold. */
+    private static final Set<String> SALES_TOTALS = Set.of("grossSales", "netRevenue", "taxTotal", "netRevenueAfterRefunds",
+            "taxAfterRefunds", "netSalesAfterRefunds", "salesTotal", "serviceChargeTotal");
 
     @SuppressWarnings("unchecked")
     private static void blindCashRows(Object byMethod) {

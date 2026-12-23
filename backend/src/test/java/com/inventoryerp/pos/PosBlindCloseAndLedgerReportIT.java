@@ -9,6 +9,7 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -119,11 +120,68 @@ class PosBlindCloseAndLedgerReportIT extends ApiTestSupport {
         assertThat(blindRecon.has("issues")).as("what the close needs is still there").isTrue();
         assertThat(call("GET", expected, null, cashier).body().get("expectedCash").isNull()).isTrue();
 
+        // The sales totals go too (with the float they tell the cash), unless the company switched that off.
+        assertThat(blindX.get("totals").get("grossSales").isNull()).isTrue();
+        assertThat(blindRecon.get("report").get("totals").get("salesTotal").isNull()).isTrue();
+        for (JsonNode c : blindRecon.get("report").get("byCategory")) {
+            assertThat(c.get("total").isNull()).as("sales by category").isTrue();
+        }
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", true, "blindSales", false)));
+        JsonNode shown = call("GET", recon, null, cashier).body().get("report").get("totals");
+        assertThat(shown.get("salesTotal").isNull()).isFalse();
+        assertThat(shown.get("expectedCash").isNull()).as("the cash stays hidden").isTrue();
+
         // A supervisor (the admin can approve a variance) still sees the drawer.
         JsonNode supervisor = ok(200, "GET", x, null);
         assertThat(new BigDecimal(supervisor.get("totals").get("expectedCash").asString())).isGreaterThanOrEqualTo(
                 new BigDecimal("500"));
         assertThat(ok(200, "GET", recon, null).has("blind")).isFalse();
+    }
+
+    @Test
+    @DisplayName("blind close: the other views of an open shift do not tell its cash either; a supervisor sees it")
+    void otherViewsStayBlind() {
+        sell();
+        String cashier = tokenHolding("cash_session:read", "cash_session:open", "pos:read");
+        String open = "/cash-sessions/open?registerId=" + registerId;
+        String movements = "/cash-sessions/" + sessionId + "/movements";
+        String balance = "/cash-registers/" + registerId + "/drawer-balance";
+        String openedAt = ok(200, "GET", "/cash-sessions/" + sessionId, null).get("openedAt").asString();
+        String zone = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(demoOrg).query(String.class).single();
+        String daily = "/cash-sessions/report/daily?date=" + Instant.parse(openedAt).atZone(ZoneId.of(zone)).toLocalDate();
+
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", true)));
+        for (String path : List.of(open, movements)) {
+            JsonNode body = call("GET", path, null, cashier).body();
+            assertThat(body.get("movements").isEmpty()).isFalse();
+            for (JsonNode m : body.get("movements")) {
+                assertThat(m.get("amount").isNull()).as(path).isEqualTo("sale".equals(m.get("movementType").asString()));
+                assertThat(m.has("runningTotal") && !m.get("runningTotal").isNull()).as(path).isFalse();
+            }
+        }
+        assertThat(call("GET", balance, null, cashier).body().get("ledger").isNull()).isTrue();
+        JsonNode day = call("GET", daily, null, cashier).body();
+        assertThat(day.get("totals").get("expectedCash").isNull()).isTrue();
+        assertThat(day.get("totals").get("salesTotal").isNull()).isTrue();
+        JsonNode mine = shift(day);
+        assertThat(mine.get("expectedCash").isNull()).isTrue();
+        assertThat(mine.get("salesTotal").isNull()).isTrue();
+
+        // A supervisor, and a cashier once it is switched off, see the figures.
+        assertThat(shift(ok(200, "GET", daily, null)).get("expectedCash").isNull()).isFalse();
+        assertThat(ok(200, "GET", balance, null).get("ledger").isNull()).isFalse();
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", false)));
+        assertThat(shift(call("GET", daily, null, cashier).body()).get("expectedCash").isNull()).isFalse();
+        assertThat(call("GET", movements, null, cashier).body().get("movements").get(0).get("runningTotal").isNull()).isFalse();
+    }
+
+    private JsonNode shift(JsonNode day) {
+        for (JsonNode s : day.get("sessions")) {
+            if (sessionId.equals(s.get("sessionId").asString())) {
+                return s;
+            }
+        }
+        throw new AssertionError("the shift is not in the report of its day");
     }
 
     @Test

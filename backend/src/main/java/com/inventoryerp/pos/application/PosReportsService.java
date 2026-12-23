@@ -603,7 +603,7 @@ public class PosReportsService {
         Map<String, Object> evidence = tx.execute(st -> reconciliation.reconcileSession(orgId, session));
         // POS readiness W2 (2026-12-14): a cashier who closes blind gets no expected cash for an open shift
         if (cashSessions != null && cashSessions.blindFor(session)) {
-            SessionReconciliation.blind(evidence, session.get("drawerAccountId"));
+            cashSessions.blind(evidence, session);
         }
         Map<String, Object> out = new LinkedHashMap<>((Map<String, Object>) evidence.get("report"));
         out.put("accounts", evidence.get("accounts"));

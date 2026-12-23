@@ -27,6 +27,14 @@ describe('POS capabilities', () => {
     }
   });
 
+  it('a blind close hides the sales totals too, unless the company switched that off', () => {
+    for (const posMode of ['cafe', 'restaurant', 'takeaway', 'bar', 'retail', 'rental']) {
+      expect(resolveCapabilities({ posMode }).blindSales).toBe(true);
+    }
+    const saved = withBlindClose({ blindSales: false }, true);
+    expect(resolveCapabilities({ posMode: 'retail', ...saved })).toMatchObject({ blindClose: true, blindSales: false });
+  });
+
   it('restaurant, takeaway and bar use the cafe shell', () => {
     expect(['restaurant', 'takeaway', 'bar', 'cafe', undefined].map(terminalShell)).toEqual(['cafe', 'cafe', 'cafe', 'cafe', 'cafe']);
     expect(terminalShell('retail')).toBe('retail');

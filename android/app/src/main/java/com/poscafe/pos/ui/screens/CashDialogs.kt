@@ -282,15 +282,24 @@ data class CloseRequest(
     val managerPin: String?,
 )
 
+/** What a close still needs: a reason for a difference, a manager's PIN. */
+internal data class CloseNeeds(val reason: Boolean, val manager: Boolean) {
+    fun unmet(givenReason: String, pin: String) = (reason && givenReason.isBlank()) || (manager && pin.length < 4)
+}
+
 @Composable
 fun CloseSessionDialog(
     x: CashSessionRepository.LocalXReport?,
     trackedTenders: List<PaymentMethodEntity>,
     blocker: String?,
     error: String?,
+    /** Blind closing: no expected figure and no difference before the shift is closed. */
+    blind: Boolean,
     onClose: (CloseRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Blind: what a refused try to close asked for. Not worked out while the cashier types, which would tell the figure.
+    var asked by remember { mutableStateOf<CloseNeeds?>(null) }
     var counted by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
@@ -307,11 +316,15 @@ fun CloseSessionDialog(
         val acc = t.accountId!!
         acc !in notCounted && walletCounts[acc]?.toDoubleOrNull()?.let { abs(it - (x?.expectedByAccount?.get(acc) ?: 0.0)) > 0.005 } == true
     }
-    val hasVariance = (variance != null && abs(variance) > 0.005) || walletDiff
-    val needsManager = notCounted.isNotEmpty() || walletDiff ||
-        (variance != null && abs(variance) >= CashSessionRepository.LARGE_VARIANCE)
+    val needs = CloseNeeds(
+        reason = (variance != null && abs(variance) > 0.005) || walletDiff,
+        manager = notCounted.isNotEmpty() || walletDiff ||
+            (variance != null && abs(variance) >= CashSessionRepository.LARGE_VARIANCE),
+    )
+    val hasVariance = if (blind) asked?.reason == true else needs.reason
+    val needsManager = if (blind) asked?.manager == true || notCounted.isNotEmpty() else needs.manager
     val ready = blocker == null && countedValue != null && tendersDone &&
-        (!hasVariance || reason.isNotBlank()) && (!needsManager || pin.length >= 4)
+        (blind || ((!hasVariance || reason.isNotBlank()) && (!needsManager || pin.length >= 4)))
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -320,7 +333,15 @@ fun CloseSessionDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 blocker?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                x?.let { KVRow("Expected cash", Money.format(it.expectedCash)) }
+                if (blind) {
+                    Text(
+                        "Count what is in the drawer and enter it. The difference is shown after the shift is closed.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    x?.let { KVRow("Expected cash", Money.format(it.expectedCash)) }
+                }
                 OutlinedTextField(
                     value = counted,
                     onValueChange = { counted = it.money() },
@@ -329,7 +350,7 @@ fun CloseSessionDialog(
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                variance?.let {
+                variance?.takeIf { !blind }?.let {
                     KVRow(
                         "Variance",
                         Money.format(it),
@@ -345,7 +366,7 @@ fun CloseSessionDialog(
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(t.label, style = MaterialTheme.typography.titleSmall)
-                            Text(
+                            if (!blind) Text(
                                 "Expected ${Money.format(x?.expectedByAccount?.get(acc) ?: 0.0)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -373,6 +394,13 @@ fun CloseSessionDialog(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                }
+                if (blind && hasVariance) {
+                    Text(
+                        "The count differs from what the system expects. Count again, or give the reason and close.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
                 if (hasVariance) {
                     OutlinedTextField(
@@ -408,7 +436,9 @@ fun CloseSessionDialog(
                 enabled = ready,
                 shape = MaterialTheme.shapes.medium,
                 onClick = {
-                    onClose(
+                    if (blind && needs.unmet(reason, pin)) {
+                        asked = needs
+                    } else onClose(
                         CloseRequest(
                             counted = countedValue ?: 0.0,
                             varianceReason = reason.takeIf { it.isNotBlank() },
@@ -417,7 +447,7 @@ fun CloseSessionDialog(
                                 if (acc in notCounted) null else walletCounts[acc]?.toDoubleOrNull()?.let { acc to it }
                             }.toMap(),
                             uncountedAccounts = notCounted.toMap(),
-                            managerPin = pin.takeIf { needsManager },
+                            managerPin = pin.takeIf { needs.manager },
                         ),
                     )
                 },

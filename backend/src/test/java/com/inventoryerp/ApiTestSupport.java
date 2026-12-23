@@ -2,6 +2,7 @@ package com.inventoryerp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.inventoryerp.accounting.application.OrgDates;
 import com.inventoryerp.kernel.auth.PasswordService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.Public;
@@ -95,6 +96,16 @@ public abstract class ApiTestSupport {
      */
     protected static java.time.LocalDate demoToday() {
         return java.time.LocalDate.now(java.time.ZoneId.of("Africa/Kampala"));
+    }
+
+    /**
+     * The first day of a report that is to show what the tills of the demo company did in the last hour; its last day is
+     * {@link #demoToday()}. The day of a till starts at 06:00 ({@link OrgDates#tradingDate}): until then a sale belongs
+     * to the day before, and a report on the calendar day alone does not show it.
+     */
+    protected static java.time.LocalDate demoSalesFrom() {
+        return OrgDates.tradingDate(java.time.Instant.now().minus(java.time.Duration.ofHours(1)),
+                java.time.ZoneId.of("Africa/Kampala")).atOffset(java.time.ZoneOffset.UTC).toLocalDate();
     }
 
     /**

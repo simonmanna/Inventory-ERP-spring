@@ -221,7 +221,7 @@ class CashSessionRepository @Inject constructor(
         }
         if (movementType == "pay_out") {
             val onHand = xReport()?.expectedCash
-            check(onHand == null || amount <= onHand + 0.005) { "The drawer only holds ${fmt(onHand ?: 0.0)}" }
+            check(onHand == null || amount <= onHand + 0.005) { "The drawer does not hold that much cash" } // no figure: the cashier may be closing blind
         }
         val now = Instant.now()
         dao.insertMovement(

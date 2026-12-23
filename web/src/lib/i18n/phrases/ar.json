@@ -54,6 +54,8 @@
   "-normal": "",
   "-report data.": " من التقرير.",
   "-report…": " تقرير…",
+  "Also hide the sales totals of the open shift": "إخفاء إجمالي مبيعات الوردية المفتوحة أيضًا",
+  "On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.": "في الوردية التي تستلم نقدًا فقط، يكشف الرصيد الافتتاحي مع المبيعات المبلغَ الذي يجب أن يكون في الدرج.",
   "—": "",
   "— a locked period cannot be unlocked.": "",
   "— Accounting > Account Mappings": "",
