@@ -1,16 +1,44 @@
 package com.inventoryerp.pos.application;
 
+import com.inventoryerp.credit.application.CreditService;
+import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
+import java.math.BigDecimal;
 import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** House-account (credit) standing of a customer (port of {@code billing/credit-status.ts}). */
-public record CreditStatus(double creditLimit, double outstanding, Double available, boolean creditHold) {
+/**
+ * House-account (credit) standing of a customer at the till (port of {@code billing/credit-status.ts}). What the
+ * customer owes, their limit and the extra room or hold waiver they were granted come from the central credit
+ * management ({@link CreditService}, ADR-S022), so the till and the office stop at the same figure.
+ *
+ * @param creditLimit the limit that applies, a grant included; 0 = none set
+ * @param outstanding everything the customer owes or has on order, not only what was sold at the till
+ * @param available what is left of the limit, null without a limit
+ */
+public record CreditStatus(BigDecimal creditLimit, BigDecimal outstanding, BigDecimal available, boolean creditHold) {
+
+    private static final BigDecimal TOLERANCE = new BigDecimal("0.01");
 
     public Map<String, Object> toMap() {
-        return Obj.of("creditLimit", PosSql.js(creditLimit), "outstanding", PosSql.js(outstanding),
-                "available", available == null ? null : PosSql.js(available), "creditHold", creditHold);
+        return Obj.of("creditLimit", JsNumbers.js(creditLimit), "outstanding", JsNumbers.js(outstanding),
+                "available", available == null ? null : JsNumbers.js(available), "creditHold", creditHold);
+    }
+
+    /** False: no limit is set for this customer. */
+    boolean limited() {
+        return creditLimit.signum() > 0;
+    }
+
+    /** Nothing is left of the limit. */
+    boolean used() {
+        return limited() && outstanding.compareTo(creditLimit.subtract(TOLERANCE)) >= 0;
+    }
+
+    /** {@code amount} more would go over the limit. */
+    boolean exceededBy(BigDecimal amount) {
+        return limited() && outstanding.add(amount).compareTo(creditLimit.add(TOLERANCE)) > 0;
     }
 
     /**
@@ -22,27 +50,34 @@ public record CreditStatus(double creditLimit, double outstanding, Double availa
                 + " WHERE id = ?").param(orgId).query(Boolean.class).optional().orElse(false);
     }
 
-    /** Resolve; {@code lock} takes FOR UPDATE on the Partner and CustomerTab rows (D3, settle path only). */
-    public static CreditStatus resolve(JdbcClient db, String orgId, String partnerId, boolean lock) {
+    /**
+     * Resolve; {@code lock} takes FOR UPDATE on the Partner and CustomerTab rows (D3, settle path only).
+     *
+     * @param saleOrderId the till order being charged, which the check adds itself; null outside a saved order
+     */
+    static CreditStatus resolve(JdbcClient db, CreditService credit, String orgId, String partnerId, String branchId,
+            String saleOrderId, boolean lock) {
         if (lock) {
             db.sql("SELECT id FROM \"Partner\" WHERE \"organizationId\" = ? AND id = ? FOR UPDATE")
                     .params(orgId, partnerId).query().listOfRows();
             db.sql("SELECT id FROM \"CustomerTab\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? FOR UPDATE")
                     .params(orgId, partnerId).query().listOfRows();
         }
-        Map<String, Object> partner = SqlRows.one(db.sql("SELECT \"creditLimit\", \"creditHold\" FROM \"Partner\""
-                + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL LIMIT 1").params(partnerId, orgId));
-        Map<String, Object> tab = SqlRows.one(db.sql("SELECT \"creditLimit\" FROM \"CustomerTab\""
-                + " WHERE \"organizationId\" = ? AND \"partnerId\" = ? LIMIT 1").params(orgId, partnerId));
-        Object open = db.sql("SELECT sum(\"amountResidual\") FROM \"Invoice\" WHERE \"organizationId\" = ?"
-                        + " AND \"partnerId\" = ? AND \"paymentMode\" = 'credit'"
-                        + " AND \"settlementStatus\"::text IN ('unsettled', 'partially_settled')")
-                .params(orgId, partnerId).query(PosSql.SCALAR).optional().orElse(null);
-        double partnerLimit = PosSql.num(partner == null ? null : partner.get("creditLimit"));
-        double creditLimit = partnerLimit > 0 ? partnerLimit : PosSql.num(tab == null ? null : tab.get("creditLimit"));
-        double outstanding = PosSql.round2(PosSql.num(open));
-        return new CreditStatus(creditLimit, outstanding,
-                creditLimit > 0 ? PosSql.round2(Math.max(0, creditLimit - outstanding)) : null,
-                partner != null && Boolean.TRUE.equals(partner.get("creditHold")));
+        boolean known = db.sql("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ?"
+                + " AND \"deletedAt\" IS NULL").params(partnerId, orgId).query(Long.class).single() > 0;
+        if (!known) {
+            return new CreditStatus(BigDecimal.ZERO, BigDecimal.ZERO, null, false);
+        }
+        CreditService.Standing s = credit.standing(partnerId, branchId, saleOrderId);
+        BigDecimal limit = s.effectiveLimit();
+        if (limit.signum() <= 0) {
+            Map<String, Object> tab = SqlRows.one(db.sql("SELECT \"creditLimit\" FROM \"CustomerTab\""
+                    + " WHERE \"organizationId\" = ? AND \"partnerId\" = ? LIMIT 1").params(orgId, partnerId));
+            limit = tab == null ? BigDecimal.ZERO : SqlRows.dec(tab, "creditLimit");
+        }
+        // More credits than debts: nothing is owed, and the whole limit is free.
+        BigDecimal owed = s.exposure().max(BigDecimal.ZERO);
+        return new CreditStatus(limit, owed, limit.signum() > 0 ? limit.subtract(owed).max(BigDecimal.ZERO) : null,
+                s.blocked());
     }
 }

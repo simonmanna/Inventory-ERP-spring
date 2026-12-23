@@ -6,6 +6,7 @@ import static com.inventoryerp.pos.application.PosSql.num;
 import static com.inventoryerp.pos.application.PosSql.org;
 import static com.inventoryerp.pos.application.PosSql.user;
 
+import com.inventoryerp.core.application.PaymentTermService;
 import com.inventoryerp.core.application.PriceSnapshotService;
 import com.inventoryerp.core.application.UomConversionService;
 import com.inventoryerp.accounting.application.AccountDeterminationService;
@@ -14,6 +15,7 @@ import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.accounting.application.TenderAccount;
 import com.inventoryerp.core.domain.Product;
+import com.inventoryerp.credit.application.CreditService;
 import com.inventoryerp.inventory.application.PosStockLocation;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockReservationService;
@@ -306,6 +308,22 @@ public class PosInvoiceService {
         return out;
     }
 
+    private CreditService credit;
+
+    /** ADR-S022 (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCredit(CreditService credit) {
+        this.credit = credit;
+    }
+
+    private PaymentTermService terms;
+
+    /** The due date of a sale on account (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTerms(PaymentTermService terms) {
+        this.terms = terms;
+    }
+
     private PosTipsService tips;
 
     /** ADR-S100 (setter, as above). */
@@ -318,8 +336,14 @@ public class PosInvoiceService {
 
     /** Reject known tender / configuration problems before creating financial work. */
     public void preflightPayment(double total, Map<String, Object> input, String partnerId) {
+        preflightPayment(total, input, partnerId, (String) input.get("branchId"), null);
+    }
+
+    /** {@code saleOrderId}: the saved order being paid, which already counts as something the customer has on order. */
+    private void preflightPayment(double total, Map<String, Object> input, String partnerId, String branchId,
+            String saleOrderId) {
         if ("credit".equals(input.get("settleMode"))) {
-            tx.executeWithoutResult(st -> assertCreditAllowed(partnerId, total));
+            tx.executeWithoutResult(st -> assertCreditAllowed(partnerId, PosSql.decOf(total), branchId, saleOrderId));
             return;
         }
         // Phase I6 (owner decision 1): only an offline replay whose device collected less than the catalog total pays
@@ -398,7 +422,7 @@ public class PosInvoiceService {
         // amount, and "Tenders sum … does not match" told neither the cashier nor the till what to do.
         assertExpectedTotal(input.get("expectedTotal"), due,
                 rounding.target(totals.total(), PosRounding.Paid.NO_CASH));
-        preflightPayment(due.doubleValue(), input, partnerId);
+        preflightPayment(due.doubleValue(), input, partnerId, (String) order.get("branchId"), (String) order.get("id"));
         List<PosLines.Resolved> captured = new ArrayList<>();
         items.forEach(i -> captured.add(PosLines.itemToResolved(i)));
         assertTillCapture(captured, input.get("cashSessionId") != null ? (String) input.get("cashSessionId")
@@ -1497,15 +1521,24 @@ public class PosInvoiceService {
             if (num(invoice.get("amountResidual")) <= 0.001) {
                 throw ApiException.badRequest("Invoice is already settled");
             }
-            String code = jdbc.sql("SELECT code FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
-                    .params(invoice.get("partnerId"), orgId).query(String.class).optional().orElse(null);
-            if (code == null || "WALKIN".equals(code)) {
+            Map<String, Object> partner = SqlRows.one(jdbc.sql("SELECT code, \"paymentTermId\" FROM \"Partner\" WHERE id = ?"
+                    + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(invoice.get("partnerId"), orgId));
+            if (partner == null || partner.get("code") == null || "WALKIN".equals(partner.get("code"))) {
                 throw ApiException.badRequest(
                         "A credit sale needs a named customer — walk-in invoices cannot be settled on account");
             }
-            assertCreditAllowed((String) invoice.get("partnerId"), num(invoice.get("amountResidual")));
-            db.update(Invoice.class, Obj.of("paymentMode", "credit", "settlementStatus", "unsettled", "settledBy", user(),
-                    "version", PosDb.raw("version + 1")), "id = ?", invoiceId);
+            assertCreditAllowed((String) invoice.get("partnerId"), SqlRows.dec(invoice, "amountResidual"),
+                    (String) invoice.get("branchId"), (String) invoice.get("orderId"));
+            Map<String, Object> onAccount = Obj.of("paymentMode", "credit", "settlementStatus", "unsettled", "settledBy",
+                    user(), "version", PosDb.raw("version + 1"));
+            // Without a due date every statement and ageing counts the days from the sale: overdue the day after.
+            Object term = invoice.get("paymentTermId") != null ? invoice.get("paymentTermId") : partner.get("paymentTermId");
+            if (term != null && invoice.get("dueDate") == null) {
+                onAccount.put("paymentTermId", term);
+                onAccount.put("dueDate", terms.dueDateFor((String) term, (Instant) invoice.get("issueDate"),
+                        BusinessZone.get()));
+            }
+            db.update(Invoice.class, onAccount, "id = ?", invoiceId);
             Map<String, Object> receipt = createReceipt(invoice, "credit_issue_receipt", null);
             Map<String, Object> closed = closeOrderForInvoice(invoiceId);
             BusinessOutcome.record(jdbc, Obj.of("invoiceId", invoiceId, "invoiceNumber", invoice.get("invoiceNumber"),
@@ -2424,23 +2457,27 @@ public class PosInvoiceService {
         return Obj.of("orderId", order.get("id"), "tableId", tableId);
     }
 
-    /** Credit control under row locks (D3); an unset limit fails closed unless the org allows unlimited credit. */
-    public void assertCreditAllowed(String partnerId, double amount) {
+    /**
+     * Credit control under row locks (D3); an unset limit fails closed unless the org allows unlimited credit.
+     *
+     * @param saleOrderId the order this sale comes from; its amount is {@code amount}, so it is not counted twice
+     */
+    private void assertCreditAllowed(String partnerId, BigDecimal amount, String branchId, String saleOrderId) {
         String orgId = org();
-        CreditStatus status = CreditStatus.resolve(jdbc, orgId, partnerId, true);
+        CreditStatus status = CreditStatus.resolve(jdbc, credit, orgId, partnerId, branchId, saleOrderId, true);
         if (status.creditHold()) {
             throw ApiException.badRequest("This customer is on credit hold — new credit sales are blocked");
         }
-        if (status.creditLimit() <= 0) {
+        if (!status.limited()) {
             if (CreditStatus.unlimitedAllowed(jdbc, orgId)) {
                 return;
             }
             throw ApiException.badRequest(
                     "This customer has no credit limit set, so they cannot buy on account. Set a credit limit on the customer first.");
         }
-        if (status.outstanding() + amount > status.creditLimit() + 0.01) {
-            throw ApiException.badRequest("Credit limit exceeded: outstanding " + JsFormat.str(status.outstanding()) + " + "
-                    + JsFormat.str(amount) + " > limit " + JsFormat.str(status.creditLimit()));
+        if (status.exceededBy(amount)) {
+            throw ApiException.badRequest("Credit limit exceeded: outstanding " + PosSql.jsString(status.outstanding())
+                    + " + " + PosSql.jsString(amount) + " > limit " + PosSql.jsString(status.creditLimit()));
         }
     }
 

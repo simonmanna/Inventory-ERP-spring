@@ -706,13 +706,13 @@ export const PaymentDialog: React.FC<Props> = ({
                     <div className="flex justify-between">
                       <span className="text-slate-500">{tx('Credit limit')}</span>
                       <span className="font-mono">
-                        {creditInfo && creditInfo.creditLimit > 0 ? fmt(creditInfo.creditLimit)
-                          : creditInfo?.allowUnlimited === false ? tx('None set') : tx('No limit')}
+                        {!creditInfo ? '—' : creditInfo.creditLimit > 0 ? fmt(creditInfo.creditLimit)
+                          : creditInfo.allowUnlimited === false ? tx('None set') : tx('No limit')}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">{tx('Already owing')}</span>
-                      <span className="font-mono">{fmt(creditInfo?.outstanding ?? 0)}</span>
+                      <span className="font-mono">{creditInfo ? fmt(creditInfo.outstanding) : '—'}</span>
                     </div>
                     {creditInfo?.available != null ? (
                       <div className="flex justify-between">
@@ -722,10 +722,17 @@ export const PaymentDialog: React.FC<Props> = ({
                     ) : null}
                     <div className="flex justify-between border-t border-slate-200 pt-1.5">
                       <span className="text-slate-500">{tx('Owing after this sale')}</span>
-                      <span className="font-mono font-bold">{fmt(balanceAfter)}</span>
+                      <span className="font-mono font-bold">{creditInfo ? fmt(balanceAfter) : '—'}</span>
                     </div>
                   </div>
                 )}
+
+                {/* Never read before the connection was lost: unknown is not the same as "owes nothing, no limit". */}
+                {creditEnabled && !creditInfo && offline ? (
+                  <div className="flex items-start gap-2 rounded-lg border-2 border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-800">
+                    <AlertTriangle className="h-4 w-4 shrink-0" /> {tx('No connection: the till does not know what this customer owes. The limit is checked when the sale is sent; over the limit it comes back under Rejected offline sales.')}
+                  </div>
+                ) : null}
 
                 {creditEnabled && creditBlockReason ? (
                   <div className="flex items-start gap-2 rounded-lg border-2 border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-700">

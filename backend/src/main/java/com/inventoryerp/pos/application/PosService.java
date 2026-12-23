@@ -5,6 +5,7 @@ import static com.inventoryerp.pos.application.PosSql.num;
 import static com.inventoryerp.pos.application.PosSql.org;
 import static com.inventoryerp.pos.application.PosSql.user;
 
+import com.inventoryerp.credit.application.CreditService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.DetachedWrites;
@@ -125,7 +126,7 @@ public class PosService {
         boolean isCredit = "credit".equals(input.get("settleMode"));
         preflightTip(input, isCredit);
         if (isCredit) {
-            assertCreditCustomer((String) input.get("partnerId"));
+            assertCreditCustomer((String) input.get("partnerId"), (String) input.get("branchId"), null);
         }
         PosOrdersService.Quote quote = orders.quoteRaw(input);
         // ADR-S086 §6, owner decision 2026-11-25: the PLM pos rule applies to counter checkouts, online and replayed
@@ -836,7 +837,7 @@ public class PosService {
         boolean isCredit = "credit".equals(input.get("settleMode"));
         preflightTip(input, isCredit);
         if (isCredit) {
-            assertCreditCustomer((String) order.get("partnerId"));
+            assertCreditCustomer((String) order.get("partnerId"), (String) order.get("branchId"), orderId);
         }
         if (order.get("invoiceId") == null) {
             billing.preflightOrderPayment(order, input);
@@ -918,8 +919,16 @@ public class PosService {
         tips.preflight(tip, input.get("cashSessionId"));
     }
 
-    /** Credit needs a real, named customer within their limit. */
-    private void assertCreditCustomer(String partnerId) {
+    private CreditService credit;
+
+    /** ADR-S022 (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCredit(CreditService credit) {
+        this.credit = credit;
+    }
+
+    /** Credit needs a real, named customer within their limit; {@code saleOrderId} is the order about to be charged. */
+    private void assertCreditCustomer(String partnerId, String branchId, String saleOrderId) {
         // Post-parity (owner-approved 2026-11-10): an on-account sale needs pos:credit on every route. Nest checked it
         // only on POST /pos/invoices/:id/credit, so settleMode=credit on checkout / settle needed just pos:checkout.
         if (!pricing.currentPermissions(PosSql.user()).contains("pos:credit")) {
@@ -937,13 +946,13 @@ public class PosService {
         if ("WALKIN".equals(partner.get("code"))) {
             throw ApiException.badRequest("The walk-in customer cannot buy on account — select a named customer");
         }
-        CreditStatus status = CreditStatus.resolve(jdbc, orgId, partnerId, false);
+        CreditStatus status = CreditStatus.resolve(jdbc, credit, orgId, partnerId, branchId, saleOrderId, false);
         if (status.creditHold()) {
             throw ApiException.badRequest("This customer is on credit hold — new credit sales are blocked");
         }
-        if (status.creditLimit() > 0 && status.outstanding() >= status.creditLimit() - 0.01) {
-            throw ApiException.badRequest("Credit limit reached: outstanding " + JsFormat.str(status.outstanding())
-                    + " of limit " + JsFormat.str(status.creditLimit()));
+        if (status.used()) {
+            throw ApiException.badRequest("Credit limit reached: outstanding " + PosSql.jsString(status.outstanding())
+                    + " of limit " + PosSql.jsString(status.creditLimit()));
         }
     }
 
