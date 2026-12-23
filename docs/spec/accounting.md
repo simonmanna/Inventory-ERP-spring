@@ -1925,12 +1925,20 @@ cut-off date.
   `OPENING` while the migration is open, else the `retained_earnings` mapping and the journal they used before.
 - **`PeriodControlsService.lockThrough(day)`** moves the books lock forward to the day before the cut-off date, never back,
   with the checks and the audit row of the period controls. While an opening entry stands, `PUT /fiscal-periods/controls`
-  answers 409 to a lock that is taken away or moved back behind that day.
+  answers 409 to a lock that is taken away or does not reach that day.
+- **Constraint trigger `journal_entry_opening_lock`** (V891, `check_journal_entry_opening_lock()`): in a company with a
+  cut-off date an ordinary entry dated before it is held against the books lock again when its transaction ends. It takes
+  the company's row for that (`FOR SHARE`). The first opening entry holds the same row to look for such entries and to lock
+  the books (`FOR NO KEY UPDATE`), so one waits for the other. An entry that finds its day locked fails with 40001, which
+  answers 409 "Please retry"; the second try says that the books are locked. Entries from the cut-off date on take no lock,
+  and foreign keys to the company do not wait for the first opening entry either. Without a cut-off date the check ends
+  after one look at an index.
 - **Time zone:** `TimeZoneLock` also refuses a zone that would move the balance date of a standing opening entry to another
   day. A zone further east keeps the day and is allowed; entries posted from then on use the new midnight.
 - **I30 `opening_balances`** (nightly and live): the balance date of every opening entry that stands lies on the cut-off
   date, a reversal has that of its original, and both touch balance sheet accounts only; no other entry touches
-  Opening Balance Equity, or lies before the cut-off date while an opening entry stands. Skipped in a company without a
-  migration. That an entry is never posted before its balance date is a CHECK of the table.
+  Opening Balance Equity; while an opening entry stands, no other entry lies before the cut-off date and the books are
+  locked through the day before. Skipped in a company without a migration. That an entry is never posted before its balance
+  date is a CHECK of the table.
 - Tests: `OpeningMigrationIT`, `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`; nothing else changes:
   `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`.

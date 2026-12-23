@@ -133,6 +133,11 @@ public class CustomerDepositService {
         return accounts.ensureByCode("2350", "Customer Deposits", "current_liability", "customer_deposit");
     }
 
+    /** ADR-S108: the account {@link #depositAccount} will use, or null as long as the company has none. */
+    String depositAccountIfAny() {
+        return accounts.existingByCode("2350", "Customer Deposits", "current_liability", "customer_deposit");
+    }
+
     /** FX-2 D: the refundable-deposit liability account (created on first use, mapping customer_refundable_deposit). */
     public String refundableAccount() {
         return accounts.ensureByCode("2176", "Refundable Customer Deposits", "current_liability",

@@ -29,11 +29,18 @@ time zone. Everything before it belongs to the old books, everything from then o
 
 - It is refused while ordinary entries exist before the boundary, whether the system wrote them, somebody wrote them by
   hand, or they are still drafts; `GET /opening-balances/migration` lists them. A pair of an entry and its reversal before
-  the boundary cancels out and is allowed.
-- The first posted balance locks the books through the day before, with the existing books lock. The lock only moves forward
-  here, and as long as a balance stands nobody can move it back behind that day.
-- Every posting looks again that nothing ordinary lies before the boundary. Something may have come in after the date was
-  set, and somebody may have locked the books by hand since.
+  the boundary cancels out and is allowed. If the reversal is reversed before the boundary too, the entry counts again;
+  what happens to it from the boundary on changes nothing before.
+- Before the first balance is posted, the system looks once more that nothing ordinary lies before the boundary. Something
+  may have come in after the date was set, and somebody may have locked the books by hand since.
+- The first posted balance then locks the books through the day before, with the existing books lock. The lock only moves
+  forward here, and as long as a balance stands nobody can move it back behind that day. So nothing can come in later. What
+  got there by other means, such as a change in the database, is reported by check I30 and does not hold up the balances
+  that follow.
+- An entry whose transaction is still running escapes that look, and it has read the books lock already. So in a company
+  with a cut-off date every other entry dated before it is held against the books lock once more when its transaction ends
+  (constraint trigger `journal_entry_opening_lock`, V891). Either the first balance finds the entry, or the entry finds the
+  books locked. The work of the day goes on while the first balance is being posted.
 - It can change only while no opening entry stands; `fixedBecause` says why it cannot. An entry that was saved for another
   date has to be saved again. Opening stock cannot be reversed (neither a submitted count nor an import), so once it is
   posted the date is final.
@@ -83,7 +90,8 @@ An entry (`OpeningBalanceBatch`, number `OB-2026-00007`) holds up to 100 lines. 
 or one advance.
 
 - **Nothing is posted before the approval.** The approval posts the whole entry in one transaction, or nothing. All its
-  journal entries carry the same posting time.
+  journal entries carry the same posting time. An account that cannot take a line (closed, or outside the balance sheet) is
+  named when the entry is saved, not when somebody approves it.
 - **A debt** becomes an open item in the receivables with the number of its line (`OB-2026-00007-1`), never an `INV-`
   number: Dr receivable / Cr 3900. The old number is its reference, the old due date its due date. Its document date is the
   posting date, because the tie-out reads that date; the old date is kept on the line.
@@ -122,12 +130,13 @@ entry before the invoice, so two people who use both at the same moment come one
   nobody who entered or corrected an entry can approve it. It is off at first.
 - A company can set up an approval workflow for the type `opening_balance`. The decisions are then taken on the entry or in
   the approvals inbox, and the last approver posts it. A corrected entry needs a new decision.
-- A decision on the entry comes after every check that can refuse the posting: an earlier entry, a closed day, a line that is
-  no longer right. Decisions are announced to whoever asked, and nobody should hear of an approval that posted nothing. In
-  the inbox the decision comes first: an entry that cannot be posted then keeps waiting with its approval, and whoever may
-  approve posts it later.
-- Where a company has reversals approved (workflow type `invoice_cancel`), a request is for the lines it names. What was
-  approved for one line does not cover the next; an approval of the whole entry covers what is left of it.
+- A decision on the entry comes after the checks that can refuse the posting: an earlier entry, a closed day, an account or
+  a line that is no longer right. It is announced to whoever asked together with the posting. If anything else stops that,
+  nobody hears of an approval that posted nothing. In the inbox the decision comes first: an entry that cannot be posted
+  then keeps waiting with its approval, and whoever may approve posts it later.
+- Where a company has reversals approved (workflow type `invoice_cancel`), a request is for what was asked for. Named lines
+  are a request of their own, and what was approved for one line does not cover the next. Without naming lines it is for the
+  entry, and covers what is left of it.
 - Posting does not need `invoice:post`: a Finance Manager does not hold it. The documents move through transitions of their
   own (`post_opening`, `cancel_opening`), which exist only for opening documents.
 - `opening_balance:approve` is a new permission instead of `opening_balance:post`, because `post` opens the direct route in

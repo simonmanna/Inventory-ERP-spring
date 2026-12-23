@@ -4,8 +4,8 @@
 -- with who entered, approved and reversed it. "OpeningBalanceLine" is one old invoice, one advance, one balance. Every
 -- area a company moves is a kind of line, so suppliers, bank, stock and the others need no tables of their own later.
 --
--- New tables, and one more value in a check: no existing row changes. Opening balances that were posted before stay
--- where they are.
+-- New tables, one more value in a check, and a trigger on "JournalEntry" that only acts in a company with a cut-off
+-- date. No existing row changes; opening balances that were posted before stay where they are.
 
 CREATE TABLE "OpeningBalanceMigration" (
     id                TEXT PRIMARY KEY,
@@ -164,6 +164,46 @@ BEGIN
 END $$;
 CREATE TRIGGER opening_balance_line_evidence BEFORE UPDATE OR DELETE ON "OpeningBalanceLine"
     FOR EACH ROW EXECUTE FUNCTION public.guard_opening_balance_line();
+
+-- The first opening balance of a company looks that nothing else lies before the cut-off date, and locks the books
+-- through the day before. An entry whose transaction is still running escapes that look, because nobody else can see it
+-- yet, and it read the books lock before it was set. So once a company has a cut-off date, every other entry dated
+-- before it is held against the books lock once more when its transaction ends. It holds the company's row for that, as
+-- the first balance does: either the balance finds the entry, or the entry finds the books locked. It then fails like a
+-- collision (40001, answered with 409); tried again, it hears that the books are locked. An entry from the cut-off date
+-- on holds nothing, so the work of the day never waits here. SECURITY DEFINER: as journal_entry_closed_books.
+CREATE FUNCTION public.check_journal_entry_opening_lock() RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog, public
+    AS $$
+DECLARE
+  cut_off date;
+  org_zone text;
+  wall timestamp;
+  books_lock timestamp;
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.status::text <> 'draft' THEN RETURN NULL; END IF;
+  SELECT m."cutOffDate", o.timezone INTO cut_off, org_zone
+    FROM public."OpeningBalanceMigration" m JOIN public."Organization" o ON o.id = m."organizationId"
+   WHERE m."organizationId" = NEW."organizationId";
+  IF cut_off IS NULL OR public.evidence_purge_enabled() THEN RETURN NULL; END IF;
+  wall := public.journal_wall_clock(NEW."postingDate", org_zone);
+  IF wall >= cut_off THEN RETURN NULL; END IF;
+  SELECT o."booksLockDate" INTO books_lock
+    FROM public."Organization" o WHERE o.id = NEW."organizationId" FOR SHARE;
+  IF wall <= books_lock THEN
+    RAISE EXCEPTION 'Books are locked through %; journal entry % cannot be posted', books_lock::date,
+        NEW."entryNumber" USING ERRCODE = 'serialization_failure';
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER journal_entry_opening_lock
+    AFTER INSERT OR UPDATE OF status ON "JournalEntry"
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW
+    WHEN (NEW.status::text <> 'draft' AND NEW."balanceDate" IS NULL)
+    EXECUTE FUNCTION public.check_journal_entry_opening_lock();
 
 DO $$
 DECLARE

@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -184,7 +185,7 @@ public class PostingService {
         List<NormalizedLine> lines = checked.lines();
         boolean centersResolved = checked.centersResolved();
         if (balanceDate != null) {
-            assertBalanceSheetAccounts(lines);
+            assertBalanceSheetAccounts(lines.stream().map(NormalizedLine::accountId).collect(Collectors.toSet()));
         }
 
         int year = AccountingDay.year(date, zone);
@@ -378,10 +379,22 @@ public class PostingService {
         }
     }
 
+    /**
+     * ADR-S108: why no opening entry can use an account, or null when it can: what {@link #postOpening} asks of each
+     * account, for those who want to know before they post.
+     */
+    public String openingRefusal(String accountId) {
+        try {
+            assertAccountIds(Set.of(accountId), true, false);
+            assertBalanceSheetAccounts(Set.of(accountId));
+            return null;
+        } catch (ApiException e) {
+            return e.getMessage();
+        }
+    }
+
     /** ADR-S108: an opening entry uses balance sheet accounts only; profit and loss stays untouched. */
-    private void assertBalanceSheetAccounts(List<NormalizedLine> lines) {
-        Set<String> ids = new LinkedHashSet<>();
-        lines.forEach(l -> ids.add(l.accountId()));
+    private void assertBalanceSheetAccounts(Set<String> ids) {
         for (AccountMeta a : accounts.meta(ids).values()) {
             if (!BALANCE_SHEET.contains(a.classification())) {
                 throw ApiException.badRequest("Account " + a.code() + " " + a.name() + " is not a balance sheet"

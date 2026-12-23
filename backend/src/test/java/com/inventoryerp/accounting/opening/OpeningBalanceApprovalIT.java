@@ -304,6 +304,58 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
         ledgerIsSound(b);
     }
 
+    @Test
+    @DisplayName("an account that was closed since the entry was saved is found before the decision too")
+    void accountClosedMeanwhile() {
+        Books b = migrating();
+        entriesNeedApproval(b, APPROVE);
+        Books approver = person(b, APPROVE);
+        JsonNode waiting = enter(b, debt(customer(b, "Closed Account Ltd"), 1_000, "OLD-1"));
+        active(b, "1300", false);
+        assertThat(refused(400, tryApprove(approver, waiting))).contains("Account 1300 is inactive");
+        assertUndecided(b, waiting);
+        active(b, "1300", true);
+        assertThat(approve(approver, waiting).get("status").asString()).isEqualTo("posted");
+        ledgerIsSound(b);
+    }
+
+    private void active(Books b, String account, boolean active) {
+        inTenant(b.org(), b.ownerId(), () -> {
+            assertThat(jdbc.sql("UPDATE \"Account\" SET \"isActive\" = ? WHERE id = ?").params(active, account(b.org(),
+                    account)).update()).isEqualTo(1);
+        });
+    }
+
+    @Test
+    @DisplayName("whatever stops the posting: a decision is announced together with what it posted, or not at all")
+    void announcedWithThePosting() {
+        Books b = migrating();
+        entriesNeedApproval(b, APPROVE);
+        Books approver = person(b, APPROVE);
+        String c = customer(b, "Number Taken Ltd");
+        JsonNode waiting = enter(b, debt(c, 1_000, "OLD-1"));
+        // Another document has the number already. No check looks for that; the database refuses the second one.
+        String other = id(good(moneyAs(b, "POST", "/invoices", Map.of("partnerId", c, "issueDate", today(b), "lines",
+                List.of(Map.of("description", "New sale", "quantity", 1, "unitPrice", 5))))));
+        documentNumber(b, other, waiting.get("number").asString() + "-1");
+        assertThat(tryApprove(approver, waiting).status()).isEqualTo(409);
+        assertUndecided(b, waiting);
+        assertThat(balance(b, "1300")).isEqualTo("0");
+
+        documentNumber(b, other, "DRAFT-" + UUID.randomUUID());
+        assertThat(approve(approver, waiting).get("status").asString()).isEqualTo("posted");
+        drainOutboxFully();
+        assertThat(decisionsAnnounced(b)).isEqualTo(1);
+        ledgerIsSound(b);
+    }
+
+    private void documentNumber(Books b, String document, String number) {
+        inTenant(b.org(), b.ownerId(), () -> {
+            assertThat(jdbc.sql("UPDATE \"Document\" SET \"documentNumber\" = ? WHERE id = ?").params(number, document)
+                    .update()).isEqualTo(1);
+        });
+    }
+
     private void assertUndecided(Books b, JsonNode waiting) {
         drainOutboxFully();
         assertThat(entry(b, id(waiting)).get("approvalStatus").asString()).isEqualTo("pending");
@@ -371,15 +423,22 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
         assertThat(next).contains(posted.get("number").asString() + ", line 2 requires approval");
         String two = refused(403, tryReverse(b, posted, line[4], line[2]));
         assertThat(two).contains(", lines 2, 4 requires approval");
+        String last = refused(403, tryReverse(b, posted, line[3]));
+        assertThat(last).contains(", line 3 requires approval");
+        allow(manager, last);
         allow(manager, two);
         good(tryReverse(b, posted, line[2], line[4]));
-
-        String rest = refused(403, tryReverse(b, posted));
-        assertThat(rest).contains(posted.get("number").asString() + " requires approval");
         assertThat(balance(b, "1300")).isEqualTo("500");
-        allow(manager, rest);
-        assertThat(good(tryReverse(b, posted)).get("status").asString()).isEqualTo("reversed");
+        // Line 3 is all that is left by now: what was approved for it still counts.
+        assertThat(good(tryReverse(b, posted, line[3])).get("status").asString()).isEqualTo("reversed");
         assertThat(balance(b, "1300")).isEqualTo("0");
+
+        // Without naming lines the approval is for the whole entry.
+        JsonNode whole = postOld(b, debt(c, 300, "OLD-6"), debt(c, 200, "OLD-7"));
+        String all = refused(403, tryReverse(b, whole));
+        assertThat(all).contains(whole.get("number").asString() + " requires approval");
+        allow(manager, all);
+        assertThat(good(tryReverse(b, whole)).get("status").asString()).isEqualTo("reversed");
         // Nothing left to reverse, or nothing posted yet: refused at once, without a request nobody can use.
         long requests = approvalRequests(b);
         assertThat(refused(409, tryReverse(b, posted))).contains("is reversed");
@@ -494,10 +553,10 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
             String document = id(line(posted, 1).get("document"));
             Supplier<Res> entry = () -> tryReverse(b, posted);
             Supplier<Res> alone = () -> moneyAs(b, "POST", "/invoices/" + document + "/cancel", Map.of("reason", "x"));
-            List<Res> both = crossing("\"JournalEntry\" WHERE id = '" + journalId(line(posted, 1)) + "'",
+            Crossed<Res> both = crossing("\"JournalEntry\" WHERE id = '" + journalId(line(posted, 1)) + "'",
                     entryFirst ? entry : alone, entryFirst ? alone : entry);
-            assertThat(both.get(0).status()).as(both.get(0).raw().body()).isBetween(200, 201);
-            assertThat(refused(409, both.get(1))).as("told what happened, not that two requests collided")
+            assertThat(both.first().status()).as(both.first().raw().body()).isBetween(200, 201);
+            assertThat(refused(409, both.second())).as("told what happened, not that two requests collided")
                     .contains("reversed");
             assertThat(entry(b, id(posted)).get("status").asString()).isEqualTo("reversed");
             assertThat(balance(b, "1300")).isEqualTo("0");
@@ -513,11 +572,100 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
         String c = customer(b, "Held Up Ltd");
         good(tryLockBooks(b, cutOffDay().minusDays(1)));
         JsonNode waiting = enter(b, debt(c, 1_000, "OLD-1"));
-        List<Res> both = crossing("\"Partner\" WHERE id = '" + c + "'", () -> tryApprove(b, waiting),
+        Crossed<Res> both = crossing("\"Partner\" WHERE id = '" + c + "'", () -> tryApprove(b, waiting),
                 () -> tryLockBooks(b, null));
-        assertThat(both.get(0).status()).as(both.get(0).raw().body()).isEqualTo(200);
-        assertThat(refused(409, both.get(1))).contains("stay locked through " + cutOffDay().minusDays(1));
+        assertThat(both.first().status()).as(both.first().raw().body()).isEqualTo(200);
+        assertThat(refused(409, both.second())).contains("stay locked through " + cutOffDay().minusDays(1));
         assertThat(booksLockedThrough(b)).isEqualTo(cutOffDay().minusDays(1).toString());
+        ledgerIsSound(b);
+    }
+
+    // ------------------------------------------------------------------ an ordinary entry at the same moment
+
+    @Test
+    @DisplayName("an ordinary entry of the old time that ends while the first balance is being posted is refused")
+    void entryDuringTheFirstBalance() {
+        Books b = migrating();
+        JsonNode waiting = enter(b, debt(customer(b, "Same Moment Ltd"), 1_000, "OLD-1"));
+        // The balance has looked for such entries already. It stops where it writes its lines.
+        Crossed<String> both = crossing(accountRow(b, "3900"), () -> approval(b, waiting), () -> tryOrdinary(b,
+                lastEvening()));
+        assertThat(both.heldUp()).isTrue();
+        assertThat(both.first()).isEqualTo("done");
+        assertThat(both.second()).contains("Books are locked through " + cutOffDay().minusDays(1));
+        assertOneEntry(b);
+    }
+
+    @Test
+    @DisplayName("an ordinary entry of the old time that was written before the cut-off date was even set, and ends"
+            + " after the first balance, is refused")
+    void entryFromBeforeTheDate() {
+        Books b = company(KAMPALA);
+        String c = customer(b, "Long Run Ltd");
+        Crossed<String> both = crossing(accountRow(b, "5200"), () -> tryOrdinary(b, lastEvening()), () -> {
+            cutOff(b, cutOffDay());
+            return approval(b, enter(b, debt(c, 1_000, "OLD-1")));
+        });
+        assertThat(both.first()).contains("Books are locked through " + cutOffDay().minusDays(1));
+        assertThat(both.second()).isEqualTo("done");
+        assertOneEntry(b);
+    }
+
+    @Test
+    @DisplayName("an ordinary entry of the old time that is just ending is waited for, and stops the first balance")
+    void entryAtItsEnd() {
+        Books b = migrating();
+        JsonNode waiting = enter(b, debt(customer(b, "Just Ending Ltd"), 1_000, "OLD-1"));
+        String held = accountRow(b, "3900");
+        Crossed<String> both = crossing(held, () -> inTenant(b.org(), b.ownerId(), () -> {
+            ordinary(b, lastEvening());
+            // What the database checks when a transaction ends, a moment before it ends.
+            jdbc.sql("SET CONSTRAINTS journal_entry_opening_lock IMMEDIATE").update();
+            return jdbc.sql("SELECT 'done' FROM " + held + " FOR KEY SHARE").query(String.class).single();
+        }), () -> approval(b, waiting));
+        assertThat(both.heldUp()).isTrue();
+        assertThat(both.first()).isEqualTo("done");
+        assertThat(both.second()).contains("1 entry is dated before " + cutOffDay());
+        assertOneEntry(b);
+    }
+
+    @Test
+    @DisplayName("while the first balance is being posted, the work of the day goes on: a new customer, an invoice with"
+            + " VAT, a journal")
+    void workOfTheDay() {
+        Books b = migrating();
+        JsonNode waiting = enter(b, debt(customer(b, "Long List Ltd"), 1_000, "OLD-1"));
+        String tax = vat(b);
+        Crossed<String> both = crossing(accountRow(b, "3900"), () -> approval(b, waiting), () -> {
+            Map<String, Object> sale = Map.of("description", "New sale", "quantity", 1, "unitPrice", 100, "taxId", tax);
+            String invoice = id(good(moneyAs(b, "POST", "/invoices", Map.of("partnerId", customer(b, "Today Ltd"),
+                    "issueDate", today(b), "lines", List.of(sale)))));
+            good(moneyAs(b, "POST", "/invoices/" + invoice + "/post", Map.of()));
+            return tryOrdinary(b, Instant.now());
+        });
+        assertThat(both.heldUp()).isFalse();
+        assertThat(both.first()).isEqualTo("done");
+        assertThat(both.second()).isEqualTo("done");
+        assertThat(balance(b, "1300")).isEqualTo("1118");
+        ledgerIsSound(b);
+    }
+
+    private static Instant lastEvening() {
+        return start(cutOffDay(), KAMPALA).minusSeconds(60);
+    }
+
+    private String accountRow(Books b, String code) {
+        return "\"Account\" WHERE id = '" + account(b.org(), code) + "'";
+    }
+
+    /** "done", or why not. */
+    private String approval(Books b, JsonNode waiting) {
+        Res r = tryApprove(b, waiting);
+        return r.status() == 200 ? "done" : refused(409, r);
+    }
+
+    private void assertOneEntry(Books b) {
+        assertThat(journalEntries(b)).isEqualTo(1);
         ledgerIsSound(b);
     }
 

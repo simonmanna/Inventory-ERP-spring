@@ -201,7 +201,7 @@ public class OpeningBalanceEntryService {
         if (advances.signum() > 0) {
             out.add(row(equity, advances, null));
             // Created when the first advance is posted, not by looking at one.
-            String deposit = accounts.byMappingOptional("customer_deposit");
+            String deposit = deposits.depositAccountIfAny();
             out.add(deposit == null ? Obj.of("accountId", null, "code", "2350", "name", "Customer Deposits", "debit",
                     null, "credit", advances) : row(accounts.metaById(deposit), null, advances));
         }
@@ -351,7 +351,6 @@ public class OpeningBalanceEntryService {
         Map<String, Object> b = lock(id);
         assertStatus(b, "approved", WAITING);
         assertVersion(b, version);
-        // What can stand in the way of the posting comes first: a decision is announced even if it is rolled back.
         Ready ready = ready(b);
         if (cleared(b, comment)) {
             post(b, ready);
@@ -402,7 +401,7 @@ public class OpeningBalanceEntryService {
         }
         String status = requestStatus(request);
         if ("pending".equals(status)) {
-            approvals.decide(request, "approved", comment);
+            approvals.decideWithin(request, "approved", comment);
             status = requestStatus(request);
         }
         if ("pending".equals(status)) {
@@ -464,7 +463,7 @@ public class OpeningBalanceEntryService {
         assertStatus(b, "returned", WAITING);
         String request = (String) b.get("approvalRequestId");
         if (request != null && "pending".equals(requestStatus(request))) {
-            approvals.decide(request, "rejected", reason);
+            approvals.decideWithin(request, "rejected", reason);
         } else {
             dropRequest(b, reason);
         }
@@ -567,16 +566,17 @@ public class OpeningBalanceEntryService {
     }
 
     /**
-     * Where reversals are approved, an approval is for the lines it names: some lines of an entry are a request of
-     * their own, so what was approved for one line does not cover the next. An approval of the whole entry covers what
-     * is left of it. Asks in a transaction of its own, so before anything is locked here.
+     * Where reversals are approved, an approval is for what was asked for. Named lines are a request of their own, so
+     * what was approved for one line does not cover the next, whatever became of the others meanwhile. Without naming
+     * lines it is for the entry: for all that is left of it when it is reversed. Asks in a transaction of its own, so
+     * before anything is locked here.
      */
     private void requireReversalApproval(Map<String, Object> b, List<String> lineIds) {
         String id = (String) b.get("id");
         List<Map<String, Object>> lines = standing(id, lineIds);
         String request = id;
         String what = "opening balance " + b.get("number");
-        if (lines.size() < standing(id, null).size()) {
+        if (lineIds != null && !lineIds.isEmpty()) {
             List<String> numbers = lines.stream().map(l -> String.valueOf(l.get("lineNumber"))).toList();
             request = id + ":" + String.join(",", numbers);
             what += numbers.size() == 1 ? ", line " + numbers.getFirst() : ", lines " + String.join(", ", numbers);

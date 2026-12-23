@@ -382,6 +382,21 @@ public class ApprovalsService {
      */
     @Transactional
     public Map<String, Object> decide(String requestId, String status, String comment) {
+        return decide(requestId, status, comment, events::publish);
+    }
+
+    /**
+     * ADR-S108: as {@link #decide(String, String, String)}, for a caller that acts on the decision in the same
+     * transaction and can still be refused: the decision is announced when that transaction commits. If it rolls back,
+     * nobody hears of a decision that was never taken.
+     */
+    @Transactional
+    public Map<String, Object> decideWithin(String requestId, String status, String comment) {
+        return decide(requestId, status, comment, events::publishOnCommit);
+    }
+
+    private Map<String, Object> decide(String requestId, String status, String comment,
+            java.util.function.BiConsumer<String, Map<String, Object>> announce) {
         String userId = TenantContext.userId();
         if (userId == null) {
             throw ApiException.badRequest("Not authenticated");
@@ -494,12 +509,12 @@ public class ApprovalsService {
         if (advancedTo != null) {
             Map<String, Object> ev = event(orgId, req);
             ev.put("stepOrder", advancedTo);
-            events.publish("approval.step_advanced", ev);
+            announce.accept("approval.step_advanced", ev);
         }
         if (nextStatus != ApprovalStatus.PENDING) {
             Map<String, Object> ev = event(orgId, req);
             ev.put("status", nextStatus.value());
-            events.publish("approval.decided", ev);
+            announce.accept("approval.decided", ev);
         }
         Map<String, Object> nv = new LinkedHashMap<>();
         nv.put("status", nextStatus.value());

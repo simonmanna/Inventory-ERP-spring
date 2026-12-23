@@ -206,11 +206,7 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
     void declaredVat() {
         Books b = migrating();
         String c = customer(b, "Declared VAT Ltd");
-        String tax = UUID.randomUUID().toString();
-        inTenant(b.org(), b.ownerId(), () -> {
-            jdbc.sql("INSERT INTO \"Tax\" (id, \"organizationId\", name, code, type, rate, \"updatedAt\") VALUES (?, ?,"
-                    + " 'VAT 18%', 'VAT18', 'vat', 18, now())").params(tax, b.org()).update();
-        });
+        String tax = vat(b);
         Map<String, Object> evidence = new LinkedHashMap<>(Map.of("status", "declared", "taxId", tax, "amount", 152_542,
                 "invoiceNumber", "OLD-TI-44", "month", cutOffDay().minusMonths(1).toString().substring(0, 7)));
         Map<String, Object> line = with(advance(c, 1_000_000, "declared"), "vat", evidence);
@@ -511,6 +507,51 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
         assertThat(moneyAs(b, "POST", ENTRIES, lines(with(debt(c, 5), "area", "bank"))).status())
                 .as("other areas come with later steps").isEqualTo(400);
         assertThat(rows(b)).as("a refused entry left something behind").isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("an account that cannot take an opening balance is named when the entry is made, not at its approval")
+    void unusableAccounts() {
+        Books b = migrating();
+        String c = customer(b, "Own Account Ltd");
+        ownAccount(b, c, account(b.org(), "5200"));
+        Map<String, Object> debt = debt(c, 1_000, "OLD-1");
+        JsonNode seen = good(as(b, "POST", "/opening-balances/preview", lines(debt)));
+        assertThat(seen.get("valid").asBoolean()).isFalse();
+        assertThat(seen.get("problems").get(0).get("message").asString()).contains("Account 5200").contains(
+                "is not a balance sheet account");
+        assertThat(refused(400, tryEnter(b, debt))).contains("Account 5200").contains("is not a balance sheet account");
+        // An advance of the same customer goes to another account.
+        enter(b, advance(c, 500, "not_declared"));
+        ownAccount(b, c, null);
+        enter(b, debt);
+
+        unmap(b, "accounts_receivable");
+        assertThat(refused(400, tryEnter(b, debt(c, 2_000, "OLD-2")))).contains(
+                "Account mapping 'accounts_receivable' is not configured");
+
+        // Without a mapping advances go to account 2350. It is created with the first one, unless the number is taken.
+        unmap(b, "customer_deposit");
+        Map<String, Object> second = advance(customer(b, "Second Advance Ltd"), 700, "not_declared");
+        assertThat(good(as(b, "POST", "/opening-balances/preview", lines(second))).get("valid").asBoolean()).isTrue();
+        okAs(b, 201, "POST", "/accounts", Map.of("code", "2350", "name", "Membership fees", "categoryId", jdbc.sql(
+                "SELECT id FROM \"AccountCategory\" WHERE key = 'revenue'").query(String.class).single()));
+        assertThat(refused(400, tryEnter(b, second))).contains("Account 2350 Membership fees is a").contains(
+                "Customer Deposits needs a liability account");
+    }
+
+    private void unmap(Books b, String key) {
+        inTenant(b.org(), b.ownerId(), () -> {
+            assertThat(jdbc.sql("DELETE FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key = ?").params(
+                    b.org(), key).update()).isEqualTo(1);
+        });
+    }
+
+    private void ownAccount(Books b, String customer, String account) {
+        inTenant(b.org(), b.ownerId(), () -> {
+            assertThat(jdbc.sql("UPDATE \"Partner\" SET \"receivableAccountId\" = ? WHERE id = ?").params(account,
+                    customer).update()).isEqualTo(1);
+        });
     }
 
     @Test

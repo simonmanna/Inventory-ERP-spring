@@ -39,6 +39,12 @@ public class PeriodControlsService {
     /** Setting: create next year's periods automatically. */
     public static final String AUTO_CREATE_SETTING = "accounting.autoCreatePeriods";
 
+    /**
+     * ADR-S108: holds the company's row against a change of these controls. Unlike FOR UPDATE it does not hold up the
+     * other work of the company, whose rows refer to this one.
+     */
+    private static final String HOLD = " FOR NO KEY UPDATE";
+
     /** The full set of controls; {@code booksLockDate} null = the books are not locked. */
     public record Controls(String booksLockDate, boolean requireFiscalPeriod, boolean autoCreatePeriods,
             int futurePostingLimitDays) {}
@@ -68,9 +74,9 @@ public class PeriodControlsService {
         return TenantContext.organizationId();
     }
 
-    private OrgRow orgRow(boolean forUpdate) {
+    private OrgRow orgRow(String rowLock) {
         return jdbc.sql("SELECT \"booksLockDate\", \"requireFiscalPeriod\" FROM \"Organization\" WHERE id = ?"
-                        + (forUpdate ? " FOR UPDATE" : ""))
+                        + rowLock)
                 .param(org())
                 .query((rs, n) -> new OrgRow(rs.getTimestamp("booksLockDate"), rs.getBoolean("requireFiscalPeriod")))
                 .optional()
@@ -80,7 +86,7 @@ public class PeriodControlsService {
     /** The controls, with how far the fiscal periods reach. */
     @Transactional(readOnly = true)
     public Map<String, Object> get() {
-        return view(orgRow(false));
+        return view(orgRow(""));
     }
 
     /**
@@ -90,7 +96,7 @@ public class PeriodControlsService {
      */
     @Transactional
     public Map<String, Object> update(Controls in) {
-        OrgRow before = orgRow(true);
+        OrgRow before = orgRow(" FOR UPDATE");
         ZoneId zone = AccountingDay.zone(jdbc);
         LocalDate today = AccountingDay.of(Instant.now(), zone);
         LocalDate lock = parseDay(in.booksLockDate());
@@ -103,9 +109,7 @@ public class PeriodControlsService {
             if (loosens && !TenantContext.has(Permissions.FISCAL_PERIOD__REOPEN)) {
                 throw ApiException.forbidden("Missing required permission(s): " + Permissions.FISCAL_PERIOD__REOPEN);
             }
-            if (loosens) {
-                assertOldBooksStayLocked(lock);
-            }
+            assertOldBooksStayLocked(lock);
             if (lock != null) {
                 assertLockable(lock, today, zone);
             }
@@ -133,7 +137,7 @@ public class PeriodControlsService {
         if (in.futurePostingLimitDays() != control.futurePostingLimitDays()) {
             settings.set(FiscalPeriodControl.FUTURE_LIMIT_SETTING, in.futurePostingLimitDays(), null, null);
         }
-        return view(orgRow(false));
+        return view(orgRow(""));
     }
 
     /**
@@ -142,7 +146,7 @@ public class PeriodControlsService {
      */
     @Transactional
     public void lockThrough(LocalDate day) {
-        OrgRow before = orgRow(true);
+        OrgRow before = orgRow(HOLD);
         Timestamp lockTs = WallClockDays.endTs(day);
         if (before.booksLockDate() != null && !lockTs.after(before.booksLockDate())) {
             return;
@@ -177,7 +181,7 @@ public class PeriodControlsService {
      */
     @Transactional
     public void holdLocks() {
-        orgRow(true);
+        orgRow(HOLD);
     }
 
     /** A lock lies before today and leaves no draft journal entry on or before it. */

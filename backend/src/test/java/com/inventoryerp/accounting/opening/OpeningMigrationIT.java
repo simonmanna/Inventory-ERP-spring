@@ -156,6 +156,44 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
     }
 
     @Test
+    @DisplayName("a trial entry counts by what is left of it before the cut-off date, also when a reversal is reversed")
+    void reversedAndRestored() {
+        Books b = company(KAMPALA);
+        LocalDate day = cutOffDay();
+        Instant evening = start(day, KAMPALA).minusSeconds(60);
+        String trial = ordinary(b, evening);
+        takeOut(b, trial, evening);
+        String undone = reversalOf(trial);
+        takeOut(b, undone, evening);
+        assertThat(refused(409, tryCutOff(b, day))).as("restored: it stands again").contains("1 entry is dated before");
+        takeOut(b, reversalOf(undone), evening);
+        cutOff(b, day);
+        String c = customer(b, "Restored Ltd");
+        postOld(b, debt(c, 1_000, "OLD-1"));
+
+        // Restored once more, today: an entry of today. Before the cut-off date nothing changes.
+        String last = reversalOf(reversalOf(undone));
+        good(as(b, "POST", "/journal-entries/" + last + "/reverse", Map.of("description", "Right after all")));
+        assertThat(okAs(b, 200, "GET", MIGRATION, null).get("entriesBefore").asInt()).isZero();
+        postOld(b, debt(c, 2_000, "OLD-2"));
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("an entry that got before the cut-off date by other means is reported; the books stay locked, and the"
+            + " other balances can still be posted")
+    void gotThereByOtherMeans() {
+        Books b = migrating();
+        String c = customer(b, "Other Means Ltd");
+        postOld(b, debt(c, 1_000, "OLD-1"));
+        String late = ordinary(b, Instant.now());
+        tamper("JournalEntry", "postingDate", late, start(cutOffDay(), KAMPALA).minusSeconds(60));
+        assertThat(refused(409, tryLockBooks(b, null))).contains("stay locked through");
+        postOld(b, debt(c, 2_000, "OLD-2"));
+        assertThat(problems(b)).containsExactly("other entry before the cut-off date");
+    }
+
+    @Test
     @DisplayName("an entry that came in after the date was set stops the first balance, also when the books were locked"
             + " by hand")
     void lockedByHandOverAnEntry() {
@@ -193,6 +231,10 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         assertThat(refused(409, tryLockBooks(b, null))).contains("stay locked through " + through);
         assertThat(refused(409, tryLockBooks(b, day.minusDays(2)))).contains("stay locked through " + through);
         assertThat(booksLockedThrough(b)).isEqualTo(through);
+        // Opened by other means, they can only be locked again as far as that day.
+        tamper("Organization", "booksLockDate", b.org(), start(day.minusDays(20), "UTC"));
+        assertThat(refused(409, tryLockBooks(b, day.minusDays(10)))).contains("stay locked through " + through);
+        good(tryLockBooks(b, day.minusDays(1)));
         // Later than that, and back again, as in any company.
         good(tryLockBooks(b, thisMonth.minusDays(1)));
         good(tryLockBooks(b, day.minusDays(1)));
@@ -508,7 +550,8 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
     // ------------------------------------------------------------------ the nightly check
 
     @Test
-    @DisplayName("I30 finds what came in by other means: a wrong date, a wrong account, an ordinary entry on 3900")
+    @DisplayName("I30 finds what came in by other means: a wrong date, a wrong account, an ordinary entry on 3900, open"
+            + " books")
     void nightlyCheck() {
         Books b = migrating();
         JsonNode posted = postOld(b, debt(customer(b, "Checked Ltd"), 1_000), debt(customer(b, "Undone Ltd"), 2_000));
@@ -531,6 +574,7 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
                 dayBefore);
         finds(b, "account outside the balance sheet", "JournalLine", "accountId", lineOn(opening, "1300"),
                 account(b.org(), "5200"));
+        finds(b, "books open before the cut-off date", "Organization", "booksLockDate", b.org(), dayBefore);
     }
 
     @Test
@@ -563,11 +607,17 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         Object right = jdbc.sql("SELECT \"" + column + "\" FROM \"" + table + "\" WHERE id = ?").param(id).query()
                 .singleValue();
         tamper(table, column, id, wrong);
-        JsonNode found = check(b, LedgerIntegrityService.OPENING_BALANCES);
-        assertThat(found.get("ok").asBoolean()).as(problem).isFalse();
-        assertThat(found.get("rows").valueStream().map(r -> r.get("problem").asString())).containsExactly(problem);
+        assertThat(problems(b)).containsExactly(problem);
         tamper(table, column, id, right);
         ledgerIsSound(b);
+    }
+
+    /** What I30 reports. */
+    private List<String> problems(Books b) {
+        JsonNode found = check(b, LedgerIntegrityService.OPENING_BALANCES);
+        List<String> out = found.get("rows").valueStream().map(r -> r.get("problem").asString()).toList();
+        assertThat(found.get("ok").asBoolean()).as(found.toString()).isEqualTo(out.isEmpty());
+        return out;
     }
 
     private void tamper(String table, String column, String id, Object value) {

@@ -1,5 +1,6 @@
 package com.inventoryerp.invoicing.application;
 
+import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.accounting.application.CurrencyService;
 import com.inventoryerp.accounting.application.OpeningMigration;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -96,13 +98,18 @@ class OpeningBalanceChecks {
     private final JdbcClient jdbc;
     private final CurrencyService currency;
     private final PostingService posting;
+    private final AccountDeterminationService determination;
+    private final CustomerDepositService deposits;
     private final OpeningMigrationSwitches switches;
 
     OpeningBalanceChecks(JdbcClient jdbc, CurrencyService currency, PostingService posting,
+            AccountDeterminationService determination, CustomerDepositService deposits,
             OpeningMigrationSwitches switches) {
         this.jdbc = jdbc;
         this.currency = currency;
         this.posting = posting;
+        this.determination = determination;
+        this.deposits = deposits;
         this.switches = switches;
     }
 
@@ -122,6 +129,7 @@ class OpeningBalanceChecks {
         List<String> partnerIds = lines.stream().map(LineInput::partnerId).filter(Objects::nonNull).distinct().toList();
         Map<String, Map<String, Object>> partners = partners(partnerIds);
         List<Standing> standing = standing(partnerIds, ownBatchId);
+        Map<String, Optional<String>> refusals = new HashMap<>();
         String base = posting.baseCurrency();
         List<Checked> out = new ArrayList<>();
         int number = 0;
@@ -130,6 +138,12 @@ class OpeningBalanceChecks {
             One one = new One(number, problems);
             Map<String, Object> partner = l.partnerId() == null ? null : partners.get(l.partnerId());
             partner(one, l.partnerId(), partner);
+            if (partner != null) {
+                boolean debt = CUSTOMER_DEBT.equals(l.area());
+                String own = (String) partner.get("receivableAccountId");
+                refusals.computeIfAbsent(debt ? "debt " + own : "advance", k -> Optional.ofNullable(refusal(debt, own,
+                        m))).ifPresent(why -> one.problem("partnerId", why));
+            }
             String reference = blankToNull(l.reference());
             LocalDate oldDate = date(one, "oldDate", l.oldDate());
             LocalDate dueDate = date(one, "dueDate", l.dueDate());
@@ -190,9 +204,10 @@ class OpeningBalanceChecks {
     private Map<String, Map<String, Object>> partners(List<String> ids) {
         Map<String, Map<String, Object>> out = new HashMap<>();
         if (!ids.isEmpty()) {
-            SqlRows.list(jdbc.sql("SELECT id, code, name, \"isCustomer\", \"mergedIntoPartnerId\" FROM \"Partner\""
-                    + " WHERE \"organizationId\" = ? AND id = ANY(?::text[]) AND \"deletedAt\" IS NULL").params(org(),
-                            ids.toArray(String[]::new))).forEach(p -> out.put((String) p.get("id"), p));
+            SqlRows.list(jdbc.sql("SELECT id, code, name, \"isCustomer\", \"mergedIntoPartnerId\","
+                    + " \"receivableAccountId\" FROM \"Partner\" WHERE \"organizationId\" = ? AND id = ANY(?::text[])"
+                    + " AND \"deletedAt\" IS NULL").params(org(), ids.toArray(String[]::new)))
+                    .forEach(p -> out.put((String) p.get("id"), p));
         }
         return out;
     }
@@ -206,6 +221,22 @@ class OpeningBalanceChecks {
             one.problem("partnerId", p.get("name") + " is not a customer");
         } else if ("WALKIN".equals(p.get("code"))) {
             one.problem("partnerId", "The walk-in customer cannot have an old balance: nobody could collect or use it");
+        }
+    }
+
+    /**
+     * Why one of the two accounts a line is posted to cannot take it, or null. Better known when the line is entered
+     * than when somebody else approves it.
+     *
+     * @param own the customer's own receivable account, or null
+     */
+    private String refusal(boolean debt, String own, OpeningMigration m) {
+        try {
+            String account = debt ? determination.receivableAccount(own) : deposits.depositAccountIfAny();
+            String why = account == null ? null : posting.openingRefusal(account);
+            return why != null ? why : posting.openingRefusal(m.equityAccountId());
+        } catch (ApiException e) {
+            return e.getMessage();
         }
     }
 

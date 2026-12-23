@@ -30,6 +30,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
 import tools.jackson.databind.JsonNode;
 
 /** ADR-S108: new companies that move their old books. The installation's switch is on while these tests run. */
@@ -134,6 +135,16 @@ abstract class OpeningMigrationFixtures extends AccountingFixtures {
                 List.of(Map.of("description", "New sale", "quantity", 1, "unitPrice", amount))))).get("id").asString();
         good(moneyAs(b, "POST", "/invoices/" + id + "/post", Map.of()));
         return id;
+    }
+
+    /** A tax of 18 %. */
+    String vat(Books b) {
+        String tax = UUID.randomUUID().toString();
+        inTenant(b.org(), b.ownerId(), () -> {
+            jdbc.sql("INSERT INTO \"Tax\" (id, \"organizationId\", name, code, type, rate, \"updatedAt\") VALUES (?, ?,"
+                    + " 'VAT 18%', 'VAT18', 'vat', 18, now())").params(tax, b.org()).update();
+        });
+        return tax;
     }
 
     /** Today in the company. */
@@ -263,34 +274,48 @@ abstract class OpeningMigrationFixtures extends AccountingFixtures {
         });
     }
 
+    /** As {@link #ordinary}, for a caller that expects a refusal: "done", or why not. */
+    String tryOrdinary(Books b, Instant at) {
+        try {
+            ordinary(b, at);
+            return "done";
+        } catch (RuntimeException e) {
+            return NestedExceptionUtils.getMostSpecificCause(e).getMessage();
+        }
+    }
+
     // ------------------------------------------------------------------ two people at once
+
+    /** What two crossing calls answered, and whether the second was held up until the first went on. */
+    record Crossed<T>(T first, T second, boolean heldUp) {}
 
     /**
      * Two calls that cross in a fixed way: {@code first} gets as far as a row another session holds, {@code second}
-     * comes in and gets as far as it can, then the row is released. The answers of both.
+     * comes in and gets as far as it can, then the row is released.
      *
      * @param heldRow table and condition, as in {@code "Partner" WHERE id = '...'}
      */
-    List<Res> crossing(String heldRow, Supplier<Res> first, Supplier<Res> second) {
+    <T> Crossed<T> crossing(String heldRow, Supplier<T> first, Supplier<T> second) {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
                 Connection holder = flyway.getConfiguration().getDataSource().getConnection();
                 Connection watcher = flyway.getConfiguration().getDataSource().getConnection();
                 Statement hold = holder.createStatement(); Statement watch = watcher.createStatement()) {
             holder.setAutoCommit(false);
             hold.execute("SELECT 1 FROM " + heldRow + " FOR UPDATE");
-            CompletableFuture<Res> one = CompletableFuture.supplyAsync(first, pool);
+            CompletableFuture<T> one = CompletableFuture.supplyAsync(first, pool);
             assertThat(waitsForALock(watch, 1, one)).as("the first call waits for " + heldRow).isTrue();
-            CompletableFuture<Res> two = CompletableFuture.supplyAsync(second, pool);
+            CompletableFuture<T> two = CompletableFuture.supplyAsync(second, pool);
             waitsForALock(watch, 2, two);
+            boolean heldUp = !two.isDone();
             holder.rollback();
-            return List.of(one.join(), two.join());
+            return new Crossed<>(one.join(), two.join(), heldUp);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
     }
 
     /** Whether {@code sessions} of this database wait for a lock before {@code call} is through. */
-    private static boolean waitsForALock(Statement watch, int sessions, CompletableFuture<Res> call)
+    private static boolean waitsForALock(Statement watch, int sessions, CompletableFuture<?> call)
             throws SQLException {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (!call.isDone() && System.nanoTime() < end) {

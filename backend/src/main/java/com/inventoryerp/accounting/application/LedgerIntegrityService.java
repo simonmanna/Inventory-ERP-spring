@@ -620,16 +620,16 @@ public class LedgerIntegrityService {
 
     /**
      * I30 (ADR-S108): what the reports rely on when they tell an opening balance from a movement by its balance date.
-     * The posting service writes it so; this finds a row changed or added by other means, and an ordinary entry that
-     * slipped in before the cut-off date while the first balance was being posted. An entry that was reversed may
-     * describe an earlier cut-off date: the date can change while nothing stands. The day is compared, not the hour: a
-     * company may still move its time zone eastwards, which leaves the position on its day.
+     * The posting service writes it so, and the books lock keeps the time before the cut-off date closed; this finds
+     * what was changed or added by other means. An entry that was reversed may describe an earlier cut-off date: the
+     * date can change while nothing stands. The day is compared, not the hour: a company may still move its time zone
+     * eastwards, which leaves the position on its day.
      */
     private IntegrityCheck openingBalances(ZoneId zone) {
         String invariant = "an opening entry describes the position at the start of the cut-off date and uses balance"
                 + " sheet accounts only; a reversal keeps its original's balance date; Opening Balance Equity holds"
                 + " opening entries only; with an opening balance posted, no other entry is dated before the cut-off"
-                + " date";
+                + " date and the books are locked through the day before";
         Map<String, Object> migration = SqlRows.one(jdbc.sql("SELECT \"cutOffDate\", \"equityAccountId\" FROM"
                 + " \"OpeningBalanceMigration\" WHERE \"organizationId\" = ?").param(org()));
         if (migration == null && !exists("SELECT 1 FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND"
@@ -675,9 +675,16 @@ public class LedgerIntegrityService {
                      WHERE %2$s AND %1$s
                        AND EXISTS (SELECT 1 FROM "JournalEntry" s WHERE s."organizationId" = :org
                             AND s."balanceDate" IS NOT NULL AND s.status::text = 'posted' AND s."reversalOfId" IS NULL)
+                    UNION ALL
+                    (SELECT 'books open before the cut-off date', e.id
+                       FROM "JournalEntry" e JOIN "Organization" o ON o.id = e."organizationId"
+                      WHERE e."organizationId" = :org AND %3$s
+                        AND (o."booksLockDate" IS NULL OR o."booksLockDate"::date < :cutOff::date - 1)
+                      ORDER BY e."postingDate", e.id LIMIT 1)
                   ) x JOIN "JournalEntry" e ON e.id = x.id
                  ORDER BY x.problem, e."postingDate", e."entryNumber\"""".formatted(POSTED,
-                OpeningEntries.ORDINARY_BEFORE_START.replace(":start", ":start::timestamp")), p);
+                OpeningEntries.ORDINARY_BEFORE_START.replace(":start", ":start::timestamp"),
+                OpeningEntries.STANDING), p);
         return check(OPENING_BALANCES, invariant, null, f, null);
     }
 
