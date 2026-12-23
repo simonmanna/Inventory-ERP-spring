@@ -157,6 +157,7 @@ import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable 
 import { usePosSettings, type PosNavVisibility } from '@/features/pos/api';
 import { LicenseBanner } from '@/components/license/LicenseBanner';
 import { OfflineDataBanner } from '@/components/offline/OfflineDataBanner';
+import { OwnPasswordDialog } from '@/components/change-password-dialog';
 import { LicenseBlockedDialog } from '@/components/license/LicenseBlockedDialog';
 import { useLicense } from '@/features/license/api';
 import { api } from '@/lib/api';
@@ -1090,6 +1091,7 @@ export function AppShell() {
   const org = useAuthStore((s) => s.organization);
   const setOrganization = useAuthStore((s) => s.setOrganization);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
   // Permissions are cached at sign-in; refresh them so role changes (and permissions added by
   // upgrades) apply to an open session without signing out and back in.
@@ -1559,6 +1561,11 @@ export function AppShell() {
                     <BranchSwitcher />
                   </div>
                   <DropdownMenuSeparator />
+                  {/* After the menu has closed: two layers at once leave the page unclickable. */}
+                  <DropdownMenuItem onSelect={() => setTimeout(() => setPasswordOpen(true), 50)} className="cursor-pointer">
+                    <KeyRound className="mr-2 h-4 w-4" />
+                    <span>{tx('Change password')}</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={logout} className="cursor-pointer text-destructive focus:text-destructive">
                     <LogOut className="mr-2 h-4 w-4" />
                     <span>{t('auth.signOut')}</span>
@@ -1589,6 +1596,7 @@ export function AppShell() {
       <PendingCashOperations />
       <PushBootstrap />
       <LicenseBlockedDialog />
+      <OwnPasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
       <GuidePanel />
       <TourOverlay />
     </div>
