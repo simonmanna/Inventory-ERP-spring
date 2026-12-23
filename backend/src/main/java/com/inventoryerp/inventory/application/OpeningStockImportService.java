@@ -1,10 +1,9 @@
 package com.inventoryerp.inventory.application;
 
-import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.InventoryValuationService;
+import com.inventoryerp.accounting.application.OpeningEntries;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
-import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.inventory.application.StockMove.Received;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
@@ -103,8 +102,13 @@ public class OpeningStockImportService {
     private record Facts(Map<String, Map<String, Object>> products, Map<String, Map<String, Object>> variants,
             Map<String, Map<String, Object>> locations, Map<String, String> standards,
             Map<String, BigDecimal> governing, Set<String> existingSerials, Map<String, String> stockAccounts,
-            String equity, String equityError, boolean autoLot, Map<String, String> serialPolicies,
-            String periodError) {}
+            OpeningEntries.Target opening, String equityError, boolean autoLot, Map<String, String> serialPolicies,
+            String periodError) {
+
+        String equity() {
+            return opening == null ? null : opening.equityAccountId();
+        }
+    }
 
     private record Batch(int batchNo, String locationId, List<Resolved> rows, String token, BigDecimal total) {}
 
@@ -122,8 +126,7 @@ public class OpeningStockImportService {
     private final JdbcClient jdbc;
     private final StockService stock;
     private final StockPostingService stockPosting;
-    private final PostingService posting;
-    private final AccountDeterminationService determination;
+    private final OpeningEntries openings;
     private final InventoryValuationService valuation;
     private final ObjectProvider<StandardCostService> standards;
     private final SettingResolverService settings;
@@ -143,15 +146,14 @@ public class OpeningStockImportService {
     private final TransactionTemplate readTx;
 
     public OpeningStockImportService(JdbcClient jdbc, StockService stock, StockPostingService stockPosting,
-            PostingService posting, AccountDeterminationService determination, InventoryValuationService valuation,
+            OpeningEntries openings, InventoryValuationService valuation,
             ObjectProvider<StandardCostService> standards, SettingResolverService settings, LocationScope scope,
             SequenceService seq, AuditService audit, ApprovalsService approvals, JsonMapper mapper,
             PlatformTransactionManager txm) {
         this.jdbc = jdbc;
         this.stock = stock;
         this.stockPosting = stockPosting;
-        this.posting = posting;
-        this.determination = determination;
+        this.openings = openings;
         this.valuation = valuation;
         this.standards = standards;
         this.settings = settings;
@@ -412,11 +414,16 @@ public class OpeningStockImportService {
                 stockAccounts.put(id, "!" + e.getMessage());
             }
         }
-        String equity = determination.mappedOptional("retained_earnings");
+        OpeningEntries.Target opening = null;
         String equityError = null;
-        if (equity == null) {
-            equityError = "Map the opening equity account (retained_earnings) in Accounting > Account mappings before"
-                    + " importing opening stock";
+        try {
+            opening = openings.targetOrNone("INV");
+            if (opening.equityAccountId() == null) {
+                equityError = "Map the opening equity account (retained_earnings) in Accounting > Account mappings"
+                        + " before importing opening stock";
+            }
+        } catch (ApiException e) {
+            equityError = e.getMessage(); // ADR-S108: the migration cannot take entries (yet)
         }
         boolean autoLot = settings.resolveBool("inventory.batchAutoNumber", SettingContext.EMPTY);
         Map<String, String> policies = new HashMap<>();
@@ -429,7 +436,7 @@ public class OpeningStockImportService {
                         new SettingContext((String) p.get("id"), (String) p.get("categoryId"), (String) l.get("id"))));
             }
         }
-        return new Facts(products, variants, locations, standardIds, governing, serials, stockAccounts, equity,
+        return new Facts(products, variants, locations, standardIds, governing, serials, stockAccounts, opening,
                 equityError, autoLot, policies, periodError);
     }
 
@@ -878,7 +885,8 @@ public class OpeningStockImportService {
         if (total.signum() > 0) {
             lines.add(lineView(f.equity(), accounts, null, total, null, null));
         }
-        return Obj.of("journalCode", "INV", "sourceType", REFERENCE_TYPE, "description",
+        return Obj.of("journalCode", f.opening() == null ? "INV" : f.opening().journalCode(), "sourceType",
+                REFERENCE_TYPE, "description",
                 "Opening stock (one entry per batch)", "lines", lines, "totalDebit", JsNumbers.dec(total),
                 "totalCredit", JsNumbers.dec(total));
     }
@@ -1092,7 +1100,8 @@ public class OpeningStockImportService {
                 ledgerValue = ledgerValue.add(value);
             }
             List<Line> lines = journalLines(rows, postedByProduct, locationId, facts);
-            Map<String, Object> entry = lines.isEmpty() ? null : posting.post(PostingRequest.of("INV", Instant.now(),
+            Map<String, Object> entry = lines.isEmpty() ? null : openings.post(facts.opening(), PostingRequest.of(
+                    facts.opening().journalCode(), Instant.now(),
                     "Opening stock " + run.get("runCode") + " · batch " + batch.get("batchNo") + " · "
                             + facts.locations().get(locationId).get("name"),
                     REFERENCE_TYPE, batchId, "inventory:opening_stock_import:" + org + ":" + batchId, lines));

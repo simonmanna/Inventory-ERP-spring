@@ -68,6 +68,19 @@ The feature is built in phases; leave the variable off until the ADR's reconcili
 owner has signed it off. Switching it off again later stops new set-up and hides the currencies from the tills; rows
 already stored stay.
 
+**Opening balances with a cut-off date** ([ADR-S108](adr/ADR-S108-opening-balances-and-migration.md)). Three variables,
+all `false` by default; a change needs a restart.
+
+| Variable | While it is `false` |
+|---|---|
+| `OPENING_BALANCE_MIGRATION_ENABLED` | No company can set a cut-off date (409 "Moving old balances with a cut-off date is not switched on for this installation"); the Opening Balances page posts directly, as before |
+| `OPENING_BALANCE_DECLARED_VAT_ENABLED` | An old advance whose VAT was already declared is refused. Switch it on only with the written approval of a tax accountant |
+| `OPENING_BALANCE_EFRIS_TESTED` | A company that sends its invoices to EFRIS cannot set a cut-off date (409). Set it once the sandbox test of that connection has passed |
+
+Leave the first one off until the owner has released the feature: it is built in steps, and the reports and reminders
+learn about old balances in the steps after the first. Switched off again later, nothing new is entered; what was posted
+stays, and can still be reversed. Going back to an older version of the application does not undo posted balances.
+
 Optional modules load only when their flag is on (`ENABLE_BEVERAGE`, `ENABLE_HR`, ...; mirror with
 `VITE_ENABLE_*` for the web build) and are then gated per tenant by its `OrganizationModule` rows.
 Performance & Goals (ADR-S104) is an add-on of HR: it is on wherever `ENABLE_HR` is on and needs no variable of its own.
@@ -494,7 +507,7 @@ Inventory (`/settings`, key in brackets); defaults are those of `SettingRegistry
 | 4 | Separation of duties | New organisations are created with the `stock_adjustment`, `stock_write_off` and `inventory_valuation` pairs **active** (P15-6, `docs/spec/kernel.md` S2). Existing organisations are unchanged: switching them on is an owner decision. With a pair on, the maker cannot clear their own document; make sure every location has at least two people holding the checker permissions | Settings → Approval controls → SoD rules | owner |
 | 5 | Thresholds | `inventory.transitLossApprovalThreshold` (default 0: every transit loss with a value needs a reason, an approver and a PIN), `inventory.stockInApprovalNeeded` / `stockOutApprovalNeeded` (default on), the approval limits and workflows for stock-outs, waste and count submission, and the time limits `inventory.maxFutureEffectiveMinutes` (5) and `inventory.maxBackdateDays` (7) of ADR-S088 | Settings; Approval controls | owner + operations |
 | 6 | Tolerances | `inventory.glTieOut.enabled` (on) and `inventory.glTieOut.tolerance` (default 1, base currency; set the go-live value, 0.01 is the release-gate value), the stock reconciliation tolerance (`GET /inventory/reports/reconciliation?tolerance=`) and the landed-cost re-approval tolerances (`costing.landedCost.reapprovalTolerancePct` / `Amount`) | Settings | finance |
-| 7 | Opening stock | Load it with the **opening-stock import** (IPR R5, §8d: CSV upload, preview with the exact journal, approval bound to the preview token, one atomic batch per location). Only into locations with no ledger history. Never type opening stock as a count (owner decision D5: an `opening` count posts to retained earnings) or as direct stock-in | Opening-stock import (wave 3; screen and route land with it) | finance |
+| 7 | Opening stock | Load it with the **opening-stock import** (IPR R5, §8d: CSV upload, preview with the exact journal, approval bound to the preview token, one atomic batch per location). Only into locations with no ledger history. Never type opening stock as a count (owner decision D5: an `opening` count posts to retained earnings; to Opening Balance Equity in a migration, ADR-S108) or as direct stock-in | Opening-stock import (wave 3; screen and route land with it) | finance |
 | 8 | First integrity run | After the opening import: Inventory → Reporting → **Integrity & Reconciliation** (`/inventory/integrity`). Every integrity check passing, GL tie-out within tolerance, the opening-import reconciliation equal (Σ ledger value = journal = valuation delta). Report-only checks are read and explained (`feature_risk` lists the open P2s, row 10) | `/inventory/integrity` | finance |
 | 9 | Alert recipients | The daily monitors alert every active user holding the permission: integrity and Posting Monitor `inventory_valuation:read` and `pos:reports`, GL tie-out and ledger integrity `report:accounting`, approvals the approver roles. Name at least one person per permission in this organisation and confirm one test alert reached them (`alerts.yml` for Prometheus: `InventoryIntegrityFindingsOpen`, `InventoryIntegrityValueFindingsOpen`, `StockPostingJobsFailed`) | Roles and permissions; Grafana | operations |
 | 10 | Feature-usage re-check (**mandatory release step**) | Before go-live **and before every release**: open the feature table on `/inventory/integrity` (or `GET /inventory/reports/feature-usage`) for every organisation. Every P2 listed under "Open P2s on features in use" is a go-live blocker for that organisation (R6, gate G6) until it is fixed or the owner accepts it in writing. The daily job raises `integrity_feature_risk` when an organisation starts using such a feature | `/inventory/integrity`; `docs/spec/inventory-feature-risk-map.md` | integrator + owner |
