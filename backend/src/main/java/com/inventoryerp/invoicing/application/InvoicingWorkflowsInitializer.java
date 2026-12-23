@@ -73,6 +73,14 @@ public class InvoicingWorkflowsInitializer {
         this.fxRates = fxRates;
     }
 
+    private com.inventoryerp.accounting.application.OpeningEntries openings;
+
+    /** ADR-S108: where the other side of an old balance goes. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOpenings(com.inventoryerp.accounting.application.OpeningEntries openings) {
+        this.openings = openings;
+    }
+
     private com.inventoryerp.kernel.settings.SettingResolverService settings;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -136,7 +144,41 @@ public class InvoicingWorkflowsInitializer {
                 // Sales readiness R1: a draft is discarded without any ledger or stock effect.
                 new Transition("draft", "cancelled", "cancel", "invoice:cancel", null, ctx -> { }, null),
                 new Transition("posted", "cancelled", "cancel", "invoice:cancel",
-                        ctx -> !(d(ctx.entity().get("amountPaid")).signum() > 0), this::cancelInvoice, null)));
+                        ctx -> !(d(ctx.entity().get("amountPaid")).signum() > 0), this::cancelInvoice, null),
+                // ADR-S108: an old balance is posted and reversed with its opening balance entry, which has its own
+                // permissions (an approver of old balances need not be allowed to post invoices). No other document.
+                new Transition("draft", "posted", OpeningInvoiceService.POST, null,
+                        InvoicingWorkflowsInitializer::fromOldBooks, this::postOpeningInvoice, null),
+                new Transition("posted", "cancelled", OpeningInvoiceService.CANCEL, null, ctx -> fromOldBooks(ctx)
+                        && !(d(ctx.entity().get("amountPaid")).signum() > 0), this::cancelInvoice, null)));
+    }
+
+    private static boolean fromOldBooks(Context ctx) {
+        return OpeningBalanceService.SOURCE.equals(ctx.entity().get("sourceKind"));
+    }
+
+    /**
+     * ADR-S108: an old balance becomes an open item, Dr receivable / Cr Opening Balance Equity, with its balance date.
+     * It is no sale: no revenue, tax or stock, and the journal says what it is.
+     */
+    private void postOpeningInvoice(Context ctx) {
+        Map<String, Object> doc = ctx.entity();
+        String id = (String) doc.get("id");
+        String partnerId = (String) doc.get("partnerId");
+        String receivable = determination.receivableAccount(jdbc.sql("SELECT \"receivableAccountId\" FROM \"Partner\""
+                        + " WHERE id = ? AND \"organizationId\" = ?").params(partnerId, ctx.organizationId())
+                .query((rs, n) -> java.util.Optional.ofNullable(rs.getString(1))).single().orElse(null));
+        var target = openings.target("GEN");
+        BigDecimal total = d(doc.get("totalAmount"));
+        String text = OpeningInvoiceService.text((String) doc.get("documentNumber"), (String) doc.get("reference"));
+        Map<String, Object> entry = openings.post(target, new PostingRequest(target.journalCode(),
+                instant(doc.get("issueDate")), text, (String) doc.get("currencyId"), d(doc.get("exchangeRate")),
+                "invoice", id, null, "invoice:" + id, null, null, null, List.of(
+                        new Line(receivable, JsNumbers.dec(total), null, partnerId, text, null, null, null),
+                        new Line(target.equityAccountId(), null, JsNumbers.dec(total), partnerId, text, null, null,
+                                null))));
+        jdbc.sql("UPDATE \"Document\" SET \"journalEntryId\" = ?, \"amountResidual\" = ?, \"paymentStatus\" ="
+                + " 'not_paid', \"updatedAt\" = " + NOW + " WHERE id = ?").params(entry.get("id"), total, id).update();
     }
 
     /**

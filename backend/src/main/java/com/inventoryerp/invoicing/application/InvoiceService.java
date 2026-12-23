@@ -952,7 +952,8 @@ public class InvoiceService {
         return released;
     }
 
-    private void assertNothingSettled(String id, String number) {
+    /** Also asked before an old invoice (ADR-S108) is reversed. */
+    void assertNothingSettled(String id, String number) {
         List<Map<String, Object>> paid = reversals.appliedPayments(id);
         BigDecimal amountPaid = jdbc.sql("SELECT \"amountPaid\" FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(id, org())
                 .query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);

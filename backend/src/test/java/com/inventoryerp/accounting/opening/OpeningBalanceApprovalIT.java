@@ -1,0 +1,461 @@
+package com.inventoryerp.accounting.opening;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+/** ADR-S108: who enters, approves, returns and reverses old balances, and what happens when two do it at once. */
+class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
+
+    static final String READ = "opening_balance:read";
+    static final String CREATE = "opening_balance:create";
+    static final String APPROVE = "opening_balance:approve";
+    static final String CLOSE = "opening_balance:close";
+    static final String REVERSE = "journal_entry:reverse";
+
+    // ------------------------------------------------------------------ permissions
+
+    /** A route, and the sets of permissions that open it (one of the sets is enough). */
+    private record Route(String method, String path, Object body, List<List<String>> opens) {}
+
+    @Test
+    @DisplayName("each permission alone against every route: only the stated ones open it, 403 for all others")
+    void permissions() {
+        Books b = migrating();
+        JsonNode waiting = enter(b, debt(customer(b, "Matrix Ltd"), 100));
+        List<List<String>> anyOf = List.of(List.of(READ), List.of(CREATE), List.of(APPROVE), List.of(CLOSE));
+        Map<String, Object> line = lines(debt("nobody", 5));
+        Map<String, Object> reason = Map.of("reason", "Test");
+        String nowhere = ENTRIES + "/" + UUID.randomUUID();
+        List<Route> routes = List.of(
+                new Route("GET", "/opening-balances/migration", null, anyOf),
+                new Route("PUT", "/opening-balances/migration", Map.of("cutOffDate", cutOffDay().toString()),
+                        List.of(List.of(CLOSE))),
+                new Route("POST", "/opening-balances/preview", line, List.of(List.of(CREATE), List.of(APPROVE))),
+                new Route("GET", ENTRIES, null, anyOf),
+                new Route("GET", ENTRIES + "/" + id(waiting), null, anyOf),
+                new Route("POST", ENTRIES, line, List.of(List.of(CREATE))),
+                new Route("PUT", nowhere, line, List.of(List.of(CREATE))),
+                new Route("POST", nowhere + "/cancel", reason, List.of(List.of(CREATE))),
+                new Route("POST", nowhere + "/approve", Map.of("version", 1), List.of(List.of(APPROVE))),
+                new Route("POST", nowhere + "/return", reason, List.of(List.of(APPROVE))),
+                new Route("POST", nowhere + "/reverse", reason, List.of(List.of(APPROVE, REVERSE))),
+                new Route("POST", nowhere + "/lines/" + UUID.randomUUID() + "/vat", Map.of("status", "not_declared"),
+                        List.of(List.of(APPROVE))));
+        List<List<String>> people = List.of(List.of(), List.of(READ), List.of(CREATE), List.of(APPROVE), List.of(CLOSE),
+                List.of("opening_balance:post"), List.of(REVERSE), List.of(APPROVE, REVERSE), List.of(CREATE, REVERSE),
+                List.of("invoice:post", "invoice:cancel", "invoice:create", "partner:update"));
+        List<String> wrong = new ArrayList<>();
+        for (List<String> held : people) {
+            Books p = person(b, held.toArray(String[]::new));
+            for (Route r : routes) {
+                boolean opens = r.opens().stream().anyMatch(held::containsAll);
+                Res res = "GET".equals(r.method()) ? as(p, r.method(), r.path(), null)
+                        : moneyAs(p, r.method(), r.path(), r.body());
+                if (opens == (res.status() == 403)) {
+                    wrong.add(held + " " + r.method() + " " + r.path() + " → " + res.status());
+                }
+            }
+        }
+        assertThat(wrong).isEmpty();
+        assertThat(entry(b, id(waiting)).get("status").asString()).isEqualTo("waiting_approval");
+    }
+
+    @Test
+    @DisplayName("the roles a company starts with: bookkeeper enters, finance manager approves without invoice rights")
+    void rolesOfANewCompany() {
+        Books b = migrating();
+        String c = customer(b, "Roles Ltd");
+        Books bookkeeper = withRole(b, "Bookkeeper");
+        Books manager = withRole(b, "Finance Manager");
+        Books accountant = withRole(b, "Accountant");
+        JsonNode waiting = enter(bookkeeper, debt(c, 300_000, "OLD-1"), advance(c, 20_000, "unknown"));
+        assertThat(tryApprove(bookkeeper, waiting).status()).isEqualTo(403);
+
+        JsonNode posted = approve(manager, waiting);
+        assertThat(posted.get("status").asString()).isEqualTo("posted");
+        assertThat(posted.get("createdById").asString()).isEqualTo(bookkeeper.ownerId());
+        assertThat(posted.get("approvedById").asString()).isEqualTo(manager.ownerId());
+        Map<String, Object> document = jdbc.sql("SELECT * FROM \"Document\" WHERE id = ?").param(line(posted, 1).get(
+                "document").get("id").asString()).query().singleRow();
+        assertThat(document.get("postedBy")).isEqualTo(manager.ownerId());
+        String id = line(posted, 1).get("document").get("id").asString();
+        assertThat(moneyAs(manager, "POST", "/invoices/" + id + "/cancel", Map.of("reason", "x")).status())
+                .as("the entry is their business, invoices are not").isEqualTo(403);
+        assertThat(moneyAs(accountant, "PUT", "/opening-balances/migration", Map.of("cutOffDate", cutOffDay()
+                .toString())).status()).isEqualTo(403);
+        assertThat(good(tryReverse(accountant, posted)).get("status").asString()).isEqualTo("reversed");
+        assertThat(balance(b, "1300")).isEqualTo("0");
+        ledgerIsSound(b);
+    }
+
+    // ------------------------------------------------------------------ one person or two
+
+    @Test
+    @DisplayName("the two-person rule is off at first; switched on, nobody who entered or corrected an entry approves"
+            + " it")
+    void twoPersonRule() {
+        Books b = migrating();
+        String c = customer(b, "Two Persons Ltd");
+        postOld(b, debt(c, 100, "OLD-1"));
+
+        okAs(b, 200, "PUT", "/approval-controls/sod-rules/opening_balance", Map.of("isActive", true));
+        Books second = person(b, CREATE, APPROVE);
+        Books third = person(b, APPROVE);
+        JsonNode waiting = enter(b, debt(c, 200, "OLD-2"));
+        assertThat(refused(403, tryApprove(b, waiting))).contains("Separation of duties").contains("Opening balance");
+        Map<String, Object> body = lines(debt(c, 250, "OLD-2"));
+        body.put("version", 1);
+        JsonNode corrected = good(moneyAs(second, "PUT", ENTRIES + "/" + id(waiting), body));
+        assertThat(corrected.get("makerIds")).hasSize(2);
+        assertThat(tryApprove(second, corrected).status()).as("corrected it").isEqualTo(403);
+        assertThat(tryApprove(b, corrected).status()).as("entered it").isEqualTo(403);
+        assertThat(balance(b, "1300")).isEqualTo("100");
+        assertThat(approve(third, corrected).get("status").asString()).isEqualTo("posted");
+        assertThat(balance(b, "1300")).isEqualTo("350");
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("an entry is sent back with a reason, corrected and approved, or cancelled")
+    void sentBack() {
+        Books b = migrating();
+        String c = customer(b, "Sent Back Ltd");
+        Books clerk = person(b, CREATE);
+        JsonNode waiting = enter(clerk, debt(c, 700, "OLD-1"));
+        String path = ENTRIES + "/" + id(waiting);
+        assertThat(moneyAs(b, "POST", path + "/return", Map.of("reason", " ")).status()).isEqualTo(400);
+        JsonNode returned = good(moneyAs(b, "POST", path + "/return", Map.of("reason", "The amount is 800")));
+        assertThat(returned.get("status").asString()).isEqualTo("returned");
+        assertThat(returned.get("returnReason").asString()).isEqualTo("The amount is 800");
+        assertThat(refused(409, tryApprove(b, returned))).contains("returned for correction");
+        assertThat(refused(400, tryEnter(clerk, debt(c, 800, "OLD-1")))).as("its number is still taken")
+                .contains("was entered already");
+        Map<String, Object> body = lines(debt(c, 800, "OLD-1"));
+        body.put("version", 1);
+        approve(b, good(moneyAs(clerk, "PUT", path, body)));
+        assertThat(balance(b, "1300")).isEqualTo("800");
+
+        JsonNode dropped = enter(clerk, debt(c, 1, "OLD-2"));
+        good(moneyAs(b, "POST", ENTRIES + "/" + id(dropped) + "/return", Map.of("reason", "Paid long ago")));
+        JsonNode cancelled = good(moneyAs(clerk, "POST", ENTRIES + "/" + id(dropped) + "/cancel", Map.of("reason",
+                "Right")));
+        assertThat(cancelled.get("status").asString()).isEqualTo("cancelled");
+        assertThat(line(cancelled, 1).get("status").asString()).isEqualTo("cancelled");
+        assertThat(tryEnter(clerk, debt(c, 1, "OLD-2")).status()).isEqualTo(201);
+    }
+
+    // ------------------------------------------------------------------ approval workflow
+
+    private void workflow(Books b, String... permissions) {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        for (String p : permissions) {
+            steps.add(Map.of("stepOrder", steps.size() + 1, "name", "Step " + (steps.size() + 1), "approverPermissions",
+                    List.of(p), "requiredCount", 1));
+        }
+        okAs(b, 201, "POST", "/approval-workflows", Map.of("name", "Old balances", "entityType", "opening_balance",
+                "steps", steps));
+    }
+
+    private Res decide(Books by, JsonNode entry, String status, String comment) {
+        return as(by, "POST", "/approvals/" + entry.get("approvalRequestId").asString() + "/decide", Map.of("status",
+                status, "comment", comment));
+    }
+
+    @Test
+    @DisplayName("with an approval workflow both steps are needed, on the page or in the inbox, and the approver posts"
+            + " it")
+    void approvalWorkflow() {
+        Books b = migrating();
+        String c = customer(b, "Workflow Ltd");
+        workflow(b, APPROVE, CLOSE);
+        Books clerk = person(b, CREATE);
+        Books first = person(b, APPROVE);
+        Books second = person(b, APPROVE, CLOSE);
+        JsonNode waiting = enter(clerk, debt(c, 1_000, "OLD-1"));
+        assertThat(waiting.get("approvalStatus").asString()).isEqualTo("pending");
+
+        JsonNode half = approve(first, waiting);
+        assertThat(half.get("status").asString()).as("the second step is missing").isEqualTo("waiting_approval");
+        assertThat(journalEntries(b)).isZero();
+        assertThat(tryApprove(first, waiting).status()).as("not twice").isBetween(400, 403);
+        assertThat(approve(second, waiting).get("status").asString()).isEqualTo("posted");
+        assertThat(balance(b, "1300")).isEqualTo("1000");
+
+        JsonNode inbox = enter(clerk, debt(c, 500, "OLD-2"));
+        good(decide(first, inbox, "approved", "Seen"));
+        good(decide(second, inbox, "approved", "Agreed"));
+        drainOutboxFully();
+        JsonNode posted = entry(b, id(inbox));
+        assertThat(posted.get("status").asString()).isEqualTo("posted");
+        assertThat(posted.get("approvedById").asString()).isEqualTo(second.ownerId());
+        assertThat(balance(b, "1300")).isEqualTo("1500");
+        drainOutboxFully();
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("refused in the inbox: it goes back with the comment; a corrected entry needs a new decision")
+    void refusedInTheInbox() {
+        Books b = migrating();
+        String c = customer(b, "Refused Ltd");
+        workflow(b, APPROVE);
+        Books clerk = person(b, CREATE);
+        Books approver = person(b, APPROVE);
+        JsonNode waiting = enter(clerk, debt(c, 1_000, "OLD-1"));
+        good(decide(approver, waiting, "rejected", "Not on our list"));
+        drainOutboxFully();
+        JsonNode returned = entry(b, id(waiting));
+        assertThat(returned.get("status").asString()).isEqualTo("returned");
+        assertThat(returned.get("returnReason").asString()).isEqualTo("Not on our list");
+
+        Map<String, Object> body = lines(debt(c, 900, "OLD-1"));
+        body.put("version", 1);
+        JsonNode corrected = good(moneyAs(clerk, "PUT", ENTRIES + "/" + id(waiting), body));
+        assertThat(corrected.get("approvalRequestId")).isNotEqualTo(waiting.get("approvalRequestId"));
+        // Approved, then corrected before anybody posted it: that approval was about other figures.
+        body.put("version", 2);
+        body.put("lines", List.of(debt(c, 950, "OLD-1")));
+        JsonNode again = good(moneyAs(clerk, "PUT", ENTRIES + "/" + id(waiting), body));
+        assertThat(decide(approver, corrected, "approved", "Fine").status()).as("the request was withdrawn")
+                .isEqualTo(400);
+        good(decide(approver, again, "approved", "Fine"));
+        drainOutboxFully();
+        assertThat(balance(b, "1300")).isEqualTo("950");
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("before the cut-off date an entry can be entered and approved in the inbox; it is posted from that day"
+            + " on")
+    void beforeTheCutOffDate() {
+        Books b = company(KAMPALA);
+        LocalDate today = LocalDate.now(ZoneId.of(KAMPALA));
+        cutOff(b, today.plusDays(1));
+        String c = customer(b, "Early Ltd");
+        workflow(b, APPROVE);
+        Books clerk = person(b, CREATE);
+        Books approver = person(b, APPROVE);
+        JsonNode waiting = enter(clerk, debt(c, 1_000, "OLD-1"));
+        assertThat(refused(400, tryApprove(approver, waiting))).contains("can be posted from").contains(
+                today.plusDays(1).toString());
+        assertThat(entry(b, id(waiting)).get("approvalStatus").asString()).as("nothing was decided")
+                .isEqualTo("pending");
+
+        good(decide(approver, waiting, "approved", "Good"));
+        drainOutboxFully();
+        JsonNode approved = entry(b, id(waiting));
+        assertThat(approved.get("status").asString()).isEqualTo("waiting_approval");
+        assertThat(approved.get("approvalStatus").asString()).isEqualTo("approved");
+        assertThat(journalEntries(b)).isZero();
+
+        theDayArrives(b, today);
+        assertThat(approve(approver, approved).get("status").asString()).isEqualTo("posted");
+        assertThat(balance(b, "1300")).isEqualTo("1000");
+        assertThat(jdbc.sql("SELECT \"consumedAt\" IS NOT NULL FROM \"ApprovalRequest\" WHERE id = ?").param(
+                waiting.get("approvalRequestId").asString()).query(Boolean.class).single()).as("used once").isTrue();
+    }
+
+    /** The day after: what was entered for tomorrow is now for today. */
+    private void theDayArrives(Books b, LocalDate today) {
+        inTenant(b.org(), b.ownerId(), () -> {
+            for (String table : List.of("OpeningBalanceMigration", "OpeningBalanceBatch")) {
+                jdbc.sql("UPDATE \"" + table + "\" SET \"cutOffDate\" = ? WHERE \"organizationId\" = ?").params(today,
+                        b.org()).update();
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("a workflow that is set up after an entry was saved is not passed by")
+    void workflowSetUpLater() {
+        Books b = migrating();
+        String c = customer(b, "Later Ltd");
+        Books clerk = person(b, CREATE);
+        Books approver = person(b, APPROVE);
+        JsonNode waiting = enter(clerk, debt(c, 1_000, "OLD-1"));
+        workflow(b, CLOSE);
+        assertThat(refused(409, tryApprove(approver, waiting))).contains("Save it again");
+        Map<String, Object> body = lines(debt(c, 1_000, "OLD-1"));
+        body.put("version", 1);
+        JsonNode saved = good(moneyAs(clerk, "PUT", ENTRIES + "/" + id(waiting), body));
+        assertThat(tryApprove(approver, saved).status()).as("not the approver of the workflow").isBetween(400, 403);
+        assertThat(journalEntries(b)).isZero();
+    }
+
+    // ------------------------------------------------------------------ at the same time
+
+    @Test
+    @DisplayName("two people approve one entry at once: it is posted once")
+    void twoApprovals() {
+        Books b = migrating();
+        String c = customer(b, "At Once Ltd");
+        Books other = person(b, APPROVE);
+        JsonNode waiting = enter(b, debt(c, 1_000, "OLD-1"), debt(c, 2_000, "OLD-2"));
+        List<Res> both = atOnce(2, i -> tryApprove(i == 0 ? b : other, waiting));
+        assertThat(both.stream().map(Res::status)).containsExactlyInAnyOrder(200, 409);
+        assertThat(journalEntries(b)).isEqualTo(2);
+        assertThat(balance(b, "1300")).isEqualTo("3000");
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("two people enter the same old invoices at once: one entry is saved")
+    void twoIdenticalEntries() {
+        Books b = migrating();
+        String c = customer(b, "Same Moment Ltd");
+        Books other = person(b, CREATE);
+        List<Res> both = atOnce(2, i -> i == 0 ? tryEnter(b, debt(c, 5, "X-1"), debt(c, 6, "X-2"))
+                : tryEnter(other, debt(c, 6, "x-2"), debt(c, 5, "x-1")));
+        assertThat(both.stream().filter(r -> r.status() == 201)).as(both.toString()).hasSize(1);
+        Res refused = both.stream().filter(r -> r.status() != 201).findFirst().orElseThrow();
+        assertThat(refused.status()).as(refused.raw().body()).isIn(400, 409);
+        assertThat(refused.raw().body()).contains("entered");
+        assertThat(okAs(b, 200, "GET", ENTRIES, null).get("meta").get("total").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("the first two entries of a company are approved at once: both are posted, the books are locked once")
+    void firstEntriesAtOnce() {
+        Books b = migrating();
+        JsonNode one = enter(b, debt(customer(b, "First Ltd"), 1_000, "A"));
+        JsonNode two = enter(b, debt(customer(b, "Second Ltd"), 2_000, "B"));
+        List<Res> both = atOnce(2, i -> tryApprove(b, i == 0 ? one : two));
+        both.forEach(r -> assertThat(r.status()).as(r.raw().body()).isEqualTo(200));
+        assertThat(balance(b, "1300")).isEqualTo("3000");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"AuditLog\" WHERE \"organizationId\" = ? AND entity = 'Organization'"
+                + " AND \"newValues\"::text LIKE '%booksLockDate%'").param(b.org()).query(Long.class).single())
+                .isEqualTo(1);
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("the cut-off date is changed while an entry is approved: whichever comes first, the two dates agree")
+    void cutOffDateChangedMeanwhile() {
+        for (int round = 0; round < 3; round++) {
+            Books b = migrating();
+            JsonNode waiting = enter(b, debt(customer(b, "Moving Ltd"), 1_000, "A"));
+            LocalDate other = cutOffDay().minusDays(1);
+            List<Res> both = atOnce(2, i -> i == 0 ? tryApprove(b, waiting) : moneyAs(b, "PUT",
+                    "/opening-balances/migration", Map.of("cutOffDate", other.toString())));
+            assertThat(both.stream().map(Res::status)).as(both.get(0).raw().body() + both.get(1).raw().body())
+                    .containsExactlyInAnyOrder(200, 409);
+            boolean posted = both.get(0).status() == 200;
+            assertThat(journalEntries(b)).isEqualTo(posted ? 1 : 0);
+            assertThat(okAs(b, 200, "GET", "/opening-balances/migration", null).get("cutOffDate").asString())
+                    .isEqualTo((posted ? cutOffDay() : other).toString());
+            ledgerIsSound(b);
+        }
+    }
+
+    @Test
+    @DisplayName("an old invoice is reversed and paid at the same moment: one of the two is refused")
+    void reversedAndPaidAtOnce() {
+        for (int round = 0; round < 3; round++) {
+            Books b = migrating();
+            String c = customer(b, "Race Ltd");
+            JsonNode posted = postOld(b, debt(c, 1_000, "OLD-1"));
+            String document = line(posted, 1).get("document").get("id").asString();
+            List<Res> both = atOnce(2, i -> i == 0 ? tryReverse(b, posted) : moneyAs(b, "POST", "/payments", Map.of(
+                    "partnerId", c, "paymentDate", today(b), "amount", 1_000, "paymentMethod", "cash", "allocations",
+                    List.of(Map.of("documentId", document, "amount", 1_000)))));
+            assertThat(both.stream().filter(r -> r.status() < 300)).as(both.get(0).raw().body() + both.get(1).raw()
+                    .body()).hasSize(1);
+            assertThat(balance(b, "1300")).isEqualTo("0");
+            assertThat(balance(b, "3900")).isEqualTo(both.get(0).status() < 300 ? "0" : "-1000");
+            ledgerIsSound(b);
+        }
+    }
+
+    // ------------------------------------------------------------------ companies, branches, repeats
+
+    @Test
+    @DisplayName("another company sees nothing, changes nothing, and its customers cannot be used")
+    void otherCompany() {
+        Books b = migrating();
+        Books stranger = migrating();
+        String c = customer(b, "Mine Ltd");
+        JsonNode waiting = enter(b, debt(c, 1_000, "OLD-1"));
+        JsonNode posted = postOld(b, debt(c, 1_000, "OLD-2"));
+        assertThat(okAs(stranger, 200, "GET", ENTRIES, null).get("data")).isEmpty();
+        assertThat(okAs(stranger, 200, "GET", ENTRIES + "?partnerId=" + c, null).get("data")).isEmpty();
+        assertThat(as(stranger, "GET", ENTRIES + "/" + id(waiting), null).status()).isEqualTo(404);
+        for (String partner : List.of(c, customer(stranger, "Theirs Ltd"))) {
+            Map<String, Object> body = lines(debt(partner, 5, "OLD-1"));
+            body.put("version", 1);
+            assertThat(moneyAs(stranger, "PUT", ENTRIES + "/" + id(waiting), body).status()).isEqualTo(404);
+        }
+        assertThat(tryApprove(stranger, waiting).status()).isEqualTo(404);
+        for (String action : List.of("return", "cancel")) {
+            assertThat(moneyAs(stranger, "POST", ENTRIES + "/" + id(waiting) + "/" + action, Map.of("reason", "x"))
+                    .status()).as(action).isEqualTo(404);
+        }
+        assertThat(tryReverse(stranger, posted).status()).isEqualTo(404);
+        assertThat(refused(400, tryEnter(stranger, debt(c, 5)))).contains("Customer not found");
+        assertThat(journalEntries(stranger)).isZero();
+        assertThat(balance(b, "1300")).isEqualTo("1000");
+    }
+
+    @Test
+    @DisplayName("somebody limited to a branch enters for that branch and sees no other entries")
+    void branches() {
+        Books b = migrating();
+        String c = customer(b, "Branch Ltd");
+        String north = okAs(b, 201, "POST", "/branches", Map.of("code", "NORTH", "name", "North")).get("id").asString();
+        String south = okAs(b, 201, "POST", "/branches", Map.of("code", "SOUTH", "name", "South")).get("id").asString();
+        Books inNorth = person(b, CREATE, APPROVE);
+        Books inSouth = person(b, CREATE, APPROVE, REVERSE);
+        okAs(b, 200, "PUT", "/user-data-scopes/" + inNorth.ownerId(), Map.of("branchIds", List.of(north)));
+        okAs(b, 200, "PUT", "/user-data-scopes/" + inSouth.ownerId(), Map.of("branchIds", List.of(south)));
+        JsonNode waiting = enter(inNorth, debt(c, 1_000, "OLD-1"));
+        assertThat(waiting.get("branchId").asString()).isEqualTo(north);
+        assertThat(okAs(inSouth, 200, "GET", ENTRIES, null).get("data")).isEmpty();
+        assertThat(as(inSouth, "GET", ENTRIES + "/" + id(waiting), null).status()).isIn(403, 404);
+        assertThat(tryApprove(inSouth, waiting).status()).isIn(403, 404);
+        JsonNode posted = approve(inNorth, waiting);
+        assertThat(tryReverse(inSouth, posted).status()).isIn(403, 404);
+        assertThat(jdbc.sql("SELECT \"branchId\" FROM \"Document\" WHERE id = ?").param(line(posted, 1).get("document")
+                .get("id").asString()).query(String.class).single()).isEqualTo(north);
+        assertThat(okAs(b, 200, "GET", ENTRIES, null).get("data")).hasSize(1);
+        ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("every write needs a key, and the same request sent twice counts once")
+    void repeats() {
+        Books b = migrating();
+        String c = customer(b, "Twice Sent Ltd");
+        Map<String, String> key = new LinkedHashMap<>(Map.of("Authorization", "Bearer " + b.token(), "Idempotency-Key",
+                UUID.randomUUID().toString()));
+        Map<String, Object> body = lines(debt(c, 1_000));
+        assertThat(as(b, "POST", ENTRIES, body).status()).as("no key").isEqualTo(400);
+        Res first = call("POST", ENTRIES, body, key);
+        Res second = call("POST", ENTRIES, body, key);
+        assertThat(first.status()).isEqualTo(201);
+        assertThat(second.status()).isEqualTo(201);
+        assertThat(id(second.body())).isEqualTo(id(first.body()));
+
+        String path = ENTRIES + "/" + id(first.body());
+        for (String action : List.of("approve", "return", "cancel", "reverse")) {
+            assertThat(as(b, "POST", path + "/" + action, "approve".equals(action) ? Map.of("version", 1)
+                    : Map.of("reason", "x")).status()).as(action + " without a key").isEqualTo(400);
+        }
+        assertThat(as(b, "PUT", "/opening-balances/migration", Map.of("cutOffDate", cutOffDay().toString())).status())
+                .isEqualTo(400);
+        key.put("Idempotency-Key", UUID.randomUUID().toString());
+        good(call("POST", path + "/approve", Map.of("version", 1), key));
+        assertThat(good(call("POST", path + "/approve", Map.of("version", 1), key)).get("status").asString())
+                .isEqualTo("posted");
+        assertThat(journalEntries(b)).isEqualTo(1);
+        assertThat(balance(b, "1300")).isEqualTo("1000");
+    }
+}
