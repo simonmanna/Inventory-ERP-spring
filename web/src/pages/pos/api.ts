@@ -1,8 +1,8 @@
 import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
+import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/pos/customer-search';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
-import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/pos/customer-search';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
 import { keepShift, keptShift } from '@/features/pos/kept-shift';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
