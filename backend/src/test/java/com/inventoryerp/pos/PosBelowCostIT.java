@@ -417,8 +417,7 @@ class PosBelowCostIT extends ApiTestSupport {
     @Order(10)
     @DisplayName("the report: each line with its reason and who approved it; cost and loss only for who may see costs")
     void report() {
-        String day = demoToday().toString();
-        String path = "/pos/reports/below-cost-sales?fromDate=" + day + "&toDate=" + day;
+        String path = "/pos/reports/below-cost-sales?fromDate=" + demoSalesFrom() + "&toDate=" + demoToday();
         assertThat(call("GET", path, null, cashier).status()).isEqualTo(403);
         Res forManager = call("GET", path + "&cashierId=" + cashierId, null, pricer);
         assertThat(forManager.status()).as(forManager.raw().body()).isEqualTo(200);
@@ -486,9 +485,9 @@ class PosBelowCostIT extends ApiTestSupport {
     @Order(12)
     @DisplayName("another company sees neither list of this one")
     void tenantIsolation() {
-        String day = demoToday().toString();
+        String days = "fromDate=" + demoSalesFrom() + "&toDate=" + demoToday();
         for (String report : List.of("below-cost-sales", "shift-handovers")) {
-            Res r = call("GET", "/pos/reports/" + report + "?fromDate=" + day + "&toDate=" + day, null, otherToken);
+            Res r = call("GET", "/pos/reports/" + report + "?" + days, null, otherToken);
             assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
             assertThat(r.body()).as(report).isEmpty();
         }

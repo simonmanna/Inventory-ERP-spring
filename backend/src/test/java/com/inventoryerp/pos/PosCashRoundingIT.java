@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.ApiTestSupport;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,6 +37,8 @@ class PosCashRoundingIT extends ApiTestSupport {
     String customerId;
     String sessionId;
     String adminId;
+    /** Fixed once, so that before and after are read over the same days. */
+    final LocalDate salesFrom = demoSalesFrom();
     BigDecimal varianceBefore;
     BigDecimal gapBefore;
 
@@ -180,16 +183,14 @@ class PosCashRoundingIT extends ApiTestSupport {
 
     /** What the till sold and what the ledger booked for it differ by, today. */
     BigDecimal variance() {
-        String day = demoToday().toString();
-        return new BigDecimal(ok(200, "GET", "/reports/accounting/pos-gl-reconciliation?from=" + day + "&to=" + day, null)
-                .get("variance").get("revenue").asString());
+        return new BigDecimal(ok(200, "GET", "/reports/accounting/pos-gl-reconciliation?from=" + salesFrom + "&to="
+                + demoToday(), null).get("variance").get("revenue").asString());
     }
 
     /** By what net sales are more than revenue and tax in the summary of the day. */
     BigDecimal summaryGap() {
-        String day = demoToday().toString();
-        JsonNode t = ok(200, "GET", "/pos/reports/sales-summary?groupBy=day&fromDate=" + day + "&toDate=" + day, null)
-                .get("totals");
+        JsonNode t = ok(200, "GET", "/pos/reports/sales-summary?groupBy=day&fromDate=" + salesFrom + "&toDate="
+                + demoToday(), null).get("totals");
         return new BigDecimal(t.get("netSales").asString()).subtract(new BigDecimal(t.get("revenue").asString()))
                 .subtract(new BigDecimal(t.get("taxes").asString()));
     }
