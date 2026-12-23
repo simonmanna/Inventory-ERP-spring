@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { api } from '@/lib/api';
+import { unlessRefused } from './report-center-api';
 
 // ---- Types (Sales / order-to-cash, ADR-S011) ----
 
@@ -325,7 +326,9 @@ export function useOrderRevisions(orderId: string | undefined, enabled: boolean)
 export function useSalesSummary() {
   return useQuery({
     queryKey: ['sales', 'summary'],
-    queryFn: async () => (await api.get<SalesSummary>('/sales/reports/summary')).data,
+    retry: unlessRefused,
+    // whole-company counts beside a page that has its own: for a user limited to some branches they are simply not there
+    queryFn: async () => (await api.get<SalesSummary>('/sales/reports/summary', { silentForbidden: true } as object)).data,
   });
 }
 
