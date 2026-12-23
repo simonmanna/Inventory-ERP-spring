@@ -1,0 +1,297 @@
+# Journal entries
+
+BANK/{Y-1}/00001  journal BANK  {Y-1}-03-20 12:00:00.000  posted
+    description: Receipt PAY-{Y-1}-000001 · Customer A
+    sourceType: payment
+    sourceId: <id 1>
+    postingType: primary
+    postingKey: payment:<id 1>
+    postedBy: <owner>
+    controlAdjustment: false
+  1200 Bank  Dr 300000  Cr 0  exchangeRate=1  baseDebit=300000  baseCredit=0  lineNumber=1
+  1300 Accounts Receivable  Dr 0  Cr 300000  partnerId=<Customer A>  exchangeRate=1  baseDebit=0  baseCredit=300000  lineNumber=2
+
+BANK/{Y-1}/00002  journal BANK  {Y-1}-03-28 12:00:00.000  posted
+    description: Payment PV-{Y-1}-000001 · Supplier S
+    sourceType: payment
+    sourceId: <id 2>
+    postingType: primary
+    postingKey: payment:<id 2>
+    postedBy: <owner>
+    controlAdjustment: false
+  2100 Accounts Payable  Dr 400000  Cr 0  partnerId=<Supplier S>  exchangeRate=1  baseDebit=400000  baseCredit=0  lineNumber=1
+  1200 Bank  Dr 0  Cr 400000  exchangeRate=1  baseDebit=0  baseCredit=400000  lineNumber=2
+
+CASH/{Y-1}/00001  journal CASH  {Y-1}-03-12 12:00:00.000  posted
+    description: Customer deposit DEP-{Y-1}-00001
+    sourceType: customer_deposit
+    sourceId: <deposit>
+    postingType: primary
+    postingKey: customer_deposit:<deposit>
+    postedBy: <owner>
+    controlAdjustment: false
+  1100 Cash  Dr 200000  Cr 0  description=Deposit DEP-{Y-1}-00001  exchangeRate=1  baseDebit=200000  baseCredit=0  lineNumber=1
+  2175 Customer Deposits  Dr 0  Cr 200000  partnerId=<Customer A>  description=Deposit DEP-{Y-1}-00001  exchangeRate=1  baseDebit=0  baseCredit=200000  lineNumber=2
+
+CASH/{Y-1}/00002  journal CASH  {Y-1}-03-25 12:00:00.000  posted
+    description: Receipt PAY-{Y-1}-000002 · Customer A
+    sourceType: payment
+    sourceId: <id 3>
+    postingType: primary
+    postingKey: payment:<id 3>
+    postedBy: <owner>
+    controlAdjustment: false
+  1100 Cash  Dr 600000  Cr 0  exchangeRate=1  baseDebit=600000  baseCredit=0  lineNumber=1
+  1300 Accounts Receivable  Dr 0  Cr 600000  partnerId=<Customer A>  exchangeRate=1  baseDebit=0  baseCredit=600000  lineNumber=2
+
+CLOSING/{Y-1}/00001  journal CLOSING  {Y-1}-03-31 23:59:59.999  posted
+    description: Closing of Mar {Y-1}
+    sourceType: period_close
+    sourceId: <id 4>
+    postingType: primary
+    postingKey: period_close:<id 4>
+    postedBy: <owner>
+    controlAdjustment: false
+  5200 Operating Expenses  Dr 0  Cr 470000  description=Closing  exchangeRate=1  baseDebit=0  baseCredit=470000  lineNumber=1
+  4100 Sales Revenue  Dr 1000000  Cr 0  description=Closing  exchangeRate=1  baseDebit=1000000  baseCredit=0  lineNumber=2
+  3100 Retained Earnings  Dr 0  Cr 530000  description=Net income / (loss)  exchangeRate=1  baseDebit=0  baseCredit=530000  lineNumber=3
+
+GEN/{Y-1}/00001  journal GEN  {Y-1}-03-30 13:00:00.000  reversed
+    description: ACC-0 {Y-1}-03-30
+    postingType: primary
+    reversedEntryId: <id 5>
+    postedBy: <owner>
+    controlAdjustment: false
+  5200 Operating Expenses  Dr 50000  Cr 0  description=5200  exchangeRate=1  baseDebit=50000  baseCredit=0  lineNumber=1
+  1100 Cash  Dr 0  Cr 50000  description=1100  exchangeRate=1  baseDebit=0  baseCredit=50000  lineNumber=2
+
+GEN/{Y-1}/00002  journal GEN  {Y-1}-03-30 13:00:00.000  posted
+    description: Reversal of GEN/{Y-1}/00001
+    sourceType: reversal
+    sourceId: <manual entry>
+    postingType: reversal
+    reversalOfId: <manual entry>
+    postedBy: <owner>
+    controlAdjustment: false
+  5200 Operating Expenses  Dr 0  Cr 50000  description=Reversal: 5200  exchangeRate=1  baseDebit=0  baseCredit=50000  lineNumber=1
+  1100 Cash  Dr 50000  Cr 0  description=Reversal: 1100  exchangeRate=1  baseDebit=50000  baseCredit=0  lineNumber=2
+
+GEN/{Y-1}/00003  journal GEN  {Y-1}-03-31 13:00:00.000  posted
+    description: ACC-0 {Y-1}-03-31
+    postingType: primary
+    postedBy: <owner>
+    controlAdjustment: false
+  5200 Operating Expenses  Dr 70000  Cr 0  description=5200  exchangeRate=1  baseDebit=70000  baseCredit=0  lineNumber=1
+  1100 Cash  Dr 0  Cr 70000  description=1100  exchangeRate=1  baseDebit=0  baseCredit=70000  lineNumber=2
+
+GEN/{Y}/00001  journal GEN  <today> 12:00:00.000  posted
+    description: Receipt PAY-{Y}-000001 · Customer A
+    sourceType: payment
+    sourceId: <id 6>
+    postingType: primary
+    postingKey: payment:<id 6>
+    postedBy: <owner>
+    controlAdjustment: false
+  2175 Customer Deposits  Dr 200000  Cr 0  partnerId=<Customer A>  exchangeRate=1  baseDebit=200000  baseCredit=0  lineNumber=1
+  1300 Accounts Receivable  Dr 0  Cr 200000  partnerId=<Customer A>  exchangeRate=1  baseDebit=0  baseCredit=200000  lineNumber=2
+
+PURCH/{Y-1}/00001  journal PURCH  {Y-1}-03-15 12:00:00.000  posted
+    description: Bill BILL-{Y-1}-000001
+    sourceType: vendor_bill
+    sourceId: <bill>
+    postingType: primary
+    postingKey: vendor_bill:<bill>
+    postedBy: <owner>
+    controlAdjustment: false
+  5200 Operating Expenses  Dr 400000  Cr 0  partnerId=<Supplier S>  description=Expense  exchangeRate=1  baseDebit=400000  baseCredit=0  lineNumber=1
+  2100 Accounts Payable  Dr 0  Cr 400000  partnerId=<Supplier S>  description=Bill BILL-{Y-1}-000001  exchangeRate=1  baseDebit=0  baseCredit=400000  lineNumber=2
+
+SALES/{Y-1}/00001  journal SALES  {Y-1}-03-10 12:00:00.000  posted
+    description: Invoice INV-{Y-1}-000001
+    sourceType: invoice
+    sourceId: <invoice>
+    postingType: primary
+    postingKey: invoice:<invoice>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 1000000  Cr 0  partnerId=<Customer A>  description=Invoice INV-{Y-1}-000001  exchangeRate=1  baseDebit=1000000  baseCredit=0  lineNumber=1
+  4100 Sales Revenue  Dr 0  Cr 1000000  partnerId=<Customer A>  description=Revenue  exchangeRate=1  baseDebit=0  baseCredit=1000000  lineNumber=2
+
+# Documents
+number=INV-{Y-1}-000001  type=sales_invoice  status=paid  partnerId=<Customer A>  issueDate={Y-1}-03-10 03:00:00.000  exchangeRate=1  totalAmount=1000000  amountResidual=0  sourceKind=manual
+number=BILL-{Y-1}-000001  type=vendor_bill  status=paid  partnerId=<Supplier S>  issueDate={Y-1}-03-15 03:00:00.000  exchangeRate=1  totalAmount=400000  amountResidual=0
+
+# Payments
+number=PAY-{Y-1}-000001  direction=inbound  status=posted  partnerId=<Customer A>  paymentDate={Y-1}-03-20 03:00:00.000  amount=300000  unallocatedAmount=0
+number=PAY-{Y-1}-000002  direction=inbound  status=posted  partnerId=<Customer A>  paymentDate={Y-1}-03-25 03:00:00.000  amount=600000  unallocatedAmount=100000
+number=PAY-{Y}-000001  direction=inbound  status=posted  partnerId=<Customer A>  paymentDate=<today> 03:00:00.000  amount=200000  unallocatedAmount=0
+number=PV-{Y-1}-000001  direction=outbound  status=posted  partnerId=<Supplier S>  paymentDate={Y-1}-03-28 03:00:00.000  amount=400000  unallocatedAmount=0
+
+# Customer deposits
+number=DEP-{Y-1}-00001  source=receipt  status=closed  partnerId=<Customer A>  receivedDate={Y-1}-03-12  amount=200000  appliedAmount=200000  refundedAmount=0
+
+# Stock ledger
+
+# Asset ledger
+
+# Events
+event=bill.posted  times=1
+event=fiscal_period.closed  times=1
+event=invoice.created  times=1
+event=invoice.paid  times=1
+event=invoice.post  times=1
+event=invoice.posted  times=1
+event=journal.posted  times=10
+event=journal.reversed  times=1
+event=partner.created  times=2
+event=payment.allocated  times=4
+event=payment.received  times=4
+event=user.logged_in  times=2
+event=vendor_bill.post  times=1
+
+# Audit
+entity=CustomerDeposit  action=create  times=1
+entity=CustomerDeposit  action=update  times=1
+entity=FiscalPeriod  action=update  times=1
+entity=FiscalYear  action=create  times=2
+entity=FiscalYear  action=update  times=5
+entity=JournalEntry  action=cancel  times=1
+entity=Partner  action=create  times=2
+entity=Payment  action=create  times=4
+entity=User  action=login  times=2
+entity=invoice  action=post  times=1
+entity=vendor_bill  action=post  times=1
+
+# Added to the set-up
+journal CLOSING Period Closing [closing]
+
+# Removed from the set-up
+
+# Answers
+
+## Close March
+status 200
+{
+  "journalEntryId" : "<id 7>",
+  "netIncome" : "530000"
+}
+
+## Close the year
+status 200
+{
+  "id" : "<last year>",
+  "name" : "FY{Y-1}",
+  "startDate" : "{Y-1}-01-01",
+  "endDate" : "{Y-1}-12-31",
+  "periodicity" : "monthly",
+  "status" : "closed",
+  "lockedPeriods" : false,
+  "closedAt" : "<now>",
+  "closedBy" : "<owner>",
+  "netIncome" : "530000",
+  "openPeriods" : 0,
+  "emptyPeriodsClosed" : 11,
+  "zeroProfitAndLossPeriodsClosed" : 0,
+  "periodsLocked" : 0,
+  "nextFiscalYearId" : "<id 8>"
+}
+
+## Trial balance of the year
+status 200
+{
+  "rows" : [ {
+    "accountId" : "<id 9>",
+    "code" : "1100",
+    "name" : "Cash",
+    "categoryKey" : "cash",
+    "classification" : "asset",
+    "normalBalance" : "debit",
+    "sortOrder" : 1100,
+    "debit" : "850000",
+    "credit" : "120000",
+    "balance" : "730000"
+  }, {
+    "accountId" : "<id 10>",
+    "code" : "1200",
+    "name" : "Bank",
+    "categoryKey" : "bank",
+    "classification" : "asset",
+    "normalBalance" : "debit",
+    "sortOrder" : 1200,
+    "debit" : "300000",
+    "credit" : "400000",
+    "balance" : "-100000"
+  }, {
+    "accountId" : "<id 11>",
+    "code" : "1300",
+    "name" : "Accounts Receivable",
+    "categoryKey" : "receivable",
+    "classification" : "asset",
+    "normalBalance" : "debit",
+    "sortOrder" : 1300,
+    "debit" : "1000000",
+    "credit" : "900000",
+    "balance" : "100000"
+  }, {
+    "accountId" : "<id 12>",
+    "code" : "2100",
+    "name" : "Accounts Payable",
+    "categoryKey" : "payable",
+    "classification" : "liability",
+    "normalBalance" : "credit",
+    "sortOrder" : 2100,
+    "debit" : "400000",
+    "credit" : "400000",
+    "balance" : "0"
+  }, {
+    "accountId" : "<id 13>",
+    "code" : "2175",
+    "name" : "Customer Deposits",
+    "categoryKey" : "current_liability",
+    "classification" : "liability",
+    "normalBalance" : "credit",
+    "sortOrder" : 2175,
+    "debit" : "0",
+    "credit" : "200000",
+    "balance" : "-200000"
+  }, {
+    "accountId" : "<id 14>",
+    "code" : "3100",
+    "name" : "Retained Earnings",
+    "categoryKey" : "equity",
+    "classification" : "equity",
+    "normalBalance" : "credit",
+    "sortOrder" : 3100,
+    "debit" : "0",
+    "credit" : "530000",
+    "balance" : "-530000"
+  }, {
+    "accountId" : "<id 15>",
+    "code" : "4100",
+    "name" : "Sales Revenue",
+    "categoryKey" : "revenue",
+    "classification" : "revenue",
+    "normalBalance" : "credit",
+    "sortOrder" : 4100,
+    "debit" : "1000000",
+    "credit" : "1000000",
+    "balance" : "0"
+  }, {
+    "accountId" : "<id 16>",
+    "code" : "5200",
+    "name" : "Operating Expenses",
+    "categoryKey" : "operating_expense",
+    "classification" : "expense",
+    "normalBalance" : "debit",
+    "sortOrder" : 5200,
+    "debit" : "520000",
+    "credit" : "520000",
+    "balance" : "0"
+  } ],
+  "totals" : {
+    "debit" : "4070000",
+    "credit" : "4070000"
+  },
+  "balanced" : true,
+  "source" : "live"
+}
