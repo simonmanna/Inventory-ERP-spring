@@ -299,6 +299,26 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         ledgerIsSound(b);
     }
 
+    @Test
+    @DisplayName("a company whose time zone has a short name, which the database does not know, chooses the full name"
+            + " before the cut-off date and keeps one from then on")
+    void zoneByItsFullName() {
+        String settings = "/organizations/me/settings";
+        Books b = company("Egypt");
+        LocalDate day = LocalDate.now(ZoneId.of("Africa/Cairo")).withDayOfMonth(1);
+        assertThat(refused(409, tryCutOff(b, day))).contains("\"Egypt\"").contains("region and city");
+        okAs(b, 200, "PATCH", settings, Map.of("timezone", "Africa/Cairo"));
+        cutOff(b, day);
+        for (int balances = 0; balances < 2; balances++) {
+            assertThat(refused(409, as(b, "PATCH", settings, Map.of("timezone", "Egypt")))).as("balances: " + balances)
+                    .contains("cannot change to Egypt").contains("region and city");
+            postOld(b, debt(customer(b, "Cairo " + balances + " Ltd"), 1_000));
+        }
+        ledgerIsSound(b);
+        Books other = company("Egypt");
+        okAs(other, 200, "PATCH", settings, Map.of("timezone", "Turkey"));
+    }
+
     // ------------------------------------------------------------------ the two dates
 
     @Test

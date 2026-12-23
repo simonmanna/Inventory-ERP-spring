@@ -1934,7 +1934,9 @@ cut-off date.
   and foreign keys to the company do not wait for the first opening entry either. Without a cut-off date the check ends
   after one look at an index.
 - **Time zone:** `TimeZoneLock` also refuses a zone that would move the balance date of a standing opening entry to another
-  day. A zone further east keeps the day and is allowed; entries posted from then on use the new midnight.
+  day. A zone further east keeps the day and is allowed; entries posted from then on use the new midnight. A cut-off date is
+  refused (409) while the company's zone has a name that `journal_wall_clock` does not know (without `/`, except UTC), and a
+  company with a cut-off date cannot change to one: the trigger above and I30 rely on that function.
 - **I30 `opening_balances`** (nightly and live): the balance date of every opening entry that stands lies on the cut-off
   date, a reversal has that of its original, and both touch balance sheet accounts only; no other entry touches
   Opening Balance Equity; while an opening entry stands, no other entry lies before the cut-off date and the books are

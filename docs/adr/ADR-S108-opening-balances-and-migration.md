@@ -45,7 +45,9 @@ time zone. Everything before it belongs to the old books, everything from then o
   date has to be saved again. Opening stock cannot be reversed (neither a submitted count nor an import), so once it is
   posted the date is final.
 - It can lie in the future: entries are prepared before, and posted from that day on.
-- The company's time zone cannot change in a way that moves the boundary or a posted entry to another day.
+- The company's time zone cannot change in a way that moves the boundary or a posted entry to another day. The database
+  has to know the zone for certain, so a company with a cut-off date uses UTC or a name with region and city
+  (`Africa/Kampala`), not a short name such as `Egypt`. Without one no cut-off date can be set.
 
 ### 2. The two dates
 

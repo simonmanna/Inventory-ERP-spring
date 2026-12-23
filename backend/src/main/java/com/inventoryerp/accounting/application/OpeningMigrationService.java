@@ -5,6 +5,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.kernel.settings.TimeZoneLock;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.Instant;
@@ -101,6 +102,7 @@ public class OpeningMigrationService {
             return view(null);
         }
         assertEfrisTested();
+        assertZoneKnown();
         if (before != null) {
             assertChangeable(before);
         }
@@ -183,6 +185,20 @@ public class OpeningMigrationService {
         if (efris) {
             throw ApiException.conflict("This company sends its invoices to EFRIS. Moving old balances with EFRIS is"
                     + " not switched on for this installation: it has to pass the test with the tax authority first.");
+        }
+    }
+
+    /**
+     * The boundary is 00:00 in the company's time zone, and the database holds the entries before it against the books
+     * lock (V891), so it has to know that zone. {@link TimeZoneLock} sees to it that it stays so.
+     */
+    private void assertZoneKnown() {
+        String zone = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(org()).query(String.class)
+                .single();
+        if (!TimeZoneLock.known(jdbc, zone)) {
+            throw ApiException.conflict("The time zone of this company is set to \"" + zone + "\". A cut-off date needs"
+                    + " a name with region and city, for example Africa/Kampala: choose it in the company settings"
+                    + " first.");
         }
     }
 

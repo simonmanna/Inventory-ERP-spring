@@ -171,7 +171,9 @@ CREATE TRIGGER opening_balance_line_evidence BEFORE UPDATE OR DELETE ON "Opening
 -- before it is held against the books lock once more when its transaction ends. It holds the company's row for that, as
 -- the first balance does: either the balance finds the entry, or the entry finds the books locked. It then fails like a
 -- collision (40001, answered with 409); tried again, it hears that the books are locked. An entry from the cut-off date
--- on holds nothing, so the work of the day never waits here. SECURITY DEFINER: as journal_entry_closed_books.
+-- on holds nothing, so the work of the day never waits here. journal_wall_clock (V861) gives NULL for a time zone this
+-- database does not know for sure; a company with a cut-off date never has one (OpeningMigrationService, TimeZoneLock).
+-- SECURITY DEFINER: as journal_entry_closed_books.
 CREATE FUNCTION public.check_journal_entry_opening_lock() RETURNS trigger
     LANGUAGE plpgsql
     SECURITY DEFINER
@@ -189,7 +191,7 @@ BEGIN
    WHERE m."organizationId" = NEW."organizationId";
   IF cut_off IS NULL OR public.evidence_purge_enabled() THEN RETURN NULL; END IF;
   wall := public.journal_wall_clock(NEW."postingDate", org_zone);
-  IF wall >= cut_off THEN RETURN NULL; END IF;
+  IF wall IS NULL OR wall >= cut_off THEN RETURN NULL; END IF;
   SELECT o."booksLockDate" INTO books_lock
     FROM public."Organization" o WHERE o.id = NEW."organizationId" FOR SHARE;
   IF wall <= books_lock THEN
