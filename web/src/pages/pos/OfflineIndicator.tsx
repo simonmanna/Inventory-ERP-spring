@@ -10,35 +10,27 @@
 import React from 'react';
 import { Wifi, WifiOff, CloudUpload, AlertTriangle, RotateCcw, Trash2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { serverOnThisPc, useOfflineQueue, useFailedSales, type FailedSale } from '@/features/pos/offline-queue';
+import { saleRef, serverOnThisPc, useOfflineQueue, useFailedSales, type FailedSale } from '@/features/pos/offline-queue';
+import { tellOutcome, waitingAmount, waitingLabel } from '@/features/pos/waiting-sale';
 import { usePosSettings } from '@/features/pos/api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
 
-function saleAmount(sale: FailedSale): number | null {
-  const tenders = sale.payload?.tenders;
-  if (Array.isArray(tenders) && tenders.length > 0) {
-    return tenders.reduce((s: number, t: any) => s + (Number(t?.amount) || 0), 0);
-  }
-  return null;
-}
-
 const FailedSaleRow: React.FC<{
   sale: FailedSale;
-  onRetry: (key: string) => Promise<void>;
+  onRetry: (sale: FailedSale) => Promise<void>;
   onDiscard: (key: string) => Promise<void>;
 }> = ({ sale, onRetry, onDiscard }) => {
   const [confirmingDiscard, setConfirmingDiscard] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
-  const amount = saleAmount(sale);
+  const amount = waitingAmount(sale);
 
   const retry = async () => {
     setBusy(true);
     try {
-      await onRetry(sale.idempotencyKey);
-      toast.info(tx('Sale moved back to the sync queue.'));
+      await onRetry(sale);
     } finally {
       setBusy(false);
     }
@@ -57,11 +49,11 @@ const FailedSaleRow: React.FC<{
   return (
     <div className="rounded-md border border-rose-400/30 bg-rose-500/5 p-3 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-xs opacity-70">{sale.idempotencyKey.slice(0, 8).toUpperCase()}</span>
+        <span className="font-mono text-xs opacity-70">{saleRef(sale)}</span>
         <span className="text-xs opacity-70">{dateTime(sale.createdAt)}</span>
       </div>
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="truncate">{sale.endpoint ?? '/pos/checkout'}</span>
+        <span className="truncate">{waitingLabel(sale)}</span>
         {amount != null && <span className="font-semibold whitespace-nowrap">{amount.toLocaleString()}</span>}
       </div>
       <div className="text-xs text-rose-300 break-words">
@@ -119,15 +111,23 @@ export const OfflineIndicator: React.FC = () => {
   const { data: posSettings } = usePosSettings();
   const monitor = posSettings?.connectionMode === 'online' || !serverOnThisPc();
   const qc = useQueryClient();
-  const onSent = React.useCallback(() => {
-    toast.success(tx('The sales made offline are now saved.'));
+  const readAgain = React.useCallback(() => {
     for (const key of ['pos-orders', 'pos-reports', 'pos-credit', 'cash-session', 'receipts', 'pos-stock-levels']) {
       void qc.invalidateQueries({ queryKey: [key] });
     }
   }, [qc]);
+  const onSent = React.useCallback(() => {
+    toast.success(tx('The sales made offline are now saved.'));
+    readAgain();
+  }, [readAgain]);
   const { online, pending, replaying, replay } = useOfflineQueue({ monitor, onSent });
   const { failed, retry, discard } = useFailedSales();
   const [reviewOpen, setReviewOpen] = React.useState(false);
+  const onRetry = async (sale: FailedSale) => {
+    const outcome = await retry(sale);
+    if (outcome.status === 'ok') readAgain();
+    tellOutcome(outcome, true);
+  };
 
   const onClick = () => {
     if (pending.length === 0) return;
@@ -222,7 +222,7 @@ export const OfflineIndicator: React.FC = () => {
           </p>
           <div className="max-h-[50vh] space-y-2 overflow-y-auto pr-1">
             {failed.map((sale) => (
-              <FailedSaleRow key={sale.idempotencyKey} sale={sale} onRetry={retry} onDiscard={discard} />
+              <FailedSaleRow key={sale.idempotencyKey} sale={sale} onRetry={onRetry} onDiscard={discard} />
             ))}
             {failed.length === 0 && (
               <p className="py-6 text-center text-sm text-muted-foreground">{tx('Nothing left to review.')}</p>

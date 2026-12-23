@@ -10,7 +10,9 @@ vi.mock('../pos-sync', () => ({ offlineOp: async () => undefined, routePosWrite:
 
 import { useAuthStore } from '@/stores/auth.store';
 import { useCartStore } from '../cart.store';
-import { isBeingPaid, listFailed, listPending, recoverSaleOperation, replayAll, submitSaleOperation } from '../offline-queue';
+import {
+  discardFailed, isBeingPaid, listFailed, listPending, recoverSaleOperation, replayAll, retryAndSyncFailed, retryFailed, saleRef, submitSaleOperation,
+} from '../offline-queue';
 import { keptOnDevice } from '../refusal';
 
 const later = <T,>() => { let done!: (v: T) => void; const promise = new Promise<T>((r) => { done = r; }); return { promise, done }; };
@@ -151,6 +153,98 @@ describe('sales on their way to the server', () => {
     vi.restoreAllMocks();
     post.mockResolvedValueOnce(answer('INV-11'));
     expect(await replayAll()).toEqual([]);
+  });
+
+  describe('a sale the server refused, sent again', () => {
+    const refusal = (data: object) => Object.assign(new Error('HTTP 400'), { response: { status: 400, data: { message: 'Credit limit exceeded', ...data } } });
+    /** Sold without a connection, sent later, refused then. */
+    const refusedLater = async (key: string, data: object) => {
+      post.mockRejectedValueOnce(new Error('Network Error'));
+      await submitSaleOperation('/pos/checkout', { expectedTotal: 560_000 }, key).catch(() => undefined);
+      post.mockRejectedValueOnce(refusal(data));
+      await replayAll();
+      const [sale] = await listFailed();
+      expect(sale).toMatchObject({ idempotencyKey: key, lastError: 'Credit limit exceeded' });
+      post.mockReset();
+      return sale!;
+    };
+    const keyOf = (call: any[]) => call[2].headers['Idempotency-Key'];
+
+    it('goes out under a new key when nothing was booked: the server repeats its refusal under the old one', async () => {
+      const sale = await refusedLater('0a1b2c3d-key', { safeToRetry: true });
+      post.mockResolvedValueOnce(answer('INV-20'));
+      expect(await retryAndSyncFailed(sale)).toEqual({ status: 'ok' });
+      expect(post).toHaveBeenCalledTimes(1);
+      const [endpoint, body, options] = post.mock.calls[0]!;
+      expect([endpoint, body]).toEqual([sale.endpoint, sale.payload]);
+      expect(options.headers['X-Offline-Recorded-At']).toBe(new Date(sale.createdAt).toISOString()); // still the time it was sold
+      expect(keyOf(post.mock.calls[0]!)).not.toBe('0a1b2c3d-key');
+      expect([await listFailed(), await listPending()]).toEqual([[], []]);
+    });
+
+    it('keeps its key when the server did not say so: it could be booked already', async () => {
+      const sale = await refusedLater('key-21', {});
+      post.mockResolvedValueOnce(answer('INV-21'));
+      expect(await retryAndSyncFailed(sale)).toEqual({ status: 'ok' });
+      expect(keyOf(post.mock.calls[0]!)).toBe('key-21');
+    });
+
+    it('pressed twice it moves once, under the name the cashier knows, also when it is refused again', async () => {
+      const sale = await refusedLater('4e5f6a7b-key', { safeToRetry: true });
+      const moved = (await Promise.all([retryFailed(sale.idempotencyKey), retryFailed(sale.idempotencyKey)])).filter(Boolean);
+      expect(moved).toHaveLength(1);
+      expect(await listPending()).toEqual(moved);
+      expect(saleRef(moved[0]!)).toBe('4E5F6A7B');
+      post.mockRejectedValueOnce(refusal({ safeToRetry: true }));
+      await replayAll();
+      const [again] = await listFailed();
+      expect(saleRef(again!)).toBe('4E5F6A7B');
+      post.mockResolvedValueOnce(answer('INV-22'));
+      expect(await retryAndSyncFailed(again!)).toEqual({ status: 'ok' });
+      expect(new Set(post.mock.calls.map(keyOf)).size).toBe(2);
+    });
+
+    it('leaves the list when its cart has it back: it cannot be sold from both', async () => {
+      const sale = await refusedLater('key-23', { safeToRetry: true });
+      useCartStore.setState({ idempotencyKey: 'key-23', operationPending: true });
+      await expect(recoverSaleOperation('key-23')).rejects.toThrow('Credit limit exceeded');
+      expect(useCartStore.getState().operationPending).toBe(false);
+      expect(useCartStore.getState().idempotencyKey).not.toBe('key-23');
+      expect(await listFailed()).toEqual([]);
+      expect(await retryAndSyncFailed(sale)).toEqual({ status: 'busy' });
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a manager approved it: the approval does not go along under another key, the server asks for a new one', async () => {
+      const token = (call: any[]) => call[1].approvalToken;
+      const approvedThenRefused = async (key: string, refused: object) => {
+        post.mockResolvedValueOnce({ data: { approvalToken: 'grant' } }).mockRejectedValueOnce(new Error('Network Error'));
+        await submitSaleOperation('/pos/checkout', { overrideById: 'm1', overridePin: '1234' }, key).catch(() => undefined);
+        post.mockRejectedValueOnce(refused);
+        await replayAll();
+        expect(token(post.mock.calls.at(-1)!)).toBe('grant');
+        return (await listFailed())[0];
+      };
+      const sale = await approvedThenRefused('key-24', refusal({ safeToRetry: true }));
+      post.mockReset();
+      post.mockResolvedValueOnce(answer('INV-24'));
+      expect(await retryAndSyncFailed(sale!)).toEqual({ status: 'ok' });
+      expect(post.mock.calls[0]![1]).toEqual({ overrideById: 'm1', occurredAt: expect.any(String) });
+      // It waited longer than the approval holds: for review, instead of being refused every 15 seconds for good.
+      const over = Object.assign(new Error('HTTP 403'), { response: { status: 403, data: { message: 'Manager approval expired or does not match this operation' } } });
+      expect(await approvedThenRefused('key-25', over)).toMatchObject({ idempotencyKey: 'key-25', httpStatus: 403 });
+      expect(await listPending()).toEqual([]);
+      await discardFailed('key-25');
+    });
+
+    it('a sale nobody approved stays queued while whoever is signed in may not send it', async () => {
+      post.mockRejectedValueOnce(new Error('Network Error'));
+      await submitSaleOperation('/pos/checkout', {}, 'key-26').catch(() => undefined);
+      post.mockRejectedValueOnce(Object.assign(new Error('HTTP 403'), { response: { status: 403, data: { message: 'Missing permission: pos:checkout' } } }));
+      expect((await replayAll()).map((s) => s.idempotencyKey)).toEqual(['key-26']);
+      post.mockResolvedValueOnce(answer('INV-26'));
+      expect(await replayAll()).toEqual([]);
+    });
   });
 
   it('a payment this device has no record of frees the cart under the same key', async () => {

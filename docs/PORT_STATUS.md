@@ -2539,6 +2539,11 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
   `PosTillW3IT.dropTargets`; web `priced-cart`, `sale-approval`, `till-search`, `offline-sales`, `bill-text`,
   `landing-page`, `w3-till`, `retail-till`, `capabilities`, `currency-drawers`, `print-ticket`, `kept-shift`, `offline-queue`
 
+### Refused offline sales and customers offline (2026-12-23, branch `fix/till-offline-retry`; `docs/spec/pos-retail.md` "Till" 28–29; web only)
+- [x] No new route. *Retry* sends a refused sale under a new key when the server said `safeToRetry`; the outcome is shown
+- [x] The customers of the till: `GET /partners?type=customer&status=active`, kept on the device and searched there offline
+- Tests: web `offline-queue` (6 new), `customer-search`
+
 ### Below-cost approval, cash rounding, handover record (2026-12-23, owner decisions; `docs/spec/pos-retail.md`; no migration)
 - [x] GET /api/v1/pos/reports/below-cost-sales — PosReportsController.belowCostSales (new, `pos:reports`)
 - [x] GET /api/v1/pos/reports/shift-handovers — PosReportsController.shiftHandovers (new, `pos:reports`)
