@@ -177,8 +177,8 @@ class PosRetailShopDayIT extends ApiTestSupport {
     @Order(3)
     @DisplayName("goods taken back without a receipt lower the net sales of the day and of the shift")
     void noReceiptReturnInReports() {
-        String day = demoToday().toString();
-        String summary = "/pos/reports/sales-summary?groupBy=day&fromDate=" + day + "&toDate=" + day;
+        String days = "fromDate=" + demoSalesFrom() + "&toDate=" + demoToday();
+        String summary = "/pos/reports/sales-summary?groupBy=day&" + days;
         JsonNode before = ok(200, "GET", summary, null).get("totals");
         JsonNode shiftBefore = ok(200, "GET", "/pos/reports/x-report?cashSessionId=" + till1, null).get("totals");
         assertThat(shiftBefore.has("noReceiptReturns")).isFalse();
@@ -209,10 +209,10 @@ class PosRetailShopDayIT extends ApiTestSupport {
         assertThat(figure(cashOnly, "refunds")).isLessThanOrEqualTo(figure(before, "refunds"));
 
         // The rounding of the discounted sale is no product
-        JsonNode groups = ok(200, "GET", "/pos/reports/items-by-group?fromDate=" + day + "&toDate=" + day, null);
+        JsonNode groups = ok(200, "GET", "/pos/reports/items-by-group?" + days, null);
         assertThat(groups.toString()).contains("\"Rounding\"");
         for (String report : List.of("sold-items", "waiter-report")) {
-            JsonNode sold = ok(200, "GET", "/pos/reports/" + report + "?fromDate=" + day + "&toDate=" + day, null);
+            JsonNode sold = ok(200, "GET", "/pos/reports/" + report + "?" + days, null);
             List<BigDecimal> units = new ArrayList<>();
             sold.forEach(row -> {
                 if ("Rounding".equals(row.get("item").asString())) {
