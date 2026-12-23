@@ -210,7 +210,9 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
   and `varianceTolerance`. New routes `GET /sync/sales-reviews`, `POST /sync/sales-reviews/{id}/resolve`,
   `GET /sync/payment-reconciliation`. V597: `recordedOffline` / `occurredAt` on `SalesOrder`, `SalesQuotation`,
   `Payment` (+ `offlineActorId`), table `SyncReviewItem`, `guard_payment` allows the one-time stamp. See ADR-S083
-  "O5 as built".
+  "O5 as built". `GET /sync/payment-reconciliation` gives amounts in the company's currency, at the rate each payment
+  was booked at; refused payments in another currency have no rate, so they are counted in `refusedForeign` and are not
+  in `refusedAmount` (2026-12-22).
 - **Android alignment (O6):** a protocol-2 push refuses a `deviceSeq` already used by another opId of the same device
   (409 `SEQ_REUSED`, dead letter, not retryable; V598 index). Protocol-1 clients are exempt. Android now sends
   protocol 2 (rotation, tombstones, S1 retries, corrections with `supersedesOpId`). Web/Android parity fixtures:

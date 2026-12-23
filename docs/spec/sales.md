@@ -507,7 +507,8 @@ reconcile needs `sales:invoice:create`. `GET /sales/orders/payment-modes` stays 
   - Per sale line, A = max(D − R − W − N, 0) as of the end of the period-end day, valued at the net unit price and
     the sale's rate. Dr `unbilled_receivable` / Cr the invoice's revenue account, no VAT, dated the period end; the
     mirror entry is dated the next day. One posted accrual per organization and day; cancelling reverses both.
-  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice.
+  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice; and, since
+    2026-12-22, what can never be invoiced (damaged, missing or refused on delivery, or decided not to be billed).
     Refused while the revenue policy is `at_ownership_transfer` (cannot be switched on today).
   - No automatic month-end job: the accountant posts it from Sales → Reporting → Unbilled Revenue Accruals.
 - **Revenue invoiced before the goods leave is deferred** (ADR-S094 C2b, V734; AD-2 = contract liability, AD-16 =
@@ -679,7 +680,7 @@ Decisions and behaviour changes: [ADR-S059](../adr/ADR-S059-sales-gap-closure.md
 | SG-8 credit | `overLimitPolicy`, `cashBypassesCredit`; `/sales/credit-requests`; `/sales/customers/{id}/credit-by-branch`; policy `enforcePeriodAndReview` | `SalesCreditPolicyIT` |
 | SG-10 statements | `/sales/statements/{id}`, `/outstanding`, `/send-bulk`, `/log/{id}/confirm`, `/disputes` | `SalesStatementIT` |
 | SG-11 commissions | rule tiers, splits, product and customer scope; statement adjustments, disputes, paid, carry-forward, PDF | `SalesCommissionTargetIT` |
-| SG-12 targets | target `metric`, `periodType`, alerts job; `/sales/analytics/kpis` | `SalesCommissionTargetIT` |
+| SG-12 targets | target `metric`, `periodType`, alerts job; `/sales/analytics/kpis`; since 2026-12-22 each target carries `dueAmount` (its part to date) and `status` (`achieved`, `on_track`, `behind`, `missed`, `no_target`) | `SalesCommissionTargetIT` |
 
 Known limits:
 
