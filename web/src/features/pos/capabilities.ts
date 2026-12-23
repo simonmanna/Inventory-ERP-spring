@@ -34,7 +34,7 @@ const PROFILES: Record<string, boolean[]> = {
   rental: [false, false, false, true, false, false, false, false, false, false, false],
 };
 
-/** Labels for the settings page (blind close is set by "show closing amounts"). */
+/** Labels for the settings page (blind close has a switch of its own there). */
 export const CAPABILITY_LABELS: Partial<Record<keyof PosCapabilities, string>> = {
   tables: tx('Tables and floor plan'),
   courses: tx('Courses (send each course to the kitchen)'),
@@ -66,6 +66,14 @@ export function resolveCapabilities(settings: { posMode?: string; capabilities?:
   const served = settings?.capabilities ?? {};
   for (const k of KEYS) if (typeof served[k] === 'boolean') out[k] = served[k] as boolean;
   return out;
+}
+
+/**
+ * The settings that switch blind closing on or off. The choice is stored as an override, because a mode may close blind
+ * by default (retail): `showClosingAmounts` alone can turn it on but never off. It is kept in step for older clients.
+ */
+export function withBlindClose(overrides: Partial<PosCapabilities>, on: boolean): { capabilities: Partial<PosCapabilities>; showClosingAmounts: boolean } {
+  return { capabilities: { ...overrides, blindClose: on }, showClosingAmounts: !on };
 }
 
 /** Which terminal shell a mode uses — the one place that maps a mode to a screen. */
